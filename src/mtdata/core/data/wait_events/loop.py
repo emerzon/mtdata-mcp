@@ -55,6 +55,8 @@ from mtdata.core.data.wait_events.ticks import (
     _refresh_market_state,
     _row_int,
     _row_value,
+    _tick_clock,
+    _tick_instant,
     _wait_event_symbol_error,
 )
 from mtdata.core.trading.time import _sleep_until_next_candle
@@ -1143,12 +1145,8 @@ def _wait_result_quote_payload(
     if tick_row is None:
         tick_row = _latest_quote_row_from_gateway(gateway, symbol=symbol)
     payload = _quote_payload_from_row(tick_row)
-    tick_epoch = _finite_number(_row_value(tick_row, "epoch"))
-    if tick_epoch is None:
-        tick_msc = _finite_number(_row_value(tick_row, "time_msc"))
-        tick_epoch = tick_msc / 1000.0 if tick_msc else _finite_number(
-            _row_value(tick_row, "time")
-        )
+    clock = _tick_clock(tick_row)
+    tick_epoch = clock[1] / 1000.0 if clock else None
     if payload and tick_epoch is not None:
         payload["quote_time"] = format_epoch_utc(tick_epoch)
         payload.update(
@@ -1158,6 +1156,8 @@ def _wait_result_quote_payload(
                 now_epoch=observed_at_utc.timestamp(),
             )
         )
+        if tick_epoch > observed_at_utc.timestamp():
+            payload.update(quote_after_observation=True, usable_for_live_trading=False)
     bid = _finite_number(payload.get("bid"))
     ask = _finite_number(payload.get("ask"))
     if bid is not None and ask is not None:
@@ -1311,27 +1311,15 @@ def _executable_quote_tick_from_live_row(
     payload = _quote_payload_from_row(live_row)
     if not payload:
         return None
-    live_epoch = _finite_number(_row_value(live_row, "time"))
-    if live_epoch is None:
-        live_epoch = _finite_number(_row_value(live_row, "epoch"))
-    live_msc = _finite_number(_row_value(live_row, "time_msc"))
-    observed_epoch = observed_at_utc.timestamp()
-    epoch = float(live_epoch) if live_epoch is not None else observed_epoch
-    time_msc = int(live_msc) if live_msc is not None else int(round(epoch * 1000.0))
-    epoch = max(epoch, observed_epoch)
-    time_msc = max(time_msc, int(round(epoch * 1000.0)))
-    if last_tick is not None:
-        last_epoch = _finite_number(last_tick.get("epoch"))
-        last_msc = _finite_number(last_tick.get("time_msc"))
-        if last_msc is not None and time_msc <= int(last_msc):
-            time_msc = int(last_msc) + 1
-            epoch = time_msc / 1000.0
-        elif last_epoch is not None and epoch <= float(last_epoch):
-            epoch = float(last_epoch) + 0.001
-            time_msc = max(time_msc, int(round(epoch * 1000.0)))
-            if last_msc is not None and time_msc <= int(last_msc):
-                time_msc = int(last_msc) + 1
-                epoch = time_msc / 1000.0
+    # A cached quote is evidence at the broker timestamp, not at poll time.
+    # Equal-time revisions retain their observed order without inventing a tick.
+    clock = _tick_clock(live_row)
+    if clock is None:
+        return None
+    time_msc = clock[1]
+    epoch = time_msc / 1000.0
+    if epoch > observed_at_utc.timestamp() or (last_tick is not None and epoch < _tick_instant(last_tick)):
+        return None
     normalized = _normalize_tick_rows(
         [
             {

@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mtdata.core.data.wait_events import market, ticks
+from mtdata.core.data.requests import WaitEventRequest
+from mtdata.core.data.wait_events import loop, market, ticks
 
 
 @pytest.mark.parametrize("fields", [
@@ -53,3 +54,31 @@ def test_tick_polls_reconcile_late_rows_and_reject_future_or_unknown_times():
     assert len(received) == 3
     merged = ticks._merge_market_ticks(ticks._normalize_tick_rows([first, latest]), received)
     assert ticks._market_price_points(merged, source="bid") == [(10.5, 99), (10.999, 100), (11.0, 101)]
+
+
+@pytest.mark.parametrize("millis", [None, 9999, 20001])
+def test_live_splice_cannot_retimestamp_an_unknown_older_or_future_quote(millis):
+    assert loop._executable_quote_tick_from_live_row(
+        {"bid": 104, "ask": 105, "time_msc": millis},
+        observed_at_utc=datetime.fromtimestamp(20, timezone.utc), last_tick={"epoch": 10},
+    ) is None
+
+
+def test_live_splice_preserves_cached_quote_time_even_at_equal_timestamp():
+    tick = loop._executable_quote_tick_from_live_row(
+        {"bid": 104, "ask": 105, "time_msc": 10500},
+        observed_at_utc=datetime.fromtimestamp(20, timezone.utc), last_tick={"epoch": 10.5},
+    )
+    assert tick["time_msc"] == 10500
+    assert tick["epoch"] == 10.5
+
+
+def test_later_display_quote_cannot_establish_readiness_for_earlier_event():
+    payload = loop._wait_result_quote_payload(
+        request=WaitEventRequest(symbol="TEST", timeframe="M1"),
+        watch_for_payload=[], gateway=None, observed_at_utc=datetime.fromtimestamp(10, timezone.utc),
+        market_state={"TEST": {"ticks": [{"epoch": 10, "time_msc": 10500, "bid": 102, "ask": 103}]}},
+    )
+    assert payload["quote_after_observation"] is True
+    assert payload["quote_usable"] is False
+    assert payload["usable_for_live_trading"] is False

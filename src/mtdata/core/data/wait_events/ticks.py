@@ -851,6 +851,8 @@ def _tick_instant(tick: Dict[str, Any]) -> float:
 
 def _tick_clock(row: Any) -> Optional[tuple[float, int]]:
     seconds = _tick_value(row, "time")
+    if seconds is None:
+        seconds = _tick_value(row, "epoch")
     epoch = None if isinstance(seconds, bool) else _finite_number(seconds)
     raw = _tick_value(row, "time_msc")
     millis = None if isinstance(raw, bool) else _finite_number(raw)
