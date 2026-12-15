@@ -1210,7 +1210,7 @@ def _format_level(
         "value": float(round(value, 6)),
         "touches": int(cluster["touches"]),
         "episodes": int(cluster.get("episodes", cluster.get("touches", 0))),
-        "score": float(round(total_score, 4)),
+        "score": total_score,
         "distance": None if distance is None else float(round(distance, 6)),
         "distance_pct": None if distance_pct is None else float(round(distance_pct, 6)),
         "zone_low": None if zone["zone_low"] is None else float(round(float(zone["zone_low"]), 6)),
@@ -1247,15 +1247,15 @@ def _format_level(
         },
         "episode_details": list(cluster.get("episode_details", [])),
         "score_breakdown": {
-            "base": float(round(base_score, 4)),
-            "retests": float(round(float(cluster["retest_score"]), 4)),
-            "bounce": float(round(float(cluster["bounce_score"]), 4)),
-            "adx": float(round(float(cluster["adx_score"]), 4)),
-            "volume": float(round(volume_score, 4)),
-            "breakout_penalty": float(round(breakout_penalty, 4)),
-            "role_reversal_bonus": float(round(role_reversal_bonus, 4)),
-            "mtf_confirmation_bonus": float(round(mtf_confirmation_bonus, 4)),
-            "total": float(round(total_score, 4)),
+            "base": base_score,
+            "retests": float(cluster["retest_score"]),
+            "bounce": float(cluster["bounce_score"]),
+            "adx": float(cluster["adx_score"]),
+            "volume": volume_score,
+            "breakout_penalty": breakout_penalty,
+            "role_reversal_bonus": role_reversal_bonus,
+            "mtf_confirmation_bonus": mtf_confirmation_bonus,
+            "total": total_score,
         },
     }
     if (
@@ -2991,6 +2991,11 @@ def _support_resistance_level_diagnostics(levels: Any) -> Dict[str, Any]:
         }
         if not detail:
             continue
+        if isinstance(detail.get("score_breakdown"), dict):
+            detail["score_breakdown"] = {
+                key: round(value, 4) if isinstance(value, float) else value
+                for key, value in detail["score_breakdown"].items()
+            }
         detail["type"] = level.get("type")
         detail["value"] = level.get("value")
         diagnostics[_support_resistance_level_key(level, f"level_{index}")] = detail

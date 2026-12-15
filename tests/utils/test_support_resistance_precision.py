@@ -1,0 +1,35 @@
+import pandas as pd
+import pytest
+
+from mtdata.utils import support_resistance as sr
+
+
+def _scan(monkeypatch, values, *, current=100.0, **kwargs):
+    frame = pd.DataFrame({"low": [80] * 5, "high": [120] * 5, "close": [current] * 5})
+    clusters = [
+        dict(value=value, touches=3, score=score, retest_score=score, bounce_score=0, adx_score=0)
+        for value, score in values
+    ]
+    monkeypatch.setattr(sr, "_cluster_tests", lambda *a, **kw: clusters)
+    monkeypatch.setattr(sr, "_apply_episode_metrics", lambda *a, **kw: None)
+    monkeypatch.setattr(sr, "_analyze_cluster_state", lambda *a, **kw: None)
+    return sr.compute_support_resistance_levels(frame, timeframe="H1", **kwargs)
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_level_selection_uses_unrounded_strength(monkeypatch, merged):
+    scan = _scan(monkeypatch, [(96, 1.00002), (98, 1.00001)], max_levels=2 if merged else 1)
+    if merged:
+        scan = sr.merge_support_resistance_results([scan], max_levels=1)
+    support, = scan["supports"]
+    assert support["value"] == 96
+    assert support["strength_rank"] == 1
+
+
+def test_proximity_order_does_not_break_display_score_ties(monkeypatch):
+    scan = _scan(monkeypatch, [(96, 1.00002), (98, 1.00001)])
+    close, far = sr.standard_support_resistance_payload(scan)["supports"]
+    assert close["score"] == far["score"]
+    assert close["proximity_rank"] == far["strength_rank"] == 1
+    assert close["strength_rank"] == far["proximity_rank"] == 2
+    assert close["strength_score_normalized"] == 0
