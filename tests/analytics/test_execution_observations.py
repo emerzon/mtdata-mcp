@@ -54,3 +54,22 @@ def test_deal_window_applies_before_selection_and_order_completion():
     assert result["summary"]["partial_fill_deals_evaluated"] == 1
     assert result["data_quality"]["skipped"]["invalid_timestamp"] == 1
     assert result["data_quality"]["skipped"]["outside_window"] == 2
+
+
+def test_setup_after_fill_cannot_supply_an_arrival_quote_or_zero_latency():
+    order = {"time_setup_msc": START * 1000 + 3001}
+    ticks = [{"time_msc": order["time_setup_msc"], "bid": 104, "ask": 105}]
+    result = _analyze([_fill(1)], order=order, ticks=ticks, benchmark="arrival_quote")
+    assert result["summary"]["fills"] == 0
+    assert result["data_quality"]["benchmark"]["arrival_quote_coverage"] == 0
+    fallback = _analyze([_fill(1)], order=order, ticks=ticks)
+    assert fallback["items"][0]["order_to_fill_duration_ms"] is None
+
+
+def test_subsecond_arrival_quote_and_latency_have_the_same_time_basis():
+    order = {"time_setup_msc": START * 1000 + 2999}
+    ticks = [{"time_msc": order["time_setup_msc"], "bid": 99, "ask": 100}]
+    result = _analyze([_fill(1)], order=order, ticks=ticks, benchmark="arrival_quote")
+    fill, = result["items"]
+    assert fill["benchmark_time"] == "2024-01-01T12:00:02.999000Z"
+    assert fill["order_to_fill_duration_ms"] == 1

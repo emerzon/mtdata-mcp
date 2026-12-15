@@ -503,10 +503,10 @@ def analyze_execution_quality(  # noqa: C901
         symbol = str(deal.get("symbol") or "").strip()
         order = order_by_ticket.get(int(deal.get("order") or 0), {})
         fill_epoch = deal["fill_epoch"]
-        time_setup_msc = float(order.get("time_setup_msc") or 0.0)
-        if not time_setup_msc and order.get("time_setup"):
-            time_setup_msc = float(order["time_setup"]) * 1000.0
-        setup_epoch = time_setup_msc / 1000.0 if time_setup_msc else None
+        setup_epoch = tick_epoch({"time_msc": order.get("time_setup_msc"), "time": order.get("time_setup")})
+        if setup_epoch is not None and setup_epoch > fill_epoch:
+            # A later quote cannot estimate the price available on arrival.
+            setup_epoch = None
         qstart = datetime.fromtimestamp(fill_epoch - request.quote_window_seconds, tz=timezone.utc)
         qend = datetime.fromtimestamp(fill_epoch + max(request.markout_seconds) + 5, tz=timezone.utc)
         ticks = tick_cache.get(symbol, qstart, qend)
@@ -592,12 +592,8 @@ def analyze_execution_quality(  # noqa: C901
                 skipped["missing_markout"] += 1
         initial_volume = float(order.get("volume_initial") or volume)
         order_to_fill_duration_ms = (
-            max(
-                0.0,
-                round(fill_epoch * 1000.0)
-                - time_setup_msc,
-            )
-            if time_setup_msc
+            round(fill_epoch * 1000.0) - round(setup_epoch * 1000.0)
+            if setup_epoch is not None
             else None
         )
         commission = float(deal.get("commission") or 0.0)
@@ -618,7 +614,7 @@ def analyze_execution_quality(  # noqa: C901
             "benchmark_source": benchmark_source,
             "benchmark_epoch": benchmark_epoch,
             "benchmark_time": (
-                format_epoch_utc(benchmark_epoch)
+                format_epoch_utc(benchmark_epoch, timespec="auto")
                 if benchmark_epoch is not None
                 else None
             ),
@@ -629,7 +625,7 @@ def analyze_execution_quality(  # noqa: C901
                 {
                     "arrival_quote_price": arrival_quote,
                     "arrival_quote_epoch": arrival_quote_epoch,
-                    "arrival_quote_time": format_epoch_utc(arrival_quote_epoch),
+                    "arrival_quote_time": format_epoch_utc(arrival_quote_epoch, timespec="auto"),
                     "arrival_implementation_shortfall_bps": (
                         pending_arrival_shortfall_bps
                     ),
