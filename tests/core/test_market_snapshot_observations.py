@@ -91,6 +91,7 @@ def test_snapshot_does_not_promote_failed_sections(monkeypatch):
 @pytest.mark.parametrize("sections, horizon, code", [
     ("all,typo", 1, "invalid_parameter"),
     ("forecast", 1.9, "market_snapshot_invalid_horizon"),
+    ("forecast", "2.0000000000000001", "market_snapshot_invalid_horizon"),
     ("forecast", True, "market_snapshot_invalid_horizon"),
     ("forecast", float("inf"), "market_snapshot_invalid_horizon"),
 ])
@@ -111,6 +112,9 @@ def test_snapshot_uses_confirmed_horizon_direction_even_when_path_slopes_down(mo
 @pytest.mark.parametrize("overrides", [
     {"forecast": [100, float("nan"), 102]}, {"forecast": [100, 101]},
     {"forecast": [100, True, 101]}, {"forecast": [100, 101, 0]},
+    {"forecast": [{"price": 100, "time": t} for t in (1, 3, 2)]},
+    {"forecast_time": [1, 2, 2]}, {"forecast_price": [100, 104, 102]},
+    {"horizon": "3.0000000000000001"}, {"quantity": "return"},
     {"data_window": {"last_observation_stale": True}},
     {"last_observation_stale": True}, {"forecast_status": "non_informative"},
     {"signal_status": "not_actionable",
@@ -121,6 +125,13 @@ def test_snapshot_does_not_infer_direction_from_blocked_or_invalid_path(monkeypa
     forecast = {"forecast": [100, 101, 102], **overrides}
     result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
     assert "forecast=" not in result["summary"]
+
+
+def test_snapshot_reports_an_aligned_parallel_array_forecast(monkeypatch):
+    forecast = {"forecast_price": [3, 2, 1], "forecast_time": [1, 2, 3]}
+    result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
+    assert "forecast=down" in result["summary"]
+    assert result["snapshot"]["forecast"] == forecast
 
 
 def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):

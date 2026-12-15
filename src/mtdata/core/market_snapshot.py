@@ -15,6 +15,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 from ..forecast.requests import MAX_FORECAST_HORIZON
 from ..shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
 from ..utils.coercion import coerce_finite_float as _coerce_float
+from ..utils.coercion import exact_integer
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import resolve_public_symbol
 from ..utils.quote import (
@@ -307,23 +308,13 @@ def _latest_direction(forecast: Any, *, horizon: Optional[int] = None) -> Option
     if _section_failed(forecast):
         return None
     from ..forecast.forecast_validation import forecast_direction_blocked
+    from ..forecast.observations import forecast_price_path
 
     if forecast_direction_blocked(forecast):
         return None
-    values = forecast.get("forecast") or forecast.get("values") or forecast.get("predictions")
-    if not isinstance(values, list) or not values:
+    prices = forecast_price_path(forecast, horizon=horizon)
+    if not prices:
         return None
-    if horizon is not None and len(values) != horizon:
-        return None
-    if forecast.get("horizon") is not None and _coerce_float(forecast["horizon"]) != len(values):
-        return None
-    prices = []
-    for item in values:
-        value = item.get("price", item.get("value")) if isinstance(item, dict) else item
-        price = _coerce_float(value)
-        if isinstance(value, bool) or price is None or price <= 0:
-            return None
-        prices.append(price)
     # Respect forecast_generate's horizon-end decision, including suppression.
     context = forecast.get("forecast_vs_last_price")
     if isinstance(context, dict):
@@ -825,6 +816,8 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
             for key in (
                 "method",
                 "forecast",
+                "forecast_price",
+                "forecast_time",
                 "values",
                 "predictions",
                 "horizon",
@@ -992,17 +985,17 @@ def market_snapshot(
                 example="--sections quote,status,levels",
             )
         detail_mode = str(detail or "compact").strip().lower()
-        forecast_steps = _coerce_float(horizon)
-        if "forecast" in selected and (
-            isinstance(horizon, bool) or forecast_steps is None
-            or not forecast_steps.is_integer() or not 1 <= forecast_steps <= MAX_FORECAST_HORIZON
-        ):
+        try:
+            forecast_steps = exact_integer(horizon) if "forecast" in selected else _DEFAULT_FORECAST_HORIZON
+        except ValueError:
+            forecast_steps = 0
+        if not 1 <= forecast_steps <= MAX_FORECAST_HORIZON:
             return build_error_payload(
                 "horizon must be between 1 and "
                 f"{MAX_FORECAST_HORIZON} when the forecast section is requested.",
                 code="market_snapshot_invalid_horizon",
                 operation="market_snapshot",
-                details={"horizon": horizon if forecast_steps is not None else str(horizon), "sections": list(selected)},
+                details={"horizon": horizon if _coerce_float(horizon) is not None else str(horizon), "sections": list(selected)},
             )
         try:
             normalized_symbol = normalize_required_symbol(symbol)
@@ -1033,7 +1026,7 @@ def market_snapshot(
                 name,
                 resolved_symbol,
                 str(timeframe),
-                int(forecast_steps) if "forecast" in selected else _DEFAULT_FORECAST_HORIZON,
+                forecast_steps,
                 detail_mode,
             )
             for name in run_order
@@ -1089,7 +1082,7 @@ def market_snapshot(
                 resolved_symbol,
                 usable_sections,
                 health.get("failed_sections"),
-                horizon=int(forecast_steps) if "forecast" in selected else None,
+                horizon=forecast_steps if "forecast" in selected else None,
             )
         else:
             payload["sections_embedded"] = list(selected)
