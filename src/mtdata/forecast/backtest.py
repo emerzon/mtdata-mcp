@@ -58,6 +58,8 @@ from .forecast_registry import ForecastRegistry, get_forecast_methods_data
 from .forecast_validation import (
     attach_denoise_causality_disclosure,
     canonicalize_forecast_methods,
+    finite_forecast_array,
+    matches_forecast_horizon,
     remap_params_per_method,
 )
 from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
@@ -3412,19 +3414,20 @@ def forecast_backtest(  # noqa: C901
                     per_anchor.append(detail_row)
                 else:
                     key = 'forecast_return' if target_mode == 'return' else 'forecast_price'
-                    try:
-                        fcv = np.asarray(r.get(key), dtype=float)
-                    except (TypeError, ValueError, OverflowError):
-                        per_anchor.append({"anchor": anchor_time, "success": False, "error": f"Invalid {key} values"})
+                    raw = r.get(key) if isinstance(r, dict) else None
+                    m = len(raw) if isinstance(raw, (list, tuple, np.ndarray, pd.Series)) and getattr(raw, "ndim", 1) == 1 else 0
+                    if (
+                        not 0 < m <= len(truth) or not matches_forecast_horizon(r, int(horizon))
+                        or r.get("success", True) is not True or r.get("error")
+                        or (m == int(horizon) and r.get("truncated"))
+                    ):
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": f"Invalid {key} path or horizon"})
+                        continue
+                    fcv = finite_forecast_array(raw, (m,))
+                    if fcv is None:
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "Non-finite or invalid forecast values"})
                         continue
                     act = np.array(truth, dtype=float)
-                    if fcv.ndim != 1 or not fcv.size:
-                        per_anchor.append({"anchor": anchor_time, "success": False, "error": f"Expected a nonempty one-dimensional {key} path"})
-                        continue
-                    m = min(len(fcv), len(act))
-                    if not np.all(np.isfinite(fcv[:m])):
-                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "Non-finite forecast values"})
-                        continue
                     if feature_usage is not None:
                         current_signature = _feature_usage_signature(feature_usage)
                         if feature_usage_signature is None:

@@ -8,13 +8,13 @@ from mtdata.forecast.backtest import _compute_performance_metrics, forecast_back
 from mtdata.utils.time import format_epoch_utc
 
 
-def _replay(forecast, *, actual=109.0, **costs):
+def _replay(forecast, *, actual=109.0, metadata=None, **costs):
     times = 1699999980 + np.arange(80) * 3600
     close = np.linspace(100, 110, 80)
     close[-1] = actual
     frame = pd.DataFrame({"time": times, "close": close})
     with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
-        "mtdata.forecast.backtest.forecast", return_value={"forecast_price": forecast},
+        "mtdata.forecast.backtest.forecast", return_value={"forecast_price": forecast, **(metadata or {})},
     ):
         return forecast_backtest(
             symbol="EURUSD", timeframe="H1", horizon=2, methods=["naive"],
@@ -24,11 +24,19 @@ def _replay(forecast, *, actual=109.0, **costs):
 
 @pytest.mark.parametrize("forecast,actual", [
     ([[108], [109]], 109), ([108, "bad"], 109), ([108, 109], np.nan),
+    ([True, 109], 109), ([108, 109, 110], 109), ([108, 109, np.inf], 109), ([[108], 109], 109),
 ])
 def test_invalid_paths_cannot_enter_the_method_comparison(forecast, actual):
     result = _replay(forecast, actual=actual)
     assert result["success"] is False
     assert result.get("error_code") == "forecast_backtest_no_successful_methods", result
+    assert result["results"]["naive"]["failed_tests"] == 1
+
+
+@pytest.mark.parametrize("metadata", [{"horizon": 3}, {"truncated": True}, {"success": False}])
+def test_two_prices_do_not_override_a_failed_or_mismatched_forecast(metadata):
+    result = _replay([108, 109], metadata=metadata)
+    assert result["success"] is False
     assert result["results"]["naive"]["failed_tests"] == 1
 
 
