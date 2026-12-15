@@ -47,7 +47,7 @@ from .forecast_registry import (
     ForecastRegistry,
     get_forecast_method_availability_snapshot,
 )
-from .forecast_validation import observed_volatility
+from .forecast_validation import finite_forecast_array, observed_volatility
 from .requests import VOLATILITY_PROXY_VALUES
 from .volatility_evidence import (
     VOLATILITY_DIGEST_ALGORITHM,
@@ -3110,9 +3110,11 @@ def forecast_volatility(  # noqa: C901
                     },
                 )
             try:
-                yhat = np.asarray(forecast_result.forecast, dtype=float)
+                raw_output = forecast_result.forecast
+                output_shape = np.shape(raw_output)
+                yhat = finite_forecast_array(raw_output, output_shape)
             except Exception as exc:
-                output_shape = getattr(forecast_result.forecast, "shape", None)
+                output_shape = getattr(getattr(forecast_result, "forecast", None), "shape", None)
                 bounded_shape = (
                     [int(size) for size in output_shape]
                     if isinstance(output_shape, tuple)
@@ -3146,17 +3148,15 @@ def forecast_volatility(  # noqa: C901
                     },
                 )
             proxy_output_diagnostics = {
-                "forecast_ready": bool(
-                    yhat.ndim == 1 and yhat.size == fh and np.all(np.isfinite(yhat))
-                ),
+                "forecast_ready": yhat is not None and output_shape == (fh,),
                 "error_stage": "proxy_forecast_output_validation",
                 "requested_horizon": fh,
-                "output_shape": [int(size) for size in yhat.shape],
-                "output_ndim": int(yhat.ndim),
-                "output_count": int(yhat.size),
-                "output_finite": bool(np.all(np.isfinite(yhat))),
+                "output_shape": list(output_shape),
+                "output_ndim": len(output_shape),
+                "output_count": math.prod(output_shape),
+                "output_finite": yhat is not None,
             }
-            if not proxy_output_diagnostics["forecast_ready"]:
+            if yhat is None or output_shape != (fh,):
                 return _proxy_failure(
                     (
                         "Volatility proxy forecast output must be a finite "
