@@ -26,7 +26,7 @@ from ..services.data_service.query import (
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
-from ..utils.coercion import coerce_finite_float
+from ..utils.coercion import coerce_finite_float, exact_integer, finite_real
 from ..utils.mt5 import (
     _mt5_copy_rates_from,
     ensure_mt5_connection_or_raise,
@@ -421,14 +421,19 @@ def stationarity_test(
         minimum_lookback = (
             21 if target in {"return", "log_return", "diff"} else 20
         )
-        if int(lookback) < minimum_lookback:
+        try:
+            bars = exact_integer(lookback)
+        except ValueError:
+            return build_error_payload("lookback must be an integer.", code="invalid_parameter", operation="stationarity_test")
+        if bars < minimum_lookback:
             return {
                 "error": (
                     f"lookback must be at least {minimum_lookback} for "
                     f"target={target}; this leaves 20 observations after preprocessing."
                 )
             }
-        if not 0.0 < float(significance) < 1.0:
+        alpha = finite_real(significance)
+        if alpha is None or not 0.0 < alpha < 1.0:
             return build_error_payload(
                 "significance must be strictly between 0 and 1.",
                 code="invalid_parameter",
@@ -449,7 +454,7 @@ def stationarity_test(
         frame, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
-            int(lookback),
+            bars,
             include_incomplete=include_incomplete,
             as_of=as_of,
             operation="stationarity_test",
@@ -465,7 +470,6 @@ def stationarity_test(
 
         rows: List[Dict[str, Any]] = []
         warnings_out: List[str] = []
-        alpha = float(significance)
         if "adf" in requested:
             from statsmodels.tsa.stattools import adfuller
 
@@ -595,21 +599,36 @@ def seasonality_detect(
     """Detect dominant seasonal periods using autocorrelation and spectral power."""
 
     def _run() -> Dict[str, Any]:
-        if int(lookback) < 31:
+        try:
+            bars = exact_integer(lookback)
+            lower = exact_integer(min_period)
+            upper = exact_integer(max_period) if max_period is not None else None
+            cycles = exact_integer(min_cycles)
+            count = exact_integer(top_n)
+        except ValueError:
+            return build_error_payload(
+                "lookback, min_period, max_period, min_cycles and top_n must be integers.",
+                code="invalid_parameter", operation="seasonality_detect",
+            )
+        if bars < 31:
             return {
                 "error": (
                     "lookback must be at least 31; seasonality preprocessing "
                     "requires 30 analyzed observations."
                 )
             }
-        if int(min_period) < 2 or int(min_cycles) < 2 or int(top_n) < 1:
+        if lower < 2 or cycles < 2 or count < 1:
             return {"error": "min_period >= 2, min_cycles >= 2, and top_n >= 1 are required."}
+        if upper is not None and upper < lower:
+            return build_error_payload(
+                "max_period must be at least min_period.", code="invalid_parameter", operation="seasonality_detect",
+            )
         gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
         gateway.ensure_connection()
         frame, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
-            int(lookback),
+            bars,
             include_incomplete=include_incomplete,
             as_of=as_of,
             operation="seasonality_detect",
@@ -626,15 +645,15 @@ def seasonality_detect(
         except ValueError as exc:
             return build_error_payload(str(exc), code="invalid_series", operation="seasonality_detect")
         n = int(len(series))
-        upper = min(int(max_period) if max_period is not None else max(2, n // int(min_cycles)), n // int(min_cycles))
-        if upper < int(min_period) or n < 30:
+        upper = min(upper, n // cycles) if upper is not None else n // cycles
+        if upper < lower or n < 30:
             return {"error": "Insufficient samples for the requested period and cycle constraints."}
         values = series.to_numpy(dtype=float)
         centered = values - float(np.mean(values))
         variance = float(np.dot(centered, centered))
         if variance <= 1e-15:
             return {"error": "Cannot detect seasonality in a constant series."}
-        periods = np.arange(int(min_period), upper + 1, dtype=int)
+        periods = np.arange(lower, upper + 1, dtype=int)
         acf_scores = np.asarray(
             [float(np.dot(centered[lag:], centered[:-lag]) / variance) for lag in periods],
             dtype=float,
@@ -648,7 +667,7 @@ def seasonality_detect(
             strict=False,
         ):
             period = int(round(1.0 / float(frequency)))
-            if int(min_period) <= period <= upper:
+            if lower <= period <= upper:
                 spectral_by_period[period] = max(spectral_by_period.get(period, 0.0), float(power))
         total_spectral_power = float(np.sum(powers[positive]))
         positive_bin_count = int(np.count_nonzero(positive))
@@ -662,7 +681,7 @@ def seasonality_detect(
             candidates.update(map(int, periods))
         rows: List[Dict[str, Any]] = []
         for period in candidates:
-            acf_value = float(acf_scores[period - int(min_period)])
+            acf_value = float(acf_scores[period - lower])
             spectral_strength = (
                 float(spectral_by_period.get(period, 0.0) / total_spectral_power)
                 if total_spectral_power > 0
@@ -693,7 +712,7 @@ def seasonality_detect(
                 )
             rows.append(row)
         rows.sort(key=lambda row: (-float(row["score"]), int(row["period_bars"])))
-        rows = rows[: int(top_n)]
+        rows = rows[:count]
         observed_times = frame.loc[series.index, "time"]
         for row in rows:
             row["quality_statistic"] = row["score"] = round(row["score"], 6)
@@ -708,7 +727,7 @@ def seasonality_detect(
             "analyzed_target": analyzed_target,
             "preprocessing": preprocessing,
             "samples": n,
-            "search_range_bars": {"min": int(min_period), "max": upper},
+            "search_range_bars": {"min": lower, "max": upper},
             "items": rows,
             "count": len(rows),
             "dominant_period_bars": rows[0]["period_bars"] if rows else None,
@@ -762,7 +781,7 @@ def seasonality_detect(
                     "over the equal-bin share 1/bins"
                 ),
                 "acf_component": "max(0, acf - 1/sqrt(n)) scaled to [0, 1]",
-                "minimum_cycles": int(min_cycles),
+                "minimum_cycles": cycles,
                 "signal_quality": (
                     "Labels use the sample-size-normalized composite score. "
                     "Moderate/strong require a significant positive "
@@ -807,6 +826,13 @@ def _robust_scores(values: pd.Series, method: str) -> pd.Series:
     return 0.67448975 * (numeric - center).abs() / mad if mad > 0 else _zero_scale_scores(center)
 
 
+def _outlier_price_precision(gateway: Any, symbol: str) -> Optional[int]:
+    try:
+        return symbol_price_digits_optional(gateway.symbol_info(symbol))
+    except Exception:
+        return None
+
+
 @mcp.tool()
 def outliers_detect(
     symbol: str,
@@ -823,7 +849,14 @@ def outliers_detect(
     """Detect anomalous MT5 bars using MAD, IQR, or mean/std z-score scores."""
 
     def _run() -> Dict[str, Any]:
-        if int(lookback) < 20 or int(limit) < 1 or not 0 < float(threshold) < math.inf:
+        try:
+            bars, row_limit = exact_integer(lookback), exact_integer(limit)
+        except ValueError:
+            return build_error_payload(
+                "lookback and limit must be integers.", code="invalid_parameter", operation="outliers_detect",
+            )
+        cutoff = finite_real(threshold)
+        if bars < 20 or row_limit < 1 or cutoff is None or cutoff <= 0:
             return build_error_payload(
                 "lookback >= 20, limit >= 1, and a finite threshold > 0 are required.",
                 code="invalid_parameter", operation="outliers_detect",
@@ -843,16 +876,11 @@ def outliers_detect(
             }
         gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
         gateway.ensure_connection()
-        try:
-            price_precision = symbol_price_digits_optional(
-                gateway.symbol_info(symbol)
-            )
-        except Exception:
-            price_precision = None
+        price_precision = _outlier_price_precision(gateway, symbol)
         frame, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
-            int(lookback),
+            bars,
             include_incomplete=include_incomplete,
             as_of=as_of,
             operation="outliers_detect",
@@ -887,11 +915,11 @@ def outliers_detect(
             except ValueError as exc:
                 return {"error": str(exc)}
         max_scores = score_frame.max(axis=1, skipna=True)
-        flag_mask = max_scores >= float(threshold)
+        flag_mask = max_scores >= cutoff
         total = int(flag_mask.sum())
         flagged = frame.loc[flag_mask].copy()
         flagged["_score"] = max_scores.loc[flagged.index]
-        flagged = flagged.sort_values("_score", ascending=False, kind="stable").head(int(limit))
+        flagged = flagged.sort_values("_score", ascending=False, kind="stable").head(row_limit)
         rows: List[Dict[str, Any]] = []
         full = normalize_output_verbosity_detail(detail, default="compact") == "full"
 
@@ -925,7 +953,7 @@ def outliers_detect(
                 "fields": [
                     field
                     for field, score in raw_field_scores.items()
-                    if not math.isnan(score) and score >= float(threshold)
+                    if not math.isnan(score) and score >= cutoff
                 ],
             }
             if math.isinf(raw_score):
@@ -951,19 +979,19 @@ def outliers_detect(
         if method_value == "zscore":
             score_meaning = (
                 f"mean/std z-score magnitude per bar; score >= threshold "
-                f"({float(threshold)}) flags an outlier"
+                f"({cutoff}) flags an outlier"
             )
             score_units = "mean_std_zscore"
         elif method_value == "iqr":
             score_meaning = (
                 f"IQR robust-z magnitude per bar (Gaussian-consistent IQR scale); "
-                f"score >= threshold ({float(threshold)}) flags an outlier"
+                f"score >= threshold ({cutoff}) flags an outlier"
             )
             score_units = "robust_iqr_zscore"
         else:
             score_meaning = (
                 f"robust MAD deviation magnitude per bar; score >= threshold "
-                f"({float(threshold)}) flags an outlier"
+                f"({cutoff}) flags an outlier"
             )
             score_units = "robust_mad_deviation"
         result: Dict[str, Any] = {
@@ -971,7 +999,7 @@ def outliers_detect(
             "symbol": symbol,
             "timeframe": timeframe,
             "method": method,
-            "threshold": float(threshold),
+            "threshold": cutoff,
             "score_meaning": score_meaning,
             "fields_analyzed": requested,
             "samples": int(len(frame)),
@@ -1067,7 +1095,13 @@ def volatility_term_structure(
             )
         maximum_horizon = max(horizon_values)
         minimum_lookback = max(30, maximum_horizon + 1)
-        if int(lookback) < minimum_lookback:
+        try:
+            bars = exact_integer(lookback)
+        except ValueError:
+            return build_error_payload(
+                "lookback must be an integer.", code="invalid_parameter", operation="volatility_term_structure",
+            )
+        if bars < minimum_lookback:
             return build_error_payload(
                 (
                     f"lookback must be at least {minimum_lookback} for the requested "
@@ -1078,7 +1112,7 @@ def volatility_term_structure(
                 operation="volatility_term_structure",
                 details={
                     "parameter": "lookback",
-                    "received": int(lookback),
+                    "received": bars,
                     "required_minimum": minimum_lookback,
                     "largest_horizon": maximum_horizon,
                 },
@@ -1093,7 +1127,7 @@ def volatility_term_structure(
         frame, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
-            int(lookback),
+            bars,
             include_incomplete=include_incomplete,
             as_of=as_of,
             operation="volatility_term_structure",
@@ -1241,7 +1275,7 @@ def volatility_term_structure(
             out["annualization_basis"] = annualization_basis
         if normalize_output_verbosity_detail(detail, default="compact") == "full":
             out["method"] = "rolling_root_mean_square_log_return"
-            out["lookback"] = int(lookback)
+            out["lookback"] = bars
         return out
 
     return run_mt5_logged_operation(

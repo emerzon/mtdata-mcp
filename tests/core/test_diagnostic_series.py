@@ -15,6 +15,24 @@ def _run(tool, close, **kwargs):
         return tool.__wrapped__("TEST", **kwargs)
 
 
+@pytest.mark.parametrize("tool,kwargs", [
+    (diagnostics.stationarity_test, {"lookback": 30.1}),
+    (diagnostics.stationarity_test, {"significance": np.array(0.05)}),
+    (diagnostics.seasonality_detect, {"min_period": 3.1}),
+    (diagnostics.seasonality_detect, {"min_period": 5, "max_period": 4}),
+    (diagnostics.seasonality_detect, {"min_cycles": 2.5}),
+    (diagnostics.seasonality_detect, {"top_n": True}),
+    (diagnostics.outliers_detect, {"limit": "1.0000000000000001"}),
+    (diagnostics.outliers_detect, {"threshold": True}),
+    (diagnostics.volatility_term_structure, {"lookback": 120.1}),
+])
+def test_invalid_diagnostic_controls_fail_before_connection(tool, kwargs):
+    with patch.object(diagnostics, "create_mt5_gateway") as gateway:
+        result = tool.__wrapped__("TEST", **kwargs)
+    assert result["error_code"] == "invalid_parameter"
+    gateway.assert_not_called()
+
+
 @pytest.mark.parametrize("tool", [diagnostics.stationarity_test, diagnostics.seasonality_detect])
 @pytest.mark.parametrize("target, value", [
     ("close", np.nan), ("diff", np.inf), ("log_price", 0), ("log_return", -1), ("return", 0),
