@@ -44,7 +44,7 @@ from ..utils.mt5 import (
     resolve_broker_symbol_name,
     resolve_public_symbol,
     symbol_price_currency,
-    symbol_price_digits,
+    symbol_price_digits_optional,
     symbol_price_point,
 )
 from ..utils.quote import (
@@ -86,7 +86,9 @@ _MARKET_DEPTH_SPREAD_UNITS = {
     "spread_pct": UNIT_PERCENT,
     "spread_cost_per_lot": "account_currency_per_broker_lot_estimate",
 }
-def _round_market_ticker_value(value: Any, *, digits: int) -> Any:
+def _round_market_ticker_value(value: Any, *, digits: Optional[int]) -> Any:
+    if digits is None:
+        return value
     return round_finite(value, digits, on_invalid="passthrough")
 
 
@@ -367,7 +369,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
             if symbol_info is None:
                 return {"error": f"Symbol {broker_symbol} not found"}
 
-            digits = symbol_price_digits(symbol_info)
+            digits = symbol_price_digits_optional(symbol_info)
             point = symbol_price_point(symbol_info) or 0.0
             tick_size = getattr(symbol_info, "trade_tick_size", None)
             trade_tick_value = getattr(symbol_info, "trade_tick_value", None)
@@ -401,7 +403,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     return None
                 try:
                     val = float(value)
-                    if digits > 0:
+                    if digits is not None and digits > 0:
                         return f"{val:.{digits}f}"
                     return str(val)
                 except Exception:
@@ -813,7 +815,8 @@ def market_ticker(  # noqa: C901
                     )
                 )
 
-            digits = symbol_price_digits(symbol_info)
+            digits = symbol_price_digits_optional(symbol_info)
+            mid_digits = digits + 1 if digits is not None else None
             point = symbol_price_point(symbol_info) or 0.0
             tick_size = getattr(symbol_info, "trade_tick_size", None)
             tick_value_money = getattr(symbol_info, "trade_tick_value", None)
@@ -853,7 +856,7 @@ def market_ticker(  # noqa: C901
                 symbol_info,
                 symbol=resolved_symbol,
                 point=point,
-                digits=digits,
+                digits=digits or 0,
             )
             spread_metrics = compute_spread_metrics(
                 bid,
@@ -892,12 +895,12 @@ def market_ticker(  # noqa: C901
                 "type": "quote",
                 "price_precision": digits,
                 "bid_ask_precision": digits,
-                "mid_precision": digits + 1,
+                "mid_precision": mid_digits,
                 "point": point if point > 0 else None,
                 "price_currency": price_currency,
                 "bid": _round_market_ticker_value(bid, digits=digits),
                 "ask": _round_market_ticker_value(ask, digits=digits),
-                "mid": _round_market_ticker_value(mid, digits=digits + 1),
+                "mid": _round_market_ticker_value(mid, digits=mid_digits),
                 "last": _round_market_ticker_value(last, digits=digits),
                 "spread": spread_abs,
                 "spread_points": spread_points,
@@ -1056,7 +1059,7 @@ def market_ticker(  # noqa: C901
                     )
                 quote_usable = out.get("usable_for_live_trading") is True
                 selected_executable = field_value in {"bid", "ask"}
-                selected_precision = digits + 1 if field_value == "mid" else digits
+                selected_precision = mid_digits if field_value == "mid" else digits
                 simple: Dict[str, Any] = {
                     "success": True,
                     "symbol": resolved_symbol,

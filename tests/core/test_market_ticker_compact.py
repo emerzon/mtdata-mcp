@@ -9,6 +9,21 @@ from mtdata.core import market_depth
 from mtdata.core.market_depth import _compact_market_ticker_payload
 
 
+@pytest.mark.parametrize("digits", [None, True, 1.5, float("inf"), 99999])
+def test_unknown_precision_keeps_observed_ticker_and_selected_prices(monkeypatch, digits):
+    monkeypatch.setattr(market_depth, "ensure_mt5_connection_or_raise", lambda: None)
+    with patch.object(market_depth, "mt5") as mt5:
+        mt5.symbol_select.return_value = True
+        mt5.symbol_info.return_value = SimpleNamespace(digits=digits, point=0.00001)
+        mt5.symbol_info_tick.return_value = SimpleNamespace(time=time(), bid=1.15223, ask=1.15224)
+        ticker = unwrap(market_depth.market_ticker)
+        quote = ticker("EURUSD", detail="full")
+        mid = ticker("EURUSD", price_field="mid", detail="full")
+    assert quote["bid"] == 1.15223 and quote["ask"] == 1.15224
+    assert quote["mid"] == mid["price"] == 1.152235
+    assert quote.get("price_precision") is mid.get("price_precision") is None
+
+
 @pytest.mark.parametrize("depth", [False, True])
 def test_quote_stream_can_supply_analysis_prices_without_a_submission_tick(monkeypatch, depth):
     monkeypatch.setattr(market_depth, "ensure_mt5_connection_or_raise", lambda: None)

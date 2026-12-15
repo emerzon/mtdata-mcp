@@ -68,6 +68,7 @@ from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_broker_symbol_name,
+    symbol_price_digits_optional,
 )
 from ...utils.mt5_enums import (
     decode_mt5_bitmask_labels,
@@ -604,11 +605,13 @@ def symbols_list(  # noqa: C901
                 for attr in (
                     "currency_base",
                     "currency_profit",
-                    "digits",
                 ):
                     value = _symbol_list_optional_attr(symbol, attr)
                     if value is not None:
                         row[attr] = value
+                digits = symbol_price_digits_optional(symbol)
+                if digits is not None:
+                    row["digits"] = digits
                 spread_is_floating = coerce_optional_bool(_symbol_list_optional_attr(symbol, "spread_float"))
                 if spread_is_floating is not None:
                     row["spread_is_floating"] = spread_is_floating
@@ -1219,7 +1222,11 @@ def symbols_describe(  # noqa: C901
                 stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
             )
             resolved_tick_epoch = tick_epoch(resolved_tick)
-            digits = max(0, int(getattr(symbol_info, "digits", 0) or 0))
+            digits = symbol_price_digits_optional(symbol_info)
+            if digits is None:
+                symbol_data.pop("digits", None)
+            else:
+                symbol_data["digits"] = digits
             refreshed_price = refreshed_price_field = None
             if resolved_tick_epoch is not None:
                 quote_timestamp_available = True
@@ -1273,7 +1280,7 @@ def symbols_describe(  # noqa: C901
                 points_per_pip = _market_scan_points_per_pip(
                     symbol_info,
                     point=point or 0.0,
-                    digits=digits,
+                    digits=digits or 0,
                 )
                 spread_metrics = compute_spread_metrics(
                     bid,
@@ -1289,7 +1296,7 @@ def symbols_describe(  # noqa: C901
                 if last is not None and last > 0:
                     symbol_data["last"] = _market_scan_round(last, digits=digits)
                 for field, precision in (
-                    ("mid", digits + 1),
+                    ("mid", digits + 1 if digits is not None else None),
                     ("spread", digits),
                     ("spread_points", 4),
                     ("spread_pips", 4),

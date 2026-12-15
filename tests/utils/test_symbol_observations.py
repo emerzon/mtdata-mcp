@@ -132,3 +132,17 @@ def test_invalid_filling_mask_does_not_claim_capabilities_or_hide_specs(mode):
     details = _describe(_symbol("GBPUSD", filling_mode=mode, trade_contract_size=100000), detail="standard")
     assert details["trade_contract_size"] == 100000
     assert "filling_mode_labels" not in details
+
+
+@pytest.mark.parametrize("digits", [None, True, -1, 2.5, float("nan"), 99999, "bad"])
+def test_unknown_price_precision_cannot_round_quotes_or_candles_to_integers(digits):
+    info = _symbol("GBPUSD", digits=digits, point=.00001)
+    quote = {"time": 1700000000, "bid": 1.23214, "ask": 1.23217}
+    details = _describe(info, tick=quote)
+    assert details.get("digits") is None and details["bid"] == quote["bid"]
+    assert details["mid"] == 1.232155 and details["spread_pips"] == .3
+    assert _list([info], detail="full")["data"][0].get("digits") is None
+    assert mt5.symbol_price_digits(info, _symbol("other", digits=5)) == 5
+    bar = {"time": 1700000000, "open": 1.21, "close": 1.22222}
+    row, error = scan._project_market_scan_completed_bars(info, "H1", bar, {"close": 1.23})
+    assert not error and scan._display_scan_row(row)["close"] == bar["close"]

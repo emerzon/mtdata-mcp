@@ -75,6 +75,7 @@ from ...utils.mt5 import (
     account_currency_from_gateway,
     ensure_mt5_connection_or_raise,
     mt5,
+    symbol_price_digits_optional,
 )
 from ...utils.quote import (
     compute_spread_metrics,
@@ -138,9 +139,9 @@ def _market_scan_bar_int(value: Any) -> Optional[int]:
         return None
     return out
 
-def _market_scan_round(value: Optional[float], digits: int = 6) -> Optional[float]:
-    if value is None:
-        return None
+def _market_scan_round(value: Optional[float], digits: Optional[int] = 6) -> Optional[float]:
+    if value is None or digits is None:
+        return value
     return round(float(value), max(0, int(digits)))
 
 
@@ -359,9 +360,9 @@ def _build_market_scan_spread_row(
     trade_tick_value = (
         _market_scan_float(getattr(symbol, "trade_tick_value", 0.0)) or 0.0
     )
-    digits = max(0, int(getattr(symbol, "digits", 0) or 0))
+    digits = symbol_price_digits_optional(symbol)
 
-    points_per_pip = _market_scan_points_per_pip(symbol, point=point, digits=digits)
+    points_per_pip = _market_scan_points_per_pip(symbol, point=point, digits=digits or 0)
     spread_metrics = compute_spread_metrics(
         bid,
         ask,
@@ -560,7 +561,7 @@ def _project_market_scan_completed_bars(
     if previous_close == 0:
         return None, "Previous completed bar close price is zero."
 
-    digits = max(0, int(getattr(symbol, "digits", 0) or 0))
+    digits = symbol_price_digits_optional(symbol)
     bar_time = _market_scan_float(latest_bar["time"])
     row = _market_scan_base_row(symbol)
     row.update(

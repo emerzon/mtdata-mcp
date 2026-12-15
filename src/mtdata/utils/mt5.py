@@ -22,6 +22,7 @@ from uuid import uuid4
 from ..bootstrap.settings import mt5_config
 from ..shared.constants import DATA_POLL_INTERVAL, DATA_READY_TIMEOUT
 from ..shared.symbols import _alnum_upper
+from .coercion import exact_integer
 from .quote import tick_epoch
 from .symbol import symbol_suggestions_from_gateway
 
@@ -387,19 +388,16 @@ def clear_symbol_info_cache() -> None:
 def symbol_price_digits(*infos: Any, default: int = 0) -> int:
     """Return the first valid MT5 ``digits`` value from symbol info objects."""
     for info in infos:
-        try:
-            digits_raw = getattr(info, "digits", None)
-        except Exception:
-            digits_raw = None
-        if isinstance(digits_raw, (int, float)) and not isinstance(digits_raw, bool):
-            return max(0, int(digits_raw))
+        digits = symbol_price_digits_optional(info)
+        if digits is not None:
+            return digits
     return int(default)
 
 
 def symbol_price_digits_optional(info: Any, *, max_digits: int = 15) -> Optional[int]:
     """Return digits when in a plausible broker range, else None."""
     try:
-        digits = int(info.digits)
+        digits = exact_integer(info.digits)
     except Exception:
         return None
     if digits < 0 or digits > int(max_digits):
