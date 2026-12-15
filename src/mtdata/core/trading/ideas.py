@@ -275,19 +275,17 @@ def _forecast_direction_vs_live_quote(
     bid = _as_float(quote.get("bid"))
     ask = _as_float(quote.get("ask"))
     mid = _as_float(quote.get("mid"))
-    bullish_reference = ask if ask is not None else mid
-    bearish_reference = bid if bid is not None else mid
-    if bullish_reference is None or bearish_reference is None:
+    if bid is None or ask is None or not 0 < bid <= ask:
         return None, "live bid/ask comparison is unavailable", None
 
     direction = "neutral"
     suggested_direction: Optional[str] = None
     suppressed_reason: Optional[str] = "horizon_interval_contains_live_quote"
-    if lower > bullish_reference:
+    if lower > ask:
         direction = "bullish"
         suggested_direction = "long"
         suppressed_reason = None
-    elif upper < bearish_reference:
+    elif upper < bid:
         direction = "bearish"
         suggested_direction = "short"
         suppressed_reason = None
@@ -372,8 +370,10 @@ def _extract_quote(session: Any) -> Dict[str, Any]:
     if session.get("market_status_reason") not in (None, ""):
         compact["market_status_reason"] = session.get("market_status_reason")
     blockers = compact.get("execution_blockers")
+    bid, ask = _as_float(compact.get("bid")), _as_float(compact.get("ask"))
     not_live = (
-        compact.get("usable_for_live_trading") is False
+        compact.get("usable_for_live_trading") is not True
+        or bid is None or ask is None or not 0 < bid <= ask
         or compact.get("data_stale") is True
         or compact.get("quote_not_live_ready") is True
         or (isinstance(blockers, list) and bool(blockers))
@@ -384,9 +384,9 @@ def _extract_quote(session: Any) -> Dict[str, Any]:
 
 def _reference_price(quote: Dict[str, Any], direction: Optional[str]) -> Optional[float]:
     if direction == "long":
-        return _as_float(quote.get("ask")) or _as_float(quote.get("mid"))
+        return _as_float(quote.get("ask"))
     if direction == "short":
-        return _as_float(quote.get("bid")) or _as_float(quote.get("mid"))
+        return _as_float(quote.get("bid"))
     return (
         _as_float(quote.get("mid"))
         or _as_float(quote.get("last"))

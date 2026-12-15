@@ -480,6 +480,29 @@ def test_trade_idea_compose_stands_down_on_stale_quote() -> None:
     assert "sizing" not in idea.get("failed_sections", [])
 
 
+@pytest.mark.parametrize("bad_quote", [
+    {"ask": None}, {"bid": float("nan")}, {"bid": 1.2}, {"bid": 0},
+    {"usable_for_live_trading": None},
+])
+def test_trade_idea_cannot_size_from_a_midpoint_or_unverified_spread(bad_quote):
+    session = _session()
+    session["quote"].update(bad_quote)
+    calls = []
+    sections = _caller({
+        "session": session, "forecast": _forecast(), "volatility": _volatility(),
+        "barriers": _barriers(), "sizing": _sizing(), "preview": _preview(),
+    })
+
+    def call(name, kwargs):
+        calls.append(name)
+        return sections(name, kwargs)
+
+    result = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD"), call_section=call)
+    assert result["direction"] == "stand_down"
+    assert result["gates"]["quote_fresh"]["status"] == "fail"
+    assert not {"sizing", "preview"}.intersection(calls)
+
+
 def test_trade_idea_quote_only_block_does_not_fail_session_gate() -> None:
     session = _session(usable=False, tradable=True)
     session.update(
