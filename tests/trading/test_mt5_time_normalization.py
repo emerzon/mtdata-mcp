@@ -149,6 +149,19 @@ def test_server_clock_struct_rejects_dst_wall_time(monkeypatch, local_time) -> N
         )
 
 
+@pytest.mark.parametrize("month, offset", [(1, 7200), (7, 10800)])
+def test_server_clock_conversion_preserves_every_millisecond(monkeypatch, month, offset):
+    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
+    monkeypatch.setattr(mt5_mod.mt5_config, "get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
+    raw = int(datetime(2024, month, 1, tzinfo=timezone.utc).timestamp())
+    ticks = np.zeros(1000, dtype=[("time", "i8"), ("time_msc", "i8")])
+    ticks["time"] = raw
+    ticks["time_msc"] = raw * 1000 + np.arange(1000)
+    result = mt5_mod._normalize_times_in_struct(ticks, mode=mt5_mod._MT5_TIMESTAMP_MODE_SERVER)
+    np.testing.assert_array_equal(result["time"], raw - offset)
+    np.testing.assert_array_equal(result["time_msc"], (raw - offset) * 1000 + np.arange(1000))
+
+
 def test_adapter_aligns_server_clock_tick_history_to_utc(monkeypatch) -> None:
     now = datetime(2026, 7, 14, 14, 45, tzinfo=timezone.utc)
     now_epoch = now.timestamp()

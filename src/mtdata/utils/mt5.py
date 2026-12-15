@@ -1142,8 +1142,11 @@ def _normalize_times_in_struct(
                     static_offset_minutes * 60
                 ) * scale
             elif server_tz is not None:
+                # Resolve the offset at whole seconds. Keep the original tick
+                # remainder out of the floating-point datetime round trip.
+                seconds, remainder = np.divmod(values[valid], scale)
                 local_times = pd.to_datetime(
-                    values[valid] / scale,
+                    seconds.astype(np.int64),
                     unit="s",
                     errors="raise",
                 )
@@ -1152,12 +1155,10 @@ def _normalize_times_in_struct(
                     ambiguous="raise",
                     nonexistent="raise",
                 ).tz_convert(timezone.utc)
-                normalized[valid] = (
-                    utc_times.asi8.astype(float) / 1_000_000_000.0
-                ) * scale
+                normalized[valid] = utc_times.as_unit("s").asi8 * scale + remainder
             else:
                 normalized[valid] = [
-                    _server_epoch_to_utc(value / scale) * scale
+                    _server_epoch_to_utc(value // scale) * scale + value % scale
                     for value in values[valid]
                 ]
             out[field] = normalized
@@ -1205,7 +1206,8 @@ def _normalize_object_times(
             if not math.isfinite(value) or value <= 0.0:
                 continue
             scale = 1000.0 if field.endswith("_msc") else 1.0
-            normalized = _server_epoch_to_utc(value / scale) * scale
+            seconds, remainder = divmod(value, scale)
+            normalized = _server_epoch_to_utc(seconds) * scale + remainder
             data[field] = normalized
             updates[field] = normalized
         if not updates:
