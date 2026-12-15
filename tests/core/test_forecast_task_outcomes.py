@@ -67,3 +67,17 @@ def test_task_windows_must_be_finite(window):
     with pytest.raises(ValueError):
         tasks.ForecastTaskCancelAllRequest(since_minutes=window)
     assert unwrap(tasks.forecast_task_list)(since_minutes=window)["error_code"] == "forecast_task_list_invalid_since"
+
+
+def test_cleanup_reports_each_failed_removal_and_preserves_successful_ones(monkeypatch):
+    store = Mock(ttl_seconds=86400)
+    store.list_models.return_value = [SimpleNamespace(model_id=name, method="m") for name in ("c", "a", "b")]
+    store.describe_model.return_value = {"expired": True}
+    store.delete.side_effect = [False, OSError("busy"), True]
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    result = unwrap(tasks.forecast_models_cleanup)(tasks.ForecastModelsCleanupRequest(dry_run=False))
+    assert result["error_code"] == "forecast_models_cleanup_incomplete"
+    assert result["partial_failure"] is True
+    assert result["details"]["not_deleted"] == ["a", "b"]
+    assert result["deleted"] == 1
+    assert [row["deleted"] for row in result["models"]] == [False, False, True]

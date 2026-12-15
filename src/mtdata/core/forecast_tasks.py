@@ -1689,12 +1689,21 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
         total_matches = len(matches)
         preview = matches[int(request.offset) : int(request.offset) + int(request.limit)]
         deleted = 0
+        failed = []
         if not request.dry_run:
             for row in preview:
-                if store.delete(str(row.get("model_id") or "")):
+                model_id = row["model_id"]
+                try:
+                    row["deleted"] = bool(store.delete(model_id))
+                except OSError:
+                    logger.warning("Model cleanup failed for %s", model_id, exc_info=True)
+                    row["deleted"] = False
+                if row["deleted"]:
                     deleted += 1
+                else:
+                    failed.append(model_id)
 
-        return {
+        result = {
             "success": True,
             "detail": detail_mode,
             "dry_run": bool(request.dry_run),
@@ -1715,6 +1724,15 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
             ),
             "generated_at": format_epoch_utc(generated_at),
         }
+        if failed:
+            result.update(build_error_payload(
+                f"Could not delete {len(failed)} of {len(preview)} selected models.",
+                code="forecast_models_cleanup_incomplete",
+                operation="forecast_models_cleanup",
+                details={"not_deleted": failed},
+            ))
+            result["partial_failure"] = deleted > 0
+        return result
 
     return run_logged_operation(
         logger,
