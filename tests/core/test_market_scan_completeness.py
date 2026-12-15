@@ -82,6 +82,12 @@ def test_aliases_share_one_rank_and_keep_broker_spelling(scan_prices):
     assert "missing_symbols" not in radar
 
 
+def test_scan_reports_all_unknown_names_to_watchlist_consumers(scan_prices):
+    result = _get_market_scan()(symbols="UNKNOWN,NOSUCH")
+    assert result["success"] is False
+    assert result["details"]["missing_symbols"] == ["UNKNOWN", "NOSUCH"]
+
+
 @pytest.mark.parametrize("usable", [False, None])
 def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (

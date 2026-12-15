@@ -1501,6 +1501,7 @@ def _select_market_scan_symbols(
                 aliases[name] = symbol_obj.name
             selected.append(symbol_obj)
         if not selected:
+            selection_meta["missing_symbols"] = missing
             suggestions = []
             for requested in missing:
                 suggestions.extend(
@@ -3217,13 +3218,14 @@ def market_scan(  # noqa: C901
                         code=error_code,
                         request=request,
                         details={
+                            "missing_symbols": selection_meta.get("missing_symbols", []),
                             "did_you_mean": selection_meta.get("did_you_mean", []),
                             "search_hint": (
                                 "Browse matching broker symbols with the symbols_list "
                                 "tool (CLI: mtdata-cli symbols_list --search-term TERM)."
                             ),
                         }
-                        if selection_meta.get("did_you_mean")
+                        if selection_meta.get("did_you_mean") or selection_meta.get("missing_symbols")
                         else None,
                     ),
                     mt5_gateway,

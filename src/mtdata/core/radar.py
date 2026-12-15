@@ -240,7 +240,7 @@ def _extract_ranked_symbols(payload: Any, *, limit: int) -> List[str]:
 
 
 def _scan_authoritative_missing_symbols(scan: Any) -> Optional[List[str]]:
-    """Return the scanner's proven-missing names, if the error envelope has them."""
+    """An empty broker-missing list is meaningful even when the scan lost rows."""
     if not isinstance(scan, dict):
         return None
     details = scan.get("details")
@@ -249,6 +249,10 @@ def _scan_authoritative_missing_symbols(scan: Any) -> Optional[List[str]]:
         names = details.get("missing_symbols")
     elif isinstance(scan.get("missing_symbols"), list):
         names = scan.get("missing_symbols")
+    elif isinstance(scan.get("meta"), dict):
+        request = scan["meta"].get("request")
+        if isinstance(request, dict):
+            names = request.get("missing_symbols")
     if not isinstance(names, list):
         return None
     return [str(symbol).strip() for symbol in names if str(symbol).strip()]
@@ -281,12 +285,18 @@ def assemble_radar_payload(
 
     order = watchlist if rank_by == "watchlist" else by_symbol
     ordered = [by_symbol[key] for key in order if key in by_symbol]
-    missing = [name for name, key in keys.items() if key not in by_symbol]
-    if isinstance(scan, dict) and scan.get("success") is False:
-        scan_missing = _scan_authoritative_missing_symbols(scan)
-        if scan_missing is not None:
-            missing_set = {symbol.upper() for symbol in scan_missing}
-            missing = [symbol for symbol in requested if symbol.upper() in missing_set]
+    absent = [name for name, key in keys.items() if key not in by_symbol]
+    scan_missing = _scan_authoritative_missing_symbols(scan)
+    if scan_missing is None:
+        # Older scan responses without selection metadata only support inference
+        # when there is no evidence of an evaluation failure or quote filter.
+        incomplete = isinstance(scan, dict) and (
+            scan.get("success") is False or scan.get("failed_symbols") or scan.get("quote_eligibility")
+        )
+        missing = [] if incomplete else absent
+    else:
+        missing_set = {symbol.upper() for symbol in scan_missing}
+        missing = [name for name in absent if name.upper() in missing_set]
     assembled_at = format_datetime_utc(datetime.now(timezone.utc))
     payload: Dict[str, Any] = {
         "success": True,
@@ -310,6 +320,11 @@ def assemble_radar_payload(
         for key in (
             "universe",
             "symbol_aliases",
+            "failed_symbols",
+            "quote_eligibility",
+            "ranking_complete",
+            "partial_failure",
+            "warnings",
             "price_change_basis",
             "live_price_change_basis",
             "price_change_period",
@@ -348,6 +363,10 @@ def assemble_radar_payload(
     )
     if missing:
         payload["missing_symbols"] = missing
+    unavailable = [name for name in absent if name not in missing]
+    if unavailable and isinstance(scan, dict) and scan.get("success") is not False:
+        payload["unavailable_symbols"] = unavailable
+        payload["partial_failure"] = True
     if seeded:
         payload["seeded"] = True
     if isinstance(scan, dict) and scan.get("success") is False:
@@ -361,6 +380,12 @@ def assemble_radar_payload(
         payload["error_code"] = "missing_symbols"
         if ordered:
             payload["partial_failure"] = True
+    elif unavailable and not allow_partial:
+        payload.update(build_error_payload(
+            "Requested symbols have no eligible scan rows: " + ", ".join(unavailable) + ".",
+            code="radar_incomplete",
+            operation="market_radar",
+        ))
     elif missing and ordered:
         payload["partial_failure"] = True
         warnings = list(payload.get("warnings") or [])
