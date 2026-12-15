@@ -58,6 +58,8 @@ class TestModelStoreBusinessLogic(unittest.TestCase):
         with self.assertLogs("mtdata.forecast.model_store", level="WARNING") as captured:
             self.assertIsNone(self.store._read_raw_meta(model_dir))
         self.assertTrue(any("metadata.json" in msg for msg in captured.output))
+        self.assertEqual(self.store.cleanup_expired(), 0)
+        self.assertEqual((model_dir / "model.bin").read_bytes(), b"data")
 
     def test_read_raw_meta_silent_when_metadata_missing(self):
         model_dir = self.store._model_dir("m", "d", "absent")

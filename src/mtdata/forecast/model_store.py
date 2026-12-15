@@ -483,7 +483,16 @@ class ModelStore:
     # ------------------------------------------------------------------
 
     def _cleanup_expired_orphans(self) -> int:
-        """Remove artifacts that have no readable metadata handle."""
+        """Remove artifacts without a metadata file; unreadable is not absent."""
+        def metadata_absent(path: Path) -> bool:
+            try:
+                path.stat()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            return False
+
         if not self._root.is_dir():
             return 0
         removed = 0
@@ -497,13 +506,14 @@ class ModelStore:
                     if not model_dir.is_dir() or model_dir.name.startswith("."):
                         continue
                     artifact_path = model_dir / "model.bin"
-                    if not artifact_path.is_file() or self._read_raw_meta(model_dir) is not None:
+                    meta_path = model_dir / "metadata.json"
+                    if not artifact_path.is_file() or not metadata_absent(meta_path):
                         continue
                     with self._model_dir_lock(model_dir, blocking=False) as locked:
                         if not locked:
                             continue
                         with self._lock:
-                            if self._read_raw_meta(model_dir) is not None:
+                            if not metadata_absent(meta_path):
                                 continue
                             if not artifact_path.is_file():
                                 continue
@@ -615,7 +625,7 @@ class ModelStore:
         except Exception as exc:
             logger.warning(
                 "Corrupt or unreadable model metadata at %s: %s: %s; the model is "
-                "not visible to the store and its artifacts may be orphaned.",
+                "not visible to the store until the metadata is repaired.",
                 meta_path,
                 type(exc).__name__,
                 exc,
