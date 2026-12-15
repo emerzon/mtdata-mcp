@@ -7,6 +7,7 @@ import json
 import math
 import numbers
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any, List, Literal, Optional
 
 UNPARSED_BOOL = object()
@@ -14,6 +15,24 @@ MT5_UINT64_MAX = (1 << 64) - 1
 _JSON_NUMBER_RE = re.compile(
     r"^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$"
 )
+
+
+def exact_integer(value: Any) -> int:
+    """Read a whole-number control without truncation or a float round trip."""
+    if isinstance(value, str):
+        try:
+            value = Decimal(value.strip())
+        except InvalidOperation as exc:
+            raise ValueError("Expected an integer.") from exc
+    if isinstance(value, Decimal):
+        # Bound expansion of compact exponent notation before converting to int.
+        if value.is_finite() and value.adjusted() < 4300 and value == value.to_integral_value():
+            return int(value)
+    elif isinstance(value, numbers.Integral) and not isinstance(value, bool):
+        return int(value)
+    elif isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise ValueError("Expected an integer.")
 
 
 def parse_mt5_uint64(value: Any, *, name: str, allow_zero: bool) -> Optional[int]:

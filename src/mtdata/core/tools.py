@@ -12,6 +12,7 @@ from mtdata.shared.output_contract import build_pagination_meta
 
 from ..shared.schema import DetailLiteral
 from ..shared.tool_categories import TOOL_CATEGORY_IDS
+from ..utils.coercion import exact_integer
 from ._mcp_instance import mcp
 from ._mcp_tools import query_tool_catalog
 
@@ -35,13 +36,13 @@ def tools_list(
 
     def _run() -> Dict[str, Any]:
         try:
-            offset_value = int(offset or 0)
+            offset_value = exact_integer(offset)
         except (TypeError, ValueError):
             return {"error": "offset must be a non-negative integer."}
         if offset_value < 0:
             return {"error": "offset must be a non-negative integer."}
         try:
-            limit_value = int(limit)
+            limit_value = exact_integer(limit)
         except (TypeError, ValueError):
             return {"error": "limit must be a positive integer."}
         if limit_value < 1:

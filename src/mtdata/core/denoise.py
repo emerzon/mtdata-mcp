@@ -11,6 +11,7 @@ from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import build_pagination_meta, normalize_output_detail
 
+from ..utils.coercion import exact_integer
 from ..utils.denoise import get_denoise_methods_data
 from ._mcp_instance import mcp
 
@@ -92,17 +93,23 @@ def denoise_list_methods(
             causality=causality,
             core_only=core_only,
         )
-        limit_value = int(limit)
+        try:
+            limit_value = exact_integer(limit)
+        except ValueError:
+            limit_value = 0
         if limit_value < 1:
             return build_error_payload(
-                "limit must be at least 1.",
+                "limit must be an integer of at least 1.",
                 code="denoise_invalid_limit",
                 operation="denoise_list_methods",
             )
-        offset_value = int(offset)
+        try:
+            offset_value = exact_integer(offset)
+        except ValueError:
+            offset_value = -1
         if offset_value < 0:
             return build_error_payload(
-                "offset must be at least 0.",
+                "offset must be an integer of at least 0.",
                 code="denoise_invalid_offset",
                 operation="denoise_list_methods",
             )

@@ -14,6 +14,7 @@ from ..shared.schema import (
     DetailLiteral,
     IndicatorNameLiteral,
 )
+from ..utils.coercion import exact_integer
 from ..utils.indicators import clean_help_text as _clean_help_text
 from ..utils.indicators import indicator_engine_provenance
 from ..utils.indicators import list_ta_indicators as _list_ta_indicators
@@ -645,7 +646,7 @@ def _normalize_indicator_list_limit(limit: Any) -> tuple[Optional[int], Optional
     if limit is None:
         return None, None
     try:
-        limit_value = int(float(limit))
+        limit_value = exact_integer(limit)
     except (TypeError, ValueError, OverflowError):
         return None, f"Invalid limit: {limit}. Must be an integer >= 1."
     if limit_value <= 0:
@@ -706,7 +707,7 @@ def indicators_list(  # noqa: C901
             if limit_error:
                 return {"error": limit_error}
             try:
-                offset_value = int(float(offset or 0))
+                offset_value = exact_integer(offset)
             except Exception:
                 return {"error": f"Invalid offset: {offset}. Must be a non-negative integer."}
             if offset_value < 0:

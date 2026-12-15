@@ -37,6 +37,7 @@ from ..utils.barriers import (
 from ..utils.barriers import (
     normalize_trade_direction,
 )
+from ..utils.coercion import exact_integer
 from ..utils.coercion import is_explicit_false as _is_explicit_false
 from ..utils.mt5 import ensure_mt5_connection_or_raise
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
@@ -464,7 +465,7 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
             show_unavailable=bool(payload.get("show_unavailable", True)),
             detail=payload.get("detail", "compact"),
             limit=payload.get("limit"),
-            offset=int(payload.get("offset", 0) or 0),
+            offset=payload.get("offset", 0),
         )
 
     if operation == "forecast_backtest_run":
@@ -1571,18 +1572,26 @@ def _forecast_list_library_models_impl(
     if detail_mode not in {"compact", "standard", "summary", "full"}:
         detail_mode = "compact"
     try:
-        offset_value = max(0, int(offset or 0))
-    except Exception:
-        offset_value = 0
+        offset_value = exact_integer(offset)
+        if offset_value < 0:
+            raise ValueError
+    except ValueError:
+        return build_error_payload(
+            "offset must be a non-negative integer.", code="invalid_offset", operation="forecast_list_library_models",
+        )
     default_limit = (
         _FORECAST_LIBRARY_MODELS_COMPACT_LIMIT
         if detail_mode != "full" and limit is None
         else None
     )
     try:
-        limit_value = default_limit if limit is None else max(0, int(limit))
-    except Exception:
-        limit_value = default_limit
+        limit_value = default_limit if limit is None else exact_integer(limit)
+        if limit_value is not None and limit_value < 1:
+            raise ValueError
+    except ValueError:
+        return build_error_payload(
+            "limit must be a positive integer.", code="invalid_limit", operation="forecast_list_library_models",
+        )
     supported_libraries = ("native", "statsforecast", "sktime", "pretrained", "mlforecast")
     if lib == "all":
         library_results: List[tuple[str, Dict[str, Any]]] = []
@@ -2131,13 +2140,13 @@ def _forecast_list_methods_impl(  # noqa: C901
         limit_value: Optional[int] = None
         if limit is not None:
             try:
-                limit_value = int(limit)
+                limit_value = exact_integer(limit)
             except Exception:
                 return {"error": f"Invalid limit: {limit}. Must be a positive integer."}
             if limit_value <= 0:
                 return {"error": f"Invalid limit: {limit_value}. Must be >= 1."}
         try:
-            offset_value = int(offset or 0)
+            offset_value = exact_integer(offset)
         except Exception:
             return {"error": f"Invalid offset: {offset}. Must be a non-negative integer."}
         if offset_value < 0:
