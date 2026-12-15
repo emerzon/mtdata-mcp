@@ -176,13 +176,14 @@ def _decode_trade_query_cursor(
 def _trade_query_row_key(time_value: Any, ticket_value: Any) -> Tuple[float, int]:
     try:
         milliseconds = float(time_value) * 1000.0
-    except (TypeError, ValueError):
-        milliseconds = float("-inf")
-    if not math.isfinite(milliseconds):
-        milliseconds = float("-inf")
+    except (TypeError, ValueError, OverflowError):
+        milliseconds = -1.0
+    # Undated rows sort behind dated ones and still need a finite cursor key.
+    if not math.isfinite(milliseconds) or milliseconds <= 0:
+        milliseconds = -1.0
     try:
         ticket = int(ticket_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         ticket = 0
     return milliseconds, ticket
 
@@ -342,22 +343,18 @@ def _build_trade_time_columns(
     mt5_epoch_to_utc: Any,
     fmt_time: Any,
 ) -> tuple[Any, Any]:
-    time_src = None
+    time_src = pd_module.Series(float("nan"), index=df.index)
     for field in time_source_fields:
-        if field in df.columns:
-            time_src = df[field]
-            break
-    if time_src is None:
-        time_utc = pd_module.Series([float("nan")] * len(df), index=df.index)
-        time_txt = pd_module.Series([None] * len(df), index=df.index)
-    else:
-        time_utc, time_txt = _epoch_series_to_utc_and_text(
-            time_src,
-            pd_module=pd_module,
-            mt5_epoch_to_utc=mt5_epoch_to_utc,
-            fmt_time=fmt_time,
-        )
-    return time_utc, time_txt
+        for column, scale in ((f"{field}_msc", 1000.0), (field, 1.0)):
+            if column in df.columns:
+                seconds = pd_module.to_numeric(df[column], errors="coerce") / scale
+                time_src = time_src.fillna(seconds.where((seconds > 0) & (seconds < math.inf)))
+    return _epoch_series_to_utc_and_text(
+        time_src,
+        pd_module=pd_module,
+        mt5_epoch_to_utc=mt5_epoch_to_utc,
+        fmt_time=fmt_time,
+    )
 
 
 def _append_trade_comment_metadata(
@@ -394,15 +391,11 @@ def _apply_trade_query_limit(
         return out_df
     if preserve_order:
         return out_df.head(limit_value).copy()
-    sorted_index = (
-        time_utc.reindex(out_df.index).sort_values(
-            kind="stable",
-            na_position="first",
-        )
-        .tail(limit_value)
-        .index
+    sorted_index = sorted(
+        out_df.index,
+        key=lambda idx: _trade_query_row_key(time_utc.at[idx], out_df.at[idx, "ticket"]),
     )
-    return out_df.loc[sorted_index].copy()
+    return out_df.loc[sorted_index[-limit_value:]].copy()
 
 
 def _build_trade_get_open_output(
@@ -737,15 +730,7 @@ def _run_trade_query_impl(
                     if cursor_state is not None
                     else int(time.time())
                 )
-                boundary_time = None
-                if "ticket" in out_df.columns:
-                    match = out_df.loc[
-                        out_df["ticket"].map(str) == str(boundary.get("ticket"))
-                    ]
-                    if len(match.index):
-                        idx = match.index[0]
-                        if idx in aligned_time.index:
-                            boundary_time = aligned_time.loc[idx]
+                boundary_time = aligned_time.at[out_df.index[-1 if preserve_order else 0]]
                 last_ms, last_ticket = _trade_query_row_key(
                     boundary_time,
                     boundary.get("ticket"),
