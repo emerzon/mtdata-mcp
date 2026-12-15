@@ -37,6 +37,38 @@ from .engine_common import (
 _MIN_UNIVERSE_FOR_STANDARDIZED_SCORE = 10
 
 
+def _peer_factors(returns: Dict[str, pd.Series]) -> Dict[str, pd.Series]:
+    """Average other symbols at each observed interval without a dense outer join."""
+    if not returns:
+        return {}
+    intervals = pd.concat(returns.values()).index
+    codes, unique = intervals.factorize()
+    counts = np.bincount(codes, minlength=len(unique))
+    totals = np.zeros(len(unique))
+    peers = {}
+    positions = {}
+    offset = 0
+    # Each symbol has unique intervals. Accumulate peers on either side of
+    # it, so a large own move never swamps the sum of smaller peer moves.
+    for symbol, own in returns.items():
+        rows = codes[offset:offset + len(own)]
+        positions[symbol] = rows
+        peers[symbol] = totals[rows]
+        totals[rows] += own.to_numpy()
+        offset += len(own)
+    totals.fill(0)
+    factors = {}
+    for symbol in reversed(returns):
+        own = returns[symbol]
+        rows = positions[symbol]
+        others = counts[rows] - 1
+        factors[symbol] = pd.Series(
+            (peers[symbol] + totals[rows]) / np.where(others > 0, others, np.nan), index=own.index,
+        )
+        totals[rows] += own.to_numpy()
+    return factors
+
+
 def _robust_z(values: pd.Series) -> pd.Series:
     if values.empty:
         return values.astype(float)
@@ -553,22 +585,18 @@ def rank_relative_strength(  # noqa: C901
     factor_histories = dict(scoring_histories)
     if benchmark_symbol and benchmark_symbol in histories:
         factor_histories[benchmark_symbol] = histories[benchmark_symbol]
-    return_frames = []
-    for symbol, bars in factor_histories.items():
-        return_frames.append(_interval_log_returns(bars, name=symbol))
-    returns = (
-        pd.concat(return_frames, axis=1, join="outer").sort_index()
-        if return_frames
-        else pd.DataFrame()
-    )
-    explicit_factor = returns[benchmark_symbol] if benchmark_symbol else None
+    returns = {
+        symbol: _interval_log_returns(bars, name=symbol)
+        for symbol, bars in factor_histories.items()
+    }
+    peer_factors = {} if benchmark_symbol else _peer_factors(returns)
     rows = []
     aligned_epoch_windows: Dict[str, tuple[float, float]] = {}
     required_alignment = max(request.volatility_lookback, max(request.horizons))
     stability_parts: Dict[int, Dict[int, Dict[str, float]]] = {offset: {h: {} for h in request.horizons} for offset in (0, 5, 10)}
     for symbol, bars in scoring_histories.items():
         own = returns[symbol]
-        factor = explicit_factor if explicit_factor is not None else returns.drop(columns=[symbol], errors="ignore").mean(axis=1, skipna=True)
+        factor = returns[benchmark_symbol] if benchmark_symbol else peer_factors[symbol]
         aligned = pd.concat([own.rename("own"), factor.rename("factor")], axis=1, join="inner").dropna()
         symbol_window = dict(history_windows[symbol])
         if not aligned.empty:

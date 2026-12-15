@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.analytics.engine_common import _rates
-from mtdata.analytics.relative_strength import rank_relative_strength
+from mtdata.analytics.relative_strength import _peer_factors, rank_relative_strength
 from mtdata.analytics.requests import MarketRelativeStrengthRequest
 from mtdata.utils.time import bar_close_epoch
 
@@ -38,6 +38,19 @@ class HistoricalGateway:
     def copy_rates_from(self, symbol, timeframe, end, count):
         frame = self.frames[symbol]
         return frame[frame.time <= end.timestamp()].tail(count)
+
+
+def test_peers_use_only_same_interval_observations_and_exclude_own_extreme_move():
+    returns = {
+        "A": pd.Series([1e-17, 0.02], index=pd.MultiIndex.from_tuples([(1, 2), (2, 3)])),
+        "B": pd.Series([500.0, 0.04], index=pd.MultiIndex.from_tuples([(1, 2), (2, 4)])),
+        "C": pd.Series([3e-17, -0.03], index=pd.MultiIndex.from_tuples([(1, 2), (2, 3)])),
+    }
+    factors = _peer_factors(returns)
+    assert factors["B"].iloc[0] == pytest.approx(2e-17, abs=0)
+    assert pd.isna(factors["B"].iloc[1])
+    assert factors["A"].iloc[1] == -0.03
+    assert factors["C"].iloc[1] == 0.02
 
 
 @pytest.mark.parametrize("cutoff", ["2025-01-15T12:00:00Z", "2025-01-15T12:30:00Z"])
