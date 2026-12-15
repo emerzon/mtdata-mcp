@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from mtdata.core.finviz.calendar import (
     _filter_finviz_calendar_items_by_instant,
+    _normalize_finviz_calendar_payload,
     run_finviz_calendar,
 )
 from mtdata.services.finviz.api import get_economic_calendar
@@ -56,3 +57,22 @@ def test_timestamp_filter_does_not_invent_midnight_for_date_or_session_buckets()
         rows, start_instant=datetime(2026, 1, 6, tzinfo=timezone.utc),
         end_instant=datetime(2026, 1, 6, 6, tzinfo=timezone.utc),
     ) == [midnight]
+
+
+def test_intraday_earnings_filter_keeps_provider_page_continuation_without_claiming_a_match_count():
+    result = _normalize_finviz_calendar_payload(
+        {"success": True, "items": [{"earnings_date": "2026-01-05T08:30:00"}], "total": 5, "pages": 5},
+        calendar_type="earnings", page=2, limit=1,
+        start_instant=datetime(2026, 1, 5, 15, tzinfo=timezone.utc),
+    )
+    assert result["count"] == 0
+    assert result["pagination"]["total"] is None
+    assert result["pagination"]["provider_total"] == 5
+    assert result["pagination"]["has_more"] is True
+    assert "provider page" in result["message"]
+    last = _normalize_finviz_calendar_payload(
+        {"success": True, "items": [{"ex_dividend_date": "2026-01-05"}], "total": 5, "pages": 5},
+        calendar_type="dividends", page=5, limit=1,
+        start_instant=datetime(2026, 1, 5, 15, tzinfo=timezone.utc),
+    )
+    assert last["pagination"]["has_more"] is False

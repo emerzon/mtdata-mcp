@@ -1290,6 +1290,24 @@ def _filter_finviz_calendar_items_by_instant(
     return kept
 
 
+def _scope_calendar_page_filter(out: Dict[str, Any], *, provider_count: int, provider_total: Any) -> None:
+    """An intraday filter on an earnings/dividend page cannot infer a filtered total."""
+    page = out["pagination"]
+    if page["offset"] == 0 and provider_total == provider_count:
+        page.update(total=out["count"], has_more=False, more_available=0)
+        return
+    page.update(
+        scope="provider_page", provider_total=provider_total, provider_returned=provider_count,
+        total=None, more_available=None,
+    )
+    if provider_total is not None:
+        page["has_more"] = page["offset"] + page["limit"] < int(provider_total)
+    page.pop("total_lower_bound", None)
+    if not out["count"]:
+        out["message"] = "No timestamped rows matched on this provider page."
+        out.pop("hint", None)
+
+
 def _normalize_finviz_calendar_payload(
     result: Dict[str, Any],
     *,
@@ -1367,6 +1385,7 @@ def _normalize_finviz_calendar_payload(
             end_instant=end_instant,
         )
         if country_code_filter:
+            out["country_filter"] = str(country_code_filter).upper()
             unclassified_items = [
                 item
                 for item in normalized_items
@@ -1456,8 +1475,6 @@ def _normalize_finviz_calendar_payload(
         )
         out["count"] = len(out["items"])
         out["row_key"] = "items"
-        if country_code_filter:
-            out["country_filter"] = str(country_code_filter).upper()
         if out["count"] == 0 and filtered_total and source_is_unpaged:
             out["message"] = f"Page {page} is beyond the {filtered_total} matching calendar rows."
         elif out["count"] == 0:
@@ -1505,6 +1522,8 @@ def _normalize_finviz_calendar_payload(
         total_lower_bound=pagination_lower_bound,
         has_more=has_more,
     )
+    if not source_is_unpaged and filtered_total is not None and (start_instant or end_instant):
+        _scope_calendar_page_filter(out, provider_count=source_item_count, provider_total=pagination_total)
     out.pop("omitted_item_count", None)
     out["detail"] = shape_detail
     return out
