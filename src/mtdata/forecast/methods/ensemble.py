@@ -227,7 +227,7 @@ class EnsembleMethod(ForecastMethod):
             cv_valid_per_method = np.sum(np.isfinite(X_cv), axis=0) if X_cv.size else np.zeros(len(base_methods))
             ensemble_meta['cv_valid_per_method'] = cv_valid_per_method.astype(int).tolist()
             ensemble_meta['cv_total_rows'] = cv_rows
-            required_rows = max(3, len(base_methods))
+            required_rows = max(3, len(base_methods) + (1 if mode == "stacking" else 0))
             if X_cv.shape[0] < required_rows:
                 raise ValueError(
                     f"Ensemble mode '{mode}' requires at least {required_rows} "
@@ -257,7 +257,9 @@ class EnsembleMethod(ForecastMethod):
                     raise ValueError("RMSE-weighted ensemble could not derive finite weights")
             else:
                 X_aug = np.column_stack([np.ones(X_clean.shape[0]), X_clean])
-                beta, *_ = np.linalg.lstsq(X_aug, y_clean, rcond=None)
+                beta, _, rank, _ = np.linalg.lstsq(X_aug, y_clean, rcond=None)
+                if rank != X_aug.shape[1] or not np.isfinite(beta).all():
+                    raise ValueError("Stacking requires a full-rank fit with finite coefficients")
                 ensemble_intercept = float(beta[0])
                 coeffs = beta[1:]
 
@@ -321,6 +323,8 @@ class EnsembleMethod(ForecastMethod):
                 weights_vec = coeffs
                 stacking_weight_semantics = 'raw_coefficients'
 
+        if not np.isfinite(combined).all() or not np.isfinite(weights_vec).all():
+            raise ValueError("Ensemble produced non-finite predictions or weights")
         ensemble_meta.update({
             'mode_used': mode,
             'methods': list(base_methods),

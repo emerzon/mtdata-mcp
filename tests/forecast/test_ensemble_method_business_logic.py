@@ -187,6 +187,14 @@ def test_ensemble_stacking_preserves_fitted_coefficients(components, coefficient
     assert out.metadata["intercept"] == pytest.approx(0.5)
 
 
+def test_stacking_cannot_attribute_coefficients_to_collinear_forecasts(components):
+    components({"linear": _future_index, "offset": lambda *args: _future_index(*args) + 1})
+    with pytest.raises(ValueError, match="full-rank"):
+        EnsembleMethod().forecast(
+            pd.Series(range(40)), 1, 1, {"methods": ["linear", "offset"], "mode": "stacking"},
+        )
+
+
 def test_ensemble_averages_registered_components_and_deduplicates_names(components):
     calls = components({
         "naive": lambda s, h, p: np.array([1.0, 2.0]),
