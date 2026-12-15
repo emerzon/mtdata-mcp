@@ -62,6 +62,7 @@ from .forecast_validation import (
     matches_forecast_horizon,
     observed_volatility,
     remap_params_per_method,
+    validated_feature_usage,
 )
 from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
 from .target_builder import _log_return_array
@@ -318,103 +319,6 @@ def _feature_method_capability_error(
             "univariate baselines separately without --features."
         ),
     }
-
-
-def _nonnegative_int(value: Any) -> Optional[int]:
-    numeric = coerce_finite_float(value)
-    if numeric is None or numeric < 0 or not float(numeric).is_integer():
-        return None
-    return int(numeric)
-
-
-def _string_list(value: Any) -> Optional[List[str]]:
-    if not isinstance(value, (list, tuple)):
-        return None
-    items = [str(item) for item in value]
-    if any(not item for item in items):
-        return None
-    return items
-
-
-def _validated_feature_usage(
-    result: Dict[str, Any],
-    *,
-    horizon: int,
-) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """Cross-check bounded preparation diagnostics with adapter attestation."""
-    diagnostics = result.get("diagnostics")
-    if not isinstance(diagnostics, dict):
-        return None, "forecast diagnostics are missing"
-    prepared = diagnostics.get("feature_preparation")
-    consumed = diagnostics.get("feature_consumption")
-    if not isinstance(prepared, dict):
-        return None, "feature preparation diagnostics are missing"
-    if not isinstance(consumed, dict):
-        return None, "runtime feature-consumption attestation is missing"
-
-    n_features = _nonnegative_int(prepared.get("n_features"))
-    selected_columns = _string_list(prepared.get("selected_columns"))
-    if n_features is None or n_features <= 0:
-        return None, "feature preparation produced no usable columns"
-    if selected_columns is None or len(selected_columns) != n_features:
-        return None, "selected feature columns do not match prepared feature count"
-
-    adapter_columns = _string_list(consumed.get("adapter_columns"))
-    consumed_n_features = _nonnegative_int(consumed.get("n_features"))
-    historical_rows = _nonnegative_int(consumed.get("historical_rows"))
-    future_rows = _nonnegative_int(consumed.get("future_rows"))
-    target_points = _nonnegative_int(diagnostics.get("target_points_used"))
-    if consumed.get("status") != "consumed":
-        return None, "runtime feature-consumption status is not consumed"
-    if consumed.get("historical_consumed") is not True:
-        return None, "historical exogenous inputs were not attested as consumed"
-    if consumed.get("future_consumed") is not True:
-        return None, "future exogenous inputs were not attested as consumed"
-    if consumed_n_features != n_features:
-        return None, "adapter feature count differs from prepared feature count"
-    expected_adapter_columns = [f"x{index}" for index in range(n_features)]
-    if adapter_columns != expected_adapter_columns:
-        return None, "adapter columns do not match generic feature identity"
-    if target_points is None or historical_rows != target_points:
-        return None, "historical exogenous row count differs from target row count"
-    if future_rows != int(horizon):
-        return None, "future exogenous row count differs from forecast horizon"
-
-    include_columns = _string_list(prepared.get("include_columns"))
-    indicator_columns = _string_list(prepared.get("indicator_columns"))
-    calendar_columns = _string_list(prepared.get("calendar_columns"))
-    if include_columns is None or indicator_columns is None or calendar_columns is None:
-        return None, "prepared feature column categories are malformed"
-    has_observed_features = bool(include_columns or indicator_columns)
-    observed_lag = _nonnegative_int(prepared.get("observed_feature_lag_bars"))
-    observed_policy = prepared.get("observed_future_policy")
-    if has_observed_features and observed_lag != 1:
-        return None, "observed feature lag policy is missing or inconsistent"
-    if has_observed_features and (
-        not isinstance(observed_policy, str) or not observed_policy.strip()
-    ):
-        return None, "observed future feature policy is missing"
-
-    usage: Dict[str, Any] = {
-        "status": "consumed",
-        "historical_consumed": True,
-        "future_consumed": True,
-        "historical_rows": historical_rows,
-        "future_rows": future_rows,
-        "n_features": n_features,
-        "adapter_columns": adapter_columns,
-        "selected_columns": selected_columns,
-        "include_columns": include_columns,
-        "indicator_columns": indicator_columns,
-        "calendar_columns": calendar_columns,
-    }
-    if has_observed_features:
-        usage["observed_feature_lag_bars"] = observed_lag
-        usage["observed_future_policy"] = observed_policy
-    for key in ("dimred_method", "dimred_n_features"):
-        if prepared.get(key) is not None:
-            usage[key] = prepared[key]
-    return usage, None
 
 
 def _feature_usage_signature(usage: Dict[str, Any]) -> Tuple[Any, ...]:
@@ -3353,7 +3257,7 @@ def forecast_backtest(  # noqa: C901
                     continue
                 feature_usage: Optional[Dict[str, Any]] = None
                 if isinstance(features, dict) and features:
-                    feature_usage, usage_error = _validated_feature_usage(
+                    feature_usage, usage_error = validated_feature_usage(
                         r,
                         horizon=int(horizon),
                     )

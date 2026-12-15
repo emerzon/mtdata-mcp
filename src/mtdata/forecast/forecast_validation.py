@@ -118,6 +118,78 @@ def matches_forecast_horizon(payload: Dict[str, Any], horizon: int) -> bool:
         return False
 
 
+def _feature_columns(value: Any) -> Optional[List[str]]:
+    if not isinstance(value, (list, tuple)) or any(not isinstance(s, str) or not s.strip() for s in value):
+        return None
+    return list(value) if len(set(value)) == len(value) else None
+
+
+def validated_feature_usage(
+    result: Dict[str, Any], *, horizon: int,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Verify the same prepared inputs and adapter evidence in inference and backtests."""
+    diagnostics = result.get("diagnostics")
+    if not isinstance(diagnostics, dict):
+        return None, "forecast diagnostics are missing"
+    prepared = diagnostics.get("feature_preparation")
+    consumed = diagnostics.get("feature_consumption")
+    if not isinstance(prepared, dict):
+        return None, "feature preparation diagnostics are missing"
+    if not isinstance(consumed, dict):
+        return None, "runtime feature-consumption attestation is missing"
+    if consumed.get("status") != "consumed":
+        return None, "runtime feature-consumption status is not consumed"
+    for kind in ("historical", "future"):
+        if consumed.get(f"{kind}_consumed") is not True:
+            return None, f"{kind} exogenous inputs were not attested as consumed"
+    try:
+        count = exact_integer(prepared.get("n_features"))
+        consumed_count = exact_integer(consumed.get("n_features"))
+        historical_rows = exact_integer(consumed.get("historical_rows"))
+        target_points = exact_integer(diagnostics.get("target_points_used"))
+        future_rows = exact_integer(consumed.get("future_rows"))
+    except ValueError:
+        return None, "runtime feature-consumption row or column counts are invalid"
+    selected = _feature_columns(prepared.get("selected_columns"))
+    if not selected or len(selected) != count:
+        return None, "selected feature columns do not match prepared feature count"
+    if consumed_count != count:
+        return None, "adapter feature count differs from prepared feature count"
+    adapter = _feature_columns(consumed.get("adapter_columns"))
+    if adapter != [f"x{index}" for index in range(count)]:
+        return None, "adapter columns do not match generic feature identity"
+    if target_points <= 0 or historical_rows != target_points:
+        return None, "historical exogenous row count differs from target row count"
+    if future_rows != horizon:
+        return None, "future exogenous row count differs from forecast horizon"
+
+    usage = {
+        "status": "consumed", "historical_consumed": True, "future_consumed": True,
+        "historical_rows": historical_rows, "future_rows": future_rows, "n_features": count,
+        "adapter_columns": adapter, "selected_columns": selected,
+    }
+    for key in ("include_columns", "indicator_columns", "calendar_columns"):
+        columns = _feature_columns(prepared.get(key))
+        if columns is None:
+            return None, "prepared feature column categories are malformed"
+        usage[key] = columns
+    if usage["include_columns"] or usage["indicator_columns"]:
+        try:
+            lag = exact_integer(prepared.get("observed_feature_lag_bars"))
+        except ValueError:
+            lag = None
+        if lag != 1:
+            return None, "observed feature lag policy is missing or inconsistent"
+        policy = prepared.get("observed_future_policy")
+        if policy != "carry_forward" and not (horizon == 1 and policy == "next_bar_last_observation"):
+            return None, "observed future feature policy is missing or inconsistent"
+        usage.update(observed_feature_lag_bars=lag, observed_future_policy=policy)
+    for key in ("dimred_method", "dimred_n_features"):
+        if prepared.get(key) is not None:
+            usage[key] = prepared[key]
+    return usage, None
+
+
 def observed_volatility(
     payload: Any, keys: tuple[str, ...], *, horizon: int,
 ) -> Optional[float]:

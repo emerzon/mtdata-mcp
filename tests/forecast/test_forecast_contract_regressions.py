@@ -57,10 +57,10 @@ def test_feature_forecast_rejects_incompatible_method_before_history(
     ]
 
 
-@pytest.mark.parametrize("attested", [False, True])
+@pytest.mark.parametrize("attested", ["missing", "valid", "fractional", "flag", "wrong_sample"])
 def test_feature_forecast_requires_matching_runtime_attestation(
     monkeypatch: pytest.MonkeyPatch,
-    attested: bool,
+    attested: str,
 ) -> None:
     class FeatureAdapter:
         supports_historical_exog = True
@@ -75,7 +75,7 @@ def test_feature_forecast_requires_matching_runtime_attestation(
 
     def fake_run(**kwargs):
         metadata = {}
-        if attested:
+        if attested != "missing":
             feature_count = int(kwargs["X"].shape[1])
             metadata = {
                 "diagnostics": {
@@ -92,6 +92,14 @@ def test_feature_forecast_requires_matching_runtime_attestation(
                     }
                 }
             }
+            diagnostics = metadata["diagnostics"]
+            consumed = diagnostics["feature_consumption"]
+            if attested == "fractional":
+                consumed["future_rows"] = 2.5
+            elif attested == "flag":
+                consumed["n_features"] = True
+            elif attested == "wrong_sample":
+                diagnostics["target_points_used"] = consumed["historical_rows"] = 99
         return np.array([105.1, 105.2]), None, metadata
 
     monkeypatch.setattr(fe, "_run_registered_forecast_method", fake_run)
@@ -108,9 +116,10 @@ def test_feature_forecast_requires_matching_runtime_attestation(
         prefetched_df=_history_frame(),
     )
 
-    if not attested:
+    if attested != "valid":
         assert result["error_code"] == "feature_consumption_unverified"
-        assert "attestation is missing" in result["error"]
+        if attested == "missing":
+            assert "attestation is missing" in result["error"]
     else:
         assert result["success"] is True
         assert result["diagnostics"]["feature_consumption"]["status"] == "consumed"

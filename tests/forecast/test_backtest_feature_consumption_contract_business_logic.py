@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from mtdata.forecast.backtest import forecast_backtest
 from mtdata.forecast.methods.classical import NaiveMethod
@@ -188,6 +189,20 @@ def test_feature_backtest_fails_anchor_when_attestation_is_missing() -> None:
     assert detail["success"] is False
     assert detail["error_code"] == "feature_consumption_unverified"
     assert "attestation is missing" in detail["error"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("observed_feature_lag_bars", True), ("observed_future_policy", "unknown"),
+    ("selected_columns", ["tick_volume", None]), ("selected_columns", ["hr_sin", "hr_sin"]),
+    ("n_features", "2.00000000000000001"),
+])
+def test_invalid_preparation_does_not_count_as_a_successful_anchor(field, value):
+    payload = _feature_forecast_payload()
+    payload["diagnostics"]["feature_preparation"][field] = value
+    result = _run_feature_backtest(payload)
+    method = result["results"]["mlf_lightgbm"]
+    assert method["successful_tests"] == 0
+    assert method["details"][0]["error_code"] == "feature_consumption_unverified"
 
 
 def test_feature_backtest_rejects_non_generic_adapter_column_identity() -> None:

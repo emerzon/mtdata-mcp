@@ -71,6 +71,7 @@ from .forecast_validation import (
     forecast_interval_paths,
     forecast_method_resolution_error,
     format_invalid_method_error,
+    validated_feature_usage,
 )
 from .interface import ArtifactCompatibilityError, ForecastCallContext
 from .model_compatibility import (
@@ -1596,65 +1597,11 @@ def _merge_engine_diagnostics(metadata: Dict[str, Any], diagnostics: Dict[str, A
     existing_diagnostics = metadata.get("diagnostics")
     if not isinstance(existing_diagnostics, dict):
         existing_diagnostics = {}
-    merged_diagnostics = dict(existing_diagnostics)
-    for key, value in diagnostics.items():
-        if key not in merged_diagnostics:
-            merged_diagnostics[key] = value
-    metadata["diagnostics"] = merged_diagnostics
-    return metadata
-
-
-def _feature_consumption_attestation_error(
-    metadata: Dict[str, Any],
-    *,
-    horizon: int,
-) -> Optional[str]:
-    """Cross-check prepared exogenous inputs with adapter runtime evidence."""
-    diagnostics = metadata.get("diagnostics")
-    if not isinstance(diagnostics, dict):
-        return "forecast diagnostics are missing"
-    prepared = diagnostics.get("feature_preparation")
-    consumed = diagnostics.get("feature_consumption")
-    if not isinstance(prepared, dict):
-        return "feature preparation diagnostics are missing"
-    if not isinstance(consumed, dict):
-        return "runtime feature-consumption attestation is missing"
-
-    selected_columns = prepared.get("selected_columns")
-    try:
-        prepared_count = int(prepared.get("n_features"))
-    except (TypeError, ValueError):
-        return "prepared feature count is missing or invalid"
-    if (
-        prepared_count <= 0
-        or not isinstance(selected_columns, list)
-        or len(selected_columns) != prepared_count
-    ):
-        return "selected feature columns do not match prepared feature count"
-
-    if consumed.get("status") != "consumed":
-        return "runtime feature-consumption status is not consumed"
-    if consumed.get("historical_consumed") is not True:
-        return "historical exogenous inputs were not attested as consumed"
-    if consumed.get("future_consumed") is not True:
-        return "future exogenous inputs were not attested as consumed"
-    try:
-        consumed_count = int(consumed.get("n_features"))
-        historical_rows = int(consumed.get("historical_rows"))
-        future_rows = int(consumed.get("future_rows"))
-        target_points = int(diagnostics.get("target_points_used"))
-    except (TypeError, ValueError):
-        return "runtime feature-consumption row or column counts are invalid"
-    if consumed_count != prepared_count:
-        return "adapter feature count differs from prepared feature count"
-    adapter_columns = consumed.get("adapter_columns")
-    if adapter_columns != [f"x{index}" for index in range(prepared_count)]:
-        return "adapter columns do not match generic prepared feature identity"
-    if historical_rows != target_points:
-        return "historical exogenous row count differs from target row count"
-    if future_rows != int(horizon):
-        return "future exogenous row count differs from forecast horizon"
-    return None
+    # Only the engine knows the actual target rows and the prepared feature set.
+    merged = {**existing_diagnostics, **diagnostics}
+    if "feature_preparation" not in diagnostics:
+        merged.pop("feature_preparation", None)
+    return {**metadata, "diagnostics": merged}
 
 
 def _last_price_freshness_fields(
@@ -2504,7 +2451,7 @@ def forecast_engine(  # noqa: C901
             ci_values = None
         metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
         if isinstance(features, dict) and features:
-            attestation_error = _feature_consumption_attestation_error(
+            _, attestation_error = validated_feature_usage(
                 metadata,
                 horizon=horizon,
             )
