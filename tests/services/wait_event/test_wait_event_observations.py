@@ -30,6 +30,27 @@ def test_stop_threat_does_not_use_entry_or_substitute_a_different_requested_sour
     assert market._evaluate_stop_threat(spec, [position], {}, gateway=None) is None
 
 
+@pytest.mark.parametrize("millis", [699999, 1000001, None])
+def test_account_price_alerts_reject_stale_future_and_unverifiable_ticks(millis):
+    state = {"observed_epoch": 1000, "ticks": [{"time_msc": millis, "bid": 99, "ask": 100}]}
+    spec = {"symbol": "TEST", "price_source": "auto"}
+    row = {"symbol": "TEST", "type": "buy", "sl": 99, "price_open": 100, "price_current": 100}
+    assert market._evaluate_pending_near_fill({**spec, "type": "pending_near_fill"}, [row], state, gateway=None) is None
+    assert market._evaluate_stop_threat({**spec, "type": "stop_threat"}, [row], state, gateway=None) is None
+
+
+def test_fresh_unchanged_live_quote_can_replace_stale_history_for_alerts():
+    quote = {"bid": 99, "ask": 100}
+    state = {"TEST": {"ticks": [{"epoch": 10, **quote}], "observed_epoch": 1000}}
+    loop._reconcile_market_state_quotes(
+        gateway=SimpleNamespace(symbol_info_tick=lambda _: {"time": 999, **quote}),
+        market_state=state, market_specs=[{"symbol": "TEST", "type": "pending_near_fill"}],
+        observed_at_utc=datetime.fromtimestamp(1000, tz=timezone.utc),
+    )
+    assert market._latest_market_price(state["TEST"], price_source="auto", side="buy", fallback_row={}) == 100
+    assert state["TEST"]["ticks"][-1]["quote_snapshot"] is True
+
+
 def test_subsecond_threshold_crossing_is_not_lost_or_replayed():
     rows = ticks._normalize_tick_rows([
         {"time": 10, "time_msc": 10100, "bid": 99},

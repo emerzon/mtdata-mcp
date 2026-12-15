@@ -1365,10 +1365,10 @@ def _reconcile_market_state_quotes(
             symbol_info = gateway.symbol_info(symbol)
         except Exception:
             symbol_info = None
-        if last_tick is not None and _executable_quotes_agree(
-            last_tick,
-            live_row,
-            symbol_info=symbol_info,
+        if (
+            last_tick is not None
+            and 0 <= observed_at_utc.timestamp() - _tick_instant(last_tick) <= QUOTE_STALE_SECONDS
+            and _executable_quotes_agree(last_tick, live_row, symbol_info=symbol_info)
         ):
             continue
         spliced = _executable_quote_tick_from_live_row(

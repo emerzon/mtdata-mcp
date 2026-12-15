@@ -24,21 +24,23 @@ from mtdata.core.data.wait_events.ticks import (
     _current_range_metric,
     _current_spread_metric,
     _current_volume_metric,
-    _finite_number,
     _market_price_points,
     _price_change_baseline_samples,
     _range_baseline_samples,
     _resolve_market_volume_source,
+    _row_float,
     _row_int,
     _row_value,
     _slice_ticks_from_epoch,
     _spread_baseline_samples,
+    _tick_clock,
     _tick_instant,
     _tick_price,
     _volume_baseline_samples,
     _volume_metric_for_ticks,
     _zscore,
 )
+from mtdata.utils.freshness import QUOTE_STALE_SECONDS
 
 _MARKET_EVENT_TYPES = {
     "price_change",
@@ -613,7 +615,7 @@ def _evaluate_stop_threat(
     for row in positions:
         if not _matches_account_filters(row, spec, gateway=gateway):
             continue
-        stop_price = _finite_number(_row_value(row, "sl"))
+        stop_price = _row_float(row, "sl")
         if stop_price is None or float(stop_price) <= 0.0:
             continue
         side = _row_side(row, gateway=gateway)
@@ -670,7 +672,7 @@ def _latest_market_price(
     side: Optional[str],
     fallback_row: Any,
 ) -> Optional[float]:
-    ticks = list((market_data or {}).get("ticks", []))
+    ticks = (market_data or {}).get("ticks", [])
     effective_source = price_source
     if effective_source == "auto":
         if side == "buy":
@@ -678,20 +680,23 @@ def _latest_market_price(
         elif side == "sell":
             effective_source = "bid"
     if ticks:
-        price = _tick_price(ticks[-1], source=effective_source)
-        if price is not None:
-            return float(price)
-    # MT5's current price is a side-aware fallback only for automatic
-    # selection. The order/position entry price is never a market quote.
+        observed = market_data.get("observed_epoch")
+        if observed is not None:
+            clock = _tick_clock(ticks[-1])
+            if clock is None or not 0 <= observed - clock[1] / 1000 <= QUOTE_STALE_SECONDS:
+                return None
+        return _tick_price(ticks[-1], source=effective_source)
+    # A live account row can supply an automatic price in the absence of
+    # ticks, but cannot override stale or invalid quote evidence.
     if price_source == "auto":
-        value = _finite_number(_row_value(fallback_row, "price_current"))
+        value = _row_float(fallback_row, "price_current")
         if value is not None and value > 0:
             return value
     return None
 
 def _order_reference_price(row: Any) -> Optional[float]:
     for key in ("price_open", "price"):
-        value = _finite_number(_row_value(row, key))
+        value = _row_float(row, key)
         if value is not None and value > 0:
             return float(value)
     return None
