@@ -148,3 +148,27 @@ def test_string_false_overwrites_the_intended_column_only():
     assert added == []
     assert frame.open.tolist() == [1., 2., 2.]
     assert frame.close.tolist() == [10., 9., 11.]
+
+
+@pytest.mark.parametrize("method,name", [
+    ("stl", "component"), ("gaussian", "mode"), ("savgol", "mode"),
+    ("preaverage", "space"), ("wavelet", "mode"), ("wavelet_packet", "mode"),
+])
+def test_method_choices_are_declared_and_validated_before_dispatch(method, name):
+    row = next(row for row in get_denoise_methods_data()["methods"] if row["method"] == method)
+    parameter = next(p for p in row["params"] if p["name"] == name)
+    assert parameter["default"] in parameter["choices"]
+    for choice in parameter["choices"]:
+        spec = normalize_denoise_spec({"method": method, "causality": "zero_phase", name: choice.upper()})
+        assert spec["params"][name] == choice
+    for value in (False, ["trend"], "mistyped"):
+        with pytest.raises(DenoiseParameterError, match=name):
+            denoise_series(pd.Series([1.]), method, {name: value}, "zero_phase")
+
+
+@pytest.mark.parametrize("method", ["wavelet", "wavelet_packet"])
+def test_unknown_or_continuous_wavelets_cannot_silently_return_the_input(method):
+    pytest.importorskip("pywt")
+    for name in ("morl", "nonexistent", None):
+        with pytest.raises(DenoiseParameterError, match="discrete"):
+            denoise_series(pd.Series(np.arange(64.)), method, {"wavelet": name}, "zero_phase")

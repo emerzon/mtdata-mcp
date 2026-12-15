@@ -9,7 +9,13 @@ import pandas as pd
 from ..ohlcv import observed_real, select_ohlcv_volume
 from . import filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
-from .parameters import validate_counts, validate_scalars, validate_selection
+from .parameters import (
+    PARAMETER_CHOICES,
+    validate_choices,
+    validate_counts,
+    validate_scalars,
+    validate_selection,
+)
 
 
 class DenoiseCausalityError(ValueError):
@@ -777,6 +783,18 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
                                     "accepted parameters: " + (", ".join(sorted(allowed)) or "none"))
     validate_counts(method, normalized)
     validate_scalars(method, normalized, allowed)
+    validate_choices(method, normalized)
+    if method in {"wavelet", "wavelet_packet"}:
+        raw = normalized["wavelet"]
+        name = raw.strip().lower() if isinstance(raw, str) else ""
+        try:
+            if not name:
+                raise ValueError
+            if filters.wavelet._pywt is not None:
+                filters.wavelet._pywt.Wavelet(name)
+        except (TypeError, ValueError) as exc:
+            raise DenoiseParameterError(method, "wavelet", raw, "a discrete PyWavelets wavelet name") from exc
+        normalized["wavelet"] = name
     if method in {"vmd", "emd", "eemd", "ceemdan"}:
         validate_selection(method, normalized)
     if method == "ema":
@@ -861,6 +879,8 @@ def get_denoise_methods_data() -> Dict[str, Any]:
                 "type": _param_type(default),
                 "default": deepcopy(default),
             }
+            if choices := PARAMETER_CHOICES.get((method, name)):
+                definition["choices"] = list(choices)
             if method == "stl" and name == "period":
                 definition.update(type="integer", required=True, minimum=2)
             if method == "ssa" and name == "components":

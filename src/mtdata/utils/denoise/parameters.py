@@ -23,6 +23,26 @@ _INTERVALS = {
     "cutoff_ratio": (0., 1.), "beta": (0., 2.), "leak": (0., 1.),
     "lambda_": (0.9, 0.999), "mu": (1e-4, 1.5),
 }
+_THRESHOLD_MODES = ("soft", "hard", "greater", "less", "garrote", "garotte")
+PARAMETER_CHOICES = {
+    ("preaverage", "space"): ("level", "log"),
+    ("stl", "component"): ("trend", "seasonal", "resid", "trend+seasonal", "trend_seasonal", "trend+resid", "trend_resid"),
+    ("savgol", "mode"): ("interp", "mirror", "constant", "nearest", "wrap"),
+    ("gaussian", "mode"): ("nearest", "reflect", "constant", "mirror", "wrap", "grid-mirror", "grid-constant", "grid-wrap"),
+    ("wavelet", "mode"): _THRESHOLD_MODES,
+    ("wavelet_packet", "mode"): _THRESHOLD_MODES,
+}
+
+
+def validate_choices(method: str, params: dict[str, Any]) -> None:
+    for name, raw in params.items():
+        choices = PARAMETER_CHOICES.get((method, name))
+        if choices is None:
+            continue
+        value = raw.strip().lower() if isinstance(raw, str) else ""
+        if value not in choices:
+            raise DenoiseParameterError(method, name, raw, "one of " + ", ".join(choices))
+        params[name] = value
 
 
 def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, Any]) -> None:
