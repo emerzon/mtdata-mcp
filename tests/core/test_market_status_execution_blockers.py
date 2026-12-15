@@ -10,6 +10,24 @@ from mtdata.core import market_status
 from mtdata.core._mcp_tools import shape_public_tool_output
 
 
+@pytest.mark.parametrize("query", ["EURUSDm", " EURUSDm,eurusdm, ", "EURUSDm,US500.cash"])
+def test_status_preserves_terminal_spelling_without_symbol_discovery(monkeypatch, query):
+    queries = []
+
+    def info(symbol):
+        queries.append(symbol)
+        return SimpleNamespace(name=symbol, trade_mode=4) if symbol in {"EURUSDm", "US500.cash"} else None
+
+    gateway = SimpleNamespace(
+        ensure_connection=lambda: None, symbol_info=info, symbol_info_tick=lambda _: None,
+        copy_rates_range=lambda *args: [], SYMBOL_TRADE_MODE_FULL=4,
+    )
+    monkeypatch.setattr(market_status, "create_mt5_gateway", lambda **kw: gateway)
+    result = unwrap(market_status.market_status)(symbol=query)
+    assert result["success"] is True
+    assert queries == (["EURUSDm", "US500.cash"] if "US500" in query else ["EURUSDm"])
+
+
 @pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 def test_market_status_counts_permissions_before_compaction(monkeypatch, detail):
     def status(symbol, **kwargs):

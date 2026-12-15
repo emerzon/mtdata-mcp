@@ -952,6 +952,19 @@ def _symbol_market_now(
     return "utc", "UTC", format_datetime_utc(now_utc)
 
 
+def _status_symbol_info(gateway: Any, requested: str) -> Tuple[str, Any]:
+    name = resolve_broker_symbol_name(requested, gateway=gateway)
+    info = gateway.symbol_info(name)
+    if info is None and name == requested and requested.islower():
+        # Plain lowercase shorthand when broker discovery is unavailable.
+        name = requested.upper()
+        info = gateway.symbol_info(name)
+    broker_name = getattr(info, "name", None)
+    if isinstance(broker_name, str) and broker_name.casefold() == name.casefold():
+        name = broker_name
+    return name, info
+
+
 def _check_symbol_market_status(
     symbol: str,
     *,
@@ -971,12 +984,7 @@ def _check_symbol_market_status(
     except MT5ConnectionError as exc:
         return {"error": str(exc)}
 
-    symbol_name = resolve_broker_symbol_name(
-        symbol_input.upper(),
-        gateway=mt5_gateway,
-    )
-
-    info = mt5_gateway.symbol_info(symbol_name)
+    symbol_name, info = _status_symbol_info(mt5_gateway, symbol_input)
     if info is None:
         return {"error": f"Symbol {symbol_name} not found"}
 
@@ -1253,10 +1261,10 @@ def _split_market_status_symbols(symbols: str) -> List[str]:
     seen = set()
     out: List[str] = []
     for part in str(symbols or "").split(","):
-        symbol = part.strip().upper()
-        if symbol and symbol not in seen:
+        symbol = part.strip()
+        if symbol and symbol.casefold() not in seen:
             out.append(symbol)
-            seen.add(symbol)
+            seen.add(symbol.casefold())
     return out
 
 
@@ -1608,6 +1616,10 @@ def market_status(  # noqa: C901
                 region=region,
             )
             symbol_list = _split_market_status_symbols(str(symbol))
+            if not symbol_list:
+                return build_error_payload(
+                    "symbol cannot be empty.", code="invalid_market_status_scope", operation="market_status",
+                )
             if len(symbol_list) > 1:
                 batch_result = _check_symbol_market_status_batch(
                     symbol_list,
@@ -1620,7 +1632,7 @@ def market_status(  # noqa: C901
                     batch_result["warnings"] = symbol_warnings
                 return attach_mt5_source(batch_result, gateway=mt5_gateway)
             result = _check_symbol_market_status(
-                str(symbol),
+                symbol_list[0],
                 detail=detail_mode,
                 timezone_display=timezone_display_mode,
                 gateway=mt5_gateway,
