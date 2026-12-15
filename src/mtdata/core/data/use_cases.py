@@ -1307,7 +1307,7 @@ def _apply_range_limit_cap(  # noqa: C901
         result["pagination"] = pagination
     else:
         result["truncation"]["excluded_count"] = None
-        if start_anchored and query.get("provider_end_bounded"):
+        if start_anchored and not end:
             warning = (
                 f"The start-only range reached limit={limit_value} before its "
                 "implied end at the current time; returned the earliest matching "

@@ -624,7 +624,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         """Only start_datetime provided."""
         t1 = datetime(2025, 1, 1, tzinfo=_UTC)
         mock_parse.return_value = t1
-        rates = _make_rates(5, base_ts=t1.timestamp() + 600)
+        # Five displayed rows plus the observed continuation.
+        rates = _make_rates(6, base_ts=t1.timestamp() + 600)
         mock_range.return_value = rates
         diagnostics = {}
         result, err = _fetch_rates_with_warmup(

@@ -244,6 +244,9 @@ def real_candle_pages(monkeypatch):
         bound = end.replace(tzinfo=timezone.utc) if end.tzinfo is None else end
         return [row for row in rows if row["time"] <= bound.timestamp()][-count:]
 
+    def range_provider(_symbol, _timeframe, start, end):
+        return [row for row in rows if start.timestamp() <= row["time"] <= end.timestamp()]
+
     def set_history(opens):
         rows.clear()
         rows.extend({
@@ -264,12 +267,43 @@ def real_candle_pages(monkeypatch):
     monkeypatch.setattr(candles, "get_symbol_info_cached", lambda _symbol: info)
     monkeypatch.setattr(candles, "_symbol_ready_guard", guard)
     monkeypatch.setattr(candles, "_mt5_copy_rates_from", provider)
+    monkeypatch.setattr(candles, "_mt5_copy_rates_range", range_provider)
     monkeypatch.setattr(candles, "_resolve_live_bar_reference_epoch", lambda *_args: datetime(2026, 9, 1, tzinfo=timezone.utc).timestamp())
     monkeypatch.setattr(candles, "describe_mt5_time_normalization", lambda **kwargs: {})
     monkeypatch.setattr(query, "_broker_calendar_timezone", lambda *_args: broker_tz)
     monkeypatch.setattr(candles, "_broker_calendar_timezone", lambda *_args: broker_tz)
     monkeypatch.setattr(time_utils, "_broker_calendar_timezone", lambda *_args: broker_tz)
     return set_history, fetch
+
+
+@pytest.mark.parametrize("end", [None, "2026-05-05T12:00:00Z"])
+@pytest.mark.parametrize("include_incomplete", [False, True])
+def test_forward_page_expands_through_duplicates_and_closures(real_candle_pages, end, include_incomplete):
+    set_history, fetch = real_candle_pages
+    rows = set_history(["2026-05-01T08:00:00Z", "2026-05-01T09:00:00Z", "2026-05-01T10:00:00Z",
+                        "2026-05-04T08:00:00Z", "2026-05-04T09:00:00Z"])
+    rows.insert(1, {**rows[0], "high": float("nan")})
+    request = DataFetchCandlesRequest(
+        symbol="EURUSD", timeframe="H1", start="2026-05-01T08:00:00Z", end=end,
+        limit=2, include_incomplete=include_incomplete, allow_stale=True,
+    )
+    first = fetch(request)
+    assert [item["time"] for item in first["data"]] == ["2026-05-01T09:00Z", "2026-05-01T10:00Z"]
+    second = fetch(request.model_copy(update={"cursor": first["pagination"]["next_cursor"]}))
+    assert [item["time"] for item in second["data"]] == ["2026-05-04T08:00Z", "2026-05-04T09:00Z"]
+    assert second["pagination"]["has_more"] is False
+    assert second["pagination"]["total"] == 4
+
+
+def test_start_only_full_page_without_lookahead_finishes_at_snapshot(real_candle_pages):
+    set_history, fetch = real_candle_pages
+    set_history(["2026-05-01T08:00:00Z", "2026-05-01T09:00:00Z"])
+    result = fetch(DataFetchCandlesRequest(
+        symbol="EURUSD", timeframe="H1", start="2026-05-01T08:00:00Z", limit=2, allow_stale=True,
+    ))
+    assert len(result["data"]) == 2
+    assert result["range_complete"] is True
+    assert not result.get("pagination", {}).get("has_more")
 
 
 def _collect_reverse_pages(fetch, request):

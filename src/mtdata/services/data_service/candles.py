@@ -765,6 +765,37 @@ def _fetch_rates_with_warmup(  # noqa: C901
             })
         return filtered
 
+    def _fetch_forward(candidate_end: datetime, upper: datetime, anchor: datetime):
+        # A public page needs one actual lookahead bar. Analytical history
+        # callers without pagination only need the requested sample.
+        required = candles + int(diagnostics is not None)
+        while True:
+            result = _copy_rates_range(from_date_internal, candidate_end)
+            if result is None:
+                return None
+            bounded = candidate_end < upper
+            qualifying = 0
+            if bounded or not end_datetime:
+                qualifying = _eligible_range_count(
+                    result, timeframe, start_datetime, end_datetime,
+                    include_incomplete=include_incomplete, snapshot=snapshot,
+                )
+            if qualifying >= required or not bounded:
+                if diagnostics is not None:
+                    diagnostics["range_fetch"].update({
+                        # Two-sided windows retain the full provider prefix;
+                        # only a one-sided trim hides its lookahead row.
+                        "provider_bounded": not end_datetime and qualifying > candles,
+                        "provider_end": _format_time_minimal(_utc_epoch_seconds(candidate_end)),
+                        "provider_end_bounded": bounded,
+                    })
+                return result
+            # Closed sessions and rejected corrections consume calendar time.
+            # Expand to the frozen cutoff even for long, sparse ranges.
+            elapsed = max(seconds_per_bar, (candidate_end - anchor).total_seconds())
+            remaining = (upper - anchor).total_seconds()
+            candidate_end = upper if 2 * elapsed >= remaining else anchor + timedelta(seconds=2 * elapsed)
+
     if diagnostics is not None:
         diagnostics.pop("freshness", None)
     if start_datetime and end_datetime:
@@ -836,38 +867,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                 to_date,
                 from_date_internal + timedelta(seconds=initial_span_seconds),
             )
-            result = None
-            for _ in range(20):
-                result = _copy_rates_range(
-                    from_date_internal,
-                    candidate_end,
-                )
-                if result is None:
-                    return None
-                qualifying = sum(
-                    1
-                    for row in result
-                    if (epoch := _rate_row_epoch(row)) is not None
-                    and epoch >= _utc_epoch_seconds(from_date)
-                )
-                if qualifying >= candles + extra_bars or candidate_end >= to_date:
-                    if diagnostics is not None:
-                        diagnostics["range_fetch"]["provider_end"] = (
-                            _format_time_minimal(_utc_epoch_seconds(candidate_end))
-                        )
-                        diagnostics["range_fetch"]["provider_end_bounded"] = (
-                            candidate_end < to_date
-                        )
-                    return result
-                elapsed = max(
-                    seconds_per_bar,
-                    (candidate_end - from_date_internal).total_seconds(),
-                )
-                candidate_end = min(
-                    to_date,
-                    from_date_internal + timedelta(seconds=elapsed * 2),
-                )
-            return result
+            return _fetch_forward(candidate_end, to_date, from_date_internal)
 
     elif start_datetime:
         from_date, from_date_error = _parse_fetch_datetime_arg(
@@ -902,11 +902,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
         # A start-only query defaults to "the first N bars from start".
         # `--selection last_n` instead keeps the latest N bars since start.
         span_seconds = seconds_per_bar * max(requested_rows * 3, requested_rows + 7)
-        to_date = (
-            now_utc
-            if last_n_requested
-            else min(now_utc, scan_start + timedelta(seconds=span_seconds))
-        )
+        to_date = now_utc
+        if not last_n_requested and span_seconds < (now_utc - scan_start).total_seconds():
+            to_date = scan_start + timedelta(seconds=span_seconds)
         expected_end_ts = _utc_epoch_seconds(now_utc)
         if diagnostics is not None:
             diagnostics["range_fetch"] = {
@@ -925,50 +923,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
         def _fetch():
             if last_n_requested:
                 return _fetch_trailing(now_utc, from_date_internal)
-            # Closed sessions consume calendar time without producing rows.
-            # Expand only when the bounded response cannot satisfy the first-N
-            # contract, stopping at the present rather than guessing a fixed
-            # weekend/holiday allowance.
-            candidate_end = to_date
-            result = None
-            while True:
-                result = _copy_rates_range(from_date_internal, candidate_end)
-                if result is None:
-                    return None
-                qualifying = sum(
-                    1
-                    for row in result
-                    if (epoch := _rate_row_epoch(row)) is not None
-                    and epoch >= _utc_epoch_seconds(from_date)
-                )
-                if qualifying >= candles or candidate_end >= now_utc:
-                    if diagnostics is not None:
-                        provider_end_bounded = candidate_end < now_utc
-                        diagnostics["range_fetch"].update(
-                            {
-                                "provider_bounded": bool(
-                                    provider_end_bounded and qualifying >= candles
-                                ),
-                                "provider_end": _format_time_minimal(
-                                    _utc_epoch_seconds(candidate_end)
-                                ),
-                                "provider_end_bounded": provider_end_bounded,
-                            }
-                        )
-                    return result
-                elapsed = max(
-                    seconds_per_bar,
-                    (candidate_end - scan_start).total_seconds(),
-                )
-                remaining = max(
-                    0.0,
-                    (now_utc - scan_start).total_seconds(),
-                )
-                next_elapsed = min(remaining, elapsed * 2)
-                next_end = scan_start + timedelta(seconds=next_elapsed)
-                if next_end <= candidate_end:
-                    return result
-                candidate_end = next_end
+            return _fetch_forward(to_date, now_utc, scan_start)
 
     elif end_datetime:
         to_date, to_date_error = _parse_fetch_datetime_arg(
