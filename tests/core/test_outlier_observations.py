@@ -42,3 +42,12 @@ def test_zero_scale_still_detects_real_spikes_with_partial_bar_data():
     assert volume["fields"] == ["volume"]
     assert "return" not in volume["field_scores"]
     assert volume["open"] is None and volume["close"] is None
+
+
+@pytest.mark.parametrize("method", ["mad", "iqr"])
+def test_zero_scale_spikes_do_not_borrow_the_requested_threshold(method):
+    result = _detect([100] * 21, method, fields="return,volume")
+    spike, = result["items"]
+    assert spike["fields"] == spike["unbounded_fields"] == ["volume"]
+    assert spike["score"] is None
+    assert spike["field_scores"] == {"volume": None, "return": 0}

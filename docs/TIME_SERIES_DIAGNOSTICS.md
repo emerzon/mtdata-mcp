@@ -43,6 +43,9 @@ mtdata-cli outliers_detect EURUSD --timeframe H1 --lookback 500 --score-fields r
 ```
 
 Use `--detail full` to include field-level scores and OHLC values for each flagged bar.
+If a field normally stays flat, its MAD or IQR can be zero. A spike still
+appears in `unbounded_fields` and counts as an outlier. Its `score` is `null`
+because there is no finite scale for measuring the spike.
 
 ## Volatility Term Structure
 

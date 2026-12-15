@@ -869,7 +869,7 @@ def outliers_detect(
         max_scores = score_frame.max(axis=1, skipna=True)
         flagged = frame.loc[max_scores >= float(threshold)].copy()
         flagged["_score"] = max_scores.loc[flagged.index]
-        flagged = flagged.sort_values("_score", ascending=False).head(int(limit))
+        flagged = flagged.sort_values("_score", ascending=False, kind="stable").head(int(limit))
         rows: List[Dict[str, Any]] = []
         full = normalize_output_verbosity_detail(detail, default="compact") == "full"
 
@@ -889,7 +889,7 @@ def outliers_detect(
                 for field in requested
             }
             field_scores = {
-                field: round(score if math.isfinite(score) else float(threshold), 4)
+                field: round(score, 4) if math.isfinite(score) else None
                 for field, score in raw_field_scores.items()
                 if not math.isnan(score)
             }
@@ -899,13 +899,17 @@ def outliers_detect(
                     datetime.fromtimestamp(float(bar["time"]), tz=timezone.utc),
                     timespec="auto",
                 ),
-                "score": round(raw_score if math.isfinite(raw_score) else float(threshold), 4),
+                "score": round(raw_score, 4) if math.isfinite(raw_score) else None,
                 "fields": [
                     field
                     for field, score in raw_field_scores.items()
                     if not math.isnan(score) and score >= float(threshold)
                 ],
             }
+            if math.isinf(raw_score):
+                item["unbounded_fields"] = [
+                    field for field, score in raw_field_scores.items() if math.isinf(score)
+                ]
             if bool(session_gap_mask.get(index, False)):
                 item["session_gap"] = True
             if full:
