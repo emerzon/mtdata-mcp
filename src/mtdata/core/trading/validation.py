@@ -437,6 +437,15 @@ def _retcode_is_accepted(
         return False
 
 
+def _ambiguous_trade_retcode(mt5: Any, retcode: Any) -> bool:
+    """A timeout or unreadable reply cannot establish rejection."""
+    try:
+        code = exact_integer(retcode)
+    except ValueError:
+        return True
+    return code == _safe_int_attr(mt5, "TRADE_RETCODE_TIMEOUT", 10012)
+
+
 def _trade_execution_status(mt5: Any, retcode: Any) -> str:
     """Classify an accepted MT5 response without overstating completion."""
     try:

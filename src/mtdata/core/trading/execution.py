@@ -614,7 +614,7 @@ def _modify_position(  # noqa: C901
                 mt5,
                 request,
             )
-            if result is None:
+            if validation._ambiguous_trade_retcode(mt5, getattr(result, "retcode", None)):
                 out = {
                     "error": (
                         "Position modification outcome is unknown; the broker may "
@@ -1139,7 +1139,7 @@ def _modify_pending_order(  # noqa: C901
                 mt5,
                 request,
             )
-            if result is None:
+            if validation._ambiguous_trade_retcode(mt5, getattr(result, "retcode", None)):
                 out = {
                     "error": (
                         "Pending-order modification outcome is unknown; the broker "
@@ -1478,6 +1478,9 @@ def _execute_single_close(  # noqa: C901
                 attempts[-1]["comment_fallback"] = attempt_comment_fallback
             if validation._retcode_is_accepted(mt5, retcode_val):
                 break
+            if validation._ambiguous_trade_retcode(mt5, retcode_val):
+                stop_retries = True
+                break
             if retcode_val in invalid_fill_codes:
                 break
             if retcode_val not in price_changed_codes or price_retry_count >= 3:
@@ -1526,7 +1529,7 @@ def _execute_single_close(  # noqa: C901
             "attempts": attempts,
             "last_error": last_send_error,
         }
-        if result is None and attempts:
+        if attempts and validation._ambiguous_trade_retcode(mt5, getattr(result, "retcode", None)):
             fail_result.update(
                 {
                     "error": (
@@ -2637,7 +2640,7 @@ def _cancel_pending(  # noqa: C901
                     mt5,
                     request,
                 )
-                if result is None:
+                if validation._ambiguous_trade_retcode(mt5, getattr(result, "retcode", None)):
                     result_entry = {
                         "ticket": order.ticket,
                         "error": (

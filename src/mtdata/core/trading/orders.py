@@ -615,7 +615,9 @@ def _send_order_with_fill_mode_retry(
             # Trying another fill mode is safe only when the broker explicitly
             # rejected the requested mode. Other failures, especially timeout,
             # may have accepted the order despite the missing/negative reply.
-            if retcode not in invalid_fill_codes and retcode not in price_changed_codes:
+            if validation._ambiguous_trade_retcode(mt5, retcode) or (
+                retcode not in invalid_fill_codes and retcode not in price_changed_codes
+            ):
                 return result, last_error, attempts, last_request
             should_retry_same_fill = (
                 retcode in price_changed_codes
@@ -945,12 +947,10 @@ def _submit_order_request(
     retcode = _order_result_value(result, "retcode")
     if not validation._retcode_is_accepted(mt5, retcode):
         error_message = base_error
-        ambiguous = retcode == validation._safe_int_attr(
-            mt5, "TRADE_RETCODE_TIMEOUT", 10012
-        )
+        ambiguous = validation._ambiguous_trade_retcode(mt5, retcode)
         if ambiguous:
             error_message = (
-                "Order submission timed out; the broker may have accepted the request. "
+                "Order submission outcome is unknown; the broker may have accepted the request. "
                 "Do not retry without reconciling open orders and positions."
             )
         invalid_comment = comments._invalid_comment_error_text(result, last_error)

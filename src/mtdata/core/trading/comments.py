@@ -270,11 +270,7 @@ def _send_order_with_comment_fallback(mt5: Any, request: Dict[str, Any]) -> tupl
                 alt_last_error,
             )
 
-        if alt_retcode == validation._safe_int_attr(
-            mt5,
-            "TRADE_RETCODE_TIMEOUT",
-            10012,
-        ):
+        if validation._ambiguous_trade_retcode(mt5, alt_retcode):
             fallback_info.update(
                 {
                     "strategy": strategy,

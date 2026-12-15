@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from mtdata.core.trading import comments, common, validation
+from mtdata.core.trading import comments, common, execution, orders, validation
 
 
 @pytest.mark.parametrize("code", [10009.1, "10009.000000000000000001", float("inf"), True, None])
@@ -37,3 +37,40 @@ def test_sticky_comment_error_never_resubmits_an_unrelated_or_ambiguous_send(cod
     assert fallback is None
     assert last_error[1] == 'Invalid "comment" argument'
     broker.order_send.assert_called_once()
+
+
+def _broker(**reply):
+    response = SimpleNamespace(**{
+        "retcode": 10009, "order": 23, "deal": 41, "price": 100., "volume": .1,
+        "profit": 5., "comment": "Done", **reply,
+    })
+    return SimpleNamespace(
+        TRADE_ACTION_DEAL=1, ORDER_TIME_GTC=0, order_send=Mock(return_value=response),
+        symbol_info_tick=Mock(return_value=SimpleNamespace(bid=100., ask=101.)),
+        last_error=lambda: (1, 'Invalid "comment" argument'), retcode_name=str,
+        history_deals_get=Mock(return_value=[]),
+    )
+
+
+def _close(broker):
+    return execution._execute_single_close(
+        broker, SimpleNamespace(ticket=7, type=0, volume=.2, symbol="EURUSD", price_open=95.),
+        requested_volume=.1, position_volume_before=.2, remaining_volume_estimate=.1,
+        deviation=20, comment="test", fill_modes=[0, 1], require_live_quote=False,
+    )
+
+
+@pytest.mark.parametrize("retcode", [10012, "10012", None, 10009.5])
+def test_ambiguous_close_and_place_replies_require_reconciliation(retcode):
+    close_broker = _broker(retcode=retcode, comment="Timeout")
+    close = _close(close_broker)
+    close_broker.order_send.assert_called_once()
+    place_broker = _broker(retcode=retcode, comment="Timeout")
+    outcome, failure = orders._submit_order_request(
+        place_broker, {"type_filling": 0}, base_error="Rejected", invalid_comment_error="Invalid comment",
+    )
+    place_broker.order_send.assert_called_once()
+    assert outcome is None
+    for result in (close, failure):
+        assert result["error_code"] == "order_send_ambiguous"
+        assert result["ambiguous"] is True
