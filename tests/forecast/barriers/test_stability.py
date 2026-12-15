@@ -9,6 +9,8 @@ from ._helpers import _BarrierTestBase
 
 class TestStability(_BarrierTestBase):
     def test_grid_full_window_replays_all_seeds_and_draws(self):
+        returns = np.random.default_rng(42).normal(0, 0.001, 500)
+        self._set_barrier_history(pd.DataFrame({"close": np.exp(np.cumsum(returns))}))
         result = forecast_barrier_optimize(
             "BTCUSD", horizon=12, as_of="2025-01-01", viable_only=False,
             params={"calibration_windows": [100, 500], "n_sims": 150, "n_seeds": 3,

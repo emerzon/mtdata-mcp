@@ -759,7 +759,7 @@ def _evaluate_barrier_candidate(
     prob_tp_strict = n_wins / sims_total
     prob_sl_strict = n_losses / sims_total
     prob_same_bar = n_ties / sims_total
-    prob_no_hit = max(0.0, 1.0 - prob_tp_strict - prob_sl_strict - prob_same_bar)
+    prob_no_hit = (sims_total - n_wins - n_losses - n_ties) / sims_total
     resolved = resolve_same_bar_probabilities(
         tp_strict=prob_tp_strict,
         sl_strict=prob_sl_strict,
