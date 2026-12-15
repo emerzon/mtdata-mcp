@@ -124,6 +124,17 @@ def _table_from_rows(headers: List[str], rows: List[List[Any]]) -> Dict[str, Any
         "count": len(items),
     }
 
+
+def _unique_mapping(pairs: list[tuple[Any, Any]]) -> Dict[str, Any]:
+    result = {}
+    for raw_key, value in pairs:
+        key = str(raw_key)
+        if key in result:
+            raise ValueError(f"Duplicate mapping key: {key!r}.")
+        result[key] = value
+    return result
+
+
 def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
     """Parse params/features provided as dict, JSON string, or k=v pairs into a dict.
 
@@ -143,21 +154,12 @@ def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
             return {}
         if s.startswith(('{', '[')):
             try:
-                parsed = json.loads(s)
+                parsed = json.loads(s, object_pairs_hook=_unique_mapping)
                 if isinstance(parsed, dict):
                     return dict(parsed)
                 # Accept list-of-pairs JSON (e.g., [["k","v"],["k2","v2"]])
-                if isinstance(parsed, list):
-                    out_pairs: Dict[str, Any] = {}
-                    ok = True
-                    for item in parsed:
-                        if isinstance(item, (list, tuple)) and len(item) == 2:
-                            out_pairs[str(item[0])] = item[1]
-                        else:
-                            ok = False
-                            break
-                    if ok:
-                        return out_pairs
+                if isinstance(parsed, list) and all(isinstance(item, list) and len(item) == 2 for item in parsed):
+                    return _unique_mapping(parsed)
                 raise ValueError("JSON mapping input must be an object or list of pairs.")
             except json.JSONDecodeError as exc:
                 raise ValueError(f"Malformed JSON mapping: {exc.msg}.") from exc

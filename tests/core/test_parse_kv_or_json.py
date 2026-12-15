@@ -23,6 +23,15 @@ class TestParseKvOrJson(unittest.TestCase):
         out = parse_kv_or_json('[["a", 1], ["b", "x"]]')
         self.assertEqual(out, {"a": 1, "b": "x"})
 
+    def test_duplicate_mapping_keys_cannot_override_other_values(self):
+        for text in (
+            'a=1 a=2', '{"a":1,"a":2}', '{"params":{"a":1,"a":2}}',
+            '[["a",1],["a",2]]', '[[1,4],["1",2]]',
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Duplicate mapping key"):
+                parse_kv_or_json(text)
+        self.assertEqual(parse_kv_or_json('{"a":1,"params":{"a":2}}'), {"a": 1, "params": {"a": 2}})
+
     def test_kv_string_equals(self):
         out = parse_kv_or_json("a=1 b=x")
         self.assertEqual(out, {"a": 1, "b": "x"})
