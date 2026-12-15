@@ -88,3 +88,34 @@ def test_broker_suffix_and_external_factor_do_not_consume_a_candidate_slot():
     ), gateway)
     assert result["factor"]["source"] == "EURUSD.pro"
     assert {row["symbol"] for row in result["rankings"]} == {"GBPUSD.pro", "USDJPY.pro"}
+
+
+def test_rank_stability_replays_each_past_fit_without_the_latest_shock():
+    gateway = HistoricalGateway()
+    frame = gateway.frames["EURUSD"]
+    frame.loc[frame.index == 219, ["open", "high", "low", "close"]] *= 1.2
+
+    def replay(offset):
+        cutoff = datetime.fromtimestamp(gateway.cutoff - offset * 3600, tz=timezone.utc)
+        result = rank_relative_strength(MarketRelativeStrengthRequest(
+            symbols="EURUSD,GBPUSD,USDJPY", as_of=cutoff.isoformat(), detail="full",
+            horizons=[5, 15], weights=[0.5, 0.5], volatility_lookback=20,
+        ), gateway)
+        return {row["symbol"]: row for row in result["rankings"]}
+
+    history = [replay(offset) for offset in (0, 5, 10)]
+    for symbol, row in history[0].items():
+        ranks = [snapshot[symbol]["rank"] for snapshot in history]
+        assert row["temporal_rank_stability"] == pytest.approx(1 - np.std(ranks) / 2)
+
+
+def test_short_factor_overlap_cannot_pass_as_long_momentum():
+    gateway = HistoricalGateway()
+    frame = gateway.frames["GBPUSD"]
+    frame.loc[frame.index < 170, "time"] -= 3600 * 500
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,GBPUSD", as_of="2025-01-15T12:00:00Z", horizons=[80],
+        weights=[1], volatility_lookback=20,
+    ), gateway)
+    assert result["empty_reason"] == "insufficient_factor_alignment"
+    assert result["empty_reason_details"]["required_aligned_observations"] == 80

@@ -255,6 +255,10 @@ temporal rank stability, live spread, per-symbol bar/alignment windows, and
 data-coverage exclusions. Standardized robust z-scores and rank percentiles
 require at least 10 scored symbols; smaller universes keep ordinal ranks,
 withhold unbounded z-scores, and add a `universe_sensitivity` warning.
+Every horizon needs its full number of aligned returns. Rank stability
+compares today's basket with the same symbols 5 and 10 observations earlier,
+refitting the benchmark exposure and volatility at each cutoff. A comparison
+needs complete histories for the whole basket; without one, stability is null.
 `limit` is a global output cap split between the strongest and
 weakest tails; odd limits assign the extra row to leaders. Full detail exposes
 the same bounded selection as `rankings`, not an unbounded universe dump.

@@ -180,7 +180,7 @@ def _relative_strength_empty_diagnostics(
             and item.get("data_window", {}).get("aligned_observations") is not None
         ]
         maximum = max(aligned_counts) if aligned_counts else 0
-        required = int(request.volatility_lookback)
+        required = max(request.volatility_lookback, max(request.horizons))
         out["empty_reason_details"] = {
             "maximum_aligned_observations": maximum,
             "required_aligned_observations": required,
@@ -191,7 +191,7 @@ def _relative_strength_empty_diagnostics(
         )
         out["remediation"] = (
             "Use symbols with overlapping trading sessions, choose a compatible "
-            "timeframe, or reduce --volatility-lookback while retaining enough data."
+            "timeframe, or shorten --horizons or --volatility-lookback."
         )
     elif dominant == "insufficient_history":
         out["message"] = "No symbols had sufficient completed-bar history."
@@ -544,7 +544,7 @@ def rank_relative_strength(  # noqa: C901
     explicit_factor = returns[benchmark_symbol] if benchmark_symbol else None
     rows = []
     aligned_epoch_windows: Dict[str, tuple[float, float]] = {}
-    score_parts: Dict[int, Dict[str, float]] = {h: {} for h in request.horizons}
+    required_alignment = max(request.volatility_lookback, max(request.horizons))
     stability_parts: Dict[int, Dict[int, Dict[str, float]]] = {offset: {h: {} for h in request.horizons} for offset in (0, 5, 10)}
     for symbol, bars in scoring_histories.items():
         own = _log_close_returns(bars).dropna()
@@ -563,7 +563,7 @@ def rank_relative_strength(  # noqa: C901
                     "aligned_observations": int(len(aligned)),
                 }
             )
-        if len(aligned) < request.volatility_lookback:
+        if len(aligned) < required_alignment:
             skipped.append(
                 {
                     "symbol": symbol,
@@ -572,22 +572,27 @@ def rank_relative_strength(  # noqa: C901
                 }
             )
             continue
-        cov = aligned["own"].tail(request.volatility_lookback).cov(aligned["factor"].tail(request.volatility_lookback))
-        variance = aligned["factor"].tail(request.volatility_lookback).var()
-        beta = float(cov / variance) if variance and variance > 0 else 0.0
-        residual = aligned["own"] - beta * aligned["factor"]
-        vol = float(residual.tail(request.volatility_lookback).std())
         raw_momentum = {}
         residual_momentum = {}
-        for horizon in request.horizons:
-            raw_value = float(aligned["own"].tail(horizon).sum())
-            residual_value = float(residual.tail(horizon).sum())
-            raw_momentum[str(horizon)] = raw_value
-            residual_momentum[str(horizon)] = residual_value
-            score_parts[horizon][symbol] = residual_value / max(vol * math.sqrt(horizon), 1e-12)
-            for offset in stability_parts:
-                if len(residual) >= horizon + offset:
-                    stability_parts[offset][horizon][symbol] = float(residual.iloc[: len(residual) - offset].tail(horizon).sum()) / max(vol * math.sqrt(horizon), 1e-12)
+        # Refit beta and scale at each historical cutoff. A later shock must
+        # not change the ranks against which today's score is compared.
+        for offset, parts in stability_parts.items():
+            history = aligned.iloc[:len(aligned) - offset]
+            if len(history) < required_alignment:
+                continue
+            fit = history.tail(request.volatility_lookback)
+            variance = fit["factor"].var()
+            slope = float(fit["own"].cov(fit["factor"]) / variance) if variance > 0 else 0.0
+            residual = history["own"] - slope * history["factor"]
+            scale = float(residual.tail(request.volatility_lookback).std())
+            for horizon in request.horizons:
+                value = float(residual.tail(horizon).sum())
+                parts[horizon][symbol] = value / max(scale * math.sqrt(horizon), 1e-12)
+                if not offset:
+                    raw_momentum[str(horizon)] = float(history["own"].tail(horizon).sum())
+                    residual_momentum[str(horizon)] = value
+            if not offset:
+                beta, vol = slope, scale
         latest = bars.iloc[-1]
         quote_context = quote_contexts[symbol]
         quote_quality = quote_context["quote_quality"]
@@ -618,28 +623,30 @@ def rank_relative_strength(  # noqa: C901
     standardized_universe = (
         not pairwise_mode and len(row_by_symbol) >= _MIN_UNIVERSE_FOR_STANDARDIZED_SCORE
     )
-    composite = pd.Series(0.0, index=list(row_by_symbol), dtype=float)
-    for horizon, weight in zip(request.horizons, request.weights):
-        values = pd.Series({symbol: value for symbol, value in score_parts[horizon].items() if symbol in row_by_symbol}, dtype=float)
-        score_values = values if pairwise_mode or not standardized_universe else _robust_z(values)
-        composite = composite.add(score_values * weight, fill_value=0.0)
-    ranked = composite.sort_values(ascending=False)
+    composite = pd.Series(dtype=float)
     offset_ranks: Dict[int, Dict[str, int]] = {}
+    score_tie_tolerance = 1e-12
     for offset, horizons_data in stability_parts.items():
+        if not row_by_symbol or any(len(values) != len(row_by_symbol) for values in horizons_data.values()):
+            continue
         offset_score = pd.Series(0.0, index=list(row_by_symbol), dtype=float)
         for horizon, weight in zip(request.horizons, request.weights):
-            values = pd.Series({symbol: value for symbol, value in horizons_data[horizon].items() if symbol in row_by_symbol}, dtype=float)
+            values = pd.Series(horizons_data[horizon], dtype=float)
             score_values = values if pairwise_mode or not standardized_universe else _robust_z(values)
             offset_score = offset_score.add(score_values * weight, fill_value=0.0)
-        offset_ranks[offset] = {symbol: rank for rank, symbol in enumerate(offset_score.sort_values(ascending=False).index, start=1)}
-    score_tie_tolerance = 1e-12
-    previous_score: Optional[float] = None
-    shared_rank = 0
-    for position, (symbol, score) in enumerate(ranked.items(), start=1):
-        numeric_score = float(score)
-        if previous_score is None or abs(previous_score - numeric_score) > score_tie_tolerance:
-            shared_rank = position
-        previous_score = numeric_score
+        if not offset:
+            composite = offset_score
+        ranks = {}
+        previous_score = None
+        for position, (symbol, score) in enumerate(offset_score.sort_values(ascending=False).items(), start=1):
+            if previous_score is None or abs(previous_score - score) > score_tie_tolerance:
+                shared_rank = position
+            previous_score = score
+            ranks[symbol] = shared_rank
+        offset_ranks[offset] = ranks
+    ranked = composite.sort_values(ascending=False)
+    for symbol, score in ranked.items():
+        shared_rank = offset_ranks[0][symbol]
         row_by_symbol[symbol]["score"] = float(score)
         row_by_symbol[symbol]["rank"] = shared_rank
         if len(ranked) >= _MIN_UNIVERSE_FOR_STANDARDIZED_SCORE:
@@ -649,7 +656,7 @@ def rank_relative_strength(  # noqa: C901
         observed_ranks = [mapping[symbol] for mapping in offset_ranks.values() if symbol in mapping]
         row_by_symbol[symbol]["temporal_rank_stability"] = float(
             max(0.0, 1.0 - np.std(observed_ranks) / max(1.0, len(ranked) - 1))
-        )
+        ) if len(observed_ranks) > 1 else None
         if not pairwise_mode and not standardized_universe:
             row_by_symbol[symbol].pop("score", None)
     ordered = [row_by_symbol[symbol] for symbol in ranked.index]
