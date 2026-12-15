@@ -65,8 +65,24 @@ def test_analog_unequal_weights_and_missing_values_reduce_interval_support(monke
         {"symbol": "EURUSD", "timeframe": "H1", "top_k": 40},
     )
     assert result.ci_values is None
+    assert result.params_used["n_paths"] == 39
     assert result.metadata["ci_sample_support"]["effective_paths"] == pytest.approx(39)
     assert empirical_interval_support(n_paths=40, effective_paths=1.5, alpha=0.05)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("bad", [[1], [1, 2, 3], [1, True], [1, -1], [1, np.nan], [1, 0]])
+def test_partial_analog_paths_cannot_pass_count_gates_or_influence_earlier_steps(monkeypatch, bad):
+    method = AnalogMethod()
+    monkeypatch.setattr(method, "_run_single_timeframe", lambda *args, **kwargs: (
+        [bad, [110, 111], [100, 101]], [{"score": 0}, {"score": 1}, {"score": False}],
+    ))
+    series = pd.Series([100.0] * 100, name="close")
+    params = {"symbol": "TEST", "timeframe": "H1"}
+    result = method.forecast(series, 2, 1, params)
+    assert result.forecast.tolist() == [110, 111]
+    assert result.metadata["ensemble_metrics"]["n_paths"] == 1
+    with pytest.raises(RuntimeError, match="expected at least 2 primary"):
+        method.forecast(series, 2, 1, {**params, "min_primary_paths": 2})
 
 
 @pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, float("nan"), float("inf")])

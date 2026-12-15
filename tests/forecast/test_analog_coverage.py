@@ -248,24 +248,22 @@ class TestRunSingleTimeframe:
         assert futures == []
 
     @patch("mtdata.forecast.methods.analog.build_index")
-    def test_scale_factor_near_zero(self, mock_bi):
-        """analog_end_price near zero => scale_factor = 1.0."""
+    def test_small_positive_prices_keep_relative_projection(self, mock_bi):
         idx = _make_mock_index(window_size=64, horizon=10)
-        vals = np.zeros(74)
-        vals[63] = 1e-15  # near zero
-        vals[64:] = 1.0
+        vals = np.full(74, 1e-15)
+        vals[64:] = 2e-15
         idx.get_match_values.return_value = vals
         mock_bi.return_value = idx
         futures, meta = self.m._run_single_timeframe(
             "EURUSD", "H1", 10, {"window_size": 64, "top_k": 5},
-            query_vector=np.random.rand(64),
+            query_vector=np.full(64, 5.0),
         )
-        for f in futures:
-            assert not np.any(np.isinf(f))
+        assert futures
+        assert np.all(np.asarray(futures) == 10)
+        assert meta[0]["projection_mode"] == "relative"
 
     @patch("mtdata.forecast.methods.analog.build_index")
-    def test_future_shorter_than_horizon_pads(self, mock_bi):
-        """When future part is shorter than horizon, remaining values padded."""
+    def test_future_shorter_than_horizon_does_not_invent_observations(self, mock_bi):
         idx = _make_mock_index(window_size=64, horizon=10)
         vals = np.ones(68)  # only 4 future values for horizon=10
         idx.get_match_values.return_value = vals
@@ -274,8 +272,8 @@ class TestRunSingleTimeframe:
             "EURUSD", "H1", 10, {"window_size": 64, "top_k": 5},
             query_vector=np.random.rand(64),
         )
-        for f in futures:
-            assert len(f) == 10
+        assert futures == meta == []
+        assert self.m._get_timeframe_diagnostic("H1")["projection_failures"] > 0
 
     @patch("mtdata.forecast.methods.analog.build_index")
     def test_matrix_profile_engine(self, mock_bi):

@@ -1,4 +1,3 @@
-import warnings
 from difflib import get_close_matches
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -14,6 +13,7 @@ from ..forecast_registry import ForecastRegistry
 from ..forecast_validation import (
     analog_overhead_bars,
     analog_window,
+    finite_forecast_array,
     forecast_count,
 )
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
@@ -149,6 +149,21 @@ def _scored_candidates(indices: Any, scores: Any, allowed: range | set[int]) -> 
         if index in allowed and score is not None:
             accepted.setdefault(index, score)
     return list(accepted.items())
+
+
+def _complete_analog_paths(
+    paths: List[np.ndarray], metadata: List[Dict[str, Any]], horizon: int,
+) -> Tuple[List[np.ndarray], List[Dict[str, Any]]]:
+    """Use one coherent set of measured paths for all steps and quality gates."""
+    complete, matches = [], []
+    for path, meta in zip(paths, metadata):
+        score = finite_real(meta.get("score")) if isinstance(meta, dict) else None
+        values = finite_forecast_array(path, (horizon,))
+        if score is None or values is None or np.any(values <= 0):
+            continue
+        complete.append(values)
+        matches.append({**meta, "score": score})
+    return complete, matches
 
 
 def _weighted_nanstd(values: np.ndarray, weights: np.ndarray) -> float:
@@ -551,33 +566,19 @@ class AnalogMethod(ForecastMethod):
         horizon: int,
         projection_mode: str,
     ) -> Tuple[np.ndarray, str, float]:
-        f_vals = np.full(int(horizon), np.nan, dtype=float)
-        take = min(int(len(future_part)), int(horizon))
-        if take > 0:
-            f_vals[:take] = np.asarray(future_part[:take], dtype=float)
-
-        mode = str(projection_mode or "auto").strip().lower()
-        use_delta = mode == "delta" or analog_end_price <= 1e-12 or current_price <= 1e-12
-        if use_delta:
-            projected = np.full(int(horizon), np.nan, dtype=float)
-            if take > 0:
-                projected[:take] = float(current_price) + (f_vals[:take] - float(analog_end_price))
-            scale_factor = 1.0
-            mode_used = "delta"
-        else:
-            projected = np.full(int(horizon), np.nan, dtype=float)
-            if take > 0:
-                relative_future = np.divide(
-                    f_vals[:take],
-                    float(analog_end_price),
-                    out=np.full(take, np.nan, dtype=float),
-                    where=np.isfinite(f_vals[:take]),
-                )
-                projected[:take] = float(current_price) * relative_future
-            scale_factor = float(current_price / analog_end_price)
-            mode_used = "relative"
-        if take < int(horizon):
-            projected[take:] = projected[take - 1] if take > 0 and np.isfinite(projected[take - 1]) else float(current_price)
+        if future_part.shape != (horizon,):
+            raise ValueError("Analog future must cover the requested horizon.")
+        with np.errstate(over="ignore", invalid="ignore"):
+            if projection_mode == "delta":
+                projected = current_price + (future_part - analog_end_price)
+                scale_factor = 1.0
+                mode_used = "delta"
+            else:
+                scale_factor = current_price / analog_end_price
+                projected = current_price * (future_part / analog_end_price)
+                mode_used = "relative"
+        if not np.isfinite(scale_factor) or not np.isfinite(projected).all() or np.any(projected <= 0):
+            raise ValueError("Analog projection did not produce finite positive prices.")
         return projected, mode_used, scale_factor
 
     def _parse_component_weight_overrides(self, raw_value: Any) -> Dict[str, float]:
@@ -769,24 +770,23 @@ class AnalogMethod(ForecastMethod):
         diagnostic["search_corpus_windows"] = int((build_meta.get("windows_per_symbol", {}) or {}).get(str(symbol), int(idx.X.shape[0])))
 
         if query_vector is not None:
-            raw_query = np.asarray(query_vector, dtype=float).ravel()
-            diagnostic["query_length_input"] = int(raw_query.size)
-            if raw_query.size < window_size:
+            diagnostic["query_length_input"] = len(query_vector)
+            if len(query_vector) < window_size:
                 return fail(
                     "insufficient_query_history",
-                    f"expected at least {window_size} bars for the analog query but received {raw_query.size}",
-                    query_length_used=int(raw_query.size),
+                    f"expected at least {window_size} bars for the analog query but received {len(query_vector)}",
+                    query_length_used=len(query_vector),
                 )
-            query_window = raw_query[-window_size:]
+            query_window = finite_forecast_array(query_vector[-window_size:], (window_size,))
         else:
             if full_series is None or len(full_series) < window_size:
                 return fail(
                     "insufficient_history_in_index",
                     f"index series for {symbol} had {0 if full_series is None else len(full_series)} bars; need {window_size}",
                 )
-            query_window = np.asarray(full_series[-window_size:], dtype=float)
-        if not np.all(np.isfinite(query_window)):
-            return fail("non_finite_query", "Analog query window contains NaN or infinite values")
+            query_window = finite_forecast_array(full_series[-window_size:], (window_size,))
+        if query_window is None or np.any(query_window <= 0):
+            return fail("non_finite_query", "Analog query requires finite positive prices")
         diagnostic["query_length_used"] = int(query_window.size)
 
         n_windows = int(idx.X.shape[0])
@@ -889,9 +889,11 @@ class AnalogMethod(ForecastMethod):
 
         for cand_idx, score in zip(final_idxs.tolist(), final_scores.tolist()):
             try:
-                full_seq = np.asarray(idx.get_match_values(int(cand_idx), include_future=True), dtype=float)
-                if len(full_seq) <= window_size:
-                    continue
+                full_seq = finite_forecast_array(
+                    idx.get_match_values(int(cand_idx), include_future=True), (window_size + horizon,)
+                )
+                if full_seq is None or np.any(full_seq <= 0):
+                    raise ValueError("Invalid historical price path.")
                 future_part = full_seq[window_size:]
                 analog_end_price = float(full_seq[window_size - 1])
                 proj_future, projection_mode_used, scale_factor = self._project_future_path(
@@ -1083,6 +1085,9 @@ class AnalogMethod(ForecastMethod):
         )
         if not p_futures:
             raise RuntimeError(self._format_timeframe_failure(symbol, primary_tf, "Primary analog search failed"))
+        p_futures, p_analogs = _complete_analog_paths(p_futures, p_analogs, horizon)
+        if not p_futures:
+            raise RuntimeError("Primary analog search returned no complete scored price paths")
 
         primary_scores = np.asarray([meta.get("score", np.nan) for meta in p_analogs], dtype=float)
         finite_primary_scores = primary_scores[np.isfinite(primary_scores)]
@@ -1252,11 +1257,8 @@ class AnalogMethod(ForecastMethod):
                     )
                     continue
 
-                for s_path, s_meta in zip(s_futures, s_analogs):
-                    path_values = np.asarray(s_path, dtype=float).ravel()
-                    valid = np.isfinite(path_values)
-                    if not np.any(valid):
-                        continue
+                paths, matches = _complete_analog_paths(s_futures, s_analogs, s_horizon)
+                for path_values, s_meta in zip(paths, matches):
                     path_times = (
                         np.arange(path_values.size, dtype=float) + 1.0
                     ) * float(s_sec)
@@ -1381,18 +1383,10 @@ class AnalogMethod(ForecastMethod):
             weight_row.reshape(-1, 1),
             futures_matrix.shape,
         )
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message="All-NaN slice encountered")
-            p_lower, p50, p_upper = (
-                np.asarray(values, dtype=float)
-                for values in np.nanquantile(
-                    futures_matrix,
-                    [lower_q, 0.5, upper_q],
-                    axis=0,
-                    method="inverted_cdf",
-                    weights=broadcast_path_weights,
-                )
-            )
+        p_lower, p50, p_upper = np.quantile(
+            futures_matrix, [lower_q, 0.5, upper_q], axis=0,
+            method="inverted_cdf", weights=broadcast_path_weights,
+        )
         spread = float(np.nanmean([_weighted_nanstd(futures_matrix[:, col], path_weights) for col in range(futures_matrix.shape[1])]))
         stdev = spread
         self._update_timeframe_diagnostic(
@@ -1498,10 +1492,7 @@ class AnalogMethod(ForecastMethod):
 
         interval_support = empirical_interval_support(
             n_paths=int(futures_matrix.shape[0]),
-            effective_paths=min(
-                _effective_sample_size(path_weights[np.isfinite(futures_matrix[:, col])])
-                for col in range(futures_matrix.shape[1])
-            ),
+            effective_paths=effective_paths,
             alpha=ci_alpha,
         )
         interval_support["basis"] = "weighted_analog_paths"
