@@ -28,3 +28,20 @@ def test_backend_must_produce_one_real_value_at_each_observation(monkeypatch, ou
     with pytest.raises(DenoiseExecutionError):
         api.apply_denoise(frame, {"method": "ema", "keep_original": False})
     pd.testing.assert_series_equal(frame.close, series.rename("close"))
+
+
+@pytest.mark.parametrize("price", [1e-10, 100., 1e8])
+def test_geometry_repair_respects_one_tick_and_preserves_unobserved_extremes(price):
+    higher = np.nextafter(price, np.inf)
+    lower = np.nextafter(price, 0.)
+    frame = pd.DataFrame({
+        "open": [price, lower, price], "close": [higher, price, price],
+        "high": [price, price, np.nan], "low": [price, price, np.nan],
+    })
+    api.apply_denoise(frame, {"method": "ema", "alpha": 1, "keep_original": False})
+    assert frame.high.iloc[0] == higher
+    assert frame.low.iloc[1] == lower
+    assert frame.loc[2, ["low", "high"]].isna().all()
+    application = frame.attrs["denoise_last_application"]
+    assert application["ohlc_geometry_repaired"] == 2
+    assert set(application["overwrote_columns"]) == {"close", "high", "low"}

@@ -552,30 +552,25 @@ def _repair_denoised_ohlc_geometry(
 
     values = pd.DataFrame(
         {
-            name: pd.to_numeric(df[column], errors="coerce")
+            name: observed_real(df[column])
             for name, column in columns.items()
         },
         index=df.index,
     )
     repaired_high = values.max(axis=1, skipna=True)
     repaired_low = values.min(axis=1, skipna=True)
-    current_high = values["high"].to_numpy(dtype=float)
-    current_low = values["low"].to_numpy(dtype=float)
-    next_high = repaired_high.to_numpy(dtype=float)
-    next_low = repaired_low.to_numpy(dtype=float)
-    changed = ~(
-        np.isclose(current_high, next_high, equal_nan=True)
-        & np.isclose(current_low, next_low, equal_nan=True)
-    )
-    repaired_count = int(np.count_nonzero(changed))
-    if repaired_count <= 0:
-        return 0
-
-    high_column = columns["high"]
-    low_column = columns["low"]
-    df[high_column] = repaired_high.where(repaired_high.notna(), df[high_column])
-    df[low_column] = repaired_low.where(repaired_low.notna(), df[low_column])
-    return repaired_count
+    # Candle ordering is exact even for a one-tick violation. A missing
+    # extreme cannot be reconstructed from the other observed prices.
+    changed = pd.Series(False, index=df.index)
+    for name, repaired in (("high", repaired_high), ("low", repaired_low)):
+        mask = values[name].notna() & values[name].ne(repaired)
+        if mask.any():
+            column = columns[name]
+            df[column] = df[column].where(~mask, repaired)
+            if column == name and name not in overwritten_columns:
+                overwritten_columns.append(name)
+            changed |= mask
+    return int(changed.sum())
 
 
 def apply_denoise(
