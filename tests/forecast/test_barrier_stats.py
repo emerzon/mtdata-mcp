@@ -536,6 +536,8 @@ class TestBarrierOptimizationWithStats(_BarrierOptimizationPatchMixin, unittest.
         self.assertEqual(stability['seeds_succeeded'], 3)
         self.assertIn('selection_stability', stability)
         self.assertEqual(stability['selection_stability']['selected_pair_frequency'], 1.0)
+        self.assertEqual(stability['selection_stability']['seeds_with_selection'], 2)
+        self.assertAlmostEqual(stability['selection_stability']['selected_pair_frequency_all_seeds'], 2 / 3)
         self.assertIn(
             'post_selection_evaluation',
             result['statistical_robustness'],

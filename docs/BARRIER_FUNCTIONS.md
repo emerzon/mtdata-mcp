@@ -1003,7 +1003,9 @@ both can now close the trade gate:
 - `metrics` holds the seed-to-seed spread of the **selected pair, held fixed**, so
   it measures estimator noise. `metric_basis` records this.
 - `selection_stability` records how often each seed's own search picked the same
-  pair. A low `selected_pair_frequency` means the grid has many
+  pair. `selected_pair_frequency` counts reruns that selected a candidate;
+  `selected_pair_frequency_all_seeds` also includes successful simulations
+  where no candidate passed the filters. A low `selected_pair_frequency` means the grid has many
   near-indistinguishable candidates, not that the metrics are noisy.
 
 For signed metrics such as `ev`, `edge`, and `kelly`, a coefficient of variation

@@ -4349,9 +4349,8 @@ def forecast_barrier_optimize(  # noqa: C901
                     stability_result["seeds_succeeded"] = int(len(results_by_seed))
                     stability_result["metric_basis"] = "selected_barrier_pair_fixed"
                     selections_observed = sum(selection_counts.values())
-                    selected_frequency = (
-                        selection_counts.get(selected_pair_key, 0) / len(results_by_seed)
-                    )
+                    selected_count = selection_counts.get(selected_pair_key, 0)
+                    selected_frequency = selected_count / selections_observed if selections_observed else 0.0
                     modal_pair, modal_count = max(
                         selection_counts.items(),
                         key=lambda item: item[1],
@@ -4360,12 +4359,13 @@ def forecast_barrier_optimize(  # noqa: C901
                     stability_result["selection_stability"] = {
                         "stable": bool(selected_frequency >= 0.60),
                         "selected_pair_frequency": float(selected_frequency),
+                        "selected_pair_frequency_all_seeds": selected_count / len(results_by_seed),
                         "seeds_with_selection": int(selections_observed),
                         "unique_pairs_selected": int(len(selection_counts)),
                         "modal_pair": {
                             "tp": float(modal_pair[0] / 1e9),
                             "sl": float(modal_pair[1] / 1e9),
-                            "frequency": float(modal_count / len(results_by_seed)),
+                            "frequency": float(modal_count / selections_observed),
                         } if modal_pair else None,
                         "selection_counts": [
                             {
