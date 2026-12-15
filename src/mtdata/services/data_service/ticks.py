@@ -400,7 +400,6 @@ def _fetch_recent_ticks_backwards(
     )
     cursor_end = to_date
     lookback_days_used = 0
-    saw_response = False
     collected: List[Any] = []
 
     while True:
@@ -408,7 +407,7 @@ def _fetch_recent_ticks_backwards(
         if chunk_from < effective_floor:
             chunk_from = effective_floor
 
-        overlaps_newer_range = saw_response
+        overlaps_newer_range = cursor_end != to_date
         exact_bounded_window = min_from_date is not None
         # MT5 range retrieval is unreliable for fractional datetime bounds.
         # For an explicitly bounded window, query the enclosing whole seconds,
@@ -430,37 +429,35 @@ def _fetch_recent_ticks_backwards(
             provider_start,
             provider_end,
         )
-        if ticks_candidate is not None:
-            saw_response = True
-            candidate_rows = list(ticks_candidate)
-            if exact_bounded_window:
-                chunk_start_epoch = float(_utc_epoch_seconds(chunk_from))
-                chunk_end_epoch = float(_utc_epoch_seconds(cursor_end))
-                candidate_rows = [
-                    tick
-                    for tick in candidate_rows
-                    if (
-                        tick_epoch_value := tick_epoch(tick)
-                    )
-                    is not None
-                    and chunk_start_epoch <= tick_epoch_value <= chunk_end_epoch
-                ]
-            if overlaps_newer_range and candidate_rows:
-                boundary_epoch = float(_utc_epoch_seconds(cursor_end))
-                candidate_rows = [
-                    tick
-                    for tick in candidate_rows
-                    if (
-                        (tick_epoch_value := tick_epoch(tick)) is None
-                        or tick_epoch_value < boundary_epoch
-                    )
-                ]
-            if candidate_rows:
-                collected = candidate_rows + collected
-                if len(collected) > limit:
-                    collected = collected[-limit:]
-                if len(collected) >= limit:
-                    break
+        if ticks_candidate is None:
+            # A missing chunk makes both the page and its event offset unknown.
+            return None
+        candidate_rows = list(ticks_candidate)
+        if exact_bounded_window:
+            chunk_start_epoch = float(_utc_epoch_seconds(chunk_from))
+            chunk_end_epoch = float(_utc_epoch_seconds(cursor_end))
+            candidate_rows = [
+                tick
+                for tick in candidate_rows
+                if (tick_epoch_value := tick_epoch(tick)) is not None
+                and chunk_start_epoch <= tick_epoch_value <= chunk_end_epoch
+            ]
+        if overlaps_newer_range and candidate_rows:
+            boundary_epoch = float(_utc_epoch_seconds(cursor_end))
+            candidate_rows = [
+                tick
+                for tick in candidate_rows
+                if (
+                    (tick_epoch_value := tick_epoch(tick)) is None
+                    or tick_epoch_value < boundary_epoch
+                )
+            ]
+        if candidate_rows:
+            collected = candidate_rows + collected
+            if len(collected) > limit:
+                collected = collected[-limit:]
+            if len(collected) >= limit:
+                break
 
         chunk_span_days = max(
             1,
@@ -476,11 +473,7 @@ def _fetch_recent_ticks_backwards(
             max(1, max_lookback_days - lookback_days_used),
         )
 
-    if collected:
-        return collected
-    if saw_response:
-        return []
-    return None
+    return collected
 
 
 def _fetch_ticks_forward(
@@ -501,7 +494,6 @@ def _fetch_ticks_forward(
     requested_end_epoch = float(_utc_epoch_seconds(to_date))
     cursor_start = from_date
     chunk_seconds = 3600.0
-    saw_response = False
     collected: List[Any] = []
     while cursor_start <= to_date and len(collected) < limit:
         cursor_end = min(to_date, cursor_start + timedelta(seconds=chunk_seconds))
@@ -517,18 +509,18 @@ def _fetch_ticks_forward(
             provider_start,
             provider_end,
         )
-        if ticks_candidate is not None:
-            saw_response = True
-            boundary_epoch = float(_utc_epoch_seconds(cursor_start))
-            candidate_rows = [
-                tick
-                for tick in list(ticks_candidate)
-                if (tick_epoch_value := tick_epoch(tick)) is not None
-                and boundary_epoch <= tick_epoch_value <= requested_end_epoch
-            ]
-            collected.extend(candidate_rows)
-            if len(collected) >= limit:
-                break
+        if ticks_candidate is None:
+            return None
+        boundary_epoch = float(_utc_epoch_seconds(cursor_start))
+        candidate_rows = [
+            tick
+            for tick in list(ticks_candidate)
+            if (tick_epoch_value := tick_epoch(tick)) is not None
+            and boundary_epoch <= tick_epoch_value <= requested_end_epoch
+        ]
+        collected.extend(candidate_rows)
+        if len(collected) >= limit:
+            break
         if cursor_end >= to_date:
             break
         # Exclude the already queried boundary on the next chunk while retaining
@@ -537,14 +529,8 @@ def _fetch_ticks_forward(
         if not collected:
             chunk_seconds = min(chunk_seconds * 2.0, 7 * 86_400.0)
 
-    if collected:
-        collected.sort(
-            key=lambda tick: tick_epoch(tick) or float("-inf")
-        )
-        return collected[:limit]
-    if saw_response:
-        return []
-    return None
+    collected.sort(key=lambda tick: tick_epoch(tick) or float("-inf"))
+    return collected[:limit]
 
 
 def _live_tick_spread_reference(
