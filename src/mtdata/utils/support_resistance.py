@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -1181,8 +1182,11 @@ def _format_level(
             if value <= current_price
             else "resistance"
         )
-        distance = value - current_price
-        distance_pct = (distance / max(abs(current_price), 1e-9)) * 100.0
+        reference = Decimal(str(current_price))
+        difference = Decimal(str(value)) - reference
+        distance = float(difference)
+        if reference:
+            distance_pct = float(difference * 100 / abs(reference))
     else:
         contains_current_price = False
 
@@ -1207,16 +1211,16 @@ def _format_level(
 
     level = {
         "type": level_type,
-        "value": float(round(value, 6)),
+        "value": value,
         "touches": int(cluster["touches"]),
         "episodes": int(cluster.get("episodes", cluster.get("touches", 0))),
         "score": total_score,
-        "distance": None if distance is None else float(round(distance, 6)),
-        "distance_pct": None if distance_pct is None else float(round(distance_pct, 6)),
-        "zone_low": None if zone["zone_low"] is None else float(round(float(zone["zone_low"]), 6)),
-        "zone_high": None if zone["zone_high"] is None else float(round(float(zone["zone_high"]), 6)),
-        "zone_width": None if zone["zone_width"] is None else float(round(float(zone["zone_width"]), 6)),
-        "zone_width_atr": None if zone["zone_width_atr"] is None else float(round(float(zone["zone_width_atr"]), 4)),
+        "distance": distance,
+        "distance_pct": distance_pct,
+        "zone_low": zone["zone_low"],
+        "zone_high": zone["zone_high"],
+        "zone_width": zone["zone_width"],
+        "zone_width_atr": zone["zone_width_atr"],
         "zone_width_capped": bool(
             cluster.get("zone_width_capped") or zone["zone_width_capped"]
         ),
@@ -2519,7 +2523,7 @@ def merge_support_resistance_results(  # noqa: C901
     _annotate_strength_metrics(resistance_candidates)
     range_candidates.sort(
         key=lambda level: (
-            abs(float(level.get("distance_pct", 0.0))),
+            abs(float(level.get("distance") or 0.0)),
             -float(level.get("score", 0.0)),
         )
     )
@@ -2669,7 +2673,7 @@ def merge_support_resistance_results(  # noqa: C901
             else float(merge_baseline_atr_fraction) * 100.0
         ),
         "decay_half_life_bars": None if decay_half_life_bars is None else int(decay_half_life_bars),
-        "current_price": None if current_price is None else float(round(current_price, 6)),
+        "current_price": current_price,
         "current_price_source": price_source,
         "current_price_as_of": price_as_of,
         "reference_price_structure": price_payload.get("reference_price_structure"),
@@ -2770,6 +2774,12 @@ def _standard_support_resistance_level(level: Any) -> Optional[Dict[str, Any]]:
 
 def _round_support_resistance_display_metric(key: str, value: Any) -> Any:
     decimals_by_key = {
+        "current_price": 6,
+        "value": 6,
+        "distance": 6,
+        "zone_low": 6,
+        "zone_high": 6,
+        "zone_width": 6,
         "score": 2,
         "distance_pct": 4,
         "zone_width_atr": 2,
@@ -2840,7 +2850,7 @@ def compact_support_resistance_payload(payload: Dict[str, Any]) -> Dict[str, Any
     ):
         value = payload.get(key)
         if value is not None:
-            out[str(key)] = value
+            out[str(key)] = _round_support_resistance_display_metric(key, value)
 
     supports = payload.get("supports")
     resistances = payload.get("resistances")
@@ -3143,7 +3153,7 @@ def compute_support_resistance_levels(
     _annotate_strength_metrics(resistance_candidates)
     range_candidates.sort(
         key=lambda level: (
-            abs(float(level.get("distance_pct", 0.0))),
+            abs(float(level.get("distance") or 0.0)),
             -float(level.get("score", 0.0)),
         )
     )
@@ -3252,7 +3262,7 @@ def compute_support_resistance_levels(
             else float(adaptive_settings["baseline_atr_fraction"]) * 100.0
         ),
         "decay_half_life_bars": int(half_life_value),
-        "current_price": None if current_price is None else float(round(current_price, 6)),
+        "current_price": current_price,
         "current_price_source": resolved_price_source,
         "reference_price_structure": (
             None if structure_price is None else float(round(structure_price, 6))

@@ -33,3 +33,22 @@ def test_proximity_order_does_not_break_display_score_ties(monkeypatch):
     assert close["proximity_rank"] == far["strength_rank"] == 1
     assert close["strength_rank"] == far["proximity_rank"] == 2
     assert close["strength_score_normalized"] == 0
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_max_distance_uses_unrounded_gap_and_includes_exact_boundary(monkeypatch, merged):
+    scan = _scan(monkeypatch, [(101.0000001, 3), (99, 2)], max_distance_pct=None if merged else 1)
+    if merged:
+        scan = sr.merge_support_resistance_results([scan], max_distance_pct=1)
+    assert scan["resistances"] == []
+    assert scan["coverage_gaps"]["resistance"]["beyond_max_distance_filter"]
+    assert scan["supports"][0]["value"] == 99
+
+
+def test_merge_and_proximity_keep_prices_that_share_display_precision_distinct(monkeypatch):
+    scan = _scan(monkeypatch, [(98.0000001, 3), (98.0000002, 1)], tolerance_fraction=0)
+    merged = sr.merge_support_resistance_results([scan], tolerance_fraction=0)
+    close, far = sr.standard_support_resistance_payload(merged)["supports"]
+    assert close["value"] == far["value"] == 98
+    assert close["proximity_rank"] == far["strength_rank"] == 1
+    assert close["strength_rank"] == far["proximity_rank"] == 2
