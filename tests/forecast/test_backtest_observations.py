@@ -40,12 +40,14 @@ def test_two_prices_do_not_override_a_failed_or_mismatched_forecast(metadata):
     assert result["results"]["naive"]["failed_tests"] == 1
 
 
-@pytest.mark.parametrize("sigma", [None, -0.1, float("inf")])
-def test_bad_sigma_only_invalidates_its_own_anchor(sigma):
+@pytest.mark.parametrize("bad", [
+    {"volatility_horizon": value} for value in (None, -0.1, float("inf"), True)
+] + [{"horizon": 2}, {"horizon": True}, {"success": False}, {"volatility_unit": "percent"}])
+def test_bad_sigma_only_invalidates_its_own_anchor(bad):
     frame = pd.DataFrame({"time": 1699999980 + np.arange(80) * 3600, "close": 100.0})
     with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
         "mtdata.forecast.backtest.forecast_volatility",
-        side_effect=[{"volatility_horizon": sigma}, {"volatility_horizon": 0.01}],
+        side_effect=[{"volatility_horizon": 0.2, **bad}, {"volatility_horizon": 0.01}],
     ):
         result = forecast_backtest(
             symbol="EURUSD", timeframe="H1", horizon=1, methods=["ewma"],

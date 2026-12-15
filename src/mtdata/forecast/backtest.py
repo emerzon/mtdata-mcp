@@ -60,6 +60,7 @@ from .forecast_validation import (
     canonicalize_forecast_methods,
     finite_forecast_array,
     matches_forecast_horizon,
+    observed_volatility,
     remap_params_per_method,
 )
 from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
@@ -3320,11 +3321,8 @@ def forecast_backtest(  # noqa: C901
                         ):
                             if r.get(unusable_key) is not None:
                                 unusable_row[unusable_key] = deepcopy(r[unusable_key])
-                        try:
-                            forecast_sigma = float(r["volatility_horizon"])
-                        except (KeyError, TypeError, ValueError):
-                            forecast_sigma = float("nan")
-                        if np.isfinite(forecast_sigma):
+                        forecast_sigma = observed_volatility(r, ("volatility_horizon",), horizon=horizon)
+                        if forecast_sigma is not None:
                             unusable_row["forecast_sigma"] = forecast_sigma
                     per_anchor.append(unusable_row)
                     continue
@@ -3353,8 +3351,8 @@ def forecast_backtest(  # noqa: C901
                     if np.any(path <= 0):
                         per_anchor.append({"anchor": anchor_time, "success": False, "error": "Volatility requires positive observed prices"})
                         continue
-                    pred_sigma = coerce_finite_float(r.get("volatility_horizon"))
-                    if pred_sigma is None or pred_sigma < 0:
+                    pred_sigma = observed_volatility(r, ("volatility_horizon",), horizon=horizon)
+                    if pred_sigma is None or r.get("volatility_unit", "return_fraction") != "return_fraction":
                         per_anchor.append({"anchor": anchor_time, "success": False, "error": "Expected finite nonnegative horizon volatility"})
                         continue
                     realized_sigma = float(np.linalg.norm(_log_returns_from_prices(path)))
