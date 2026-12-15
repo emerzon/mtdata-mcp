@@ -10,7 +10,7 @@ from mtdata.shared.output_contract import ensure_common_meta
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...shared.constants import BROKER_VOLUME_UNIT
-from ...utils.coercion import round_finite
+from ...utils.coercion import exact_integer, round_finite
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.quote import QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS
 from ...utils.time import format_datetime_utc
@@ -51,15 +51,34 @@ def _quote_readiness_blocker(quote: Dict[str, Any]) -> str:
     )
 
 
+def _read_session_section(func: Any, **kwargs: Any) -> Any:
+    try:
+        return func(**kwargs)
+    except Exception:
+        return None
+
+
 def _sanitize_trade_session_section_error(
     section: Any,
     *,
     label: str,
+    book: bool = False,
 ) -> tuple[Any, bool]:
     if not isinstance(section, dict):
-        return section, False
-    if section.get("error") in (None, ""):
-        return section, False
+        section = {}
+    if (
+        section and section.get("error") in (None, "")
+        and section.get("success", True) is True and section.get("available", True) is True
+    ):
+        if not book:
+            return section, False
+        total = _trade_session_section_count(section)
+        if total is not None:
+            returned = exact_integer(section.get("count", len(section.get("items", []))))
+            normalized = {**section, "count": returned}
+            if total != returned:
+                normalized["total_count"] = total
+            return normalized, False
 
     sanitized: Dict[str, Any] = {
         "error": f"Unable to fetch {label}.",
@@ -81,19 +100,34 @@ def _strip_nested_envelope(section: Any) -> Any:
 
 
 def _trade_session_section_count(section: Any) -> Optional[int]:
-    if isinstance(section, dict):
-        count = section.get("count")
-        if count not in (None, ""):
-            try:
-                return max(0, int(count))
-            except Exception:
-                return None
-        items = section.get("items")
-        if isinstance(items, list):
-            return len(items)
-    if isinstance(section, list):
-        return len(section)
-    return None
+    if not isinstance(section, dict) or section.get("error") or section.get("success", True) is not True:
+        return None
+    if section.get("available", True) is not True:
+        return None
+    items = section.get("items")
+    if "items" in section and (
+        not isinstance(items, list) or any(not isinstance(row, dict) or not row for row in items)
+    ):
+        return None
+    try:
+        returned = exact_integer(section.get("count", len(items) if items is not None else None))
+        if returned < 0 or (items is not None and returned != len(items)):
+            return None
+        pagination = section.get("pagination", {})
+        if not isinstance(pagination, dict):
+            return None
+        total = exact_integer(section.get("total_count", pagination.get("total", returned)))
+        if "total" in pagination and exact_integer(pagination["total"]) != total:
+            return None
+        if total == returned and any(
+            data.get("has_more") or data.get("truncated") for data in (section, pagination)
+        ):
+            return None
+    except ValueError:
+        return None
+    if total < returned or (not returned and total):
+        return None
+    return total
 
 
 _TRADE_SESSION_PRICE_KEYS = {
@@ -591,7 +625,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
                 compact["open_positions"] = compact_rows
             else:
                 compact["open_positions"] = []
-            compact["open_positions_count"] = int(open_positions.get("count") or 0)
+            compact["open_positions_count"] = int(open_positions.get("total_count", open_positions["count"]))
             if compact["open_positions_count"] > 0:
                 volume_units["volume"] = BROKER_VOLUME_UNIT
 
@@ -647,7 +681,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
                 compact["pending_orders"] = compact_rows
             else:
                 compact["pending_orders"] = []
-            compact["pending_orders_count"] = int(pending_orders.get("count") or 0)
+            compact["pending_orders_count"] = int(pending_orders.get("total_count", pending_orders["count"]))
             if compact["pending_orders_count"] > 0:
                 volume_units["volume"] = BROKER_VOLUME_UNIT
 
@@ -690,22 +724,17 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         open_func = getattr(trade_get_open, "__wrapped__", trade_get_open)
         pending_func = getattr(trade_get_pending, "__wrapped__", trade_get_pending)
 
-        account_res = acc_func() if resolved_request.include_account else None
-        quote_res = quote_func(symbol=symbol, detail=resolved_request.detail)
+        account_res = _read_session_section(acc_func) if resolved_request.include_account else None
+        quote_res = _read_session_section(quote_func, symbol=symbol, detail=resolved_request.detail)
         quote_observed_at = datetime.now(timezone.utc)
         tradability = _trade_session_tradability(symbol)
 
         open_req = TradeGetOpenRequest(symbol=symbol)
-        open_res = open_func(request=open_req)
-
-        portfolio_open_res = None
-        try:
-            portfolio_open_res = open_func(request=TradeGetOpenRequest())
-        except Exception:
-            portfolio_open_res = None
+        open_res = _read_session_section(open_func, request=open_req)
+        portfolio_open_res = _read_session_section(open_func, request=TradeGetOpenRequest())
 
         pending_req = TradeGetPendingRequest(symbol=symbol)
-        pending_res = pending_func(request=pending_req)
+        pending_res = _read_session_section(pending_func, request=pending_req)
 
         for section in (quote_res, open_res, pending_res):
             if isinstance(section, dict) and section.get("error_code") == "symbol_not_found":
@@ -740,18 +769,20 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         open_res, open_failed = _sanitize_trade_session_section_error(
             open_res,
             label="open positions",
+            book=True,
         )
         pending_res, pending_failed = _sanitize_trade_session_section_error(
             pending_res,
             label="pending orders",
+            book=True,
         )
         partial_failure = any(
             (account_failed, quote_failed, open_failed, pending_failed)
         )
 
         # Determine internal book state
-        has_open = bool(open_res.get("success", False) and open_res.get("count", 0) > 0)
-        has_pending = bool(pending_res.get("success", False) and pending_res.get("count", 0) > 0)
+        has_open = open_res.get("count", 0) > 0
+        has_pending = pending_res.get("count", 0) > 0
 
         if open_failed or pending_failed:
             state = "unknown"
@@ -764,7 +795,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         else:
             state = "flat"
 
-        symbol_positions_count = _trade_session_section_count(open_res)
+        symbol_positions_count = open_res.get("total_count", open_res.get("count"))
         portfolio_positions_count = _trade_session_section_count(portfolio_open_res)
         other_positions_count = None
         if (
