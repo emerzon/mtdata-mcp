@@ -429,16 +429,17 @@ def decompose_portfolio_risk(  # noqa: C901
         )
     positions = [_mapping(row) for row in position_rows]
     base_position_count = len(positions)
+    proposed_position = None
     if proposed_validated is not None:
         proposed_symbol = str(proposed_validated["symbol"])
         proposed_side = str(proposed_validated["side"])
-        positions.append({
+        proposed_position = {
             "ticket": "proposed",
             "symbol": proposed_symbol,
             "type": getattr(gateway, "POSITION_TYPE_BUY", 0) if proposed_side == "buy" else getattr(gateway, "POSITION_TYPE_SELL", 1),
             "volume": proposed_validated["volume"],
-            "proposed": True,
-        })
+        }
+        positions.append(proposed_position)
     all_positions = list(positions)
     total_position_count = len(all_positions)
     requested_symbols = sorted(
@@ -564,7 +565,7 @@ def decompose_portfolio_risk(  # noqa: C901
                 model_context, request.detail
             ),
         }
-    sensitivities: Dict[str, float] = {}
+    base_legs: Dict[str, List[float]] = {}
     proposed_sensitivity: Optional[Tuple[str, float]] = None
     failures = []
     for row in positions:
@@ -573,14 +574,28 @@ def decompose_portfolio_risk(  # noqa: C901
         if error or sensitivity is None:
             failures.append({"symbol": symbol, "ticket": row.get("ticket"), "reason": error})
             continue
-        sensitivities[symbol] = sensitivities.get(symbol, 0.0) + sensitivity
-        if row.get("proposed"):
+        legs = base_legs.setdefault(symbol, [])
+        if row is proposed_position:
             proposed_sensitivity = (symbol, float(sensitivity))
+        else:
+            legs.append(sensitivity)
     if failures and not request.allow_partial:
         return _portfolio_error(
             "One or more material positions could not be priced safely.",
             "portfolio_pricing_incomplete",
             failures=failures,
+        )
+    # Compute the original book directly. Subtracting a much larger proposal
+    # from the combined exposure can round the entire original book to zero.
+    try:
+        base_sensitivities = {symbol: math.fsum(legs) for symbol, legs in base_legs.items()}
+        sensitivities = base_sensitivities.copy()
+        if proposed_sensitivity is not None:
+            symbol, proposed_value = proposed_sensitivity
+            sensitivities[symbol] = math.fsum([*base_legs[symbol], proposed_value])
+    except OverflowError:
+        return _portfolio_error(
+            "Combined position sensitivity exceeds the supported range.", "portfolio_pricing_incomplete",
         )
     series = {}
     history_failures: List[Dict[str, Any]] = []
@@ -671,10 +686,9 @@ def decompose_portfolio_risk(  # noqa: C901
         [sensitivities[column] for column in standardized.columns],
         dtype=float,
     )
-    base_sensitivity_vec = sensitivity_vec.copy()
-    if proposed_modeled and proposed_sensitivity is not None:
-        proposed_idx = standardized.columns.get_loc(proposed_sensitivity[0])
-        base_sensitivity_vec[proposed_idx] -= proposed_sensitivity[1]
+    base_sensitivity_vec = np.asarray(
+        [base_sensitivities[column] for column in standardized.columns], dtype=float,
+    )
     window_starts = {}
     for horizon in request.horizon_bars:
         available = _contiguous_window_starts(standardized.index, horizon)

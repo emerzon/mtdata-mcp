@@ -65,6 +65,30 @@ def test_large_symmetric_sell_sensitivity_is_finite_and_negative(portfolio):
     assert value == pytest.approx(-1e308)
 
 
+def test_large_proposal_does_not_erase_original_risk(portfolio):
+    portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": 1e-18}]
+    request = PortfolioRiskDecomposeRequest(horizon_bars=[1], confidence=[.95], simulations=500)
+    before = portfolio_risk.decompose_portfolio_risk(request, portfolio)["risk"][0]["cvar"]
+    proposal = PortfolioRiskDecomposeRequest(
+        horizon_bars=[1], confidence=[.95], simulations=500,
+        proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
+    )
+    after = portfolio_risk.decompose_portfolio_risk(proposal, portfolio)
+    assert before > 0
+    assert after["risk"][0]["before_cvar"] == before
+
+
+def test_hedged_position_order_does_not_change_residual_exposure(portfolio):
+    request = PortfolioRiskDecomposeRequest(horizon_bars=[1], confidence=[.95], simulations=500)
+
+    def risk(prices):
+        portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": int(v < 0), "volume": 1} for v in prices]
+        portfolio.order_calc_profit.side_effect = [shock for value in prices for shock in (value, -value)]
+        return portfolio_risk.decompose_portfolio_risk(request, portfolio)["risk"][0]["cvar"]
+
+    assert risk([1e16, 1, -1e16]) == pytest.approx(risk([1e16, -1e16, 1]))
+
+
 @pytest.mark.parametrize("method", ["filtered_historical", "bootstrap_historical"])
 def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, method):
     def risk(horizons):
