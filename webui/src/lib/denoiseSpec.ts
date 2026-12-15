@@ -4,22 +4,23 @@
 
 import type { DenoiseMethodInfo, DenoiseSpecUI } from '../types'
 
+type Causality = NonNullable<DenoiseSpecUI['causality']>
+
+export function denoiseCausalities(meta?: DenoiseMethodInfo): Causality[] {
+  const modes: Causality[] = ['causal', 'zero_phase']
+  return modes.filter(mode => {
+    if (mode === 'causal' && (meta?.requires_causality_opt_in || meta?.supports_causal === false)) return false
+    return meta?.supports?.causality?.includes(mode) ?? true
+  })
+}
+
 export function defaultDenoiseCausality(
   methodMeta?: DenoiseMethodInfo | null
 ): 'causal' | 'zero_phase' | undefined {
   if (!methodMeta) return undefined
-  if (
-    methodMeta?.requires_causality_opt_in === true ||
-    methodMeta?.supports_causal === false ||
-    (Array.isArray(methodMeta?.supports?.causality) &&
-      !methodMeta.supports.causality.includes('causal'))
-  ) {
-    return 'zero_phase'
-  }
-  if (methodMeta?.defaults?.causality === 'causal' || methodMeta?.defaults?.causality === 'zero_phase') {
-    return methodMeta.defaults.causality
-  }
-  return 'causal'
+  const modes = denoiseCausalities(methodMeta)
+  const preferred = methodMeta.defaults?.causality
+  return preferred && modes.includes(preferred) ? preferred : modes[0]
 }
 
 export function denoiseNeedsMetadata(spec?: DenoiseSpecUI | null): boolean {

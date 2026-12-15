@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getWavelets } from '../api/client'
 import { denoiseMethodsQuery } from '../api/queries'
 import type { DenoiseSpecUI, ParamDef } from '../types'
-import { defaultDenoiseCausality, denoiseNeedsMetadata } from '../lib/denoiseSpec'
+import { defaultDenoiseCausality, denoiseCausalities } from '../lib/denoiseSpec'
 import { coerceParamValue } from '../lib/toolCatalog'
 import { useEscapeKey } from '../lib/useEscapeKey'
 
@@ -21,16 +21,14 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
     ...denoiseMethodsQuery,
     enabled: open,
   })
-  const methods = (methodData?.methods ?? []).filter(m => m.available)
+  const methods = (methodData?.methods ?? []).filter(m => m.available && m.method !== 'none')
   const [method, setMethod] = useState<string>(value?.method || '')
   const [params, setParams] = useState<Record<string, unknown>>(value?.params || {})
   const [columns, setColumns] = useState<string>(
     Array.isArray(value?.columns) ? value?.columns.join(',') : (value?.columns as string) || 'close'
   )
   const [when, setWhen] = useState<'pre_ti' | 'post_ti'>(value?.when || 'post_ti')
-  const [causality, setCausality] = useState<'zero_phase' | 'causal' | undefined>(() =>
-    value?.causality ?? defaultDenoiseCausality(methodData?.methods.find(item => item.method === value?.method))
-  )
+  const [explicitMode, setExplicitMode] = useState(value?.causality)
   const [keepOriginal, setKeepOriginal] = useState<boolean>(value?.keep_original ?? true)
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false)
   useEscapeKey(open, onClose)
@@ -55,30 +53,29 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
   useEffect(() => {
     if (!open) return
     const nextMethod = value?.method || ''
-    const meta = (methodData?.methods ?? []).find(item => item.method === nextMethod)
-    const nextCausality =
-      value?.causality === 'causal' || value?.causality === 'zero_phase'
-        ? value.causality
-        : defaultDenoiseCausality(meta)
     setMethod(nextMethod)
     setParams(value?.params || {})
     setColumns(Array.isArray(value?.columns) ? value?.columns.join(',') : (value?.columns as string) || 'close')
     setWhen(value?.when || 'post_ti')
-    setCausality(nextCausality)
+    setExplicitMode(value?.causality)
     setKeepOriginal(value?.keep_original ?? true)
     const advancedActive = Boolean(
       value?.columns ||
         (value?.when && value?.when !== 'post_ti') ||
-        (value?.causality && value.causality !== defaultDenoiseCausality(meta)) ||
+        value?.causality ||
         value?.keep_original === false
     )
     setShowAdvanced(advancedActive)
-  }, [open, methodData, value?.method, value?.params, value?.columns, value?.when, value?.causality, value?.keep_original])
+  }, [open, value?.method, value?.params, value?.columns, value?.when, value?.causality, value?.keep_original])
 
   if (!open) return null
 
   const portalTarget = document.getElementById('modal-root') || document.body
-  const needsMetadata = denoiseNeedsMetadata({ method, causality })
+  const modes = denoiseCausalities(selectedMeta)
+  const causality = explicitMode ?? defaultDenoiseCausality(selectedMeta)
+  const incompatibleMode = Boolean(causality && !modes.includes(causality))
+  const unavailable = Boolean(methodData && method && !selectedMeta)
+  const canApply = Boolean(method && causality && !incompatibleMode && !unavailable)
 
   const apply = () => {
     if (!method) {
@@ -86,7 +83,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
       onClose()
       return
     }
-    if (needsMetadata) return
+    if (!canApply) return
     const cols = columns?.split(',').map(c => c.trim()).filter(Boolean)
     onApply({
       method,
@@ -136,14 +133,14 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
               value={method}
               onChange={e => {
                 const next = e.target.value
-                const meta = methods.find(item => item.method === next)
                 setMethod(next)
                 setParams({})
-                setCausality(defaultDenoiseCausality(meta))
+                setExplicitMode(undefined)
                 setShowAdvanced(false)
               }}
             >
               <option value="">none</option>
+              {method && !selectedMeta && <option disabled value={method}>{method}</option>}
               {methods.map(m => (
                 <option key={m.method} value={m.method}>
                   {m.method}
@@ -152,7 +149,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
             </select>
             {method && (
               <span className="text-xs text-slate-400">
-                {methods.find(m => m.method === method)?.description}
+                {unavailable ? 'This method is unavailable. Select another method or disable filtering.' : selectedMeta?.description}
               </span>
             )}
           </label>
@@ -168,7 +165,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
                   <span>Advanced settings</span>
                   <span>{showAdvanced ? '−' : '+'}</span>
                 </button>
-                {showAdvanced && (
+                {(showAdvanced || incompatibleMode) && (
                   <div className="grid grid-cols-2 gap-3 px-3 pb-3">
                     <label className="flex flex-col gap-1">
                       <span className="label">Columns</span>
@@ -189,11 +186,11 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
                     </label>
                     <label className="flex flex-col gap-1">
                       <span className="label">Causality</span>
-                      <select className="select" value={causality ?? ''} onChange={e => setCausality(e.target.value as 'zero_phase' | 'causal')}>
-                        {!causality && <option value="" disabled>Choose causality or wait for method details</option>}
-                        <option value="causal">causal</option>
-                        <option value="zero_phase">zero_phase</option>
+                      <select className="select" value={incompatibleMode ? '' : causality ?? ''} onChange={e => setExplicitMode(e.target.value as 'zero_phase' | 'causal')}>
+                        {(!causality || incompatibleMode) && <option value="" disabled>Choose causality</option>}
+                        {modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}
                       </select>
+                      {incompatibleMode && <span role="alert" className="text-xs text-amber-300">The saved mode is unavailable for this method.</span>}
                     </label>
                     <label className="flex items-center gap-2">
                       <input type="checkbox" checked={keepOriginal} onChange={e => setKeepOriginal(e.target.checked)} />
@@ -276,7 +273,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
             <button className="btn bg-slate-600 hover:bg-slate-500" onClick={onClose}>
               Cancel
             </button>
-            <button className="btn" onClick={apply} disabled={!method || needsMetadata}>
+            <button className="btn" onClick={apply} disabled={!canApply}>
               Apply
             </button>
           </div>

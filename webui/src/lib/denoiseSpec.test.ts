@@ -84,4 +84,11 @@ describe('defaultDenoiseCausality', () => {
     expect(defaultDenoiseCausality(dualMode)).toBe('causal')
     expect(defaultDenoiseCausality({ ...dualMode, defaults: { causality: 'zero_phase' } })).toBe('zero_phase')
   })
+
+  it('does not use defaults excluded by installed backends', () => {
+    expect(defaultDenoiseCausality({
+      ...method, supports: { causality: ['causal'] }, defaults: { causality: 'zero_phase' },
+    })).toBe('causal')
+    expect(defaultDenoiseCausality({ ...method, supports: { causality: [] } })).toBeUndefined()
+  })
 })

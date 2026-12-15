@@ -41,4 +41,20 @@ describe('DenoiseModal metadata readiness', () => {
     }])
     expect(markup).toMatch(/<button(?:(?!disabled)[^>])*>Apply<\/button>/)
   })
+
+  it('requires a new selection when an explicit saved mode is unavailable', () => {
+    const markup = renderModal({ method: 'wavelet', causality: 'causal' }, [{
+      method: 'wavelet', available: true, description: '', params: [], supports: { causality: ['zero_phase'] },
+    }])
+    expect(markup).not.toContain('value="causal"')
+    expect(markup).toContain('value="zero_phase"')
+    expect(markup).toContain('The saved mode is unavailable')
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Apply<\/button>/)
+  })
+
+  it('blocks unavailable methods even if the saved mode is explicit', () => {
+    const markup = renderModal({ method: 'vmd', causality: 'zero_phase' }, [])
+    expect(markup).toContain('This method is unavailable')
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Apply<\/button>/)
+  })
 })
