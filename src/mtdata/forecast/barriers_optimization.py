@@ -3109,6 +3109,7 @@ def forecast_barrier_optimize(  # noqa: C901
             seed_count: int,
             history_prices: Optional[np.ndarray] = None,
             sims_override: Optional[int] = None,
+            history_end: Optional[int] = None,
         ) -> Tuple[
             np.ndarray,
             bool,
@@ -3132,14 +3133,20 @@ def forecast_barrier_optimize(  # noqa: C901
                 else normalize_barrier_seed(np.random.default_rng().integers(0, np.iinfo(np.int32).max))
             )
 
+            times = None
+            if "time" in calibration_frame:
+                end_index = len(calibration_prices) if history_end is None else history_end
+                times = calibration_frame["time"].iloc[end_index - len(calibration_prices):end_index]
             heston_bars_per_year = None
             if method_name == "heston":
-                heston_bars_per_year, _ = _annualization_context(timeframe, symbol)
+                heston_bars_per_year, _ = _annualization_context(
+                    timeframe, symbol, observed_times=times, observed_timeframe=timeframe,
+                )
             from .barrier_calibration import gbm_inputs
 
             calibration = gbm_inputs(
                 method_name if selection else method, params_dict, calibration_prices, symbol, timeframe,
-                calibration_frame["time"].iloc[:len(calibration_prices)] if "time" in calibration_frame else None,
+                times,
             )
             simulations = run_barrier_method_simulations(
                 method_name,
@@ -3421,7 +3428,7 @@ def forecast_barrier_optimize(  # noqa: C901
                         raise ValueError(f"Robust scoring needs {w} calibration bars.")
                     measure(f"window_{w}", *_simulate_paths_for_seed_range(
                         seed_base=offset_barrier_seed(request_seed_base if scenario_seed is None else scenario_seed, i + 31),
-                        seed_count=1, history_prices=train[-w:], sims_override=eval_paths.shape[0],
+                        seed_count=1, history_prices=train[-w:], history_end=len(train), sims_override=eval_paths.shape[0],
                     ))
                 score_scenarios(
                     rows, scenarios, penalty=float(params_dict.get("robust_penalty", 1.0)),
@@ -4775,6 +4782,7 @@ def forecast_barrier_optimize(  # noqa: C901
                 stability_prices, times=df.get("time"), params=params_dict, method=method_name, symbol=symbol,
                 timeframe=timeframe, anchor=simulation_reference_price, tp=best["tp_price"], sl=best["sl_price"],
                 horizon=horizon_val, seed=request_seed_base, n_sims=int(sims), same_bar_policy=same_bar_policy_value,
+                seed_count=n_seeds, antithetic=False,
             )
         if method_name == "hmm_mc" and hmm_sim_meta_records:
             requested_states = max(

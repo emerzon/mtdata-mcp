@@ -19,21 +19,25 @@ from .common import annualization_context
 def score_sample(
     prices: np.ndarray, *, method: str, params: dict[str, Any], symbol: str, timeframe: str,
     anchor: float, tp: float, sl: float, horizon: int, seed: int, n_sims: int,
-    same_bar_policy: str, times: Any = None,
+    same_bar_policy: str, times: Any = None, seed_count: int = 1, antithetic: bool | None = None,
 ) -> dict[str, float]:
     """Estimate first-hit probabilities for one fixed geometry and historical prefix."""
     long = tp > anchor
     if not min(tp, sl) < anchor < max(tp, sl) or min(tp, sl) <= 0:
         raise ValueError("Sample anchor must be between positive barriers.")
     calibration = gbm_inputs(method, params, prices, symbol, timeframe, times)
+    bars_per_year = None
+    if method == "heston":
+        bars_per_year, _ = annualization_context(timeframe, symbol, observed_times=times, observed_timeframe=timeframe)
     sims = run_barrier_method_simulations(
         method, prices, horizon=horizon, n_sims=n_sims, seed=seed, params=params,
-        gbm_inputs=calibration, heston_bars_per_year=annualization_context(timeframe, symbol)[0],
+        gbm_inputs=calibration, heston_bars_per_year=bars_per_year, seed_count=seed_count, antithetic=antithetic,
     )
     if not sims:
         raise ValueError(f"Unsupported sample method: {method}")
     paths, enabled, sigma, log_paths, u_tp, u_sl = _prepare_brownian_bridge_draws(
-        sims[0]["price_paths"], calibration_prices=prices, last_price_close=prices[-1],
+        np.vstack([sim["price_paths"] for sim in sims]) if len(sims) > 1 else sims[0]["price_paths"],
+        calibration_prices=prices, last_price_close=prices[-1],
         reference_price=anchor, bb_enabled=method == "mc_gbm_bb", seed_base=seed,
         simulation_sigma=calibration.get("sigma"),
     )
