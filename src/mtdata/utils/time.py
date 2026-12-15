@@ -407,9 +407,8 @@ def _format_datetime_explicit(dt: datetime, *, timespec: str) -> str:
 def coerce_time_epoch_seconds(values: Any) -> Any:
     """Convert datetime or numeric time values to UTC epoch seconds.
 
-    Numeric magnitudes above ``1e16`` are treated as nanoseconds and above
-    ``1e12`` as milliseconds. Returns an empty float array when conversion
-    fails.
+    Infer a common unit for numeric epochs (seconds through nanoseconds).
+    Parse timestamp strings separately, keeping missing values aligned.
     """
     import numpy as np
     import pandas as pd
@@ -418,35 +417,31 @@ def coerce_time_epoch_seconds(values: Any) -> Any:
         series = values if isinstance(values, pd.Series) else pd.Series(values)
     except Exception:
         return np.asarray([], dtype=float)
-    if pd.api.types.is_datetime64_any_dtype(series) or isinstance(
-        getattr(series, "dtype", None), pd.DatetimeTZDtype
-    ):
-        try:
-            dt = pd.to_datetime(series, utc=True, errors="coerce")
-            ns = dt.astype("int64", copy=False).to_numpy(dtype=float)
-            seconds = ns / 1e9
-            valid = dt.notna().to_numpy()
-            return np.asarray(np.where(valid, seconds, np.nan), dtype=float)
-        except Exception:
-            return np.asarray([], dtype=float)
+    def datetime_seconds(items: Any) -> Any:
+        dt = pd.to_datetime(items, utc=True, errors="coerce", format="mixed")
+        elapsed = dt - pd.Timestamp("1970-01-01", tz="UTC")
+        return elapsed.dt.total_seconds().to_numpy(dtype=float)
+
     try:
-        times = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
-    except (TypeError, ValueError):
-        try:
-            dt = pd.to_datetime(series, utc=True, errors="coerce")
-            ns = dt.astype("int64", copy=False).to_numpy(dtype=float)
-            return np.asarray(ns / 1e9, dtype=float)
-        except Exception:
-            return np.asarray([], dtype=float)
-    finite = times[np.isfinite(times)]
-    if finite.size == 0:
+        if pd.api.types.is_datetime64_any_dtype(series):
+            return datetime_seconds(series)
+        times = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float, copy=True)
+        finite = times[np.isfinite(times)]
+        if finite.size:
+            typical = float(np.median(np.abs(finite)))
+            if typical >= 1e17:
+                times /= 1e9
+            elif typical >= 1e14:
+                times /= 1e6
+            elif typical >= 1e11:
+                times /= 1e3
+        parse = np.isnan(times) & series.notna().to_numpy()
+        if parse.any():
+            times[parse] = datetime_seconds(series[parse])
+        times[~np.isfinite(times)] = np.nan
         return times
-    typical = float(np.nanmedian(np.abs(finite)))
-    if typical > 1e16:
-        times = times / 1e9
-    elif typical > 1e12:
-        times = times / 1e3
-    return times
+    except (TypeError, ValueError, OverflowError):
+        return np.asarray([], dtype=float)
 
 
 def timezone_label(tz: Any, default: str = "UTC") -> str:

@@ -456,16 +456,8 @@ def _fetch_symbol_df(
 def _coerce_time_epoch(values: Any) -> np.ndarray:
     from .time import coerce_time_epoch_seconds
 
-    ser = pd.Series(values)
-    numeric = pd.to_numeric(ser, errors='coerce')
-    if not numeric.notna().all():
-        dt = pd.to_datetime(ser, utc=True, errors='coerce', format='mixed')
-        if dt.isna().any():
-            raise ValueError(
-                "history DataFrame must provide numeric or datetime-convertible 'time' values"
-            )
     times = np.asarray(coerce_time_epoch_seconds(values), dtype=float)
-    if times.size == 0:
+    if times.size == 0 or not np.isfinite(times).all():
         raise ValueError(
             "history DataFrame must provide numeric or datetime-convertible 'time' values"
         )
