@@ -12,17 +12,16 @@ from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.journal_costs import deal_net_pnl
-from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     account_currency_from_gateway,
     describe_mt5_time_normalization,
 )
 from ...utils.mt5_enums import trade_direction
-from ...utils.quote import resolve_quote_tick, tick_epoch
 from ...utils.time import format_datetime_utc, format_epoch_utc
 from ...utils.utils import _normalize_limit
 from .._mcp_instance import mcp
 from . import comments, validation
+from .common import resolve_trade_quote_context
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
 from .requests import TradeGetOpenRequest, TradeGetPendingRequest
 from .use_cases import (
@@ -43,6 +42,17 @@ def _apply_open_position_quote_freshness(
         "data_age_seconds",
         "data_stale",
         "usable_for_live_trading",
+        "usable_for_live_trading_basis",
+        "spread_valid",
+        "spread_quality",
+        "send_path_tick_fresh",
+        "send_path_freshness_error",
+        "quote_time",
+        "quote_source",
+        "quote_source_state",
+        "quote_source_conflict",
+        "quote_refresh_attempted",
+        "warning",
         "freshness_state",
         "freshness_reason",
         "timestamp_ahead_of_wall_clock",
@@ -74,6 +84,7 @@ def _attach_open_position_quote_context(
     stale_tickets: List[Any] = []
     enriched_count = 0
     live_usable_count = 0
+    quotes: Dict[str, Dict[str, Any]] = {}
     resolved_account_currency = (
         str(account_currency).strip()
         if isinstance(account_currency, str) and account_currency.strip()
@@ -174,43 +185,16 @@ def _attach_open_position_quote_context(
                         notional_quote_currency or None
                     )
                     notional_fields_attached = True
-        try:
-            raw_tick = gateway.symbol_info_tick(symbol)
-        except Exception:
-            continue
-        query_epoch = (
-            float(now_epoch)
-            if now_epoch is not None
-            else datetime.now(timezone.utc).timestamp()
-        )
-        tick, quote_source = resolve_quote_tick(
-            gateway,
-            symbol,
-            raw_tick,
-            now_epoch=query_epoch,
-        )
-        if tick is None:
-            continue
-        current_epoch = (
-            float(now_epoch)
-            if now_epoch is not None
-            else datetime.now(timezone.utc).timestamp()
-        )
-        quote_epoch = tick_epoch(tick)
-        freshness = build_tick_freshness_context(
-            symbol,
-            tick_epoch=quote_epoch,
-            now_epoch=current_epoch,
-        )
-        if not freshness:
-            continue
+        if symbol not in quotes:
+            quotes[symbol] = resolve_trade_quote_context(gateway, symbol, now_epoch=now_epoch)
+        freshness = quotes[symbol]
         # ``price_current`` is supplied by the broker's position snapshot.  The
         # tick fetched here is only a freshness check; it does not replace that
         # broker mark.  Do not label the unchanged value as bid or ask.
         item["price_current_basis"] = "broker_price_current"
-        item["quote_time"] = format_epoch_utc(quote_epoch)
-        item.update(quote_source)
         _apply_open_position_quote_freshness(item, freshness)
+        if not freshness.get("quote_time"):
+            continue
         enriched_count += 1
         if item["quote_stale"]:
             stale_count += 1
@@ -267,6 +251,9 @@ def _project_open_position_rows(payload: Dict[str, Any], *, request: Any) -> Non
         "freshness_reason",
         "quote_source",
         "quote_source_state",
+        "send_path_tick_fresh",
+        "spread_valid",
+        "spread_quality",
         "swap",
         "profit",
         "usable_for_live_trading",

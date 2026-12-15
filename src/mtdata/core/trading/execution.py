@@ -9,15 +9,10 @@ from typing import Any, Dict, List, Optional, Union
 from ...bootstrap.settings import trade_guardrails_config
 from ...utils.freshness import QUOTE_LIVE_SECONDS
 from ...utils.mt5_enums import deal_entry_action, trade_direction
-from ...utils.quote import (
-    compute_spread_metrics,
-    positive_quote_value,
-    resolve_quote_tick,
-    tick_value,
-)
+from ...utils.quote import compute_spread_metrics, positive_quote_value, tick_value
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, time, validation
-from .common import build_trade_quote_context
+from .common import resolve_trade_quote_context
 from .gateway import MT5TradingGateway, create_trading_gateway, trading_connection_error
 from .positions import _resolve_open_position, _resolve_pending_order
 from .safety import (
@@ -1701,33 +1696,16 @@ def _close_positions_dry_run_preview(
     side: Optional[str] = None,
 ) -> Dict[str, Any]:
     rows = [_close_position_preview_row(position, mt5) for position in positions]
-    quote_contexts: List[Dict[str, Any]] = []
+    quote_contexts: Dict[str, Dict[str, Any]] = {}
     for row in rows:
         symbol_value = str(row.get("symbol") or "").strip()
         if not symbol_value:
             continue
-        try:
-            raw_tick = mt5.symbol_info_tick(symbol_value)
-        except Exception:
-            raw_tick = None
-        query_epoch = _stdlib_time.time()
-        tick, quote_source = resolve_quote_tick(
-            mt5,
-            symbol_value,
-            raw_tick,
-            now_epoch=query_epoch,
-        )
-        context = build_trade_quote_context(
-            symbol_value,
-            tick,
-            now_epoch=_stdlib_time.time(),
-            source_metadata=quote_source,
-        )
-        row["quote_context"] = context
-        quote_contexts.append(context)
-    live_ready = bool(quote_contexts) and all(
-        context.get("usable_for_live_trading") is True
-        for context in quote_contexts
+        if symbol_value not in quote_contexts:
+            quote_contexts[symbol_value] = resolve_trade_quote_context(mt5, symbol_value)
+        row["quote_context"] = quote_contexts[symbol_value]
+    live_ready = bool(rows) and all(
+        row.get("quote_context", {}).get("usable_for_live_trading") is True for row in rows
     )
     total_volume = 0.0
     total_profit = 0.0
@@ -1763,7 +1741,7 @@ def _close_positions_dry_run_preview(
             "usable_for_live_trading": live_ready,
             "stale_or_unverified": sum(
                 context.get("usable_for_live_trading") is not True
-                for context in quote_contexts
+                for context in quote_contexts.values()
             ),
         },
         "matched_count": len(rows),
@@ -2362,7 +2340,6 @@ def _resolve_close_dry_run_target(  # noqa: C901
             side=side_filter,
         )
         preview.update({
-            "success": True,
             "target_scope": "positions",
             "target_kind": "open_position",
             "resolved_ticket": resolved_ticket,

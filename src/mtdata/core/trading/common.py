@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
@@ -10,6 +11,7 @@ from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.quote import (
     enforce_quote_execution_readiness,
+    resolve_quote_tick,
     tick_epoch,
     tick_value,
 )
@@ -25,6 +27,16 @@ def account_context_id(login: Any, server: Any) -> Optional[str]:
     if not login_text and not server_text:
         return None
     return hashlib.sha256(f"{login_text}\n{server_text}".encode("utf-8")).hexdigest()[:16]
+
+
+def resolve_trade_quote_context(gateway: Any, symbol: str, *, now_epoch: Optional[float] = None) -> Dict[str, Any]:
+    """Check both the displayed quote and the cached tick used for submission."""
+    tick, source = resolve_quote_tick(
+        gateway, symbol, now_epoch=time.time() if now_epoch is None else now_epoch,
+    )
+    return build_trade_quote_context(
+        symbol, tick, now_epoch=time.time() if now_epoch is None else now_epoch, source_metadata=source,
+    )
 
 
 def build_trade_quote_context(

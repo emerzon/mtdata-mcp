@@ -3,6 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from mtdata.core.trading import positions
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 from mtdata.core.trading.use_cases.query import (
     run_trade_get_open,
@@ -34,3 +35,24 @@ def test_ticket_and_symbol_both_restrict_overbroad_broker_results(pending):
     selected = _read(rows, pending=pending, symbol="eurusd", ticket=7)
     assert len(selected) == 1 and selected[0]["magic"] == 9
     assert "message" in _read(rows, pending=pending, ticket=55)[0]
+
+
+def test_open_positions_share_a_quote_and_respect_spread_veto():
+    payload = {"items": [{"symbol": "EURUSD", "ticket": i} for i in range(2)]}
+    gateway = SimpleNamespace(symbol_info_tick=Mock(return_value=SimpleNamespace(time=1000, bid=1., ask=1.)))
+    positions._attach_open_position_quote_context(payload, gateway, now_epoch=1001, account_currency="USD")
+    gateway.symbol_info_tick.assert_called_once()
+    assert payload["quote_freshness_summary"]["live_usable_quotes"] == 0
+    assert all(row["usable_for_live_trading"] is False and row["spread_quality"] == "locked" for row in payload["items"])
+
+
+def test_stream_recovery_cannot_override_missing_submission_tick():
+    gateway = SimpleNamespace(
+        symbol_info_tick=Mock(side_effect=RuntimeError("unavailable")), COPY_TICKS_ALL=0,
+        copy_ticks_range=lambda *_: [{"time": 1000, "bid": 1., "ask": 1.01}],
+    )
+    payload = {"items": [{"symbol": "EURUSD", "price_current": 1.02}]}
+    positions._attach_open_position_quote_context(payload, gateway, now_epoch=1001, account_currency="USD")
+    row = payload["items"][0]
+    assert row["price_current"] == 1.02 and row["quote_source"] == "mt5.copy_ticks_range"
+    assert row["send_path_tick_fresh"] is row["usable_for_live_trading"] is False

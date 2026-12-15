@@ -90,3 +90,15 @@ def test_sparse_cancel_replies_preserve_completed_and_queued_outcomes(broker):
     assert result["cancelled_count"] == 1
     assert result["partial_failure"] is True
     assert [row["execution_status"] for row in result["results"]] == ["complete", "queued"]
+
+
+def test_preview_checks_each_symbol_once_and_preserves_single_ticket_veto(broker):
+    broker.positions_get.return_value = [_target(), _target(ticket=8)]
+    preview = execution._close_positions(dry_run=True, gateway=broker)
+    assert preview["market_readiness"]["symbols_checked"] == 1
+    broker.symbol_info_tick.assert_called_once()
+    broker.positions_get.return_value = [_target()]
+    broker.symbol_info_tick.return_value = SimpleNamespace(time=1, bid=1., ask=1.01)
+    single = execution._resolve_close_dry_run_target(ticket=7, gateway=broker)
+    assert single["success"] is single["preview_ok"] is False
+    assert single["error_code"] == "preview_blocked"
