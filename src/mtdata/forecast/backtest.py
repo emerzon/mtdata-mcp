@@ -3106,6 +3106,10 @@ def forecast_backtest(  # noqa: C901
                     resolved_anchors=resolved_anchor_labels,
                     issues=anchor_resolution_issues,
                 )
+            # Drawdown, cadence and the reported evaluation window must use
+            # market chronology regardless of the caller's list order.
+            anchor_indices = [index for index, _ in ordered_resolutions]
+            resolved_anchor_labels = [label for _, label in ordered_resolutions]
         else:
             pos = total - int(horizon) - 1
             for _ in range(int(steps)):

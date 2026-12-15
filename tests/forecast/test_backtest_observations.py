@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from mtdata.forecast.backtest import forecast_backtest
+from mtdata.utils.time import format_epoch_utc
 
 
 def _replay(forecast, *, actual=109.0):
@@ -46,3 +47,21 @@ def test_bad_sigma_only_invalidates_its_own_anchor(sigma):
     assert aggregate["status"] == "partial"
     assert aggregate["failed_tests"] == 1
     assert aggregate["avg_rmse"] == 0.01
+
+
+def test_shuffled_explicit_anchors_preserve_equity_path_and_window():
+    times = 1704067200 + np.arange(80) * 3600
+    close = np.full(80, 100.0)
+    close[[61, 64, 67]] = [90, 120, 90]
+    frame = pd.DataFrame({"time": times, "open": 100.0, "close": close})
+    anchors = [format_epoch_utc(times[i], timespec="seconds") for i in (60, 63, 66)]
+    with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
+        "mtdata.forecast.backtest.forecast", return_value={"forecast_price": [125.0]},
+    ):
+        result = forecast_backtest(
+            symbol="BTCUSD", horizon=1, timeframe="H1", methods=["naive"],
+            anchors=[anchors[2], anchors[0], anchors[1]], detail="full",
+        )
+    assert result["analysis_time_window"]["first_anchor"] == anchors[0]
+    assert result["analysis_time_window"]["last_anchor"] == anchors[2]
+    assert result["results"]["naive"]["metrics"]["max_drawdown"] == pytest.approx(0.1)
