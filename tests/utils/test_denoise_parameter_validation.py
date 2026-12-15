@@ -136,8 +136,9 @@ def test_catalog_and_execution_agree_when_a_backend_is_unavailable(monkeypatch, 
     if causal:
         assert entry["supports"]["causality"] == ["causal"]
         assert not np.allclose(denoise_series(values, name), values)
+    params = {"period": 12} if name == "stl" else {}
     with pytest.raises(RuntimeError, match="requires"):
-        denoise_series(values, name, causality="zero_phase")
+        denoise_series(values, name, params=params, causality="zero_phase")
 
 
 @pytest.mark.parametrize("spec", [
