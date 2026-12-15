@@ -506,6 +506,15 @@ def run_market_radar(
         sliced = rows[offset : offset + limit]
         payload["rows"] = sliced
         payload["count"] = len(sliced)
+        if len(sliced) < total:
+            # Alignment and freshness cover the whole ranked watchlist. Keep
+            # that evidence and label the subset visible on the requested page.
+            payload["freshness_scope"] = "ranked_watchlist"
+            payload["page_freshness"] = {
+                "unsafe_quote_rows": sum(row["quote_not_live_ready"] for row in sliced),
+                "stale_bar_rows": sum(row["bar_stale"] for row in sliced),
+                "stale_rows": sum(bool(row["bar_stale"] or row.get("quote_stale")) for row in sliced),
+            }
         payload["pagination"] = build_pagination_meta(
             total=total,
             returned=len(sliced),

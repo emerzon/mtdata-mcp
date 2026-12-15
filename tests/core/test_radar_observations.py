@@ -58,3 +58,19 @@ def test_failed_seed_scan_does_not_silently_replace_watchlist():
 
     result = run_market_radar(MarketRadarRequest(), call_section=caller)
     assert result["error_code"] == "market_scan_incomplete"
+
+
+@pytest.mark.parametrize("offset, unsafe", [(0, 1), (1, 0), (2, 0)])
+def test_paged_radar_distinguishes_watchlist_and_returned_freshness(offset, unsafe):
+    scan = {"data": [
+        {"symbol": "A", "quote_stale": True, "bar_stale": True},
+        {"symbol": "B", "quote_usable_for_live_trading": True},
+    ]}
+    result = run_market_radar(
+        MarketRadarRequest(symbols="A,B", limit=1, offset=offset), call_section=lambda *_: scan,
+    )
+    assert result["unsafe_quote_rows"] == 1
+    assert result["freshness_scope"] == "ranked_watchlist"
+    assert result["page_freshness"] == {
+        "unsafe_quote_rows": unsafe, "stale_bar_rows": unsafe, "stale_rows": unsafe,
+    }
