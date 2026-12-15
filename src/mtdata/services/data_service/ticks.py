@@ -102,9 +102,6 @@ _TICK_COUNT_EVENT_BASIS = "mt5_copy_ticks_all_records"
 _QUOTE_UPDATE_COUNT_EVENT_BASIS = "records_with_bid_or_ask_update_flag"
 
 
-_TICK_SUMMARY_MIN_ANALYTIC_TICKS = 20
-
-
 _INCOMPLETE_TICK_WARNING_RATIO = 0.50
 
 
@@ -794,10 +791,7 @@ def fetch_ticks(  # noqa: C901
     Parameters
     ----------
     format : {"summary","stats","rows","full_rows"}
-        - "summary" (default): compact descriptive statistics over the fetched
-          ticks. Samples below 20 ticks report spread stats only with a sample
-          adequacy note; larger samples include bid/ask/mid, plus last and
-          volume when available.
+        - "summary" (default): spread range and mean, latest quote and event counts.
         - "stats": more detailed stats (includes extra distribution moments and
           quantiles).
         - "rows": return tick rows as structured data.
@@ -1564,10 +1558,11 @@ def fetch_ticks(  # noqa: C901
                 if key not in ("success", "symbol", "count", "timezone"):
                     payload[key] = value
 
-        if output_mode in ("summary", "stats"):
-            detailed_stats = output_mode == "stats"
+        if output_mode == "summary":
+            return _compact_summary_from_ticks()
 
-            def _series_stats(s: pd.Series, *, total_count: int) -> Dict[str, Any]:
+        if output_mode == "stats":
+            def _series_stats(s: pd.Series) -> Dict[str, Any]:
                 vals = pd.to_numeric(s, errors="coerce")
                 vals = vals[pd.notna(vals)].astype(float)
                 n = int(vals.shape[0])
@@ -1585,13 +1580,11 @@ def fetch_ticks(  # noqa: C901
                         "change": float("nan"),
                         "change_pct": float("nan"),
                     }
-                    if detailed_stats:
-                        out["median"] = float("nan")
-                        out["skew"] = float("nan")
-                        out["q25"] = float("nan")
-                        out["q75"] = float("nan")
-                    if detailed_stats or n != int(total_count):
-                        out["count"] = n
+                    out["median"] = float("nan")
+                    out["skew"] = float("nan")
+                    out["q25"] = float("nan")
+                    out["q75"] = float("nan")
+                    out["count"] = n
                     return _normalize_tick_missing_values(out)
                 first = float(vals.iloc[0])
                 last = float(vals.iloc[-1])
@@ -1619,13 +1612,11 @@ def fetch_ticks(  # noqa: C901
                     "change": change,
                     "change_pct": change_pct,
                 }
-                if detailed_stats:
-                    out["median"] = sample_median(observed)
-                    out["skew"] = float(centered.skew()) if n >= 3 else float("nan")
-                    out["q25"] = float(vals.quantile(0.25))
-                    out["q75"] = float(vals.quantile(0.75))
-                if detailed_stats or n != int(total_count):
-                    out["count"] = n
+                out["median"] = sample_median(observed)
+                out["skew"] = float(centered.skew()) if n >= 3 else float("nan")
+                out["q25"] = float(vals.quantile(0.25))
+                out["q75"] = float(vals.quantile(0.75))
+                out["count"] = n
                 return _normalize_tick_missing_values(out)
 
             df_stats = df_ticks
@@ -1639,7 +1630,7 @@ def fetch_ticks(  # noqa: C901
             out: Dict[str, Any] = {
                 "success": True,
                 "symbol": symbol,
-                "output": "stats" if detailed_stats else "summary",
+                "output": "stats",
                 "count": int(len(df_stats)),
                 "start": df_stats["time"].iloc[0],
                 "end": df_stats["time"].iloc[-1],
@@ -1647,28 +1638,15 @@ def fetch_ticks(  # noqa: C901
                 "tick_rate_per_second": tick_rate_per_second,
                 "timezone": timezone,
                 "stats": {
-                    "bid": _series_stats(df_stats["bid"], total_count=len(df_stats)),
-                    "ask": _series_stats(df_stats["ask"], total_count=len(df_stats)),
-                    "mid": _series_stats(df_stats["mid"], total_count=len(df_stats)),
-                    "spread": _series_stats(df_stats["spread"], total_count=len(df_stats)),
+                    "bid": _series_stats(df_stats["bid"]),
+                    "ask": _series_stats(df_stats["ask"]),
+                    "mid": _series_stats(df_stats["mid"]),
+                    "spread": _series_stats(df_stats["spread"]),
                 },
             }
             out["last_quote"] = _last_snapshot_quote(df_stats)
             if duration_seconds <= 0:
                 out["tick_rate_note"] = "< 1s window"
-            small_summary_sample = (
-                not detailed_stats
-                and int(len(df_stats)) < _TICK_SUMMARY_MIN_ANALYTIC_TICKS
-            )
-            if not detailed_stats:
-                out["sample_adequacy"] = not small_summary_sample
-                if small_summary_sample:
-                    out["sample_adequacy_note"] = (
-                        f"Small sample ({len(df_stats)} ticks"
-                        f" in {duration_seconds:g}s) - spread stats only."
-                    )
-                    out["sample_min_ticks"] = _TICK_SUMMARY_MIN_ANALYTIC_TICKS
-                    out["stats"] = {"spread": out["stats"]["spread"]}
             spread_stats = out.get("stats", {}).get("spread")
             if isinstance(spread_stats, dict):
                 try:
@@ -1689,10 +1667,10 @@ def fetch_ticks(  # noqa: C901
             if price_currency:
                 out["price_currency"] = price_currency
             units = _tick_units_for_headers(headers)
-            if units and detailed_stats:
+            if units:
                 out["units"] = units
-            if has_last and not small_summary_sample:
-                out["stats"]["last"] = _series_stats(df_stats["last"], total_count=len(df_stats))
+            if has_last:
+                out["stats"]["last"] = _series_stats(df_stats["last"])
 
             trade_event_mask = df_stats["trade_event"].astype(bool)
             trade_event_count = int(trade_event_mask.sum())
@@ -1703,12 +1681,11 @@ def fetch_ticks(  # noqa: C901
             out["quote_update_count_event_basis"] = _QUOTE_UPDATE_COUNT_EVENT_BASIS
             out["bid_update_count"] = bid_update_count
             out["ask_update_count"] = ask_update_count
-            if detailed_stats:
-                out["stats"]["tick_count"] = {
-                    "kind": "tick_count",
-                    "sum": int(len(df_stats)),
-                    "per_second": tick_rate_per_second,
-                }
+            out["stats"]["tick_count"] = {
+                "kind": "tick_count",
+                "sum": int(len(df_stats)),
+                "per_second": tick_rate_per_second,
+            }
 
             volume_kind: Optional[str] = None
             vol_vals = pd.Series(index=df_stats.index, dtype=float)
@@ -1797,20 +1774,14 @@ def fetch_ticks(  # noqa: C901
                     except Exception:
                         pass
 
-                if detailed_stats:
-                    vol_out["dist"] = _series_stats(
-                        vol_vals_num, total_count=trade_event_count
-                    )
-                if not small_summary_sample:
-                    out["stats"][volume_kind] = vol_out
+                vol_out["dist"] = _series_stats(vol_vals_num)
+                out["stats"][volume_kind] = vol_out
 
             _add_tick_data_quality(out)
             _add_tick_last_quality(out)
             _add_tick_context_fields(out)
             _round_tick_price_payload(out, price_digits)
-            return _normalize_tick_missing_values(
-                out if detailed_stats else _compact_tick_summary(out)
-            )
+            return _normalize_tick_missing_values(out)
 
         # If simplify mode requests approximation or resampling, use shared path
         if simplify_present and simplify_mode in ('approximate', 'resample'):
