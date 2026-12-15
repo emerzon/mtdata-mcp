@@ -197,7 +197,7 @@ def _diagnostic_history_metadata(
     }
 
 
-def _diagnostic_series(frame: pd.DataFrame, target: str) -> pd.Series:
+def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = False) -> pd.Series:
     target_value = str(target or "close").strip().lower()
     close = pd.to_numeric(frame["close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
     if target_value == "close":
@@ -212,7 +212,15 @@ def _diagnostic_series(frame: pd.DataFrame, target: str) -> pd.Series:
         values = close.diff()
     else:
         raise ValueError("target must be one of: close, log_price, return, log_return, diff.")
-    return pd.Series(values, dtype=float).replace([np.inf, -np.inf], np.nan).dropna()
+    values = pd.Series(values, dtype=float).replace([np.inf, -np.inf], np.nan)
+    if target_value in {"return", "log_return", "diff"}:
+        values = values.iloc[1:]  # No lag exists for the baseline price.
+    if not allow_gaps and values.isna().any():
+        raise ValueError(
+            f"Missing or invalid {target_value} observations would change the bar spacing. "
+            "Choose a contiguous window of valid prices."
+        )
+    return values.dropna()
 
 
 _SEASONALITY_QUALITY_THRESHOLDS = {
@@ -471,7 +479,7 @@ def stationarity_test(
         try:
             series = _diagnostic_series(frame, target)
         except ValueError as exc:
-            return {"error": str(exc)}
+            return build_error_payload(str(exc), code="invalid_series", operation="stationarity_test")
         if len(series) < 20 or float(series.std(ddof=0)) <= 1e-15:
             return {"error": "At least 20 non-constant finite observations are required."}
 
@@ -653,16 +661,15 @@ def seasonality_detect(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        try:
-            series = _diagnostic_series(frame, target)
-        except ValueError as exc:
-            return {"error": str(exc)}
         preprocessing = "none"
         analyzed_target = target
         if target in {"close", "log_price"}:
-            series = series.diff().dropna()
             preprocessing = "first_difference_for_stationarity"
             analyzed_target = "diff" if target == "close" else "log_return"
+        try:
+            series = _diagnostic_series(frame, analyzed_target)
+        except ValueError as exc:
+            return build_error_payload(str(exc), code="invalid_series", operation="seasonality_detect")
         n = int(len(series))
         upper = min(int(max_period) if max_period is not None else max(2, n // int(min_cycles)), n // int(min_cycles))
         if upper < int(min_period) or n < 30:
@@ -898,7 +905,7 @@ def outliers_detect(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        data: Dict[str, pd.Series] = {"return": _diagnostic_series(frame, "return").abs()}
+        data: Dict[str, pd.Series] = {"return": _diagnostic_series(frame, "return", allow_gaps=True).abs()}
         epochs = pd.to_numeric(frame["time"], errors="coerce") if "time" in frame.columns else None
         expected_bar_seconds = TIMEFRAME_SECONDS.get(str(timeframe).strip().upper())
         session_gap_mask = pd.Series(False, index=frame.index)
