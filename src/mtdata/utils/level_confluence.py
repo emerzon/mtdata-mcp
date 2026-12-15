@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional
 
 from .coercion import coerce_finite_float as _as_float
@@ -35,10 +36,16 @@ def _role_for_zone(low: float, high: float, reference_price: float) -> str:
     return "below"
 
 
+def _price_delta(price: float, reference: float) -> float:
+    """Subtract quoted decimal prices without losing an inclusive boundary."""
+    return float(Decimal(str(price)) - Decimal(str(reference)))
+
+
 def _distance_pct(price: float, reference_price: float) -> Optional[float]:
     if abs(reference_price) <= 1e-12:
         return None
-    return ((float(price) - float(reference_price)) / abs(float(reference_price))) * 100.0
+    reference = Decimal(str(reference_price))
+    return float((Decimal(str(price)) - reference) * 100 / abs(reference))
 
 
 def _zone_distance_pct(
@@ -374,11 +381,11 @@ def resolve_tolerance_abs(
             return 0.0
         if increment is None or increment <= 0.0:
             raise ValueError("tolerance_points requires the broker point size or symbol digits")
-        return points * increment
+        return float(Decimal(str(points)) * Decimal(str(increment)))
     pct = float(_DEFAULT_TOLERANCE_PCT if tolerance_pct is None else tolerance_pct)
     if not math.isfinite(pct) or pct < 0.0:
         raise ValueError("tolerance_pct must be finite and non-negative")
-    return abs(float(reference_price)) * (pct / 100.0)
+    return float(abs(Decimal(str(reference_price))) * Decimal(str(pct)) / 100)
 
 
 def _cluster_records(records: List[Dict[str, Any]], *, tolerance_abs: float) -> List[List[Dict[str, Any]]]:
@@ -396,7 +403,7 @@ def _cluster_records(records: List[Dict[str, Any]], *, tolerance_abs: float) -> 
         # every cluster's full width within the advertised tolerance; comparing
         # only with a moving center allowed single-linkage-style chaining.
         low = float(current[0]["price"])
-        if price - low <= tolerance:
+        if _price_delta(price, low) <= tolerance:
             current.append(record)
         else:
             clusters.append(current)
@@ -463,7 +470,7 @@ def _score_cluster(
     fib_bonus = min(float(fib_count) * 0.35, 1.4)
 
     prices = [float(record["price"]) for record in records]
-    width = max(prices) - min(prices) if prices else 0.0
+    width = _price_delta(max(prices), min(prices)) if prices else 0.0
     tightness_ratio = 1.0 if tolerance_abs <= 0.0 else max(0.0, 1.0 - (width / max(tolerance_abs, 1e-12)))
     tightness_bonus = tightness_ratio * 3.0
 
@@ -508,7 +515,7 @@ def _format_cluster(
         "range": {
             "low": _round_price(low),
             "high": _round_price(high),
-            "width": _round_price(high - low),
+            "width": _round_price(_price_delta(high, low)),
         },
         "role": _role_for_zone(low, high, reference_price),
         "score": score,

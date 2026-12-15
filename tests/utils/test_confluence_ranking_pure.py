@@ -33,3 +33,17 @@ def test_coverage_distinguishes_capped_results_from_missing_levels():
     assert "max_levels" in result["coverage_note"]
     assert "coverage_note" not in _rank(*levels, side="support")
     assert "No confluence levels above" in _rank(levels[0])["coverage_note"]
+
+
+def test_decimal_point_and_distance_boundaries_are_inclusive():
+    def scan(value):
+        return build_level_confluence_payload(
+            symbol="TEST", pivot_timeframe="D1", sr_timeframe="H1",
+            pivot_methods=[{"method": "classic", "levels": {"PP": 100}}],
+            support_resistance_payload={"levels": [{"value": value}]},
+            reference_price=100, max_distance_pct=0.01,
+            tolerance_points=1, price_increment=0.01,
+        )
+
+    assert scan(100.01)["levels"][0]["range"]["width"] == 0.01
+    assert scan(100.010001)["levels"] == []
