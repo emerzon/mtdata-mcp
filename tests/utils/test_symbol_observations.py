@@ -180,3 +180,23 @@ def test_fresh_symbol_metadata_does_not_establish_a_tradable_quote(detail):
     details = _describe(info, detail=detail)
     assert details["time"] and details["quote_source"] == "mt5.symbol_info"
     assert details["quote_status"] == "unavailable" and details["usable_for_live_trading"] is False
+
+
+def test_scan_recovers_stream_quote_when_cached_tick_read_raises(monkeypatch):
+    now = 1700000000.
+    monkeypatch.setattr(scan.time, "time", lambda: now)
+
+    def fail(_):
+        raise RuntimeError("cached tick unavailable")
+
+    gateway = SimpleNamespace(
+        COPY_TICKS_ALL=-1,
+        symbol_info_tick=fail,
+        copy_ticks_range=lambda *_: [{"time": now - 1, "bid": 1.1, "ask": 1.2}],
+    )
+    row, error = scan._build_market_scan_spread_row(_symbol("EURUSD"), gateway)
+    assert error is None and row["bid"] == 1.1
+    assert row["quote_source"] == "mt5.copy_ticks_range"
+    assert row["send_path_tick_fresh"] is row["usable_for_live_trading"] is False
+    scan._namespace_market_scan_quote_freshness(row)
+    assert scan._market_scan_quote_exclusion_reason(row) == "submission_tick_not_fresh"

@@ -1152,15 +1152,10 @@ def symbols_describe(  # noqa: C901
             # ``symbol_info.time`` is a cached terminal metadata field and can
             # disagree with the executable tick stream. Reconcile the quote in
             # the same way as market_ticker before publishing freshness.
-            try:
-                raw_tick = mt5_gateway.symbol_info_tick(resolved_symbol)
-            except Exception:
-                raw_tick = None
             tick_query_epoch = float(time.time())
             resolved_tick, quote_source = resolve_quote_tick(
                 mt5_gateway,
                 resolved_symbol,
-                raw_tick,
                 now_epoch=tick_query_epoch,
                 stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
             )

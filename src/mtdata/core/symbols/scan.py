@@ -358,11 +358,9 @@ def _build_market_scan_spread_row(
     *,
     spread_cost_currency: Optional[str] = None,
 ) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
-    raw_tick = mt5_gateway.symbol_info_tick(symbol.name)
     tick, quote_source = resolve_quote_tick(
         mt5_gateway,
         symbol.name,
-        raw_tick,
         now_epoch=time.time(),
         stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
         refresh_policy="if_needed",
@@ -1133,8 +1131,8 @@ def _market_scan_quote_exclusion_reason(row: Dict[str, Any]) -> str:
         return f"quote_{spread_quality}"
     if row.get("quote_stale") is True:
         return "stale_quote"
-    if freshness_reason:
-        return freshness_reason
+    if row.get("send_path_tick_fresh") is False:
+        return "submission_tick_not_fresh"
     return "quote_not_usable_for_live_trading"
 
 _TOP_MARKETS_COMPACT_BASE_HEADERS = [
