@@ -23,7 +23,7 @@ def broker(monkeypatch):
         patch.object(pivot, "_mt5_copy_rates_from", return_value=[BAR]) as rates,
         patch.object(pivot.mt5, "symbol_info_tick", return_value=None) as tick,
     ):
-        yield SimpleNamespace(gateway=gateway.return_value, rates=rates, tick=tick)
+        yield SimpleNamespace(gateway=gateway.return_value, rates=rates, tick=tick, info=info)
 
 
 @pytest.mark.parametrize("tool", ["pivot_compute_points", "confluence_levels"])
@@ -89,3 +89,12 @@ def test_partial_structure_warnings_do_not_hide_live_quote_fallback(broker):
     assert {item["code"] for item in result["warnings"]} == {
         "timeframe_failed", "reference_price_fallback_last_close",
     }
+
+
+@pytest.mark.parametrize("points, width", [(0, 0), (5, 0.05)])
+def test_confluence_uses_broker_points_even_when_tick_size_differs(broker, points, width):
+    broker.info.trade_tick_size = 0.25
+    result = pivot.confluence_levels.__wrapped__(
+        "TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z", tolerance_points=points,
+    )
+    assert result["tolerance"]["price"] == width

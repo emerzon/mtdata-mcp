@@ -367,13 +367,17 @@ def resolve_tolerance_abs(
     """Resolve tolerance to an absolute price width."""
     points = _as_float(tolerance_points)
     increment = _as_float(price_increment)
-    if points is not None and points > 0.0:
-        if increment is not None and increment > 0.0:
-            return float(points * increment)
-        return float(points)
+    if tolerance_points is not None:
+        if points is None or points < 0.0:
+            raise ValueError("tolerance_points must be finite and non-negative")
+        if points == 0:
+            return 0.0
+        if increment is None or increment <= 0.0:
+            raise ValueError("tolerance_points requires the broker point size or symbol digits")
+        return points * increment
     pct = float(_DEFAULT_TOLERANCE_PCT if tolerance_pct is None else tolerance_pct)
-    if pct < 0.0:
-        raise ValueError("tolerance_pct must be non-negative")
+    if not math.isfinite(pct) or pct < 0.0:
+        raise ValueError("tolerance_pct must be finite and non-negative")
     return abs(float(reference_price)) * (pct / 100.0)
 
 

@@ -985,9 +985,10 @@ def confluence_levels(  # noqa: C901
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
             digits = symbol_price_digits(info_before) if info_before is not None else 0
-            price_increment = _positive_float_attr(info_before, "trade_tick_size", "point")
-            if price_increment is None and digits >= 0:
-                price_increment = 10.0 ** (-int(digits))
+            price_increment = _positive_float_attr(info_before, "point")
+            digits_value = symbol_price_digits_optional(info_before)
+            if price_increment is None and digits_value is not None:
+                price_increment = 10.0 ** (-digits_value)
 
             requested_methods = [method_filter] if method_filter else list(_PIVOT_METHODS)
             pivot_methods = compute_pivot_methods(
@@ -1211,7 +1212,6 @@ def confluence_levels(  # noqa: C901
             warnings = sr_payload.get("warnings")
             if isinstance(warnings, list) and warnings:
                 payload.setdefault("warnings", []).extend(_normalize_warning_list(warnings))
-            digits_value = symbol_price_digits_optional(info_before)
             if digits_value is not None:
                 payload["price_precision"] = digits_value
                 payload = _round_level_payload_prices(payload, digits=digits_value)
