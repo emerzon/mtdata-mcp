@@ -2,7 +2,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
+from mtdata.core.trading.requests import (
+    TradeGetOpenRequest,
+    TradeGetPendingRequest,
+    TradeHistoryRequest,
+    TradeJournalAnalyzeRequest,
+    TradeVarCvarRequest,
+)
 from mtdata.core.trading.use_cases.query import (
     run_trade_get_open,
     run_trade_get_pending,
@@ -54,3 +60,18 @@ def test_full_snapshot_comment_metadata_follows_side_filter(pending):
     assert len(result) == 1
     assert result[0]["ticket"] == 2
     assert result[0]["comment_visible_length"] == 6
+
+
+@pytest.mark.parametrize("model,fields", [
+    (TradeGetOpenRequest, ["limit"]),
+    (TradeGetPendingRequest, ["limit"]),
+    (TradeHistoryRequest, ["limit", "minutes_back"]),
+    (TradeJournalAnalyzeRequest, ["limit", "minutes_back", "min_sample", "breakdown_limit"]),
+    (TradeVarCvarRequest, ["lookback", "horizon_bars", "min_observations"]),
+])
+def test_read_and_analysis_counts_require_whole_observations(model, fields):
+    for field in fields:
+        for invalid in (True, "2.00000000000000001"):
+            with pytest.raises(ValueError):
+                model(**{field: invalid})
+        assert getattr(model(**{field: "2.0"}), field) == 2

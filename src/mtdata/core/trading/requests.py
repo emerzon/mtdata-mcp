@@ -14,7 +14,7 @@ from pydantic import (
 
 from ...shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
 from ...utils.barriers import normalize_trade_direction_alias
-from ...utils.coercion import UNPARSED_BOOL, parse_strict_bool
+from ...utils.coercion import UNPARSED_BOOL, exact_integer, parse_strict_bool
 from ...utils.time import MAX_TRADING_MINUTES_BACK
 from . import validation
 from .sizing import MAX_KELLY_R_MULTIPLE
@@ -53,6 +53,7 @@ def _reject_numeric_flag(value: Any) -> Any:
 TradePrice = Annotated[Union[int, float], BeforeValidator(_reject_numeric_flag)]
 TradeAmount = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
 TradeDeviation = Annotated[int, BeforeValidator(_reject_numeric_flag)]
+TradeCount = Annotated[int, BeforeValidator(exact_integer)]
 
 
 class FixedFractionSizing(BaseModel):
@@ -454,7 +455,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     position_ticket: Optional[MT5Ticket] = None
     deal_ticket: Optional[MT5Ticket] = None
     order_ticket: Optional[MT5Ticket] = None
-    minutes_back: Optional[int] = Field(
+    minutes_back: Optional[TradeCount] = Field(
         default=None,
         ge=1,
         le=MAX_TRADING_MINUTES_BACK,
@@ -464,7 +465,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
             f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
         ),
     )
-    limit: int = Field(
+    limit: TradeCount = Field(
         default=20,
         ge=1,
         le=TRADE_HISTORY_PAGE_LIMIT,
@@ -521,7 +522,7 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
     )
     position_ticket: Optional[MT5Ticket] = None
     deal_ticket: Optional[MT5Ticket] = None
-    minutes_back: Optional[int] = Field(
+    minutes_back: Optional[TradeCount] = Field(
         default=None,
         ge=1,
         le=MAX_TRADING_MINUTES_BACK,
@@ -531,7 +532,7 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
             f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
         ),
     )
-    limit: int = Field(
+    limit: TradeCount = Field(
         default=50,
         ge=1,
         description=(
@@ -540,8 +541,8 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
             "analyze all realized exits in the resolved time window."
         ),
     )
-    breakdown_limit: int = Field(default=10, ge=1)
-    min_sample: int = Field(
+    breakdown_limit: TradeCount = Field(default=10, ge=1)
+    min_sample: TradeCount = Field(
         default=30,
         ge=1,
         description=(
@@ -667,8 +668,8 @@ class TradeVarCvarRequest(BaseModel):
         default="H1",
         description="Return interval and VaR/CVaR holding-period bar size.",
     )
-    lookback: int = Field(500, ge=2)
-    horizon_bars: int = Field(
+    lookback: TradeCount = Field(500, ge=2)
+    horizon_bars: TradeCount = Field(
         1,
         ge=1,
         le=60,
@@ -717,7 +718,7 @@ class TradeVarCvarRequest(BaseModel):
             "Return transform: log_return or pct."
         ),
     )
-    min_observations: int = Field(
+    min_observations: TradeCount = Field(
         50,
         ge=2,
         description=(
@@ -849,7 +850,7 @@ class TradeGetOpenRequest(_SideNormalizedRequest):
             "loss_first, profit_first, or largest_first."
         ),
     )
-    limit: int = Field(
+    limit: TradeCount = Field(
         default=50,
         ge=1,
         le=500,
@@ -906,7 +907,7 @@ class TradeGetPendingRequest(_SideNormalizedRequest):
         ),
     )
     magic: Optional[MT5Magic] = Field(default=None, description=MAGIC_NUMBER_DESCRIPTION)
-    limit: int = Field(
+    limit: TradeCount = Field(
         default=50,
         ge=1,
         le=500,
