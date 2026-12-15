@@ -680,7 +680,12 @@ def _gate_forecast_direction(
         "direction_interval_excludes_last_price"
     )
     blocked = forecast_history_blocked(payload)
-    if interval_excludes_anchor is True and not blocked:
+    suppressed = (
+        payload.get("signal_status") == "not_actionable"
+        or payload.get("forecast_status") == "non_informative"
+        or payload.get("path_flat") is True
+    )
+    if interval_excludes_anchor is True and not blocked and not suppressed:
         price_context["direction_status"] = "interval_confirmed"
         price_context["direction_actionable"] = True
         return
@@ -694,6 +699,8 @@ def _gate_forecast_direction(
     ).strip()
     if blocked:
         reason = "forecast_history_policy_not_met"
+    elif interval_excludes_anchor is True and suppressed:
+        reason = "forecast_signal_suppressed"
     elif interval_basis == "not_available":
         reason = "forecast_uncertainty_not_available"
     elif interval_basis == "not_comparable":
@@ -713,7 +720,7 @@ def _annotate_forecast_direction_interval(
     upper_prices = payload.get("upper_price")
     has_price_interval = (
         ci_status == "available"
-        and payload.get("ci_available") is not False
+        and payload.get("ci_available", True) is True
         and not forecast_calibration_blocked(payload)
         and isinstance(lower_prices, list)
         and bool(lower_prices)

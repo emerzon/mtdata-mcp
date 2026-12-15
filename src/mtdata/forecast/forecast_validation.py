@@ -163,17 +163,46 @@ def terminal_price_interval(
 
 def forecast_calibration_blocked(payload: Dict[str, Any]) -> bool:
     """A positive summary flag cannot override an explicit calibration failure."""
+    counts: Dict[str, int] = {}
     for source in (payload, payload.get("conformal")):
-        if not isinstance(source, dict):
+        if source is None:
             continue
+        if not isinstance(source, dict):
+            return True
         usage = str(source.get("interval_usage") or "").strip().lower()
         if (
-            source.get("calibration_sufficient") is False
-            or source.get("calibration_complete") is False
+            source.get("calibration_sufficient", True) is not True
+            or source.get("calibration_complete", True) is not True
             or usage in {"diagnostic_only", "research_only"}
-            or source.get("ci_status") in {"incomplete_anchor_coverage", "insufficient_calibration"}
+            or source.get("ci_status") in ("incomplete_anchor_coverage", "insufficient_calibration")
+            or (source is not payload and (
+                source.get("ci_available", True) is not True or source.get("ci_status") not in (None, "", "available")
+            ))
         ):
             return True
+        for key in (
+            "calibration_anchor_tests_failed", "calibration_anchor_tests_planned",
+            "calibration_anchor_tests_succeeded", "min_calibration_points", "required_calibration_points",
+        ):
+            if key in source:
+                try:
+                    count = exact_integer(source[key])
+                except ValueError:
+                    return True
+                if count != counts.setdefault(key, count) or (
+                    count != 0 if key == "calibration_anchor_tests_failed" else count <= 0
+                ):
+                    return True
+    planned = counts.get("calibration_anchor_tests_planned")
+    succeeded = counts.get("calibration_anchor_tests_succeeded", planned)
+    if planned is not None and succeeded != planned:
+        return True
+    minimum = counts.get("min_calibration_points", succeeded)
+    if minimum is not None and (
+        minimum < counts.get("required_calibration_points", 30)
+        or (succeeded is not None and minimum > succeeded)
+    ):
+        return True
     return False
 
 

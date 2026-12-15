@@ -18,6 +18,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
+    forecast_direction_blocked,
     forecast_history_blocked,
     matches_forecast_horizon,
     observed_volatility,
@@ -206,11 +207,13 @@ def _forecast_block_reason(payload: Any, *, historical: bool, point_only: bool) 
         return "forecast path is non-informative"
     if forecast_calibration_blocked(payload) or (
         not point_only and (
-            payload.get("ci_available") is False
+            payload.get("ci_available", True) is not True
             or payload.get("ci_status") not in (None, "", "available")
         )
     ):
         return "forecast interval is unavailable or diagnostic only"
+    if not historical and not point_only and forecast_direction_blocked(payload):
+        return "forecast direction is suppressed"
     return None
 
 
