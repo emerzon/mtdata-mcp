@@ -110,7 +110,7 @@ def _preflight_snapshot_symbol(
 
 
 def _compact_quote(quote: Any, *, detail: str = "compact") -> Any:
-    if not isinstance(quote, dict) or quote.get("error"):
+    if _section_failed(quote):
         return quote
     normalized_quote = dict(quote)
     raw_time = normalized_quote.get("time")
@@ -311,16 +311,16 @@ def _latest_direction(forecast: Any) -> Optional[str]:
 
 
 def _section_failed(payload: Any) -> bool:
-    if not isinstance(payload, dict):
-        return False
+    if not isinstance(payload, dict) or not payload:
+        return True
     if payload.get("error"):
         return True
     return payload.get("success") is False
 
 
 def _section_error_text(payload: Any) -> str:
-    if not isinstance(payload, dict):
-        return ""
+    if not isinstance(payload, dict) or not payload:
+        return "Section returned no usable payload."
     error = payload.get("error")
     if error not in (None, ""):
         return str(error)
@@ -1065,14 +1065,18 @@ def market_snapshot(
             for name in run_order
         }
         health = _snapshot_health(resolved_symbol, selected, section_payloads)
+        usable_sections = {
+            name: section for name, section in section_payloads.items()
+            if not _section_failed(section)
+        }
         assembled_at_dt = datetime.now(timezone.utc)
         assembled_at = format_datetime_utc(assembled_at_dt)
         quote_warning = _revalidate_snapshot_quote(
-            section_payloads,
+            usable_sections,
             symbol=resolved_symbol,
             assembled_at_epoch=assembled_at_dt.timestamp(),
         )
-        quote_as_of = _snapshot_quote_as_of(section_payloads)
+        quote_as_of = _snapshot_quote_as_of(usable_sections)
         payload: Dict[str, Any] = {
             "success": bool(health.get("success")),
             "symbol": resolved_symbol,
@@ -1085,7 +1089,7 @@ def market_snapshot(
         }
         if quote_as_of is not None:
             payload["quote_as_of"] = quote_as_of
-        quote_payload = section_payloads.get("quote")
+        quote_payload = usable_sections.get("quote")
         if isinstance(quote_payload, dict):
             for key in (
                 "data_age_seconds",
@@ -1106,12 +1110,12 @@ def market_snapshot(
             payload["warnings"] = [quote_warning]
         if detail_mode in {"summary", "compact"}:
             payload["sections_summarized"] = list(selected)
-            summary_payload = _snapshot_summary_payload(section_payloads)
+            summary_payload = _snapshot_summary_payload(usable_sections)
             if summary_payload:
                 payload["snapshot"] = summary_payload
             payload["summary"] = _snapshot_summary(
                 resolved_symbol,
-                section_payloads,
+                usable_sections,
                 health.get("failed_sections"),
             )
         else:
