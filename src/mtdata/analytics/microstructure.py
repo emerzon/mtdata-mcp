@@ -15,9 +15,10 @@ from ..utils.freshness import (
     closed_session_context,
     standard_weekend_window,
 )
+from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import resolve_public_symbol
 from ..utils.quote import (
-    compute_spread_metrics,
+    enforce_quote_execution_readiness,
     resolve_quote_tick,
     tick_epoch,
     tick_value,
@@ -60,6 +61,7 @@ def _microstructure_latest_quote(
     *,
     reconcile_live_quote: bool,
     now_epoch: float,
+    point: float,
 ) -> Dict[str, Any]:
     """Return execution quote state while retaining the final raw update state."""
     raw_epoch = float(latest_tick["epoch"])
@@ -88,19 +90,25 @@ def _microstructure_latest_quote(
         cached_tick,
         now_epoch=now_epoch,
     )
-    spread = compute_spread_metrics(
-        tick_value(resolved_tick, "bid"),
-        tick_value(resolved_tick, "ask"),
+    resolved_epoch = tick_epoch(resolved_tick)
+    freshness = build_tick_freshness_context(
+        symbol, tick_epoch=resolved_epoch, now_epoch=now_epoch,
     )
-    if spread.get("spread_quality") != "two_sided":
+    readiness = enforce_quote_execution_readiness(
+        {**freshness, **quote_source},
+        bid=tick_value(resolved_tick, "bid"),
+        ask=tick_value(resolved_tick, "ask"),
+        quote_source_conflict=quote_source.get("quote_source_conflict"),
+        point=point,
+    )
+    if resolved_epoch is None or readiness.get("usable_for_live_trading") is not True:
         return out
 
-    resolved_epoch = tick_epoch(resolved_tick)
     out.update(
         {
             "bid": tick_value(resolved_tick, "bid"),
             "ask": tick_value(resolved_tick, "ask"),
-            "epoch": raw_epoch if resolved_epoch is None else float(resolved_epoch),
+            "epoch": float(resolved_epoch),
             "spread_quality": "two_sided",
             "quote_source": quote_source.get("quote_source"),
             "quote_source_state": quote_source.get("quote_source_state"),
@@ -447,6 +455,7 @@ def analyze_microstructure(  # noqa: C901
             gateway,
             symbol,
             latest_tick,
+            point=point,
             reconcile_live_quote=(
                 request.start is None
                 and request.end is None
