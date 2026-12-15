@@ -488,38 +488,37 @@ def has_complete_forecast_backtest_coverage(result: Any) -> bool:
     its historical behavior.  There is no public common-anchor score contract
     yet; ad-hoc fields must not make a partial aggregate selectable.
     """
-    if not isinstance(result, dict) or result.get("success") is False:
+    if not isinstance(result, dict) or result.get("success", True) is not True or result.get("error"):
         return False
 
     status = str(result.get("status") or "").strip().lower()
-    if status in {"partial", "failed"}:
+    if status in {"partial", "failed", "error", "cancelled", "canceled", "omitted"}:
         return False
 
     if "complete_success" in result and result.get("complete_success") is not True:
         return False
 
-    def _finite_count(value: Any) -> Optional[float]:
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            return None
-        return numeric if math.isfinite(numeric) else None
-
-    failed_tests = _finite_count(result.get("failed_tests"))
-    if failed_tests is not None and failed_tests != 0.0:
-        return False
-
-    successful_tests = _finite_count(result.get("successful_tests"))
-    num_tests = _finite_count(result.get("num_tests"))
-    if successful_tests is not None and num_tests is not None:
-        if (
-            successful_tests < 0.0
-            or num_tests <= 0.0
-            or successful_tests != num_tests
-        ):
+    counts = {}
+    for key in ("successful_tests", "num_tests", "failed_tests"):
+        if key not in result:
+            continue
+        value = result[key]
+        if isinstance(value, bool):
             return False
-
-    return True
+        try:
+            count = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not isinstance(value, str) and count != value:
+            return False
+        counts[key] = count
+    return (
+        counts.get("failed_tests", 0) == 0
+        and counts.get("successful_tests", 1) > 0
+        and counts.get("num_tests", 1) > 0
+        and ("num_tests" not in counts or "successful_tests" not in counts
+             or counts["num_tests"] == counts["successful_tests"])
+    )
 
 
 def normalize_report_methods(value: Any) -> List[str]:
