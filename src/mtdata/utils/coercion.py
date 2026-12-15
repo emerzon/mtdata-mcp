@@ -198,15 +198,11 @@ def parse_strict_bool(value: Any, *, allow_none: bool = False) -> Any:
 
 
 def coerce_optional_bool(value: Any) -> Optional[bool]:
-    """Return bool/numeric broker flags as booleans, otherwise ``None``."""
+    """Accept broker flags only as booleans or their binary numeric equivalents."""
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        return bool(numeric) if math.isfinite(numeric) else None
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
     return None
 
 

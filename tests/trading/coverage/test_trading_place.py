@@ -102,6 +102,15 @@ def _tick(bid=1.10000, ask=1.10020):
     return SimpleNamespace(bid=bid, ask=ask, time_msc=time.time() * 1000.0)
 
 
+def _ready_account(mt5):
+    mt5.account_info.return_value = SimpleNamespace(
+        trade_allowed=True, trade_expert=True, equity=10000., margin=0., margin_free=10000.,
+    )
+    mt5.terminal_info.return_value = SimpleNamespace(
+        trade_allowed=True, tradeapi_disabled=False, connected=True,
+    )
+
+
 def _order_result(retcode=10009, deal=1, order=1, volume=0.01, price=1.1,
                   bid=1.1, ask=1.1002, comment="done", request_id=1):
     return SimpleNamespace(
@@ -478,6 +487,7 @@ class TestTradePlace:
 class TestPlaceMarketOrder:
 
     def _setup_mt5(self, mock_mt5):
+        _ready_account(mock_mt5)
         mock_mt5.symbol_info.return_value = _sym()
         mock_mt5.symbol_info_tick.return_value = _tick()
         mock_mt5.symbol_select.return_value = True
@@ -493,6 +503,7 @@ class TestPlaceMarketOrder:
     def test_symbol_not_found(self):
         import sys
         mt5 = sys.modules["MetaTrader5"]
+        _ready_account(mt5)
         mt5.symbol_info.return_value = None
         from mtdata.core.trading import _place_market_order
         result = _place_market_order("INVALID", 0.01, "BUY")
@@ -1003,6 +1014,7 @@ class TestPlaceMarketOrder:
         from mtdata.core.trading.gateway import MT5TradingGateway
 
         adapter = MagicMock()
+        _ready_account(adapter)
         adapter.symbol_info.return_value = _sym()
         adapter.symbol_info_tick.side_effect = [
             _tick(bid=1.05000, ask=1.05010),
@@ -1077,6 +1089,7 @@ class TestPlaceMarketOrder:
 class TestPlacePendingOrder:
 
     def _setup_mt5(self, mock_mt5):
+        _ready_account(mock_mt5)
         mock_mt5.symbol_info.return_value = _sym()
         mock_mt5.symbol_info_tick.return_value = _tick(bid=1.10000, ask=1.10020)
         mock_mt5.symbol_select.return_value = True

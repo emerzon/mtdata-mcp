@@ -33,6 +33,20 @@ def test_invalid_pending_order_codes_do_not_establish_guardrail_direction(code):
     assert validation._pending_order_side(code) is None
 
 
+@pytest.mark.parametrize("section,field", [
+    ("account", "trade_allowed"), ("account", "trade_expert"), ("terminal", "connected"),
+    ("terminal", "tradeapi_disabled"), ("terminal", "trade_allowed"),
+])
+@pytest.mark.parametrize("invalid", [None, 2, -1, .5, "true"])
+def test_strict_preflight_requires_verified_binary_permissions(section, field, invalid):
+    account = SimpleNamespace(trade_allowed=True, trade_expert=True)
+    terminal = SimpleNamespace(connected=True, trade_allowed=True, tradeapi_disabled=False)
+    setattr(account if section == "account" else terminal, field, invalid)
+    result = common._build_trade_preflight(SimpleNamespace(), account, terminal)
+    assert result["execution_ready_strict"] is False
+    assert "could not be verified" in result["execution_blockers"][0]
+
+
 @pytest.mark.parametrize("code,message", [
     (10012, "Timeout"), (10012, "Invalid comment"), (10016, "Invalid stops"),
     (10013, "Invalid volume"), (10013, "Invalid price; comment accepted"),

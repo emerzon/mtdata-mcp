@@ -281,9 +281,18 @@ def _build_trade_preflight(mt5: Any, account_info: Any = None, terminal_info: An
     if terminal_connected is False:
         hard_blockers.append("Terminal is not connected.")
 
-    auto_trading_enabled = False
-    if terminal_trade_allowed is True and terminal_tradeapi_disabled is not True:
-        auto_trading_enabled = True
+    for flag, label in (
+        (account_trade_allowed, "Account trading permission"),
+        (account_trade_expert, "Account expert trading permission"),
+        (terminal_tradeapi_disabled, "Terminal API trading permission"),
+        (terminal_connected, "Terminal connection status"),
+    ):
+        if flag is None:
+            hard_blockers.append(f"{label} could not be verified.")
+    if terminal_trade_allowed is None:
+        soft_blockers.append("Terminal AutoTrading permission could not be verified.")
+
+    auto_trading_enabled = terminal_trade_allowed is True and terminal_tradeapi_disabled is False
 
     all_blockers = hard_blockers + soft_blockers
 
