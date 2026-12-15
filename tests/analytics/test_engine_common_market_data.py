@@ -150,3 +150,24 @@ def test_tick_frame_uses_canonical_bounds_deduplication_and_tail_limit(
         ("EURUSD.a", True),
         ("EURUSD.a", False),
     ]
+
+
+def test_analysis_tick_frame_encloses_provider_seconds_and_clips_mixed_utc_bounds():
+    gateway = _AnalysisGateway([], [])
+    calls = []
+
+    def provider(symbol, start, end, flags):
+        calls.append((start, end))
+        return [
+            {"time_msc": 1735689600000 + delta, "bid": 1., "ask": 1.1}
+            for delta in (100, 101, 102, 103)
+        ]
+
+    gateway.copy_ticks_range = provider
+    frame, truncated = _tick_frame(
+        gateway, "EURUSD.a", datetime(2025, 1, 1, microsecond=100001),
+        datetime.fromisoformat("2025-01-01T02:00:00.102+02:00"), 2,
+    )
+    assert calls == [(datetime(2025, 1, 1, tzinfo=timezone.utc), datetime(2025, 1, 1, second=1, tzinfo=timezone.utc))]
+    assert not truncated
+    assert frame["epoch"].tolist() == [1735689600.101, 1735689600.102]

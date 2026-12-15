@@ -67,7 +67,12 @@ from ...utils.tick_flags import (
     mt5_trade_event_mask,
     tick_flag_bits,
 )
-from ...utils.time import _resolve_client_tz, display_timezone_label, format_epoch_utc
+from ...utils.time import (
+    _resolve_client_tz,
+    as_utc,
+    display_timezone_label,
+    format_epoch_utc,
+)
 from ...utils.utils import (
     _format_numeric_rows_from_df,
     _iana_timezone_datetime_issue,
@@ -246,6 +251,14 @@ def _empty_analysis_tick_frame() -> pd.DataFrame:
     )
 
 
+def _provider_tick_bounds(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    """Enclose the exact window in whole seconds supported by MT5."""
+    upper = end.replace(microsecond=0)
+    if end.microsecond:
+        upper += timedelta(seconds=1)
+    return start.replace(microsecond=0), upper
+
+
 def fetch_tick_frame(
     symbol: str,
     start: datetime,
@@ -259,8 +272,11 @@ def fetch_tick_frame(
     requested_limit = int(max_ticks)
     if requested_limit <= 0:
         raise ValueError("max_ticks must be greater than 0.")
+    start, end = as_utc(start), as_utc(end)
     if start > end:
         raise ValueError("start must be before or equal to end.")
+    start_epoch = start.timestamp()
+    end_epoch = min(end.timestamp(), time.time())
 
     resolved_symbol = (
         resolve_broker_symbol_name(symbol)
@@ -280,8 +296,7 @@ def fetch_tick_frame(
             raise RuntimeError(error)
         rows = _fetch_ticks_range_with_retry(
             resolved_symbol,
-            start,
-            end,
+            *_provider_tick_bounds(start, end),
             gateway=gateway,
             retry=retry,
         )
@@ -308,8 +323,6 @@ def fetch_tick_frame(
         errors="coerce",
     )
     frame["epoch"] = np.where(time_msc > 0, time_msc / 1000.0, epoch)
-    start_epoch = float(start.timestamp())
-    end_epoch = min(float(end.timestamp()), float(time.time()))
     frame = frame.loc[
         np.isfinite(frame["epoch"])
         & (frame["epoch"] >= start_epoch)
@@ -425,18 +438,10 @@ def _fetch_recent_ticks_backwards(
         # MT5 range retrieval is unreliable for fractional datetime bounds.
         # For an explicitly bounded window, query the enclosing whole seconds,
         # then enforce the advertised inclusive millisecond bounds.
-        provider_start = (
-            chunk_from.replace(microsecond=0)
-            if exact_bounded_window
-            else chunk_from
+        provider_start, provider_end = (
+            _provider_tick_bounds(chunk_from, cursor_end)
+            if exact_bounded_window else (chunk_from, cursor_end)
         )
-        provider_end = (
-            cursor_end.replace(microsecond=0)
-            if exact_bounded_window
-            else cursor_end
-        )
-        if exact_bounded_window and cursor_end.microsecond:
-            provider_end += timedelta(seconds=1)
         ticks_candidate = _fetch_ticks_range_with_retry(
             symbol,
             provider_start,
@@ -513,14 +518,9 @@ def _fetch_ticks_forward(
         # MT5 range retrieval is not reliable for fractional datetime bounds.
         # Query an enclosing whole-second superset, then enforce the exact
         # advertised inclusive bounds from each tick's millisecond epoch.
-        provider_start = cursor_start.replace(microsecond=0)
-        provider_end = cursor_end.replace(microsecond=0)
-        if cursor_end.microsecond:
-            provider_end += timedelta(seconds=1)
         ticks_candidate = _fetch_ticks_range_with_retry(
             symbol,
-            provider_start,
-            provider_end,
+            *_provider_tick_bounds(cursor_start, cursor_end),
         )
         if ticks_candidate is None:
             return None
