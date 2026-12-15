@@ -296,6 +296,14 @@ def test_compute_volume_profile_defaults_to_one_hundred_buckets_when_possible():
     assert result["diagnostics"]["bucket_count"] > 80
 
 
+def test_profile_comparisons_include_exact_zero_and_decimal_tolerance_boundaries():
+    for points, level, matches in [(0, 1.1, True), (0, 1.11, False), (1, 1.11, True), (1, 1.110001, False)]:
+        rows = annotate_level_confluence(
+            [{"level_price": 1.1}], [{"price": level}], tolerance_points=points, price_point=0.01,
+        )
+        assert rows[0]["volume_profile_confluence"]["within_tolerance"] is matches
+
+
 def test_annotate_level_confluence_uses_symbol_points_tolerance():
     rows = [{"level_price": 1.0850}]
     levels = [{"level": "POC", "type": "volume_poc", "price": 1.0855}]

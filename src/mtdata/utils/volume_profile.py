@@ -692,11 +692,12 @@ def _resolve_tolerance_price(
     tolerance_points: Optional[float],
     price_point: Optional[float],
 ) -> Optional[float]:
-    points = _finite_positive(tolerance_points)
+    points = _finite_number(tolerance_points)
     point = _finite_positive(price_point)
-    if points is None or point is None:
+    if points is None or points < 0 or point is None:
         return None
-    return float(points * point)
+    width = float(Decimal(str(points)) * Decimal(str(point)))
+    return width if math.isfinite(width) and (width > 0 or points == 0) else None
 
 
 def _nearest_profile_level(
@@ -706,11 +707,13 @@ def _nearest_profile_level(
 ) -> Optional[Dict[str, Any]]:
     if row_price is None or not levels:
         return None
-    nearest = min(
-        levels,
-        key=lambda level: abs(float(level["price"]) - float(row_price)),
-    )
-    distance_price = abs(float(nearest["price"]) - float(row_price))
+    reference = Decimal(str(row_price))
+
+    def distance(level: Dict[str, Any]) -> Decimal:
+        return abs(Decimal(str(float(level["price"]))) - reference)
+
+    nearest = min(levels, key=distance)
+    distance_price = float(distance(nearest))
     point = _finite_positive(price_point)
     out = {
         "level": nearest.get("level"),
