@@ -41,6 +41,15 @@ def test_invalid_symbol_pages_fail_before_broker_access(monkeypatch, tool, field
     assert field in unwrap(tool)(**{field: 1.5})["error"]
 
 
+@pytest.mark.parametrize("field, value", [
+    ("min_tick_volume", 9.9), ("rsi_length", True), ("sma_period", 2.4),
+    ("lookback", 50.5), ("rsi_above", False), ("min_price_change_pct", True),
+])
+def test_market_scans_reject_ambiguous_filters_before_loading_prices(monkeypatch, field, value):
+    monkeypatch.setattr(scan, "create_mt5_gateway", lambda **kw: pytest.fail("unexpected terminal call"))
+    assert field in unwrap(scan.market_scan)(**{field: value})["error"]
+
+
 def test_library_continuation_refers_to_rows_after_the_global_page(monkeypatch):
     def capabilities(name, **kwargs):
         return [{"method": str(i), "available": True} for i in range({"native": 3, "sktime": 2}.get(name, 0))]

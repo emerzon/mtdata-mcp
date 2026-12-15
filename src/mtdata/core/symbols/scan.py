@@ -118,6 +118,8 @@ def _market_scan_base_row(symbol: Any) -> Dict[str, Any]:
     }
 
 def _market_scan_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
     try:
         out = float(value)
     except Exception:
@@ -2044,7 +2046,7 @@ def symbols_top_markets(  # noqa: C901
                 scan_budget_value = float(scan_budget_seconds)
             except (TypeError, ValueError):
                 return {"error": "scan_budget_seconds must be a non-negative number."}
-            if not math.isfinite(scan_budget_value) or scan_budget_value < 0.0:
+            if isinstance(scan_budget_seconds, bool) or not math.isfinite(scan_budget_value) or scan_budget_value < 0.0:
                 return {"error": "scan_budget_seconds must be a finite number >= 0."}
             raw_rank_by_value = str(rank_by or "abs_price_change_pct").strip().lower()
             if raw_rank_by_value == "volume":
@@ -3013,9 +3015,9 @@ def market_scan(  # noqa: C901
                     )
 
             try:
-                lookback_value = int(lookback)
-                rsi_length_value = int(rsi_length)
-                sma_period_value = int(sma_period)
+                lookback_value = exact_integer(lookback)
+                rsi_length_value = exact_integer(rsi_length)
+                sma_period_value = exact_integer(sma_period)
             except Exception:
                 return _market_scan_error(
                     "lookback, rsi_length, and sma_period must be integers.",
@@ -3143,9 +3145,10 @@ def market_scan(  # noqa: C901
                     code="contradictory_filters",
                     request=request,
                 )
+            min_tick_volume_value = None
             if min_tick_volume is not None:
                 try:
-                    min_tick_volume_value = int(min_tick_volume)
+                    min_tick_volume_value = exact_integer(min_tick_volume)
                 except Exception:
                     min_tick_volume_value = -1
                 if min_tick_volume_value < 0:
@@ -3326,7 +3329,7 @@ def market_scan(  # noqa: C901
                     rsi_below=rsi_below,
                     price_vs_sma=price_vs_sma_value,
                     max_spread_pct=max_spread_pct,
-                    min_tick_volume=min_tick_volume,
+                    min_tick_volume=min_tick_volume_value,
                     min_price_change_pct=min_price_change_pct,
                     max_price_change_pct=max_price_change_pct,
                     min_gap_pct=min_gap_pct,
@@ -3358,7 +3361,7 @@ def market_scan(  # noqa: C901
                     min_price_change_pct=min_price_change_pct,
                     max_price_change_pct=max_price_change_pct,
                     max_spread_pct=max_spread_pct,
-                    min_tick_volume=min_tick_volume,
+                    min_tick_volume=min_tick_volume_value,
                     rsi_below=rsi_below,
                     rsi_above=rsi_above,
                     price_vs_sma=price_vs_sma_value,
@@ -3531,7 +3534,7 @@ def market_scan(  # noqa: C901
                     "min_gap_pct": min_gap_pct,
                     "max_gap_pct": max_gap_pct,
                     "max_spread_pct": max_spread_pct,
-                    "min_tick_volume": min_tick_volume,
+                    "min_tick_volume": min_tick_volume_value,
                     "rsi_below": rsi_below,
                     "rsi_above": rsi_above,
                     "price_vs_sma": price_vs_sma_value,
