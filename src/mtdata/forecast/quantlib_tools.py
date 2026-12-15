@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from ..services.options_service import get_options_chain, get_options_expirations
+from ..utils.coercion import coerce_finite_float
 
 _DEFAULT_QUANTLIB_CALENDAR = "UnitedStates.NYSE"
 _DEFAULT_MATURITY_BASIS = "calendar_days"
@@ -1220,6 +1221,12 @@ def _timezone_qualified_epoch(value: Any) -> Optional[float]:
         return None
 
 
+def _option_observation(value: Any) -> float | None:
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    return coerce_finite_float(value)
+
+
 def _heston_contract_quality(
     row: Dict[str, Any],
     *,
@@ -1240,7 +1247,12 @@ def _heston_contract_quality(
             if row.get("contract_data_stale") is True
             else "contract_freshness_unqualified"
         )
-    if row.get("quote_quality") not in (None, "two_sided"):
+    bid = _option_observation(row.get("bid"))
+    ask = _option_observation(row.get("ask"))
+    if (
+        row.get("quote_quality") not in (None, "two_sided")
+        or bid is None or ask is None or not 0 < bid <= ask
+    ):
         failures.append("contract_quote_not_two_sided")
     last_trade_proxy = row.get("last_trade_recent_and_market_two_sided")
     if last_trade_proxy is False:
@@ -1412,10 +1424,13 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
         contracts = []
     chain_provenance = _heston_chain_provenance(chain if isinstance(chain, dict) else None)
 
-    spot_val = float(chain.get("underlying_price", float("nan")))
-    if not (spot_val == spot_val and spot_val > 0):
+    spot_val = _option_observation(chain.get("underlying_price")) if isinstance(chain, dict) else None
+    if spot_val is None or spot_val <= 0:
         return {
+            "success": False,
             "error": "Underlying spot price unavailable from options provider.",
+            "error_code": "underlying_price_unavailable",
+            "usable_for_pricing": False,
             **chain_provenance,
         }
 
@@ -1501,13 +1516,9 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
     for row in contracts:
         if not isinstance(row, dict):
             continue
-        try:
-            strike = float(row.get("strike", float("nan")))
-            iv = float(row.get("implied_volatility", float("nan")))
-        except (TypeError, ValueError):
-            strike = float("nan")
-            iv = float("nan")
-        if not (np.isfinite(strike) and strike > 0 and np.isfinite(iv) and 0.01 <= iv <= 5.0):
+        strike = _option_observation(row.get("strike"))
+        iv = _option_observation(row.get("implied_volatility"))
+        if strike is None or strike <= 0 or iv is None or not 0.01 <= iv <= 5.0:
             contract_quality_rejections["invalid_strike_or_implied_volatility"] = (
                 contract_quality_rejections.get(
                     "invalid_strike_or_implied_volatility",
