@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from ...utils.coercion import finite_real
 from ..common import build_ci_diagnostics as _build_ci_diagnostics
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
@@ -58,6 +59,35 @@ def _requires_fh_in_fit(estimator: Any) -> bool:
         except Exception:
             continue
     return False
+
+
+def _sktime_bounds(
+    intervals: pd.DataFrame, prediction: Any, points: np.ndarray, coverage: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pair exactly one target and coverage on the same index as the point forecast."""
+    from ..forecast_validation import forecast_interval_paths
+
+    if not intervals.index.is_unique or not intervals.index.is_monotonic_increasing:
+        raise ValueError("interval timestamps must be distinct and increasing")
+    if isinstance(prediction, pd.Series) and not intervals.index.equals(prediction.index):
+        raise ValueError("interval timestamps do not match the point forecast")
+    target = prediction.name if isinstance(prediction, pd.Series) else None
+    columns = []
+    for column in intervals.columns:
+        if not isinstance(column, tuple) or len(column) != 3 or column[2] not in ("lower", "upper"):
+            continue
+        if target is not None and column[0] != target:
+            continue
+        level = finite_real(column[1])
+        if level is not None and 0 < level < 1 and np.isclose(level, coverage, atol=1e-3):
+            columns.append(column)
+    if len(columns) != 2 or columns[0][:2] != columns[1][:2] or columns[0][2] == columns[1][2]:
+        raise ValueError("matching interval columns were not returned")
+    pair = {column[2]: intervals[column].to_numpy() for column in columns}
+    paths = forecast_interval_paths((pair["lower"], pair["upper"]), points)
+    if paths is None:
+        raise ValueError("invalid intervals for the point forecast")
+    return paths[0], paths[1]
 
 
 def _align_sktime_future_exog(y: pd.Series, X_future: Any, horizon: int) -> Any:
@@ -252,12 +282,19 @@ class SktimeMethod(ForecastMethod):
             else:
                 y_pred = estimator.predict(fh=fh)
 
-        if isinstance(y_pred, pd.Series):
-            f_vals = y_pred.values
-        elif isinstance(y_pred, pd.DataFrame):
-            f_vals = y_pred.iloc[:, 0].values
-        else:
-            f_vals = np.array(y_pred)
+        from ..forecast_validation import finite_forecast_array
+
+        if isinstance(y_pred, pd.DataFrame):
+            if y_pred.shape[1] != 1:
+                raise ValueError("Expected one sktime forecast target")
+            y_pred = y_pred.iloc[:, 0]
+        if isinstance(y_pred, pd.Series) and (
+            not y_pred.index.is_unique or not y_pred.index.is_monotonic_increasing
+        ):
+            raise ValueError("sktime forecast timestamps must be distinct and increasing")
+        f_vals = finite_forecast_array(y_pred, (horizon,))
+        if f_vals is None:
+            raise ValueError(f"Expected exactly {horizon} finite sktime predictions")
 
         ci_values = None
         metadata = None
@@ -269,28 +306,15 @@ class SktimeMethod(ForecastMethod):
                 intervals = estimator.predict_interval(
                     fh=fh, X=X_future, coverage=coverage
                 )
-                lower = upper = None
-                for column in intervals.columns:
-                    if not isinstance(column, tuple) or len(column) < 3:
-                        continue
-                    if not np.isclose(float(column[1]), coverage, atol=1e-3):
-                        continue
-                    if column[2] == "lower":
-                        lower = intervals[column].to_numpy(dtype=float)
-                    elif column[2] == "upper":
-                        upper = intervals[column].to_numpy(dtype=float)
-                if lower is not None and upper is not None:
-                    ci_values = (lower, upper)
-                    metadata = _build_ci_diagnostics(
-                        provider=self.name,
-                        requested=True,
-                        available=True,
-                        status="available",
-                        alpha=alpha,
-                        coverage=coverage,
-                    )
-                else:
-                    raise ValueError("matching interval columns were not returned")
+                ci_values = _sktime_bounds(intervals, y_pred, f_vals, coverage)
+                metadata = _build_ci_diagnostics(
+                    provider=self.name,
+                    requested=True,
+                    available=True,
+                    status="available",
+                    alpha=alpha,
+                    coverage=coverage,
+                )
             except Exception as exc:
                 metadata = _build_ci_diagnostics(
                     provider=self.name,
