@@ -140,3 +140,11 @@ def test_zero_wavelet_shrinkage_is_identity_for_sparse_coefficients(method, mode
     with np.errstate(invalid="raise"):
         filtered = denoise_series(values, method, params, "zero_phase")
     np.testing.assert_array_equal(filtered, values)
+
+
+def test_packet_auto_threshold_is_relative_even_for_tiny_prices():
+    pytest.importorskip("pywt")
+    values = pd.Series(np.random.default_rng(7).normal(size=128).cumsum())
+    result = denoise_series(values, "wavelet_packet", causality="zero_phase")
+    small = denoise_series(values * 1e-50, "wavelet_packet", causality="zero_phase")
+    np.testing.assert_allclose(small / 1e-50, result, atol=1e-12)

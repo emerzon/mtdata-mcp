@@ -9,6 +9,7 @@ try:
 except Exception:
     _pywt = None  # type: ignore
 
+from ...statistics import population_std
 from ..base import _series_like, register_filter
 
 
@@ -72,7 +73,7 @@ def _wavelet_packet_denoise(
     sigma = _estimate_wavelet_packet_sigma(wp, nodes, x)
     thr = threshold
     if threshold_scale == "auto":
-        denom = float(np.std(x)) + 1e-12
+        denom = population_std(x)
         noise_ratio = min(1.0, sigma / denom) if denom > 0 else 0.0
         scale = 1.2 + 0.8 * noise_ratio
     elif threshold_scale is None:
