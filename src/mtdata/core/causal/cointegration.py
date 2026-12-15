@@ -107,6 +107,7 @@ def _fit_cointegration_hedge(
     hedge: pd.Series,
     *,
     trend: str,
+    trend_terms: dict[str, float] | None = None,
 ) -> tuple[float | None, float | None, np.ndarray | None]:
     y = dependent.to_numpy(dtype=float)
     x = hedge.to_numpy(dtype=float)
@@ -139,6 +140,10 @@ def _fit_cointegration_hedge(
         return None, None, None
     beta = float(coeffs[0])
     intercept = 0.0 if trend == "n" else float(coeffs[1])
+    if trend_terms is not None and trend in {"ct", "ctt"}:
+        trend_terms["linear_trend"] = float(coeffs[2])
+        if trend == "ctt":
+            trend_terms["quadratic_trend"] = float(coeffs[3])
     return beta, intercept, spread
 
 
@@ -159,9 +164,9 @@ def _cointegration_spread_formula(
     if trend == "n":
         return f"{y} = {beta}*{x} + spread"
     if trend == "ct":
-        return f"{y} = intercept + {beta}*{x} + trend + spread"
+        return f"{y} = intercept + {beta}*{x} + linear_trend*t + spread"
     if trend == "ctt":
-        return f"{y} = intercept + {beta}*{x} + trend + trend^2 + spread"
+        return f"{y} = intercept + {beta}*{x} + linear_trend*t + quadratic_trend*t^2 + spread"
     return f"{y} = intercept + {beta}*{x} + spread"
 
 
@@ -303,10 +308,12 @@ def _evaluate_cointegration_pair(
             )
             continue
 
+        trend_terms: dict[str, float] = {}
         hedge_ratio, intercept, spread = _fit_cointegration_hedge(
             subset[dependent],
             subset[hedge],
             trend=trend,
+            trend_terms=trend_terms,
         )
         if hedge_ratio is None or spread is None:
             failures.append(
@@ -359,6 +366,9 @@ def _evaluate_cointegration_pair(
             ),
             "orientation_policy": "canonical_symbol_order",
         }
+        if trend_terms:
+            row.update(trend_terms)
+            row["trend_index"] = "t = 1, ..., samples in aligned observation order"
         if row["prerequisite_ok"]:
             row["cointegrated"] = bool(float(p_value) < significance)
             row["relationship"] = (

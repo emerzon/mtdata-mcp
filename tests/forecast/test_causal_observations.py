@@ -106,6 +106,29 @@ def test_hedge_solver_failure_is_local_to_the_pair(coint_tool, monkeypatch):
     assert len(result["items"]) == 2
 
 
+@pytest.mark.parametrize("trend", ["ct", "ctt"])
+@pytest.mark.parametrize("transform", ["level", "log_level"])
+def test_trended_cointegration_spread_can_be_reconstructed(coint_tool, monkeypatch, trend, transform):
+    t = np.arange(1, 101)
+    x = np.sin(t / 7) + 3
+    y = 0.6 * x + 0.3 + 0.01 * t + 0.0001 * t**2 + np.cos(t) / 10
+    index = pd.date_range("2024", periods=len(t), freq="h")
+
+    def fetch(symbol, *_args, **_kwargs):
+        values = y if symbol == "A" else x
+        return pd.Series(np.exp(values) if transform == "log_level" else values, index=index), None
+
+    monkeypatch.setattr(cointegration, "_fetch_series_for_window", fetch)
+    row, = coint_tool("A,B", trend=trend, transform=transform, window_bars=80)["items"]
+    beta = row["hedge_ratio" if transform == "level" else "log_price_beta"]
+    n = row["samples"]
+    assert n == 80
+    assert row["trend_index"].startswith("t = 1")
+    assert ("quadratic_trend" in row) == (trend == "ctt")
+    fit = row["intercept"] + beta * x[-1] + row["linear_trend"] * n + row.get("quadratic_trend", 0) * n**2
+    assert y[-1] - fit == pytest.approx(row["spread_last"], abs=1e-12)
+
+
 @pytest.fixture
 def johansen(monkeypatch):
     result = SimpleNamespace(
