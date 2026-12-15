@@ -378,7 +378,7 @@ def rank_relative_strength(  # noqa: C901
         )
         history_window["bars_requested"] = int(lookback)
         history_windows[symbol] = history_window
-        if len(bars) < int(lookback * 0.90):
+        if len(bars) * 10 < lookback * 9:
             skipped.append(
                 {
                     "symbol": symbol,

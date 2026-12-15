@@ -135,6 +135,17 @@ def test_one_failed_history_read_is_isolated_unless_required_as_benchmark(benchm
     assert skipped[0]["reason"] == "history read failed"
 
 
+@pytest.mark.parametrize("observed", [121, 122])
+def test_strength_requires_at_least_ninety_percent_of_requested_history(observed):
+    gateway = HistoricalGateway()
+    gateway.frames["GBPUSD"] = gateway.frames["GBPUSD"].iloc[220 - observed:220]
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,GBPUSD,USDJPY", as_of="2025-01-15T12:00:00Z", detail="full",
+    ), gateway)
+    assert result["data_window"]["requested"]["lookback_bars"] == 135
+    assert ("GBPUSD" in {row["symbol"] for row in result["rankings"]}) is (observed >= 122)
+
+
 def test_rank_stability_replays_each_past_fit_without_the_latest_shock():
     gateway = HistoricalGateway()
     frame = gateway.frames["EURUSD"]
