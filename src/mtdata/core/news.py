@@ -765,7 +765,7 @@ def _apply_news_global_page(
     return out
 
 
-def _apply_news_limit(  # noqa: C901
+def _apply_news_limit(
     result: Dict[str, Any],
     *,
     limit: Optional[int],
@@ -773,152 +773,45 @@ def _apply_news_limit(  # noqa: C901
     offset: int = 0,
     symbol_mode: bool = False,
 ) -> Dict[str, Any]:
-    if limit is None and limit_per_bucket is None and not offset:
-        return result
-    if limit is not None or offset:
-        globally_paged = result
-        if limit_per_bucket is not None:
-            globally_paged = dict(result)
-            per_bucket = max(0, int(limit_per_bucket))
-            for key in _NEWS_BUCKET_KEYS:
-                rows = globally_paged.get(key)
-                if isinstance(rows, list):
-                    globally_paged[key] = rows[:per_bucket]
-        out = _apply_news_global_page(
-            globally_paged,
-            limit=limit,
-            offset=offset,
-            symbol_mode=symbol_mode,
-        )
-        if limit_per_bucket is not None:
-            out["limit_per_bucket"] = int(limit_per_bucket)
-            out["limit_scope"] = "global_and_per_bucket"
-        return out
-    out = dict(result)
-    total_candidates = 0
-    returned = 0
-    truncated = False
-    remaining = int(limit) if limit is not None else None
-    remaining_offset = max(0, int(offset or 0))
-    bucket_keys = _NEWS_BUCKET_KEYS
-    limit_scope = (
-        "global"
-        if limit is not None
-        else "per_bucket"
-        if limit_per_bucket is not None
-        else "offset"
-    )
+    global_page = limit is not None or bool(offset)
+    if limit_per_bucket is None:
+        if not global_page:
+            return result
+        return _apply_news_global_page(result, limit=limit, offset=offset, symbol_mode=symbol_mode)
 
-    bucket_truncation: Dict[str, bool] = {}
-    reserved_upcoming: list[Any] = []
-    reserved_recent: list[Any] = []
-    original_upcoming_count = 0
-    original_recent_count = 0
-    if limit is not None and not remaining_offset:
-        upcoming = out.get("upcoming_events")
-        recent = out.get("recent_events")
-        if isinstance(upcoming, list) and upcoming:
-            # Reserve one imminent event, then retain the established bucket
-            # ordering for the remaining global capacity.
-            original_upcoming_count = len(upcoming)
-            reserved_upcoming = upcoming[:1]
-            out["upcoming_events"] = upcoming[1:]
-            remaining = max(0, int(remaining or 0) - 1)
-            total_candidates = 1
-            returned = 1
-            bucket_keys = tuple(
-                key for key in _NEWS_BUCKET_KEYS if key != "upcoming_events"
-            ) + ("upcoming_events",)
-        elif isinstance(recent, list) and recent:
-            # After the last scheduled print, reserve one recent calendar row
-            # so a small global --limit cannot hide every economic release.
-            original_recent_count = len(recent)
-            reserved_recent = recent[:1]
-            out["recent_events"] = recent[1:]
-            remaining = max(0, int(remaining or 0) - 1)
-            total_candidates = 1
-            returned = 1
-            bucket_keys = tuple(
-                key for key in _NEWS_BUCKET_KEYS if key != "recent_events"
-            ) + ("recent_events",)
-    for key in bucket_keys:
-        value = out.get(key)
-        if isinstance(value, list):
-            total_candidates += len(value)
-            original_len = len(value)
-            bucket_skipped = 0
-            if remaining_offset:
-                skip_count = min(remaining_offset, len(value))
-                value = value[skip_count:]
-                remaining_offset -= skip_count
-                truncated = truncated or skip_count > 0
-                bucket_skipped = skip_count
-            bucket_limit = len(value)
-            if limit_per_bucket is not None:
-                bucket_limit = min(bucket_limit, int(limit_per_bucket))
-            if remaining is not None:
-                bucket_limit = min(bucket_limit, max(0, remaining))
-            if len(value) > bucket_limit:
-                out[key] = value[:bucket_limit]
-                truncated = True
-                value = out[key]
-                bucket_truncation[key] = True
-            elif bucket_skipped:
-                bucket_truncation[key] = True
-            else:
-                bucket_truncation[key] = False
-            if remaining is not None:
-                remaining = max(0, remaining - len(value))
-            count_key = _NEWS_BUCKET_COUNT_KEYS.get(key)
-            if count_key in out:
-                out[count_key] = len(value)
-            returned += len(value)
-            if not value:
-                out.pop(key, None)
-            else:
-                out[key] = value
-            if original_len == len(value) and not bucket_skipped:
-                bucket_truncation.setdefault(key, False)
-    if reserved_upcoming:
-        selected_upcoming = out.get("upcoming_events")
-        if not isinstance(selected_upcoming, list):
-            selected_upcoming = []
-        out["upcoming_events"] = reserved_upcoming + selected_upcoming
-        count_key = _NEWS_BUCKET_COUNT_KEYS["upcoming_events"]
-        if count_key in out:
-            out[count_key] = len(out["upcoming_events"])
-        bucket_truncation["upcoming_events"] = bool(
-            len(out["upcoming_events"]) < original_upcoming_count
+    capped = dict(result)
+    sizes = {}
+    for key, count_key in _NEWS_BUCKET_COUNT_KEYS.items():
+        rows = result.get(key)
+        if not isinstance(rows, list):
+            continue
+        sizes[key] = len(rows)
+        capped[key] = rows[:limit_per_bucket]
+        if count_key in capped:
+            capped[count_key] = len(capped[key])
+        if not capped[key]:
+            capped.pop(key)
+
+    total = sum(sizes.values())
+    if global_page:
+        out = _apply_news_global_page(capped, limit=limit, offset=offset, symbol_mode=symbol_mode)
+        # Only capped rows are reachable with --offset; keep that denominator
+        # distinct from the original candidate counts used for truncation.
+        out["limit_scope"] = "global_and_per_bucket"
+        out["limit_per_bucket"] = limit_per_bucket
+        out["pagination"]["total_before_bucket_limit"] = total
+    else:
+        out = capped
+        out["limit_scope"] = "per_bucket"
+        out["returned"] = sum(len(out.get(key, [])) for key in sizes)
+        out["pagination"] = build_pagination_meta(
+            total=total, returned=out["returned"], offset=0, limit=limit_per_bucket,
         )
-    if reserved_recent:
-        selected_recent = out.get("recent_events")
-        if not isinstance(selected_recent, list):
-            selected_recent = []
-        out["recent_events"] = reserved_recent + selected_recent
-        count_key = _NEWS_BUCKET_COUNT_KEYS["recent_events"]
-        if count_key in out:
-            out[count_key] = len(out["recent_events"])
-        bucket_truncation["recent_events"] = bool(
-            len(out["recent_events"]) < original_recent_count
-        )
-    out["returned"] = returned
-    out["limit_scope"] = limit_scope
-    if limit is None and offset == 0:
-        out["truncated"] = truncated
-    pagination = build_pagination_meta(
-        total=total_candidates,
-        returned=returned,
-        offset=int(offset or 0),
-        limit=limit if limit is not None else limit_per_bucket,
-    )
-    pagination["scope"] = limit_scope
-    out["pagination"] = pagination
-    if bucket_truncation:
-        out["bucket_truncation"] = {
-            key: truncated_flag
-            for key, truncated_flag in bucket_truncation.items()
-            if isinstance(out.get(key), list)
-        }
+    out["pagination"]["scope"] = out["limit_scope"]
+    out["truncated"] = out["returned"] < total
+    out["bucket_truncation"] = {
+        key: len(out[key]) < size for key, size in sizes.items() if key in out
+    }
     return out
 
 

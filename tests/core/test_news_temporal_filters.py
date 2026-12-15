@@ -12,6 +12,23 @@ def _raw_news(**kwargs):
     return raw(**kwargs)
 
 
+def test_global_pages_disclose_rows_removed_by_the_bucket_cap(monkeypatch):
+    data = {"success": True, "general_news": [{"title": "a"}, {"title": "b"}],
+            "upcoming_events": [{"title": "c"}]}
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: data)
+    result = _raw_news(limit=2, limit_per_bucket=1)
+    assert result["pagination"]["scope"] == result["limit_scope"] == "global_and_per_bucket"
+    assert result["pagination"]["total"] == 2
+    assert result["pagination"]["total_before_bucket_limit"] == 3
+    assert result["pagination"]["has_more"] is False
+    assert result["truncated"] is True
+    assert result["bucket_truncation"] == {"general_news": True, "upcoming_events": False}
+    page = _raw_news(limit=1, offset=1, limit_per_bucket=1)
+    assert page["general_news"] == [{"title": "a"}]
+    assert page["bucket_truncation"] == {"general_news": True}
+    assert len(data["general_news"]) == 2
+
+
 @pytest.mark.parametrize("detail", ["compact", "full"])
 @pytest.mark.parametrize(
     "start,end",
