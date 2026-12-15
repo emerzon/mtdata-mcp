@@ -4,13 +4,14 @@ import logging
 import math
 import pydoc
 import re
+from decimal import Decimal, localcontext
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
-from .ohlcv import observed_volume, select_ohlcv_volume
+from .ohlcv import observed_real, observed_volume, select_ohlcv_volume
 
 try:
     import pandas_ta_classic as pta
@@ -543,23 +544,32 @@ def _broker_session_vwap(
         return pd.Series(dtype=float, index=df.index, name="VWAP_D")
 
     broker_tz = _broker_calendar_timezone(utc_index[0].to_pydatetime())
-    session_dates = pd.Series(
-        utc_index.tz_convert(broker_tz).date,
-        index=df.index,
-        dtype="object",
-    )
-    high = pd.to_numeric(df["high"], errors="coerce")
-    low = pd.to_numeric(df["low"], errors="coerce")
-    close = pd.to_numeric(df["close"], errors="coerce")
-    typical_price = ((high + low + close) / 3.0).replace([math.inf, -math.inf], math.nan)
-    # An unpriced bar cannot contribute volume to the denominator alone.
-    weights = observed_volume(volume).where(typical_price.notna())
-    cumulative_value = (typical_price * weights).groupby(session_dates).cumsum()
-    cumulative_volume = weights.groupby(session_dates).cumsum()
-    out = cumulative_value.div(cumulative_volume.where(cumulative_volume > 0))
-    out.name = "VWAP_D"
+    session_dates = utc_index.tz_convert(broker_tz).date
+    prices = [observed_real(df[name]) for name in ("high", "low", "close")]
+    weights = observed_volume(volume)
+    valid = weights.notna()
+    for price in prices:
+        valid &= price.notna()
+    # On the original units even a finite VWAP can overflow the HLC sum,
+    # the notional, or an integer volume cumsum. Accumulate each broker
+    # day independently, dividing only once per observed prefix.
+    values = []
+    previous_day = None
+    with localcontext() as ctx:
+        ctx.prec = 50
+        for day, high, low, close, size, observed in zip(session_dates, *prices, weights, valid, strict=True):
+            if day != previous_day:
+                previous_day = day
+                notional = total = Decimal(0)
+            if not observed:
+                values.append(math.nan)
+                continue
+            weight = Decimal(str(size))
+            notional += (Decimal(str(high)) + Decimal(str(low)) + Decimal(str(close))) * weight
+            total += weight
+            values.append(float(notional / (3 * total)) if total else math.nan)
     df.attrs["vwap_reset_calendar"] = "broker_server_day"
-    return out
+    return pd.Series(values, index=df.index, name="VWAP_D", dtype=float)
 
 
 def _validate_ta_indicator_parameters(
