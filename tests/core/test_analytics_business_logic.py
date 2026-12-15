@@ -2850,8 +2850,8 @@ def test_forecast_strategy_folds_cover_computed_signal_window(monkeypatch) -> No
     gateway = FakeGateway()
 
     def fake_execute_forecast(**kwargs):
-        history_length = len(kwargs["prefetched_df"])
-        return {"expected_return": 0.01 if history_length % 2 else -0.01}
+        anchor_idx = kwargs["prefetched_df"].index[-1]
+        return {"expected_return": 0.01 if anchor_idx % 2 else -0.01}
 
     monkeypatch.setattr(
         "mtdata.forecast.forecast.execute_forecast",
@@ -2897,7 +2897,7 @@ def test_forecast_strategy_consumes_canonical_price_forecast(monkeypatch) -> Non
 
     def fake_execute_forecast(**kwargs):
         anchor = float(kwargs["prefetched_df"]["close"].iloc[-1])
-        direction = 1.0 if len(kwargs["prefetched_df"]) % 2 else -1.0
+        direction = 1.0 if kwargs["prefetched_df"].index[-1] % 2 else -1.0
         return {
             "success": True,
             "forecast_price": [anchor * (1.0 + direction * 0.01)],

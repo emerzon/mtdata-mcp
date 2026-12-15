@@ -184,7 +184,8 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
     if len(eligible) > _MAX_FORECAST_SIGNAL_ANCHORS:
         eligible = eligible[-_MAX_FORECAST_SIGNAL_ANCHORS:]
     for idx in eligible:
-        history = df.iloc[: idx + 1].copy()
+        # Prefetched history is used as supplied by the forecast engine.
+        history = df.iloc[idx + 1 - model_lookback: idx + 1].copy()
         error_payload = None
         try:
             result = execute_forecast(
