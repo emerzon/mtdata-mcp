@@ -77,3 +77,35 @@ def test_invalid_history_timestamps_never_turn_into_1970_events(value):
     row = {"time_msc": value, "time": value}
     assert account._row_time_iso(row) is None
     assert account._row_event_time_millis(row) is None
+
+
+def test_history_respects_poll_bounds_and_accepts_late_rows_in_the_overlap_once():
+    started = datetime.fromtimestamp(100.3, tz=timezone.utc)
+    rows = [{"ticket": 1, "time_msc": 100701}]
+    args = dict(fetch_impl=lambda *args: rows, started_at_utc=started, row_kind="deal", label="deals")
+    state = account._seed_account_history_state(**args)
+
+    def poll(epoch):
+        result = account._collect_new_account_history_rows(
+            **args, observed_at_utc=datetime.fromtimestamp(epoch, tz=timezone.utc), state=state,
+        )
+        return [row["ticket"] for row in result]
+
+    rows.extend([{"ticket": 2, "time": 0}, {"ticket": 3, "time": 100.2}])
+    assert poll(100.7009) == []
+    rows.extend([{"ticket": 5, "time_msc": 100600}, {"ticket": 4, "time_msc": 100600}])
+    assert poll(100.8) == [4, 5, 1]
+    assert poll(100.9) == []
+
+
+def test_coarse_rows_are_compared_to_the_startup_watermark_as_a_batch():
+    start = datetime.fromtimestamp(100.4, tz=timezone.utc)
+    rows = [{"ticket": 10, "time": 100}]
+    args = dict(fetch_impl=lambda *args: rows, started_at_utc=start, row_kind="deal", label="deals")
+    state = account._seed_account_history_state(**args)
+    rows[:] = [{"ticket": ticket, "time": 100} for ticket in (14, 9, 12)]
+    rows.append({"ticket": 15})
+    result = account._collect_new_account_history_rows(
+        **args, state=state, observed_at_utc=start, require_timestamp=True,
+    )
+    assert [row["ticket"] for row in result] == [12, 14]

@@ -280,6 +280,7 @@ def test_run_wait_event_matches_short_lived_order_from_history() -> None:
     assert result["matched_event"]["observed"]["ticket"] == 7001
 
 def test_run_wait_event_accumulates_partial_order_fills_until_target_volume() -> None:
+    # The first poll is immediate. The next one is a second later.
     started = datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc)
     gateway = SequenceGateway(
         orders_seq=[
@@ -313,7 +314,7 @@ def test_run_wait_event_accumulates_partial_order_fills_until_target_volume() ->
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.4,
-                    "time": int(started.timestamp()) + 1,
+                    "time": int(started.timestamp()),
                 }
             ],
             [
@@ -324,7 +325,7 @@ def test_run_wait_event_accumulates_partial_order_fills_until_target_volume() ->
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.6,
-                    "time": int(started.timestamp()) + 2,
+                    "time": int(started.timestamp()) + 1,
                 }
             ],
         ],
@@ -379,7 +380,7 @@ def test_run_wait_event_order_filled_payload_uses_cumulative_target_for_new_orde
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.4,
-                    "time": int(started.timestamp()) + 1,
+                    "time": int(started.timestamp()),
                 }
             ],
             [
@@ -390,7 +391,7 @@ def test_run_wait_event_order_filled_payload_uses_cumulative_target_for_new_orde
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.6,
-                    "time": int(started.timestamp()) + 2,
+                    "time": int(started.timestamp()) + 1,
                 }
             ],
         ],
@@ -429,7 +430,7 @@ def test_run_wait_event_order_filled_recovers_target_volume_from_history_orders(
                     "type": "buy_limit",
                     "volume_initial": 1.0,
                     "volume_current": 0.6,
-                    "time_done": int(started.timestamp()) + 1,
+                    "time_done": int(started.timestamp()),
                 }
             ],
             [],
@@ -444,7 +445,7 @@ def test_run_wait_event_order_filled_recovers_target_volume_from_history_orders(
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.4,
-                    "time": int(started.timestamp()) + 1,
+                    "time": int(started.timestamp()),
                 }
             ],
             [
@@ -455,7 +456,7 @@ def test_run_wait_event_order_filled_recovers_target_volume_from_history_orders(
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.6,
-                    "time": int(started.timestamp()) + 2,
+                    "time": int(started.timestamp()) + 1,
                 }
             ],
         ],
@@ -495,7 +496,7 @@ def test_run_wait_event_order_filled_falls_back_when_order_volume_is_unknown() -
                     "entry": 0,
                     "type": "buy",
                     "volume": 0.4,
-                    "time": int(started.timestamp()) + 1,
+                    "time": int(started.timestamp()),
                 }
             ],
         ],

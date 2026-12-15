@@ -390,7 +390,7 @@ def test_run_wait_event_matches_position_opened_from_history_when_still_open() -
                     "entry": 0,
                     "type": "sell",
                     "comment": "fade 2nd failed high",
-                    "time": int(started.timestamp()) + 1,
+                    "time": int(started.timestamp()),
                 }
             ],
         ],

@@ -298,6 +298,7 @@ def run_wait_event_loop(  # noqa: C901
             market_state=market_state,
             started_at_utc=started_at_utc,
             observed_at_utc=evaluation_at_utc,
+            require_history_timestamp=crossed_boundary is not None,
             needs_orders=needs_orders,
             needs_positions=needs_positions,
             needs_history_deals=needs_history_deals,
@@ -607,6 +608,7 @@ def _collect_snapshot(
     needs_history_deals: bool,
     needs_history_orders: bool,
     market_specs: List[Dict[str, Any]],
+    require_history_timestamp: bool = False,
 ) -> Dict[str, Any]:
     snapshot: Dict[str, Any] = {
         "observed_at_utc": observed_at_utc,
@@ -624,6 +626,7 @@ def _collect_snapshot(
             started_at_utc=started_at_utc,
             observed_at_utc=observed_at_utc,
             state=history_state.setdefault("history_deals", {}),
+            require_timestamp=require_history_timestamp,
             row_kind="deal",
             label="deal history",
         )
@@ -637,6 +640,7 @@ def _collect_snapshot(
             started_at_utc=started_at_utc,
             observed_at_utc=observed_at_utc,
             state=history_state.setdefault("history_orders", {}),
+            require_timestamp=require_history_timestamp,
             row_kind="order",
             label="order history",
         )

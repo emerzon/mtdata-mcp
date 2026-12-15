@@ -86,6 +86,9 @@ def _seed_account_history_state(
     seen_keys: set[tuple[Any, ...]] = set()
     watermark: Optional[tuple[Any, ...]] = None
     for row in rows:
+        when, _ = _row_event_clock(row)
+        if when is not None and when > started_at_utc:
+            continue
         row_key = _account_history_row_key(row, row_kind=row_kind)
         if row_key is not None:
             seen_keys.add(row_key)
@@ -123,6 +126,7 @@ def _collect_new_account_history_rows(
     state: Dict[str, Any],
     row_kind: str,
     label: str,
+    require_timestamp: bool = False,
 ) -> List[Any] | Dict[str, Any]:
     cursor_from_utc = _normalize_optional_utc_datetime(state.get("cursor_from_utc")) or _normalize_utc_datetime(
         started_at_utc
@@ -140,45 +144,33 @@ def _collect_new_account_history_rows(
         return {"error": f"Failed to fetch {label}: {exc}"}
 
     seen_keys = state.setdefault("seen_keys", set())
-    watermark = state.get("watermark")
-    cursor_from_millis = _datetime_epoch_millis(cursor_from_utc)
-    fetch_from_millis = _datetime_epoch_millis(fetch_from_utc)
+    # Compare coarse rows with the startup snapshot, not the order in which
+    # the broker happened to deliver other rows from this poll.
+    startup_watermark = state.get("watermark")
+    started_at_utc = _normalize_utc_datetime(started_at_utc)
     fresh_rows: List[Any] = []
     for row in rows:
-        row_key = _account_history_row_key(row, row_kind=row_kind)
-        if row_key is not None and row_key in seen_keys:
-            continue
-        row_time_millis = _row_event_time_millis(row)
-        row_watermark = _account_history_row_watermark(row, row_kind=row_kind)
-        if row_time_millis is not None and row_time_millis < cursor_from_millis:
-            coarse_same_second = (
-                not _row_has_millisecond_timestamp(row)
-                and row_time_millis >= fetch_from_millis
-            )
-            if coarse_same_second:
-                if (
-                    row_watermark is not None
-                    and watermark is not None
-                    and row_watermark <= watermark
-                ):
-                    if row_key is not None:
-                        seen_keys.add(row_key)
-                    continue
-                fresh_rows.append(row)
-                if row_key is not None:
-                    seen_keys.add(row_key)
-                if row_watermark is not None and (watermark is None or row_watermark > watermark):
-                    watermark = row_watermark
+        when, precise = _row_event_clock(row)
+        if when is None:
+            # Legacy gateways may omit clocks altogether. An explicitly bad
+            # clock or an unprovable candle cutoff is never a match.
+            if require_timestamp or _row_has_time_fields(row) or _row_int(row, "ticket") is None:
                 continue
-            if row_key is not None:
-                seen_keys.add(row_key)
+        elif when > observed_at_utc or when < fetch_from_utc:
             continue
-        if row_key is not None:
-            seen_keys.add(row_key)
-        if row_watermark is not None and (watermark is None or row_watermark > watermark):
-            watermark = row_watermark
+        elif when < started_at_utc:
+            if precise or when < started_at_utc.replace(microsecond=0):
+                continue
+            if startup_watermark is not None:
+                mark = _account_history_row_watermark(row, row_kind=row_kind)
+                if mark is None or mark <= startup_watermark:
+                    continue
+        row_key = _account_history_row_key(row, row_kind=row_kind)
+        if row_key is None or row_key in seen_keys:
+            continue
+        seen_keys.add(row_key)
         fresh_rows.append(row)
-    state["watermark"] = watermark
+    fresh_rows.sort(key=lambda row: _account_history_row_watermark(row, row_kind=row_kind))
     state["cursor_from_utc"] = observed_at_utc
     return fresh_rows
 
@@ -737,8 +729,11 @@ def _account_history_row_watermark(row: Any, *, row_kind: str) -> Optional[tuple
         return None
     return watermark
 
-def _row_has_millisecond_timestamp(row: Any) -> bool:
-    return _row_event_clock(row)[1]
+def _row_has_time_fields(row: Any) -> bool:
+    return any(
+        _row_value(row, field) is not None
+        for key in _EVENT_TIME_FIELDS for field in (key, f"{key}_msc")
+    )
 
 def _row_within_live_state_cutoff(row: Any, *, cutoff_utc: Optional[datetime]) -> bool:
     if cutoff_utc is None:
