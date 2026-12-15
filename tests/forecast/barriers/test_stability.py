@@ -1,0 +1,20 @@
+import numpy as np
+import pandas as pd
+
+from mtdata.forecast.barriers_probabilities import forecast_barrier_hit_probabilities
+
+from ._helpers import _BarrierTestBase
+
+
+class TestStability(_BarrierTestBase):
+    def test_drift_flip_on_same_geometry(self):
+        prices = np.exp(np.cumsum([0.003] * 400 + [-0.003] * 100))
+        self._set_barrier_history(pd.DataFrame({"close": prices}))
+        result = forecast_barrier_hit_probabilities(
+            "BTCUSD", horizon=12, tp_pct=1, sl_pct=1, as_of="2025-01-01",
+            params={"calibration_windows": [100, 500], "n_sims": 400},
+        )
+        stability = result["stability"]
+        self.assertFalse(stability["direction_consistent"])
+        self.assertGreater(stability["probability_range"], 0.8)
+        self.assertEqual(stability["windows"][-1]["prob_tp_first"], result["prob_tp_first"])

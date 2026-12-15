@@ -48,7 +48,9 @@ BARRIER_PROB_METHODS: tuple[BarrierProbMethodLiteral, ...] = (
     "closed_form",
 )
 
-BARRIER_COMMON_SIM_PARAM_KEYS = frozenset({"n_sims", "seed", "sims"})
+BARRIER_COMMON_SIM_PARAM_KEYS = frozenset({
+    "n_sims", "seed", "sims", "enable_stability_analysis", "calibration_windows", "stability_thresholds",
+})
 GBM_CALIBRATION_KEYS = frozenset({
     "mu", "sigma", "drift_mode", "volatility_mode", "drift_shrinkage", "ewma_lambda",
 })

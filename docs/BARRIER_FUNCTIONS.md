@@ -560,6 +560,15 @@ weigh more), or `manual` with `mu`. Volatility supports `ewma`, `robust`
 (scaled median absolute deviation), `garch` (one-step GARCH volatility held
 constant over the horizon, requires `arch`), or `manual` with `sigma`.
 
+### Check sensitivity to the history window
+
+Set `params.calibration_windows` to `[100,250,500]` in a simulation or
+optimizer request to compare the same levels, anchor and seed across trailing
+windows of completed bars. The optimizer checks its selected pair. The largest
+range of either first-hit probability is graded at `stability_thresholds`
+(default `[0.05,0.10,0.20]`); a reversal is at least unstable. These are
+diagnostic thresholds, not sampling confidence intervals.
+
 ### Grid Search (`forecast_barrier_optimize`)
 
 Searches combinations of TP/SL to maximize an objective function.

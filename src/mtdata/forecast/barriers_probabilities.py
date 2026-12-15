@@ -27,6 +27,7 @@ from ..utils.barriers import (
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_outcomes import evaluate_barrier_path_outcomes
+from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import effective_sample_size as _effective_sample_size
 from .barriers_shared import (
     BROWNIAN_BRIDGE_DUAL_BARRIER_MODEL,
@@ -191,7 +192,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         except ValueError as exc:
             return {"error": str(exc)}
         # Fetch enough history for calibration
-        need = int(max(2000, horizon_val + 100))
+        windows = calibration_windows(p)
+        need = int(max(2000, horizon_val + 100, *windows))
         history_kwargs: Dict[str, Any] = {"as_of": as_of}
         if not as_of and (start or end):
             history_kwargs.update({"start": start, "end": end})
@@ -609,6 +611,12 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             out['model_summary'] = str(sim['model_summary'])
         if calibration:
             out["calibration"] = {"per_bar": calibration, "returns": len(prices) - 1}
+        if windows:
+            out["stability"] = window_stability(
+                prices, times=df.get("time"), params=p, method=method_key, symbol=symbol,
+                timeframe=timeframe, anchor=simulation_reference_price, tp=tp_price, sl=sl_price,
+                horizon=horizon_val, seed=request_seed_base, n_sims=sims, same_bar_policy=same_bar_policy_value,
+            )
         # Expose simulation model metadata (e.g. HMM fitted vs requested states)
         _meta_keys = ('fitted_n_states', 'requested_n_states', 'model_type')
         sim_meta = {k: sim[k] for k in _meta_keys if k in sim}

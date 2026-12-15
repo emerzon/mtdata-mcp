@@ -1,0 +1,52 @@
+"""Training-slice-only barrier scoring. No terminal or live quote access."""
+
+from typing import Any
+
+import numpy as np
+
+from ..utils.barriers import resolve_same_bar_probabilities
+from .barrier_calibration import gbm_inputs
+from .barrier_outcomes import evaluate_barrier_path_outcomes
+from .barriers_shared import (
+    _brownian_bridge_hits,
+    _prepare_brownian_bridge_draws,
+    run_barrier_method_simulations,
+)
+from .common import annualization_context
+
+
+def score_sample(
+    prices: np.ndarray, *, method: str, params: dict[str, Any], symbol: str, timeframe: str,
+    anchor: float, tp: float, sl: float, horizon: int, seed: int, n_sims: int,
+    same_bar_policy: str, times: Any = None,
+) -> dict[str, float]:
+    """Estimate first-hit probabilities for one fixed geometry and historical prefix."""
+    long = tp > anchor
+    if not min(tp, sl) < anchor < max(tp, sl) or min(tp, sl) <= 0:
+        raise ValueError("Sample anchor must be between positive barriers.")
+    calibration = gbm_inputs(method, params, prices, symbol, timeframe, times)
+    sims = run_barrier_method_simulations(
+        method, prices, horizon=horizon, n_sims=n_sims, seed=seed, params=params,
+        gbm_inputs=calibration, heston_bars_per_year=annualization_context(timeframe, symbol)[0],
+    )
+    if not sims:
+        raise ValueError(f"Unsupported sample method: {method}")
+    paths, enabled, sigma, log_paths, u_tp, u_sl = _prepare_brownian_bridge_draws(
+        sims[0]["price_paths"], calibration_prices=prices, last_price_close=prices[-1],
+        reference_price=anchor, bb_enabled=method == "mc_gbm_bb", seed_base=seed,
+        simulation_sigma=calibration.get("sigma"),
+    )
+    tp_hits = sl_hits = None
+    if enabled:
+        tp_hits = _brownian_bridge_hits(log_paths, np.log(tp), sigma, direction="up" if long else "down", uniform=u_tp)
+        sl_hits = _brownian_bridge_hits(log_paths, np.log(sl), sigma, direction="down" if long else "up", uniform=u_sl)
+    outcomes = evaluate_barrier_path_outcomes(
+        paths, tp_trigger=tp, sl_trigger=sl, direction="long" if long else "short",
+        extra_tp_hits=tp_hits, extra_sl_hits=sl_hits,
+    )
+    probs = resolve_same_bar_probabilities(
+        tp_strict=float(outcomes.wins.mean()), sl_strict=float(outcomes.losses.mean()),
+        same_bar=float(outcomes.ties.mean()), no_hit=float(outcomes.unresolved.mean()),
+        policy=same_bar_policy,
+    )
+    return {k: probs[k] for k in ("prob_tp_first", "prob_sl_first", "prob_no_hit", "prob_same_bar")}

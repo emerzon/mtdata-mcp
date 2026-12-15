@@ -25,6 +25,7 @@ from .barrier_outcomes import (
     barrier_path_payoffs,
     evaluate_barrier_path_outcomes,
 )
+from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import (
     bootstrap_metric_uncertainty as _bootstrap_uncertainty,
 )
@@ -2019,7 +2020,7 @@ def forecast_barrier_optimize(  # noqa: C901
             except Exception:
                 df = _prefetched_history
         else:
-            need = int(max(2000, horizon_val + 100))
+            need = int(max(2000, horizon_val + 100, *calibration_windows(params_dict)))
             history_kwargs: Dict[str, Any] = {"as_of": as_of}
             if not as_of and (start or end):
                 history_kwargs.update({"start": start, "end": end})
@@ -4541,6 +4542,12 @@ def forecast_barrier_optimize(  # noqa: C901
             warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
             out["warnings"] = warnings_out
         out["trading_costs"] = dict(trading_costs_payload)
+        if best and calibration_windows(params_dict):
+            out["stability"] = window_stability(
+                prices, times=df.get("time"), params=params_dict, method=method_name, symbol=symbol,
+                timeframe=timeframe, anchor=simulation_reference_price, tp=best["tp_price"], sl=best["sl_price"],
+                horizon=horizon_val, seed=request_seed_base, n_sims=int(sims), same_bar_policy=same_bar_policy_value,
+            )
         if method_name == "hmm_mc" and hmm_sim_meta_records:
             requested_states = max(
                 row["requested_n_states"] for row in hmm_sim_meta_records
