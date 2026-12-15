@@ -26,6 +26,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
+from ..utils.statistics import sample_mean
 from ..utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
 from .engine_common import (
     _interval_log_returns,
@@ -640,7 +641,7 @@ def rank_relative_strength(  # noqa: C901
                     residual_momentum[str(horizon)] = value
             if not offset:
                 beta, vol = slope, scale
-        latest = bars.iloc[-1]
+        closes = bars["close"].to_numpy(dtype=float)
         quote_context = quote_contexts[symbol]
         quote_quality = quote_context["quote_quality"]
         spread_pct = quote_context["spread_pct"]
@@ -655,14 +656,8 @@ def rank_relative_strength(  # noqa: C901
                 "spread_pct": spread_pct,
                 "quote_quality": quote_quality,
                 "tick_volume": tick_volume,
-                "above_sma20": bool(
-                    float(latest["close"])
-                    > float(bars["close"].tail(20).mean())
-                ),
-                "above_sma50": bool(
-                    float(latest["close"])
-                    > float(bars["close"].tail(50).mean())
-                ),
+                "above_sma20": bool(closes[-1] > sample_mean(closes[-20:])),
+                "above_sma50": bool(closes[-1] > sample_mean(closes[-50:])),
                 "data_window": symbol_window,
             }
         )

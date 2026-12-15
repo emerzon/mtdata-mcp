@@ -245,6 +245,20 @@ def test_strength_factor_matches_return_start_and_end_across_market_gaps(benchma
     assert row["raw_momentum"]["5"] == pytest.approx(expected)
 
 
+def test_breadth_uses_representable_means_when_price_sums_overflow():
+    gateway = HistoricalGateway()
+    prices = np.linspace(1e307, 1.5e307, 240)
+    for field in ("open", "high", "low", "close"):
+        gateway.frames["EURUSD"][field] = prices
+    with np.errstate(over="raise"):
+        result = rank_relative_strength(MarketRelativeStrengthRequest(
+            symbols="EURUSD,GBPUSD,USDJPY", as_of="2025-01-15T12:00:00Z", detail="full",
+        ), gateway)
+    row = next(item for item in result["rankings"] if item["symbol"] == "EURUSD")
+    assert row["above_sma20"] is True
+    assert row["above_sma50"] is True
+
+
 def test_stale_benchmark_prevents_pairwise_ranking():
     gateway = HistoricalGateway()
     gateway.frames["GBPUSD"] = gateway.frames["GBPUSD"].iloc[:215]
