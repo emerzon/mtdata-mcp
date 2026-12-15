@@ -171,6 +171,19 @@ def test_tsne_is_rejected_as_forecast_preprocessing() -> None:
         )
 
 
+@pytest.mark.parametrize("override", [
+    {"horizon": True}, {"horizon": 1.2}, {"horizon": "unknown"}, {"horizon": 501},
+    {"lookback": "3.00000000000000001"}, {"lookback": False}, {"lookback": 0}, {"lookback": np.inf},
+    {"params": {"seasonality": True}}, {"params": {"seasonality": 1.2}}, {"params": {"seasonality": -1}},
+])
+def test_engine_and_training_refuse_ambiguous_budgets_before_retrieval(monkeypatch, override):
+    monkeypatch.setattr(fe, "_fetch_history", lambda *a, **kw: pytest.fail("unexpected history fetch"))
+    with pytest.raises(ValueError, match="integer"):
+        fe.build_training_context(symbol="TEST", method="naive", **override)
+    result = fe.forecast_engine(symbol="TEST", method="naive", **override)
+    assert result["error_code"] == "invalid_forecast_window"
+
+
 @pytest.mark.parametrize("prefetched", [True, False])
 @pytest.mark.parametrize("as_of", [None, "2024-01-01T00:00:00Z"])
 def test_lookback_caps_the_same_sample_for_training_and_inference(monkeypatch, prefetched, as_of):

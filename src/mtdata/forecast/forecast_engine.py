@@ -3,6 +3,7 @@ Forecast engine core logic and orchestration.
 """
 
 import logging
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
@@ -23,6 +24,7 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
+from ..utils.coercion import exact_integer
 from ..utils.denoise import (
     apply_denoise,
     consume_denoise_warnings,
@@ -79,6 +81,7 @@ from .model_compatibility import (
     fingerprint_mismatches,
 )
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
+from .requests import MAX_FORECAST_HORIZON
 
 if TYPE_CHECKING:
     from .interface import ForecastMethod
@@ -303,6 +306,29 @@ def _cap_analog_params_to_lookback(
     if fitted < search_depth:
         params["search_depth"] = fitted
     return None
+
+
+def _bar_count(name: str, value: Any, *, minimum: int = 1, maximum: int = sys.maxsize) -> int:
+    try:
+        count = exact_integer(value)
+    except ValueError:
+        count = minimum - 1
+    if not minimum <= count <= maximum:
+        raise ValueError(f"{name} must be an integer between {minimum} and {maximum}.")
+    return count
+
+
+def _forecast_window(horizon: Any, lookback: Any) -> tuple[int, Optional[int]]:
+    return (
+        _bar_count("horizon", horizon, maximum=MAX_FORECAST_HORIZON),
+        _bar_count("lookback", lookback) if lookback is not None else None,
+    )
+
+
+def _forecast_seasonality(params: Dict[str, Any], timeframe: str) -> int:
+    if params.get("seasonality") is None:
+        return default_seasonality(timeframe)
+    return _bar_count("seasonality", params["seasonality"], minimum=0)
 
 
 def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int],
@@ -715,6 +741,7 @@ def build_training_context(
     prefetched_base_col: Optional[str] = None,
     prefetched_denoise_spec: Optional[Any] = None,
 ) -> TrainingExecutionContext:
+    horizon, lookback = _forecast_window(horizon, lookback)
     method_l = str(method).lower().strip()
     quantity_l = str(quantity).lower().strip()
     if timeframe not in TIMEFRAME_MAP:
@@ -748,7 +775,7 @@ def build_training_context(
         )
         if analog_error is not None:
             raise ValueError(str(analog_error["error"]))
-    seasonality = int(p.get("seasonality")) if p.get("seasonality") is not None else default_seasonality(timeframe)
+    seasonality = _forecast_seasonality(p, timeframe)
     need = _calculate_lookback_bars(method_l, int(horizon), lookback, seasonality, timeframe, params=p)
     df, base_col, _ = _resolve_history_context(
         symbol=symbol,
@@ -2164,16 +2191,10 @@ def forecast_engine(  # noqa: C901
     """
     try:
         ci_values = None
-        # Coerce CLI string inputs to proper types
         try:
-            horizon = int(horizon) if horizon is not None else 12
-        except (ValueError, TypeError):
-            horizon = 12
-            
-        try:
-            lookback = int(lookback) if lookback is not None else None
-        except (ValueError, TypeError):
-            lookback = None
+            horizon, lookback = _forecast_window(horizon, lookback)
+        except ValueError as exc:
+            return {"error": str(exc), "error_code": "invalid_forecast_window"}
         
         # Validation
         if timeframe not in TIMEFRAME_MAP:
@@ -2229,7 +2250,10 @@ def forecast_engine(  # noqa: C901
             )
             if analog_error is not None:
                 return analog_error
-        seasonality = int(p.get('seasonality')) if p.get('seasonality') is not None else default_seasonality(timeframe)
+        try:
+            seasonality = _forecast_seasonality(p, timeframe)
+        except ValueError as exc:
+            return {"error": str(exc), "error_code": "invalid_forecast_window"}
 
         if method_l == 'seasonal_naive' and (not seasonality or seasonality <= 0):
             return {"error": "seasonal_naive requires a positive 'seasonality' in params or auto period"}
