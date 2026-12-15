@@ -1360,10 +1360,9 @@ def _parse_market_scan_symbols(symbols: Optional[str]) -> List[str]:
         name = chunk.strip()
         if not name:
             continue
-        upper = name.upper()
-        if upper in seen:
+        if name in seen:
             continue
-        seen.add(upper)
+        seen.add(name)
         parsed.append(name)
     return parsed
 
@@ -1494,60 +1493,69 @@ def _select_market_scan_symbols(
     if requested_names and group:
         return [], selection_meta, "Provide either symbols or group, not both."
 
-    tradable_symbols = [symbol for symbol in all_symbols if _market_scan_is_tradable(symbol)]
-
     if requested_names:
-        by_upper: Dict[str, Any] = {}
-        by_compact: Dict[str, List[Any]] = {}
-        for tradable_symbol in tradable_symbols:
-            name = str(getattr(tradable_symbol, "name", "") or "").strip()
-            if not name:
+        # Resolve identity against the full catalog before checking eligibility:
+        # a disabled exact match must never redirect to another instrument.
+        by_name: Dict[str, Any] = {}
+        by_case: Dict[str, List[str]] = {}
+        by_compact: Dict[str, List[str]] = {}
+        for symbol in all_symbols:
+            name = str(getattr(symbol, "name", "") or "").strip()
+            if not name or name in by_name:
                 continue
-            by_upper.setdefault(name.upper(), tradable_symbol)
+            by_name[name] = symbol
+            by_case.setdefault(name.casefold(), []).append(name)
             compact_name = _alnum_upper(name)
             if compact_name:
-                by_compact.setdefault(compact_name, []).append(tradable_symbol)
+                by_compact.setdefault(compact_name, []).append(name)
         selected: List[Any] = []
         missing: List[str] = []
+        ambiguous: Dict[str, List[str]] = {}
+        ineligible: List[str] = []
         aliases: Dict[str, str] = {}
         for name in requested_names:
-            symbol_obj = by_upper.get(name.upper())
-            if symbol_obj is None:
-                compact_matches = by_compact.get(_alnum_upper(name), [])
-                if len(compact_matches) == 1:
-                    symbol_obj = compact_matches[0]
-            if symbol_obj is None:
+            matches = [name] if name in by_name else (
+                by_case.get(name.casefold()) or by_compact.get(_alnum_upper(name), [])
+            )
+            if not matches:
                 missing.append(name)
+                continue
+            if len(matches) > 1:
+                ambiguous[name] = sorted(matches)
+                continue
+            symbol_obj = by_name[matches[0]]
+            if not _market_scan_is_tradable(symbol_obj):
+                ineligible.append(name)
                 continue
             if name != symbol_obj.name:
                 aliases[name] = symbol_obj.name
             selected.append(symbol_obj)
-        if not selected:
-            selection_meta["missing_symbols"] = missing
-            suggestions = []
-            for requested in missing:
-                suggestions.extend(
-                    _scan_symbol_suggestions(requested, tradable_symbols)
-                )
-            if suggestions:
-                selection_meta["did_you_mean"] = suggestions[:5]
-            return [], selection_meta, "None of the requested symbols matched the MT5 symbol list."
+        selection_meta["missing_symbols"] = missing
+        if ambiguous:
+            selection_meta["ambiguous_symbols"] = ambiguous
+        if ineligible:
+            selection_meta["ineligible_symbols"] = ineligible
         if missing:
+            tradable_symbols = [s for s in by_name.values() if _market_scan_is_tradable(s)]
             suggestions = []
             for requested in missing:
                 suggestions.extend(
                     _scan_symbol_suggestions(requested, tradable_symbols)
                 )
+                if len(suggestions) >= 5:
+                    break
             if suggestions:
                 selection_meta["did_you_mean"] = suggestions[:5]
+        if not selected and not ambiguous and not ineligible:
+            return [], selection_meta, "None of the requested symbols matched the MT5 symbol list."
         return selected, {
             **selection_meta,
             "scope": "symbols",
             "requested_symbols": requested_names,
-            "missing_symbols": missing,
             "symbol_aliases": aliases,
         }, None
 
+    tradable_symbols = [symbol for symbol in all_symbols if _market_scan_is_tradable(symbol)]
     if group:
         resolved_groups, group_error = _resolve_market_scan_group_path(tradable_symbols, group)
         if group_error or not resolved_groups:
@@ -3248,6 +3256,22 @@ def market_scan(  # noqa: C901
             if selection_meta.get("missing_symbols") is not None:
                 request["missing_symbols"] = selection_meta.get("missing_symbols")
             missing_requested = list(selection_meta.get("missing_symbols") or [])
+            ambiguous = selection_meta.get("ambiguous_symbols", {})
+            ineligible = selection_meta.get("ineligible_symbols", [])
+            if (ambiguous or ineligible) and (not selected_symbols or not allow_partial):
+                return _attach_market_scan_source(
+                    _market_scan_error(
+                        "Requested symbols must resolve to unique, tradable broker names.",
+                        code="ambiguous_symbols" if ambiguous else "ineligible_symbols",
+                        request=request,
+                        details={
+                            "ambiguous_symbols": ambiguous,
+                            "ineligible_symbols": ineligible,
+                            "missing_symbols": missing_requested,
+                        },
+                    ),
+                    mt5_gateway,
+                )
             if missing_requested and not allow_partial:
                 return _attach_market_scan_source(
                     _market_scan_error(
@@ -3304,6 +3328,10 @@ def market_scan(  # noqa: C901
 
             for missing_symbol in selection_meta.get("missing_symbols", []):
                 _record_issue(missing_symbol, "Requested symbol not found.")
+            for name in ambiguous:
+                _record_issue(name, "Ambiguous symbol. Specify the exact broker spelling.")
+            for name in ineligible:
+                _record_issue(name, "Broker trade mode is disabled or unknown.")
 
             def _evaluate_symbol(symbol_obj: Any) -> None:
                 nonlocal evaluated_symbols, quote_eligibility_excluded
@@ -3714,6 +3742,10 @@ def market_scan(  # noqa: C901
             missing_symbols = list(selection_meta.get("missing_symbols") or [])
             if selection_meta.get("symbol_aliases"):
                 out["symbol_aliases"] = selection_meta["symbol_aliases"]
+            if ambiguous:
+                out["ambiguous_symbols"] = ambiguous
+            if ineligible:
+                out["ineligible_symbols"] = ineligible
             if missing_symbols:
                 out["missing_symbols"] = missing_symbols
                 if returned_count > 0:

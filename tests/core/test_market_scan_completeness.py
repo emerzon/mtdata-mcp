@@ -88,6 +88,30 @@ def test_scan_reports_all_unknown_names_to_watchlist_consumers(scan_prices):
     assert result["details"]["missing_symbols"] == ["UNKNOWN", "NOSUCH"]
 
 
+def test_scan_separates_exact_names_from_ambiguous_aliases(scan_prices):
+    scan_prices["aaa"] = [100, 105]
+    result = _get_market_scan()(symbols="AAA,aaa,AAA,Aaa,A-AA,NOPE")
+    assert [row["symbol"] for row in result["data"]] == ["aaa", "AAA"]
+    assert result["missing_symbols"] == ["NOPE"]
+    assert result["ambiguous_symbols"] == {"Aaa": ["AAA", "aaa"], "A-AA": ["AAA", "aaa"]}
+    assert result["partial_failure"] and not result["ranking_complete"]
+    for names, partial in [("Aaa", True), ("BBB,Aaa", False)]:
+        failed = _get_market_scan()(symbols=names, allow_partial=partial)
+        assert failed["error_code"] == "ambiguous_symbols"
+        assert failed["details"]["ambiguous_symbols"] == {"Aaa": ["AAA", "aaa"]}
+        assert failed["details"]["missing_symbols"] == []
+
+
+def test_disabled_exact_symbol_does_not_redirect_to_a_tradable_alias(monkeypatch, scan_prices):
+    monkeypatch.setattr(scan.mt5, "symbols_get", lambda: [
+        _make_symbol("aaa", trade_mode=0), _make_symbol("AAA"), _make_symbol("BBB"),
+    ])
+    result = _get_market_scan()(symbols="aaa,BBB")
+    assert [row["symbol"] for row in result["data"]] == ["BBB"]
+    assert result["ineligible_symbols"] == ["aaa"] and not result.get("missing_symbols")
+    assert _get_market_scan()(symbols="aaa")["error_code"] == "ineligible_symbols"
+
+
 @pytest.mark.parametrize("usable", [False, None])
 def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
