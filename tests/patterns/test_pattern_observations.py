@@ -150,3 +150,25 @@ def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(
     assert all(item["timeframe"] == "H1" for item in output["failed_items"])
     assert {r["timeframe"] for r in output["candlestick"]["patterns"]} == set(output["timeframes"])
     assert "timeframe" not in candle and "relevance" not in candle
+
+
+@pytest.mark.parametrize("section,config", [
+    ("classic", {"min_distance": 1.3}), ("harmonic", {"min_confidence": True}),
+    ("fractal", {"right_bars": "2.00000000000000001"}), ("elliott", {"recent_bars": True}),
+    ("elliott", {"validate": "bad"}), ("classic", {"min_confidence": float("nan")}),
+    ("classic", {"use_robust_fit": 2}), ("harmonic", "wrong"),
+])
+def test_invalid_nested_controls_fail_only_their_own_detector(all_modes, section, config):
+    result = run_patterns_detect(_all(timeframe="H1", config={section: config}), all_modes)
+    assert result["failed_count"] == 1 and result["failed_items"][0]["section"] == section
+    assert result[section]["patterns"] == []
+    engine = all_modes.run_classic_engine if section == "classic" else getattr(all_modes, f"format_{section}_patterns")
+    engine.assert_not_called()
+
+
+def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_control(all_modes):
+    output = run_patterns_detect(_all(
+        timeframe="H1", config={"min_distance": 1.5, "classic": {"min_distance": 5}},
+    ), all_modes)
+    assert set(output["errors"]) == {"harmonic", "elliott"}
+    all_modes.run_classic_engine.assert_called_once()

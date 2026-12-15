@@ -432,6 +432,10 @@ def _all_mode_invalid_config_keys(
     elliott_invalid_set = {str(key) for key in elliott_invalid}
     fractal_invalid_set = {str(key) for key in fractal_invalid}
     harmonic_invalid_set = {str(key) for key in harmonic_invalid}
+    invalid_by_section = {
+        "classic": classic_invalid_set, "elliott": elliott_invalid_set,
+        "fractal": fractal_invalid_set, "harmonic": harmonic_invalid_set,
+    }
 
     section_cfgs = {
         "classic": classic_cfg,
@@ -451,7 +455,10 @@ def _all_mode_invalid_config_keys(
             # only; reporting the section name itself as unknown made
             # {"harmonic": {...}} fail the harmonic and fractal sections.
             section_cfg = section_cfgs.get(key_str)
-            if section_cfg is None or not isinstance(value, dict):
+            if section_cfg is None:
+                continue
+            if not isinstance(value, dict):
+                out.append(f"{key_str}.config")
                 continue
             section_extra = (
                 _CLASSIC_CONFIG_EXTRA_KEYS
@@ -464,27 +471,19 @@ def _all_mode_invalid_config_keys(
                 nested_str = str(nested_key)
                 if nested_str in section_extra:
                     continue
-                if not hasattr(section_cfg, nested_str):
+                if not hasattr(section_cfg, nested_str) or nested_str in invalid_by_section[key_str]:
                     out.append(f"{key_str}.{nested_str}")
             continue
         if key_str not in known_keys:
             out.append(key_str)
             continue
 
-        applicable_invalid_sets: List[set[str]] = []
-        if hasattr(classic_cfg, key_str):
-            applicable_invalid_sets.append(classic_invalid_set)
-        if hasattr(elliott_cfg, key_str):
-            applicable_invalid_sets.append(elliott_invalid_set)
-        if hasattr(fractal_cfg, key_str):
-            applicable_invalid_sets.append(fractal_invalid_set)
-        if hasattr(harmonic_cfg, key_str):
-            applicable_invalid_sets.append(harmonic_invalid_set)
-
-        if applicable_invalid_sets and all(
-            key_str in invalid_set for invalid_set in applicable_invalid_sets
-        ):
+        owners = [section for section, cfg in section_cfgs.items() if hasattr(cfg, key_str)]
+        rejected = [section for section in owners if key_str in invalid_by_section[section]]
+        if owners and len(rejected) == len(owners):
             out.append(key_str)
+        else:
+            out.extend(f"{section}.{key_str}" for section in rejected)
 
     return list(dict.fromkeys(out))
 

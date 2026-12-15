@@ -39,7 +39,7 @@ from ..patterns.harmonic import (
 )
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.validators import invalid_timeframe_error
-from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
+from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
 from ..utils.denoise import apply_denoise as apply_denoise_util
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import (
@@ -1602,7 +1602,7 @@ def _apply_config_to_obj(cfg: Any, config: Optional[Dict[str, Any]]) -> List[str
         return []
     invalid_keys: List[str] = []
     for k, v in config.items():
-        if not hasattr(cfg, k):
+        if k.startswith("_") or not hasattr(cfg, k) or callable(getattr(cfg, k)):
             invalid_keys.append(str(k))
             continue
         current = getattr(cfg, k)
@@ -1617,11 +1617,21 @@ def _apply_config_to_obj(cfg: Any, config: Optional[Dict[str, Any]]) -> List[str
                 else:
                     setattr(cfg, k, [v])
             elif isinstance(current, bool):
+                if isinstance(v, (float, int)) and v not in (0, 1):
+                    raise ValueError
                 coerced = parse_bool_like(v)
                 if coerced is UNPARSED_BOOL:
                     invalid_keys.append(str(k))
                     continue
                 setattr(cfg, k, bool(coerced))
+            elif isinstance(current, int) or (
+                current is None and v is not None and k in {"recent_bars", "max_pattern_age_bars", "max_pattern_span_bars"}
+            ):
+                setattr(cfg, k, exact_integer(v))
+            elif isinstance(current, float) or (k == "swing_threshold_pct" and v is not None):
+                if isinstance(v, bool) or not np.isfinite(float(v)):
+                    raise ValueError
+                setattr(cfg, k, float(v))
             elif current is None:
                 setattr(cfg, k, v)
             else:
