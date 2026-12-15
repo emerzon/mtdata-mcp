@@ -20,7 +20,11 @@ from mtdata.forecast.forecast_validation import (
     forecast_parameter_error,
     matches_forecast_horizon,
 )
-from mtdata.forecast.observations import aligned_forecast_steps, forecast_timestamp
+from mtdata.forecast.observations import (
+    aligned_forecast_steps,
+    forecast_price_path,
+    forecast_timestamp,
+)
 from mtdata.forecast.requests import (
     MAX_BACKTEST_STEPS,
     ForecastConformalIntervalsRequest,
@@ -712,11 +716,13 @@ def run_forecast_conformal_intervals(
             )
         if not has_complete_forecast_backtest_coverage(out):
             raise ForecastError("Current point forecast failed or was incomplete")
-        yhat = finite_forecast_array(out.get("forecast_price"), (fh,))
-        if yhat is None or not matches_forecast_horizon(out, fh) or out.get("truncated"):
-            raise ForecastError(f"Expected a point forecast of exactly {fh} finite prices")
-        if not aligned_forecast_steps(out, fh, out.get("forecast")):
-            raise ForecastError(f"Expected exactly {fh} aligned, increasing point forecast timestamps")
+        prices = forecast_price_path(out, horizon=fh)
+        if not prices or "forecast_price" not in out:
+            raise ForecastError(
+                f"Expected a consistent point forecast of exactly {fh} positive prices "
+                "with aligned, increasing timestamps"
+            )
+        yhat = _np.asarray(prices)
         with _np.errstate(over="ignore"):
             lo, hi = yhat - qerrs, yhat + qerrs
         if not (_np.isfinite(lo).all() and _np.isfinite(hi).all()):
@@ -726,7 +732,8 @@ def run_forecast_conformal_intervals(
         # Only expose bands and direction evidence from this calibration.
         model_fields = {
             "lower", "upper", "lower_price", "upper_price", "lower_return",
-            "upper_return", "lower_target", "upper_target", "forecast",
+            "upper_return", "lower_target", "upper_target", "forecast", "forecast_series",
+            "series", "predictions", "values",
             "uncertainty", "requested_ci_alpha", "ci_warning", "ci_unavailable_reason",
             "diagnostic_bounds", "forecast_vs_last_price",
         }

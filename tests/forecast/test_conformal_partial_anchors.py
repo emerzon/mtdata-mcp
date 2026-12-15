@@ -100,7 +100,7 @@ def test_missing_residuals_cannot_create_zero_width_bands(detail):
         _intervals([detail], {"forecast_price": [100]})
 
 
-@pytest.mark.parametrize("prices", [[], [1, 2], [float("nan")], [[100]], ["bad"], [True]])
+@pytest.mark.parametrize("prices", [[], [1, 2], [float("nan")], [[100]], ["bad"], [True], [0], [-1]])
 def test_invalid_point_forecast_cannot_get_calibrated_bounds(prices):
     with pytest.raises(ForecastError, match="point forecast"):
         _intervals([{"forecast": [1], "actual": [2]}] * 30, {"forecast_price": prices})
@@ -112,16 +112,26 @@ def test_calibration_requires_the_requested_forecast_horizon(metadata):
         _intervals([{"forecast": [1], "actual": [2]}] * 30, {"forecast_price": [100], **metadata})
 
 
+@pytest.mark.parametrize("metadata", [
+    {"forecast": [{"value": 101}]}, {"forecast_series": [{"price": False}]},
+    {"predictions": [102]}, {"quantity": "return", "forecast_return": [0.01]},
+])
+def test_calibration_rejects_disputed_point_prices(metadata):
+    with pytest.raises(ForecastError, match="point forecast"):
+        _intervals([{"forecast": [1], "actual": [2]}] * 30, {"forecast_price": [100], **metadata})
+
+
 @pytest.mark.parametrize("steps", [1, 30])
 def test_only_residual_bands_are_exposed_in_full_output(steps):
     output = {
         "forecast_price": [100], "forecast_time": ["2026-01-01T00:00Z"],
         "forecast": [{"value": 100, "lower": 1, "upper": 200}],
+        "forecast_series": [{"price": 100, "lower_price": 1, "upper_price": 200}],
         "lower_price": [1], "upper_price": [200], "lower": [1], "upper": [200],
         "lower_return": [-1], "upper_return": [1], "ci_available": True,
     }
     result = _intervals([{"forecast": [1], "actual": [2]}] * steps, output)
-    assert not {"lower", "upper", "lower_return", "upper_return"}.intersection(result)
+    assert not {"lower", "upper", "lower_return", "upper_return", "forecast_series"}.intersection(result)
     row = result["forecast"][0]
     if steps == 30:
         assert result["lower_price"] == [99]
