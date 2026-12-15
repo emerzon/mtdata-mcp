@@ -16,6 +16,24 @@ from mtdata.utils.patterns import PatternIndex, _SeriesStore
 # Helpers
 # ===========================================================================
 
+@pytest.mark.parametrize("prefetched", [True, False])
+@pytest.mark.parametrize("depth", [1, 7])
+def test_index_budget_leaves_exactly_the_requested_disjoint_starts(monkeypatch, prefetched, depth):
+    from mtdata.utils import patterns
+
+    frame = pd.DataFrame({"time": np.arange(100) * 3600, "close": np.linspace(100, 120, 100)})
+    monkeypatch.setattr(patterns, "_fetch_symbol_df", lambda symbol, tf, bars, **kw: frame.tail(bars))
+    method = AnalogMethod()
+    futures, matches = method._run_single_timeframe(
+        "EURUSD", "H1", 2,
+        {"window_size": 8, "search_depth": depth, "top_k": 20, "min_separation": 0, "refine_metric": "none"},
+        history_df=frame if prefetched else None,
+    )
+    assert len(futures) == depth
+    assert sorted(match["index"] for match in matches) == list(range(depth))
+    assert max(match["date"] for match in matches) == frame.time.iloc[-18]
+
+
 def _price_series(n=200, name="close"):
     vals = np.cumsum(np.random.randn(n)) + 100
     return pd.Series(vals, name=name)

@@ -10,6 +10,7 @@ from ...utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ...utils.time import coerce_time_epoch_seconds
 from ..common import empirical_interval_support
 from ..forecast_registry import ForecastRegistry
+from ..forecast_validation import analog_overhead_bars
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
 
 _ANALOG_METRIC_ALIASES = {"l2": "euclidean"}
@@ -676,13 +677,17 @@ class AnalogMethod(ForecastMethod):
             return [], []
 
         try:
-            max_bars = search_depth + window_size + int(horizon) - 1
+            query_bars = search_depth + analog_overhead_bars(window_size, horizon)
+            # Only the query symbol must reserve the final pattern for comparison.
+            if history_df is not None and len(history_df) > query_bars:
+                history_df = history_df.tail(query_bars)
             idx = build_index(
                 symbols=search_symbols,
                 timeframe=str(timeframe),
                 window_size=window_size,
                 future_size=int(horizon),
-                max_bars_per_symbol=max_bars,
+                max_bars_per_symbol=query_bars - window_size,
+                max_bars_by_symbol={str(symbol): query_bars},
                 denoise=denoise_spec,
                 scale=idx_scale,
                 metric=metric,

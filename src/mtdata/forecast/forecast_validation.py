@@ -15,6 +15,11 @@ _ZERO_PHASE_DENOISE_WARNING = (
 )
 
 
+def analog_overhead_bars(window_size: int, horizon: int) -> int:
+    """Bars beyond the candidate starts: pattern tail, observed future and disjoint query."""
+    return (2 * window_size) + horizon - 1
+
+
 def ensemble_cv_window(params: Dict[str, Any], method_count: int, horizon: int) -> tuple[int, int]:
     """Use the same walk-forward budget for fetching history and fitting weights."""
     counts = []

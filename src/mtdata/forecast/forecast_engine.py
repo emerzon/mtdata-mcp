@@ -67,6 +67,7 @@ from .common import (
 )
 from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
 from .forecast_validation import (
+    analog_overhead_bars,
     attach_denoise_causality_disclosure,
     ensemble_cv_window,
     finite_forecast_array,
@@ -270,10 +271,6 @@ def _analog_search_depth(params: Optional[Dict[str, Any]]) -> int:
         return 5000
 
 
-def _analog_overhead_bars(window_size: int, horizon: int) -> int:
-    return (2 * int(window_size)) + int(horizon) - 1
-
-
 def _cap_analog_params_to_lookback(
     params: Dict[str, Any],
     *,
@@ -285,7 +282,7 @@ def _cap_analog_params_to_lookback(
         return None
     window_size = _analog_window_size(params)
     search_depth = _analog_search_depth(params)
-    overhead = _analog_overhead_bars(window_size, horizon)
+    overhead = analog_overhead_bars(window_size, horizon)
     min_bars = overhead + 1
     if int(lookback) < min_bars:
         return {
@@ -339,7 +336,7 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
         p = dict(params or {})
         window_size = _analog_window_size(p)
         search_depth = _analog_search_depth(p)
-        overhead = _analog_overhead_bars(window_size, horizon)
+        overhead = analog_overhead_bars(window_size, horizon)
         analog_history_bars = search_depth + overhead
         if lookback is not None and lookback > 0:
             return int(lookback)

@@ -603,6 +603,7 @@ def build_index(
     drop_last_live: bool = True,
     history_by_symbol: Optional[Dict[str, pd.DataFrame]] = None,
     history_base_cols: Optional[Dict[str, str]] = None,
+    max_bars_by_symbol: Optional[Dict[str, int]] = None,
 ) -> PatternIndex:
     """Build a PatternIndex from MT5 data for the provided symbols.
 
@@ -641,7 +642,7 @@ def build_index(
         ser, prep_info = _prepare_series(
             sym,
             timeframe,
-            max_bars=max_bars_per_symbol,
+            max_bars=(max_bars_by_symbol or {}).get(sym, max_bars_per_symbol),
             denoise=denoise,
             as_of=as_of,
             drop_last_live=drop_last_live,
