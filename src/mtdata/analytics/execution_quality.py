@@ -51,6 +51,17 @@ def _execution_percentiles(values: Iterable[float]) -> Dict[str, Optional[float]
     }
 
 
+def _execution_fee_total(values: Iterable[Any]) -> Optional[float]:
+    """A subtotal of known costs must not be presented as the full cost."""
+    amounts = []
+    for value in values:
+        amount = coerce_finite_float(value)
+        if amount is None:
+            return None
+        amounts.append(amount)
+    return _round_execution_stat(math.fsum(amounts))
+
+
 def _metric_family_has_observations(value: Any) -> bool:
     if value is None:
         return False
@@ -592,12 +603,12 @@ def analyze_execution_quality(  # noqa: C901
             if setup_epoch is not None
             else None
         )
-        commission = float(deal.get("commission") or 0.0)
-        fee = float(deal.get("fee") or 0.0)
-        commission_fee_net_cash = -(commission + fee)
-        commission_fee_gross_cost_cash = (
-            max(0.0, -commission) + max(0.0, -fee)
-        )
+        commission = coerce_finite_float(deal.get("commission", 0.0))
+        fee = coerce_finite_float(deal.get("fee", 0.0))
+        commission_fee_net_cash = commission_fee_gross_cost_cash = None
+        if commission is not None and fee is not None:
+            commission_fee_net_cash = -(commission + fee)
+            commission_fee_gross_cost_cash = max(0.0, -commission) + max(0.0, -fee)
         item = {
             "deal_ticket": deal.get("ticket"),
             "order_ticket": deal.get("order"),
@@ -646,10 +657,10 @@ def analyze_execution_quality(  # noqa: C901
                 commission_fee_gross_cost_cash
             ),
             "commission_fee_net_per_lot": (
-                commission_fee_net_cash / volume
+                commission_fee_net_cash / volume if commission_fee_net_cash is not None else None
             ),
             "commission_fee_gross_cost_per_lot": (
-                commission_fee_gross_cost_cash / volume
+                commission_fee_gross_cost_cash / volume if commission_fee_gross_cost_cash is not None else None
             ),
             "markout_bps": markouts,
             "fill_epoch": fill_epoch,
@@ -673,6 +684,7 @@ def analyze_execution_quality(  # noqa: C901
         if notional is not None:
             item["notional"] = notional
             item["notional_model"] = "tick_value_linear_sensitivity"
+        if notional is not None and commission_fee_net_cash is not None and commission_fee_gross_cost_cash is not None:
             item["commission_fee_net_bps"] = (
                 commission_fee_net_cash / notional * 10_000.0
             )
@@ -820,20 +832,14 @@ def analyze_execution_quality(  # noqa: C901
         "commission_fee_net": _execution_percentiles(
             item["commission_fee_net_cash"] for item in fills
         ),
-        "total_commission_fee_net": _round_execution_stat(
-            sum(
-                float(item.get("commission_fee_net_cash") or 0.0)
-                for item in fills
-            )
+        "total_commission_fee_net": _execution_fee_total(
+            item["commission_fee_net_cash"] for item in fills
         ),
         "commission_fee_gross_cost": _execution_percentiles(
             item["commission_fee_gross_cost_cash"] for item in fills
         ),
-        "total_commission_fee_gross_cost": _round_execution_stat(
-            sum(
-                float(item.get("commission_fee_gross_cost_cash") or 0.0)
-                for item in fills
-            )
+        "total_commission_fee_gross_cost": _execution_fee_total(
+            item["commission_fee_gross_cost_cash"] for item in fills
         ),
     }
     fill_symbols = sorted(
@@ -936,17 +942,9 @@ def analyze_execution_quality(  # noqa: C901
                     row["commission_fee_gross_cost"] = _execution_percentiles(
                         items["commission_fee_gross_cost_cash"]
                     )
-                    row["total_commission_fee_net"] = _round_execution_stat(
-                        float(items["commission_fee_net_cash"].sum())
-                    )
-                    row["total_commission_fee_gross_cost"] = (
-                        _round_execution_stat(
-                            float(
-                                items[
-                                    "commission_fee_gross_cost_cash"
-                                ].sum()
-                            )
-                        )
+                    row["total_commission_fee_net"] = _execution_fee_total(items["commission_fee_net_cash"])
+                    row["total_commission_fee_gross_cost"] = _execution_fee_total(
+                        items["commission_fee_gross_cost_cash"]
                     )
                 if label == "by_order_type":
                     codes = [
@@ -976,12 +974,8 @@ def analyze_execution_quality(  # noqa: C901
                 "commission_fee_gross_cost": _execution_percentiles(
                     items["commission_fee_gross_cost_cash"]
                 ),
-                "total_commission_fee_net": _round_execution_stat(
-                    float(items["commission_fee_net_cash"].sum())
-                ),
-                "total_commission_fee_gross_cost": _round_execution_stat(
-                    float(items["commission_fee_gross_cost_cash"].sum())
-                ),
+                "total_commission_fee_net": _execution_fee_total(items["commission_fee_net_cash"]),
+                "total_commission_fee_gross_cost": _execution_fee_total(items["commission_fee_gross_cost_cash"]),
             }
             if "contract_size" in items:
                 sizes = [
@@ -996,6 +990,12 @@ def analyze_execution_quality(  # noqa: C901
     benchmark_attempts = processed_candidates
     fallback_count = benchmark_sources["order_price_fallback"]
     warnings = []
+    missing_costs = sum(item["commission_fee_net_cash"] is None for item in fills)
+    if missing_costs:
+        warnings.append(
+            f"Invalid commission or fee on {missing_costs} fill(s); cost distributions "
+            "use valid observations and incomplete totals are unavailable."
+        )
     if fallback_count:
         warnings.append(
             f"{fallback_count} fill(s) used order price because no arrival quote was available."

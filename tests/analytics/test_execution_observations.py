@@ -112,3 +112,15 @@ def test_partial_orders_tolerate_only_floating_point_residue(initial, sizes, par
         order={"volume_initial": initial},
     )
     assert result["summary"]["partial_orders"] == partial
+
+
+@pytest.mark.parametrize("bad", [{"commission": float("inf")}, {"fee": "invalid"}, {"fee": None}])
+def test_unusable_costs_withhold_totals_but_preserve_priced_fills(bad):
+    result = _analyze([_fill(1, commission=-2), _fill(2, **bad)])
+    assert result["summary"]["fills"] == 2
+    assert result["summary"]["commission_fee_net"]["mean"] == 2
+    assert result["items"][1]["commission_fee_net_per_lot"] is None
+    for row in [result["summary"], result["breakdowns"]["by_symbol"][0], result["breakdowns"]["by_symbol_side"][0]]:
+        assert row["total_commission_fee_net"] is None
+        assert row["total_commission_fee_gross_cost"] is None
+    assert any("incomplete totals" in warning for warning in result["warnings"])
