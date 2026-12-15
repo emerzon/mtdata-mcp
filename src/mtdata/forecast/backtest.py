@@ -3208,6 +3208,9 @@ def forecast_backtest(  # noqa: C901
                     exact_seconds=explicit_anchor_mode,
                 )
                 truth, ts = actual_windows[idx]
+                if not math.isfinite(closes[idx]) or not np.all(np.isfinite(truth)):
+                    per_anchor.append({"anchor": anchor_time, "success": False, "error": "Non-finite actual values"})
+                    continue
                 anchor_history = df.iloc[: idx + 1]
                 if model_lookback is not None:
                     anchor_history = anchor_history.iloc[-model_lookback:]
@@ -3411,23 +3414,21 @@ def forecast_backtest(  # noqa: C901
                         continue
                 if quantity == 'volatility':
                     # Compute realized horizon sigma from the anchor close through the future path.
-                    act = np.array(truth, dtype=float)
-                    path = np.concatenate(([float(closes[idx])], act)) if act.size > 0 else act
-                    r_act = _log_returns_from_prices(path) if path.size >= 2 else np.array([], dtype=float)
-                    realized_sigma = (
-                        float(np.sqrt(np.sum(np.square(np.clip(r_act, -1e6, 1e6)))))
-                        if r_act.size > 0
-                        else float('nan')
-                    )
-                    pred_sigma = float(
-                        r.get('volatility_horizon', float('nan'))
-                    )
-                    mae = float(abs(pred_sigma - realized_sigma)) if np.isfinite(pred_sigma) and np.isfinite(realized_sigma) else float('nan')
+                    path = closes[idx:idx + len(truth) + 1]
+                    if np.any(path <= 0):
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "Volatility requires positive observed prices"})
+                        continue
+                    pred_sigma = coerce_finite_float(r.get("volatility_horizon"))
+                    if pred_sigma is None or pred_sigma < 0:
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "Expected finite nonnegative horizon volatility"})
+                        continue
+                    realized_sigma = float(np.linalg.norm(_log_returns_from_prices(path)))
+                    mae = abs(pred_sigma - realized_sigma)
                     rmse = mae
                     nested_data_window = r.get("data_window") or {}
                     detail_row = {
                         "anchor": anchor_time,
-                        "success": np.isfinite(pred_sigma) and np.isfinite(realized_sigma),
+                        "success": True,
                         "mae": mae,
                         "rmse": rmse,
                         "_absolute_error_sum": float(abs(pred_sigma - realized_sigma)),
@@ -3477,22 +3478,17 @@ def forecast_backtest(  # noqa: C901
                                 detail_row[evidence_key] = deepcopy(r[evidence_key])
                     per_anchor.append(detail_row)
                 else:
-                    if target_mode == 'return':
-                        fc = r.get('forecast_return')
-                        if not fc:
-                            per_anchor.append({"anchor": anchor_time, "success": False, "error": "Missing forecast_return for return mode"})
-                            continue
-                    else:
-                        fc = r.get('forecast_price')
-                    if not fc:
-                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "Empty forecast"})
+                    key = 'forecast_return' if target_mode == 'return' else 'forecast_price'
+                    try:
+                        fcv = np.asarray(r.get(key), dtype=float)
+                    except (TypeError, ValueError, OverflowError):
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": f"Invalid {key} values"})
                         continue
-                    fcv = np.array(fc, dtype=float)
                     act = np.array(truth, dtype=float)
-                    m = min(len(fcv), len(act))
-                    if m <= 0:
-                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "No overlap"})
+                    if fcv.ndim != 1 or not fcv.size:
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": f"Expected a nonempty one-dimensional {key} path"})
                         continue
+                    m = min(len(fcv), len(act))
                     if not np.all(np.isfinite(fcv[:m])):
                         per_anchor.append({"anchor": anchor_time, "success": False, "error": "Non-finite forecast values"})
                         continue
@@ -3592,8 +3588,6 @@ def forecast_backtest(  # noqa: C901
                         if target_mode == 'return':
                             try:
                                 realized_path = np.array(act[:m], dtype=float)
-                                if not np.all(np.isfinite(realized_path)):
-                                    realized_path = np.nan_to_num(realized_path, nan=0.0, posinf=0.0, neginf=0.0)
                                 cum_log = np.cumsum(realized_path)
                                 forecast_target_log = float(np.nansum(fcv[:m]))
                                 if math.isfinite(forecast_target_log) and abs(forecast_target_log) > 0:
