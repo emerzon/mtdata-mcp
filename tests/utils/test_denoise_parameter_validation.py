@@ -172,3 +172,26 @@ def test_unknown_or_continuous_wavelets_cannot_silently_return_the_input(method)
     for name in ("morl", "nonexistent", None):
         with pytest.raises(DenoiseParameterError, match="discrete"):
             denoise_series(pd.Series(np.arange(64.)), method, {"wavelet": name}, "zero_phase")
+
+
+@pytest.mark.parametrize("params", [
+    {"btype": "typo"}, {"btype": "stop"}, {"btype": "bandpass", "cutoff": 0.2},
+    {"btype": "lowpass", "cutoff": [0.1, 0.3]}, {"btype": False},
+])
+def test_butterworth_requires_compatible_type_and_cutoff(params):
+    with pytest.raises(DenoiseParameterError):
+        normalize_denoise_spec({"method": "butterworth", "params": params})
+
+
+def test_butterworth_pair_defaults_to_bandpass_and_aliases_use_correct_padding():
+    from scipy.signal import butter, filtfilt
+
+    values = np.random.default_rng(74).normal(size=120)
+    b, a = butter(3, [0.1, 0.3], btype="bandpass")
+    for extra in ({}, {"btype": "BP"}):
+        params = {"cutoff": [0.1, 0.3], "order": 3, **extra}
+        spec = normalize_denoise_spec({"method": "butterworth", "causality": "zero_phase", "params": params})
+        assert spec["params"]["btype"] == "bandpass"
+        assert normalize_denoise_spec(spec) == spec
+        filtered = denoise_series(pd.Series(values), "butterworth", params, "zero_phase")
+        np.testing.assert_allclose(filtered, filtfilt(b, a, values))

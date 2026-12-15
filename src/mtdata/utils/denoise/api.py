@@ -182,7 +182,7 @@ _DENOISE_METHOD_DESCRIPTIONS: Dict[str, str] = {
     "sma": "Simple moving average smoothing.",
     "median": "Rolling median smoothing.",
     "lowpass_fft": "Low-pass filtering in the frequency domain.",
-    "butterworth": "Butterworth low-pass filter.",
+    "butterworth": "Butterworth filter. A cutoff pair defaults to bandpass; use a single cutoff for low or high.",
     "hp": "Hodrick-Prescott trend extraction.",
     "savgol": "Savitzky-Golay polynomial smoothing.",
     "supersmoother": "Ehlers two-pole SuperSmoother.",
@@ -783,6 +783,8 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
                                     "accepted parameters: " + (", ".join(sorted(allowed)) or "none"))
     validate_counts(method, normalized)
     validate_scalars(method, normalized, allowed)
+    if method == "butterworth" and isinstance(normalized["cutoff"], list) and "btype" not in params:
+        normalized["btype"] = "bandpass"
     validate_choices(method, normalized)
     if method in {"wavelet", "wavelet_packet"}:
         raw = normalized["wavelet"]
@@ -881,6 +883,8 @@ def get_denoise_methods_data() -> Dict[str, Any]:
             }
             if choices := PARAMETER_CHOICES.get((method, name)):
                 definition["choices"] = list(choices)
+            if method == "butterworth" and name == "cutoff":
+                definition.update(type="number_or_pair", accepted_types=["number", "array"])
             if method == "stl" and name == "period":
                 definition.update(type="integer", required=True, minimum=2)
             if method == "ssa" and name == "components":

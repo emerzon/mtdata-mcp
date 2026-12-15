@@ -24,7 +24,14 @@ _INTERVALS = {
     "lambda_": (0.9, 0.999), "mu": (1e-4, 1.5),
 }
 _THRESHOLD_MODES = ("soft", "hard", "greater", "less", "garrote", "garotte")
+_BUTTERWORTH_ALIASES = {
+    "l": "low", "lp": "low", "lowpass": "low",
+    "h": "high", "hp": "high", "highpass": "high",
+    "bp": "bandpass", "band": "bandpass", "pass": "bandpass",
+    "bs": "bandstop", "bands": "bandstop", "stop": "bandstop",
+}
 PARAMETER_CHOICES = {
+    ("butterworth", "btype"): ("low", "high", "bandpass", "bandstop"),
     ("preaverage", "space"): ("level", "log"),
     ("stl", "component"): ("trend", "seasonal", "resid", "trend+seasonal", "trend_seasonal", "trend+resid", "trend_resid"),
     ("savgol", "mode"): ("interp", "mirror", "constant", "nearest", "wrap"),
@@ -40,9 +47,16 @@ def validate_choices(method: str, params: dict[str, Any]) -> None:
         if choices is None:
             continue
         value = raw.strip().lower() if isinstance(raw, str) else ""
+        if name == "btype":
+            value = _BUTTERWORTH_ALIASES.get(value, value)
         if value not in choices:
             raise DenoiseParameterError(method, name, raw, "one of " + ", ".join(choices))
         params[name] = value
+    if method == "butterworth":
+        band = params["btype"] in {"bandpass", "bandstop"}
+        if band != isinstance(params["cutoff"], list):
+            expected = "two frequencies" if band else "a single frequency"
+            raise DenoiseParameterError(method, "cutoff", params["cutoff"], f"{expected} for {params['btype']}")
 
 
 def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, Any]) -> None:
