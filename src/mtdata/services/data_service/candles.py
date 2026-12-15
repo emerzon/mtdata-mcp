@@ -135,6 +135,7 @@ from .query import (
     _is_calendar_query_bound,
     _parse_candle_calendar_bound,
     _parse_fetch_datetime_arg,
+    bar_completion_cutoff,
 )
 
 logger = logging.getLogger(__name__)
@@ -2289,8 +2290,10 @@ def fetch_history_frame(  # noqa: C901
         if bound_error or parsed is None:
             raise RuntimeError(bound_error or "Invalid history time bound.")
         if end_bound:
-            parsed_end = parsed
-            resolved_end = parsed.isoformat().replace("+00:00", "Z")
+            # A date includes its last closing boundary, but not the first
+            # open of the following day when forming bars are requested.
+            parsed_end = parsed if include_incomplete else bar_completion_cutoff(value, parsed)
+            resolved_end = parsed_end.isoformat().replace("+00:00", "Z")
         else:
             parsed_start = parsed
             start = parsed.isoformat().replace("+00:00", "Z")

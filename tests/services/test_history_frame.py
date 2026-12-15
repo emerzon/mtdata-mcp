@@ -94,6 +94,22 @@ def test_fetch_history_frame_preserves_full_explicit_range(monkeypatch):
     assert captured["fetch_args"][5:7] == (start, end)
 
 
+@pytest.mark.parametrize("field", ["as_of", "end"])
+@pytest.mark.parametrize("incomplete", [False, True])
+def test_history_date_includes_final_close_without_next_open(monkeypatch, field, incomplete):
+    boundary = pd.Timestamp("2025-02-01T00:00:00Z").timestamp()
+    rates = [_rate(boundary - i * 3600, 100 + i) for i in (2, 1, 0)]
+    _install_ready_provider(monkeypatch, rates)
+    history = candles.fetch_history_frame(
+        "EURUSD", "H1", 3, include_incomplete=incomplete, **{field: "2025-01-31"},
+    )
+    assert history["time"].tolist() == [boundary - 7200, boundary - 3600]
+    exact = candles.fetch_history_frame(
+        "EURUSD", "H1", 3, **{field: "2025-01-31T23:59:59.999999Z"},
+    )
+    assert exact["time"].tolist() == [boundary - 7200]
+
+
 @pytest.mark.parametrize("selected", [True, False])
 def test_history_requires_selection_but_not_a_live_quote(monkeypatch, selected):
     gateway = Mock()
