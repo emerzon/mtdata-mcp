@@ -1,0 +1,42 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from mtdata.core import pivot
+
+START = 1704110400
+BAR = {"time": START, "open": 100, "high": 102, "low": 98, "close": 100}
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    info = SimpleNamespace(digits=2, point=0.01, trade_tick_size=0.01)
+    monkeypatch.setattr(pivot, "_symbol_ready_guard", lambda _: nullcontext((None, info)))
+    monkeypatch.setattr(pivot, "compute_support_resistance_payload", lambda **kw: {
+        "success": True, "symbol": kw["symbol"], "timeframe": "H1", "current_price": 100,
+        "structure_as_of": "2024-01-01T13:00:00Z", "levels": [], "fibonacci": {"levels": []},
+    })
+    with (
+        patch.object(pivot, "create_mt5_gateway") as gateway,
+        patch.object(pivot, "_mt5_copy_rates_from", return_value=[BAR]) as rates,
+        patch.object(pivot.mt5, "symbol_info_tick", return_value=None) as tick,
+    ):
+        yield SimpleNamespace(gateway=gateway.return_value, rates=rates, tick=tick)
+
+
+@pytest.mark.parametrize("tool", ["pivot_compute_points", "confluence_levels"])
+def test_latest_completed_pivot_uses_chronology_and_last_revision(broker, tool):
+    broker.rates.return_value = [
+        {**BAR, "close": 101}, {**BAR, "time": START + 3600},
+        BAR, {**BAR, "time": START - 3600, "close": 99}, {**BAR, "time": float("nan")},
+    ]
+    if tool == "pivot_compute_points":
+        result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", end="2024-01-01T13:00Z")
+        assert result["levels"]["PP"] == 100
+    else:
+        with patch.object(pivot, "compute_pivot_methods", wraps=pivot.compute_pivot_methods) as calculate:
+            result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z")
+        assert calculate.call_args.kwargs["close_price"] == 100
+    assert result["success"] is True

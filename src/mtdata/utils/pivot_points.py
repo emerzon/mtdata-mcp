@@ -6,7 +6,25 @@ import math
 from typing import Any, Dict, Iterable, Optional
 
 from ..shared.schema import _PIVOT_METHODS
-from .coercion import round_finite
+from .coercion import coerce_finite_float, round_finite
+from .time import bar_close_epoch
+
+
+def latest_completed_pivot_bar(rates: Iterable[Any], timeframe: str, cutoff: float) -> Any:
+    """Select by open time, keeping the last revision at a duplicate timestamp."""
+    selected = None
+    latest = 0.0
+    for row in rates:
+        try:
+            opened = coerce_finite_float(row["time"])
+        except (KeyError, ValueError, TypeError, IndexError):
+            continue
+        if opened is None or not latest <= opened <= cutoff:
+            continue
+        if bar_close_epoch(opened, timeframe) <= cutoff:
+            selected = row
+            latest = opened
+    return selected
 
 
 def _round_price(value: float, digits: int) -> float:

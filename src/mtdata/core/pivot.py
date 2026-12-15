@@ -41,7 +41,11 @@ from ..utils.mt5 import (
     symbol_price_digits,
     symbol_price_digits_optional,
 )
-from ..utils.pivot_points import compute_pivot_method_levels, compute_pivot_methods
+from ..utils.pivot_points import (
+    compute_pivot_method_levels,
+    compute_pivot_methods,
+    latest_completed_pivot_bar,
+)
 from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -547,14 +551,7 @@ def pivot_compute_points(  # noqa: C901
                 else system_now_ts
             )
             cutoff_ts = min(float(cutoff_ts), float(system_now_ts))
-            src = next(
-                (
-                    row
-                    for row in reversed(rates)
-                    if bar_close_epoch(row["time"], timeframe) <= cutoff_ts
-                ),
-                None,
-            )
+            src = latest_completed_pivot_bar(rates, timeframe, cutoff_ts)
             if src is None:
                 return {"error": "No completed bars available to compute pivot points"}
 
@@ -979,14 +976,7 @@ def confluence_levels(  # noqa: C901
                 if historical_cutoff is not None
                 else system_now_ts
             )
-            source_bar = next(
-                (
-                    row
-                    for row in reversed(rates)
-                    if bar_close_epoch(row["time"], pivot_tf) <= pivot_cutoff_ts
-                ),
-                None,
-            )
+            source_bar = latest_completed_pivot_bar(rates, pivot_tf, min(pivot_cutoff_ts, system_now_ts))
             if source_bar is None:
                 return {"error": "No completed bars available to compute pivot points"}
 
