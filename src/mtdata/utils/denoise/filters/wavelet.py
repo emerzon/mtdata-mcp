@@ -10,7 +10,23 @@ except Exception:
     _pywt = None  # type: ignore
 
 from ...statistics import population_std
-from ..base import DenoiseExecutionError, _series_like, register_filter
+from ..base import (
+    DenoiseExecutionError,
+    DenoiseParameterError,
+    _series_like,
+    register_filter,
+)
+from ..parameters import COUNT_LIMITS
+
+
+def _max_level(method: str, length: int, wavelet: Any, level: Optional[int]) -> int:
+    maximum = _pywt.dwt_max_level(length, wavelet.dec_len)
+    maximum = min(maximum, COUNT_LIMITS.get((method, "level"), maximum))
+    if level is not None and level > maximum:
+        raise DenoiseParameterError(
+            method, "level", level, f"level <= {maximum} for this wavelet and {length} samples",
+        )
+    return maximum
 
 
 def _estimate_wavelet_packet_sigma(
@@ -57,8 +73,8 @@ def _wavelet_packet_denoise(
         w = _pywt.Wavelet(wavelet)
     except Exception:
         return x
-    max_level = _pywt.dwt_max_level(len(x), w.dec_len)
-    level_val = int(level) if level is not None else max(1, min(3, max_level))
+    max_level = _max_level("wavelet_packet", len(x), w, level)
+    level_val = int(level) if level is not None else min(3, max_level)
     if level_val < 1:
         return x
     wp = _pywt.WaveletPacket(
@@ -136,6 +152,8 @@ def _denoise_wavelet_series(
     wavelet = str(params.get('wavelet', 'db4'))
     level = params.get('level')
     mode = str(params.get('mode', 'soft'))
+    if level is not None:
+        _max_level("wavelet", len(x), _pywt.Wavelet(wavelet), level)
     coeffs = _pywt.wavedec(x, wavelet, mode='symmetric', level=level)
     sigma = np.median(np.abs(coeffs[-1])) / 0.6745 if len(coeffs) > 1 else np.std(x)
     thr = params.get('threshold', 'auto')

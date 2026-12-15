@@ -160,3 +160,25 @@ def test_wavelet_reconstruction_cannot_pad_or_truncate_unexpected_results(monkey
     monkeypatch.setattr(target, name, lambda *args, **kwargs: np.ones(length))
     with pytest.raises(DenoiseExecutionError, match="input length"):
         denoise_series(values.iloc[:64], method, causality="zero_phase")
+
+
+@pytest.mark.parametrize("method", ["wavelet", "wavelet_packet"])
+def test_explicit_wavelet_level_must_have_interior_coefficients(method, monkeypatch):
+    pywt = pytest.importorskip("pywt")
+    # db4 has length 8, so level 3 needs at least (8 - 1) * 2**3 samples.
+    values = pd.Series(np.arange(56.))
+    assert len(denoise_series(values, method, {"level": 3}, "zero_phase")) == 56
+    name = "WaveletPacket" if method == "wavelet_packet" else "wavedec"
+    monkeypatch.setattr(pywt, name, lambda *a, **kw: pytest.fail("unsupported decomposition"))
+    with pytest.raises(DenoiseParameterError, match="level <= 2"):
+        denoise_series(values.iloc[:-1], method, {"level": 3}, "zero_phase")
+
+
+def test_packet_tree_budget_is_exposed_and_enforced_before_execution():
+    methods = {m["method"]: m for m in get_denoise_methods_data()["methods"]}
+    level = next(p for p in methods["wavelet_packet"]["params"] if p["name"] == "level")
+    with pytest.raises(DenoiseParameterError, match="level"):
+        normalize_denoise_spec({
+            "method": "wavelet_packet", "causality": "zero_phase",
+            "params": {"level": level["maximum"] + 1},
+        })

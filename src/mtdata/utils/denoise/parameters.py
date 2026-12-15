@@ -13,6 +13,9 @@ _INTEGER_MINIMUMS = {
 }
 _WINDOW_MINIMUMS = {"preaverage": 2, "ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
 _NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "random_state", "components"}
+# Each additional packet level doubles both the terminal node count and
+# the number of filtered subbands (65,536 leaves at level 16).
+COUNT_LIMITS = {("wavelet_packet", "level"): 16}
 
 _POSITIVE = {
     "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
@@ -125,6 +128,7 @@ def validate_counts(method: str, params: dict[str, Any]) -> None:
         if name == "window":
             minimum = _WINDOW_MINIMUMS.get(method, minimum)
         maximum = {"init": 2, "dc": 1, "random_state": 2**32 - 1}.get(name, 2**31 - 1)
+        maximum = COUNT_LIMITS.get((method, name), maximum)
         try:
             value = exact_integer(raw)
         except ValueError:

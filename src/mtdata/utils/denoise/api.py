@@ -10,6 +10,7 @@ from ..ohlcv import observed_real, select_ohlcv_volume
 from . import filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
 from .parameters import (
+    COUNT_LIMITS,
     PARAMETER_CHOICES,
     validate_choices,
     validate_counts,
@@ -883,6 +884,10 @@ def get_denoise_methods_data() -> Dict[str, Any]:
             }
             if choices := PARAMETER_CHOICES.get((method, name)):
                 definition["choices"] = list(choices)
+            if maximum := COUNT_LIMITS.get((method, name)):
+                definition["maximum"] = maximum
+            if name == "level":
+                definition.update(type="integer", minimum=1, description="Limited by wavelet length and available samples.")
             if method == "butterworth" and name == "cutoff":
                 definition.update(type="number_or_pair", accepted_types=["number", "array"])
             if method == "stl" and name == "period":
