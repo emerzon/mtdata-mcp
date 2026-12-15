@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from mtdata.bootstrap.settings import news_embeddings_config
 from mtdata.services.news_embeddings import (
     NewsEmbeddingService,
@@ -133,3 +135,35 @@ def test_embedding_service_batches_unique_document_cache_misses(monkeypatch) -> 
 
 def test_cosine_similarity_returns_zero_for_mismatched_lengths() -> None:
     assert _embedding_cosine_similarity([1.0], [1.0, 2.0]) == 0.0
+
+
+@pytest.mark.parametrize("scale", [1e308, 1e-305])
+def test_cosine_is_invariant_to_extreme_finite_vector_scales(scale):
+    assert _embedding_cosine_similarity([scale, -scale], [-scale, scale]) == pytest.approx(-1.0)
+
+
+def test_malformed_embeddings_are_not_zero_similarity_measurements(monkeypatch):
+    class Model:
+        def encode(self, text, **kwargs):
+            if isinstance(text, str):
+                return [1, 0]
+            return [[0, 1], [0, 0], [1, float("nan")], [float("inf"), 0], [1], ["bad", 1]]
+
+    service = NewsEmbeddingService()
+    monkeypatch.setattr(service, "_ensure_model", lambda: Model())
+    items = [NewsItem(str(i), "p", "s") for i in range(6)]
+    assert service.score_documents(_sample_context(), items) == {items[0].dedupe_key(): 0.0}
+
+
+def test_invalid_query_does_not_poison_the_embedding_cache(monkeypatch):
+    outputs = iter([[None, 1], [1, 0], [[1, 0]]])
+
+    class Model:
+        def encode(self, *args, **kwargs):
+            return next(outputs)
+
+    service = NewsEmbeddingService()
+    monkeypatch.setattr(service, "_ensure_model", lambda: Model())
+    item = NewsItem("Headline", "p", "s")
+    assert service.score_documents(_sample_context(), [item]) == {}
+    assert service.score_documents(_sample_context(), [item]) == {item.dedupe_key(): 1.0}

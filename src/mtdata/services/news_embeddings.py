@@ -35,21 +35,32 @@ def _normalize_text_key(value: str) -> str:
     return " ".join(value.strip().split())
 
 
-def _embedding_cosine_similarity(lhs: Sequence[float], rhs: Sequence[float]) -> float:
-    if not lhs or not rhs or len(lhs) != len(rhs):
+def _unit_vector(values: Any) -> Optional[tuple[float, ...]]:
+    if isinstance(values, (str, bytes)):
+        return None
+    try:
+        vector = tuple(float(value) for value in values)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if not vector or not all(map(math.isfinite, vector)):
+        return None
+    scale = max(map(abs, vector))
+    if not scale:
+        return None
+    scaled = tuple(value / scale for value in vector)
+    norm = math.hypot(*scaled)
+    return tuple(value / norm for value in scaled)
+
+
+def _embedding_cosine_similarity(
+    lhs: Sequence[float], rhs: Sequence[float], *, normalized: bool = False,
+) -> float:
+    if len(lhs) != len(rhs):
         return 0.0
-    dot = 0.0
-    lhs_norm = 0.0
-    rhs_norm = 0.0
-    for left, right in zip(lhs, rhs):
-        lval = float(left)
-        rval = float(right)
-        dot += lval * rval
-        lhs_norm += lval * lval
-        rhs_norm += rval * rval
-    if lhs_norm <= 0.0 or rhs_norm <= 0.0:
+    left, right = (lhs, rhs) if normalized else (_unit_vector(lhs), _unit_vector(rhs))
+    if left is None or right is None:
         return 0.0
-    return dot / (math.sqrt(lhs_norm) * math.sqrt(rhs_norm))
+    return max(-1.0, min(1.0, math.fsum(a * b for a, b in zip(left, right))))
 
 
 def format_query_text(context: "InstrumentContext") -> str:
@@ -153,18 +164,18 @@ class NewsEmbeddingService:
 
         item_rows = [(item, format_document_text(item)) for item in items]
         document_embeddings = self._get_document_embeddings(
-            text for _, text in item_rows
+            (text for _, text in item_rows), dimension=len(query_embedding),
         )
         scores: dict[str, float] = {}
         for item, document_text in item_rows:
             document_embedding = document_embeddings.get(
                 _normalize_text_key(document_text)
             )
-            if document_embedding is None:
+            if document_embedding is None or len(document_embedding) != len(query_embedding):
                 continue
+            # Both encoders cache only validated unit vectors.
             scores[item.dedupe_key()] = _embedding_cosine_similarity(
-                query_embedding,
-                document_embedding,
+                query_embedding, document_embedding, normalized=True,
             )
         return scores
 
@@ -208,13 +219,15 @@ class NewsEmbeddingService:
     def _get_document_embeddings(
         self,
         texts: Iterable[str],
+        *,
+        dimension: int,
     ) -> dict[str, tuple[float, ...]]:
         keys = list(dict.fromkeys(_normalize_text_key(text) for text in texts))
         resolved: dict[str, tuple[float, ...]] = {}
         missing: list[str] = []
         for key in keys:
             cached = self._document_cache.get(key)
-            if cached is None:
+            if cached is None or len(cached) != dimension:
                 missing.append(key)
                 continue
             self._document_cache.move_to_end(key)
@@ -224,6 +237,8 @@ class NewsEmbeddingService:
             vectors = self._encode_document_batch(missing)
             if vectors is not None:
                 for key, vector in zip(missing, vectors, strict=True):
+                    if vector is None or len(vector) != dimension:
+                        continue
                     self._store_cached(self._document_cache, key, vector)
                     resolved[key] = vector
         return resolved
@@ -263,9 +278,11 @@ class NewsEmbeddingService:
     def _encode_document_batch(
         self,
         texts: Sequence[str],
-    ) -> Optional[list[tuple[float, ...]]]:
+    ) -> Optional[list[Optional[tuple[float, ...]]]]:
         model = self._ensure_model()
-        if model is None or not texts:
+        if model is None:
+            return None
+        if not texts:
             return []
         try:
             with _suppress_embedding_library_noise():
@@ -281,7 +298,7 @@ class NewsEmbeddingService:
                 raise ValueError(
                     f"backend returned {len(rows)} vectors for {len(texts)} documents"
                 )
-            return [tuple(float(value) for value in row) for row in rows]
+            return [_unit_vector(row) for row in rows]
         except Exception as exc:
             self._load_error = f"encoding failed: {exc}"
             logger.warning("Failed to encode document embeddings: %s", exc)
@@ -312,7 +329,7 @@ class NewsEmbeddingService:
             return None
         if isinstance(vector, Sequence) and vector and isinstance(vector[0], Sequence):
             vector = vector[0]
-        return tuple(float(value) for value in vector)
+        return _unit_vector(vector)
 
 
 def get_news_embedding_service() -> NewsEmbeddingService:
