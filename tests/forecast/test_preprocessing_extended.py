@@ -788,20 +788,25 @@ class TestApplyPreprocessing:
         assert apply_preprocessing(df, "price", "close", None) == "close"
 
     def test_denoise_success(self):
-        """Lines 612-622: denoise applied and _dn column returned."""
         df = _make_df(20)
-        with patch("mtdata.forecast.forecast_preprocessing._normalize_denoise_spec", return_value={"method": "ema"}), \
-             patch("mtdata.forecast.forecast_preprocessing.apply_denoise", return_value=["close_dn"]):
-            col = apply_preprocessing(df, "price", "close", {"method": "ema"})
+        raw = df.close.copy()
+        col = apply_preprocessing(df, "price", "close", {"method": "ema"})
         assert col == "close_dn"
+        pd.testing.assert_series_equal(df.close, raw)
+        np.testing.assert_allclose(df[col], raw.ewm(span=10, adjust=False).mean())
 
     def test_denoise_custom_suffix(self):
         df = _make_df(20)
         spec = {"method": "ema", "suffix": "_filtered", "keep_original": True}
-        with patch("mtdata.forecast.forecast_preprocessing._normalize_denoise_spec", return_value=spec), \
-             patch("mtdata.forecast.forecast_preprocessing.apply_denoise", return_value=["close_filtered"]):
-            col = apply_preprocessing(df, "price", "close", spec)
+        col = apply_preprocessing(df, "price", "close", spec)
         assert col == "close_filtered"
+        assert not df[col].equals(df.close)
+        assert "close_dn" not in df
+
+    def test_reported_output_must_exist_in_the_frame(self):
+        df = _make_df(20)
+        with patch("mtdata.forecast.forecast_preprocessing.apply_denoise", return_value=["close_dn"]):
+            assert apply_preprocessing(df, "price", "close", {"method": "ema"}) == "close"
 
     def test_denoise_normalize_exception(self):
         """Invalid denoise configuration is not replaced by raw data."""
