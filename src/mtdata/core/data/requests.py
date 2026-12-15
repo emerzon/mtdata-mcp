@@ -28,7 +28,12 @@ from ...shared.schema import (
     normalize_required_symbol,
     reject_removed_field,
 )
-from ...utils.coercion import coerce_finite_float, parse_mt5_uint64, split_top_level_csv
+from ...utils.coercion import (
+    coerce_finite_float,
+    exact_integer,
+    parse_mt5_uint64,
+    split_top_level_csv,
+)
 from ...utils.time import MAX_TRADING_MINUTES_BACK
 
 _INDICATOR_FORMAT_HELP = (
@@ -365,6 +370,11 @@ SimplifySpecInput = Annotated[
 
 class _DetailNormalizedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("limit", mode="before", check_fields=False)
+    @classmethod
+    def _validate_limit(cls, value: Any) -> int:
+        return exact_integer(value)
 
     @field_validator("detail", mode="before", check_fields=False)
     @classmethod

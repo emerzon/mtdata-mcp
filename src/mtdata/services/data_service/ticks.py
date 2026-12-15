@@ -19,6 +19,7 @@ from ...shared.constants import (
 from ...shared.market_units import forex_points_per_pip
 from ...shared.schema import SimplifySpec
 from ...utils.coercion import coerce_finite_float as _finite_or_none
+from ...utils.coercion import exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     _mt5_copy_ticks_range,
@@ -810,9 +811,13 @@ def fetch_ticks(  # noqa: C901
         - "full_rows": return rows with per-tick epoch, mid, spread, and gap fields.
     """
     try:
-        symbol = resolve_broker_symbol_name(symbol)
-        effective_limit = int(limit)
-        effective_offset = max(0, int(page_offset))
+        try:
+            effective_limit = exact_integer(limit)
+            effective_offset = exact_integer(page_offset)
+        except ValueError:
+            return {"error": "limit and page_offset must be whole numbers of ticks."}
+        if effective_offset < 0:
+            return {"error": "page_offset must be nonnegative."}
         fetch_limit = effective_limit + effective_offset + int(bool(probe_more))
         normalized_range_selection = str(
             range_selection or ("last_n" if end else "first_n")
@@ -828,6 +833,7 @@ def fetch_ticks(  # noqa: C901
         if effective_limit <= 0:
             return {"error": "limit must be greater than 0."}
         # Ensure symbol is ready; remember original visibility to restore later
+        symbol = resolve_broker_symbol_name(symbol)
         _info_before = get_symbol_info_cached(symbol)
         with _symbol_ready_guard(symbol, info_before=_info_before) as (err, _info):
             if err:
@@ -1207,7 +1213,7 @@ def fetch_ticks(  # noqa: C901
             return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{millis:03d}{offset}"
 
         original_count = len(ticks)
-        simplify_eff = _normalize_simplify_spec(simplify, limit=limit, fallback_rows=original_count)
+        simplify_eff = _normalize_simplify_spec(simplify, limit=effective_limit, fallback_rows=original_count)
         simplify_present = (simplify_eff is not None) or (simplify is not None)
         simplify_used = simplify_eff if simplify_eff is not None else simplify
         simplify_mode = (

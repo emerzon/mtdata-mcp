@@ -11,11 +11,29 @@ from mtdata.core.data.use_cases import (
     run_data_fetch_candles,
     run_data_fetch_ticks,
 )
+from mtdata.services.data_service import candles, ticks
 from mtdata.utils.utils import _calendar_period_bounds
 
 
 def _gateway() -> SimpleNamespace:
     return SimpleNamespace(ensure_connection=lambda: None)
+
+
+@pytest.mark.parametrize("model,service", [(DataFetchCandlesRequest, candles), (DataFetchTicksRequest, ticks)])
+def test_history_counts_are_exact_before_broker_access(model, service, monkeypatch):
+    monkeypatch.setattr(service, "resolve_broker_symbol_name", lambda *args: pytest.fail("unexpected symbol lookup"))
+    fetch = candles.fetch_candles if service is candles else ticks.fetch_ticks
+    for value in (True, False, 1.5, "3.00000000000000001", "NaN", -1, 0):
+        with pytest.raises(ValueError, match="limit"):
+            model(symbol="TEST", limit=value)
+        assert "limit" in fetch("TEST", limit=value)["error"]
+    assert model(symbol="TEST", limit="3.0").limit == 3
+
+
+@pytest.mark.parametrize("offset", [False, -1, 1.5, "1.00000000000000001"])
+def test_invalid_tick_offset_does_not_restart_or_shift_a_page(offset, monkeypatch):
+    monkeypatch.setattr(ticks, "resolve_broker_symbol_name", lambda *args: pytest.fail("unexpected symbol lookup"))
+    assert "page_offset" in ticks.fetch_ticks("TEST", page_offset=offset)["error"]
 
 
 def test_implicit_range_limit_does_not_become_excluded_candles() -> None:

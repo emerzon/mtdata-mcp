@@ -36,7 +36,12 @@ from ...utils.bar_completion import (
 from ...utils.bar_completion import (
     _drop_incomplete_tail_frame as _drop_incomplete_tail_df,
 )
-from ...utils.coercion import coerce_finite_float, coerce_scalar, round_finite
+from ...utils.coercion import (
+    coerce_finite_float,
+    coerce_scalar,
+    exact_integer,
+    round_finite,
+)
 from ...utils.denoise import (
     DenoiseCausalityError,
     DenoiseColumnError,
@@ -2494,10 +2499,12 @@ def fetch_candles(  # noqa: C901
                         "uses_future_bars": True,
                     },
                 }
-        symbol = resolve_broker_symbol_name(symbol)
         query_started_at = time.perf_counter()
         # Backward/compat mappings to internal variable names used in implementation
-        candles = int(limit)
+        try:
+            candles = exact_integer(limit)
+        except ValueError:
+            return {"error": "limit must be a whole number of candles."}
         if candles <= 0:
             return {"error": "limit must be greater than 0."}
         start_datetime = start
@@ -2512,6 +2519,7 @@ def fetch_candles(  # noqa: C901
             return {"error": ohlcv_error}
         
         # Ensure symbol is ready; remember original visibility to restore later
+        symbol = resolve_broker_symbol_name(symbol)
         _info_before = get_symbol_info_cached(symbol)
         with _symbol_ready_guard(symbol, info_before=_info_before) as (err, _info):
             if err:
@@ -2928,7 +2936,7 @@ def fetch_candles(  # noqa: C901
         indicator_volume_source = df.attrs.get("indicator_volume_source")
         indicator_inputs_denoised = df.attrs.get("indicator_inputs_denoised") is True
         original_rows = len(df)
-        simplify_eff = _normalize_simplify_spec(simplify, limit=limit, fallback_rows=original_rows)
+        simplify_eff = _normalize_simplify_spec(simplify, limit=candles, fallback_rows=original_rows)
         df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, simplify_eff if simplify_eff is not None else simplify)
         if simplify_meta is not None and len(df) < original_rows:
             source_spacing_quality = spacing_quality

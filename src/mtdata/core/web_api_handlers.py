@@ -523,7 +523,6 @@ def get_history_response(  # noqa: C901
                 400, str(exc), code="denoise_params_invalid", operation="get_history",
             ) from exc
 
-    _require_mt5_connection()
     request_values: Dict[str, Any] = {
         "symbol": symbol,
         "timeframe": timeframe,
@@ -542,10 +541,14 @@ def get_history_response(  # noqa: C901
     # query. Passing it explicitly prevents the core tool's omitted-limit
     # bounded-range contract from expanding an HTTP request to its safety cap.
     request_values["limit"] = (
-        DATA_FETCH_CANDLES_DEFAULT_LIMIT if limit is None else int(limit)
+        DATA_FETCH_CANDLES_DEFAULT_LIMIT if limit is None else limit
     )
     try:
         request = DataFetchCandlesRequest(**request_values)
+    except ValueError as exc:
+        _raise_history_fetch_error(exc)
+    _require_mt5_connection()
+    try:
         result = run_data_fetch_candles(
             request,
             gateway=gateway,
