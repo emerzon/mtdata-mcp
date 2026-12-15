@@ -458,8 +458,18 @@ def _market_scan_completed_rates(
     def _completed(raw_rates: Any, *, now_epoch: float) -> Any:
         if raw_rates is None or len(raw_rates) < 1:
             return raw_rates
+        # Providers can return overlapping revisions or a forming bar out of
+        # order. Resolve revisions before taking the two closes or signal tail.
+        by_open = {}
+        for bar in raw_rates:
+            try:
+                opened = _market_scan_float(bar["time"])
+            except (KeyError, TypeError, IndexError, ValueError):
+                continue
+            if opened is not None and 0 <= opened <= now_epoch:
+                by_open[opened] = bar
         completed = _drop_incomplete_tail(
-            raw_rates,
+            [by_open[opened] for opened in sorted(by_open)],
             timeframe,
             current_time_epoch=now_epoch,
         )

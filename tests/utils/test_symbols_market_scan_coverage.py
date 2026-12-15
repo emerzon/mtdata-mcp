@@ -830,6 +830,8 @@ def test_market_scan_completed_rates_keeps_latest_closed_bar(
     from mtdata.core.symbols import _market_scan_completed_rates
 
     bars = _make_bars([1.0, 2.0, 3.0])
+    bars[0]["time"] = 0.0
+    bars[1]["time"] = 2_400.0
     bars[-1]["time"] = 6_000.0
     mock_rates.return_value = bars
 

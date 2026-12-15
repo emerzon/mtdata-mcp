@@ -8,6 +8,23 @@ from tests.utils.test_symbols_market_scan_coverage import (
 )
 
 
+@pytest.mark.parametrize("refresh", [False, True])
+def test_scan_resolves_revisions_before_choosing_latest_completed_bars(monkeypatch, refresh):
+    monkeypatch.setattr(scan.time, "time", lambda: 20000)
+    monkeypatch.setattr(scan, "_ensure_symbol_ready", lambda *_: None)
+    monkeypatch.setattr(scan, "closed_session_context", lambda *a, **kw: None)
+    bars = [
+        {"time": 16400, "close": 11}, {"time": 20000, "close": 90},
+        {"time": 16400, "close": 12}, {"time": float("nan"), "close": 80},
+        {"time": 12800, "close": 10},
+    ]
+    initial = [{"time": 2000, "close": 1}] if refresh else bars
+    monkeypatch.setattr(scan, "_mt5_copy_rates_from_pos", lambda *_: initial)
+    monkeypatch.setattr(scan, "_mt5_copy_rates_from", lambda *_: bars)
+    result = scan._market_scan_completed_rates("EURUSD", timeframe="H1", mt5_timeframe=1, count=2)
+    assert [bar["close"] for bar in result] == [10, 12]
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):
