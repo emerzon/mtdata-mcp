@@ -2363,14 +2363,19 @@ def _load_stock_pattern_utils(
 
 def _index_pos_for_timestamp(index: pd.Index, ts: Any) -> Optional[int]:
     try:
-        loc = index.get_loc(pd.Timestamp(ts))
-        if isinstance(loc, slice):
-            return int(loc.start)
-        if isinstance(loc, np.ndarray):
-            return int(loc[0]) if loc.size else None
-        if isinstance(loc, list):
-            return int(loc[0]) if loc else None
-        return int(loc)
+        if isinstance(index, pd.DatetimeIndex):
+            stamp = pd.Timestamp(ts)
+            if pd.isna(stamp):
+                return None
+            if stamp.tzinfo is not None:
+                stamp = stamp.tz_convert(index.tz)
+            elif index.tz is not None:
+                stamp = stamp.tz_localize("UTC").tz_convert(index.tz)
+            loc = index.get_loc(stamp)
+        else:
+            loc = index.get_loc(exact_integer(ts))
+        # A slice or boolean mask cannot identify a unique candle.
+        return int(loc) if isinstance(loc, (int, np.integer)) else None
     except Exception:
         return None
 
@@ -2408,7 +2413,7 @@ def _build_stock_pattern_frame(df: pd.DataFrame) -> pd.DataFrame:
         except Exception:
             out.index = pd.RangeIndex(start=0, stop=len(out), step=1)
     elif isinstance(src.index, pd.DatetimeIndex):
-        out.index = src.index.tz_localize(None) if src.index.tz is not None else src.index
+        out.index = src.index.tz_convert(None) if src.index.tz is not None else src.index
     else:
         out.index = pd.RangeIndex(start=0, stop=len(out), step=1)
     return out.dropna(subset=["Open", "High", "Low", "Close"]).copy()

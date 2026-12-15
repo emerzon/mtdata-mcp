@@ -375,3 +375,25 @@ def test_hidden_breaks_and_bucket_width_cannot_supply_fractal_confluence(all_mod
         assert "within_tolerance" not in result["patterns"][0]["volume_profile_confluence"]
     else:
         assert result["n_volume_profile_compared"] == 1 and result["n_volume_profile_confluences"] == 0
+
+
+def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypatch):
+    frame = pd.DataFrame(
+        {column: [1., 2., 3.] for column in ("open", "high", "low", "close", "volume")},
+        index=pd.date_range("2026-01-01", periods=3, freq="h", tz="America/New_York"),
+    )
+    first, second, third = frame.index
+    engine = SimpleNamespace(
+        get_max_min=lambda *a, **k: frame,
+        find_triangles=lambda *_: {"pattern": "TRNG", "start": first, "end": second},
+        find_double_top=lambda *_: {"pattern": "DTOP", "start": second, "end": None},
+        find_double_bottom=lambda *_: {"pattern": "DBOT", "start": third, "end": first},
+    )
+    monkeypatch.setattr(patterns, "_load_stock_pattern_utils", lambda _: (engine, None))
+    rows, error = patterns._run_classic_engine_stock_pattern("TEST", frame, None, {})
+    assert not error
+    assert [(r["start_index"], r["end_index"]) for r in rows] == [(0, 1)]
+    assert rows[0]["start_date"].startswith("2026-01-01T05:00")
+    frame.iloc[1, 0] = float("nan")
+    rows, error = patterns._run_classic_engine_stock_pattern("TEST", frame, None, {})
+    assert not rows and error

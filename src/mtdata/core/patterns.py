@@ -1467,6 +1467,8 @@ def _run_classic_engine_stock_pattern(
 
     if sp_df.empty:
         return [], "No valid candles after stock-pattern dataframe normalization"
+    if len(sp_df) != len(df) or sp_df.index.hasnans or not sp_df.index.is_unique or not sp_df.index.is_monotonic_increasing:
+        return [], "Stock-pattern requires one ordered observation per candle."
 
     bars_left = 6
     bars_right = 6
@@ -1529,12 +1531,8 @@ def _run_classic_engine_stock_pattern(
         end_ts = res.get("end")
         s_idx = _index_pos_for_timestamp(sp_df.index, start_ts)
         e_idx = _index_pos_for_timestamp(sp_df.index, end_ts)
-        if s_idx is None:
-            s_idx = 0
-        if e_idx is None:
-            e_idx = len(sp_df) - 1
-        if e_idx < s_idx:
-            s_idx, e_idx = e_idx, s_idx
+        if s_idx is None or e_idx is None or e_idx < s_idx:
+            continue
 
         name = _map_stock_pattern_name(res)
         details = _to_jsonable(
@@ -1577,8 +1575,8 @@ def _run_classic_engine_stock_pattern(
             ),
             "start_index": int(s_idx),
             "end_index": int(e_idx),
-            "start_date": _timestamp_to_label(start_ts),
-            "end_date": _timestamp_to_label(end_ts),
+            "start_date": _timestamp_to_label(sp_df.index[s_idx]),
+            "end_date": _timestamp_to_label(sp_df.index[e_idx]),
             "details": {k: _round_value(v) for k, v in dict(details).items()} if isinstance(details, dict) else {"raw": details},
         }
         if status == "forming":
