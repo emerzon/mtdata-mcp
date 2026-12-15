@@ -21,8 +21,13 @@ from mtdata.core.data.wait_events.ticks import (
     _row_float,
     _row_value,
 )
-from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from mtdata.shared.constants import (
+    CALENDAR_TIMEFRAMES,
+    TIMEFRAME_MAP,
+    TIMEFRAME_SECONDS,
+)
 from mtdata.utils.mt5 import _normalize_times_in_struct, _to_server_query_dt
+from mtdata.utils.time import bar_close_epoch, timeframe_bar_open_epoch
 
 _BOUNDARY_CANDLE_LOOKBACK_BARS = 3
 
@@ -143,7 +148,7 @@ def _boundary_closed_candle_for_symbol(
     row = _select_boundary_closed_candle_row(
         rows,
         close_at_utc=close_at_utc,
-        seconds_per_bar=seconds_per_bar,
+        timeframe=timeframe,
     )
     if row is None:
         return None
@@ -160,7 +165,6 @@ def _boundary_closed_candle_for_symbol(
         symbol=symbol,
         timeframe=timeframe,
         close_at_utc=close_at_utc,
-        seconds_per_bar=seconds_per_bar,
         price_point=point,
     )
 
@@ -214,25 +218,20 @@ def _select_boundary_closed_candle_row(
     rows: List[Any],
     *,
     close_at_utc: datetime,
-    seconds_per_bar: float,
+    timeframe: str,
 ) -> Any:
-    if not rows:
-        return None
-    expected_open_epoch = close_at_utc.timestamp() - float(seconds_per_bar)
     close_epoch = close_at_utc.timestamp()
-    candidates: List[tuple[float, Any]] = []
-    for row in rows:
-        open_epoch = _rate_open_epoch(row)
-        if open_epoch is None:
-            continue
-        if open_epoch <= close_epoch - 1e-6:
-            candidates.append((abs(open_epoch - expected_open_epoch), row))
-    if candidates:
-        candidates.sort(key=lambda item: item[0])
-        tolerance = max(1.0, float(seconds_per_bar) * 0.5)
-        if candidates[0][0] <= tolerance:
-            return candidates[0][1]
-    return None
+    expected_open = timeframe_bar_open_epoch(close_epoch - 0.001, timeframe)
+    if bar_close_epoch(expected_open, timeframe) != close_epoch:
+        if timeframe in CALENDAR_TIMEFRAMES:
+            return None
+        # Explicit off-grid intraday boundaries use the fixed bar duration.
+        expected_open = close_epoch - TIMEFRAME_SECONDS[timeframe]
+        if bar_close_epoch(expected_open, timeframe) != close_epoch:
+            return None
+    # A nearby candle can still be forming. Prefer the final revision of the
+    # exact broker-grid bar, including variable-length days and months.
+    return next((row for row in reversed(rows) if _rate_open_epoch(row) == expected_open), None)
 
 def _format_boundary_closed_candle(
     row: Any,
@@ -240,7 +239,6 @@ def _format_boundary_closed_candle(
     symbol: str,
     timeframe: str,
     close_at_utc: datetime,
-    seconds_per_bar: float,
     price_point: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     open_price = _row_float(row, "open")
@@ -252,7 +250,7 @@ def _format_boundary_closed_candle(
 
     open_at_utc = _rate_open_datetime(row)
     if open_at_utc is None:
-        open_at_utc = close_at_utc - timedelta(seconds=seconds_per_bar)
+        return None
     tick_volume = _row_float(row, "tick_volume")
     real_volume = _row_float(row, "real_volume")
     spread = _row_float(row, "spread")

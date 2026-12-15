@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.use_cases import run_wait_event
-from mtdata.core.data.wait_events import account, loop, market, ticks
+from mtdata.core.data.wait_events import account, boundary, loop, market, ticks
 from mtdata.core.data.wait_events.compile import _compile_request
 
 
@@ -293,3 +293,22 @@ def test_wait_preserves_broker_spelling_in_queries_and_result(symbol):
     assert result["symbols"] == [actual]
     assert result["matched_event"]["symbol"] == result["symbol"] == actual
     assert request.symbols == [symbol]
+
+
+def test_boundary_snapshot_needs_the_exact_closed_bar_and_uses_its_last_revision():
+    cutoff = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    opened = cutoff.timestamp() - 60
+    kwargs = dict(close_at_utc=cutoff, timeframe="M1")
+    rows = [{"time": opened - 5}, {"time": opened + 5}]
+    assert boundary._select_boundary_closed_candle_row(rows, **kwargs) is None
+    rows.extend([{"time": opened, "close": 1}, {"time": opened, "close": 2}])
+    assert boundary._select_boundary_closed_candle_row(rows, **kwargs)["close"] == 2
+
+
+def test_monthly_boundary_rejects_a_midmonth_partial_candle(monkeypatch):
+    monkeypatch.setattr("mtdata.utils.time._broker_calendar_timezone", lambda *_: timezone.utc)
+    kwargs = dict(close_at_utc=datetime(2026, 3, 1, tzinfo=timezone.utc), timeframe="MN1")
+    rows = [{"time": datetime(2026, 2, 8, tzinfo=timezone.utc).timestamp()}]
+    assert boundary._select_boundary_closed_candle_row(rows, **kwargs) is None
+    rows.append({"time": datetime(2026, 2, 1, tzinfo=timezone.utc).timestamp()})
+    assert boundary._select_boundary_closed_candle_row(rows, **kwargs) == rows[-1]
