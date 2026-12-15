@@ -1802,6 +1802,22 @@ def _denoise_history_context(
         scale = params["sigma"] if method == "gaussian" else params["sigma_s"]
         radius = scale * params["truncate"]
         context["warmup_bars"] = int(radius + 0.5) if method == "gaussian" else max(1, round(radius))
+    elif method in {"lms", "rls", "whittaker"}:
+        # The adaptive predictor needs a full lag vector before its first
+        # estimate. An order-d difference also needs d+1 observations.
+        context["warmup_bars"] = params["order"]
+        context["minimum_bars"] = params["order"] + 1
+    elif method in {"stl", "ssa"}:
+        width = params["period"] if method == "stl" else params["window"]
+        # Aim for two cycles (STL) or a full-width trajectory (SSA). Both
+        # backends need more history than the requested period/window.
+        context["minimum_bars"] = max(4 if method == "ssa" else 3, width + 1)
+        context["recommended_bars"] = 2 * width
+        context["warmup_bars"] = min(100_000, 2 * width - 1)
+    elif method == "savgol" and causality == "zero_phase":
+        width = params["window"] | 1
+        context["minimum_bars"] = width
+        context["warmup_bars"] = width - 1
     elif method in {"savgol", "kama", "preaverage"}:
         window = params["window"]
         context["warmup_bars"] = window

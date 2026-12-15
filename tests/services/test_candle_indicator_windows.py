@@ -40,6 +40,26 @@ def test_incomplete_stl_preset_is_rejected_before_history_access():
     read.assert_not_called()
 
 
+@pytest.mark.parametrize("method,params,mode,needed", [
+    ("lms", {"order": 10}, "causal", 11),
+    ("rls", {"order": 10}, "causal", 11),
+    ("whittaker", {"order": 3}, "zero_phase", 4),
+    ("stl", {"period": 12}, "zero_phase", 24),
+    ("ssa", {"window": 12}, "zero_phase", 24),
+    ("savgol", {"window": 10}, "zero_phase", 11),
+])
+def test_short_candle_displays_request_filter_specific_context(method, params, mode, needed):
+    spec = {"method": method, "params": params, "causality": mode}
+    result, read = _fetch(_history(needed), limit=1, denoise=spec)
+    assert result["success"], result
+    assert read.call_args.args[4] >= needed - 1
+    assert len(result["data"]) == 1
+    assert np.isfinite(result["data"][0]["close_dn"])
+    short, _ = _fetch(_history(3), limit=1, denoise=spec)
+    assert short["error_code"] == "denoise_insufficient_history"
+    assert short["details"]["fetched_bars"] == 3
+
+
 @pytest.mark.parametrize("spec", ["psar", "hilo", "td_seq", "qqe(14)", "supertrend(7,3)"])
 def test_inactive_indicator_legs_do_not_discard_candles_or_trigger_refetch(spec):
     rates = _history()
