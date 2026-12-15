@@ -521,10 +521,16 @@ def _volume_baseline_samples(
     source: str,
     observed_epoch: Optional[float] = None,
 ) -> List[float]:
-    return _window_metric_baseline_samples(
+    samples = _window_metric_baseline_samples(
         spec, ticks, observed_epoch=observed_epoch,
         metric_fn=lambda window: _volume_metric_for_ticks(window, source=source),
     )
+    if observed_epoch is not None and source == "tick_count" and spec["window"]["kind"] == "minutes":
+        # An empty bin from a successful range read is measured inactivity.
+        # Order does not affect median or z-score, including empty bins.
+        count = int((spec["baseline_window"]["value"] * 60) / (spec["window"]["value"] * 60))
+        samples.extend([0.0] * (count - len(samples)))
+    return samples
 
 def _volume_metric_for_ticks(ticks: List[Dict[str, Any]], *, source: str) -> Optional[float]:
     if not ticks:

@@ -246,6 +246,12 @@ def _compile_window_metric_event(
                 "threshold_mode is ratio_to_baseline or zscore."
             )
         }
+    if spec.threshold_mode != "fixed_pct" and spec.window.kind == "minutes":
+        bins = spec.baseline_window.value / spec.window.value
+        if bins > WAIT_EVENT_MAX_TICKS:
+            return {"error": f"{event_type} baseline exceeds {WAIT_EVENT_MAX_TICKS} comparison windows."}
+        if spec.threshold_mode == "zscore" and bins < 2:
+            return {"error": f"{event_type} zscore requires at least two complete baseline windows."}
     payload: Dict[str, Any] = {
         "type": event_type,
         "symbol": symbol,

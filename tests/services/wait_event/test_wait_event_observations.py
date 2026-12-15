@@ -339,3 +339,11 @@ def test_drought_can_start_without_another_tick_but_needs_history_coverage():
     assert match["observed"]["baseline_median_window_volume"] == 2
     state["history_start_epoch"] = 120
     assert market._evaluate_tick_count_drought(spec, state) is None
+
+
+def test_sparse_tick_baselines_do_not_discard_measured_silence():
+    spec = dict(type="tick_count_drought", symbol="T", window={"kind": "minutes", "value": 1},
+                baseline_window={"kind": "minutes", "value": 3}, threshold_mode="ratio_to_baseline",
+                threshold_value=0.5)
+    state = {"ticks": [{"epoch": t} for t in (90, 120)], "observed_epoch": 300, "history_start_epoch": 0}
+    assert market._evaluate_tick_count_drought(spec, state) is None
