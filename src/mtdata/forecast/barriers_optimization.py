@@ -25,6 +25,7 @@ from .barrier_outcomes import (
     barrier_path_payoffs,
     evaluate_barrier_path_outcomes,
 )
+from .barrier_robustness import boundary_check
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import (
     bootstrap_metric_uncertainty as _bootstrap_uncertainty,
@@ -132,6 +133,7 @@ _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
 }
 
 _BARRIER_OPTIMIZER_PARAM_KEYS = {
+    "boundary_expansion",
     "commission_bps",
     "commission_pct",
     "concise",
@@ -4542,6 +4544,27 @@ def forecast_barrier_optimize(  # noqa: C901
             warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
             out["warnings"] = warnings_out
         out["trading_costs"] = dict(trading_costs_payload)
+        expansion = float(params_dict.get("boundary_expansion", 0))
+        if not 0 <= expansion <= 0.5:
+            return {"error": "boundary_expansion must be between 0 and 0.5."}
+        if best and base_candidates:
+            flags, probes = boundary_check(best, base_candidates, expansion)
+            if probes and grid_style_val != "ratio":
+                probe_rows = _evaluate(
+                    [(t, s) for t, s in probes if min(t, s) >= min_barrier_distance],
+                    paths, bb_enabled, bb_sigma, bb_log_paths, bb_uniform_tp, bb_uniform_sl,
+                    count_invalid=False,
+                )
+                eligible = [row for row in probe_rows if _candidate_is_viable(row, cost_per_trade)]
+                compared = [best, *eligible]
+                _sort_candidate_results(compared, objective_val)
+                winner = compared[0]
+                flags.update({
+                    "probes": len(probe_rows), "viable_probes": len(eligible),
+                    "boundary_sensitive": winner is not best,
+                    "tp_shift": winner["tp"] - best["tp"], "sl_shift": winner["sl"] - best["sl"],
+                })
+            out["boundary_analysis"] = flags
         if best and calibration_windows(params_dict):
             out["stability"] = window_stability(
                 prices, times=df.get("time"), params=params_dict, method=method_name, symbol=symbol,

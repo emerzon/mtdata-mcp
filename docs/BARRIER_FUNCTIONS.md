@@ -571,6 +571,11 @@ diagnostic thresholds, not sampling confidence intervals.
 
 ### Grid Search (`forecast_barrier_optimize`)
 
+`boundary_analysis` flags a winner at a search limit. Set `params.boundary_expansion`
+to a fraction up to 0.5 to probe beyond the selected edges once on a rectangular
+grid. The diagnostic shows how far a better viable point moves; it cannot replace
+the selection outside your bounds. An untested edge does not establish stability.
+
 Searches combinations of TP/SL to maximize an objective function.
 
 With `method=ensemble`, every member simulator evaluates the same TP/SL grid.
