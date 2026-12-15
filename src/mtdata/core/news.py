@@ -154,14 +154,9 @@ _NEWS_PROVIDER_DELIVERY = {
 
 
 def _news_datetime_utc(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return parse_iso_utc(value)
-    text = str(value or "").strip()
-    if not text:
-        return None
     try:
-        return parse_iso_utc(text)
-    except ValueError:
+        return parse_iso_utc(value)
+    except (ValueError, OverflowError):
         return None
 
 
@@ -187,10 +182,10 @@ def _news_event_is_date_only(value: Dict[str, Any]) -> bool:
     precision = str(
         value.get("event_time_precision") or value.get("timestamp_precision") or ""
     ).strip().lower()
-    if precision == "date_only":
+    if precision in {"date", "date_only"}:
         return True
-    scheduled = str(value.get("scheduled_at") or "").strip()
-    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", scheduled))
+    stamp = str(value.get("scheduled_at") or value.get("published_at") or "").strip()
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", stamp))
 
 
 def _news_compact_time_field(
@@ -204,7 +199,10 @@ def _news_compact_time_field(
     if date_only:
         scheduled_text = str(published_at_value or "").strip()
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", scheduled_text):
-            event_date = datetime.strptime(scheduled_text, "%Y-%m-%d").date()
+            try:
+                event_date = datetime.strptime(scheduled_text, "%Y-%m-%d").date()
+            except ValueError:
+                return None, None
             return "relative_time", format_relative_date(event_date)
         published_at = _news_datetime_utc(published_at_value)
         if published_at is None:
@@ -349,15 +347,23 @@ def _normalize_news_item_timestamps(value: Any) -> Any:
         return value
     out = dict(value)
     if str(out.get("kind") or "").strip().lower() == "economic_event":
-        scheduled_at = out.get("scheduled_at", out.get("published_at"))
+        scheduled_at = out.get("scheduled_at") or out.get("published_at")
         out.pop("published_at", None)
         if scheduled_at not in (None, ""):
-            out["scheduled_at"] = _news_iso_utc(scheduled_at)
+            if _news_event_is_date_only(value):
+                out["scheduled_at"] = str(scheduled_at).strip()[:10]
+                out["event_time_precision"] = "date_only"
+            else:
+                out["scheduled_at"] = _news_iso_utc(scheduled_at)
         if out.get("event") in (None, "") and out.get("title") not in (None, ""):
             out["event"] = out["title"]
         return out
     if out.get("published_at") not in (None, ""):
-        out["published_at"] = _news_iso_utc(out["published_at"])
+        if _news_event_is_date_only(out):
+            out.setdefault("publication_date", str(out.pop("published_at")).strip()[:10])
+            out["timestamp_precision"] = "date"
+        else:
+            out["published_at"] = _news_iso_utc(out["published_at"])
     return out
 
 
@@ -634,7 +640,7 @@ def normalize_news_output(
                 subvalue = _compact_diversify_news_items(subvalue)
             out[key] = [
                 _strip_news_compact_item_fields(
-                    item,
+                    _normalize_news_item_timestamps(item),
                     include_relevance=key_text == "related_news",
                     include_provider=include_item_provider,
                 )
@@ -1064,6 +1070,7 @@ def _apply_news_recency_filter(
         return result
     out = dict(result)
     excluded_old = 0
+    excluded_after_end = 0
     excluded_untimestamped = 0
     excluded_date_only = 0
     kept_any = False
@@ -1085,7 +1092,7 @@ def _apply_news_recency_filter(
                 excluded_old += 1
                 continue
             if end_dt is not None and instant > end_dt:
-                excluded_old += 1
+                excluded_after_end += 1
                 continue
             kept.append(item)
         if kept:
@@ -1116,6 +1123,7 @@ def _apply_news_recency_filter(
             out[count_key] = len(kept)
     recency: Dict[str, Any] = {
         "excluded_old_count": excluded_old,
+        "excluded_after_end_count": excluded_after_end,
         "excluded_untimestamped_count": excluded_untimestamped,
         "excluded_date_only_count": excluded_date_only,
     }
@@ -1540,17 +1548,14 @@ def news(
         raw = fetch_unified_news(symbol=symbol, source=source)
         if isinstance(raw, dict) and raw.get("success") is False:
             return raw
-        normalized = normalize_news_output(
-            raw,
-            detail=detail_mode,
-        )
         if recency_requested:
-            normalized = _apply_news_recency_filter(
-                normalized,
+            raw = _apply_news_recency_filter(
+                raw,
                 start_dt=start_dt,
                 end_dt=end_dt,
                 max_age_seconds=max_age_seconds,
             )
+        normalized = normalize_news_output(raw, detail=detail_mode)
         out = _apply_news_limit(
             normalized,
             limit=effective_limit,

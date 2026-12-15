@@ -182,3 +182,34 @@ def test_invalid_age_cannot_open_a_zero_or_unbounded_window(monkeypatch, age):
 def test_fractional_duration_converts_to_exact_seconds(monkeypatch):
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: {"success": True})
     assert _raw_news(max_age="1.15m")["recency"]["max_age_seconds"] == 69
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_bare_provider_dates_never_acquire_a_clock(monkeypatch, detail):
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: {
+        "success": True,
+        "general_news": [{"title": "Wrap", "published_at": "2026-08-01"}],
+        "upcoming_events": [{"kind": "economic_event", "scheduled_at": "2026-08-01"}],
+    })
+    unfiltered = _raw_news(detail=detail)
+    assert unfiltered["upcoming_events"][0]["scheduled_at"] == "2026-08-01"
+    assert unfiltered["general_news"][0]["publication_date"] == "2026-08-01"
+    assert "published_at" not in unfiltered["general_news"][0]
+    filtered = _raw_news(detail=detail, start="2026-08-01", end="2026-08-01", limit=2)
+    assert filtered["returned"] == 0
+    assert filtered["recency"]["excluded_date_only_count"] == 2
+
+
+def test_filter_precedes_compact_title_grouping_and_provider_attribution(monkeypatch):
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: {
+        "success": True,
+        "related_news": [
+            {"title": "Apple beats earnings estimates", "published_at": "2026-08-02T15:00Z", "provider": "mt5"},
+            {"title": "Apple beats earnings estimates", "published_at": "2026-08-01T15:00Z", "provider": "finviz"},
+        ],
+    })
+    result = _raw_news(symbol="AAPL", end="2026-08-01")
+    assert result["related_news"][0]["published_at"] == "2026-08-01T15:00:00Z"
+    assert result["providers_used"] == ["finviz"]
+    assert result["recency"]["excluded_after_end_count"] == 1
+    assert result["recency"]["excluded_old_count"] == 0
