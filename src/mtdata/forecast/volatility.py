@@ -3183,7 +3183,8 @@ def forecast_volatility(  # noqa: C901
                     "multiply_by_sqrt_pi_over_2"
                 )
                 clipped_forecast_steps = int(np.sum(yhat < 0.0))
-                sig = np.maximum(0.0, yhat) * math.sqrt(math.pi/2.0)
+                with np.errstate(over="ignore"):
+                    sig = np.maximum(0.0, yhat) * math.sqrt(math.pi/2.0)
             else:
                 back_transform_policy = (
                     "duan_smearing_then_exponentiate_and_square_root"
@@ -3195,7 +3196,7 @@ def forecast_volatility(  # noqa: C901
                 if not math.isfinite(log_r2_smearing_factor) or log_r2_smearing_factor <= 0:
                     log_r2_smearing_factor = 1.0
                 with np.errstate(over="ignore", invalid="ignore"):
-                    sig = np.sqrt(np.exp(yhat) * log_r2_smearing_factor)
+                    sig = np.exp(0.5 * (yhat + math.log(log_r2_smearing_factor)))
             if not bool(np.all(np.isfinite(sig))) or not bool(np.all(sig >= 0.0)):
                 return _proxy_failure(
                     "Volatility proxy back-transform produced a non-finite path.",
@@ -3213,10 +3214,13 @@ def forecast_volatility(  # noqa: C901
                         "lookback": int(len(df)),
                     },
                 )
-            hsig = float(math.sqrt(np.sum(sig**2)))
+            # Squaring first can overflow or collapse an entire nonzero path.
+            hsig = math.hypot(*sig)
             # Root-mean-square forecast sigma per modeled horizon step.
             sbar = float(hsig / math.sqrt(max(1, int(fh))))
-            if not math.isfinite(hsig) or not math.isfinite(sbar):
+            annualized = sbar * math.sqrt(bpy)
+            horizon_annualized = _annualize_horizon_sigma(hsig, bpy, fh)
+            if not all(math.isfinite(v) for v in (hsig, sbar, annualized, horizon_annualized)):
                 return _proxy_failure(
                     "Volatility proxy aggregation produced a non-finite result.",
                     error_code="volatility_proxy_forecast_not_ready",
@@ -3273,11 +3277,9 @@ def forecast_volatility(  # noqa: C901
                 "proxy": proxy_l,
                 "horizon": int(horizon),
                 "volatility_per_bar": sbar,
-                "volatility_annualized": float(sbar * math.sqrt(bpy)),
+                "volatility_annualized": annualized,
                 "volatility_horizon": hsig,
-                "volatility_horizon_annualized": _annualize_horizon_sigma(
-                    hsig, bpy, int(horizon)
-                ),
+                "volatility_horizon_annualized": horizon_annualized,
                 "params_used": {
                     **model_params_used,
                     "per_bar_volatility_basis": "forecast_horizon_rms",

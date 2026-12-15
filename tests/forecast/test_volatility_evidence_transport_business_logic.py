@@ -299,6 +299,25 @@ def test_ewma_evidence_binds_the_exact_trailing_rows_and_return_pairs() -> None:
     )
 
 
+@pytest.mark.parametrize("scale", [1e-200, 1e200, 1e307])
+def test_proxy_horizon_aggregation_is_stable_at_extreme_scales(scale):
+    model = MagicMock()
+    model.forecast.return_value = SimpleNamespace(forecast=[scale, scale], params_used={})
+    with (
+        patch.object(vol.ForecastRegistry, "get", return_value=model),
+        patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(_h1_frame(100), None)),
+    ):
+        result = vol.forecast_volatility(
+            "BTCUSD", "H1", 2, method="theta", proxy="abs_return", end="2024-02-01T00:00:00Z",
+        )
+    if scale == 1e307:
+        assert result["error_code"] == "volatility_proxy_forecast_not_ready"
+        assert result["fit_diagnostics"]["error_stage"] == "proxy_forecast_aggregation"
+    else:
+        assert result["volatility_horizon"] / scale == pytest.approx(np.sqrt(np.pi))
+        assert result.get("trust_level") != "unusable"
+
+
 @pytest.mark.parametrize(
     "forecast_path",
     [
