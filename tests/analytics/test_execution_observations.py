@@ -100,3 +100,15 @@ def test_missing_order_volume_does_not_imply_a_complete_fill(bad):
     assert result["summary"]["partial_fill_pct"] is None
     assert result["summary"]["fills"] == 1
     assert result["items"][0]["deal_fill_ratio"] is None
+
+
+@pytest.mark.parametrize("initial, sizes, partial", [
+    (100, [99.99], 1),
+    (1, [0.1] * 10, 0),
+])
+def test_partial_orders_tolerate_only_floating_point_residue(initial, sizes, partial):
+    result = _analyze(
+        [_fill(i + 1, volume=size) for i, size in enumerate(sizes)],
+        order={"volume_initial": initial},
+    )
+    assert result["summary"]["partial_orders"] == partial

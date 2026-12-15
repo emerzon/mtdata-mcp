@@ -767,8 +767,8 @@ def analyze_execution_quality(  # noqa: C901
         float(item["slippage_bps"]) for item in headline_fills
     ]
     partial_orders = sum(
-        state["initial_volume"] > 0.0
-        and state["filled_volume"] < state["initial_volume"] * 0.999
+        state["filled_volume"] < state["initial_volume"]
+        and not math.isclose(state["filled_volume"], state["initial_volume"], rel_tol=1e-12)
         for state in order_fill_totals.values()
     )
     summary = {
