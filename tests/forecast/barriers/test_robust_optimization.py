@@ -23,6 +23,19 @@ def test_losing_stress_is_not_dropped():
 
 
 class TestRobustGrid(_BarrierTestBase):
+    def test_short_holdout_never_reuses_a_future_bar(self):
+        self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(80) * 0.002)}))
+        result = forecast_barrier_optimize(
+            "BTCUSD", horizon=10, as_of="2025-01-01", viable_only=False,
+            params={"seed": 11, "n_sims": 100, "tp_steps": 2, "sl_steps": 2,
+                    "statistical_robustness": True, "enable_oos_validation": True,
+                    "target_ci_width": 0.2, "oos_folds": 5},
+        )
+        walk = result["statistical_robustness"]["walk_forward_oos"]
+        entries = [f["entry_index"] for f in walk["folds"]]
+        assert len(entries) == 2 and entries[-1] == 69
+        assert entries[1] - entries[0] >= 10
+
     def test_tied_boundary_probe_is_not_an_improvement(self):
         self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(500) * 0.002)}))
         result = forecast_barrier_optimize(

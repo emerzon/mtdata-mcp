@@ -4489,14 +4489,10 @@ def forecast_barrier_optimize(  # noqa: C901
                 last_entry = int(len(prices) - horizon_val - 1)
                 first_entry = max(50, int(len(prices) - oos_holdout_bars_val - 1))
                 if last_entry >= first_entry:
-                    fold_entries = sorted(set(
-                        np.linspace(
-                            first_entry,
-                            last_entry,
-                            oos_folds_val,
-                            dtype=int,
-                        ).tolist()
-                    ))
+                    # Short histories can leave fewer disjoint outcomes than
+                    # requested. Retain the latest complete horizon in that case.
+                    count = min(oos_folds_val, 1 + (last_entry - first_entry) // horizon_val)
+                    fold_entries = np.linspace(last_entry, first_entry, count, dtype=int)[::-1].tolist()
                     walk_forward_pairs = list(base_candidates)
                     fold_results: List[Dict[str, Any]] = []
                     for fold_index, entry_index in enumerate(fold_entries):
@@ -4535,12 +4531,12 @@ def forecast_barrier_optimize(  # noqa: C901
                             training=training_prices,
                             scenario_seed=offset_barrier_seed(request_seed_base, 100 + fold_index),
                         )
+                        fold_rows = [row for row in fold_rows if _candidate_passes_threshold_filters(
+                            row, cost_per_trade=cost_per_trade, tradable_only_val=viable_only_val or tradable_only_val,
+                            min_ev_val=min_ev_val, min_edge_val=min_edge_val, min_kelly_val=min_kelly_val,
+                        )]
                         if not fold_rows:
                             continue
-                        if robust and viable_only_val:
-                            fold_rows = [r for r in fold_rows if _candidate_is_viable(r, cost_per_trade)]
-                            if not fold_rows:
-                                continue
                         _sort_candidate_results(fold_rows, objective_val)
                         fold_best = fold_rows[0]
                         entry_price_actual = float(prices[entry_index])
@@ -4551,7 +4547,7 @@ def forecast_barrier_optimize(  # noqa: C901
                         if future_actual.size != horizon_val or entry_price_actual <= 0.0:
                             continue
                         actual_path = (
-                            future_actual / entry_price_actual * float(last_price)
+                            future_actual / entry_price_actual * float(simulation_reference_price)
                         )[None, :]
                         actual_rows = _evaluate(
                             [(float(fold_best['tp']), float(fold_best['sl']))],
@@ -4589,6 +4585,8 @@ def forecast_barrier_optimize(  # noqa: C901
                         statistical_analysis['walk_forward_oos'] = {
                             "enabled": True,
                             "folds_requested": int(oos_folds_val),
+                            "folds_available": len(fold_entries),
+                            "non_overlapping": True,
                             "folds_completed": int(len(fold_results)),
                             "holdout_bars": int(oos_holdout_bars_val),
                             "n_sims_per_fold": int(oos_sims_val),
