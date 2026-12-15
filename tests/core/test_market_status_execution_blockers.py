@@ -10,6 +10,22 @@ from mtdata.core import market_status
 from mtdata.core._mcp_tools import shape_public_tool_output
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+def test_market_status_counts_permissions_before_compaction(monkeypatch, detail):
+    def status(symbol, **kwargs):
+        if symbol == "missing":
+            return {"error": "symbol unavailable"}
+        return {"symbol": symbol, "can_open_new_positions": {"live": True, "closed": False}.get(symbol)}
+
+    monkeypatch.setattr(market_status, "_check_symbol_market_status", status)
+    result = market_status._check_symbol_market_status_batch(
+        ["live", "closed", "unknown", "missing"], detail=detail, timezone_display="utc", gateway=object(),
+    )
+    assert (result["can_open_count"], result["cannot_open_count"], result["unknown_count"]) == (1, 1, 2)
+    assert result["summary"].startswith("1/3")
+    assert result["failed_count"] == 1
+
+
 @pytest.mark.parametrize("detail", ["compact", "full"])
 @pytest.mark.parametrize("future_cached_quote", [False, True])
 def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, future_cached_quote):

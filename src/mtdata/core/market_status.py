@@ -1360,6 +1360,7 @@ def _check_symbol_market_status_batch(
     )
     rows: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
+    can_open_count = cannot_open_count = 0
     for symbol in symbols:
         result = _check_symbol_market_status(
             symbol,
@@ -1373,6 +1374,11 @@ def _check_symbol_market_status_batch(
                 failure["error_code"] = result["error_code"]
             errors.append(failure)
             continue
+        # Compact rows deliberately omit the broker permission fields.
+        if result.get("can_open_new_positions") is True:
+            can_open_count += 1
+        elif result.get("can_open_new_positions") is False:
+            cannot_open_count += 1
         rows.append(_compact_symbol_market_status(result, detail=detail))
 
     shared_fields = _hoist_shared_symbol_status_fields(rows, detail=detail)
@@ -1381,17 +1387,18 @@ def _check_symbol_market_status_batch(
     for row in rows:
         status = str(row.get("status") or "unknown")
         status_counts[status] = status_counts.get(status, 0) + 1
-    can_open_count = sum(1 for row in rows if row.get("can_open_new_positions") is True)
     total = len(symbols)
     failed_count = len(errors)
     succeeded_count = len(rows)
-    cannot_open_count = max(0, succeeded_count - can_open_count)
+    unknown_permissions = succeeded_count - can_open_count - cannot_open_count
     partial_failure = bool(succeeded_count and failed_count)
     success = bool(succeeded_count) and (bool(allow_partial) or not failed_count)
     if succeeded_count:
         summary = (
             f"{can_open_count}/{succeeded_count} evaluated symbol(s) can open new positions."
         )
+        if unknown_permissions:
+            summary += f" Opening permission unknown for {unknown_permissions} evaluated symbol(s)."
         if failed_count:
             summary = (
                 f"{summary} {failed_count} symbol(s) unavailable."
@@ -1413,7 +1420,7 @@ def _check_symbol_market_status_batch(
         "failed_count": failed_count,
         "can_open_count": can_open_count,
         "cannot_open_count": cannot_open_count,
-        "unknown_count": failed_count,
+        "unknown_count": failed_count + unknown_permissions,
         "partial_failure": partial_failure,
         "allow_partial": bool(allow_partial),
         "summary": summary,
