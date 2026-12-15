@@ -45,14 +45,16 @@ def _ssa_denoise(
     n = len(x)
     if n < 4:
         return x
-    series_variance = float(np.var(x))
-    if math.isfinite(series_variance) and series_variance <= 0.0:
+    if np.all(x == x[0]):
         return x.copy()
     L = max(2, int(window))
     if L >= n:
         return x
     K = n - L + 1
-    trajectory = np.lib.stride_tricks.sliding_window_view(x, L).T
+    # SSA is homogeneous. Scale before the SVD, energy and diagonal sums;
+    # restore the original units only after averaging the anti-diagonals.
+    exponent = math.frexp(float(np.max(np.abs(x))))[1]
+    trajectory = np.lib.stride_tricks.sliding_window_view(np.ldexp(x, -exponent), L).T
     requested_rank: Optional[int] = None
     if components is None:
         requested_rank = min(2, min(trajectory.shape))
@@ -82,7 +84,7 @@ def _ssa_denoise(
     elif isinstance(components, float) and 0 < components <= 1:
         total_energy = float(np.sum(s ** 2))
         if not math.isfinite(total_energy) or total_energy <= 0.0:
-            return np.full(n, float(np.mean(x)), dtype=float)
+            raise DenoiseExecutionError("SSA did not return a positive finite spectrum.")
         energy = np.cumsum(s ** 2) / total_energy
         r = int(np.searchsorted(energy, components) + 1)
     else:
@@ -96,7 +98,7 @@ def _ssa_denoise(
             mode="full",
         )
     counts = np.convolve(np.ones(L), np.ones(K), mode="full")
-    return y / counts
+    return np.ldexp(y / counts, exponent)
 
 
 @register_filter('ssa')

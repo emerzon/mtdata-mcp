@@ -82,3 +82,14 @@ def test_emd_relative_indices_resolve_against_actual_output_count(monkeypatch):
     for selection in ([1, -1], [2], [-3]):
         with pytest.raises(DenoiseExecutionError, match="distinct modes"):
             decomposition._denoise_emd_series(series, series.to_numpy(), {"keep_imfs": selection}, "zero_phase")
+
+
+@pytest.mark.parametrize("components", [2, 0.8])
+@pytest.mark.parametrize("exponent", [-900, 900])
+def test_ssa_energy_and_rank_are_invariant_to_observation_scale(components, exponent):
+    values = np.random.default_rng(32).normal(size=80)
+    reference = decomposition._ssa_denoise(values, 12, components)
+    assert not np.allclose(reference, values)
+    with np.errstate(over="raise", invalid="raise"):
+        actual = decomposition._ssa_denoise(np.ldexp(values, exponent), 12, components)
+    np.testing.assert_allclose(np.ldexp(actual, -exponent), reference)
