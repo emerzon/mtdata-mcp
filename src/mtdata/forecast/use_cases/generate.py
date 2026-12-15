@@ -225,14 +225,14 @@ def _finite_sample_conformal_quantile(values: List[float], alpha: float) -> floa
     return float(_np.partition(arr, rank - 1)[rank - 1])
 
 
-def _conformal_calibration_anchor_status(
+def _conformal_calibration_residuals(
     details: List[Any],
     *,
     horizon: int,
     requested_steps: int,
     declared_tests: Any,
-) -> tuple[List[Dict[str, Any]], int, int, int]:
-    usable_details: List[Dict[str, Any]] = []
+) -> tuple[List[List[float]], int, int, int]:
+    residuals: List[List[float]] = [[] for _ in range(horizon)]
     for detail in details:
         if not isinstance(detail, dict) or detail.get("success") is False:
             continue
@@ -243,14 +243,15 @@ def _conformal_calibration_anchor_status(
         if min(len(forecast_path), len(actual_path)) < horizon:
             continue
         try:
-            values = [
-                float(value)
-                for value in forecast_path[:horizon] + actual_path[:horizon]
+            errors = [
+                abs(float(forecast_path[i]) - float(actual_path[i]))
+                for i in range(horizon)
             ]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if all(math.isfinite(value) for value in values):
-            usable_details.append(detail)
+        if all(math.isfinite(error) for error in errors):
+            for step, error in enumerate(errors):
+                residuals[step].append(error)
 
     declared_tests_value = _finite_float(declared_tests)
     planned = max(
@@ -260,9 +261,9 @@ def _conformal_calibration_anchor_status(
         else 0,
         len(details),
     )
-    succeeded = len(usable_details)
+    succeeded = len(residuals[0])
     failed = max(0, planned - succeeded)
-    return usable_details, planned, succeeded, failed
+    return residuals, planned, succeeded, failed
 
 
 def _leave_one_out_conformal_coverage(
@@ -621,28 +622,17 @@ def run_forecast_conformal_intervals(
         fh = int(request.horizon)
         details = res["details"]
         (
-            usable_details,
+            errs,
             calibration_anchor_tests_planned,
             calibration_anchor_tests_succeeded,
             calibration_anchor_tests_failed,
-        ) = _conformal_calibration_anchor_status(
+        ) = _conformal_calibration_residuals(
             details,
             horizon=fh,
             requested_steps=int(request.steps),
             declared_tests=res.get("num_tests"),
         )
         calibration_complete = calibration_anchor_tests_failed == 0
-        errs: List[List[float]] = [[] for _ in range(fh)]
-        for detail in usable_details:
-            fc = detail.get("forecast")
-            act = detail.get("actual")
-            width = min(len(fc), len(act), fh)
-            for i in range(width):
-                try:
-                    errs[i].append(abs(float(fc[i]) - float(act[i])))
-                except Exception:
-                    continue
-
         import numpy as _np
 
         qerrs = [
@@ -672,19 +662,34 @@ def run_forecast_conformal_intervals(
             denoise=request.denoise,
             **_analysis_time_kwargs(request),
         ))
-        yhat = out.get("forecast_price") or []
-        if not yhat:
-            raise ForecastError("Empty point forecast for residual-quantile intervals")
-        yhat_arr = _np.array(yhat, dtype=float)
-        fh_eff = min(fh, yhat_arr.size)
-        lo = _np.empty(fh_eff, dtype=float)
-        hi = _np.empty(fh_eff, dtype=float)
-        for i in range(fh_eff):
-            err = qerrs[i] if i < len(qerrs) and _np.isfinite(qerrs[i]) else 0.0
-            lo[i] = yhat_arr[i] - err
-            hi[i] = yhat_arr[i] + err
+        if not calibration_anchor_tests_succeeded:
+            raise ForecastError(
+                "Residual-quantile interval calibration failed: no complete finite residual paths"
+            )
+        try:
+            yhat = _np.asarray(out.get("forecast_price"), dtype=float)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ForecastError("Invalid point forecast for residual-quantile intervals") from exc
+        if yhat.shape != (fh,) or not _np.isfinite(yhat).all():
+            raise ForecastError(f"Expected a point forecast of exactly {fh} finite prices")
+        times = out.get("forecast_time")
+        if times is not None and (not isinstance(times, list) or len(times) != fh):
+            raise ForecastError(f"Expected exactly {fh} point forecast timestamps")
+        with _np.errstate(over="ignore"):
+            lo, hi = yhat - qerrs, yhat + qerrs
+        if not (_np.isfinite(lo).all() and _np.isfinite(hi).all()):
+            raise ForecastError("Non-finite residual-quantile interval bounds")
 
-        result = dict(out)
+        # The underlying model can supply its own intervals or prebuilt rows.
+        # Only expose bands and direction evidence from this calibration.
+        model_fields = {
+            "lower", "upper", "lower_price", "upper_price", "lower_return",
+            "upper_return", "lower_target", "upper_target", "forecast",
+            "uncertainty", "requested_ci_alpha", "ci_warning", "ci_unavailable_reason",
+            "diagnostic_bounds", "forecast_vs_last_price",
+        }
+        result = {key: value for key, value in out.items() if key not in model_fields}
+        result["forecast_price"] = yhat.tolist()
         result["detail"] = detail_value
         result["interval_method"] = "rolling_residual_quantiles"
         result["conformal"] = {
