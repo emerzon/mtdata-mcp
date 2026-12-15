@@ -199,10 +199,10 @@ def _pick_trade_series(df: Any, pd_module: Any, *names: str):
 
 def _filter_trade_query_magic(df: Any, request: Any) -> Any:
     magic = getattr(request, "magic", None)
-    if magic is None or "magic" not in df.columns:
+    if magic is None:
         return df
     magic_value = validation._safe_int_magic(magic)
-    if magic_value is None:
+    if magic_value is None or "magic" not in df.columns:
         return df.iloc[0:0].copy()
     mask = df["magic"].map(lambda value: validation._safe_int_magic(value) == magic_value)
     return df.loc[mask].copy()

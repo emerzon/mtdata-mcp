@@ -64,3 +64,9 @@ def test_open_and_pending_magic_filter_keeps_large_identifiers_exact():
     )
     selected = _filter_trade_query_magic(frame, SimpleNamespace(magic=target))
     assert selected["ticket"].tolist() == [2]
+
+
+def test_magic_filter_cannot_match_unattributed_rows_even_for_zero():
+    frame = pd.DataFrame([{"ticket": 1}])
+    assert _filter_trade_query_magic(frame, SimpleNamespace(magic=0)).empty
+    assert len(_filter_trade_query_magic(frame, SimpleNamespace(magic=None))) == 1
