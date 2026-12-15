@@ -1,7 +1,6 @@
 """Trading session context utilities."""
 
 import logging
-import math
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -25,7 +24,7 @@ from .requests import (
     TradeGetPendingRequest,
     TradeSessionContextRequest,
 )
-from .safety import assess_margin_stress
+from .safety import account_number, assess_margin_stress
 
 logger = logging.getLogger(__name__)
 
@@ -243,32 +242,35 @@ def _build_trade_ready(
         blockers.append("pending_orders_unavailable")
     margin_free = None
     margin_level = None
-    margin_utilization_pct = None
-    if not isinstance(account, dict) or account.get("error") not in (None, ""):
+    margin_stress = None
+    if (
+        not isinstance(account, dict) or account.get("error") not in (None, "")
+        or account.get("success", True) is not True
+    ):
         blockers.append("account_unavailable")
     else:
         margin_stress = assess_margin_stress(account)
-        margin_free = account.get("margin_free")
-        margin_level = account.get("margin_level")
-        try:
-            margin = float(account.get("margin"))
-            equity = float(account.get("equity"))
-            if math.isfinite(margin) and math.isfinite(equity) and equity > 0:
-                margin_utilization_pct = round((margin / equity) * 100.0, 2)
-        except Exception:
-            margin_utilization_pct = None
-        if account.get("execution_ready") is False:
+        margin_free = account_number(account, "margin_free")
+        margin_level = margin_stress["margin_level_pct"]
+        execution_ready = account.get("execution_ready")
+        if execution_ready is False or account.get("execution_ready_strict") is False:
             blockers.append("account_execution_not_ready")
-        execution_blockers = account.get("execution_blockers")
-        if isinstance(execution_blockers, list):
-            blockers.extend(str(item) for item in execution_blockers if item not in (None, ""))
-        try:
-            if margin_free is not None and float(margin_free) <= 0:
-                blockers.append("no_free_margin")
-        except Exception:
-            pass
+        elif execution_ready is not True:
+            blockers.append("account_execution_unknown")
+        if any(account.get(key) is False for key in ("broker_trade_allowed", "trade_allowed", "new_exposure_allowed")):
+            blockers.append("account_opening_not_allowed")
+        for key in ("execution_blockers", "execution_hard_blockers", "execution_soft_blockers"):
+            execution_blockers = account.get(key)
+            if isinstance(execution_blockers, list):
+                blockers.extend(str(item) for item in execution_blockers if item not in (None, ""))
+        if margin_free is None:
+            blockers.append("free_margin_unknown")
+        elif margin_free <= 0:
+            blockers.append("no_free_margin")
         if margin_stress["status"] == "critical":
             blockers.append("critical_margin_stress")
+        elif margin_stress["status"] == "unknown":
+            blockers.append("margin_stress_unknown")
 
     if not isinstance(quote, dict) or quote.get("error") not in (None, ""):
         blockers.append("quote_unavailable")
@@ -297,12 +299,6 @@ def _build_trade_ready(
             blockers.append("market_opening_status_unknown")
 
     deduped_blockers = list(dict.fromkeys(blockers))
-    margin_sufficient = None
-    try:
-        if margin_free is not None:
-            margin_sufficient = float(margin_free) > 0
-    except Exception:
-        margin_sufficient = None
     result = {
         "execution_preconditions_met": not deduped_blockers,
         "readiness_status": (
@@ -317,16 +313,16 @@ def _build_trade_ready(
         ),
         "any_blockers": bool(deduped_blockers),
         "blockers": deduped_blockers,
-        "margin_available_positive": margin_sufficient,
+        "margin_available_positive": margin_free > 0 if margin_free is not None else None,
         "readiness_scope": "connectivity_account_quote_and_symbol_not_portfolio_risk_approval",
         "portfolio_risk_assessed": False,
     }
-    if isinstance(account, dict) and account.get("error") in (None, ""):
-        result["margin_stress"] = assess_margin_stress(account)
+    if margin_stress is not None:
+        result["margin_stress"] = margin_stress
+        if margin_stress["margin_utilization_pct"] is not None:
+            result["margin_utilization_pct"] = margin_stress["margin_utilization_pct"]
     if margin_level not in (None, ""):
         result["margin_level"] = margin_level
-    if margin_utilization_pct is not None:
-        result["margin_utilization_pct"] = margin_utilization_pct
     if trade_mode_allows_opening is not None:
         result["trade_mode_allows_opening"] = trade_mode_allows_opening
         result["execution_preconditions_allow_open"] = bool(

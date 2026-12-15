@@ -9,7 +9,9 @@ from mtdata.core.trading.requests import TradeSessionContextRequest
 def _session(monkeypatch, book, *, portfolio=None, detail="compact"):
     monkeypatch.setattr(context, "create_trading_gateway", lambda: object())
     monkeypatch.setattr(context, "resolve_trading_symbol_request", lambda req, gateway: (req, None))
-    monkeypatch.setattr(context, "trade_account_info", lambda: {"execution_ready": True, "margin_free": 1000.})
+    monkeypatch.setattr(context, "trade_account_info", lambda: {
+        "execution_ready": True, "margin_free": 1000., "equity": 1000., "margin": 0.,
+    })
     monkeypatch.setattr(context, "market_ticker", lambda **kw: {"usable_for_live_trading": True, "data_stale": False})
     monkeypatch.setattr(context, "_trade_session_tradability", lambda symbol: {"can_open_new_positions": True})
 
@@ -85,3 +87,26 @@ def test_current_session_permission_is_independent_of_broker_mode(monkeypatch, s
     assert ready["trade_mode_allows_opening"] is True
     assert ready["execution_preconditions_allow_open"] is (current is True)
     assert ready["readiness_status"] == {True: "ready", False: "blocked", None: "unknown"}[current]
+
+
+@pytest.mark.parametrize("override, blocker", [
+    ({"execution_ready": None}, "account_execution_unknown"),
+    ({"execution_ready": "false"}, "account_execution_unknown"),
+    ({"execution_ready_strict": False}, "account_execution_not_ready"),
+    ({"execution_hard_blockers": ["disconnected"]}, "disconnected"),
+    ({"new_exposure_allowed": False}, "account_opening_not_allowed"),
+    ({"trade_allowed": False}, "account_opening_not_allowed"),
+    ({"margin_free": float("inf")}, "free_margin_unknown"),
+    ({"margin_free": True}, "free_margin_unknown"),
+    ({"equity": float("nan")}, "margin_stress_unknown"),
+])
+def test_preconditions_require_observed_account_readiness_and_margin(override, blocker):
+    ready = context._build_trade_ready(
+        {"execution_ready": True, "margin_free": 1000., "equity": 1000., "margin": 0., **override},
+        {"usable_for_live_trading": True, "data_stale": False},
+        {"can_open_new_positions": True},
+    )
+    assert ready["execution_preconditions_allow_open"] is False
+    assert blocker in ready["blockers"]
+    if blocker == "free_margin_unknown":
+        assert ready["margin_available_positive"] is None
