@@ -1161,7 +1161,8 @@ def run_trade_risk_analyze(  # noqa: C901
             if account is None:
                 return {"error": "Failed to get account info"}
 
-            equity = validation._safe_float_attr(account, "equity", 0.0)
+            equity = validation._safe_float_attr(account, "equity", None)
+            equity_available = equity is not None and equity > 0
             margin_stress = assess_margin_stress(account)
             currency = getattr(account, "currency", None)
             try:
@@ -1331,8 +1332,8 @@ def run_trade_risk_analyze(  # noqa: C901
                             risk_currency = risk_ticks * risk_tick_value * volume
                             risk_pct = (
                                 (risk_currency / equity) * 100.0
-                                if equity > 0
-                                else 0.0
+                                if equity_available
+                                else None
                             )
                             total_risk_currency += risk_currency
                             risk_status = "defined"
@@ -1583,7 +1584,7 @@ def run_trade_risk_analyze(  # noqa: C901
                             risk_currency = risk_ticks * risk_tick_value * volume
                             if not math.isfinite(risk_currency):
                                 raise ValueError("Unable to value the pending stop distance.")
-                            risk_pct = (risk_currency / equity) * 100.0 if equity > 0 else 0.0
+                            risk_pct = (risk_currency / equity) * 100.0 if equity_available else None
                             total_pending_risk_currency += risk_currency
                             risk_status = "defined"
                             if tp_price:
@@ -1716,13 +1717,13 @@ def run_trade_risk_analyze(  # noqa: C901
             )
             total_notional_exposure += total_pending_notional_exposure
             quantified_risk_pct = (
-                (quantified_risk_currency / equity) * 100.0 if equity > 0 else 0.0
+                (quantified_risk_currency / equity) * 100.0 if equity_available else None
             )
             total_risk_pct = (
                 quantified_risk_pct if risk_total_complete else None
             )
             notional_exposure_pct = (
-                (total_notional_exposure / equity) * 100.0 if equity > 0 else 0.0
+                (total_notional_exposure / equity) * 100.0 if equity_available else None
             )
 
             if (
@@ -1731,6 +1732,8 @@ def run_trade_risk_analyze(  # noqa: C901
                 or positions_with_breached_stops > 0
             ):
                 stop_risk_level = "unlimited"
+            elif quantified_risk_pct is None or not risk_total_complete:
+                stop_risk_level = "unknown"
             else:
                 stop_risk_level = (
                     "high"
@@ -1745,7 +1748,8 @@ def run_trade_risk_analyze(  # noqa: C901
                 else "low" if margin_stress["status"] == "healthy" else "unknown"
             )
             notional_risk_level = (
-                "high" if notional_exposure_pct >= 400.0
+                "unknown" if notional_exposure_pct is None or notional_items_included < risk_items_total
+                else "high" if notional_exposure_pct >= 400.0
                 else "moderate" if notional_exposure_pct >= 200.0 else "low"
             )
             risk_rank = {
@@ -1759,6 +1763,8 @@ def run_trade_risk_analyze(  # noqa: C901
                 (stop_risk_level, margin_risk_level, notional_risk_level),
                 key=lambda value: risk_rank[value],
             )
+            if quantified_risk_level == "low" and "unknown" in (stop_risk_level, notional_risk_level):
+                quantified_risk_level = "unknown"
 
             if (
                 positions_without_sl > 0
@@ -1766,13 +1772,14 @@ def run_trade_risk_analyze(  # noqa: C901
                 or positions_with_breached_stops > 0
             ):
                 overall_risk_status = "unlimited"
-            elif risk_calculation_failures:
+            elif risk_calculation_failures or not equity_available:
                 overall_risk_status = "incomplete"
             else:
                 overall_risk_status = "defined"
 
             account_payload: Dict[str, Any] = {
-                "equity": round(equity, 2),
+                "equity": round(equity, 2) if equity is not None else 0.0,
+                **({"equity_available": False} if equity is None else {}),
                 "currency": currency,
             }
             leverage = validation._safe_float_attr(account, "leverage", 0.0)
@@ -1807,7 +1814,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     "risk_items_quantified": risk_items_quantified,
                     "risk_items_total": risk_items_total,
                     "quantified_risk_currency": round(quantified_risk_currency, 2),
-                    "quantified_risk_pct": round(quantified_risk_pct, 2),
+                    "quantified_risk_pct": _round_optional_number(quantified_risk_pct, 2),
                     "total_risk_currency": _round_optional_number(
                         total_risk_currency, 2
                     ),
@@ -1837,10 +1844,10 @@ def run_trade_risk_analyze(  # noqa: C901
                         risk_calculation_failures
                     ),
                     "notional_exposure": round(total_notional_exposure, 2),
-                    "notional_exposure_pct": round(notional_exposure_pct, 2),
+                    "notional_exposure_pct": _round_optional_number(notional_exposure_pct, 2),
                     "notional_to_equity": round(
                         total_notional_exposure / equity, 4
-                    ) if equity > 0 else None,
+                    ) if equity_available else None,
                     "account_leverage": round(leverage, 2) if leverage > 0 else None,
                     "margin_used": round(margin_used, 2),
                     "margin_free": round(margin_free, 2),
@@ -2258,6 +2265,13 @@ def run_trade_risk_analyze(  # noqa: C901
                     )
                 )
             )
+            if sizing_ready and not equity_available:
+                result["position_sizing_error"] = _build_position_sizing_error(
+                    code="invalid_account_equity",
+                    reason="Position sizing requires positive, finite account equity.",
+                )
+                result.pop("position_sizing", None)
+                sizing_ready = False
             if sizing_ready and margin_stress["status"] == "critical":
                 block_reason = "Account margin stress is critical."
                 result["position_sizing_error"] = _build_position_sizing_error(

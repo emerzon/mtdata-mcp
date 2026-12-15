@@ -65,3 +65,16 @@ def test_pending_stop_requires_valid_direction_remaining_volume_and_loss_geometr
     assert summary["pending_risk_complete"] is False
     assert summary["contingent_pending_risk_currency"] is None
     assert summary["risk_items_quantified"] == 0
+
+
+@pytest.mark.parametrize("equity", [None, 0., -100., float("inf"), True])
+def test_unavailable_equity_retains_money_risk_without_claiming_zero_percent(equity):
+    result = _analyze(positions=[_position()], orders=[_position(type=2)], equity=equity)
+    summary = result["portfolio_risk"]
+    assert summary["total_risk_currency"] == 20.
+    assert summary["total_risk_pct"] is summary["notional_exposure_pct"] is None
+    assert result["positions"][0]["risk_pct"] is result["pending_orders"][0]["risk_pct"] is None
+    assert summary["stop_risk_level"] == summary["notional_risk_level"] == "unknown"
+    assert summary["overall_risk_status"] == "incomplete"
+    if equity is None:
+        assert result["account"]["equity_available"] is False
