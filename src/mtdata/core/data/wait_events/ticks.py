@@ -177,12 +177,12 @@ def _fetch_market_ticks_range(
                     message=f"MT5 could not select symbol {symbol} while waiting.",
                 )
         flags = getattr(gateway, "COPY_TICKS_ALL", 0)
-        rows = gateway.copy_ticks_range(
+        rows = _require_gateway_rows(gateway.copy_ticks_range(
             symbol,
             _to_server_query_dt(from_dt_utc),
             _to_server_query_dt(to_dt_utc),
             flags,
-        )
+        ))
     except Exception as exc:
         return {"error": f"Failed to fetch tick data for {symbol}: {exc}"}
     cutoff = to_dt_utc.timestamp()
@@ -853,6 +853,13 @@ def _tick_price(tick: Dict[str, Any], *, source: str) -> Optional[float]:
     last = _row_float(tick, "last")
     candidates = (last, bid, ask) if source == "auto" else (last,)
     return next((price for price in candidates if price is not None and price > 0), None)
+
+def _require_gateway_rows(rows: Any) -> List[Any]:
+    """An empty sequence is an observation; an MT5 failure is not."""
+    if rows is None or isinstance(rows, (str, bytes, dict)):
+        raise ValueError("MT5 returned an invalid row collection.")
+    return rows if isinstance(rows, list) else list(rows)
+
 
 def _coerce_rows(rows: Any) -> List[Any]:
     if rows is None:

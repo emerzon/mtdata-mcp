@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from mtdata.core.data.requests import WaitEventRequest
+from mtdata.core.data.use_cases import run_wait_event
 from mtdata.core.data.wait_events import loop, market, ticks
 
 
@@ -169,3 +170,26 @@ def test_preexisting_state_is_evaluated_once_and_an_open_position_is_not_a_close
     assert loop._find_preexisting_match(
         watch_for=[{"type": event, "symbol": "TEST"}], baseline=baseline, market_state={}, gateway=None,
     ) is None
+
+
+@pytest.mark.parametrize("failure", [None, {"error": "busy"}, [{}], TimeoutError("disconnected")])
+@pytest.mark.parametrize("during_setup", [True, False])
+def test_unavailable_positions_cannot_infer_a_close(failure, during_setup):
+    responses = iter([failure] if during_setup else [[{"ticket": 123, "symbol": "T"}], failure])
+
+    class Gateway:
+        def history_deals_get(self, *args):
+            return []
+
+        def positions_get(self):
+            result = next(responses)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    result = run_wait_event(
+        WaitEventRequest(watch_for=[{"type": "position_closed"}], max_wait_seconds=5),
+        gateway=Gateway(),
+    )
+    assert "open positions" in result["error"]
+    assert not result.get("matched_event")

@@ -13,7 +13,6 @@ from typing import (
 )
 
 from mtdata.core.data.wait_events.ticks import (
-    _coerce_rows,
     _datetime_epoch_millis,
     _finite_number,
     _first_int,
@@ -21,6 +20,7 @@ from mtdata.core.data.wait_events.ticks import (
     _mt5_millis_to_utc,
     _normalize_optional_utc_datetime,
     _normalize_utc_datetime,
+    _require_gateway_rows,
     _row_float,
     _row_int,
     _row_value,
@@ -77,15 +77,15 @@ def _seed_account_history_state(
 ) -> Dict[str, Any]:
     seed_from_utc = started_at_utc - timedelta(seconds=_ACCOUNT_HISTORY_SEED_LOOKBACK_SECONDS)
     try:
-        rows = fetch_impl(
+        rows = _require_gateway_rows(fetch_impl(
             _to_server_query_dt(seed_from_utc),
             _to_server_query_dt(started_at_utc),
-        )
+        ))
     except Exception as exc:
         return {"error": f"Failed to fetch {label}: {exc}"}
     seen_keys: set[tuple[Any, ...]] = set()
     watermark: Optional[tuple[Any, ...]] = None
-    for row in _coerce_rows(rows):
+    for row in rows:
         row_key = _account_history_row_key(row, row_kind=row_kind)
         if row_key is not None:
             seen_keys.add(row_key)
@@ -130,7 +130,7 @@ def _collect_new_account_history_rows(
     fetch_from_utc = _account_history_poll_from_utc(cursor_from_utc)
     observed_at_utc = _normalize_utc_datetime(observed_at_utc)
     try:
-        rows = _coerce_rows(
+        rows = _require_gateway_rows(
             fetch_impl(
                 _to_server_query_dt(fetch_from_utc),
                 _to_server_query_dt(observed_at_utc),

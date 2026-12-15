@@ -46,13 +46,13 @@ from mtdata.core.data.wait_events.market import (
 )
 from mtdata.core.data.wait_events.ticks import (
     _build_market_state,
-    _coerce_rows,
     _finite_number,
     _format_utc_iso,
     _market_symbols,
     _normalize_tick_rows,
     _normalize_utc_datetime,
     _refresh_market_state,
+    _require_gateway_rows,
     _row_float,
     _row_int,
     _row_value,
@@ -214,7 +214,7 @@ def run_wait_event_loop(  # noqa: C901
         return timeout_result
 
     baseline = (
-        _build_baseline(
+        _read_open_state(
             gateway,
             needs_orders=needs_orders,
             needs_positions=needs_positions,
@@ -222,6 +222,8 @@ def run_wait_event_loop(  # noqa: C901
         if needs_current_state
         else {}
     )
+    if "error" in baseline:
+        return baseline
     if (timeout_result := _timeout_if_expired()) is not None:
         return timeout_result
     market_state = _build_market_state(
@@ -523,18 +525,24 @@ def _run_candle_boundary_only(
         payload.update(quote_after_wait)
     return payload
 
-def _build_baseline(
+def _read_open_state(
     gateway: Any,
     *,
     needs_orders: bool,
     needs_positions: bool,
 ) -> Dict[str, Any]:
-    baseline: Dict[str, Any] = {}
-    if needs_orders:
-        baseline["orders"] = _coerce_rows(gateway.orders_get())
-    if needs_positions:
-        baseline["positions"] = _coerce_rows(gateway.positions_get())
-    return baseline
+    state: Dict[str, Any] = {}
+    for kind, needed in (("orders", needs_orders), ("positions", needs_positions)):
+        if not needed:
+            continue
+        try:
+            rows = _require_gateway_rows(getattr(gateway, f"{kind}_get")())
+            if any((_row_int(row, "ticket") or 0) <= 0 for row in rows):
+                raise ValueError("Missing or invalid ticket.")
+            state[kind] = rows
+        except Exception as exc:
+            return {"error": f"Failed to fetch open {kind}: {exc}"}
+    return state
 
 def _find_preexisting_match(
     *,
@@ -600,17 +608,10 @@ def _collect_snapshot(
         "baseline": baseline,
     }
 
-    if needs_orders:
-        try:
-            snapshot["orders"] = _coerce_rows(gateway.orders_get())
-        except Exception as exc:
-            return {"error": f"Failed to fetch open orders: {exc}"}
-
-    if needs_positions:
-        try:
-            snapshot["positions"] = _coerce_rows(gateway.positions_get())
-        except Exception as exc:
-            return {"error": f"Failed to fetch open positions: {exc}"}
+    state = _read_open_state(gateway, needs_orders=needs_orders, needs_positions=needs_positions)
+    if "error" in state:
+        return state
+    snapshot.update(state)
 
     if needs_history_deals:
         rows = _collect_new_account_history_rows(
