@@ -40,6 +40,29 @@ def test_same_symbol_proposal_uses_one_resolved_snapshot(portfolio):
     assert portfolio.order_calc_margin.call_args.args[3] == price
 
 
+@pytest.mark.parametrize(("margin", "expected"), [
+    (True, None), (-1, None), (np.inf, None), (np.nan, None), (0.0, 0.0), (250.0, 250.0),
+])
+def test_proposal_margin_requires_finite_nonnegative_evidence(portfolio, margin, expected):
+    portfolio.order_calc_margin.return_value = margin
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(
+        proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
+    ), portfolio)
+    assert result["proposed_trade"]["margin_required"] == expected
+
+
+def test_omitted_stale_proposal_does_not_publish_margin(portfolio):
+    portfolio.symbol_info_tick.side_effect = lambda symbol: SimpleNamespace(
+        bid=1.1, ask=1.11, time=int(time.time()) - 3600 * (symbol == "GBPUSD"),
+    )
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(
+        allow_partial=True, proposed_trade={"symbol": "GBPUSD", "side": "buy", "volume": 1},
+    ), portfolio)
+    assert result["proposed_trade"]["model_status"] == "unmodeled"
+    assert result["proposed_trade"]["margin_required"] is None
+    portfolio.order_calc_margin.assert_not_called()
+
+
 @pytest.mark.parametrize("responses", [
     [np.nan, np.nan], [0, 0], [True, -1], [-1, 1], [1e-40, -2e-40],
 ])

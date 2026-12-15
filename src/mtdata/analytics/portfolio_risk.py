@@ -842,17 +842,16 @@ def decompose_portfolio_risk(  # noqa: C901
         try:
             action = getattr(gateway, "ORDER_TYPE_BUY", 0) if proposed_side == "buy" else getattr(gateway, "ORDER_TYPE_SELL", 1)
             price = proposed_validated.get("mark_price")
-            if price is None:
+            if price is None or proposed_symbol in unusable_mark_symbols:
                 raise ValueError("proposed trade mark price is unavailable")
-            margin = gateway.order_calc_margin(
+            margin = finite_real(gateway.order_calc_margin(
                 action,
                 proposed_symbol,
                 proposed_volume,
                 float(price),
-            )
-            proposed_context["margin_required"] = (
-                float(margin) if margin is not None else None
-            )
+            ))
+            if margin is not None and margin >= 0.0:
+                proposed_context["margin_required"] = margin
         except Exception:
             proposed_context["margin_required"] = None
     account_context = {
