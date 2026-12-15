@@ -13,6 +13,10 @@ from mtdata.core.trading.use_cases.query import (
     run_trade_get_open,
     run_trade_get_pending,
 )
+from mtdata.utils.continuation import (
+    decode_continuation_cursor,
+    encode_continuation_cursor,
+)
 
 
 def _query(rows, *, pending=False, **options):
@@ -75,3 +79,17 @@ def test_read_and_analysis_counts_require_whole_observations(model, fields):
             with pytest.raises(ValueError):
                 model(**{field: invalid})
         assert getattr(model(**{field: "2.0"}), field) == 2
+
+
+@pytest.mark.parametrize("changes", [
+    {"last_ticket": True}, {"last_ticket": 1.5}, {"last_ticket": 2**64}, {"last_ticket": 0},
+    {"last_milliseconds": True}, {"last_milliseconds": "nan"}, {"issued_at": True},
+])
+def test_trade_query_rejects_invalid_cursor_keys(changes):
+    rows = [{"ticket": 2**64 - 1}, {"ticket": 2**64 - 2}]
+    payload = decode_continuation_cursor(
+        _query(rows, limit=1)["next_cursor"],
+        invalid_message="invalid", unsupported_version_message="version", expected_versions=1,
+    )
+    cursor = encode_continuation_cursor({**payload, **changes})
+    assert _query(rows, cursor=cursor)["error_code"] == "trade_query_invalid_cursor"

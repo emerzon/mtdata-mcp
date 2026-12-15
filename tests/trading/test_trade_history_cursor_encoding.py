@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from mtdata.core.trading.requests import TradeHistoryRequest
 from mtdata.core.trading.use_cases.history import (
     _decode_trade_history_cursor,
@@ -93,3 +95,21 @@ def test_trade_history_cursor_v2_round_trips_and_v1_remains_valid() -> None:
 
     assert _decode_trade_history_cursor(v2_cursor, request) == state
     assert _decode_trade_history_cursor(legacy_cursor, request) == state
+
+
+@pytest.mark.parametrize("changes", [
+    {"k": True}, {"k": 1.5}, {"k": "0"}, {"k": str(2**64)}, {"p": True}, {"p": 1.5},
+    {"m": False}, {"m": "-20"}, {"f": "2026-10-01"}, {"i": 1.5},
+])
+def test_malformed_continuation_fields_cannot_shift_history_boundary(changes):
+    request = TradeHistoryRequest()
+    start, end = _bounds()
+    raw = decode_continuation_cursor(
+        _encode_trade_history_cursor(
+            request, from_dt=start, to_dt=end, last_milliseconds=1_788_000_000_123.0,
+            last_ticket=2**64 - 1, position=1,
+        ),
+        invalid_message="invalid", unsupported_version_message="version", expected_versions=2,
+    )
+    with pytest.raises(ValueError, match="invalid trade-history"):
+        _decode_trade_history_cursor(encode_continuation_cursor({**raw, **changes}), request)

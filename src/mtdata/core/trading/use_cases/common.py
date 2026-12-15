@@ -18,7 +18,7 @@ from mtdata.core.trading.requests import TradePlaceRequest
 from mtdata.shared.error_envelope import normalize_error_payload
 from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import resolve_output_contract
-from mtdata.utils.coercion import round_finite
+from mtdata.utils.coercion import exact_integer, round_finite
 from mtdata.utils.journal_costs import normalize_deal_money
 from mtdata.utils.mt5 import mt5_adapter
 
@@ -962,6 +962,18 @@ def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(closed_positions, dict):
         out["closed_positions"] = _compact_close_preview_payload(closed_positions)
     return out
+
+
+def _trade_cursor_key(issued: Any, milliseconds: Any, ticket: Any) -> tuple[int, float, int]:
+    """Validate the shared trade key, including the undated-row sentinels."""
+    issued_at = exact_integer(issued)
+    last_ticket = validation._safe_int_ticket(ticket)
+    if last_ticket is None or isinstance(milliseconds, bool) or not 0 < issued_at < 253402300800:
+        raise ValueError("Invalid trade cursor key")
+    last_ms = float(milliseconds)
+    if last_ms != -1.0 and not 0 < last_ms <= 253402300800000:
+        raise ValueError("Invalid trade cursor time")
+    return issued_at, last_ms, last_ticket
 
 
 def _trade_event_seconds(df: Any, *fields: str, pd_module: Any) -> Any:

@@ -12,6 +12,7 @@ from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingReq
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
     _sort_close_positions,
+    _trade_cursor_key,
     _trade_event_seconds,
     _trade_rows_to_dataframe,
     logger,
@@ -172,13 +173,11 @@ def _decode_trade_query_cursor(
     if payload.get("scope") != _trade_query_cursor_scope(request, snapshot=snapshot):
         raise ValueError("cursor does not match the requested filters")
     try:
-        issued_at = int(payload["issued_at"])
-        last_milliseconds = float(payload["last_milliseconds"])
-        last_ticket = int(payload["last_ticket"])
-    except (KeyError, TypeError, ValueError) as exc:
+        issued_at, last_milliseconds, last_ticket = _trade_cursor_key(
+            payload["issued_at"], payload["last_milliseconds"], payload["last_ticket"],
+        )
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError("cursor contains invalid trade-query continuation state") from exc
-    if not math.isfinite(last_milliseconds):
-        raise ValueError("cursor contains invalid trade-query keyset state")
     check_cursor_issued_at(
         issued_at,
         max_age_seconds=_TRADE_QUERY_CURSOR_MAX_AGE_SECONDS,

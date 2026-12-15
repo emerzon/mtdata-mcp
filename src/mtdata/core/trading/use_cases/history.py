@@ -12,6 +12,7 @@ from mtdata.core.trading import validation
 from mtdata.core.trading.requests import TradeHistoryRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
+    _trade_cursor_key,
     _trade_event_seconds,
     _trade_rows_to_dataframe,
     logger,
@@ -22,6 +23,7 @@ from mtdata.shared.execution_logging import (
     log_operation_finish,
     log_operation_start,
 )
+from mtdata.utils.coercion import exact_integer
 from mtdata.utils.continuation import (
     check_cursor_issued_at,
     decode_continuation_cursor,
@@ -282,18 +284,20 @@ def _decode_trade_history_cursor(
             "cursor does not match the requested history kind, filters, time controls, or order"
         )
     try:
-        issued_at = int(payload[state_keys["issued_at"]])
+        issued_at, last_milliseconds, last_ticket = _trade_cursor_key(
+            payload[state_keys["issued_at"]],
+            payload[state_keys["last_milliseconds"]],
+            payload[state_keys["last_ticket"]],
+        )
         from_dt = datetime.fromisoformat(str(payload[state_keys["from"]]))
         to_dt = datetime.fromisoformat(str(payload[state_keys["to"]]))
-        last_milliseconds = float(payload[state_keys["last_milliseconds"]])
-        last_ticket = int(payload[state_keys["last_ticket"]])
-        position = int(payload[state_keys["position"]])
-    except (KeyError, TypeError, ValueError) as exc:
+        position = exact_integer(payload[state_keys["position"]])
+        if from_dt > to_dt or position < 1:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(
             "cursor contains invalid trade-history continuation state"
         ) from exc
-    if position < 1 or not math.isfinite(last_milliseconds):
-        raise ValueError("cursor contains invalid trade-history keyset state")
     check_cursor_issued_at(
         issued_at,
         max_age_seconds=_TRADE_HISTORY_CURSOR_MAX_AGE_SECONDS,
