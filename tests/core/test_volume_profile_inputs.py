@@ -46,6 +46,22 @@ def test_explicit_bucket_points_require_the_broker_point_not_the_trade_tick():
     assert compute_volume_profile([{"mid": 1}], cfg)["bucket_size"] == 0.001
 
 
+@pytest.mark.parametrize("digits, expected", [(0, 0), (2.5, None), (False, None), (16, None)])
+def test_successful_profile_exposes_verified_units_and_preserves_unknown_precision(digits, expected):
+    info = SimpleNamespace(point=0.01, digits=digits)
+    with (
+        patch.object(vp, "create_mt5_gateway"),
+        patch.object(vp, "_symbol_ready_guard", return_value=nullcontext((None, info))),
+        patch.object(vp, "_select_profile_rows", return_value={
+            "source": "ticks", "rows": [{"mid": 1.23, "time": "2026-01-05T12:00:00Z"}],
+        }),
+    ):
+        result = vp.compute_volume_profile_payload(symbol="TEST", bucket_points=1)
+    assert result["price_point"] == 0.01
+    assert result["price_digits"] == expected
+    assert result["poc"]["price"] == pytest.approx(1 if expected == 0 else 1.235)
+
+
 @pytest.mark.parametrize("source, kind, total, poc", [
     ("tick_volume", "tick_volume", 99, 100.5),
     ("real_volume", "real_volume", 360, 103.5),

@@ -21,6 +21,7 @@ from ..utils.mt5 import (
     MT5ConnectionError,
     ensure_mt5_connection_or_raise,
     resolve_public_symbol,
+    symbol_price_digits_optional,
     symbol_price_point,
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
@@ -28,7 +29,6 @@ from ..utils.time import _format_datetime_explicit, bar_close_epoch
 from ..utils.utils import (
     _parse_end_datetime,
     _parse_start_datetime,
-    _positive_float_attr,
     validate_historical_range,
 )
 from ..utils.volume_profile import (
@@ -90,13 +90,6 @@ def _m1_tick_count_unsupported_error(source: str) -> Dict[str, Any]:
 
 def _utc_now_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
-
-
-def _positive_int_attr(obj: Any, *names: str) -> Optional[int]:
-    value = _positive_float_attr(obj, *names)
-    if value is None:
-        return None
-    return int(value)
 
 
 def _window_days(start: Optional[str], end: Optional[str]) -> Optional[float]:
@@ -1183,7 +1176,7 @@ def compute_volume_profile_payload(  # noqa: C901
     with _symbol_ready_guard(symbol) as (err, info):
         if err:
             return {"error": err}
-        price_digits = _positive_int_attr(info, "digits")
+        price_digits = symbol_price_digits_optional(info)
         price_point = symbol_price_point(info)
     if bucket_points is not None and price_point is None:
         return build_error_payload(
@@ -1213,11 +1206,11 @@ def compute_volume_profile_payload(  # noqa: C901
     config.price_point = price_point
     config.price_digits = price_digits
     profile = compute_volume_profile(selected.get("rows", []), config)
+    profile["price_point"] = price_point
+    profile["price_digits"] = price_digits
     if profile.get("error"):
         profile["symbol"] = symbol
         profile.update(_profile_source_quality(selected.get("source")))
-        profile["price_point"] = price_point
-        profile["price_digits"] = price_digits
         profile["diagnostics"] = {
             **(selected.get("diagnostics") or {}),
             **(profile.get("diagnostics") or {}),
