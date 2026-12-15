@@ -63,3 +63,27 @@ def test_yearless_leap_day_is_the_last_observed_leap_day():
     for year in (2026, 2028):
         now = datetime(year, 1, 31, tzinfo=timezone.utc)
         assert svc.parse_finviz_publication_date("Feb-29", now=now).isoformat() == "2024-02-29"
+
+
+def test_calendar_buckets_follow_the_provider_day_and_do_not_lose_zero_actuals(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 8, 20, 2, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(svc, "datetime", Clock)
+    monkeypatch.setattr(svc, "get_economic_calendar", lambda **kw: {
+        "success": True, "items": [
+            {"event": "Pending", "date": "2026-08-19T00:00:00Z", "ticker": "USD", "actual": "-"},
+            {"event": "Reported", "date": "2026-08-19", "ticker": "USD", "actual": 0},
+            {"event": "Tomorrow", "date": "2026-08-20T00:00:00+08:00", "ticker": "USD"},
+            {"event": "Exact", "date": "2026-08-20T02:00:00Z", "ticker": "USD"},
+        ],
+    })
+    items = svc.FinvizNewsSource().fetch_calendar_candidates(20)
+    for context in (None, svc.InstrumentContext("EURUSD", "forex", "EUR", "USD", (), ())):
+        upcoming, recent = svc._split_calendar_events(items, context)
+        assert [item.title for item in upcoming] == ["Pending (USD)", "Tomorrow (USD)"]
+        assert upcoming[1].to_dict()["scheduled_at"] == "2026-08-20"
+        assert [item.title for item in recent] == ["Exact (USD)", "Reported (USD)"]
+        assert recent[1].summary == "Actual: 0"

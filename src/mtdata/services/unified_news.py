@@ -40,9 +40,12 @@ from .finviz import (
 )
 from .finviz.dates import (
     FINVIZ_CALENDAR_TIMEZONE,
-    finviz_timestamp_is_date_only,
+    parse_finviz_date_only_token,
     parse_finviz_datetime,
     parse_finviz_publication_date,
+)
+from .finviz.dates import (
+    finviz_timestamp_is_date_only as finviz_timestamp_is_date_only,
 )
 from .finviz.utils import finviz_calendar_impact, finviz_percent_value
 from .news_embeddings import get_news_embedding_service
@@ -534,7 +537,7 @@ class NewsSource(Protocol):
 
 
 def _safe_text(value: Any) -> str:
-    return str(normalize_news_text(str(value or "")) or "").strip()
+    return str(normalize_news_text(str(value if value is not None else "")) or "").strip()
 
 
 def _normalize_symbol(symbol: Optional[str]) -> Optional[str]:
@@ -716,7 +719,9 @@ def _economic_reference_date(
         return None
     try:
         month, day = int(match.group(1)), int(match.group(2))
-        event_date = scheduled_at.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).date()
+        event_date = parse_finviz_date_only_token(item.get("date")) or scheduled_at.astimezone(
+            ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
+        ).date()
         candidates = [
             datetime(year, month, day).date()
             for year in (event_date.year - 1, event_date.year, event_date.year + 1)
@@ -1074,22 +1079,17 @@ def _passes_related_gate(item: NewsItem, context: InstrumentContext) -> bool:
     return False
 
 
-def _passes_event_gate(
-    item: NewsItem,
-    context: InstrumentContext,
-    *,
-    require_future: bool,
-) -> bool:
-    event_time = item.event_time()
-    if item.kind != "economic_event" or event_time is None:
-        return False
-    now = datetime.now(timezone.utc)
-    if require_future:
-        if event_time <= now:
-            return False
-    elif event_time > now:
-        return False
+def _event_is_upcoming(item: NewsItem, now: datetime) -> Optional[bool]:
+    if item.kind != "economic_event" or item.scheduled_at is None:
+        return None
+    if item.timestamp_precision == "date_only":
+        today = now.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).date()
+        day = item.scheduled_at.date()
+        return day > today or (day == today and not item.metadata.get("has_actual"))
+    return item.scheduled_at > now
 
+
+def _matches_event_exposure(item: NewsItem, context: InstrumentContext) -> bool:
     event_for = _safe_text(item.metadata.get("event_for")).upper()
     if not event_for:
         return False
@@ -1107,6 +1107,22 @@ def _passes_event_gate(
         return event_for in _equity_calendar_currencies(context)
 
     return False
+
+
+def _split_calendar_events(
+    items: Iterable[NewsItem], context: Optional[InstrumentContext] = None,
+) -> tuple[List[NewsItem], List[NewsItem]]:
+    upcoming, recent = [], []
+    now = datetime.now(timezone.utc)
+    for item in items:
+        future = _event_is_upcoming(item, now)
+        if future is None or (context is not None and not _matches_event_exposure(item, context)):
+            continue
+        (upcoming if future else recent).append(item)
+    return (
+        _sort_events_by_impact_then_time(upcoming, upcoming=True)[:_DEFAULT_UPCOMING_BUCKET_SIZE],
+        _sort_events_by_impact_then_time(recent, upcoming=False)[:_DEFAULT_RECENT_EVENTS_SIZE],
+    )
 
 
 def _equity_calendar_currencies(context: InstrumentContext) -> set[str]:
@@ -2031,14 +2047,14 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                 raw_event_for = _safe_text(item.get("ticker"))
                 event_for = _normalize_event_for(raw_event_for)
                 impact = finviz_calendar_impact(item.get("importance")) or ""
-                scheduled_at = parse_finviz_datetime(item.get("date"), allow_fuzzy=True)
-                timestamp_precision = (
-                    "date_only"
-                    if finviz_timestamp_is_date_only(item.get("date"), scheduled_at)
-                    else "exact"
-                    if scheduled_at is not None
-                    else None
-                )
+                day = parse_finviz_date_only_token(item.get("date"))
+                if day is not None:
+                    # Preserve the calendar token for date ordering and serialization.
+                    scheduled_at = datetime.combine(day, datetime.min.time(), timezone.utc)
+                    timestamp_precision = "date_only"
+                else:
+                    scheduled_at = parse_finviz_datetime(item.get("date"), allow_fuzzy=True)
+                    timestamp_precision = "exact" if scheduled_at is not None else None
                 reference_date = _economic_reference_date(item, scheduled_at)
                 summary_parts = []
                 for display_key, item_key in (
@@ -2075,6 +2091,10 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                     metadata["reference"] = item["reference"]
                 if item.get("calendarId") is not None:
                     metadata["calendar_id"] = item["calendarId"]
+                if day is not None:
+                    metadata["has_actual"] = _safe_text(item.get("actual")).lower() not in {
+                        "", "-", "n/a", "none", "null",
+                    }
                 out.append(
                     NewsItem(
                         title=f"{release}{f' ({event_for})' if event_for else ''}",
@@ -2467,14 +2487,9 @@ class NewsAggregator:
                 list(related_candidates) + promoted_general_candidates,
                 context,
             )
-            upcoming_candidates: List[NewsItem] = []
-            recent_candidates: List[NewsItem] = []
+            upcoming_events, recent_events = _split_calendar_events(related_pool, context)
             filtered_related: List[NewsItem] = []
             for item in related_pool:
-                if _passes_event_gate(item, context, require_future=True):
-                    upcoming_candidates.append(item)
-                if _passes_event_gate(item, context, require_future=False):
-                    recent_candidates.append(item)
                 if item.kind == "economic_event":
                     continue
                 if not _passes_related_gate(item, context):
@@ -2482,17 +2497,6 @@ class NewsAggregator:
                 threshold = 0.55 if item.kind != "direct_symbol" else 0.2
                 if item.relevance_score >= threshold:
                     filtered_related.append(item)
-            upcoming_candidates = _sort_events_by_impact_then_time(
-                upcoming_candidates,
-                upcoming=True,
-            )
-            upcoming_events = upcoming_candidates[:_DEFAULT_UPCOMING_BUCKET_SIZE]
-            upcoming_keys = {item.dedupe_key() for item in upcoming_candidates}
-            recent_candidates = _sort_events_by_impact_then_time(
-                recent_candidates,
-                upcoming=False,
-            )
-            recent_events = recent_candidates[:_DEFAULT_RECENT_EVENTS_SIZE]
             filtered_related.sort(
                 key=lambda item: (
                     item.relevance_score,
@@ -2511,11 +2515,7 @@ class NewsAggregator:
                     ),
                     reverse=True,
                 )
-            eligible_related = [
-                item
-                for item in filtered_related
-                if item.dedupe_key() not in upcoming_keys
-            ]
+            eligible_related = filtered_related
             direct_recent = sorted(
                 (item for item in eligible_related if item.kind == "direct_symbol"),
                 key=lambda item: (
@@ -2578,34 +2578,12 @@ class NewsAggregator:
             ]
         else:
             global_calendar = _score_then_dedupe_items(calendar_candidates)
-            current_time = datetime.now(timezone.utc)
-            upcoming_events = _sort_events_by_impact_then_time(
-                [
-                    item for item in global_calendar
-                    if item.kind == "economic_event"
-                    and item.event_time() is not None
-                    and item.event_time() > current_time
-                ],
-                upcoming=True,
-            )[:_DEFAULT_UPCOMING_BUCKET_SIZE]
-            recent_events = _sort_events_by_impact_then_time(
-                [
-                    item for item in global_calendar
-                    if item.kind == "economic_event"
-                    and item.event_time() is not None
-                    and item.event_time() <= current_time
-                ],
-                upcoming=False,
-            )[:_DEFAULT_RECENT_EVENTS_SIZE]
+            upcoming_events, recent_events = _split_calendar_events(global_calendar)
 
         general_news = _sort_news_for_display(general_pool[:general_bucket_size])
         related_news = _sort_news_for_display(related_news)
         market_context = _sort_news_for_display(market_context)
         impact_news = _sort_news_for_display(impact_news)
-        recent_events = _sort_events_by_impact_then_time(
-            recent_events,
-            upcoming=False,
-        )
         selected_general_counts = Counter(item.provider for item in general_news)
         selected_related_counts = Counter(item.provider for item in related_news)
         selected_context_counts = Counter(item.provider for item in market_context)
