@@ -41,3 +41,15 @@ def test_horizons_use_the_same_terminal_bar_even_after_a_gap():
     result = _cone(close, "1,3")
     assert result["error_code"] == "insufficient_data"
     assert result["details"]["unavailable_horizons"] == [1, 3]
+
+
+def test_percentile_labels_preserve_distinct_requested_levels():
+    item = _cone(np.linspace(100, 120, 120), percentiles="50,50.00001,50.00002")["items"][0]
+    assert list(item["cone"]) == ["p50", "p50.00001", "p50.00002"]
+
+
+def test_nonfinite_percentile_fails_before_market_access():
+    with patch.object(diagnostics, "create_mt5_gateway") as gateway:
+        result = diagnostics.volatility_term_structure.__wrapped__("TEST", percentiles="50,nan")
+    gateway.assert_not_called()
+    assert result["error_code"] == "invalid_parameter"

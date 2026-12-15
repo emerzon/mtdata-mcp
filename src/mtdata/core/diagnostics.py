@@ -1080,7 +1080,7 @@ def volatility_term_structure(
                 valid_values={"percentiles": "0 < p < 100"},
                 example="--percentiles 10,25,50,75,90",
             )
-        if any(value <= 0.0 or value >= 100.0 for value in percentile_values):
+        if any(not 0.0 < value < 100.0 for value in percentile_values):
             return build_error_payload(
                 "percentiles must be strictly between 0 and 100.",
                 code="invalid_parameter",
@@ -1160,7 +1160,7 @@ def volatility_term_structure(
                     (distribution <= current).mean() * 100.0
                 )
                 cone: Optional[Dict[str, float]] = {
-                    f"p{int(value) if float(value).is_integer() else value:g}": round(
+                    f"p{int(value) if value.is_integer() else value}": round(
                         float(np.percentile(distribution.to_numpy(dtype=float), value)),
                         8,
                     )
