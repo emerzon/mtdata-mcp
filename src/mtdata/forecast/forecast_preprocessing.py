@@ -21,6 +21,7 @@ from ..utils.indicators import (
 from ..utils.indicators import (
     _parse_ti_specs as _parse_ti_specs_util,
 )
+from ..utils.ohlcv import observed_real
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .exceptions import UnknownFeatureColumnError
 from .target_builder import _log_return_array
@@ -45,7 +46,7 @@ _BASE_EXCLUDE_COLUMNS = {
 
 def _safe_log_return_series(values: pd.Series) -> pd.Series:
     """Feature-engineering log returns with canonical invalid-price masking."""
-    numeric = pd.to_numeric(values, errors="coerce").astype(float)
+    numeric = observed_real(values).astype(float)
     out = _log_return_array(numeric.to_numpy(dtype=float), k=1)
     return pd.Series(out, index=numeric.index, dtype=float)
 

@@ -72,6 +72,14 @@ def test_temporal_range_excludes_inverted_or_inconsistent_extremes_independently
         assert stats["return_observations"] == 5
 
 
+def test_log_win_rate_keeps_small_real_gains_at_large_price_scales():
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(60) * 60, "open": 1e280, "close": np.nextafter(1e280, np.inf),
+    })
+    result = _analyze(frame, group_by="hour", detail="full", return_basis="bar_open", return_mode="log")
+    assert result["best"]["win_rate_pct"] == 100
+
+
 @pytest.mark.parametrize("detail", ["full", "standard", "compact", "summary"])
 @pytest.mark.parametrize("group_by", ["hour", "all"])
 def test_temporal_best_uses_unrounded_means_even_on_an_empty_page(detail, group_by):

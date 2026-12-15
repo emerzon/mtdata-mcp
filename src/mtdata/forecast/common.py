@@ -45,6 +45,7 @@ from ..shared.symbols import (
 )
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.freshness import is_standard_weekend_closure, standard_weekend_window
+from ..utils.ohlcv import paired_returns
 from ..utils.time import bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
 
@@ -141,23 +142,19 @@ def build_ci_diagnostics(
     return {"diagnostics": {"ci": ci_diag}}
 
 
-def log_returns_from_prices(prices: np.ndarray, eps: float = 1e-12) -> np.ndarray:
-    """Compute consecutive log-returns from a price array."""
+def log_returns_from_prices(prices: np.ndarray, eps: float = math.ulp(0.0)) -> np.ndarray:
+    """Compute consecutive log returns, flooring positive prices only by explicit request."""
     arr = np.asarray(prices, dtype=float).ravel()
     if arr.size < 2:
         return np.array([], dtype=float)
-    try:
-        eps_value = float(eps)
-    except Exception as exc:
-        raise ValueError("eps must be a positive finite number") from exc
-    if not math.isfinite(eps_value) or eps_value <= 0.0:
+    eps_value = finite_real(eps)
+    if eps_value is None or eps_value <= 0.0:
         raise ValueError("eps must be a positive finite number")
     finite = arr[np.isfinite(arr)]
     if finite.size and np.any(finite <= 0.0):
         raise ValueError("prices must contain only positive values")
-    with np.errstate(divide='ignore', invalid='ignore'):
-        rets = np.diff(np.log(np.clip(arr, eps_value, None)))
-    return np.asarray(rets, dtype=float)
+    arr = np.where(np.isfinite(arr), np.maximum(arr, eps_value), np.nan)
+    return paired_returns(arr[1:], arr[:-1], log=True)
 
 
 def _normalize_weights(weights: Any, size: int, *, clip_negative: bool = True) -> Optional[np.ndarray]:

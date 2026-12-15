@@ -44,7 +44,12 @@ from ..utils.mt5 import (
     resolve_public_symbol,
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
-from ..utils.ohlcv import observed_bar_range, observed_real, select_bar_volume
+from ..utils.ohlcv import (
+    observed_bar_range,
+    observed_real,
+    paired_returns,
+    select_bar_volume,
+)
 from ..utils.sessions import (
     market_session_label as _market_session_label,
 )
@@ -1391,14 +1396,9 @@ def temporal_analyze(  # noqa: C901
                 denominator = close.shift(1)
                 return_definition = "current close divided by previous available close"
                 session_gap_policy = "included_in_the_destination_bar_return"
-            denominator = denominator.where(np.isfinite(denominator) & denominator.ne(0))
-            if return_mode_value == "log":
-                numerator_safe = close.where(close > 0)
-                denominator_safe = denominator.where(denominator > 0)
-                ret = (np.log(numerator_safe) - np.log(denominator_safe)) * 100.0
-            else:
-                ret = ((close / denominator) - 1.0) * 100.0
-            df["__return"] = ret.where(np.isfinite(ret))
+            with np.errstate(over="ignore"):
+                ret = paired_returns(close.to_numpy(), denominator.to_numpy(), log=return_mode_value == "log") * 100
+            df["__return"] = np.where(np.isfinite(ret), ret, np.nan)
             df["__session_gap"] = False
             if return_basis_value != "bar_open":
                 df["__session_gap"] = _session_gap_mask(

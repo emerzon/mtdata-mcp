@@ -9,6 +9,7 @@ from ..utils.coercion import exact_integer
 from ..utils.indicators import _apply_ta_indicators
 from ..utils.indicators import _parse_ti_specs as _parse_ti_specs_util
 from ..utils.market_metadata import TICK_VOLUME_UNIT
+from ..utils.ohlcv import paired_returns
 
 logger = logging.getLogger(__name__)
 
@@ -87,22 +88,7 @@ def _log_return_array(prices: np.ndarray, k: int = 1) -> np.ndarray:
     y = np.full(prices.shape, np.nan, dtype=float)
     if prices.size <= k:
         return y
-    current = prices[k:]
-    previous = prices[:-k]
-    valid = (
-        np.isfinite(current)
-        & np.isfinite(previous)
-        & (current > 0.0)
-        & (previous > 0.0)
-    )
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        # Nearby prices can have identical rounded logs. For extreme ratios,
-        # subtracting logs avoids overflow and a relative change rounded to -1.
-        change = (current - previous) / previous
-        values = np.where(
-            np.abs(change) <= 0.5, np.log1p(change), np.log(current) - np.log(previous)
-        )
-    y[k:] = np.where(valid, values, np.nan)
+    y[k:] = paired_returns(prices[k:], prices[:-k], log=True)
     return y
 
 
@@ -113,17 +99,7 @@ def _simple_return_array(values: np.ndarray, k: int = 1) -> np.ndarray:
     y = np.full(values.shape, np.nan, dtype=float)
     if values.size <= k:
         return y
-    current = values[k:]
-    previous = values[:-k]
-    valid = (
-        np.isfinite(current)
-        & np.isfinite(previous)
-        & (previous != 0.0)
-    )
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        returns = (current - previous) / previous
-        returns = np.where(np.isfinite(returns), returns, current / previous - 1.0)
-    y[k:] = np.where(valid & np.isfinite(returns), returns, np.nan)
+    y[k:] = paired_returns(values[k:], values[:-k], log=False)
     return y
 
 

@@ -17,6 +17,23 @@ def observed_real(values: pd.Series) -> pd.Series:
     )
 
 
+def paired_returns(current: np.ndarray, previous: np.ndarray, *, log: bool) -> np.ndarray:
+    """Keep aligned returns across nearby, tiny and extreme finite observations."""
+    valid = np.isfinite(current) & np.isfinite(previous) & (previous != 0)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        change = (current - previous) / previous
+        if log:
+            valid &= (current > 0) & (previous > 0)
+            # Logs of nearby prices may round to the same number. Far from
+            # zero, use the log difference to avoid overflowing the ratio.
+            result = np.where(
+                np.abs(change) <= 0.5, np.log1p(change), np.log(current) - np.log(previous),
+            )
+        else:
+            result = np.where(np.isfinite(change), change, current / previous - 1.0)
+    return np.where(valid & np.isfinite(result), result, np.nan)
+
+
 def observed_bar_range(frame: pd.DataFrame) -> pd.Series:
     """Use ordered finite extremes consistent with each available body price."""
     high = observed_real(frame["high"]).astype(float)

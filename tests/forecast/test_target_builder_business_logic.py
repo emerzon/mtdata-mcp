@@ -308,6 +308,19 @@ def test_returns_preserve_small_nonzero_bases_and_extreme_price_changes():
     np.testing.assert_allclose(log_returns[2:], [-400 * np.log(10), 400 * np.log(10)])
 
 
+def test_log_return_targets_and_calibration_agree_across_scales_and_gaps():
+    from mtdata.forecast.common import log_returns_from_prices
+
+    prices = np.array([1e-300, 2e-300, 1e300, np.nextafter(1e300, np.inf), -np.inf, 1.0])
+    result = log_returns_from_prices(prices)
+    np.testing.assert_equal(result, tb._log_return_array(prices)[1:])
+    assert result[0] == pytest.approx(np.log(2))
+    assert result[1] == pytest.approx(np.log(1e300) - np.log(2e-300))
+    assert result[2] > 0
+    assert np.isnan(result[3:]).all()
+    assert log_returns_from_prices(prices[:2], eps=1e-12)[0] == 0
+
+
 def test_simple_return_transforms_mask_zero_denominators():
     df = pd.DataFrame({"close": [100.0, 0.0, 50.0]})
 
