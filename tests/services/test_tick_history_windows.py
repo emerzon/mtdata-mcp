@@ -170,3 +170,18 @@ def test_tick_vwap_needs_positive_weight_on_a_priced_event(history):
     ]
     vol = history(lambda *args: events, limit=2, format="stats")["stats"]["volume"]
     assert vol["vwap_mid"] is vol["vwap_last"] is None
+
+
+@pytest.mark.parametrize("mode", ["stats", "summary", "full_rows", "rows"])
+def test_subsecond_tick_timing_preserves_exact_broker_milliseconds(history, mode):
+    events = [
+        {"time_msc": 1735689600999 + offset, "bid": 1., "ask": 2., "flags": 24, "volume": 3}
+        for offset in (0, 1, 1, 2)
+    ]
+    result = history(lambda *args: events, limit=4, format=mode)
+    assert result["duration_seconds"] == 0.002
+    assert result["tick_rate_per_second"] == 2000
+    if mode == "stats":
+        assert result["stats"]["volume"]["per_second"] == 6000
+    if mode == "full_rows":
+        assert [row["tick_gap_ms"] for row in result["data"]] == [None, 1., 0., 1.]

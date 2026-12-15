@@ -2,6 +2,7 @@ import math
 import time
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
+from decimal import Decimal
 from numbers import Real
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
@@ -1224,10 +1225,17 @@ def fetch_ticks(  # noqa: C901
             "mid": midpoints,
             "spread": spreads,
         })
+        # Subtract the broker's decimal clocks before converting the elapsed
+        # interval to float. Two nearby Unix floats can lose part of a millisecond.
+        duration_seconds = float(Decimal(str(_epochs[-1])) - Decimal(str(_epochs[0])))
+        tick_rate_per_second = original_count / duration_seconds if duration_seconds > 0 else None
         if full_rows:
             tick_gap_ms: List[Optional[float]] = [None]
-            for idx in range(1, len(_epochs)):
-                tick_gap_ms.append(float((_epochs[idx] - _epochs[idx - 1]) * 1000.0))
+            previous = Decimal(str(_epochs[0]))
+            for epoch in _epochs[1:]:
+                current = Decimal(str(epoch))
+                tick_gap_ms.append(float((current - previous) * 1000))
+                previous = current
             df_ticks["time_epoch"] = [
                 int(epoch) if float(epoch).is_integer() else float(epoch)
                 for epoch in _epochs
@@ -1493,12 +1501,6 @@ def fetch_ticks(  # noqa: C901
 
         def _compact_summary_from_ticks() -> Dict[str, Any]:
             df_stats = df_ticks
-            start_epoch = float(df_stats["__epoch"].iloc[0])
-            end_epoch = float(df_stats["__epoch"].iloc[-1])
-            duration_seconds = float(max(0.0, end_epoch - start_epoch))
-            tick_rate_per_second = (
-                float(len(df_stats) / duration_seconds) if duration_seconds > 0 else None
-            )
             spread = pd.to_numeric(
                 df_stats["spread"].where(df_stats["spread_sample_eligible"]),
                 errors="coerce",
@@ -1617,13 +1619,6 @@ def fetch_ticks(  # noqa: C901
                 return _normalize_tick_missing_values(out)
 
             df_stats = df_ticks
-
-            start_epoch = float(df_stats["__epoch"].iloc[0])
-            end_epoch = float(df_stats["__epoch"].iloc[-1])
-            duration_seconds = float(max(0.0, end_epoch - start_epoch))
-            tick_rate_per_second = (
-                float(len(df_stats) / duration_seconds) if duration_seconds > 0 else None
-            )
 
             timezone = display_timezone_label(
                 use_client_tz=_use_ctz,
@@ -1993,7 +1988,6 @@ def fetch_ticks(  # noqa: C901
                 spread = spreads[i] if snapshot_spread_valid else None
                 spread_points = _tick_spread_points(spread, price_point)
                 spread_pct = _tick_spread_pct(spread, mid)
-                gap_ms = None if i <= 0 else float((_epochs[i] - _epochs[i - 1]) * 1000.0)
                 values.extend(
                     [
                         float(mid) if mid is not None else None,
@@ -2008,7 +2002,7 @@ def fetch_ticks(  # noqa: C901
                         if spread_points is not None
                         else None
                     )
-                values.extend([spread_pct, gap_ms])
+                values.extend([spread_pct, tick_gap_ms[i]])
             values.append(_round_price_value(_finite_or_none(lasts[i]), price_digits))
             values.append(_finite_or_none(volumes[i]))
             values.append(_finite_or_none(volumes_real[i]))
