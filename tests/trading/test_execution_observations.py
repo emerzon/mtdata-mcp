@@ -33,6 +33,18 @@ def test_invalid_pending_order_codes_do_not_establish_guardrail_direction(code):
     assert validation._pending_order_side(code) is None
 
 
+@pytest.mark.parametrize("mask", [1.5, True, -1, float("inf"), 4, 2**32 + 1])
+def test_invalid_or_passive_only_masks_do_not_promote_a_market_fill_policy(mask):
+    broker = SimpleNamespace(SYMBOL_FILLING_RETURN=4, SYMBOL_FILLING_FOK=1)
+    info = SimpleNamespace(filling_mode=mask)
+    assert validation._candidate_fill_modes(broker, info) == [1, 0, 2]
+
+
+def test_symbol_fok_flag_works_without_optional_adapter_constants():
+    info = SimpleNamespace(filling_mode=1)
+    assert validation._candidate_fill_modes(SimpleNamespace(), info) == [0, 1, 2]
+
+
 @pytest.mark.parametrize("section,field", [
     ("account", "trade_allowed"), ("account", "trade_expert"), ("terminal", "connected"),
     ("terminal", "tradeapi_disabled"), ("terminal", "trade_allowed"),

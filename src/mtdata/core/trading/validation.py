@@ -12,7 +12,7 @@ from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
 from ...utils.coercion import coerce_finite_float, coerce_scalar, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_LIVE_SECONDS
-from ...utils.mt5_enums import deal_entry_action, trade_direction
+from ...utils.mt5_enums import deal_entry_action, symbol_filling_modes, trade_direction
 from ...utils.quote import (
     positive_quote_value,
     tick_age_error,
@@ -493,37 +493,12 @@ def _market_fill_observation(mt5: Any, result: Any, requested: float) -> Dict[st
 def _candidate_fill_modes(mt5: Any, symbol_info: Any = None) -> list[int]:
     """Return deduplicated fill-mode candidates with stable MT5-compatible fallbacks."""
     fill_modes: list[int] = []
-    preferred_fill_mode = None
-    if symbol_info is not None:
-        try:
-            raw_fill_mode = getattr(symbol_info, "filling_mode", None)
-        except Exception:
-            raw_fill_mode = None
-        if isinstance(raw_fill_mode, (int, float)) and not isinstance(raw_fill_mode, bool):
-            preferred_fill_mode = int(raw_fill_mode)
-
-    if preferred_fill_mode is not None:
-        for symbol_attr, fill_attr, default in (
-            ("SYMBOL_FILLING_FOK", "ORDER_FILLING_FOK", 0),
-            ("SYMBOL_FILLING_IOC", "ORDER_FILLING_IOC", 1),
-            ("SYMBOL_FILLING_RETURN", "ORDER_FILLING_RETURN", 2),
-        ):
-            symbol_flag = _safe_int_attr(mt5, symbol_attr, None)
-            fill_mode = _safe_int_attr(mt5, fill_attr, default)
-            if (
-                symbol_flag is not None
-                and symbol_flag > 0
-                and (preferred_fill_mode & symbol_flag) == symbol_flag
-                and fill_mode not in fill_modes
-            ):
-                fill_modes.append(fill_mode)
-
-    for fill_attr, default in (
-        ("ORDER_FILLING_IOC", 1),
-        ("ORDER_FILLING_FOK", 0),
-        ("ORDER_FILLING_RETURN", 2),
-    ):
-        fill_mode = _safe_int_attr(mt5, fill_attr, default)
+    # BOC (bit 4) is passive-only. RETURN is an order policy, not a symbol flag.
+    supported = symbol_filling_modes(_safe_int_attr(symbol_info, "filling_mode", 0))
+    defaults = {"IOC": 1, "FOK": 0, "RETURN": 2}
+    preferred = [name for name in supported if name in defaults]
+    for name in [*preferred, *defaults]:
+        fill_mode = _safe_int_attr(mt5, f"ORDER_FILLING_{name}", defaults[name])
         if fill_mode not in fill_modes:
             fill_modes.append(fill_mode)
     return fill_modes
