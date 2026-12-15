@@ -159,6 +159,8 @@ def test_ensemble_preserves_dissent_when_confirmation_eliminates_a_state():
     )
     assert result["series"]["state"] == [0, 0, 0, 0]
     assert result["ensemble_info"]["centroid_index_by_state"] == [1, 0]
+    assert result["historical_labels_are_retrospective"] is True
+    assert result["params_used"]["state_probability_alignment"] == "pre_confirmation_vote_shares"
     assert result["series"]["state_probabilities"][2] == [0.2, 0.8]
     assert result["current_regime"]["regime_confidence"] == 0.725
 
