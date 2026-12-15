@@ -30,3 +30,17 @@ def test_identically_titled_bulletins_require_compatible_publication_times():
     rows.extend(svc.NewsItem("Market update", "finviz", "wire", publication_date=day)
                 for day in ("2026-08-01", "2026-08-02"))
     assert svc._dedupe_items(rows) == [rows[0], *rows[2:]]
+
+
+def test_deduplication_accumulates_all_sources_when_the_preferred_story_changes():
+    sources = ["finviz", "ycnbc", "mt5"]
+    rows = [
+        svc.NewsItem("Rate decision", name, name, url=f"https://example.org/{name}", importance_score=i)
+        for i, name in enumerate(sources)
+    ]
+    [winner] = svc._dedupe_items(rows)
+    assert winner.provider == "mt5"
+    assert winner.metadata["also_reported_by"] == [
+        {"provider": name, "source": name} for name in sorted(sources)
+    ]
+    assert winner.metadata["alternate_urls"] == [row.url for row in rows[:2]]

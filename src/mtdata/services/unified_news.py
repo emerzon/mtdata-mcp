@@ -1431,6 +1431,11 @@ def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
             for candidate in (existing, item)
             if str(candidate.provider or "").strip() or str(candidate.source or "").strip()
         }
+        for candidate in (existing, item):
+            for report in candidate.metadata.get("also_reported_by") or []:
+                if isinstance(report, dict):
+                    reporters.add((_safe_text(report.get("provider")), _safe_text(report.get("source"))))
+        reporters.discard(("", ""))
         if len(reporters) > 1:
             preferred.metadata["also_reported_by"] = [
                 {"provider": provider, "source": source}
