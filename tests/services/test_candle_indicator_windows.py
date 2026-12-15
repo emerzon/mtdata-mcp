@@ -124,3 +124,24 @@ def test_historical_filter_keeps_warmup_but_cannot_read_past_the_last_requested_
     assert [row["time"] for row in result["data"]] == list(rates["time"][6:11])
     assert result["data"][0]["close_dn"] == pytest.approx(rates["close"][5:8].mean())
     assert result["data"][-1]["close_dn"] == pytest.approx(rates["close"][9:11].mean())
+
+
+@pytest.mark.parametrize("spec", [
+    "vfi", "vfi(130)", "hma(250)", "donchian(lower_length=20,upper_length=240)",
+    "stoch(k=14,smooth_k=250)", "sma(10,offset=250)", "macd(fast=12,220,9)",
+])
+def test_short_output_has_enough_history_for_bound_indicator_periods(spec):
+    needed = candles._estimate_warmup_bars(spec)
+    rates = _history(needed + 2)
+    rates["tick_volume"] = np.random.default_rng(2).integers(10, 500, len(rates))
+    result, read = _fetch(rates, limit=2, indicators=spec)
+    assert result.get("success"), result
+    assert [row["time"] for row in result["data"]] == list(rates["time"][-2:])
+    read.assert_called_once()
+
+
+@pytest.mark.parametrize("spec", ["donchian(upper_length=2.5)", "stoch(smooth_k=0)", "ichimoku(kijun=-1)"])
+def test_invalid_named_lookback_fails_before_candle_fetch(spec):
+    result, read = _fetch(_history(), indicators=spec)
+    assert result["error_code"] == "invalid_indicator_parameter"
+    read.assert_not_called()

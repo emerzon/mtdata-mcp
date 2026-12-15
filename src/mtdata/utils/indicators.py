@@ -40,6 +40,11 @@ _TA_PERIOD_PARAMETER_NAMES = frozenset(
         "smooth_k",
         "timeperiod",
         "window",
+        "atr_length", "lensig", "max_lookback", "min_lookback", "p", "q", "lower_length",
+        "upper_length", "bars", "high_length", "low_length", "tenkan", "kijun", "senkou",
+        "rvi_length", "roc1", "roc2", "roc3", "roc4", "sma1", "sma2", "sma3", "sma4",
+        "swma_length", "bb_length", "kc_length", "mom_length", "mom_smooth", "tclength",
+        "fastk", "fastd", "rsi_length", "medium",
     }
 )
 _TA_LENGTH_ALIASES = ("period", "timeperiod", "window")
@@ -562,7 +567,7 @@ def _validate_ta_indicator_parameters(
     indicator: str,
     values: Dict[str, Any],
     *,
-    available_rows: int,
+    available_rows: Optional[int] = None,
 ) -> None:
     """Reject invalid or impossible explicit rolling-window parameters."""
     for name, raw_value in values.items():
@@ -582,7 +587,7 @@ def _validate_ta_indicator_parameters(
                 f"Indicator '{indicator}' parameter '{name}' must be a whole "
                 f"number of bars; received {raw_value!r}."
             )
-        if numeric > available_rows:
+        if available_rows is not None and numeric > available_rows:
             raise ValueError(
                 f"Indicator '{indicator}' parameter '{name}' requests {raw_value} bars, "
                 f"but only {available_rows} input rows are available. Request more history "
@@ -887,62 +892,33 @@ def _estimate_warmup_bars(ti_spec: Optional[str]) -> int:
     specs = _parse_ti_specs(ti_spec)
     for name, args, kwargs in specs:
         lname = _normalize_ta_indicator_name(name)
-        kwargs = _canonicalize_ta_period_kwargs(lname, kwargs)
-        def geti(key, default):
-            if key in kwargs:
-                try:
-                    return int(kwargs[key])
-                except Exception:
-                    return default
-            if args:
-                try:
-                    return int(args[0])
-                except Exception:
-                    return default
-            return default
-        warm = 0
+        if lname == "vwap" or not _is_available_ta_indicator(lname):
+            max_warmup = max(max_warmup, 50 * _FINITE_WINDOW_WARMUP_MULTIPLIER)
+            continue
+        # Bind exactly as the calculation will, including a positional
+        # argument following explicit named parameters.
+        _, _, explicit = _prepare_ta_indicator_parameters(lname, args, kwargs)
+        _validate_ta_indicator_parameters(lname, explicit)
+        periods = [int(v) for k, v in explicit.items() if k in _TA_PERIOD_PARAMETER_NAMES]
+        warm = max(periods, default=0)
         multiplier = _FINITE_WINDOW_WARMUP_MULTIPLIER
         if lname == "sma":
-            warm = geti("length", 14)
+            warm = int(explicit.get("length", 14))
         elif lname in _RECURSIVE_INDICATORS:
-            warm = geti("length", 14)
+            warm = max(warm, int(explicit.get("length", 14)))
             multiplier = _RECURSIVE_WARMUP_MULTIPLIER
         elif lname == "macd":
-            # Accept both short names and pandas_ta-style *_period kwargs.
-            fast = kwargs.get(
-                "fast",
-                kwargs.get("fast_period", args[0] if len(args) > 0 else 12),
-            )
-            slow = kwargs.get(
-                "slow",
-                kwargs.get("slow_period", args[1] if len(args) > 1 else 26),
-            )
-            signal = kwargs.get(
-                "signal",
-                kwargs.get("signal_period", args[2] if len(args) > 2 else 9),
-            )
-            try:
-                warm = max(int(fast), int(slow), int(signal))
-            except Exception:
-                warm = 26
+            warm = max(int(explicit.get("slow", 26)), int(explicit.get("signal", 9)))
             multiplier = _RECURSIVE_WARMUP_MULTIPLIER
         elif lname == "stoch":
-            k = kwargs.get("k", args[0] if len(args) > 0 else 14)
-            d = kwargs.get("d", args[1] if len(args) > 1 else 3)
-            s = kwargs.get("smooth", args[2] if len(args) > 2 else 3)
-            try:
-                warm = int(k) + int(d) + int(s)
-            except Exception:
-                warm = 20
+            warm = sum(int(explicit.get(k, default)) for k, default in (("k", 14), ("d", 3), ("smooth_k", 3)))
         elif lname == "bbands":
-            length = kwargs.get("length", args[0] if len(args) > 0 else 20)
-            try:
-                warm = int(length)
-            except Exception:
-                warm = 20
+            warm = int(explicit.get("length", 20))
+        elif lname == "vfi":
+            warm = max(int(explicit.get("length", 130)), 50)
         else:
-            warm = 50
-        candidate = max(int(warm * multiplier), 50)
+            warm = max(warm, 50)
+        candidate = max(warm * multiplier, 50) + int(explicit.get("offset", 0))
         if candidate > max_warmup:
             max_warmup = candidate
     return max_warmup
