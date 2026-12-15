@@ -147,3 +147,15 @@ def test_volume_spike_uses_one_complete_source_for_current_and_baseline(bad):
     spec["source"] = "volume_real"
     assert market._evaluate_volume_spike(spec, {"ticks": rows}) is None
     assert ticks._volume_metric_for_ticks(rows, source="volume_real") is None
+
+
+def test_volume_bins_partition_boundary_ticks_and_ignore_partial_oldest_bin():
+    spec = {"window": {"kind": "minutes", "value": 1},
+            "baseline_window": {"kind": "minutes", "value": 2.5}}
+    rows = [{"epoch": instant, "volume": value, "flags": 24}
+            for instant, value in [(30, 500), (60, 500), (90, 1), (120, 2), (120, 4),
+                                   (180, 8), (181, 16), (240, 32)]]
+    assert ticks._volume_baseline_samples(spec, rows, source="volume") == [7, 8]
+    assert ticks._current_volume_metric(spec, rows, source="volume") == 48
+    assert ticks._volume_baseline_samples(spec, rows, source="tick_count") == [3, 1]
+    assert ticks._current_volume_metric(spec, rows, source="tick_count") == 2

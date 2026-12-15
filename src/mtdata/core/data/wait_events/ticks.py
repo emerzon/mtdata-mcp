@@ -391,7 +391,9 @@ def _slice_ticks_from_epoch(
     epochs: Optional[List[float]] = None,
 ) -> List[Dict[str, Any]]:
     epoch_values = epochs if epochs is not None else [_tick_instant(tick) for tick in ticks]
-    start_idx = bisect_left(epoch_values, float(start_epoch))
+    # Counts and volumes are additive: each observation belongs to just one
+    # (start, end] bin. Price returns separately share their endpoint prices.
+    start_idx = bisect_right(epoch_values, float(start_epoch))
     if end_epoch is None:
         return ticks[start_idx:]
     end_idx = bisect_right(epoch_values, float(end_epoch))
@@ -512,44 +514,9 @@ def _volume_baseline_samples(
     *,
     source: str,
 ) -> List[float]:
-    if not ticks:
-        return []
-    if spec["window"]["kind"] == "ticks":
-        window_ticks = max(1, int(math.ceil(float(spec["window"]["value"]))))
-        baseline_ticks = max(1, int(math.ceil(float(spec["baseline_window"]["value"]))))
-        end_idx = len(ticks) - window_ticks
-        start_idx = max(0, end_idx - baseline_ticks)
-        samples: List[float] = []
-        for idx in range(start_idx + window_ticks, end_idx + 1):
-            metric = _volume_metric_for_ticks(ticks[idx - window_ticks : idx], source=source)
-            if metric is None:
-                continue
-            samples.append(metric)
-        return samples
-    window_seconds = float(spec["window"]["value"]) * 60.0
-    baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
-    latest_epoch = _tick_instant(ticks[-1])
-    current_start = latest_epoch - window_seconds
-    baseline_start = current_start - baseline_seconds
-    sample_count = max(1, int(math.floor(baseline_seconds / max(window_seconds, 1.0))))
-    tick_epochs = [_tick_instant(tick) for tick in ticks]
-    samples: List[float] = []
-    for sample_idx in range(sample_count):
-        window_start = baseline_start + sample_idx * window_seconds
-        window_end = min(window_start + window_seconds, current_start)
-        if window_end <= window_start:
-            continue
-        window_ticks_rows = _slice_ticks_from_epoch(
-            ticks,
-            start_epoch=window_start,
-            end_epoch=window_end,
-            epochs=tick_epochs,
-        )
-        metric = _volume_metric_for_ticks(window_ticks_rows, source=source)
-        if metric is None:
-            continue
-        samples.append(metric)
-    return samples
+    return _window_metric_baseline_samples(
+        spec, ticks, metric_fn=lambda window: _volume_metric_for_ticks(window, source=source),
+    )
 
 def _volume_metric_for_ticks(ticks: List[Dict[str, Any]], *, source: str) -> Optional[float]:
     if not ticks:
@@ -637,6 +604,8 @@ def _window_metric_baseline_samples(
     *,
     metric_fn: Callable[[List[Dict[str, Any]]], Optional[float]],
 ) -> List[float]:
+    if not ticks:
+        return []
     if spec["window"]["kind"] == "ticks":
         window_ticks = max(1, int(math.ceil(float(spec["window"]["value"]))))
         baseline_ticks = max(1, int(math.ceil(float(spec["baseline_window"]["value"]))))
@@ -651,27 +620,27 @@ def _window_metric_baseline_samples(
     window_seconds = float(spec["window"]["value"]) * 60.0
     baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
     latest_epoch = _tick_instant(ticks[-1])
-    current_start = latest_epoch - window_seconds
-    baseline_start = current_start - baseline_seconds
-    sample_count = max(1, int(math.floor(baseline_seconds / max(window_seconds, 1.0))))
+    sample_count = int(math.floor(baseline_seconds / window_seconds))
     tick_epochs = [_tick_instant(tick) for tick in ticks]
     samples: List[float] = []
-    for sample_idx in range(sample_count):
-        window_start = baseline_start + sample_idx * window_seconds
-        window_end = min(window_start + window_seconds, current_start)
-        if window_end <= window_start:
-            continue
-        metric = metric_fn(
-            _slice_ticks_from_epoch(
-                ticks,
-                start_epoch=window_start,
-                end_epoch=window_end,
-                epochs=tick_epochs,
-            )
-        )
+    # Right-align whole bins and visit only occupied bins, even for sparse
+    # history or subsecond windows. Compute both edges from the same anchor.
+    first = bisect_right(tick_epochs, latest_epoch - (sample_count + 1) * window_seconds)
+    end_idx = bisect_right(tick_epochs, latest_epoch - window_seconds)
+    while end_idx > first:
+        sample_idx = max(1, int((latest_epoch - tick_epochs[end_idx - 1]) / window_seconds))
+        # Floating subtraction can misclassify a tick exactly on an edge.
+        if tick_epochs[end_idx - 1] > latest_epoch - sample_idx * window_seconds:
+            sample_idx -= 1
+        elif tick_epochs[end_idx - 1] <= latest_epoch - (sample_idx + 1) * window_seconds:
+            sample_idx += 1
+        start = latest_epoch - (sample_idx + 1) * window_seconds
+        start_idx = bisect_right(tick_epochs, start, lo=first, hi=end_idx - 1)
+        metric = metric_fn(ticks[start_idx:end_idx])
         if metric is not None:
             samples.append(metric)
-    return samples
+        end_idx = start_idx
+    return samples[::-1]
 
 def _window_metric_baseline_samples_for_prices(
     spec: Dict[str, Any],
