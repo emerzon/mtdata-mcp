@@ -103,3 +103,26 @@ def test_relevant_release_after_provider_prefix_enters_impact_ranking(monkeypatc
     related, _ = svc._split_calendar_events(source.fetch_related_candidates(context, 100), context)
     assert general[0].title == "CPI (USD)"
     assert [item.title for item in related] == ["CPI (USD)"]
+
+
+def test_only_measured_cosines_participate_in_reranking(monkeypatch):
+    items = [svc.NewsItem(str(i), "wire", "wire", relevance_score=2.0) for i in range(7)]
+    scores = {item.dedupe_key(): score for item, score in zip(items, [float("nan"), "bad", True, -1.1, 1.1])}
+
+    class Backend:
+        top_n = len(items)
+        weight = 1.0
+
+        def is_available(self):
+            return True
+
+        def score_documents(self, context, documents):
+            return scores
+
+    monkeypatch.setattr(svc, "get_news_embedding_service", Backend)
+    context = svc.InstrumentContext("AAPL", "equity", "AAPL", None, (), ())
+    assert not svc._apply_embedding_rerank(items, context)
+    scores[items[5].dedupe_key()] = 0.0
+    assert svc._apply_embedding_rerank(items, context)
+    assert [item for item in items if item.metadata.get("embedding_used")] == [items[5]]
+    assert all(item.relevance_score == 2 for item in items)

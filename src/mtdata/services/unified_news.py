@@ -1378,19 +1378,29 @@ def _apply_embedding_rerank(items: List[NewsItem], context: InstrumentContext) -
 
     rerank_items = items[:rerank_count]
     scores = service.score_documents(context, rerank_items)
-    if not scores:
+    if not scores or not math.isfinite(service.weight) or service.weight <= 0:
         return False
 
+    used = False
     for item in rerank_items:
+        score = scores.get(item.dedupe_key())
+        if score is None or isinstance(score, bool):
+            continue
+        try:
+            embedding_score = float(score)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not -1.0 <= embedding_score <= 1.0:
+            continue
         symbolic_score = float(item.relevance_score)
         item.metadata["symbolic_score"] = round(symbolic_score, 4)
-        embedding_score = float(scores.get(item.dedupe_key(), 0.0))
         item.metadata["embedding_score"] = round(embedding_score, 4)
         item.metadata["embedding_used"] = True
         final_score = symbolic_score + min(service.weight * embedding_score, 1.25)
         item.relevance_score = final_score
         item.metadata["final_relevance_score"] = round(final_score, 4)
-    return True
+        used = True
+    return used
 
 
 def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
