@@ -5,6 +5,7 @@ from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
+from mtdata.forecast.forecast_validation import forecast_history_blocked
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
 from mtdata.shared.output_contract import attach_collection_contract
@@ -666,7 +667,8 @@ def _gate_forecast_direction(
     interval_excludes_anchor = price_context.get(
         "direction_interval_excludes_last_price"
     )
-    if interval_excludes_anchor is True:
+    blocked = forecast_history_blocked(payload)
+    if interval_excludes_anchor is True and not blocked:
         price_context["direction_status"] = "interval_confirmed"
         price_context["direction_actionable"] = True
         return
@@ -678,7 +680,9 @@ def _gate_forecast_direction(
     interval_basis = str(
         price_context.get("direction_interval_basis") or ""
     ).strip()
-    if interval_basis == "not_available":
+    if blocked:
+        reason = "forecast_history_policy_not_met"
+    elif interval_basis == "not_available":
         reason = "forecast_uncertainty_not_available"
     elif interval_basis == "not_comparable":
         reason = "interval_not_comparable_to_price_anchor"
@@ -853,7 +857,7 @@ def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, An
     trust_blockers: List[str] = []
     if str(out.get("forecast_reliability") or "").strip().lower() == "low":
         trust_blockers.append("insufficient_history_sample")
-    if out.get("history_policy_ok") is False:
+    if forecast_history_blocked(out):
         trust_blockers.append("history_freshness_policy_not_met")
     ci_status = str(out.get("ci_status") or "").strip().lower()
     if ci_status == "unavailable":

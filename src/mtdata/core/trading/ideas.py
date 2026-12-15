@@ -16,6 +16,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import attach_success_guidance
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
+from ...forecast.forecast_validation import forecast_history_blocked
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid
@@ -1258,7 +1259,14 @@ def run_trade_idea_compose(  # noqa: C901
         allow_point_estimate=requested_direction in {"long", "short"},
     )
     live_direction_context: Optional[Dict[str, Any]] = None
-    if not historical:
+    forecast_blocked = _section_failed(forecast_payload) or (
+        not historical and forecast_history_blocked(forecast_payload)
+    )
+    if forecast_blocked:
+        suggested_direction = None
+        forecast_direction_basis = None
+        forecast_direction_reason = "forecast failed or its history policy was not met"
+    elif not historical:
         (
             live_suggested_direction,
             live_direction_reason,
@@ -1280,7 +1288,10 @@ def run_trade_idea_compose(  # noqa: C901
             if request.template == "quick"
             else _gate("fail", "confluence was unavailable")
         ),
-        "forecast": _gate("pass") if forecast_values else _gate("fail", "forecast values missing"),
+        "forecast": (
+            _gate("fail", forecast_direction_reason) if forecast_blocked
+            else _gate("pass") if forecast_values else _gate("fail", "forecast values missing")
+        ),
         "barriers": _gate("skip", "direction not resolved yet"),
         "sl_tp": _gate("skip", "exits not resolved yet"),
         "sizing": _gate("skip"),

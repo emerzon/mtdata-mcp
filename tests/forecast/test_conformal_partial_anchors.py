@@ -162,3 +162,15 @@ def test_mixed_case_method_uses_the_catalog_key_for_both_fits():
         forecast_impl=lambda **kwargs: {"method": kwargs["method"], "forecast_price": [100]},
     )
     assert result["method"] == "theta"
+
+
+def test_confirmed_interval_does_not_override_failed_history_policy():
+    result = _intervals(
+        [{"forecast": [1], "actual": [2]}] * 30,
+        {"forecast_price": [105], "last_price": 100, "history_policy_ok": False},
+    )
+    context = result["forecast_vs_last_price"]
+    assert context["direction_interval_excludes_last_price"]
+    assert context["direction_actionable"] is False
+    assert context["direction_suppressed_reason"] == "forecast_history_policy_not_met"
+    assert result["signal_status"] == "not_actionable"

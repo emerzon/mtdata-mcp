@@ -1,0 +1,34 @@
+import pytest
+
+from mtdata.core.trading.ideas import run_trade_idea_compose
+from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
+
+
+@pytest.mark.parametrize("flag", [
+    {"history_policy_ok": False},
+    {"last_price_stale": True},
+    {"data_window": {"last_observation_stale": True}},
+])
+def test_live_quote_cannot_reactivate_a_stale_forecast(flag):
+    calls = []
+
+    def section(name, kwargs):
+        calls.append(name)
+        if name == "session":
+            return {
+                "is_tradable": True, "can_open_new_positions": True,
+                "quote": {"usable_for_live_trading": True, "bid": 100, "ask": 101, "mid": 100.5},
+            }
+        if name == "forecast":
+            return {
+                "forecast_price": [105], "lower_price": [103], "upper_price": [107],
+                "interval_usage": "calibrated", "calibration_sufficient": True,
+                "forecast_vs_last_price": {"direction_actionable": True, "direction": "bullish"},
+                **flag,
+            }
+        return {"success": True}
+
+    idea = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD"), call_section=section)
+    assert idea["direction"] == "stand_down"
+    assert idea["gates"]["forecast"]["status"] == "fail"
+    assert not {"barriers", "sizing", "preview"}.intersection(calls)

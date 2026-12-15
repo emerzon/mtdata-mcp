@@ -67,6 +67,17 @@ def attach_denoise_causality_disclosure(
     payload["warnings"] = warnings
 
 
+def forecast_history_blocked(payload: Dict[str, Any]) -> bool:
+    """Recognize an explicit history failure in either forecast detail format."""
+    window = payload.get("data_window")
+    return (
+        payload.get("history_policy_ok") is False
+        or payload.get("last_price_stale") is True
+        or payload.get("data_stale") is True
+        or (isinstance(window, dict) and window.get("last_observation_stale") is True)
+    )
+
+
 def _normalize_method_text(value: Any) -> str:
     return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
 
