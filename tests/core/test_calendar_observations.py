@@ -94,3 +94,17 @@ def test_earnings_uses_finite_amounts_and_unrounded_surprise_directions():
     assert "eps_surprise_direction_conflict" not in lost
     assert real["sales_actual"] == 1_234_500_000
     assert real["eps_surprise_direction_conflict"] is True
+
+
+def test_upcoming_distinguishes_zero_actuals_from_missing_and_elapsed_events():
+    rows = [
+        {"event": "Published", "date": "2099-01-05T12:00:00Z", "actual": 0},
+        {"event": "Elapsed", "date": "2000-01-05T12:00:00Z"},
+        {"event": "Unknown", "date": None},
+    ]
+    args = dict(upcoming_only=True, source_is_unpaged=True)
+    empty = _normalize_finviz_calendar_payload({"items": rows}, **args)
+    assert empty["filtered_released_count"] == 1
+    rows.append({"event": "Upcoming", "date": "2099-01-05T16:00:00Z", "actual": "-"})
+    upcoming = _normalize_finviz_calendar_payload({"items": rows}, **args)
+    assert [item["event"] for item in upcoming["items"]] == ["Upcoming"]

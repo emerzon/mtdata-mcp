@@ -1074,12 +1074,16 @@ def _finviz_calendar_excluded_event(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _has_economic_actual(item: Dict[str, Any]) -> bool:
+    return parse_economic_release_value(item.get("actual"))["parse_status"] != "missing"
+
+
 def _finviz_calendar_item_is_upcoming(
     item: Dict[str, Any],
     *,
     now: Optional[datetime] = None,
 ) -> bool:
-    if item.get("actual") not in (None, ""):
+    if _has_economic_actual(item):
         return False
     raw_date = item.get("scheduled_at") or item.get("date") or item.get("earnings_date")
     if raw_date in (None, ""):
@@ -1103,6 +1107,20 @@ def _finviz_calendar_item_is_upcoming(
     if event_time.tzinfo is None:
         event_time = event_time.replace(tzinfo=timezone.utc)
     return event_time.astimezone(timezone.utc) >= reference.astimezone(timezone.utc)
+
+
+def _upcoming_releases(items: List[Any]) -> tuple[List[Any], int]:
+    now = datetime.now(timezone.utc)
+    kept = []
+    released = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if _finviz_calendar_item_is_upcoming(item, now=now):
+            kept.append(item)
+        elif _has_economic_actual(item):
+            released += 1
+    return kept, released
 
 
 def _apply_finviz_calendar_empty_hint(
@@ -1447,16 +1465,8 @@ def _normalize_finviz_calendar_payload(
                 out["warnings"] = warnings_out
         filtered_released_count = 0
         if upcoming_only and calendar_mode == "economic":
-            kept_items = []
-            for item in normalized_items:
-                if isinstance(item, dict) and _finviz_calendar_item_is_upcoming(item):
-                    kept_items.append(item)
-                elif isinstance(item, dict):
-                    filtered_released_count += 1
-            normalized_items = kept_items
-            normalized_items.sort(
-                key=lambda item: str(item.get("date") or item.get("earnings_date") or "")
-            )
+            normalized_items, filtered_released_count = _upcoming_releases(normalized_items)
+            normalized_items.sort(key=lambda item: str(item.get("scheduled_at") or item.get("date")))
         filtered_total = len(normalized_items)
         if source_is_unpaged:
             page_value = max(1, int(page or 1))
