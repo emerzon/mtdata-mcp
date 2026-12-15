@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
-    FiniteFloat,
     StrictInt,
     field_validator,
     model_validator,
@@ -24,10 +24,16 @@ from mtdata.shared.schema import (
     reject_removed_field,
     validate_complete_time_window,
 )
+from mtdata.utils.coercion import exact_integer, finite_real
 from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
 from mtdata.utils.utils import _parse_end_datetime, _parse_start_datetime
 
 _MT5_UINT64_MAX = (1 << 64) - 1
+_Count = Annotated[int, BeforeValidator(exact_integer)]
+_NonnegativeCount = Annotated[int, Field(ge=0), BeforeValidator(exact_integer)]
+_Real = Annotated[float, BeforeValidator(finite_real)]
+_NonnegativeReal = Annotated[float, Field(ge=0.0), BeforeValidator(finite_real)]
+_PositiveReal = Annotated[float, Field(gt=0.0), BeforeValidator(finite_real)]
 
 
 def _validate_ordered_utc_window(
@@ -66,7 +72,7 @@ class MarketMicrostructureRequest(BaseModel):
     symbol: str
     start: Optional[str] = None
     end: Optional[str] = None
-    minutes_back: int = Field(
+    minutes_back: _Count = Field(
         60,
         gt=0,
         le=MAX_TRADING_MINUTES_BACK,
@@ -76,8 +82,8 @@ class MarketMicrostructureRequest(BaseModel):
             f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
         ),
     )
-    max_ticks: int = Field(10_000, ge=20, le=50_000)
-    bucket_seconds: int = Field(60, ge=1, le=86_400)
+    max_ticks: _Count = Field(10_000, ge=20, le=50_000)
+    bucket_seconds: _Count = Field(60, ge=1, le=86_400)
     detail: DetailLiteral = "compact"
 
     @field_validator("symbol")
@@ -95,7 +101,7 @@ class MarketMicrostructureRequest(BaseModel):
 class TradeExecutionQualityRequest(BaseModel):
     start: Optional[str] = None
     end: Optional[str] = None
-    minutes_back: int = Field(
+    minutes_back: _Count = Field(
         10_080,
         gt=0,
         le=MAX_TRADING_MINUTES_BACK,
@@ -115,7 +121,7 @@ class TradeExecutionQualityRequest(BaseModel):
             "0..18446744073709551615; zero is valid."
         ),
     )
-    limit: int = Field(
+    limit: _Count = Field(
         200,
         ge=1,
         le=1_000,
@@ -129,9 +135,9 @@ class TradeExecutionQualityRequest(BaseModel):
     )
     benchmark: Literal["arrival_quote", "order_price"] = "arrival_quote"
     benchmark_fallback: Literal["skip", "order_price"] = "skip"
-    quote_window_seconds: int = Field(5, ge=1, le=60)
-    markout_seconds: List[int] = Field(default_factory=lambda: [1, 5, 30])
-    min_sample: int = Field(30, ge=1)
+    quote_window_seconds: _Count = Field(5, ge=1, le=60)
+    markout_seconds: List[_Count] = Field(default_factory=lambda: [1, 5, 30])
+    min_sample: _Count = Field(30, ge=1)
     detail: DetailLiteral = "compact"
 
     @field_validator("symbol")
@@ -173,8 +179,8 @@ class _ReversalParams(_MovingAverageParams):
 class _RsiParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     rsi_length: StrictInt = Field(14, ge=1)
-    oversold: FiniteFloat = Field(30.0, gt=0.0, lt=100.0)
-    overbought: FiniteFloat = Field(70.0, gt=0.0, lt=100.0)
+    oversold: _Real = Field(30.0, gt=0.0, lt=100.0)
+    overbought: _Real = Field(70.0, gt=0.0, lt=100.0)
 
     @model_validator(mode="after")
     def _ordered(self) -> "_RsiParams":
@@ -198,8 +204,8 @@ class StrategyCandidate(BaseModel):
     ] = None
     method: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict)
-    horizon: int = Field(1, ge=1, le=100)
-    long_above: FiniteFloat = Field(
+    horizon: _Count = Field(1, ge=1, le=100)
+    long_above: _Real = Field(
         0.0,
         description=(
             "Long when expected return is at or above this simple-return "
@@ -207,7 +213,7 @@ class StrategyCandidate(BaseModel):
             "barrier tp_pct."
         ),
     )
-    short_below: FiniteFloat = Field(
+    short_below: _Real = Field(
         0.0,
         description=(
             "Short when expected return is at or below this simple-return "
@@ -243,18 +249,16 @@ class StrategyCandidate(BaseModel):
 
 
 class BarrierSpec(BaseModel):
-    horizon: int = Field(12, ge=1, le=200)
-    tp_pct: Optional[float] = Field(
+    horizon: _Count = Field(12, ge=1, le=200)
+    tp_pct: Optional[_PositiveReal] = Field(
         None,
-        gt=0.0,
         description=(
             "Take-profit percent for barrier outcomes. Omit for sma_cross/ema_cross "
             "state-reversal strategies. Defaults to 0.5 for event/threshold strategies."
         ),
     )
-    sl_pct: Optional[float] = Field(
+    sl_pct: Optional[_PositiveReal] = Field(
         None,
-        gt=0.0,
         description=(
             "Stop-loss percent for barrier outcomes. Omit for sma_cross/ema_cross "
             "state-reversal strategies. Defaults to 0.5 for event/threshold strategies."
@@ -266,7 +270,7 @@ class BarrierSpec(BaseModel):
 class StrategyValidateRequest(BaseModel):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    lookback: int = Field(3_000, ge=200, le=50_000)
+    lookback: _Count = Field(3_000, ge=200, le=50_000)
     start: Optional[str] = None
     end: Optional[str] = None
     candidates: List[StrategyCandidate] = Field(default_factory=list, max_length=10)
@@ -285,10 +289,10 @@ class StrategyValidateRequest(BaseModel):
             "parameterized or mixed validation sets."
         ),
     )
-    n_splits: int = Field(5, ge=2, le=10)
+    n_splits: _Count = Field(5, ge=2, le=10)
     barrier: BarrierSpec = Field(default_factory=BarrierSpec)
-    purge_bars: Optional[int] = Field(None, ge=0)
-    embargo_bars: Optional[int] = Field(None, ge=0)
+    purge_bars: Optional[_NonnegativeCount] = None
+    embargo_bars: Optional[_NonnegativeCount] = None
     cost_model: Literal["auto", "historical_bar_spread", "fixed"] = Field(
         "auto",
         description=(
@@ -299,24 +303,22 @@ class StrategyValidateRequest(BaseModel):
             "requires an explicit spread_bps."
         ),
     )
-    spread_bps: Optional[float] = Field(
+    spread_bps: Optional[_NonnegativeReal] = Field(
         None,
-        ge=0.0,
         description="Required round-trip spread assumption when cost_model is fixed.",
     )
-    commission_bps_per_side: FiniteFloat = Field(
+    commission_bps_per_side: _NonnegativeReal = Field(
         0.0,
-        ge=0.0,
         description=(
             "Commission in basis points per fill side, deducted twice per "
             "simulated round-trip."
         ),
     )
-    slippage_bps: FiniteFloat = Field(1.0, ge=0.0)
-    bootstrap_samples: int = Field(500, ge=100, le=5_000)
-    seed: int = Field(42, ge=0, le=4_294_967_295)
-    significance_alpha: float = Field(0.05, gt=0.0, lt=0.5)
-    min_positive_fold_share: float = Field(0.8, ge=0.0, le=1.0)
+    slippage_bps: _NonnegativeReal = 1.0
+    bootstrap_samples: _Count = Field(500, ge=100, le=5_000)
+    seed: _Count = Field(42, ge=0, le=4_294_967_295)
+    significance_alpha: _Real = Field(0.05, gt=0.0, lt=0.5)
+    min_positive_fold_share: _Real = Field(0.8, ge=0.0, le=1.0)
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
@@ -401,7 +403,7 @@ class ProposedTrade(BaseModel):
             "and short maps to sell."
         ),
     )
-    volume: float = Field(gt=0.0)
+    volume: _PositiveReal
 
     @field_validator("symbol")
     @classmethod
@@ -421,9 +423,9 @@ class ProposedTrade(BaseModel):
 
 class PortfolioRiskDecomposeRequest(BaseModel):
     timeframe: TimeframeLiteral = "H1"
-    lookback: int = Field(1_000, ge=100, le=20_000)
-    horizon_bars: List[int] = Field(default_factory=lambda: [1, 5])
-    confidence: List[float] = Field(default_factory=lambda: [0.95, 0.99])
+    lookback: _Count = Field(1_000, ge=100, le=20_000)
+    horizon_bars: List[_Count] = Field(default_factory=lambda: [1, 5])
+    confidence: List[_Real] = Field(default_factory=lambda: [0.95, 0.99])
     method: Literal["filtered_historical", "bootstrap_historical"] = Field(
         default="filtered_historical",
         description=(
@@ -433,7 +435,7 @@ class PortfolioRiskDecomposeRequest(BaseModel):
             "historical method used by trade_var_cvar_calculate."
         ),
     )
-    ewma_half_life: float = Field(
+    ewma_half_life: _Real = Field(
         60.0,
         gt=1.0,
         description=(
@@ -441,8 +443,8 @@ class PortfolioRiskDecomposeRequest(BaseModel):
             "Applies only to method=filtered_historical."
         ),
     )
-    simulations: int = Field(5_000, ge=500, le=50_000)
-    seed: int = Field(42, ge=0, le=4_294_967_295)
+    simulations: _Count = Field(5_000, ge=500, le=50_000)
+    seed: _Count = Field(42, ge=0, le=4_294_967_295)
     proposed_trade: Optional[ProposedTrade] = None
     allow_partial: bool = False
     detail: DetailLiteral = "compact"
@@ -484,14 +486,14 @@ class MarketRelativeStrengthRequest(BaseModel):
     group: Optional[str] = None
     universe: Literal["visible", "all"] = "visible"
     timeframe: TimeframeLiteral = "H1"
-    horizons: List[int] = Field(default_factory=lambda: [5, 20, 60])
-    weights: List[float] = Field(default_factory=lambda: [0.2, 0.3, 0.5])
-    volatility_lookback: int = Field(60, ge=10, le=2_000)
+    horizons: List[_Count] = Field(default_factory=lambda: [5, 20, 60])
+    weights: List[_Real] = Field(default_factory=lambda: [0.2, 0.3, 0.5])
+    volatility_lookback: _Count = Field(60, ge=10, le=2_000)
     benchmark: Optional[str] = None
-    max_symbols: int = Field(100, ge=2, le=500)
-    max_spread_pct: Optional[float] = Field(None, ge=0.0)
-    min_tick_volume: Optional[int] = Field(None, ge=0)
-    limit: int = Field(20, ge=1, le=100)
+    max_symbols: _Count = Field(100, ge=2, le=500)
+    max_spread_pct: Optional[_NonnegativeReal] = None
+    min_tick_volume: Optional[_NonnegativeCount] = None
+    limit: _Count = Field(20, ge=1, le=100)
     detail: DetailLiteral = "compact"
 
     @field_validator("as_of")

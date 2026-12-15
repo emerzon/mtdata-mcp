@@ -1,0 +1,49 @@
+import pytest
+from pydantic import ValidationError
+
+from mtdata.analytics.requests import (
+    MarketMicrostructureRequest,
+    MarketRelativeStrengthRequest,
+    PortfolioRiskDecomposeRequest,
+    StrategyValidateRequest,
+    TradeExecutionQualityRequest,
+)
+
+
+@pytest.mark.parametrize("model, fields", [
+    (MarketMicrostructureRequest, {"symbol": "TEST", "bucket_seconds": True}),
+    (MarketMicrostructureRequest, {"symbol": "TEST", "max_ticks": "20.00000000000000001"}),
+    (TradeExecutionQualityRequest, {"minutes_back": True}),
+    (TradeExecutionQualityRequest, {"markout_seconds": [True, 5]}),
+    (TradeExecutionQualityRequest, {"limit": True}),
+    (TradeExecutionQualityRequest, {"quote_window_seconds": True}),
+    (TradeExecutionQualityRequest, {"min_sample": True}),
+    (MarketRelativeStrengthRequest, {"horizons": [True, 5, 20]}),
+    (MarketRelativeStrengthRequest, {"weights": [True, 1, 1]}),
+    (MarketRelativeStrengthRequest, {"max_spread_pct": float("inf")}),
+    (PortfolioRiskDecomposeRequest, {"horizon_bars": [True]}),
+    (PortfolioRiskDecomposeRequest, {"ewma_half_life": float("inf")}),
+    (PortfolioRiskDecomposeRequest, {"seed": False}),
+    (PortfolioRiskDecomposeRequest, {"proposed_trade": {"symbol": "TEST", "side": "buy", "volume": True}}),
+])
+def test_numeric_controls_reject_flags_nonfinite_values_and_inexact_counts(model, fields):
+    with pytest.raises(ValidationError):
+        model(**fields)
+
+
+@pytest.mark.parametrize("fields", [
+    {"slippage_bps": True},
+    {"cost_model": "fixed", "spread_bps": float("inf")},
+    {"barrier": {"tp_pct": float("inf")}},
+    {"barrier": {"horizon": True}},
+    {"embargo_bars": False},
+    {"min_positive_fold_share": True},
+])
+def test_strategy_controls_require_observed_numbers(fields):
+    with pytest.raises(ValidationError):
+        StrategyValidateRequest(symbol="TEST", strategy="rsi_reversion", **fields)
+
+
+def test_exact_cli_counts_and_numeric_strings_remain_supported():
+    assert TradeExecutionQualityRequest(markout_seconds=["5.0", "1", "5"]).markout_seconds == [1, 5]
+    assert MarketRelativeStrengthRequest(max_spread_pct="0.02").max_spread_pct == 0.02
