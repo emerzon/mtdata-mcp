@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple, get_args
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
-from .ohlcv import select_bar_volume
+from .ohlcv import observed_volume, select_bar_volume
 
 try:
     import pandas_ta_classic as pta
@@ -525,8 +525,9 @@ def _broker_session_vwap(
     high = pd.to_numeric(df["high"], errors="coerce")
     low = pd.to_numeric(df["low"], errors="coerce")
     close = pd.to_numeric(df["close"], errors="coerce")
-    weights = pd.to_numeric(volume, errors="coerce").fillna(0.0)
-    typical_price = (high + low + close) / 3.0
+    typical_price = ((high + low + close) / 3.0).replace([math.inf, -math.inf], math.nan)
+    # An unpriced bar cannot contribute volume to the denominator alone.
+    weights = observed_volume(volume).where(typical_price.notna())
     cumulative_value = (typical_price * weights).groupby(session_dates).cumsum()
     cumulative_volume = weights.groupby(session_dates).cumsum()
     out = cumulative_value.div(cumulative_volume.where(cumulative_volume > 0))

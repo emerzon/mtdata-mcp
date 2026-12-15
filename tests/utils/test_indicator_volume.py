@@ -24,3 +24,12 @@ def test_invalid_sizes_cannot_select_or_distort_indicator_weights(invalid):
     _apply_ta_indicators(traded, "vwap")
     assert traded.attrs["indicator_volume_source"] == "real_volume"
     assert traded["VWAP_D"].iloc[-1] == pytest.approx(25)
+
+
+@pytest.mark.parametrize("bad_price", [np.nan, np.inf, -np.inf])
+def test_unpriced_bar_does_not_dilute_later_session_vwap(bad_price):
+    frame = _bars([1, 100, 3])
+    frame["high"] = [10, bad_price, 30]
+    _apply_ta_indicators(frame, "vwap")
+    assert pd.isna(frame["VWAP_D"].iloc[1])
+    assert frame["VWAP_D"].iloc[2] == pytest.approx(25)
