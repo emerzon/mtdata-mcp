@@ -44,7 +44,6 @@ from mtdata.core.data.wait_events.account import (
 from mtdata.core.data.wait_events.market import _MARKET_EVENT_TYPES
 from mtdata.core.data.wait_events.ticks import (
     _MARKET_BOOTSTRAP_MIN_SECONDS,
-    _MARKET_ESTIMATED_SECONDS_PER_TICK,
     _normalize_utc_datetime,
     _window_payload,
 )
@@ -263,7 +262,6 @@ def _compile_window_metric_event(
         "required_history_seconds": _required_history_seconds(
             window=spec.window,
             baseline_window=spec.baseline_window,
-            poll_interval_seconds=float(request.poll_interval_seconds),
             adaptive=spec.threshold_mode in {"ratio_to_baseline", "zscore"},
         ),
     }
@@ -453,7 +451,6 @@ def _required_history_seconds(
     *,
     window: WaitEventWindow,
     baseline_window: WaitEventWindow,
-    poll_interval_seconds: float,
     adaptive: bool,
 ) -> float:
     total = 0.0
@@ -461,13 +458,8 @@ def _required_history_seconds(
         total += float(window.value) * 60.0
     if adaptive and str(baseline_window.kind) == "minutes":
         total += float(baseline_window.value) * 60.0
-    if total > 0.0:
-        return total
-    tick_count = float(window.value)
-    if adaptive:
-        tick_count += float(baseline_window.value)
-    estimated = max(float(poll_interval_seconds), _MARKET_ESTIMATED_SECONDS_PER_TICK) * tick_count
-    return max(_MARKET_BOOTSTRAP_MIN_SECONDS, estimated)
+    # Tick count estimates size the bootstrap query, not the retained history.
+    return total
 
 def _resolved_value(spec: Any, request: WaitEventRequest, field_name: str, default: Any = None) -> Any:
     value = getattr(spec, field_name, None)

@@ -297,8 +297,11 @@ def _trim_market_ticks(
     if not ticks:
         return []
     keep_seconds = max(float(spec.get("required_history_seconds") or 0.0) for spec in specs)
-    keep_ticks = max(int(spec.get("required_tick_count") or 0) for spec in specs) + _MARKET_BUFFER_EXTRA_TICKS
-    start_idx = 0
+    keep_ticks = min(
+        WAIT_EVENT_MAX_TICKS,
+        max(int(spec.get("required_tick_count") or 0) for spec in specs) + _MARKET_BUFFER_EXTRA_TICKS,
+    )
+    start_idx = len(ticks) if keep_ticks else 0
     if keep_seconds > 0.0:
         cutoff = observed_at_utc.timestamp() - keep_seconds - max(1.0, _MARKET_ESTIMATED_SECONDS_PER_TICK)
         start_idx = bisect_left(ticks, cutoff, key=_tick_instant)

@@ -357,3 +357,15 @@ def test_price_comparisons_never_reach_beyond_the_requested_baseline():
             "baseline_window": {"kind": "minutes", "value": 0.012}}
     points = [(10.0, 100), (10.3, 110), (10.6, 121), (10.9, 125)]
     assert ticks._price_change_baseline_samples(spec, points) == pytest.approx([10, 10])
+
+
+def test_tick_count_retention_is_independent_of_market_activity(monkeypatch):
+    monkeypatch.setattr(ticks, "_MARKET_BUFFER_EXTRA_TICKS", 1)
+    observed = datetime.fromtimestamp(100, timezone.utc)
+    request = WaitEventRequest(symbol="TEST", max_wait_seconds=1, watch_for=[{
+        "type": "price_change", "threshold_mode": "fixed_pct", "threshold_value": 1,
+        "window": {"kind": "ticks", "value": 2},
+    }])
+    specs = _compile_request(request, started_at_utc=observed)["market_specs"]
+    rows = [{"epoch": 99 + i / 100} for i in range(100)]
+    assert ticks._trim_market_ticks(ticks=rows, specs=specs, observed_at_utc=observed) == rows[-4:]
