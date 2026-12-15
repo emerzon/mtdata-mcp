@@ -747,7 +747,8 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
             kwargs,
         )
         prepared_specs.append((lname, func, params, explicit))
-    preflight_volume = _resolve_indicator_volume_series(df, record_source=False)
+    needs_volume = any(name == "vwap" or "volume" in params for name, _, params, _ in prepared_specs)
+    preflight_volume = _resolve_indicator_volume_series(df, record_source=False) if needs_volume else None
     for lname, _func, params, explicit in prepared_specs:
         if lname == "vwap":
             missing = [
@@ -789,7 +790,9 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                 except Exception:
                     pass
         before = set(df.columns)
-        volume_series = _resolve_indicator_volume_series(df)
+        df.attrs.pop("indicator_volume_source", None)
+        volume_series = _resolve_indicator_volume_series(df) if needs_volume else None
+        inputs_by_column = {}
         for lname, func, params, explicit in prepared_specs:
             if lname == "vwap":
                 missing = [
@@ -807,6 +810,7 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                         )
                     )
                 _assign_indicator_result(df, _broker_session_vwap(df, volume=volume_series).rename("VWAP_D"), lname)
+                inputs_by_column["VWAP_D"] = ("high", "low", "close", df.attrs["indicator_volume_source"])
                 added_cols.append("VWAP_D")
                 before = set(df.columns)
                 continue
@@ -857,11 +861,17 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                     f"Indicator '{lname}' produced unusable output: {apply_exc}"
                 ) from apply_exc
             new_cols = [c for c in df.columns if c not in before]
+            inputs = tuple(
+                df.attrs["indicator_volume_source"] if name == "volume" else name.removesuffix("_")
+                for name in series_inputs
+            )
+            inputs_by_column.update(dict.fromkeys(new_cols, inputs))
             added_cols.extend(new_cols)
             before = set(df.columns)
     finally:
         if original_index is not None:
             df.index = original_index
+    df.attrs["indicator_inputs"] = inputs_by_column
     df.attrs["indicator_uses_talib"] = any(
         explicit.get("talib") is True or (name == "cdl_pattern" and pta.Imports.get("talib"))
         for name, _, _, explicit in prepared_specs

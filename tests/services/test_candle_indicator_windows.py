@@ -219,3 +219,23 @@ def test_preexisting_suffixed_close_cannot_supply_an_indicator(denoise):
     columns = candles._apply_indicator_stage(frame, [], "sma(3)", denoise)
     np.testing.assert_allclose(frame[columns[0]], expected, equal_nan=True)
     assert frame.close_dn.eq(5000).all()
+
+
+def test_only_indicators_consuming_a_filtered_price_receive_its_suffix():
+    rates = _history(100)
+    result, _ = _fetch(
+        rates, indicators="sma(5),hl2", limit=3,
+        denoise={"method": "sma", "window": 3, "columns": "high", "suffix": "_smooth"},
+    )
+    assert result["indicator_columns"] == ["sma_5", "hl2_smooth"]
+    assert result["meta"]["diagnostics"]["indicators"]["volume_source"] is None
+    row = result["data"][-1]
+    assert row["sma_5"] == pytest.approx(rates["close"][-5:].mean())
+    assert row["hl2_smooth"] == pytest.approx((rates["high"][-3:].mean() + rates["low"][-1]) / 2)
+
+
+def test_filtering_an_unused_column_does_not_relabel_raw_indicators():
+    result, _ = _fetch(_history(), indicators="sma(5)", denoise={"method": "ema", "columns": "open"})
+    assert result["indicator_input"] == "raw_ohlcv"
+    assert result["indicator_columns"] == ["sma_5"]
+    assert "indicator_column_suffix" not in result

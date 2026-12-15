@@ -1870,6 +1870,7 @@ def _apply_indicator_stage(
     application = df.attrs.get("denoise_last_application") or {}
     pre_ti = spec and spec["method"] != "none" and spec["when"] == "pre_ti"
     added = set(application.get("added_columns", ())) if pre_ti else set()
+    overwritten = set(application.get("overwrote_columns", ())) if pre_ti else set()
     suffix = str((spec or {}).get("suffix") or "_dn")
     denoised_sources = {
         column: df[f"{column}{suffix}"].copy()
@@ -1893,16 +1894,21 @@ def _apply_indicator_stage(
         str(column) for column in df.columns if str(column) not in columns_before
     ]
     ti_cols = list(dict.fromkeys([*reported_columns, *created_columns]))
-    ti_cols = _normalize_indicator_columns_for_display(df, ti_cols)
-    price_inputs_denoised = any(
-        column in denoised_sources for column in ("open", "high", "low", "close")
-    )
-    if price_inputs_denoised:
+    inputs = df.attrs.get("indicator_inputs", {})
+    display_names = _normalize_indicator_columns_for_display(df, ti_cols)
+    filtered = set(denoised_sources) | overwritten
+    affected = {
+        display for column, display in zip(ti_cols, display_names)
+        if filtered.intersection(inputs.get(column, filtered))
+    }
+    df.attrs["indicator_inputs_denoised"] = bool(affected)
+    ti_cols = display_names
+    if denoised_sources and affected:
         rename_map: Dict[str, str] = {}
         renamed_columns: List[str] = []
         for column in ti_cols:
             denoised_name = (
-                column if column.endswith(suffix) else f"{column}{suffix}"
+                column if column not in affected or column.endswith(suffix) else f"{column}{suffix}"
             )
             if (
                 denoised_name != column
@@ -2912,6 +2918,8 @@ def fetch_candles(  # noqa: C901
 
         # Optionally reduce number of rows for readability/output size
         uses_talib = df.attrs.get("indicator_uses_talib") is True
+        indicator_volume_source = df.attrs.get("indicator_volume_source")
+        indicator_inputs_denoised = df.attrs.get("indicator_inputs_denoised") is True
         original_rows = len(df)
         simplify_eff = _normalize_simplify_spec(simplify, limit=limit, fallback_rows=original_rows)
         df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, simplify_eff if simplify_eff is not None else simplify)
@@ -3118,7 +3126,7 @@ def fetch_candles(  # noqa: C901
                         "requested": bool(ti_spec),
                         "spec": _normalize_indicator_spec_for_display(ti_spec),
                         "added_columns": ti_added_cols,
-                        "volume_source": df.attrs.get("indicator_volume_source"),
+                        "volume_source": indicator_volume_source,
                         "index_time_basis": "utc_epoch" if ti_spec else None,
                     },
                     "session_gaps": {
@@ -3280,11 +3288,11 @@ def fetch_candles(  # noqa: C901
                 pipeline.append("indicators")
                 payload["indicator_input"] = (
                     "pre_ti_denoised_ohlcv"
-                    if "pre_ti" in denoise_stages
+                    if indicator_inputs_denoised
                     else "raw_ohlcv"
                 )
                 suffix = str((denoise or {}).get("suffix") or "_dn")
-                if any(str(column).endswith(suffix) for column in ti_cols):
+                if indicator_inputs_denoised and any(str(column).endswith(suffix) for column in ti_cols):
                     payload["indicator_column_suffix"] = suffix
             if "post_ti" in denoise_stages:
                 pipeline.append("denoise_post_ti")
