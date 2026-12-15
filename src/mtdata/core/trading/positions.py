@@ -1370,8 +1370,7 @@ def _select_pending_order_candidate(
             for order in candidates
             if str(getattr(order, "symbol", "")).upper() == symbol_upper
         ]
-        if symbol_filtered:
-            candidates = symbol_filtered
+        candidates = symbol_filtered
     candidates.sort(key=_order_sort_key, reverse=True)
     return candidates[0] if candidates else None
 
@@ -1593,6 +1592,8 @@ def _resolve_pending_order(
     exact_matches: List[Tuple[Any, str, int]] = []
     if candidate_ids:
         for order in rows_list:
+            if symbol and str(getattr(order, "symbol", "")).upper() != symbol.upper():
+                continue
             for field, value in _ticket_fields(order).items():
                 if require_exact_ticket_match and field != "ticket":
                     continue

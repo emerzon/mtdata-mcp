@@ -2015,26 +2015,21 @@ def _close_positions(  # noqa: C901
                 if len(positions) == 0:
                     return {"message": "No open positions"}
 
-            # 2. Filter positions
-            to_close = []
-            for pos in positions:
+            def matches_scope(pos: Any) -> bool:
+                if symbol is not None and str(getattr(pos, "symbol", "")).upper() != symbol.upper():
+                    return False
                 if (
                     magic_filter is not None
                     and validation._safe_int_magic(getattr(pos, "magic", None))
                     != magic_filter
                 ):
-                    continue
-                if side_filter is not None:
-                    position_side = validation._resolve_position_side(pos, mt5)
-                    if position_side != side_filter:
-                        continue
+                    return False
+                if side_filter is not None and validation._resolve_position_side(pos, mt5) != side_filter:
+                    return False
                 position_profit = validation._safe_float_attr(pos, "profit")
-                if profit_only and position_profit <= 0.0:
-                    continue
-                if loss_only and position_profit >= 0.0:
-                    continue
-                to_close.append(pos)
+                return (not profit_only or position_profit > 0.0) and (not loss_only or position_profit < 0.0)
 
+            to_close = [pos for pos in positions if matches_scope(pos)]
             if not to_close:
                 return {"message": "No positions matched criteria"}
 
@@ -2108,6 +2103,18 @@ def _close_positions(  # noqa: C901
                             ),
                         }
                     )
+                    continue
+                if (
+                    not matches_scope(refreshed_position)
+                    or getattr(refreshed_position, "symbol", None) != getattr(position, "symbol", None)
+                    or validation._resolve_position_side(refreshed_position, mt5)
+                    != validation._resolve_position_side(position, mt5)
+                ):
+                    results.append({
+                        "ticket": expected_ticket,
+                        "error_code": "close_scope_changed",
+                        "error": "Refreshed position no longer matches the selected side, symbol, or filters.",
+                    })
                     continue
                 position = refreshed_position
 
@@ -2545,6 +2552,10 @@ def _cancel_pending(  # noqa: C901
                         snapshot="orders",
                         context=f"cancel pending orders for {symbol}",
                     )
+                orders = [
+                    row for row in orders
+                    if str(getattr(row, "symbol", "")).upper() == symbol.upper()
+                ]
                 if len(orders) == 0:
                     if dry_run:
                         return _cancel_pending_dry_run_preview(
