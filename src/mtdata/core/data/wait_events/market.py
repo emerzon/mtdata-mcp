@@ -587,16 +587,10 @@ def _evaluate_stop_threat(
         if stop_price is None or float(stop_price) <= 0.0:
             continue
         side = _row_side(row, gateway=gateway)
-        price_source = str(spec.get("price_source") or "auto")
-        if price_source == "auto":
-            if side == "buy":
-                price_source = "bid"
-            elif side == "sell":
-                price_source = "ask"
         current_price = _latest_market_price(
             market_data,
-            price_source=price_source,
-            side=side,
+            price_source=str(spec.get("price_source") or "auto"),
+            side={"buy": "sell", "sell": "buy"}.get(side),
             fallback_row=row,
         )
         if current_price is None:
@@ -661,16 +655,18 @@ def _latest_market_price(
         price = _tick_price(ticks[-1], source=effective_source)
         if price is not None:
             return float(price)
-    for key in ("price_current", "price_open", "price"):
-        value = _finite_number(_row_value(fallback_row, key))
-        if value is not None:
-            return float(value)
+    # MT5's current price is a side-aware fallback only for automatic
+    # selection. The order/position entry price is never a market quote.
+    if price_source == "auto":
+        value = _finite_number(_row_value(fallback_row, "price_current"))
+        if value is not None and value > 0:
+            return value
     return None
 
 def _order_reference_price(row: Any) -> Optional[float]:
-    for key in ("price_open", "price_current", "price"):
+    for key in ("price_open", "price"):
         value = _finite_number(_row_value(row, key))
-        if value is not None:
+        if value is not None and value > 0:
             return float(value)
     return None
 
