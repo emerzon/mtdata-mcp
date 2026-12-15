@@ -146,6 +146,23 @@ def test_strength_requires_at_least_ninety_percent_of_requested_history(observed
     assert ("GBPUSD" in {row["symbol"] for row in result["rankings"]}) is (observed >= 122)
 
 
+@pytest.mark.parametrize("volume", [None, True, -1, 1.5, np.nan, np.inf, "bad", 0, 2**53 + 1, 2**63])
+def test_relative_strength_tick_filter_needs_an_observed_exact_count(volume):
+    gateway = HistoricalGateway()
+    gateway.frames["EURUSD"]["tick_volume"] = volume
+    request = MarketRelativeStrengthRequest(
+        symbols="EURUSD", benchmark="GBPUSD", as_of="2025-01-15T12:00:00Z", detail="full",
+    )
+    expected = volume if type(volume) is int and 0 <= volume < 2**63 else None
+    result = rank_relative_strength(request, gateway)
+    assert result["rankings"][0]["tick_volume"] == expected
+    filtered = rank_relative_strength(request.model_copy(update={"min_tick_volume": expected or 0}), gateway)
+    if expected is None:
+        assert filtered["empty_reason"] == "tick_volume_unavailable"
+    else:
+        assert filtered["status"] == "compared"
+
+
 def test_rank_stability_replays_each_past_fit_without_the_latest_shock():
     gateway = HistoricalGateway()
     frame = gateway.frames["EURUSD"]

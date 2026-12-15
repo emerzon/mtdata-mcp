@@ -35,6 +35,15 @@ def exact_integer(value: Any) -> int:
     raise ValueError("Expected an integer.")
 
 
+def observed_bar_count(value: Any) -> Optional[int]:
+    """Read a nonnegative MT5 bar volume stored in a signed 64-bit field."""
+    try:
+        count = exact_integer(value)
+    except ValueError:
+        return None
+    return count if 0 <= count < 2**63 else None
+
+
 def parse_mt5_uint64(value: Any, *, name: str, allow_zero: bool) -> Optional[int]:
     """Parse an MT5 ``ulong`` identifier without floating-point coercion."""
     if value in (None, ""):

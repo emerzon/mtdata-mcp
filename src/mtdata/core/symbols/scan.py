@@ -53,7 +53,7 @@ from ...shared.schema import (
 from ...shared.symbols import _alnum_upper
 from ...shared.validators import invalid_timeframe_error
 from ...utils.bar_completion import _drop_incomplete_tail
-from ...utils.coercion import exact_integer
+from ...utils.coercion import exact_integer, observed_bar_count
 from ...utils.freshness import (
     QUOTE_STALE_SECONDS,
     closed_session_context,
@@ -127,13 +127,6 @@ def _market_scan_float(value: Any) -> Optional[float]:
     if not math.isfinite(out):
         return None
     return out
-
-def _market_scan_bar_int(value: Any) -> Optional[int]:
-    try:
-        out = exact_integer(value)
-    except ValueError:
-        return None
-    return out if 0 <= out < 2**63 else None
 
 def _market_scan_round(value: Optional[float], digits: Optional[int] = 6) -> Optional[float]:
     if value is None or digits is None:
@@ -626,8 +619,8 @@ def _project_market_scan_completed_bars(
             or None,
             "price_basis": "mt5_latest_completed_bar_close",
             "price_point": _market_scan_float(getattr(symbol, "point", None)),
-            "tick_volume": _market_scan_bar_int(tick_value(latest_bar, "tick_volume")),
-            "real_volume": _market_scan_bar_int(tick_value(latest_bar, "real_volume")),
+            "tick_volume": observed_bar_count(tick_value(latest_bar, "tick_volume")),
+            "real_volume": observed_bar_count(tick_value(latest_bar, "real_volume")),
             "price_change_pct": _scan_return_pct(close_price, previous_close),
             "price_change_basis": "previous_completed_close_to_latest_completed_close",
             "price_change_period": {
@@ -1708,7 +1701,7 @@ def _build_market_scan_signal_row(
 
 def _scan_rank_value(row: Dict[str, Any], metric: str) -> Optional[int | float]:
     if metric == "tick_volume":
-        return _market_scan_bar_int(row.get(metric))
+        return observed_bar_count(row.get(metric))
     return _market_scan_float(row.get(metric))
 
 
@@ -1778,7 +1771,7 @@ def _market_scan_row_matches_filters(
     price_change_pct = _market_scan_float(row.get("price_change_pct"))
     gap_pct = _market_scan_float(row.get("gap_pct"))
     spread_pct = _market_scan_float(row.get("spread_pct"))
-    tick_volume = _market_scan_bar_int(row.get("tick_volume"))
+    tick_volume = observed_bar_count(row.get("tick_volume"))
     rsi_value = _market_scan_float(row.get("rsi"))
     close_price = _market_scan_float(row.get("close"))
     sma_value = _market_scan_float(row.get("sma_value"))

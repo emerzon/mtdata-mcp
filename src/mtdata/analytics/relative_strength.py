@@ -14,6 +14,7 @@ from mtdata.shared.symbol_catalog import _normalize_group_path_query
 
 from ..core.trading.validation import snapshot_unavailable_error
 from ..shared.constants import TIMEFRAME_SECONDS
+from ..utils.coercion import observed_bar_count
 from ..utils.freshness import (
     closed_session_context,
 )
@@ -128,6 +129,7 @@ _RELATIVE_STRENGTH_SKIP_REASON_CODES = {
     "spread unavailable": "spread_unavailable",
     "spread filter": "spread_filter",
     "tick-volume filter": "tick_volume_filter",
+    "tick volume unavailable": "tick_volume_unavailable",
     "outside dominant endpoint-aligned cohort": "endpoint_mismatch",
     "factor alignment below minimum": "insufficient_factor_alignment",
 }
@@ -139,6 +141,7 @@ _RELATIVE_STRENGTH_EMPTY_REASON_PRIORITY = (
     "endpoint_mismatch",
     "spread_unavailable",
     "spread_filter",
+    "tick_volume_unavailable",
     "tick_volume_filter",
 )
 
@@ -205,6 +208,9 @@ def _relative_strength_empty_diagnostics(
             "Use symbols with more broker history or choose a shorter supported "
             "horizon and volatility lookback."
         )
+    elif dominant == "tick_volume_unavailable":
+        out["message"] = "No symbols had usable tick counts for --min-tick-volume."
+        out["remediation"] = "Verify the broker's tick-volume history or omit --min-tick-volume."
     elif dominant == "tick_volume_filter":
         out["message"] = "No symbols passed --min-tick-volume."
         out["remediation"] = "Lower --min-tick-volume or omit that filter."
@@ -428,7 +434,6 @@ def rank_relative_strength(  # noqa: C901
     quote_contexts: Dict[str, Dict[str, Any]] = {}
     scoring_histories: Dict[str, pd.DataFrame] = {}
     for symbol, bars in candidate_histories.items():
-        latest = bars.iloc[-1]
         if request.as_of:
             spread_pct = None
             quote_quality = {
@@ -487,12 +492,13 @@ def rank_relative_strength(  # noqa: C901
                 }
             )
             continue
-        tick_volume = int(latest.get("tick_volume") or 0)
-        if request.min_tick_volume is not None and tick_volume < request.min_tick_volume:
+        # Reading a whole mixed numeric row can round large integer counts.
+        tick_volume = observed_bar_count(bars["tick_volume"].iloc[-1]) if "tick_volume" in bars else None
+        if request.min_tick_volume is not None and (tick_volume is None or tick_volume < request.min_tick_volume):
             skipped.append(
                 {
                     "symbol": symbol,
-                    "reason": "tick-volume filter",
+                    "reason": "tick volume unavailable" if tick_volume is None else "tick-volume filter",
                     "data_window": symbol_window,
                 }
             )
