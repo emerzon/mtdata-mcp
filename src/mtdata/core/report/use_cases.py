@@ -1317,6 +1317,7 @@ def _resolve_report_section_plan(
     include_sections: Any = None,
     max_sections: Optional[int] = None,
     max_runtime: Optional[float] = None,
+    require_forecast_backtest: bool = False,
 ) -> Dict[str, Any]:
     available = list(_REPORT_TEMPLATE_SECTIONS.get(template, ()))
     requested = _split_report_section_names(include_sections)
@@ -1350,6 +1351,8 @@ def _resolve_report_section_plan(
         ]
         if template == "scalping" and section == "barriers" and "market" not in required:
             required.append("market")
+        if require_forecast_backtest and section == "forecast" and "backtest" in available:
+            required.append("backtest")
         return required
 
     for section in requested_sections:
@@ -1966,6 +1969,7 @@ def run_report_generate(  # noqa: C901
                 include_sections=request.include_sections,
                 max_sections=request.max_sections,
                 max_runtime=request.max_runtime,
+                require_forecast_backtest=params.get("backtest_min_directional_accuracy") is not None,
             )
             if section_plan["missing"]:
                 missing = [str(item) for item in section_plan["missing"]]

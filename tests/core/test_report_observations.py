@@ -1,6 +1,7 @@
 import pytest
 
 from mtdata.core.report.requests import ReportGenerateRequest
+from mtdata.core.report.use_cases import _resolve_report_section_plan
 from mtdata.core.report.utils import (
     has_complete_forecast_backtest_coverage,
     pick_best_forecast_method,
@@ -90,3 +91,22 @@ def test_string_horizon_override_is_normalized_before_template_dispatch():
     request = ReportGenerateRequest(symbol="EURUSD", params=params)
     assert request.params["horizon"] == 42
     assert params["horizon"] == "42"
+
+
+@pytest.mark.parametrize("options", [
+    {"backtest_min_directional_accuracy": 70}, {"backtest_min_accuracy": float("nan")},
+    {"backtest_min_directional_accuracy": True}, {"backtest_rmse_tolerance": -1},
+    {"backtest_rmse_tolerance": float("inf")},
+    {"backtest_min_directional_accuracy": 0.65, "backtest_min_accuracy": 0.4},
+])
+def test_invalid_report_selection_criteria_do_not_silently_relax(options):
+    with pytest.raises(ValueError):
+        ReportGenerateRequest(symbol="EURUSD", template="basic", params=options)
+
+
+def test_forecast_only_plan_can_execute_a_required_accuracy_check():
+    request = ReportGenerateRequest(symbol="EURUSD", template="basic", params={"backtest_min_accuracy": "0.6"})
+    assert request.params["backtest_min_directional_accuracy"] == 0.6
+    plan = _resolve_report_section_plan("basic", include_sections="forecast", require_forecast_backtest=True)
+    assert plan["execution"] == ["backtest", "forecast"]
+    assert plan["selected"] == ["forecast"]

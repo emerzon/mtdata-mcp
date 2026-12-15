@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -221,6 +222,34 @@ class ReportGenerateRequest(BaseModel):
                     )
                 values = {**values, "params": {**values["params"], "horizon": horizon_value}}
         return values
+
+    @model_validator(mode="after")
+    def _validate_backtest_selection(self) -> "ReportGenerateRequest":
+        if not self.params:
+            return self
+        for key in ("backtest_min_directional_accuracy", "backtest_min_accuracy", "backtest_rmse_tolerance"):
+            value = self.params.get(key)
+            if value is None:
+                continue
+            try:
+                number = float(value)
+            except (ValueError, TypeError, OverflowError):
+                number = math.nan
+            if isinstance(value, bool) or not math.isfinite(number) or number < 0:
+                raise ValueError(f"params.{key} must be a finite nonnegative number")
+            if key != "backtest_rmse_tolerance":
+                if number > 1:
+                    raise ValueError(f"params.{key} must be a fraction between 0 and 1")
+                if self.template == "minimal":
+                    raise ValueError("Use template='basic' to require backtested directional accuracy")
+            self.params[key] = number
+        alias = self.params.get("backtest_min_accuracy")
+        threshold = self.params.get("backtest_min_directional_accuracy")
+        if alias is not None:
+            if threshold is not None and threshold != alias:
+                raise ValueError("Conflicting minimum directional accuracy thresholds")
+            self.params["backtest_min_directional_accuracy"] = alias
+        return self
 
     @model_validator(mode="after")
     def _validate_historical_window(self) -> "ReportGenerateRequest":
