@@ -45,6 +45,7 @@ class VolumeProfileConfig:
     price_point: Optional[float] = None
     price_digits: Optional[int] = None
     reference_price: Optional[float] = None
+    allow_tick_count_fallback: bool = True
 
 
 def validate_volume_profile_config(cfg: VolumeProfileConfig) -> list[str]:
@@ -124,6 +125,7 @@ def compute_volume_profile(
         source_rows,
         valid_indexes=[idx for idx, price in prices],
         requested_source=str(cfg.volume_source or "auto").strip().lower(),
+        allow_tick_count_fallback=cfg.allow_tick_count_fallback,
     )
     price_values = [price for _, price in prices]
     if len(weights) != len(price_values):
@@ -348,6 +350,7 @@ def _extract_weights(
     *,
     valid_indexes: Sequence[int],
     requested_source: str,
+    allow_tick_count_fallback: bool,
 ) -> Tuple[List[float], str, int]:
     if requested_source == "tick_count":
         return [1.0 for _ in valid_indexes], "tick_count", 0
@@ -387,7 +390,7 @@ def _extract_weights(
                 for value in values
             ], kind, dropped
 
-    if requested_source in {"real_volume", "tick_volume", "volume_real", "volume"}:
+    if requested_source != "auto" or not allow_tick_count_fallback:
         return [0.0 for _ in valid_indexes], requested_source, len(valid_indexes)
     return [1.0 for _ in valid_indexes], "tick_count", 0
 

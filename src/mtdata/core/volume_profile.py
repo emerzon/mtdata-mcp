@@ -1188,6 +1188,7 @@ def compute_volume_profile_payload(  # noqa: C901
     config = VolumeProfileConfig(
         price_source="mid" if selected_source == "m1_bars" else price_source,
         volume_source=volume_source,
+        allow_tick_count_fallback=selected_source == "ticks",
         bucket_size=bucket_size,
         bucket_points=bucket_points,
         bucket_count=bucket_count,

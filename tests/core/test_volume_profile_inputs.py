@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -49,3 +51,18 @@ def test_tick_source_decision_uses_counts_before_rounding():
     quality = vp._tick_price_quality([{"mid": 1}] * 5000 + [{}] * 5001, "mid")
     assert quality["valid_price_ratio"] == 0.5
     assert vp._should_fallback_from_tick_prices(quality)
+
+
+def test_auto_weighting_cannot_count_proxy_prices_as_ticks():
+    with patch.object(vp, "create_mt5_gateway"), patch.object(
+        vp, "resolve_public_symbol", return_value=("TEST", None),
+    ), patch.object(
+        vp, "_symbol_ready_guard", return_value=nullcontext((None, SimpleNamespace(point=0.01, digits=2))),
+    ), patch.object(vp, "fetch_candles", return_value={"data": [
+        {"time": "2026-01-05T12:00:00Z", "low": 100, "close": 101, "high": 102, "tick_volume": 0},
+    ]}):
+        result = vp.compute_volume_profile_payload(
+            symbol="TEST", source="m1_bars", start="2026-01-05", end="2026-01-05",
+        )
+    assert result["code"] == "volume_profile_no_positive_volume"
+    assert "total_volume" not in result
