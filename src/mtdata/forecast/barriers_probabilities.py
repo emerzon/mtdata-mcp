@@ -26,6 +26,7 @@ from ..utils.barriers import (
 )
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_constants import barrier_simulation_param_keys
+from .barrier_entries import assumed_quotes
 from .barrier_outcomes import evaluate_barrier_path_outcomes
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import effective_sample_size as _effective_sample_size
@@ -133,6 +134,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
     as_of: Optional[str] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
+    entry: Optional[dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Monte Carlo barrier analysis: TP/SL hit probabilities within `horizon` bars.
 
@@ -210,7 +212,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             df['close'].astype(float).to_numpy(),
             symbol=symbol,
             direction=direction_norm,
-            use_live_price=not bool(as_of or start or end),
+            use_live_price=not bool(as_of or start or end or entry),
             live_price_getter=_get_live_reference_price,
         )
         if as_of or start or end:
@@ -227,6 +229,9 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             direction=direction_norm,
             reference_context=reference_context,
         )
+        if entry is not None:
+            last_price, simulation_reference_price = assumed_quotes(entry, direction_norm)
+            last_price_source = "hypothetical_entry"
         tick_size = _get_tick_size(symbol)
         pip_size = (
             _get_pip_size(symbol)
@@ -611,6 +616,9 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             out['model_summary'] = str(sim['model_summary'])
         if calibration:
             out["calibration"] = {"per_bar": calibration, "returns": len(prices) - 1}
+        if entry is not None:
+            out["entry"] = entry
+            out["analysis_mode"] = "conditional_on_assumed_fill"
         if windows:
             out["stability"] = window_stability(
                 prices, times=df.get("time"), params=p, method=method_key, symbol=symbol,

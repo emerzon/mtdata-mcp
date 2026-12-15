@@ -20,6 +20,7 @@ from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.coercion import coerce_finite_float as _optional_finite_float
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_constants import barrier_simulation_param_keys
+from .barrier_entries import assumed_quotes
 from .barrier_outcomes import (
     BarrierPathOutcomes,
     barrier_path_payoffs,
@@ -1572,6 +1573,7 @@ def forecast_barrier_optimize(  # noqa: C901
     enable_sensitivity_analysis: bool = False,
     sensitivity_params: Optional[List[str]] = None,
     _prefetched_history: Optional[Any] = None,
+    entry: Optional[dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Optimize TP/SL barriers over a grid of candidate levels.
 
@@ -2068,7 +2070,7 @@ def forecast_barrier_optimize(  # noqa: C901
             use_live_price = use_live_price_raw.strip().lower() not in {"0", "false", "no", "off"}
         else:
             use_live_price = bool(use_live_price_raw)
-        if as_of or start or end:
+        if as_of or start or end or entry:
             use_live_price = False
         last_price_close, last_price, last_price_source, _price_warning, price_error = _resolve_reference_prices(
             df['close'].astype(float).to_numpy(),
@@ -2089,6 +2091,9 @@ def forecast_barrier_optimize(  # noqa: C901
             direction=direction_norm,
             reference_context=reference_context,
         )
+        if entry is not None:
+            last_price, simulation_reference_price = assumed_quotes(entry, direction_norm)
+            last_price_source = "hypothetical_entry"
         price_precision = _symbol_price_precision(symbol)
 
         tick_size = _get_tick_size(symbol)
@@ -2175,6 +2180,12 @@ def forecast_barrier_optimize(  # noqa: C901
         slippage_bps_val = _cost_param_float('slippage_bps')
         slippage_pct_val = _cost_param_float('slippage_pct') + slippage_bps_val / 100.0
         spread_source = "explicit_params" if spread_supplied else "missing"
+        if entry and entry.get("spread"):
+            if spread_supplied:
+                return {"error": "Supply spread in entry or optimizer costs, not both."}
+            spread_pct_val = float(entry["spread"]) / last_price * 100
+            spread_source = "assumed_bid_ask"
+            spread_supplied = True
         live_spread_pct = _safe_float(reference_context.get("reference_spread_pct"))
         if (
             not spread_supplied
@@ -2223,7 +2234,7 @@ def forecast_barrier_optimize(  # noqa: C901
         if spread_supplied and str(last_price_source or "").startswith("live_tick"):
             simulation_reference_price = float(last_price)
         spread_embedded_in_path_geometry = bool(
-            spread_source == "live_bid_ask"
+            spread_source in {"live_bid_ask", "assumed_bid_ask"}
             and np.isfinite(float(simulation_reference_price))
             and not np.isclose(
                 float(simulation_reference_price),
@@ -2453,6 +2464,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     sl_max=sl_max_val,
                     sl_steps=sl_steps_val,
                     params=member_params,
+                    entry=entry,
                     denoise=denoise,
                     objective=objective_val,  # type: ignore[arg-type]
                     return_grid=True,
@@ -4628,6 +4640,9 @@ def forecast_barrier_optimize(  # noqa: C901
             warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
             out["warnings"] = warnings_out
         out["trading_costs"] = dict(trading_costs_payload)
+        if entry is not None:
+            out["entry"] = entry
+            out["analysis_mode"] = "conditional_on_assumed_fill"
         expansion = float(params_dict.get("boundary_expansion", 0))
         if not 0 <= expansion <= 0.5:
             return {"error": "boundary_expansion must be between 0 and 0.5."}

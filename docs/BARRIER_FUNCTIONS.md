@@ -560,6 +560,13 @@ weigh more), or `manual` with `mu`. Volatility supports `ewma`, `robust`
 (scaled median absolute deviation), `garch` (one-step GARCH volatility held
 constant over the horizon, requires `arch`), or `manual` with `sigma`.
 
+### Test an assumed entry
+
+Pass `entry={"type":"hypothetical","price":45950,"spread":5}` to either
+TP/SL tool. The spread is in price units; a short exits on the ask, starting
+at 45955. The analysis assumes a fill, uses historical returns and stays
+research-only. Do not also supply an optimizer spread cost.
+
 ### Check sensitivity to the history window
 
 Set `params.calibration_windows` to `[100,250,500]` in a simulation or

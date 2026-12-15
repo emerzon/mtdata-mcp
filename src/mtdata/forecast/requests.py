@@ -688,6 +688,13 @@ class ForecastTuneOptunaRequest(_ForecastTuneRequestBase):
     storage: Optional[str] = None
 
 
+class BarrierEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["hypothetical"] = "hypothetical"
+    price: FiniteFloat = Field(gt=0)
+    spread: FiniteFloat = Field(default=0, ge=0, description="Assumed bid/ask spread in price units.")
+
+
 class ForecastBarrierProbRequest(_PublicForecastRequest):
     model_config = {"populate_by_name": True, "extra": "forbid"}
 
@@ -701,6 +708,7 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
     barrier: ForecastBarrierSpec
+    entry: Optional[BarrierEntry] = Field(None, description="Research entry price and assumed spread.")
     params: Optional[Dict[str, Any]] = None
     denoise: DenoiseSpecInput = None
     mu: Optional[FiniteFloat] = Field(
@@ -727,6 +735,8 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
     @model_validator(mode="after")
     def _validate_barrier_kind(self) -> "ForecastBarrierProbRequest":
+        if self.entry and isinstance(self.barrier, SinglePriceBarrierSpec):
+            raise ValueError("entry requires a TP/SL pair.")
         requested = str(self.method or "").strip().lower() or None
         if requested in (None, "auto"):
             return self
@@ -900,6 +910,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     model_config = {"populate_by_name": True, "extra": "forbid"}
 
     symbol: str
+    entry: Optional[BarrierEntry] = Field(None, description="Hypothetical entry for a research grid.")
     timeframe: TimeframeLiteral = "H1"
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     as_of: Optional[str] = None

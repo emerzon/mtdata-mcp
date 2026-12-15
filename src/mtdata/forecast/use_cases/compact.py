@@ -1832,6 +1832,8 @@ def _apply_barrier_prob_detail(
         "sl_price",
         "calibration",
         "stability",
+        "entry",
+        "analysis_mode",
         "prob_tp_first",
         "prob_sl_first",
         "prob_no_hit",
