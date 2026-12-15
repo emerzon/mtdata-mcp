@@ -125,3 +125,19 @@ def test_johansen_only_intermediate_rank_supports_cointegration(coint_tool, joha
     assert bool(result["cointegrating_vectors"]) is (rank == 1)
     if rank == 2:
         assert result["relationship"] == "full_rank_stationary"
+
+
+@pytest.mark.parametrize("method", ["johansen", "engle_granger"])
+def test_unusable_log_symbol_requires_partial_opt_in(coint_tool, johansen, monkeypatch, method):
+    def series(symbol, *_a, **_k):
+        prices = np.linspace(10, 11, 100) * (-1 if symbol == "BBB" else 1)
+        return pd.Series(prices, index=pd.date_range("2024", periods=100, freq="h")), None
+
+    monkeypatch.setattr(cointegration, "_fetch_series_for_window", series)
+    rejected = coint_tool("AAA,BBB,CCC", method=method)
+    assert rejected["error_code"] == "symbol_set_incomplete"
+    partial = coint_tool("AAA,BBB,CCC", method=method, allow_partial=True)
+    assert partial["success"] is True
+    assert partial["data_quality"]["omitted_symbols"] == ["BBB"]
+    assert partial["data_quality"]["resolved_symbols"] == ["AAA", "CCC"]
+    assert partial["data_quality"]["analysis_family"]["tests_available"] == 1

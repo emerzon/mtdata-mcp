@@ -556,7 +556,7 @@ def cointegration_test(  # noqa: C901
         include_incomplete: Include the current forming candle. Defaults to false.
         detail: "compact" keeps pair results concise; "full" adds overlap/window
             diagnostics and legends.
-        allow_partial: Permit analysis after a symbol fetch omission. Defaults to
+        allow_partial: Permit analysis after a symbol fetch or transform omission. Defaults to
             false; partial results disclose the reduced test family.
     """
 
@@ -812,6 +812,13 @@ def cointegration_test(  # noqa: C901
             if err:
                 errors.append(err)
             else:
+                values = series.to_numpy(dtype=float)
+                usable = np.isfinite(values)
+                if transform_value == "log_level":
+                    usable &= values > 0
+                if not usable.any():
+                    errors.append(f"{symbol_name} has no usable observations for {transform_value}.")
+                    continue
                 series_map[symbol_name] = series
 
         data_quality = _symbol_fetch_data_quality(
@@ -849,7 +856,7 @@ def cointegration_test(  # noqa: C901
                     f"Expanded group: {', '.join(str(sym) for sym in expanded_symbols)}"
                 )
             out = _causal_error(
-                f"Requested symbol {requested_anchor} could not be fetched from its auto-expanded group.",
+                f"Requested symbol {requested_anchor} had no usable history in its auto-expanded group.",
                 code="anchor_symbol_missing",
                 meta=meta,
                 warnings=warnings_out,
