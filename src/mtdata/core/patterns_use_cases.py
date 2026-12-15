@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from ..patterns.ensemble import normalized_weights
+from ..patterns.ensemble import classic_observation, normalized_weights
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
 from .patterns_requests import PatternsDetectRequest
@@ -21,6 +21,7 @@ from .patterns_support import (
     _filter_non_actionable_elliott_warnings,
     _highlights_all_mode_payload,
     _pattern_series,
+    _visible_pattern_rows,
     score_all_mode_patterns,
     validate_ensemble_weights,
 )
@@ -372,24 +373,9 @@ def _classic_ensemble_breakdown(
     rows_out: List[Dict[str, Any]] = []
     effective = normalized_weights(engines, weights)
     for engine in engines:
-        rows = [row for row in per_engine.get(engine, []) if isinstance(row, dict)]
-        if include_completed:
-            visible = rows
-        else:
-            visible = [
-                row
-                for row in rows
-                if str(row.get("status", "")).strip().lower()
-                in {"forming", "detected"}
-            ]
+        visible = _visible_pattern_rows(per_engine[engine], include_completed=include_completed)
         weight = max(0.0, float(weights.get(engine, 1.0)))
-        confidences: List[float] = []
-        for row in visible:
-            try:
-                confidences.append(float(row.get("confidence") or 0.0))
-            except Exception:
-                continue
-        top_confidence = max(confidences) if confidences else 0.0
+        top_confidence = max((row["confidence"] for row in visible), default=None)
         contribution = weight * len(visible)
         rows_out.append(
             {
@@ -397,7 +383,7 @@ def _classic_ensemble_breakdown(
                 "weight": round(weight, 4),
                 "effective_weight": round(effective.get(engine, 0.), 4),
                 "n_patterns": len(visible),
-                "top_confidence": round(float(top_confidence), 4),
+                "top_confidence": round(top_confidence, 4) if top_confidence is not None else None,
                 "contribution_score": round(contribution, 4) if math.isfinite(contribution) else None,
             }
         )
@@ -807,6 +793,7 @@ def run_patterns_detect(  # noqa: C901
             return err
         per_engine: Dict[str, List[Dict[str, Any]]] = {}
         engine_errors: Dict[str, str] = {}
+        rejected_rows: Dict[str, int] = {}
         for eng in engines:
             try:
                 patt_rows, eng_err = deps.run_classic_engine(
@@ -819,6 +806,11 @@ def run_patterns_detect(  # noqa: C901
                 engine_errors[eng] = eng_err
             elif not isinstance(patt_rows, list):
                 engine_errors[eng] = "Classic engine returned no pattern list."
+            elif run_ensemble:
+                observations = [row for item in patt_rows if (row := classic_observation(item)) is not None]
+                if len(observations) < len(patt_rows):
+                    rejected_rows[eng] = len(patt_rows) - len(observations)
+                per_engine[eng] = observations
             else:
                 per_engine[eng] = patt_rows
         if not per_engine:
@@ -855,6 +847,8 @@ def run_patterns_detect(  # noqa: C901
         )
         if run_ensemble:
             resp["ensemble_weights"] = weight_map
+            if rejected_rows:
+                resp["rejected_detections"] = rejected_rows
             resp["ensemble_breakdown"] = _classic_ensemble_breakdown(
                 per_engine,
                 list(per_engine),

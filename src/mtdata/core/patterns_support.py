@@ -2255,7 +2255,7 @@ def _summarize_engine_findings(
         n_forming = _count_patterns_with_status(rows, "forming")
         n_completed = _count_patterns_with_status(rows, "completed")
         n_detected = _count_patterns_with_status(rows, "detected")
-        n_shown = n_total if include_completed else n_forming + n_detected
+        n_shown = len(_visible_pattern_rows(rows, include_completed=include_completed))
         item: Dict[str, Any] = {
             "engine": engine,
             "n_patterns": n_shown,

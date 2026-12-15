@@ -251,3 +251,16 @@ def test_invalid_fit_cannot_turn_into_a_perfect_match_or_gain_confirmation(monke
     rejected = {"confidence": bad, "strength": 1.}
     assert _apply_confidence_delta(rejected, .1) == 0
     assert patterns._summarize_pattern_bias([{"bias": "bullish", **rejected}, {"bias": "bearish"}]) is None
+
+
+def test_ensemble_diagnostics_count_only_visible_valid_detections(detectors):
+    row = {"name": "Triangle", "status": "developing", "start_index": 0, "end_index": 2, "confidence": 0}
+    detectors.run_classic_engine.side_effect = [
+        ([{**row, "confidence": float("nan")}, row], None),
+        ([{**row, "start_index": -1}, {**row, "name": "Other", "status": "confirmed"}], None),
+    ]
+    result = run_patterns_detect(_classic(detail="full"), detectors)
+    assert result["rejected_detections"] == {"native": 1, "stock_pattern": 1}
+    assert [item["n_patterns"] for item in result["engine_findings"]] == [1, 0]
+    assert [item["n_patterns"] for item in result["ensemble_breakdown"]] == [1, 0]
+    assert [item["top_confidence"] for item in result["ensemble_breakdown"]] == [0, None]
