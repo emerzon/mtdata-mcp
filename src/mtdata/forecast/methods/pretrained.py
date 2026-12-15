@@ -1089,32 +1089,33 @@ def _timesfm3_feature_attestation(
     }
 
 
-def _timesfm3_quantile_map(
+def _timesfm_quantile_map(
     qarr: Any,
     requested: List[float],
     horizon: int,
+    *,
+    allow_mean_column: bool = False,
 ) -> Dict[str, List[float]]:
     fq: Dict[str, List[float]] = {}
     if qarr is None or not requested:
         return fq
-    arr = np.asarray(qarr, dtype=float)
-    if arr.ndim == 3:
-        arr = arr[0]
-    if arr.ndim != 2:
+    if isinstance(qarr, dict):
+        for q in requested:
+            key = str(float(q))
+            if key in qarr:
+                fq[key] = _timesfm_points(qarr[key], horizon).tolist()
         return fq
-    q_count = int(arr.shape[-1])
-    levels = list(_TIMESFM3_QUANTILE_LEVELS[:q_count])
-    level_idx = {round(float(level), 1): i for i, level in enumerate(levels)}
-    for q in requested:
-        try:
-            qf = float(q)
-        except (TypeError, ValueError):
-            continue
-        idx = level_idx.get(round(qf, 1))
-        if idx is None or idx >= q_count:
-            continue
-        col = arr[: int(horizon), idx]
-        fq[f"{qf:.1f}"] = [float(v) for v in np.asarray(col, dtype=float).tolist()]
+    arr = np.asanyarray(qarr, dtype=object)
+    if arr.ndim == 3 and arr.shape[0] == 1:
+        arr = arr[0]
+    if allow_mean_column and arr.shape == (horizon, 10):
+        # TimesFM 2.5 full forecasts put the point estimate before the deciles.
+        arr = arr[:, 1:]
+    if arr.shape != (horizon, len(_TIMESFM3_QUANTILE_LEVELS)):
+        return fq
+    for idx, level in enumerate(_TIMESFM3_QUANTILE_LEVELS):
+        if level in requested:
+            fq[str(level)] = _timesfm_points(arr[:, idx], horizon).tolist()
     return fq
 
 
@@ -1357,39 +1358,7 @@ class TimesFMMethod(PretrainedMethod):
             if pf is not None:
                 f_vals = _timesfm_points(pf, horizon)
             if quantiles and qf is not None:
-                if isinstance(qf, dict):
-                    for q in list(quantiles or []):
-                        try:
-                            key = f"{float(q):.3f}".rstrip("0").rstrip(".")
-                        except Exception:
-                            continue
-                        if key in qf:
-                            try:
-                                fq[key] = [float(v) for v in np.asarray(qf[key], dtype=float).tolist()]
-                            except Exception:
-                                continue
-                else:
-                    qarr = np.asarray(qf, dtype=float)
-                    if qarr.ndim == 2:
-                        qarr = qarr[None, ...]
-                    if qarr.ndim == 3 and qarr.shape[0] >= 1:
-                        Q = int(qarr.shape[-1])
-                        # Common layout: Q=9 corresponds to 0.1..0.9
-                        if Q == 9:
-                            levels = [0.1 * (i + 1) for i in range(9)]
-                        else:
-                            levels = [0.1 * (i + 1) for i in range(min(Q, 9))]
-                        level_map = {f"{lv:.1f}": i for i, lv in enumerate(levels)}
-                        for q in list(quantiles or []):
-                            try:
-                                key = f"{float(q):.1f}"
-                            except Exception:
-                                continue
-                            idx = level_map.get(key)
-                            if idx is None or idx >= Q:
-                                continue
-                            col = qarr[0, :horizon, idx]
-                            fq[key] = [float(v) for v in np.asarray(col, dtype=float).tolist()]
+                fq = _timesfm_quantile_map(qf, quantiles, horizon, allow_mean_column=True)
             _params_base = {
                 'timesfm_model': str(_cls_name or getattr(_Cls, "__name__", "timesfm")),
                 'device': str(_device_name),
@@ -1547,7 +1516,7 @@ class TimesFM3Method(PretrainedMethod):
                 qarr = getattr(output, "quantiles", None)
                 if qarr is None and isinstance(output, dict):
                     qarr = output.get("quantiles")
-                fq = _timesfm3_quantile_map(qarr, list(quantiles), int(horizon))
+                fq = _timesfm_quantile_map(qarr, quantiles, horizon)
             params_used = build_params_used(
                 {
                     "timesfm_model": "TimesFM3Forecaster",

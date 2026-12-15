@@ -116,6 +116,21 @@ def test_timesfm_cannot_discard_extra_series_or_coerce_flags(values):
         _timesfm3_point_forecast({"forecast": values}, 2)
 
 
+def test_timesfm_quantiles_require_exact_deciles_and_a_known_complete_layout():
+    from mtdata.forecast.methods.pretrained import _timesfm_quantile_map
+
+    deciles = np.arange(1, 19).reshape(2, 9)
+    full = np.column_stack(([100, 200], deciles))
+    expected = {"0.1": [1, 10], "0.5": [5, 14], "0.9": [9, 18]}
+    levels = [0.1, 0.5, 0.9]
+    assert _timesfm_quantile_map(full[None, :, :], levels, 2, allow_mean_column=True) == expected
+    assert _timesfm_quantile_map(deciles, levels, 2) == expected
+    assert _timesfm_quantile_map(deciles, [0.14, 0.46], 2) == {}
+    assert _timesfm_quantile_map(deciles[:, :3], levels, 2) == {}
+    assert _timesfm_quantile_map(deciles, levels, 3) == {}
+    assert _timesfm_quantile_map({"0.125": [1, 2]}, [0.125], 2) == {"0.125": [1, 2]}
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])
