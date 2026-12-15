@@ -18,7 +18,7 @@ from ..utils.freshness import (
     standard_weekend_window,
 )
 from ..utils.market_metadata import build_tick_freshness_context
-from ..utils.mt5 import resolve_public_symbol
+from ..utils.mt5 import resolve_public_symbol, symbol_price_digits, symbol_price_point
 from ..utils.quote import (
     enforce_quote_execution_readiness,
     resolve_quote_tick,
@@ -299,8 +299,8 @@ def analyze_microstructure(  # noqa: C901
     q["mid_return"] = _log_price_returns(q["mid"])
     q["bid_revision"] = np.sign(q["bid"].diff())
     q["ask_revision"] = np.sign(q["ask"].diff())
-    point = float(getattr(symbol_info, "point", 0.0) or 0.0)
-    digits = int(getattr(symbol_info, "digits", 0) or 0)
+    point = symbol_price_point(symbol_info) or 0.0
+    digits = symbol_price_digits(symbol_info)
     points_per_pip = forex_points_per_pip(
         symbol,
         path=str(getattr(symbol_info, "path", "") or ""),
@@ -359,11 +359,12 @@ def analyze_microstructure(  # noqa: C901
         "broker_quote_revision_imbalance": revision_pressure,
     }
     if point > 0:
-        summary["spread_points"] = _percentiles(spread_q["spread"] / point)
-        if points_per_pip:
-            summary["spread_pips"] = _percentiles(
-                spread_q["spread"] / (point * points_per_pip)
-            )
+        for key, unit in (("spread_points", point), ("spread_pips", point * (points_per_pip or 0))):
+            if unit <= 0 or not np.isfinite(unit):
+                continue
+            converted = spread_q["spread"] / unit
+            if np.isfinite(converted).all() and (converted > 0).all():
+                summary[key] = _percentiles(converted)
     applicability = {
         "quote_metrics": bool(len(q) >= 20),
         "trade_direction_metrics": tier in {"trade_ticks", "trade_volume"},
