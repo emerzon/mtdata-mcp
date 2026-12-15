@@ -20,6 +20,7 @@ from ...bootstrap.settings import mt5_config
 from ...shared.schema import DetailLiteral
 from ...utils.coercion import coerce_finite_float, coerce_optional_bool, round_finite
 from ...utils.freshness import is_standard_weekend_closure
+from ...utils.journal_costs import EntryCostPool
 from ...utils.mt5 import (
     MT5ConnectionError,
     _mt5_epoch_to_utc,
@@ -300,35 +301,34 @@ def _is_entry_deal_row(row: Dict[str, Any]) -> bool:
 
 def _allocate_trade_journal_entry_costs(
     history_rows: List[Dict[str, Any]],
-    exit_rows: List[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Allocate known entry commissions/fees to realized exits by volume."""
-    entries_by_position: Dict[str, List[Dict[str, Any]]] = {}
-    for row in history_rows:
-        if row.get("timestamp_anomaly") is True or not _is_entry_deal_row(row):
+    *,
+    newest_first: bool,
+) -> Dict[int, tuple[float, float]]:
+    """Consume every exit before applying the journal's side or ticket filter."""
+    pools: Dict[str, EntryCostPool] = {}
+    allocations: Dict[int, tuple[float, float]] = {}
+    indexes = range(len(history_rows))
+    for index in reversed(indexes) if newest_first else indexes:
+        row = history_rows[index]
+        if row.get("timestamp_anomaly") is True:
             continue
-        position_key = _trade_journal_position_key(row)
-        if position_key is not None:
-            entries_by_position.setdefault(position_key, []).append(row)
-
-    covered = 0
-    entry_commission_included = 0.0
-    entry_fee_included = 0.0
-    exit_volume_by_position: Dict[str, float] = {}
-    exit_volume_complete: Dict[str, bool] = {}
-    for row in exit_rows:
         position_key = _trade_journal_position_key(row)
         if position_key is None:
             continue
-        exit_volume = coerce_finite_float(row.get("volume"))
-        if exit_volume is None or math.isclose(exit_volume, 0.0, abs_tol=1e-12):
-            exit_volume_complete[position_key] = False
-            continue
-        exit_volume_by_position[position_key] = (
-            exit_volume_by_position.get(position_key, 0.0) + abs(exit_volume)
-        )
-        exit_volume_complete.setdefault(position_key, True)
+        pool = pools.setdefault(position_key, EntryCostPool())
+        if _is_entry_deal_row(row):
+            pool.add(row.get("volume"), row.get("commission"), row.get("fee"))
+        elif _is_exit_deal_row(row):
+            costs = pool.take(row.get("volume"))
+            if costs is not None:
+                allocations[index] = costs
+    return allocations
 
+
+def _trade_journal_cost_coverage(exit_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    covered = 0
+    entry_commission_included = 0.0
+    entry_fee_included = 0.0
     for row in exit_rows:
         exit_net_pnl = coerce_finite_float(row.get("net_pnl"))
         row["exit_net_pnl"] = _round_trade_journal_value(exit_net_pnl, digits=2)
@@ -337,52 +337,10 @@ def _allocate_trade_journal_entry_costs(
         row["entry_costs"] = None
         row["pnl_cost_basis"] = "exit_deal_only_entry_cost_unavailable"
 
-        position_key = _trade_journal_position_key(row)
-        entry_rows = entries_by_position.get(position_key or "", [])
-        if not entry_rows or exit_net_pnl is None:
+        costs = row.pop("_entry_costs", None)
+        if costs is None or exit_net_pnl is None:
             continue
-
-        costs_known = any(
-            coerce_finite_float(entry.get(key)) is not None
-            for entry in entry_rows
-            for key in ("commission", "fee")
-        )
-        if not costs_known:
-            continue
-
-        total_entry_commission = sum(
-            coerce_finite_float(entry.get("commission")) or 0.0
-            for entry in entry_rows
-        )
-        total_entry_fee = sum(
-            coerce_finite_float(entry.get("fee")) or 0.0
-            for entry in entry_rows
-        )
-        total_entry_cost = total_entry_commission + total_entry_fee
-        if math.isclose(total_entry_cost, 0.0, abs_tol=1e-12):
-            allocation_ratio = 0.0
-        else:
-            entry_volumes = [
-                abs(float(value))
-                for entry in entry_rows
-                if (value := coerce_finite_float(entry.get("volume"))) is not None
-                and not math.isclose(float(value), 0.0, abs_tol=1e-12)
-            ]
-            exit_volume = coerce_finite_float(row.get("volume"))
-            total_entry_volume = sum(entry_volumes)
-            if (
-                exit_volume is None
-                or math.isclose(exit_volume, 0.0, abs_tol=1e-12)
-                or total_entry_volume <= 0.0
-                or not exit_volume_complete.get(position_key or "", False)
-                or exit_volume_by_position.get(position_key or "", 0.0)
-                > total_entry_volume + 1e-9
-            ):
-                continue
-            allocation_ratio = abs(float(exit_volume)) / total_entry_volume
-
-        entry_commission = total_entry_commission * allocation_ratio
-        entry_fee = total_entry_fee * allocation_ratio
+        entry_commission, entry_fee = costs
         entry_costs = entry_commission + entry_fee
         row["entry_commission"] = _round_trade_journal_value(
             entry_commission,
@@ -840,8 +798,11 @@ def _run_trade_journal_request(  # noqa: C901
 
         rows = [row for row in rows if _matches_magic(row)]
     anomalous_rows = sum(1 for row in rows if row.get("timestamp_anomaly") is True)
+    allocations = _allocate_trade_journal_entry_costs(
+        rows, newest_first=history_result.get("order") == "desc",
+    )
     analyzed_rows: List[Dict[str, Any]] = []
-    for row in rows:
+    for index, row in enumerate(rows):
         if row.get("timestamp_anomaly") is True:
             continue
         if not _matches_requested_side(row):
@@ -869,9 +830,10 @@ def _run_trade_journal_request(  # noqa: C901
                 if rounded_value is not None:
                     enriched[money_key] = rounded_value
         enriched["net_pnl"] = net_pnl
+        enriched["_entry_costs"] = allocations.get(index)
         analyzed_rows.append(enriched)
 
-    entry_cost_coverage = _allocate_trade_journal_entry_costs(rows, analyzed_rows)
+    entry_cost_coverage = _trade_journal_cost_coverage(analyzed_rows)
 
     breakdown_limit = int(max(1, int(request.breakdown_limit)))
     if not analyzed_rows:
