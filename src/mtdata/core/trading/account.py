@@ -235,6 +235,9 @@ def _is_exit_deal_row(row: Dict[str, Any]) -> bool:
 def _trade_journal_net_pnl(row: Dict[str, Any]) -> Optional[float]:
     if row.get("profit") is None:
         return None
+    # History nets the original broker amounts before rounding each field for display.
+    if row.get("profit_basis") == "broker_profit_excluding_cost_components" and "net_pnl" in row:
+        return coerce_finite_float(row["net_pnl"])
     return _trade_history_deal_net_pnl(row)
 
 

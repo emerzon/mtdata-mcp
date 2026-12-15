@@ -579,7 +579,7 @@ def _normalize_trade_read_output(
 
         items = rows.get("items")
         if isinstance(items, list):
-            normalized_items = [
+            normalized_items = items if kind == "trade_history" else [
                 _round_trade_money_fields(item) if isinstance(item, dict) else item
                 for item in items
             ]
@@ -644,7 +644,7 @@ def _normalize_trade_read_output(
             f"Unexpected {kind} payload type: {type(rows).__name__}",
         )
 
-    normalized_items = [
+    normalized_items = rows if kind == "trade_history" else [
         _round_trade_money_fields(row) if isinstance(row, dict) else row for row in rows
     ]
     timezone_label = _trade_read_timezone_label(normalized_items)
@@ -953,7 +953,7 @@ def _compact_trade_history_row(
             compact["position_action"] = f"{action}_{position_side}"
         if compact.get("comment_may_be_truncated") is True:
             compact["comment_truncated"] = True
-        compact["net_pnl"] = _trade_history_deal_net_pnl(compact)
+        compact["net_pnl"] = _trade_history_deal_net_pnl(row)
         try:
             profit_value = float(compact.get("profit"))
         except (TypeError, ValueError, OverflowError):
@@ -986,7 +986,7 @@ def _full_trade_history_row(
 ) -> Dict[str, Any]:
     """Keep compact field names stable and nest remaining MT5 attributes."""
     rounded = _round_trade_money_fields(row)
-    full = _compact_trade_history_row(rounded, history_kind=history_kind)
+    full = _compact_trade_history_row(row, history_kind=history_kind)
     if history_kind == "orders":
         for raw_key, canonical_key in (
             ("time_setup_msc", "placed_time_msc"),

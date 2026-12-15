@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from mtdata.core.trading import account
-from mtdata.core.trading.requests import TradeHistoryRequest
+from mtdata.core.trading.requests import TradeHistoryRequest, TradeJournalAnalyzeRequest
 from mtdata.core.trading.use_cases.common import _trade_rows_to_dataframe
 from mtdata.core.trading.use_cases.query import _filter_trade_query_magic
 from mtdata.utils import mt5
@@ -110,3 +110,16 @@ def test_history_cost_only_entry_is_distinct_from_unobserved_exit_profit():
     rows = [{"ticket": 1, "entry": "In", "fee": -1}, {"ticket": 2, "entry": "Out", "fee": -1}]
     assert [row["net_pnl"] for row in _history(rows)["items"]] == [None, -1]
     assert _history(rows, detail="summary")["summary"]["net_pnl"] is None
+
+
+def test_history_and_journal_net_before_rounding_individual_components():
+    rows = [{"ticket": 1, "entry": "Out", "profit": 1.004, "fee": -0.006}]
+    history = _history(rows)
+    item = history["items"][0]
+    assert item["profit"] == 1 and item["fee"] == -0.01
+    assert item["net_pnl"] == 1
+    assert _history(rows, detail="full")["items"][0]["net_pnl"] == 1
+    assert _history(rows, detail="summary")["summary"]["net_pnl"] == 1
+    with patch.object(account, "_run_trade_history_request", return_value=history):
+        journal = account._run_trade_journal_request(TradeJournalAnalyzeRequest())
+    assert journal["summary"]["net_pnl"] == 1
