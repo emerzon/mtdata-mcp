@@ -1,3 +1,4 @@
+import json
 from typing import get_args
 
 from mtdata.utils.volume_profile import (
@@ -112,6 +113,38 @@ def test_poc_tie_break_uses_the_unrounded_bucket_center():
     assert profile["value_area"]["bucket_indexes"] == [1]
     assert profile["val"]["price"] == 102
     assert profile["vah"]["price"] == 103
+
+
+def test_poc_ties_use_decimal_weights_and_a_finite_weighted_price():
+    for weights in [(0.1, 0.2, 0.3), (1e307, 2e307, 3e307)]:
+        result = compute_volume_profile(
+            [{"last": p, "real_volume": w} for p, w in zip((10.95, 10.95, 11.95), weights)],
+            VolumeProfileConfig(price_source="last", bucket_size=1, value_area_fraction=0.5),
+        )
+        assert result["poc"]["price"] == 11.5
+        assert result["poc"]["volume_share"] == 0.5
+        assert result["value_area"]["bucket_indexes"] == [1]
+        json.dumps(result, allow_nan=False)
+
+
+def test_full_value_area_includes_small_positive_buckets_below_total_precision():
+    result = compute_volume_profile(
+        [{"last": 10, "real_volume": 1e300}, {"last": 12, "real_volume": 1e-300}],
+        VolumeProfileConfig(price_source="last", bucket_size=1, value_area_fraction=1),
+    )
+    assert result["value_area"]["populated_bucket_indexes"] == [0, 2]
+    assert result["vah"]["volume"] == 1e-300
+    assert result["value_area"]["volume_share"] == 1.0
+
+
+def test_volume_overflow_is_not_published_as_a_zero_share_profile():
+    result = compute_volume_profile(
+        [{"last": 10, "real_volume": 1e308}, {"last": 11, "real_volume": 1e308}],
+        VolumeProfileConfig(price_source="last", bucket_size=1),
+    )
+    assert result["code"] == "volume_profile_overflow"
+    assert "poc" not in result
+    json.dumps(result, allow_nan=False)
 
 
 def test_compute_volume_profile_expands_across_empty_price_buckets():

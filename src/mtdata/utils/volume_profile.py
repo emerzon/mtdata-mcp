@@ -31,6 +31,9 @@ VolumeProfileVolumeSourceLiteral = Literal[
 
 _PRICE_SOURCES = frozenset(get_args(VolumeProfilePriceSourceLiteral))
 _VOLUME_SOURCES = frozenset(get_args(VolumeProfileVolumeSourceLiteral))
+# Space for the full exponent range of finite float weights, their sum and
+# multiplication by a decimal value-area fraction without dropping tiny bins.
+_VOLUME_PRECISION = 680
 
 
 @dataclass
@@ -147,8 +150,7 @@ def compute_volume_profile(
             "error": "Could not align prices and volume weights.",
             "code": "volume_profile_alignment_error",
         }
-    total_volume = float(sum(weights))
-    if total_volume <= 0.0:
+    if not any(weights):
         return {
             "error": "No positive volume or tick-count weights available.",
             "code": "volume_profile_no_positive_volume",
@@ -193,13 +195,18 @@ def compute_volume_profile(
             "error": "No volume-profile buckets could be built.",
             "code": "volume_profile_no_buckets",
         }
-    buckets = _bucket_rows(buckets_by_index, bucket_size)
-    poc_bucket = _select_poc_bucket(buckets, price_values, weights, cfg.reference_price)
-    value_area = _compute_value_area(
-        buckets,
-        poc_bucket["index"],
-        cfg.value_area_fraction,
-    )
+    with localcontext() as ctx:
+        ctx.prec = _VOLUME_PRECISION
+        total_volume = sum(bucket["volume"] for bucket in buckets_by_index.values())
+        if not math.isfinite(float(total_volume)):
+            return {"error": "Total volume exceeds the supported numeric range.", "code": "volume_profile_overflow"}
+        buckets = _bucket_rows(buckets_by_index, bucket_size, total_volume)
+        poc_bucket = _select_poc_bucket(buckets, price_values, weights, cfg.reference_price)
+        value_area = _compute_value_area(
+            buckets, poc_bucket["index"], cfg.value_area_fraction, total_volume,
+        )
+    for bucket in buckets:
+        bucket["volume"] = float(bucket["volume"])
     levels = _build_level_rows(poc_bucket, value_area, cfg.price_digits)
     # Rounding a half-tick center can collapse adjacent bins. Only apply
     # symbol display precision after selecting the POC and value area.
@@ -236,7 +243,7 @@ def compute_volume_profile(
         "volume_kind": volume_kind,
         "bucket_size": bucket_size,
         "value_area_pct": float(cfg.value_area_fraction) * 100.0,
-        "total_volume": total_volume,
+        "total_volume": float(total_volume),
         "poc": levels["poc"],
         "vah": levels["vah"],
         "val": levels["val"],
@@ -456,7 +463,7 @@ def _bucket_prices(
     prices: Sequence[float],
     weights: Sequence[float],
     bucket_size: float,
-) -> Dict[int, Dict[str, float]]:
+) -> Dict[int, Dict[str, Any]]:
     with localcontext() as ctx:
         ctx.prec = 28
         size_decimal = Decimal(str(bucket_size))
@@ -464,7 +471,8 @@ def _bucket_prices(
             Decimal(str(min(prices))) / size_decimal
         ).to_integral_value(rounding=ROUND_FLOOR) * size_decimal
     anchor = float(anchor_decimal)
-    buckets: Dict[int, Dict[str, float]] = {}
+    buckets: Dict[int, Dict[str, Any]] = {}
+    volumes: dict[int, list[float]] = {}
     for price, weight in zip(prices, weights):
         if weight <= 0.0:
             continue
@@ -477,12 +485,15 @@ def _bucket_prices(
                 "index": float(index),
                 "low": float(low_decimal),
                 "high": float(high_decimal),
-                "volume": 0.0,
                 "ticks": 0.0,
             },
         )
-        bucket["volume"] += float(weight)
+        volumes.setdefault(index, []).append(weight)
         bucket["ticks"] += 1.0
+    with localcontext() as ctx:
+        ctx.prec = _VOLUME_PRECISION
+        for index, items in volumes.items():
+            buckets[index]["volume"] = sum(Decimal(str(weight)) for weight in items)
     return buckets
 
 
@@ -490,14 +501,14 @@ def _cap_bucket_count(
     prices: Sequence[float],
     weights: Sequence[float],
     bucket_size: float,
-    buckets: Dict[int, Dict[str, float]],
+    buckets: Dict[int, Dict[str, Any]],
     cfg: VolumeProfileConfig,
-) -> Tuple[float, Dict[int, Dict[str, float]], bool]:
+) -> Tuple[float, Dict[int, Dict[str, Any]], bool]:
     max_buckets = max(1, int(cfg.max_buckets))
     capped_size = float(bucket_size)
     capped_buckets = buckets
     capped = False
-    def _grid_bucket_count(values: Dict[int, Dict[str, float]]) -> int:
+    def _grid_bucket_count(values: Dict[int, Dict[str, Any]]) -> int:
         if not values:
             return 0
         return max(values) - min(values) + 1
@@ -522,17 +533,17 @@ def _bucket_index(price: float, anchor: float, bucket_size: float) -> int:
 
 
 def _bucket_rows(
-    buckets_by_index: Dict[int, Dict[str, float]],
+    buckets_by_index: Dict[int, Dict[str, Any]],
     bucket_size: float,
+    total_volume: Decimal,
 ) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
-    total_volume = sum(bucket["volume"] for bucket in buckets_by_index.values())
     for index in sorted(buckets_by_index):
         bucket = buckets_by_index[index]
         low = float(bucket["low"])
         high = float(bucket["high"])
         center = low + (bucket_size / 2.0)
-        volume = float(bucket["volume"])
+        volume = bucket["volume"]
         rows.append(
             {
                 "index": int(index),
@@ -540,18 +551,21 @@ def _bucket_rows(
                 "price_high": high,
                 "price": center,
                 "volume": volume,
-                "volume_share": float(volume / total_volume) if total_volume > 0.0 else 0.0,
+                "volume_share": float(volume / total_volume),
                 "tick_count": int(bucket["ticks"]),
             }
         )
     return rows
 
 
-def _weighted_average(values: Sequence[float], weights: Sequence[float]) -> Optional[float]:
-    total = float(sum(weights))
-    if total <= 0.0:
-        return None
-    return float(sum(value * weight for value, weight in zip(values, weights)) / total)
+def _weighted_average(values: Sequence[float], weights: Sequence[float]) -> Decimal:
+    total = Decimal(0)
+    weighted = Decimal(0)
+    for value, weight in zip(values, weights, strict=True):
+        volume = Decimal(str(weight))
+        total += volume
+        weighted += Decimal(str(value)) * volume
+    return weighted / total
 
 
 def _select_poc_bucket(
@@ -560,18 +574,16 @@ def _select_poc_bucket(
     weights: Sequence[float],
     reference_price: Optional[float],
 ) -> Dict[str, Any]:
-    max_volume = max(float(bucket["volume"]) for bucket in buckets)
-    candidates = [
-        bucket for bucket in buckets if float(bucket.get("volume") or 0.0) == max_volume
-    ]
-    reference = _finite_number(reference_price)
-    if reference is None:
-        reference = _weighted_average(prices, weights)
-    if reference is None:
-        reference = float(candidates[0]["price"])
+    max_volume = max(bucket["volume"] for bucket in buckets)
+    candidates = [bucket for bucket in buckets if bucket["volume"] == max_volume]
+    if len(candidates) == 1:
+        return candidates[0]
+    reference = (
+        Decimal(str(reference_price)) if reference_price is not None else _weighted_average(prices, weights)
+    )
     return min(
         candidates,
-        key=lambda bucket: (abs(float(bucket["price"]) - float(reference)), float(bucket["price"])),
+        key=lambda bucket: (abs(Decimal(str(bucket["price"])) - reference), bucket["price"]),
     )
 
 
@@ -579,6 +591,7 @@ def _compute_value_area(
     buckets: Sequence[Dict[str, Any]],
     poc_index: int,
     value_area_fraction: float,
+    total_volume: Decimal,
 ) -> Dict[str, Any]:
     by_index = {int(bucket["index"]): bucket for bucket in buckets}
     populated = dict(by_index)
@@ -599,49 +612,33 @@ def _compute_value_area(
             "price_low": low,
             "price_high": low + bucket_width,
             "price": low + (bucket_width / 2.0),
-            "volume": 0.0,
+            "volume": Decimal(0),
             "volume_share": 0.0,
             "tick_count": 0,
         }
-    total_volume = float(sum(float(bucket["volume"]) for bucket in buckets))
-    target = total_volume * float(value_area_fraction)
-    included: set[int] = {int(poc_index)}
-    included_volume = float(by_index[int(poc_index)]["volume"])
+    target = total_volume * Decimal(str(value_area_fraction))
+    left = right = poc_index
+    included_volume = by_index[poc_index]["volume"]
+    while included_volume < target and (left > min_index or right < max_index):
+        lower = by_index[left - 1]["volume"] if left > min_index else -1
+        upper = by_index[right + 1]["volume"] if right < max_index else -1
+        # Equal-volume neighbors expand both edges in the same step.
+        if lower >= upper:
+            left -= 1
+            included_volume += lower
+        if upper >= lower:
+            right += 1
+            included_volume += upper
 
-    while included_volume < target and (min(included) > min_index or max(included) < max_index):
-        lower_index = min(included) - 1 if min(included) > min_index else None
-        upper_index = max(included) + 1 if max(included) < max_index else None
-        lower_volume = (
-            float(by_index[lower_index]["volume"]) if lower_index is not None else -1.0
-        )
-        upper_volume = (
-            float(by_index[upper_index]["volume"]) if upper_index is not None else -1.0
-        )
-        if lower_volume < 0.0 and upper_volume < 0.0:
-            break
-        if lower_volume == upper_volume and lower_volume >= 0.0:
-            assert lower_index is not None and upper_index is not None
-            included.add(lower_index)
-            included.add(upper_index)
-            included_volume += lower_volume + upper_volume
-        elif lower_volume > upper_volume:
-            assert lower_index is not None
-            included.add(lower_index)
-            included_volume += lower_volume
-        else:
-            assert upper_index is not None
-            included.add(upper_index)
-            included_volume += upper_volume
-
-    bucket_indexes = sorted(included)
+    bucket_indexes = list(range(left, right + 1))
     populated_bucket_indexes = [index for index in bucket_indexes if index in populated]
     return {
         "bucket_indexes": bucket_indexes,
         "populated_bucket_indexes": populated_bucket_indexes,
         "low_bucket": by_index[bucket_indexes[0]],
         "high_bucket": by_index[bucket_indexes[-1]],
-        "volume": included_volume,
-        "volume_share": float(included_volume / total_volume) if total_volume > 0.0 else 0.0,
+        "volume": float(included_volume),
+        "volume_share": float(included_volume / total_volume),
     }
 
 
