@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -57,3 +58,22 @@ def test_generic_tickets_do_not_match_unrelated_account_filters(event, row, unre
     row = {"ticket": 31, **row}
     assert not account._matches_account_filters(row, {"type": event, unrelated: 31}, gateway=GATEWAY)
     assert account._format_account_match(event, row, gateway=GATEWAY)["observed"][unrelated] is None
+
+
+def test_history_order_setup_precision_does_not_override_completion_time():
+    order = {"time_done_msc": 0, "time_done": 30, "time_setup_msc": 15123}
+    assert account._row_event_time_millis(order) == 30000
+    assert account._row_time_iso(order) == "1970-01-01T00:00:30Z"
+    created = account._format_account_match("order_created", order, gateway=GATEWAY)
+    assert created["observed"]["time_utc"] == "1970-01-01T00:00:15.123000Z"
+    order["time_done_msc"] = 30123
+    assert not account._row_within_live_state_cutoff(
+        order, cutoff_utc=datetime.fromtimestamp(30.1229, tz=timezone.utc),
+    )
+
+
+@pytest.mark.parametrize("value", [False, 0, -1, float("nan"), 2**64 - 1])
+def test_invalid_history_timestamps_never_turn_into_1970_events(value):
+    row = {"time_msc": value, "time": value}
+    assert account._row_time_iso(row) is None
+    assert account._row_event_time_millis(row) is None

@@ -17,7 +17,6 @@ from mtdata.core.data.wait_events.ticks import (
     _finite_number,
     _first_int,
     _format_utc_iso,
-    _mt5_millis_to_utc,
     _normalize_optional_utc_datetime,
     _normalize_utc_datetime,
     _require_gateway_rows,
@@ -448,7 +447,7 @@ def _format_account_match(event_type: str, row: Any, *, gateway: Any) -> Dict[st
             "side": _row_side(row, gateway=gateway),
             "reason": _row_value(row, "reason"),
             "comment": _row_value(row, "comment"),
-            "time_utc": _row_time_iso(row),
+            "time_utc": _row_time_iso(row, creation=event_type == "order_created"),
         },
     }
 
@@ -658,19 +657,31 @@ def _order_target_volume(row: Any, *, filled_volume: float) -> Optional[float]:
 def _account_history_poll_from_utc(value: datetime) -> datetime:
     return _normalize_utc_datetime(value).replace(microsecond=0)
 
-def _row_event_time_millis(row: Any) -> Optional[int]:
-    for key in ("time_msc", "time_done_msc", "time_setup_msc", "time_update_msc"):
-        value = _row_int(row, key)
-        if value is not None:
-            return _mt5_millis_to_utc(value)
-    for key in ("time", "time_done", "time_setup", "time_update"):
+_EVENT_TIME_FIELDS = ("time_done", "time", "time_setup", "time_update")
+
+
+def _row_event_clock(row: Any, *, creation: bool = False) -> tuple[Optional[datetime], bool]:
+    """Prefer precision within the relevant lifecycle stage, never across stages."""
+    fields = ("time_setup", "time") if creation else _EVENT_TIME_FIELDS
+    for key in fields:
+        millis = _row_int(row, f"{key}_msc")
+        if millis is not None:
+            try:
+                return datetime.fromtimestamp(millis / 1000, tz=timezone.utc), True
+            except (OSError, OverflowError, ValueError):
+                pass
         value = _row_value(row, key)
-        if value is None:
+        if value is None or isinstance(value, bool):
             continue
         dt = _normalize_optional_utc_datetime(value)
-        if dt is not None:
-            return _datetime_epoch_millis(dt)
-    return None
+        if dt is not None and dt.timestamp() > 0:
+            return dt, bool(dt.microsecond)
+    return None, False
+
+
+def _row_event_time_millis(row: Any) -> Optional[int]:
+    dt, _ = _row_event_clock(row)
+    return _datetime_epoch_millis(dt) if dt is not None else None
 
 def _account_history_row_key(row: Any, *, row_kind: str) -> Optional[tuple[Any, ...]]:
     ticket = _row_int(row, "ticket")
@@ -727,33 +738,14 @@ def _account_history_row_watermark(row: Any, *, row_kind: str) -> Optional[tuple
     return watermark
 
 def _row_has_millisecond_timestamp(row: Any) -> bool:
-    return any(
-        _row_int(row, key) is not None
-        for key in ("time_msc", "time_done_msc", "time_setup_msc", "time_update_msc")
-    )
+    return _row_event_clock(row)[1]
 
 def _row_within_live_state_cutoff(row: Any, *, cutoff_utc: Optional[datetime]) -> bool:
     if cutoff_utc is None:
         return True
-    row_time_millis = _row_event_time_millis(row)
-    if row_time_millis is None:
-        return False
-    return row_time_millis <= _datetime_epoch_millis(cutoff_utc)
+    dt, _ = _row_event_clock(row)
+    return dt is not None and dt <= cutoff_utc
 
-def _row_time_iso(row: Any) -> Optional[str]:
-    for key in ("time", "time_done", "time_setup", "time_update"):
-        value_millis = _row_int(row, f"{key}_msc")
-        if value_millis is not None:
-            return _format_utc_iso(
-                datetime.fromtimestamp(
-                    _mt5_millis_to_utc(value_millis) / 1000.0,
-                    tz=timezone.utc,
-                )
-            )
-        value = _row_value(row, key)
-        if value is None:
-            continue
-        dt = _normalize_optional_utc_datetime(value)
-        if dt is not None:
-            return _format_utc_iso(dt)
-    return None
+def _row_time_iso(row: Any, *, creation: bool = False) -> Optional[str]:
+    dt, _ = _row_event_clock(row, creation=creation)
+    return _format_utc_iso(dt) if dt is not None else None
