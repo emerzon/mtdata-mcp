@@ -9,7 +9,7 @@ try:
 except Exception:
     _denoise_tv_chambolle = None  # type: ignore[assignment]
 
-from ..base import _series_like, register_filter
+from ..base import _series_like, register_filter, window_batches
 
 
 def _kalman_filter_1d(
@@ -317,14 +317,12 @@ def _hampel_filter(
         windows = _padded_window_view(x, left=win - 1, right=0)
     else:
         windows = _padded_window_view(x, left=half, right=half)
-    medians = np.nanmedian(windows, axis=1)
-    deviations = np.abs(windows - medians[:, None])
-    mad = np.nanmedian(deviations, axis=1)
-    scale = 1.4826 * mad
-    replace = (scale > 0.0) & (
-        np.abs(np.asarray(x, dtype=float) - medians) > float(n_sigmas) * scale
-    )
-    y[replace] = medians[replace]
+    for batch in window_batches(windows):
+        medians = np.nanmedian(windows[batch], axis=1)
+        deviations = np.abs(windows[batch] - medians[:, None])
+        scale = 1.4826 * np.nanmedian(deviations, axis=1)
+        replace = (scale > 0.0) & (np.abs(x[batch] - medians) > float(n_sigmas) * scale)
+        y[batch] = np.where(replace, medians, x[batch])
     return y
 
 
@@ -361,23 +359,16 @@ def _bilateral_filter_1d(
         windows = _padded_window_view(x, left=radius, right=radius)
         distances = np.arange(-radius, radius + 1, dtype=float)
     spatial_weights = np.exp(-0.5 * (distances / float(sigma_s)) ** 2)
-    center = np.asarray(x, dtype=float)[:, None]
-    range_weights = np.exp(
-        -0.5 * ((windows - center) / float(sigma_r)) ** 2
-    )
-    weights = np.where(
-        np.isfinite(windows),
-        range_weights * spatial_weights[None, :],
-        0.0,
-    )
-    denominators = np.sum(weights, axis=1)
-    numerators = np.nansum(weights * windows, axis=1)
-    return np.divide(
-        numerators,
-        denominators,
-        out=np.asarray(x, dtype=float).copy(),
-        where=denominators > 0.0,
-    )
+    output = np.asarray(x, dtype=float).copy()
+    for batch in window_batches(windows):
+        block = windows[batch]
+        center = output[batch, None]
+        range_weights = np.exp(-0.5 * ((block - center) / float(sigma_r)) ** 2)
+        weights = np.where(np.isfinite(block), range_weights * spatial_weights[None, :], 0.0)
+        denominators = np.sum(weights, axis=1)
+        numerators = np.nansum(weights * block, axis=1)
+        np.divide(numerators, denominators, out=output[batch], where=denominators > 0.0)
+    return output
 
 
 @register_filter('bilateral')

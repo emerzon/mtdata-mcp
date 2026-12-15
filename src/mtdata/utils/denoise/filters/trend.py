@@ -17,7 +17,7 @@ try:
 except Exception:
     _gaussian_filter1d = None  # type: ignore
 
-from ..base import _series_like, register_filter
+from ..base import _series_like, register_filter, window_batches
 
 
 def _hp_filter(x: np.ndarray, lamb: float) -> np.ndarray:
@@ -175,7 +175,13 @@ def _beta_smooth(x: np.ndarray, window: int, beta: float, n_iter: int, eps: floa
         width = (2 * half) + 1
         padded = np.pad(x, (half, half), constant_values=np.nan)
         windows = np.lib.stride_tricks.sliding_window_view(padded, width)
-    valid = np.isfinite(windows)
+    output = np.empty(n, dtype=float)
+    for batch in window_batches(windows):
+        output[batch] = _beta_window_means(windows[batch], beta, n_iter, eps)
+    return output
+
+
+def _beta_window_means(windows: np.ndarray, beta: float, n_iter: int, eps: float) -> np.ndarray:
     b = float(beta)
     if b >= 2.0:
         return np.nanmean(windows, axis=1)
@@ -187,7 +193,8 @@ def _beta_smooth(x: np.ndarray, window: int, beta: float, n_iter: int, eps: floa
         if b <= 1.0
         else np.nanmean(windows, axis=1)
     )
-    active = np.ones(n, dtype=bool)
+    valid = np.isfinite(windows)
+    active = np.ones(len(windows), dtype=bool)
     for _ in range(max(1, int(n_iter))):
         differences = np.abs(windows - y[:, None])
         weights = np.zeros_like(windows, dtype=float)

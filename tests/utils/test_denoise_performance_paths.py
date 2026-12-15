@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from mtdata.utils.denoise import base
 from mtdata.utils.denoise.filters import decomposition
 from mtdata.utils.denoise.filters.adaptive import (
     _adaptive_lms_filter,
     _adaptive_rls_filter,
 )
+from mtdata.utils.denoise.filters.microstructure import _preaverage_increments
 from mtdata.utils.denoise.filters.specialized import (
     _bilateral_filter_1d,
     _hampel_filter,
@@ -192,7 +194,8 @@ def _reference_beta(
     return out
 
 
-def test_vectorized_hampel_matches_reference_for_both_causalities() -> None:
+def test_vectorized_hampel_matches_reference_for_both_causalities(monkeypatch) -> None:
+    monkeypatch.setattr(base, "_WINDOW_BATCH_CELLS", 85)
     values = np.random.default_rng(12).normal(size=100)
     values[[20, 70]] = [15.0, -12.0]
     for causality in ("causal", "zero_phase"):
@@ -206,7 +209,8 @@ def test_vectorized_hampel_matches_reference_for_both_causalities() -> None:
         np.testing.assert_allclose(actual, expected)
 
 
-def test_vectorized_bilateral_matches_reference_for_both_causalities() -> None:
+def test_vectorized_bilateral_matches_reference_for_both_causalities(monkeypatch) -> None:
+    monkeypatch.setattr(base, "_WINDOW_BATCH_CELLS", 85)
     values = np.random.default_rng(13).normal(size=100)
     for causality in ("causal", "zero_phase"):
         actual = _bilateral_filter_1d(values, 2.0, 0.5, 3.0, causality)
@@ -245,7 +249,8 @@ def test_running_variance_kalman_matches_prefix_variance_reference() -> None:
     np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
 
 
-def test_vectorized_beta_smoother_matches_windowed_irls() -> None:
+def test_vectorized_beta_smoother_matches_windowed_irls(monkeypatch) -> None:
+    monkeypatch.setattr(base, "_WINDOW_BATCH_CELLS", 85)
     values = np.random.default_rng(15).normal(size=100)
     for causality in ("causal", "zero_phase"):
         actual = _beta_smooth(values, 9, 1.3, 20, 1e-6, causality)
@@ -258,6 +263,16 @@ def test_vectorized_beta_smoother_matches_windowed_irls() -> None:
             causality=causality,
         )
         np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_preaverage_batches_maintain_earlier_increments_across_boundaries(monkeypatch):
+    monkeypatch.setattr(base, "_WINDOW_BATCH_CELLS", 19)
+    increments = np.random.default_rng(95).normal(size=31)
+    expected = []
+    for end in range(1, len(increments) + 1):
+        observed = increments[max(0, end - 6):end]
+        expected.append(np.average(observed, weights=np.arange(1, 7)[-len(observed):]))
+    np.testing.assert_allclose(_preaverage_increments(increments, 6, "causal"), expected)
 
 
 def test_truncated_ssa_matches_full_svd_reconstruction() -> None:

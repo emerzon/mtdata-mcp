@@ -4,7 +4,7 @@ from typing import Any, Dict
 import numpy as np
 import pandas as pd
 
-from ..base import _series_like, register_filter
+from ..base import _series_like, register_filter, window_batches
 
 
 def _preaverage_increments(
@@ -28,12 +28,15 @@ def _preaverage_increments(
     kernel = np.arange(1, kn + 1, dtype=float)
     padded = np.pad(values, (kn - 1, 0), constant_values=np.nan)
     windows = np.lib.stride_tricks.sliding_window_view(padded, kn)
-    finite = np.isfinite(windows)
-    filled = np.where(finite, windows, 0.0)
-    weights = np.where(finite, kernel, 0.0)
-    denom = np.sum(weights, axis=1)
-    numerators = np.sum(filled * weights, axis=1)
-    return np.divide(numerators, denom, out=np.zeros(count, dtype=float), where=denom > 0.0)
+    output = np.zeros(count, dtype=float)
+    for batch in window_batches(windows):
+        finite = np.isfinite(windows[batch])
+        filled = np.where(finite, windows[batch], 0.0)
+        weights = np.where(finite, kernel, 0.0)
+        denom = np.sum(weights, axis=1)
+        numerators = np.sum(filled * weights, axis=1)
+        np.divide(numerators, denom, out=output[batch], where=denom > 0.0)
+    return output
 
 
 def _preaverage_1d(

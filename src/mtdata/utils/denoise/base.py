@@ -1,12 +1,20 @@
 """Denoising filters package - refactored from monolithic denoise.py."""
 
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterator, Optional
 
 import numpy as np
 import pandas as pd
 
 # Registry of filter methods
 _FILTER_REGISTRY: Dict[str, Callable[[pd.Series, np.ndarray, Dict[str, Any], str], pd.Series]] = {}
+_WINDOW_BATCH_CELLS = 1_000_000
+
+
+def window_batches(windows: np.ndarray) -> Iterator[slice]:
+    """Slice a strided view before elementwise work materializes dense arrays."""
+    size = max(1, _WINDOW_BATCH_CELLS // windows.shape[1])
+    for start in range(0, len(windows), size):
+        yield slice(start, start + size)
 
 
 class DenoiseParameterError(ValueError):
