@@ -8,7 +8,12 @@ from typing import Any, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...utils.freshness import QUOTE_LIVE_SECONDS
-from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
+from ...utils.quote import (
+    compute_spread_metrics,
+    positive_quote_value,
+    resolve_quote_tick,
+    tick_value,
+)
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, time, validation
 from .common import build_trade_quote_context
@@ -1528,39 +1533,18 @@ def _execute_single_close(  # noqa: C901
             fail_result["comment_fallback"] = close_comment_fallback
         return fail_result
 
-    execution_status = validation._trade_execution_status(mt5, result.retcode)
-    queued = execution_status == "queued"
-    open_price = getattr(position, "price_open", None)
-    try:
-        open_price = float(open_price) if open_price is not None else None
-    except Exception:
-        open_price = None
-    close_exec_price = None if queued else getattr(result, "price", None)
-    try:
-        close_exec_price = float(close_exec_price) if close_exec_price is not None else None
-    except Exception:
-        close_exec_price = None
+    fill = validation._market_fill_observation(mt5, result, close_volume)
+    filled_volume = fill["filled_volume"]
+    open_price = positive_quote_value(getattr(position, "price_open", None))
+    close_exec_price = fill["price"]
     close_observed_at_utc = datetime.now(timezone.utc)
-    open_epoch = getattr(position, "time", None)
-    try:
-        open_epoch_utc = float(open_epoch) if open_epoch is not None else None
-    except Exception:
-        open_epoch_utc = None
+    open_epoch_utc = validation._time_sort_key(position, ("time_msc", "time"))
     duration_seconds = None
-    if open_epoch_utc is not None and not queued:
-        try:
-            duration_seconds = int(
-                max(0.0, close_observed_at_utc.timestamp() - float(open_epoch_utc))
-            )
-        except Exception:
-            duration_seconds = None
+    if filled_volume and 0 < open_epoch_utc <= close_observed_at_utc.timestamp():
+        duration_seconds = int(close_observed_at_utc.timestamp() - open_epoch_utc)
 
-    realized_pnl = None if queued else getattr(result, "profit", None)
-    try:
-        realized_pnl = float(realized_pnl) if realized_pnl is not None else None
-    except Exception:
-        realized_pnl = None
-    if realized_pnl is None and not queued:
+    realized_pnl = validation._safe_float_attr(result, "profit", None) if filled_volume else None
+    if realized_pnl is None and filled_volume:
         history_deal = _resolve_closed_deal_from_history(
             mt5,
             result=result,
@@ -1568,54 +1552,25 @@ def _execute_single_close(  # noqa: C901
             closed_at_utc=close_observed_at_utc,
         )
         if history_deal is not None:
-            try:
-                realized_pnl = float(getattr(history_deal, "profit", None))
-            except Exception:
-                realized_pnl = None
+            realized_pnl = validation._safe_float_attr(history_deal, "profit", None)
 
     pnl_price_delta = None
     if open_price is not None and close_exec_price is not None:
-        try:
-            if is_buy_position:
-                pnl_price_delta = close_exec_price - open_price
-            else:
-                pnl_price_delta = open_price - close_exec_price
-        except Exception:
-            pnl_price_delta = None
+        pnl_price_delta = close_exec_price - open_price if is_buy_position else open_price - close_exec_price
 
-    filled_volume = 0.0 if queued else validation._safe_float_attr(result, "volume", default=None)
-    post_fill_remaining_estimate = remaining_volume_estimate
-    if (
-        position_volume_before is not None
-        and filled_volume is not None
-        and filled_volume >= 0.0
-    ):
+    post_fill_remaining_estimate = None
+    if position_volume_before is not None and filled_volume is not None:
         post_fill_remaining_estimate = max(
             0.0,
             float(position_volume_before) - float(filled_volume),
         )
-    effective_requested_volume = (
-        requested_volume if requested_volume is not None else position_volume_before
-    )
-    if (
-        execution_status == "complete"
-        and filled_volume is not None
-        and effective_requested_volume is not None
-        and filled_volume + 1e-12 < float(effective_requested_volume)
-    ):
-        execution_status = "partial"
-
     res_dict: Dict[str, Any] = {
-        "success": execution_status == "complete",
-        "execution_status": execution_status,
+        **fill,
         "ticket": position.ticket,
         "retcode": result.retcode,
         "retcode_name": mt5.retcode_name(result.retcode),
         "deal": getattr(result, "deal", None),
         "order": getattr(result, "order", None),
-        "volume": getattr(result, "volume", None),
-        "filled_volume": filled_volume,
-        "price": getattr(result, "price", None),
         "comment": getattr(result, "comment", None),
         "broker_message": getattr(result, "comment", None),
         "open_price": open_price,
@@ -1623,17 +1578,8 @@ def _execute_single_close(  # noqa: C901
         "pnl": realized_pnl,
         "pnl_price_delta": pnl_price_delta,
         "duration_seconds": duration_seconds,
-        "requested_volume": effective_requested_volume,
         "position_volume_before": position_volume_before,
         "position_volume_remaining_estimate": post_fill_remaining_estimate,
-        "remaining_volume": (
-            max(
-                0.0,
-                float(effective_requested_volume) - float(filled_volume),
-            )
-            if effective_requested_volume is not None and filled_volume is not None
-            else None
-        ),
         "attempts": attempts,
     }
     if applied_close_comment is not None:
@@ -1644,7 +1590,7 @@ def _execute_single_close(  # noqa: C901
             res_dict["requested_comment"] = str(comment).strip()
         except Exception:
             res_dict["requested_comment"] = ""
-    if execution_status == "partial":
+    if fill["execution_status"] == "partial":
         res_dict["partial_fill"] = True
     if isinstance(close_comment_fallback, dict):
         res_dict["comment_fallback"] = close_comment_fallback

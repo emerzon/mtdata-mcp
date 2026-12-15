@@ -142,6 +142,31 @@ def test_queued_close_has_no_realized_fill_or_pnl(volume):
     broker.history_deals_get.assert_not_called()
 
 
+@pytest.mark.parametrize("volume", [None, True, 0., -.1, .2, float("inf"), float("nan")])
+def test_invalid_fill_cannot_confirm_close_or_trigger_position_recovery(monkeypatch, volume):
+    broker = _broker(volume=volume)
+    close = _close(broker)
+    broker.history_deals_get.assert_not_called()
+    assert close["position_volume_remaining_estimate"] is close["pnl"] is close["close_price"] is None
+    market = _market_broker(monkeypatch, [(100., 101.), (100., 101.)])
+    market.order_send.return_value = broker.order_send.return_value
+    attach = Mock()
+    monkeypatch.setattr(orders, "_attach_post_fill_protection", attach)
+    placed = orders._place_market_order("EURUSD", .1, "BUY", stop_loss=95., gateway=market)
+    attach.assert_not_called()
+    for outcome in (close, placed):
+        assert outcome["success"] is False and outcome["ambiguous"] is True
+        assert outcome["error_code"] == "fill_volume_unverified"
+        assert outcome["filled_volume"] is outcome["remaining_volume"] is None
+
+
+@pytest.mark.parametrize("invalid", [False, float("inf"), float("nan")])
+def test_close_excludes_invalid_execution_prices_and_profits(invalid):
+    result = _close(_broker(price=invalid, profit=invalid))
+    assert result["success"] and result["filled_volume"] == .1
+    assert result["price"] is result["pnl"] is result["pnl_price_delta"] is None
+
+
 def test_queued_market_order_cannot_auto_close_a_candidate_ticket(monkeypatch):
     broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.)])
     broker.order_send.return_value.retcode = 10008

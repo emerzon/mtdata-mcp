@@ -1659,25 +1659,9 @@ def _place_market_order(  # noqa: C901
             fill_mode_attempts = send_outcome["fill_mode_attempts"]
             used_request = send_outcome["used_request"]
             retcode = _order_result_value(result, "retcode")
-            execution_status = validation._trade_execution_status(mt5, retcode)
-            filled_volume = validation._safe_float_attr(
-                result, "volume", default=None
-            )
-            if execution_status == "queued":
-                # PLACED may echo the order size; it does not confirm a fill.
-                filled_volume = 0.0
-            if (
-                execution_status == "complete"
-                and filled_volume is not None
-                and filled_volume > 0.0
-                and filled_volume + 1e-12 < float(volume_validated)
-            ):
-                execution_status = "partial"
-            remaining_volume = (
-                max(0.0, float(volume_validated) - float(filled_volume))
-                if filled_volume is not None
-                else None
-            )
+            fill = validation._market_fill_observation(mt5, result, volume_validated)
+            execution_status = fill["execution_status"]
+            filled_volume = fill["filled_volume"]
 
             order_ticket = validation._safe_int_ticket(getattr(result, "order", None))
             deal_ticket = validation._safe_int_ticket(getattr(result, "deal", None))
@@ -1694,16 +1678,18 @@ def _place_market_order(  # noqa: C901
             )
             protection_status = None
             warnings_out: List[str] = []
+            if execution_status == "unverified":
+                return {
+                    **fill, "retcode": retcode, "retcode_name": mt5.retcode_name(retcode),
+                    "order": order_ticket, "deal": deal_ticket, "fill_mode_attempts": fill_mode_attempts,
+                    "protection_status": "protection_unverified" if sl_tp_requested else "not_requested",
+                }
             if sl_tp_requested and execution_status != "queued":
                 protection_outcome = _attach_post_fill_protection(
                     mt5,
                     symbol=symbol,
                     side=side,
-                    volume=(
-                        filled_volume
-                        if filled_volume is not None and filled_volume > 0.0
-                        else volume_validated
-                    ),
+                    volume=filled_volume,
                     position_ticket_candidates=position_ticket_candidates,
                     stop_loss=norm_sl,
                     take_profit=norm_tp,
@@ -1732,7 +1718,7 @@ def _place_market_order(  # noqa: C901
                         ticket_candidates=position_ticket_candidates,
                         symbol=symbol,
                         side=side,
-                        volume=volume_validated,
+                        volume=filled_volume,
                         magic=validation._safe_int_magic(request.get("magic")),
                     )
                     position_ticket = resolved_ticket
@@ -1776,17 +1762,11 @@ def _place_market_order(  # noqa: C901
                     "and attach SL/TP after execution."
                 )
             out: Dict[str, Any] = {
-                "success": execution_status == "complete",
-                "execution_status": execution_status,
+                **fill,
                 "retcode": retcode,
                 "retcode_name": mt5.retcode_name(retcode),
                 "deal": _order_result_value(result, "deal"),
                 "order": _order_result_value(result, "order"),
-                "volume": _order_result_value(result, "volume"),
-                "requested_volume": volume_validated,
-                "filled_volume": filled_volume,
-                "remaining_volume": remaining_volume,
-                "price": _order_result_value(result, "price"),
                 "bid": _order_result_value(result, "bid"),
                 "ask": _order_result_value(result, "ask"),
                 "comment": _order_result_value(result, "comment"),

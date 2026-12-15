@@ -12,7 +12,12 @@ from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
 from ...utils.coercion import coerce_finite_float, coerce_scalar, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_LIVE_SECONDS
-from ...utils.quote import tick_age_error, tick_clock_reference, tick_value
+from ...utils.quote import (
+    positive_quote_value,
+    tick_age_error,
+    tick_clock_reference,
+    tick_value,
+)
 from .sizing import _floor_volume_steps
 
 if TYPE_CHECKING:
@@ -334,7 +339,7 @@ def _safe_float_attr(obj: Any, name: str, default: Optional[float] = 0.0) -> Opt
         return default
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return value if math.isfinite(value) else default
 
@@ -457,6 +462,42 @@ def _trade_execution_status(mt5: Any, retcode: Any) -> str:
     if value == _safe_int_attr(mt5, "TRADE_RETCODE_PLACED", 10008):
         return "queued"
     return "rejected"
+
+
+def _market_fill_observation(mt5: Any, result: Any, requested: float) -> Dict[str, Any]:
+    """Reconcile an accepted market send with the quantity the broker confirmed."""
+    status = _trade_execution_status(mt5, getattr(result, "retcode", None))
+    volume = positive_quote_value(getattr(result, "volume", None))
+    if status == "queued":
+        # PLACED can echo the requested quantity before any execution.
+        volume = 0.0
+    elif (
+        volume is None or volume > requested + 1e-12
+        or (status == "partial" and volume >= requested)
+    ):
+        return {
+            "success": False,
+            "execution_status": "unverified",
+            "error_code": "fill_volume_unverified",
+            "error": "Broker accepted the request but did not confirm a consistent fill volume. Reconcile before retrying.",
+            "ambiguous": True,
+            "requested_volume": requested,
+            "filled_volume": None,
+            "remaining_volume": None,
+            "volume": None,
+            "price": None,
+        }
+    elif volume + 1e-12 < requested:
+        status = "partial"
+    return {
+        "success": status == "complete",
+        "execution_status": status,
+        "requested_volume": requested,
+        "filled_volume": volume,
+        "remaining_volume": max(0., requested - volume),
+        "volume": volume,
+        "price": positive_quote_value(getattr(result, "price", None)) if volume else None,
+    }
 
 
 def _candidate_fill_modes(mt5: Any, symbol_info: Any = None) -> list[int]:
