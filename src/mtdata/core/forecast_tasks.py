@@ -17,7 +17,14 @@ import re
 import time
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
@@ -64,6 +71,40 @@ def _days(value: Any) -> Optional[float]:
     except Exception:
         return None
     return round(max(0.0, seconds) / 86400.0, 3)
+
+
+def _duration(value: Any) -> float:
+    if isinstance(value, bool):
+        raise ValueError("Duration must be numeric.")
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("Duration must be numeric.") from exc
+    if not math.isfinite(number) or number < 0:
+        raise ValueError("Duration must be finite and nonnegative.")
+    return number
+
+
+def _inventory_page(limit: Any, offset: Any, *, operation: str) -> tuple[int, int] | Dict[str, Any]:
+    try:
+        count = exact_integer(limit)
+        if not 1 <= count <= 500:
+            raise ValueError
+    except ValueError:
+        return build_error_payload(
+            "limit must be an integer between 1 and 500.",
+            code=f"{operation}_invalid_limit", operation=operation,
+        )
+    try:
+        start = exact_integer(offset)
+        if start < 0:
+            raise ValueError
+    except ValueError:
+        return build_error_payload(
+            "offset must be a nonnegative integer.",
+            code=f"{operation}_invalid_offset", operation=operation,
+        )
+    return count, start
 
 
 def _attach_compact_model_identity_fields(
@@ -258,7 +299,7 @@ class ForecastTaskCancelAllRequest(BaseModel):
     )
     method: Optional[str] = Field(None, description="Optional method filter.")
     data_scope: Optional[str] = Field(None, description="Optional data_scope filter such as EURUSD_H1.")
-    since_minutes: Optional[float] = Field(
+    since_minutes: Optional[Annotated[float, BeforeValidator(_duration)]] = Field(
         None, ge=0.0, allow_inf_nan=False, description="Only cancel tasks created within this many minutes.",
     )
     dry_run: bool = Field(True, description="Preview matching tasks without cancelling them.")
@@ -266,7 +307,7 @@ class ForecastTaskCancelAllRequest(BaseModel):
 
 class ForecastTaskWaitRequest(BaseModel):
     task_id: str = Field(..., description="Task ID returned by forecast_train or forecast_generate async mode.")
-    timeout_seconds: float = Field(
+    timeout_seconds: Annotated[float, BeforeValidator(_duration)] = Field(
         30.0,
         ge=0.0,
         le=86_400.0,
@@ -299,7 +340,7 @@ class ForecastModelsDeleteRequest(BaseModel):
 
 
 class ForecastModelsCleanupRequest(BaseModel):
-    older_than_days: Optional[float] = Field(
+    older_than_days: Optional[Annotated[float, BeforeValidator(_duration)]] = Field(
         None,
         ge=0.0,
         allow_inf_nan=False,
@@ -315,7 +356,7 @@ class ForecastModelsCleanupRequest(BaseModel):
         "compact",
         description="Response detail level: compact returns model IDs; full includes age and size fields.",
     )
-    limit: int = Field(
+    limit: Annotated[int, BeforeValidator(exact_integer)] = Field(
         10,
         ge=1,
         le=500,
@@ -324,7 +365,7 @@ class ForecastModelsCleanupRequest(BaseModel):
             "apply use the same deterministic model IDs."
         ),
     )
-    offset: int = Field(
+    offset: Annotated[int, BeforeValidator(exact_integer)] = Field(
         0,
         ge=0,
         description="Zero-based offset into deterministic model-id order.",
@@ -1295,24 +1336,18 @@ def forecast_task_list(
     """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(detail)
-        if since_minutes is not None and not 0 <= float(since_minutes) < math.inf:
+        try:
+            since = _duration(since_minutes) if since_minutes is not None else None
+        except ValueError:
             return build_error_payload(
-                "since_minutes must be >= 0.",
+                "since_minutes must be finite and >= 0.",
                 code="forecast_task_list_invalid_since",
                 operation="forecast_task_list",
             )
-        if int(limit) < 1 or int(limit) > 500:
-            return build_error_payload(
-                "limit must be between 1 and 500.",
-                code="forecast_task_list_invalid_limit",
-                operation="forecast_task_list",
-            )
-        if int(offset) < 0:
-            return build_error_payload(
-                "offset must be >= 0.",
-                code="forecast_task_list_invalid_offset",
-                operation="forecast_task_list",
-            )
+        page = _inventory_page(limit, offset, operation="forecast_task_list")
+        if isinstance(page, dict):
+            return page
+        count, start = page
         tm = _get_task_manager()
         runtime = tm.runtime_snapshot()
         as_of = time.time()
@@ -1324,12 +1359,12 @@ def forecast_task_list(
                 method=method,
                 adapter=adapter,
                 data_scope=data_scope,
-                since_minutes=since_minutes,
+                since_minutes=since,
                 as_of=as_of,
             )
         ]
         total_count = len(matching_tasks)
-        tasks = matching_tasks[int(offset) : int(offset) + int(limit)]
+        tasks = matching_tasks[start : start + count]
         items = [
             _task_list_item_payload(task, detail=detail_mode, runtime=runtime)
             for task in tasks
@@ -1345,8 +1380,8 @@ def forecast_task_list(
             "pagination": build_pagination_meta(
                 total=total_count,
                 returned=len(items),
-                limit=int(limit),
-                offset=int(offset),
+                limit=count,
+                offset=start,
             ),
             "summary": summary,
             "tasks": items,
@@ -1356,7 +1391,7 @@ def forecast_task_list(
             key: value
             for key, value in {
                 "status_filter": None if status_filter == "all" else status_filter,
-                "since_minutes": since_minutes,
+                "since_minutes": since,
                 "method": method,
                 "adapter": adapter,
                 "data_scope": data_scope,
@@ -1428,6 +1463,10 @@ def forecast_models_list(
     """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(detail)
+        controls = _inventory_page(limit, offset, operation="forecast_models_list")
+        if isinstance(controls, dict):
+            return controls
+        count, start = controls
         store = _get_model_store()
         wanted_symbol = normalize_optional_symbol(symbol)
         handles = store.list_models(method=method)
@@ -1456,7 +1495,7 @@ def forecast_models_list(
         ]
         handles = sorted(handles, key=lambda handle: str(handle.model_id))
         total_count = len(handles)
-        page = handles[int(offset) : int(offset) + int(limit)]
+        page = handles[start : start + count]
         items = [
             _serialize_model_handle(h, detail=detail_mode, store=store)
             for h in page
@@ -1468,8 +1507,8 @@ def forecast_models_list(
             "pagination": build_pagination_meta(
                 total=total_count,
                 returned=len(items),
-                limit=int(limit),
-                offset=int(offset),
+                limit=count,
+                offset=start,
             ),
             "models": items,
             "row_key": "models",
@@ -1506,7 +1545,7 @@ def forecast_models_list(
             if total_count > 0:
                 last_offset = int(out["pagination"]["suggested_offset"])
                 out["message"] = (
-                    f"No models are present on the requested page at offset={int(offset)}; "
+                    f"No models are present on the requested page at offset={start}; "
                     f"{total_count} model(s) match the current filters."
                 )
                 out["hint"] = (

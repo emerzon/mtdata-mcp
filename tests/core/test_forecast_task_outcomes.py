@@ -69,6 +69,32 @@ def test_task_windows_must_be_finite(window):
     assert unwrap(tasks.forecast_task_list)(since_minutes=window)["error_code"] == "forecast_task_list_invalid_since"
 
 
+@pytest.mark.parametrize("field", ["limit", "offset"])
+@pytest.mark.parametrize("bad", [True, 1.5, "1.0000000000000001", float("inf"), -1])
+def test_inventory_pagination_rejects_ambiguous_counts_before_lookup(manager, monkeypatch, field, bad):
+    store = Mock()
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    for tool in (tasks.forecast_task_list, tasks.forecast_models_list):
+        result = unwrap(tool)(**{field: bad})
+        assert result["error_code"] == f"{tool.__name__}_invalid_{field}"
+    with pytest.raises(ValueError):
+        tasks.ForecastModelsCleanupRequest(**{field: bad})
+    manager.list_tasks.assert_not_called()
+    store.list_models.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [True, False, float("nan"), "bad"])
+def test_invalid_task_windows_do_not_select_tasks_or_models(bad):
+    for model, kwargs in (
+        (tasks.ForecastTaskCancelAllRequest, {"since_minutes": bad}),
+        (tasks.ForecastTaskWaitRequest, {"task_id": "job", "timeout_seconds": bad}),
+        (tasks.ForecastModelsCleanupRequest, {"older_than_days": bad}),
+    ):
+        with pytest.raises(ValueError):
+            model(**kwargs)
+    assert unwrap(tasks.forecast_task_list)(since_minutes=bad)["error_code"] == "forecast_task_list_invalid_since"
+
+
 def test_cleanup_reports_each_failed_removal_and_preserves_successful_ones(monkeypatch):
     store = Mock(ttl_seconds=86400)
     store.list_models.return_value = [SimpleNamespace(model_id=name, method="m") for name in ("c", "a", "b")]
