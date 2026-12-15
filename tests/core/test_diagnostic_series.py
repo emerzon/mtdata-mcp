@@ -40,3 +40,15 @@ def test_seasonality_ranks_and_classifies_before_display_rounding():
     assert result["signal_quality"] == "weak"
     assert result["detection_status"] == "not_detected"
     assert result["dominant_period_bars"] is None
+
+
+def test_seasonality_limit_only_truncates_ranked_candidates():
+    changes = np.random.default_rng(0).normal(size=120)
+    for index in range(1, len(changes)):
+        changes[index] += 0.85 * changes[index - 1]
+    close = 200 + np.r_[0, np.cumsum(changes)]
+    first = _run(diagnostics.seasonality_detect, close, target="diff", top_n=1)
+    ten = _run(diagnostics.seasonality_detect, close, target="diff", top_n=10)
+    assert first["items"] == ten["items"][:1]
+    assert first["dominant_period_bars"] == ten["dominant_period_bars"]
+    assert first["detection_status"] == ten["detection_status"]

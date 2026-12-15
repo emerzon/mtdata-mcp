@@ -640,9 +640,11 @@ def seasonality_detect(
         positive_acf = np.maximum(acf_scores, 0.0)
         peak_idx, _ = find_peaks(positive_acf)
         candidates = set(int(periods[index]) for index in peak_idx)
-        candidates.update(sorted(spectral_by_period, key=spectral_by_period.get, reverse=True)[: max(int(top_n) * 3, 5)])
+        # The output limit must not change which periods compete on the
+        # composite score. A lower-power bin may have much stronger ACF.
+        candidates.update(spectral_by_period)
         if not candidates:
-            candidates.update(int(value) for value in periods[np.argsort(positive_acf)[-max(int(top_n), 1) :]])
+            candidates.update(map(int, periods))
         rows: List[Dict[str, Any]] = []
         for period in candidates:
             acf_value = float(acf_scores[period - int(min_period)])
@@ -711,13 +713,12 @@ def seasonality_detect(
             ),
         }
         if rows:
-            qualities = [str(row.get("signal_quality") or "") for row in rows]
             out["signal_quality"] = rows[0].get("signal_quality")
-            if all(quality in {"very_weak", "weak"} for quality in qualities):
+            if out["signal_quality"] in {"very_weak", "weak"}:
                 out["detection_status"] = "not_detected"
                 out["dominant_period_bars"] = None
                 out["quality_note"] = (
-                    "Returned periods are weak statistical candidates; treat as exploratory, not confirmed seasonality."
+                    "The highest-scoring period is weak; treat it as exploratory, not confirmed seasonality."
                 )
             elif rows[0].get("signal_quality") == "strong":
                 out["detection_status"] = "detected"
