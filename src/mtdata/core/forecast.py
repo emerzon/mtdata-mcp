@@ -2267,44 +2267,41 @@ def _forecast_list_methods_impl(  # noqa: C901
                     profile_count += 1
             return int(max(0, len(method_rows) - profile_count))
 
+        methods = snapshot.get("methods")
+        if not snapshot.get("methods_valid") or not isinstance(methods, list):
+            return data
+        # Detail controls the columns, never which method a page refers to.
+        methods = [
+            item for item in methods
+            if isinstance(item, dict) and isinstance(item.get("method"), str) and item["method"].strip()
+        ]
+        eligible_methods = sorted(
+            (item for item in methods if _method_matches(item)),
+            key=lambda item: (
+                _item_category(item) == "other", _item_category(item),
+                not bool(item.get("available")), item["method"],
+            ),
+        )
+        available_count = sum(1 for item in eligible_methods if item.get("available"))
+        unavailable_count = len(eligible_methods) - available_count
+        visible = [row for row in eligible_methods if show_unavailable or row.get("available")]
+
         if detail_value == "full":
-            if not bool(snapshot.get("methods_valid")):
-                return data
-            methods_full = snapshot.get("methods")
-            if not isinstance(methods_full, list):
-                return data
-            eligible_full = [
-                row for row in methods_full
-                if isinstance(row, dict) and _method_matches(row)
-            ]
-            available_count = int(
-                sum(1 for row in eligible_full if bool(row.get("available")))
-            )
-            unavailable_count = int(len(eligible_full) - available_count)
-            visible_full = [
-                row
-                for row in eligible_full
-                if show_unavailable or bool(row.get("available"))
-            ]
             filtered_full = [
                 _forecast_list_full_row(row, method_to_category=method_to_category)
-                for row in visible_full
+                for row in visible[offset_value:None if limit_value is None else offset_value + limit_value]
             ]
-            total_filtered = len(filtered_full)
-            if offset_value:
-                filtered_full = filtered_full[offset_value:]
-            if limit_value is not None:
-                filtered_full = filtered_full[:limit_value]
+            total_filtered = len(visible)
             out_full = dict(data)
             out_full["detail"] = "full"
             out_full["methods"] = filtered_full
             out_full["count"] = len(filtered_full)
             out_full["row_key"] = "methods"
-            out_full["catalog_total"] = int(data.get("total") or len(methods_full))
+            out_full["catalog_total"] = int(data.get("total") or len(methods))
             out_full.pop("total", None)
             out_full["available"] = available_count
             out_full["unavailable"] = unavailable_count
-            out_full["filtered_total"] = len(eligible_full)
+            out_full["filtered_total"] = len(eligible_methods)
             if unavailable_count and not show_unavailable:
                 out_full["unavailable_hidden"] = unavailable_count
             hidden_count = int(
@@ -2344,7 +2341,7 @@ def _forecast_list_methods_impl(  # noqa: C901
                     "reason": "supports_training=true searches the complete method catalog.",
                 }
             if profile_methods is not None:
-                profile_hidden_count = _profile_methods_hidden_count(methods_full)
+                profile_hidden_count = _profile_methods_hidden_count(methods)
                 if profile_hidden_count > 0:
                     out_full["profile_methods_hidden"] = profile_hidden_count
                     out_full["profile_hint"] = "Use profile=all to list all registered methods."
@@ -2360,28 +2357,9 @@ def _forecast_list_methods_impl(  # noqa: C901
             )
             return out_full
 
-        if not bool(snapshot.get("methods_valid")):
-            return data
-        methods = snapshot.get("methods")
-        if not isinstance(methods, list):
-            return data
-
         compact_methods: List[Dict[str, Any]] = []
-        eligible_methods = [
-            item
-            for item in methods
-            if isinstance(item, dict)
-            and _method_matches(item)
-            and item.get("method") not in (None, "")
-        ]
-        available_count = int(
-            sum(1 for item in eligible_methods if bool(item.get("available")))
-        )
-        unavailable_count = int(len(eligible_methods) - available_count)
         by_category: Dict[str, List[Dict[str, Any]]] = {}
-        for item in eligible_methods:
-            if not show_unavailable and not bool(item.get("available")):
-                continue
+        for item in visible:
             name = item.get("method")
             method_name = str(name)
             available = bool(item.get("available"))
@@ -2437,31 +2415,8 @@ def _forecast_list_methods_impl(  # noqa: C901
             compact_methods.append(row)
             by_category.setdefault(str(row["category"]), []).append(row)
 
-        selected_methods: List[Dict[str, Any]] = []
-        for category in sorted(by_category.keys()):
-            rows = list(by_category.get(category, []))
-            rows.sort(key=lambda row: (not bool(row.get("available")), str(row.get("method"))))
-            selected_methods.extend(rows)
-
-        selected_methods.sort(
-            key=lambda row: (
-                str(row.get("category")) == "other",
-                str(row.get("category")),
-                not bool(row.get("available")),
-                str(row.get("method")),
-            )
-        )
-        if effective_limit_value is not None:
-            if offset_value:
-                selected_methods = selected_methods[offset_value:]
-            selected_methods = selected_methods[:effective_limit_value]
-        elif offset_value:
-            selected_methods = selected_methods[offset_value:]
-        hidden_count = int(max(0, len(compact_methods) - len(selected_methods)))
-        if offset_value:
-            hidden_count = int(
-                max(0, len(compact_methods) - offset_value - len(selected_methods))
-            )
+        selected_methods = compact_methods[offset_value:None if limit_value is None else offset_value + limit_value]
+        hidden_count = max(0, len(compact_methods) - offset_value - len(selected_methods))
         truncation_reason = None
         if hidden_count > 0 and effective_limit_value is not None:
             if offset_value:
@@ -2475,7 +2430,7 @@ def _forecast_list_methods_impl(  # noqa: C901
                     "for all filtered methods."
                 )
         out = {
-            "catalog_total": int(data.get("total") or len(compact_methods)),
+            "catalog_total": int(data.get("total") or len(methods)),
             "filtered_total": len(eligible_methods),
             "available": available_count,
             "unavailable": unavailable_count,

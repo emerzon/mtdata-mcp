@@ -56,3 +56,18 @@ def test_malformed_capabilities_cannot_shift_pages_or_discard_sibling_libraries(
     assert page["total"] == page["pagination"]["total"] == 2
     assert rows["native"]["models"][0]["method"] == rows["native"]["capabilities"][0]["method"] == "b"
     assert "provider unavailable" in rows["sktime"]["error"]
+
+
+def test_forecast_method_selection_is_independent_of_detail(monkeypatch):
+    rows = [
+        {"method": "zeta", "category": "other", "available": True},
+        {"method": "alpha", "category": "classical", "available": False},
+        {"method": "  "},
+        {"method": "theta", "category": "classical", "available": True},
+    ]
+    monkeypatch.setattr(forecast, "_get_forecast_methods_snapshot", lambda: {"methods": rows, "methods_valid": True})
+    for detail in ("compact", "standard", "full"):
+        page = forecast._forecast_list_methods_impl(detail=detail, offset=1, limit=1, show_unavailable=False)
+        assert page["methods"][0]["method"] == "zeta"
+        assert page["pagination"]["total"] == page["available"] == 2
+        assert page["catalog_total"] == page["filtered_total"] == 3
