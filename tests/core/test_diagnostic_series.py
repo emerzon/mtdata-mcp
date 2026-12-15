@@ -45,6 +45,15 @@ def test_lag_tests_do_not_stitch_together_disjoint_observations(tool, target, va
     assert "bar spacing" in result["error"]
 
 
+@pytest.mark.parametrize("bad", [True, np.bool_(False), 100+3j, np.array(100.0)])
+def test_invalid_prices_never_become_numeric_evidence(bad):
+    close = pd.Series(100 + np.sin(np.arange(121)), dtype=object)
+    close.iloc[-1] = bad
+    for tool in (diagnostics.stationarity_test, diagnostics.seasonality_detect):
+        assert _run(tool, close)["error_code"] == "invalid_series"
+    assert _run(diagnostics.volatility_term_structure, close)["error_code"] == "insufficient_data"
+
+
 def test_seasonality_ranks_and_classifies_before_display_rounding():
     # Period 3 is stronger than period 2, but neither reaches the moderate cutoff.
     def score(acf, power, **kwargs):

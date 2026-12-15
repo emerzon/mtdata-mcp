@@ -44,6 +44,7 @@ from ..utils.mt5 import (
     resolve_public_symbol,
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
+from ..utils.ohlcv import observed_real, select_bar_volume
 from ..utils.sessions import (
     market_session_label as _market_session_label,
 )
@@ -1297,7 +1298,7 @@ def temporal_analyze(  # noqa: C901
                 return _error_response("No data available.", stage="fetch", context=context, bars=0)
 
             try:
-                df["__epoch"] = df["time"].astype(float)
+                df["__epoch"] = observed_real(df["time"]).astype(float)
             except Exception:
                 return _error_response("Failed to normalize bar times.", stage="process", context=context)
 
@@ -1375,8 +1376,7 @@ def temporal_analyze(  # noqa: C901
                     context=context,
                 )
 
-            close = pd.to_numeric(df["close"], errors="coerce").astype(float)
-            close = close.where(np.isfinite(close))
+            close = observed_real(df["close"]).astype(float)
             if return_basis_value == "bar_open":
                 if "open" not in df.columns:
                     return _error_response(
@@ -1384,9 +1384,7 @@ def temporal_analyze(  # noqa: C901
                         stage="process",
                         context=context,
                     )
-                denominator = pd.to_numeric(
-                    df["open"], errors="coerce"
-                ).astype(float)
+                denominator = observed_real(df["open"]).astype(float)
                 return_definition = "same-bar close divided by same-bar open"
                 session_gap_policy = "excluded_from_same_bar_open_to_close_returns"
             else:
@@ -1419,14 +1417,6 @@ def temporal_analyze(  # noqa: C901
                 with np.errstate(divide="ignore", invalid="ignore"):
                     df["__range_pct"] = (df["__range"] / close_safe) * 100.0
 
-            volume_col = None
-            if "real_volume" in df.columns:
-                rv = pd.to_numeric(df["real_volume"], errors="coerce")
-                if rv.notna().any() and float(rv.fillna(0.0).sum()) > 0.0:
-                    volume_col = "real_volume"
-            if volume_col is None and "tick_volume" in df.columns:
-                volume_col = "tick_volume"
-
             if dow_val is not None:
                 df = df[df["__dow"] == dow_val]
             if month_val is not None:
@@ -1447,6 +1437,12 @@ def temporal_analyze(  # noqa: C901
                     bars=len(df),
                     filters=filters,
                 )
+
+            volume_col, volumes = select_bar_volume(
+                df, ("real_volume", "tick_volume"), allow_flat_ticks=True,
+            )
+            if volume_col is not None:
+                df = df.assign(**{volume_col: volumes})
 
             def _groups_for_dimension(dimension: str) -> List[Dict[str, Any]]:
                 grouped = df.copy()

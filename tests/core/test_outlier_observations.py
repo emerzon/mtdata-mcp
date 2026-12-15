@@ -66,7 +66,7 @@ def test_gap_outlier_total_covers_the_whole_window_even_when_rows_are_limited():
     assert result["outliers_total"] == result["session_gap_outliers"] == 3
 
 
-@pytest.mark.parametrize("bad", [np.inf, -1000])
+@pytest.mark.parametrize("bad", [np.inf, -1000, True, 3+1j])
 def test_bad_volume_cannot_choose_the_source_or_count_as_a_spike(bad):
     frame = pd.DataFrame({
         "time": 1704067200 + np.arange(30) * 3600, "close": 100,

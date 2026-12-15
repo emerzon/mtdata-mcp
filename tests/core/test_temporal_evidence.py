@@ -49,6 +49,18 @@ def test_temporal_ranking_requires_returns_in_repeated_months():
     assert warning["return_observations"] == 59
 
 
+def test_temporal_observations_ignore_flags_and_choose_one_volume_unit_after_filters():
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(6) * 60, "close": [100, True, 110, 121, 133, 145],
+        "real_volume": [0, True, -1, np.inf, 100, 200], "tick_volume": [0, 20, -1, np.inf, 10, 10],
+    })
+    result = _analyze(frame, group_by="hour", detail="full", time_range="00:00-00:04")
+    assert result["volume_source"] == "tick_volume"
+    assert result["overall"]["return_observations"] == 1
+    assert result["overall"]["avg_return_pct"] == 10
+    assert result["overall"]["avg_volume"] == 10
+
+
 @pytest.mark.parametrize("detail", ["full", "standard", "compact", "summary"])
 @pytest.mark.parametrize("group_by", ["hour", "all"])
 def test_temporal_best_uses_unrounded_means_even_on_an_empty_page(detail, group_by):

@@ -26,7 +26,7 @@ from ..services.data_service.query import (
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
-from ..utils.coercion import coerce_finite_float, exact_integer, finite_real
+from ..utils.coercion import exact_integer, finite_real
 from ..utils.mt5 import (
     _mt5_copy_rates_from,
     ensure_mt5_connection_or_raise,
@@ -35,7 +35,7 @@ from ..utils.mt5 import (
     symbol_history_guard,
     symbol_price_digits_optional,
 )
-from ..utils.ohlcv import select_bar_volume
+from ..utils.ohlcv import observed_real, select_bar_volume
 from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
 from ..utils.stationarity import stationarity_result
 from ..utils.time import bar_close_epoch, format_datetime_utc
@@ -115,7 +115,7 @@ def _fetch_diagnostic_bars(
     required = {"time", "close"}
     if frame.empty or not required.issubset(frame.columns):
         return pd.DataFrame(), "Fetched bars do not contain time and close fields."
-    frame["time"] = pd.to_numeric(frame["time"], errors="coerce")
+    frame["time"] = observed_real(frame["time"])
     frame = frame.loc[frame["time"].between(0, anchor.timestamp())]
     frame = frame.sort_values("time", kind="stable").drop_duplicates("time", keep="last")
     close_epochs = frame["time"].map(lambda value: bar_close_epoch(value, str(timeframe)))
@@ -216,7 +216,7 @@ def _diagnostic_history_metadata(
 
 def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = False) -> pd.Series:
     target_value = str(target or "close").strip().lower()
-    close = pd.to_numeric(frame["close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    close = observed_real(frame["close"]).astype(float)
     if target_value == "close":
         values = close
     elif target_value == "log_price":
@@ -803,7 +803,7 @@ def seasonality_detect(
 
 
 def _robust_scores(values: pd.Series, method: str) -> pd.Series:
-    numeric = pd.to_numeric(values, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    numeric = observed_real(values).astype(float)
 
     def _zero_scale_scores(center: float) -> pd.Series:
         deviations = (numeric - center).abs()
@@ -925,7 +925,7 @@ def outliers_detect(
         full = normalize_output_verbosity_detail(detail, default="compact") == "full"
 
         def _price(value: Any) -> Optional[float]:
-            number = coerce_finite_float(value)
+            number = finite_real(value)
             if number is None:
                 return None
             return (
@@ -974,7 +974,7 @@ def outliers_detect(
                     }
                 )
                 if volume_col is not None:
-                    item["volume"] = coerce_finite_float(data["volume"].at[index])
+                    item["volume"] = finite_real(data["volume"].at[index])
             rows.append(item)
         method_value = str(method or "mad").strip().lower()
         if method_value == "zscore":
@@ -1135,7 +1135,7 @@ def volatility_term_structure(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        close = pd.to_numeric(frame["close"], errors="coerce")
+        close = observed_real(frame["close"]).astype(float)
         returns = np.log(close.where(close > 0)).diff().replace([np.inf, -np.inf], np.nan)
         observed_times = frame["time"] if "time" in frame else None
         resolved_symbol = frame.attrs.get("symbol", symbol)

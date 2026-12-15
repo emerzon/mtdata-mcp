@@ -5,11 +5,22 @@ from typing import List, Tuple
 import numpy as np
 import pandas as pd
 
+from .coercion import finite_real
+
+
+def observed_real(values: pd.Series) -> pd.Series:
+    """Preserve bar alignment without turning flags or complex data into observations."""
+    if values.dtype.kind in "iuf":
+        return values.where(np.isfinite(values))
+    return pd.Series(
+        (finite_real(value) for value in values), index=values.index, name=values.name, dtype=float,
+    )
+
 
 def observed_volume(values: pd.Series) -> pd.Series:
     """Keep genuine zeroes and mask unusable broker sizes without mixing units."""
-    numeric = pd.to_numeric(values, errors="coerce")
-    return numeric.where(np.isfinite(numeric) & (numeric >= 0))
+    numeric = observed_real(values)
+    return numeric.where(numeric >= 0)
 
 
 def select_bar_volume(
@@ -44,7 +55,7 @@ def validate_and_clean_ohlcv_frame(
 
     numeric_cols = [epoch_col, "open", "high", "low", "close"]
     for col in numeric_cols:
-        clean[col] = pd.to_numeric(clean[col], errors="coerce")
+        clean[col] = observed_real(clean[col])
 
     # Select the broker's last revision before checking its OHLC values.
     # Otherwise a bad correction silently resurrects the superseded candle.
