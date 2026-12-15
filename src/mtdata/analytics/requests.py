@@ -33,11 +33,19 @@ from mtdata.utils.coercion import (
 from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
 from mtdata.utils.utils import _parse_end_datetime, _parse_start_datetime
 
+
+def _require_finite_real(value: Any) -> float:
+    parsed = finite_real(value)
+    if parsed is None:
+        raise ValueError("Expected a finite real number.")
+    return parsed
+
+
 _Count = Annotated[int, BeforeValidator(exact_integer)]
 _NonnegativeCount = Annotated[int, Field(ge=0), BeforeValidator(exact_integer)]
-_Real = Annotated[float, BeforeValidator(finite_real)]
-_NonnegativeReal = Annotated[float, Field(ge=0.0), BeforeValidator(finite_real)]
-_PositiveReal = Annotated[float, Field(gt=0.0), BeforeValidator(finite_real)]
+_Real = Annotated[float, BeforeValidator(_require_finite_real)]
+_NonnegativeReal = Annotated[float, Field(ge=0.0), BeforeValidator(_require_finite_real)]
+_PositiveReal = Annotated[float, Field(gt=0.0), BeforeValidator(_require_finite_real)]
 
 
 def _validate_ordered_utc_window(

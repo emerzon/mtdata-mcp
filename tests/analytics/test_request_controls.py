@@ -49,6 +49,12 @@ def test_exact_cli_counts_and_numeric_strings_remain_supported():
     assert MarketRelativeStrengthRequest(max_spread_pct="0.02").max_spread_pct == 0.02
 
 
+def test_invalid_real_control_reports_the_supplied_value_instead_of_null():
+    with pytest.raises(ValidationError, match="finite real number") as error:
+        MarketRelativeStrengthRequest(max_spread_pct="inf")
+    assert error.value.errors()[0]["input"] == "inf"
+
+
 @pytest.mark.parametrize("unit", [1.6e308, 1e-310])
 def test_relative_strength_weights_preserve_horizon_proportions_at_extreme_scales(unit):
     request = MarketRelativeStrengthRequest(horizons=[20, 5, 10], weights=[unit, 0, unit / 2])
