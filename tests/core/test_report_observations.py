@@ -1,5 +1,6 @@
 import pytest
 
+from mtdata.core.report.requests import ReportGenerateRequest
 from mtdata.core.report.utils import (
     has_complete_forecast_backtest_coverage,
     pick_best_forecast_method,
@@ -76,3 +77,16 @@ def test_rmse_tolerance_uses_the_best_eligible_reference(monkeypatch):
     basis = sections["backtest"]["best_method"]["selection_basis"]
     assert basis["best_rmse"] == 2
     assert basis["within_rmse_tolerance"] is True
+
+
+@pytest.mark.parametrize("value", [True, 1.9, float("inf"), "3.1"])
+def test_report_horizon_override_requires_a_whole_bar_count(value):
+    with pytest.raises(ValueError, match="horizon"):
+        ReportGenerateRequest(symbol="EURUSD", params={"horizon": value})
+
+
+def test_string_horizon_override_is_normalized_before_template_dispatch():
+    params = {"horizon": "42"}
+    request = ReportGenerateRequest(symbol="EURUSD", params=params)
+    assert request.params["horizon"] == 42
+    assert params["horizon"] == "42"

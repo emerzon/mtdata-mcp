@@ -200,19 +200,26 @@ class ReportGenerateRequest(BaseModel):
         if isinstance(values, dict) and isinstance(values.get("template"), str):
             values = dict(values)
             values["template"] = values["template"].strip().lower()
+        if isinstance(values, dict) and isinstance(values.get("horizon"), bool):
+            raise ValueError("horizon must be an integer number of bars")
         if isinstance(values, dict) and isinstance(values.get("params"), dict):
             params_horizon = values["params"].get("horizon")
             if params_horizon is not None:
                 try:
                     horizon_value = int(params_horizon)
-                    valid_horizon = 1 <= horizon_value <= MAX_FORECAST_HORIZON
-                except (TypeError, ValueError):
+                    valid_horizon = (
+                        not isinstance(params_horizon, bool)
+                        and (isinstance(params_horizon, str) or horizon_value == params_horizon)
+                        and 1 <= horizon_value <= MAX_FORECAST_HORIZON
+                    )
+                except (TypeError, ValueError, OverflowError):
                     valid_horizon = False
                 if not valid_horizon:
                     raise ValueError(
                         "params.horizon must be an integer between 1 and "
                         f"{MAX_FORECAST_HORIZON}"
                     )
+                values = {**values, "params": {**values["params"], "horizon": horizon_value}}
         return values
 
     @model_validator(mode="after")
