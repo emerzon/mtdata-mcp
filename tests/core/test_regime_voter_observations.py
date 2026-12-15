@@ -1,3 +1,7 @@
+import json
+import sys
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -194,3 +198,28 @@ def test_garch_missing_low_tier_preserves_high_tier_index():
     }, "garch", "full")
     assert list(result["regime_info"]) == [1]
     assert result["current_regime"]["label"] == "high_vol"
+
+
+def _garch(monkeypatch, volatility, output="full", **params):
+    fit = SimpleNamespace(conditional_volatility=volatility, aic=float("nan"), bic=0.0)
+    model = SimpleNamespace(fit=lambda **kwargs: fit)
+    monkeypatch.setitem(sys.modules, "arch", SimpleNamespace(arch_model=lambda *a, **kw: model))
+    return detect._detect_garch(
+        symbol="S", timeframe="H1", method="garch", target="return", x=np.linspace(-0.01, 0.01, 24),
+        t_fmt=list(range(24)), p={"n_states": 2, **params}, lookback=4, output=output,
+        include_series=True, max_regimes=10, min_regime_bars_val=2,
+    )
+
+
+def test_garch_only_reports_aligned_nonnegative_volatility(monkeypatch):
+    assert "error" in _garch(monkeypatch, np.ones(23))
+    volatility = [1.] * 20 + [2., -1., float("inf"), float("nan")]
+    result = _garch(monkeypatch, volatility)
+    json.dumps(result, allow_nan=False)
+    assert "current_regime" not in result
+    assert result["series"]["conditional_volatility"][-4:] == [0.02, None, None, None]
+    assert result["series"]["state"][-3:] == [-1] * 3
+    summary = _garch(monkeypatch, volatility, output="summary")["summary"]
+    assert summary["avg_conditional_vol"] == 0.02
+    assert summary["current_conditional_vol"] is None
+    assert summary["last_state"] is None

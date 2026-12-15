@@ -42,6 +42,7 @@ from .summarize import (
     _apply_bocpd_output_mode,
     _apply_state_output_mode,
     _build_all_method_comparison,
+    _coerce_optional_float,
     _common_reliability,
     _mark_collapsed_state_confidence,
     _reliability_label,
@@ -1961,12 +1962,15 @@ def _detect_garch(  # noqa: C901
             res = am.fit(disp="off", show_warning=False)
 
         # Extract conditional volatility
-        conditional_vol = res.conditional_volatility / scale  # Unscale
+        conditional_vol = np.asarray(res.conditional_volatility, dtype=float) / scale
+        if conditional_vol.shape != x.shape:
+            return {"error": "GARCH volatility did not match the analysis window."}
+        observed = np.isfinite(conditional_vol) & (conditional_vol >= 0)
 
         # Create regime states based on volatility levels
         # Strategy: sort volatilities and assign regimes based on percentiles
         # State 0 = lowest vol, State N-1 = highest vol
-        valid_vol = conditional_vol[np.isfinite(conditional_vol)]
+        valid_vol = conditional_vol[observed]
 
         if len(valid_vol) < n_states_garch * 10:
             return {
@@ -1986,7 +1990,7 @@ def _detect_garch(  # noqa: C901
             state[conditional_vol > thresh] = i + 1
 
         # Handle non-finite values
-        state[~np.isfinite(conditional_vol)] = -1
+        state[~observed] = -1
 
         # Causally confirm changes, then align the hard-assignment
         # probabilities with the emitted state path.
@@ -2012,6 +2016,10 @@ def _detect_garch(  # noqa: C901
         # Build payload
         # Check if n_states seems appropriate for this asset
         garch_warnings = []
+        if not observed.all():
+            garch_warnings.append(
+                f"GARCH volatility unavailable for {int((~observed).sum())} bars; states withheld."
+            )
         vol_std = float(np.std(valid_vol))
         vol_mean = float(np.mean(valid_vol))
         cv = (
@@ -2050,7 +2058,7 @@ def _detect_garch(  # noqa: C901
                 [float(v) for v in row] for row in probs.tolist()
             ],
             "conditional_volatility": [
-                float(v) for v in conditional_vol.tolist()
+                float(v) if valid else None for v, valid in zip(conditional_vol, observed)
             ],
             "regime_params": regime_params,
             "params_used": {
@@ -2084,11 +2092,9 @@ def _detect_garch(  # noqa: C901
         # score for the derived percentile-tier classification.
         if hasattr(res, "aic") and hasattr(res, "bic"):
             payload["model_fit"] = {
-                "aic": float(res.aic),
-                "bic": float(res.bic),
-                "loglikelihood": float(res.loglikelihood)
-                if hasattr(res, "loglikelihood")
-                else None,
+                "aic": _coerce_optional_float(res.aic),
+                "bic": _coerce_optional_float(res.bic),
+                "loglikelihood": _coerce_optional_float(getattr(res, "loglikelihood", None)),
             }
 
         # Add summary for compact/summary output
@@ -2096,7 +2102,8 @@ def _detect_garch(  # noqa: C901
             n = _summary_window_size(lookback, len(state))
             st_tail = state[-n:] if n > 0 else state
             vol_tail = conditional_vol[-n:] if n > 0 else conditional_vol
-            last_s = int(state[-1]) if len(state) else None
+            vol_tail = vol_tail[st_tail >= 0]
+            last_s = int(state[-1]) if observed[-1] else None
 
             unique, counts = np.unique(
                 st_tail[st_tail >= 0], return_counts=True
@@ -2111,7 +2118,7 @@ def _detect_garch(  # noqa: C901
                 "last_state": last_s,
                 "state_shares": shares,
                 "current_conditional_vol": float(conditional_vol[-1])
-                if len(conditional_vol)
+                if observed[-1]
                 else None,
                 "avg_conditional_vol": float(np.mean(vol_tail))
                 if len(vol_tail)
