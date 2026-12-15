@@ -52,6 +52,7 @@ from ..utils.quote import (
     QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS,
     compute_spread_metrics,
     enforce_quote_execution_readiness,
+    parse_book_level,
     resolve_quote_tick,
     tick_epoch,
     tick_value,
@@ -137,21 +138,6 @@ def _market_ticker_points_per_pip(
         point=point,
         digits=digits,
     )
-
-
-def _market_depth_level_field(level: Any, *names: str) -> Any:
-    for name in names:
-        if isinstance(level, dict) and name in level:
-            return level.get(name)
-        try:
-            return level[name]  # type: ignore[index]
-        except Exception:
-            pass
-        try:
-            return getattr(level, name)
-        except Exception:
-            pass
-    return None
 
 
 def _compact_market_ticker_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -520,41 +506,30 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                             exc,
                         )
 
-            if depth is not None and len(depth) > 0:
-                buy_orders = []
-                sell_orders = []
-                unclassified_orders = []
+            buy_orders = []
+            sell_orders = []
+            unclassified_orders = []
+            invalid_levels = 0
+            for level in depth if depth is not None else ():
+                parsed = parse_book_level(level)
+                if parsed is None:
+                    invalid_levels += 1
+                    continue
+                level_type, price, volume, volume_real = parsed
+                order_data = {
+                    "price": price,
+                    "price_display": _price_display(price),
+                    "volume": volume,
+                    "volume_real": volume_real,
+                }
+                if level_type in {2, 4}:
+                    buy_orders.append(order_data)
+                elif level_type in {1, 3}:
+                    sell_orders.append(order_data)
+                else:
+                    unclassified_orders.append({**order_data, "book_type": level_type})
 
-                for level in depth:
-                    try:
-                        price = float(_market_depth_level_field(level, "price"))
-                        volume = float(_market_depth_level_field(level, "volume"))
-                        volume_real = float(
-                            _market_depth_level_field(
-                                level,
-                                "volume_real",
-                                "volume_dbl",
-                            )
-                        )
-                        level_type = int(_market_depth_level_field(level, "type"))
-                    except (KeyError, TypeError, ValueError):
-                        continue
-                    order_data = {
-                        "price": price,
-                        "price_display": _price_display(price),
-                        "volume": volume,
-                        "volume_real": volume_real,
-                    }
-
-                    if level_type in {2, 4}:
-                        buy_orders.append(order_data)
-                    elif level_type in {1, 3}:
-                        sell_orders.append(order_data)
-                    else:
-                        unclassified_orders.append(
-                            {**order_data, "book_type": level_type}
-                        )
-
+            if buy_orders or sell_orders:
                 out = {
                     "success": True,
                     "symbol": broker_symbol,
@@ -585,6 +560,8 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     "units": dict(_MARKET_DEPTH_BOOK_UNITS),
                 }
 
+                if invalid_levels:
+                    out["capabilities"]["discarded_depth_levels"] = invalid_levels
                 if unclassified_orders:
                     out["capabilities"]["unclassified_depth_levels"] = int(
                         len(unclassified_orders)
@@ -628,9 +605,11 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                 out["query_latency_ms"] = round((time.perf_counter() - started) * 1000.0, 3)
                 return _finalize(out)
 
-            tick = mt5_gateway.symbol_info_tick(broker_symbol)
-            if tick is None:
-                return {"error": f"Failed to get tick data for {broker_symbol}"}
+            fallback_reason = (
+                "market_book_get returned no usable levels"
+                if invalid_levels or unclassified_orders
+                else "market_book_get returned no levels"
+            )
             if require_dom:
                 return {
                     "error": f"DOM not available for {broker_symbol}. Use market_ticker for bid/ask snapshot instead.",
@@ -640,10 +619,13 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     "capabilities": {
                         "dom_available": False,
                         "depth_status": "unavailable",
-                        "fallback_reason": "market_book_get returned no levels",
+                        "fallback_reason": fallback_reason,
                     },
                     "recommended_alternative": "market_ticker",
                 }
+            tick = mt5_gateway.symbol_info_tick(broker_symbol)
+            if tick is None:
+                return {"error": f"Failed to get tick data for {broker_symbol}"}
             quote_now = time.time()
             tick, quote_metadata = resolve_quote_tick(
                 mt5_gateway,
@@ -667,7 +649,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     "depth_status": "unavailable",
                     "depth_source": "symbol_info_tick",
                     "spread_overlay_requested": bool(spread),
-                    "fallback_reason": "market_book_get returned no levels",
+                    "fallback_reason": fallback_reason,
                 },
                 "data": {
                     "bid": _optional_finite_float(tick_value(tick, "bid")),

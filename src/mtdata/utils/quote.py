@@ -268,6 +268,28 @@ def tick_value(tick: Any, field: str) -> Any:
     return getattr(tick, field, None)
 
 
+def parse_book_level(level: Any) -> Optional[tuple[int, float, float, float]]:
+    """Read a populated MT5 book row, including fractional BookInfo sizes."""
+    real = tick_value(level, "volume_real")
+    if real is None:
+        real = tick_value(level, "volume_dbl")
+    try:
+        kind = float(tick_value(level, "type"))
+        price = float(tick_value(level, "price"))
+        volume = float(tick_value(level, "volume"))
+        volume_real = float(real)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not kind.is_integer() or not all(map(math.isfinite, (price, volume, volume_real))):
+        return None
+    if min(volume, volume_real) < 0 or max(volume, volume_real) == 0:
+        return None
+    # Market orders may carry a zero price; resting orders need a price.
+    if price < 0 or (price == 0 and kind not in (3, 4)):
+        return None
+    return int(kind), price, volume, volume_real
+
+
 def tick_epoch(tick: Any) -> Optional[float]:
     def _number(value: Any) -> Optional[float]:
         # Mock placeholders and arbitrary objects may implement ``__float__``;

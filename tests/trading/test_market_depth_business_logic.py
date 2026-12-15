@@ -450,9 +450,12 @@ def test_market_depth_spread_overlay_skips_all_none_book_prices() -> None:
             trade_tick_value=1.0,
         )
         mt5.market_book_get.return_value = depth
+        mt5.symbol_info_tick.return_value = SimpleNamespace(bid=None, ask=None, time=1700000000)
         out = _raw_market_depth_fetch("BTCUSD", spread=True)
 
     assert out["success"] is True
+    assert out["type"] == "quote_fallback"
+    assert out["capabilities"]["dom_available"] is False
     assert "best_bid" not in out["data"]
     assert "best_ask" not in out["data"]
     assert "spread_overlay_applied" not in out["capabilities"]
