@@ -133,6 +133,8 @@ def _market_scan_bar_int(value: Any) -> Optional[int]:
         out = int(value)
     except Exception:
         return None
+    if isinstance(value, bool) or out < 0 or (not isinstance(value, str) and out != value):
+        return None
     return out
 
 def _market_scan_round(value: Optional[float], digits: int = 6) -> Optional[float]:
@@ -581,8 +583,8 @@ def _project_market_scan_completed_bars(
             or None,
             "price_basis": "mt5_latest_completed_bar_close",
             "price_point": _market_scan_float(getattr(symbol, "point", None)),
-            "tick_volume": _market_scan_bar_int(latest_bar["tick_volume"]),
-            "real_volume": _market_scan_bar_int(latest_bar["real_volume"]),
+            "tick_volume": _market_scan_bar_int(tick_value(latest_bar, "tick_volume")),
+            "real_volume": _market_scan_bar_int(tick_value(latest_bar, "real_volume")),
             "price_change_pct": _scan_return_pct(close_price, previous_close),
             "price_change_basis": "previous_completed_close_to_latest_completed_close",
             "price_change_period": {
@@ -2236,7 +2238,10 @@ def symbols_top_markets(  # noqa: C901
                         combined_bar_row.update(bar_row)
                         _attach_market_scan_live_change(combined_bar_row)
                         if rank_kind in {"all", "volume"}:
-                            volume_rows.append(dict(combined_bar_row))
+                            if combined_bar_row.get("tick_volume") is None:
+                                _record_issue("volume", symbol_name, "Tick-volume data is unavailable.")
+                            else:
+                                volume_rows.append(dict(combined_bar_row))
                         if rank_kind in {
                             "all",
                             "price_change",

@@ -107,6 +107,23 @@ def test_freshness_cut_is_compared_to_last_qualifying_mover(monkeypatch, scan_pr
     assert result["ranking_complete"] is False
 
 
+@pytest.mark.parametrize("invalid", [None, -1, True, 100.75])
+def test_unobserved_tick_counts_do_not_enter_volume_rankings(monkeypatch, scan_prices, invalid):
+    def history(symbol, **kwargs):
+        bars = _make_bars(scan_prices[symbol])
+        bars[-1].pop("real_volume")
+        bars[-1]["tick_volume"] = invalid if symbol == "AAA" else 0
+        return bars
+
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", history)
+    top = _get_symbols_top_markets()
+    volume = top(rank_by="tick_volume", universe="visible")
+    assert volume["available_count"] == 1
+    assert volume["data"][0]["symbol"] == "BBB"
+    assert volume["evaluation_failures"]["volume"]["count"] == 1
+    assert top(rank_by="price_change", universe="visible")["available_count"] == 2
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):
