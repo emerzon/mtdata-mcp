@@ -32,7 +32,7 @@ from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
     resolve_public_symbol,
 )
-from ...utils.time import _format_time_minimal
+from ...utils.time import _format_time_minimal, coerce_time_epoch_seconds
 from ...utils.utils import validate_historical_range
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway, mt5_connection_error
@@ -761,7 +761,19 @@ def regime_detect(  # noqa: C901
         if start or end:
             history_kwargs.update({"start": start, "end": end})
         df = _fetch_history(symbol, timeframe, effective_fetch_limit, **history_kwargs)
-        if not start and not end and len(df) and "time" in df:
+        global_warnings.extend(df.attrs.get("warnings") or [])
+        if len(df):
+            epochs = coerce_time_epoch_seconds(df["time"])
+            if epochs.size != len(df) or not np.isfinite(epochs).all():
+                return _finish(build_error_payload(
+                    "Regime history contains an invalid candle timestamp.",
+                    code="regime_invalid_history", operation="regime_detect",
+                ))
+            df = df.assign(time=epochs)
+            if not df["time"].is_unique or not df["time"].is_monotonic_increasing:
+                df = df.drop_duplicates("time", keep="last").sort_values("time", ignore_index=True)
+                global_warnings.append("Ordered regime history by timestamp using each candle's last revision.")
+        if not start and not end and len(df):
             freshness_meta = completed_bar_freshness_fields(
                 symbol,
                 timeframe,
@@ -772,7 +784,7 @@ def regime_detect(  # noqa: C901
             if stale_warning and stale_warning not in global_warnings:
                 global_warnings.append(str(stale_warning))
         fetched_range_bars = len(df)
-        if (start or end) and not full_explicit_range and len(df) > effective_fetch_limit:
+        if not full_explicit_range and len(df) > effective_fetch_limit:
             df = df.iloc[-effective_fetch_limit:].reset_index(drop=True)
         if start or end:
             analysis_window_meta.update(

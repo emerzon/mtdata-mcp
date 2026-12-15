@@ -265,3 +265,30 @@ def test_nested_lookback_is_applied_to_explicit_ranges_before_validating_states(
         "S", method="ensemble", end="2024-01-01", params={"lookback": "10", "n_states": 11},
     )
     assert result["details"] == {"n_states": 11, "observations": 10}
+
+
+def _regime_history(monkeypatch, frame, **kwargs):
+    monkeypatch.setattr(api, "mt5_connection_error", lambda *_: None)
+    monkeypatch.setattr(api, "resolve_public_symbol", lambda symbol, **kw: (symbol, None))
+    monkeypatch.setattr(api, "_fetch_history", lambda *a, **kw: frame)
+    monkeypatch.setattr(api, "_format_time_minimal", lambda t: int(t))
+    monkeypatch.setattr(api, "_run_regime_method", lambda **kw: {"success": True, "inputs": kw})
+    return inspect.unwrap(api.regime_detect)("S", **kwargs)
+
+
+def test_regime_history_orders_revisions_before_clipping_and_differencing(monkeypatch):
+    times = pd.date_range("2024-01-01", periods=14, freq="h", tz="UTC")
+    prices = np.arange(100., 114.)
+    frame = pd.DataFrame({"time": times, "close": prices}).iloc[::-1]
+    frame = pd.concat([frame, pd.DataFrame({"time": [times[-2]], "close": [150.]})])
+    result = _regime_history(monkeypatch, frame, method="bocpd", fetch_limit=10, end="2024-02-01")
+    assert result["analysis_window"]["range_bars_fetched"] == 14
+    assert result["inputs"]["t_fmt"] == [int(t.timestamp()) for t in times[-9:]]
+    prices[-2] = 150.
+    np.testing.assert_allclose(result["inputs"]["x"], np.diff(np.log(prices[-10:])))
+
+
+def test_invalid_regime_timestamp_cannot_become_a_state_observation(monkeypatch):
+    frame = pd.DataFrame({"time": [*range(11), np.nan], "close": np.arange(100., 112.)})
+    result = _regime_history(monkeypatch, frame, method="bocpd", fetch_limit=12)
+    assert result["error_code"] == "regime_invalid_history"
