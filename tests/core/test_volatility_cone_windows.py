@@ -48,6 +48,16 @@ def test_percentile_labels_preserve_distinct_requested_levels():
     assert list(item["cone"]) == ["p50", "p50.00001", "p50.00002"]
 
 
+def test_small_realized_volatility_remains_distinct_from_flat_samples():
+    close = 1e180 * (1 + np.arange(101) * 1e-12)
+    item, = _cone(close)["items"]
+    expected = np.log1p(np.diff(close[-6:]) / close[-6:-1])
+    assert item["current_volatility"] == pytest.approx(np.sqrt(np.mean(expected**2)), abs=1e-22)
+    assert item["per_bar_volatility"] == item["current_volatility"]
+    assert all(0 < value < 1e-8 for value in item["cone"].values())
+    assert _cone(np.ones(101))["items"][0]["current_volatility"] == 0
+
+
 def test_nonfinite_percentile_fails_before_market_access():
     with patch.object(diagnostics, "create_mt5_gateway") as gateway:
         result = diagnostics.volatility_term_structure.__wrapped__("TEST", percentiles="50,nan")

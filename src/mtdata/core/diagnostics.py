@@ -1070,6 +1070,12 @@ def outliers_detect(
     )
 
 
+def _display_volatility(value: float) -> float:
+    """Keep sub-resolution volatility distinct from an observed flat window."""
+    rounded = round(value, 8)
+    return value if rounded == 0 else rounded
+
+
 @mcp.tool()
 def volatility_term_structure(
     symbol: str,
@@ -1199,9 +1205,8 @@ def volatility_term_structure(
                     (distribution <= current).mean() * 100.0
                 )
                 cone: Optional[Dict[str, float]] = {
-                    f"p{int(value) if value.is_integer() else value}": round(
-                        float(np.percentile(distribution.to_numpy(dtype=float), value)),
-                        8,
+                    f"p{int(value) if value.is_integer() else value}": _display_volatility(
+                        float(np.percentile(distribution.to_numpy(dtype=float), value))
                     )
                     for value in percentile_values
                 }
@@ -1212,13 +1217,13 @@ def volatility_term_structure(
             rows.append(
                 {
                     "horizon_bars": int(horizon),
-                    "current_volatility": round(current, 8),
+                    "current_volatility": _display_volatility(current),
                     "current_volatility_basis": (
                         "latest_bar_abs_log_return"
                         if int(horizon) == 1
                         else f"rolling_rms_{int(horizon)}_bar"
                     ),
-                    "per_bar_volatility": round(current / factor, 8),
+                    "per_bar_volatility": _display_volatility(current / factor),
                     "stability": (
                         "insufficient_sample"
                         if not sufficient
