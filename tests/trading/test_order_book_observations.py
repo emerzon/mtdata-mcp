@@ -35,3 +35,14 @@ def test_unusable_snapshot_does_not_satisfy_required_depth():
     result = _book([{"type": 1, "price": 0, "volume": 1, "volume_real": 1}])
     assert result["error_code"] == "dom_unavailable"
     assert result["capabilities"]["dom_available"] is False
+
+
+def test_market_orders_retain_their_side_but_do_not_set_the_quoted_spread():
+    rows = [{"type": kind, "price": price, "volume": 1, "volume_real": 1}
+            for kind, price in [(1, 101), (2, 100), (3, 0), (4, 102)]]
+    data = _book(rows)["data"]
+    assert data["depth_levels"]["total"] == 4
+    assert data["best_ask"] == 101
+    assert data["best_bid"] == 100
+    assert data["spread"] == 1
+    assert "spread" not in _book(rows[2:])["data"]

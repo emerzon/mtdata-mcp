@@ -517,6 +517,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     continue
                 level_type, price, volume, volume_real = parsed
                 order_data = {
+                    "book_type": level_type,
                     "price": price,
                     "price_display": _price_display(price),
                     "volume": volume,
@@ -527,7 +528,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                 elif level_type in {1, 3}:
                     sell_orders.append(order_data)
                 else:
-                    unclassified_orders.append({**order_data, "book_type": level_type})
+                    unclassified_orders.append(order_data)
 
             if buy_orders or sell_orders:
                 out = {
@@ -571,16 +572,9 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                         "to either side."
                     ]
                 if spread and buy_orders and sell_orders:
-                    valid_buy_prices = [
-                        float(row.get("price"))
-                        for row in buy_orders
-                        if row.get("price") is not None
-                    ]
-                    valid_sell_prices = [
-                        float(row.get("price"))
-                        for row in sell_orders
-                        if row.get("price") is not None
-                    ]
+                    # MT5 types 3 and 4 are market orders, not resting quotes.
+                    valid_buy_prices = [row["price"] for row in buy_orders if row["book_type"] == 2]
+                    valid_sell_prices = [row["price"] for row in sell_orders if row["book_type"] == 1]
                     if valid_buy_prices and valid_sell_prices:
                         best_bid = max(valid_buy_prices)
                         best_ask = min(valid_sell_prices)
