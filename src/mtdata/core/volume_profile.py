@@ -500,7 +500,9 @@ def _fetch_m1_rows(
         limit=max_bars,
         start=None,
         end=end,
-        ohlcv="OHLCV",
+        # Explicit OHLCV projects V to tick count only. The default includes
+        # broker-reported traded volume when it is available.
+        ohlcv=None,
         include_incomplete=False,
     )
     if payload.get("error"):
@@ -553,17 +555,8 @@ def _fetch_m1_rows(
     for candle in candles:
         if not isinstance(candle, dict):
             continue
-        volume = candle.get("real_volume")
-        try:
-            real_volume = float(volume)
-        except (TypeError, ValueError):
-            real_volume = 0.0
-        if real_volume <= 0.0:
-            volume = candle.get("tick_volume")
-        try:
-            weight = float(volume)
-        except (TypeError, ValueError):
-            weight = 0.0
+        real_volume = _row_finite_positive(candle, "real_volume") or 0.0
+        tick_volume = _row_finite_positive(candle, "tick_volume") or 0.0
         prices = []
         for key in ("low", "close", "high"):
             try:
@@ -574,15 +567,14 @@ def _fetch_m1_rows(
                 prices.append(value)
         if not prices:
             continue
-        per_price_weight = weight / float(len(prices)) if weight > 0.0 else 0.0
         candle_time = _format_window_timestamp(candle.get("time"))
         for price in prices:
             rows.append(
                 {
                     "time": candle_time,
                     "mid": price,
-                    "tick_volume": per_price_weight,
-                    "real_volume": real_volume / float(len(prices)) if real_volume > 0.0 else 0.0,
+                    "tick_volume": tick_volume / len(prices),
+                    "real_volume": real_volume / len(prices),
                 }
             )
     return {

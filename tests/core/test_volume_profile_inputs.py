@@ -1,0 +1,32 @@
+from unittest.mock import patch
+
+import pytest
+
+from mtdata.core import volume_profile as vp
+from mtdata.services.data_service.candles import _build_candle_headers
+from mtdata.utils.volume_profile import VolumeProfileConfig, compute_volume_profile
+
+
+@pytest.mark.parametrize("source, kind, total, poc", [
+    ("tick_volume", "tick_volume", 99, 100.5),
+    ("real_volume", "real_volume", 360, 103.5),
+    ("auto", "real_volume", 360, 103.5),
+])
+def test_m1_proxy_preserves_both_volume_units(source, kind, total, poc):
+    candles = [
+        {"time": "2026-01-05T12:00:00Z", "open": 100, "low": 100, "close": 100, "high": 100,
+         "tick_volume": 90, "real_volume": 60},
+        {"time": "2026-01-05T12:01:00Z", "open": 103, "low": 103, "close": 103, "high": 103,
+         "tick_volume": 9, "real_volume": 300},
+    ]
+
+    def fetch(**kwargs):
+        headers = _build_candle_headers(candles, kwargs.get("ohlcv"))
+        return {"data": [{key: row[key] for key in headers} for row in candles]}
+
+    with patch.object(vp, "fetch_candles", side_effect=fetch):
+        selected = vp._fetch_m1_rows(symbol="TEST", start=None, end=None, max_m1_bars=100)
+    profile = compute_volume_profile(selected["rows"], VolumeProfileConfig(volume_source=source, bucket_size=1))
+    assert profile["volume_kind"] == kind
+    assert profile["total_volume"] == total
+    assert profile["poc"]["price"] == poc
