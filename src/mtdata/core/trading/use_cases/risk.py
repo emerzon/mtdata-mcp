@@ -3101,15 +3101,24 @@ def run_trade_stress_test(
     warnings_out: List[Dict[str, Any]] = []
     total_pnl = 0.0
     shocked_positions = 0
+    symbol_info_by_name: Dict[str, Any] = {}
     for position in positions:
         symbol = str(getattr(position, "symbol", "") or "").strip()
         shock = request.shocks.get(symbol.upper(), request.shocks.get("*"))
         if shock is None and not request.include_unshocked:
             continue
         shock_value = float(shock or 0.0)
-        symbol_info = gateway.symbol_info(symbol)
+        if symbol not in symbol_info_by_name:
+            try:
+                symbol_info_by_name[symbol] = gateway.symbol_info(symbol) if symbol else None
+            except Exception:
+                symbol_info_by_name[symbol] = None
+        symbol_info = symbol_info_by_name[symbol]
         if symbol_info is None:
-            warnings_out.append({"symbol": symbol, "warning": "Symbol info unavailable."})
+            warnings_out.append({
+                "ticket": getattr(position, "ticket", None),
+                "symbol": symbol, "warning": "Symbol info unavailable.",
+            })
             continue
         current_price = validation._safe_float_attr(position, "price_current", 0.0)
         valuation_basis = "position_current_price"

@@ -197,6 +197,31 @@ def test_trade_stress_test_preserves_broker_symbol_case():
     assert looked_up == ["EURUSD.pro"]
 
 
+def test_offsetting_positions_use_one_symbol_snapshot_and_isolate_lookup_failure():
+    gateway = _Gateway()
+    positions = gateway.positions_get()
+    positions[1].volume = positions[0].volume
+    positions.append(SimpleNamespace(symbol="OTHER", ticket=3))
+    gateway.positions_get = lambda: positions
+    lookups = []
+
+    def symbol_info(symbol):
+        lookups.append(symbol)
+        if symbol == "OTHER":
+            raise RuntimeError("No metadata")
+        info = _Gateway().symbol_info(symbol)
+        info.trade_tick_value_loss *= len(lookups)
+        return info
+
+    gateway.symbol_info = symbol_info
+    result = run_trade_stress_test(TradeStressTestRequest(shock_pct=1), gateway=gateway)
+    assert lookups == ["EURUSD", "OTHER"]
+    assert result["total_pnl_impact"] == 0
+    assert result["positions_evaluated"] == 2
+    assert result["partial_failure"] is True
+    assert result["warnings"][0]["ticket"] == 3
+
+
 def test_trade_stress_test_labels_entry_price_fallback_as_non_live():
     gateway = _Gateway()
     gateway.positions_get = lambda: [
