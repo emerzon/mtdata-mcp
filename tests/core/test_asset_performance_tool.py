@@ -250,3 +250,27 @@ def test_percentage_conversion_overflow_and_subpenny_price_display(monkeypatch):
     )
     result = _unwrap(asset_performance)(universe="crypto")
     assert result["items"][0]["price"] == 1.25e-10
+
+
+@pytest.mark.parametrize("order", ["asc", "desc"])
+def test_ranked_pages_count_only_real_observations(monkeypatch, order):
+    rows = [
+        {"Ticker": "A", "perf_day_pct": "NaN"}, {"Ticker": "B", "perf_day_pct": "inf"},
+        {"Ticker": "C", "Perf Day": "-"}, {"Ticker": "D", "perf_day_pct": False},
+    ]
+    monkeypatch.setattr(
+        "mtdata.core.finviz.markets.get_crypto_performance",
+        lambda: {"success": True, "coins": rows},
+    )
+    run = _unwrap(asset_performance)
+    unavailable = run(universe="crypto", rank_by="day", order=order)
+    assert unavailable["error_code"] == "finviz_crypto_rank_by_unavailable"
+    assert unavailable["details"]["available"] == []
+    rows.append({"Ticker": "E", "Perf Day": 0})
+    ranked = run(universe="crypto", rank_by="day", order=order)
+    assert ranked["items"] == [{"symbol": "E", "perf_day_pct": 0.0}]
+    assert ranked["pagination"]["total"] == 1
+    assert ranked["unranked_count"] == 4
+    unranked = run(universe="crypto")
+    assert unranked["count"] == 5
+    assert all("perf_day_pct" not in row for row in unranked["items"][:4])

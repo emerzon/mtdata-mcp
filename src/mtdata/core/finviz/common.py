@@ -1040,7 +1040,7 @@ def _available_finviz_rank_by(rows: List[Any]) -> List[str]:
     available: List[str] = []
     for key, field in _FINVIZ_PERFORMANCE_RANK_BY.items():
         if any(
-            isinstance(row, dict) and row.get(field) not in (None, "")
+            isinstance(row, dict) and to_float_or_none(row.get(field)) is not None
             for row in rows
         ):
             available.append(key)
@@ -1053,19 +1053,15 @@ def _sort_finviz_performance_rows(
     field: str,
     descending: bool,
 ) -> List[Any]:
-    def _key(row: Any) -> tuple[int, float]:
+    ranked = []
+    for row in rows:
         if not isinstance(row, dict):
-            return (1, 0.0)
-        value = row.get(field)
-        if value in (None, ""):
-            return (1, 0.0)
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            return (1, 0.0)
-        return (0, -numeric if descending else numeric)
-
-    return sorted(rows, key=_key)
+            continue
+        numeric = to_float_or_none(row.get(field))
+        if numeric is not None:
+            ranked.append((numeric, row))
+    ranked.sort(key=lambda pair: pair[0], reverse=descending)
+    return [row for _, row in ranked]
 
 
 def _normalize_finviz_market_payload(  # noqa: C901
@@ -1145,6 +1141,7 @@ def _normalize_finviz_market_payload(  # noqa: C901
     rank_by_value: Optional[str] = None
     rank_order_value = "desc"
     rank_field: Optional[str] = None
+    unranked_count = 0
     if rows_key in {"pairs", "coins", "futures"}:
         rank_by_value, rank_order_value, rank_field, rank_error = (
             _resolve_finviz_performance_rank(
@@ -1171,11 +1168,13 @@ def _normalize_finviz_market_payload(  # noqa: C901
                         "available": available_rank_by,
                     },
                 )
+            matched_count = len(normalized_rows)
             normalized_rows = _sort_finviz_performance_rows(
                 normalized_rows,
                 field=rank_field,
                 descending=rank_order_value == "desc",
             )
+            unranked_count = matched_count - len(normalized_rows)
     requested_limit = _coerce_finviz_limit(limit, default=len(normalized_rows))
     effective_limit = _coerce_finviz_limit(
         result.get("limit"),
@@ -1293,6 +1292,11 @@ def _normalize_finviz_market_payload(  # noqa: C901
     if rows_key in {"pairs", "coins", "futures"}:
         out["performance_format"] = "percent"
         if rank_field is not None:
+            if unranked_count:
+                out["unranked_count"] = unranked_count
+                _append_finviz_warning(
+                    out, f"Excluded {unranked_count} rows without a finite {rank_field} from ranking.",
+                )
             out["rank_by"] = rank_by_value
             out["order"] = rank_order_value
             out["selection_order"] = (
@@ -1382,6 +1386,8 @@ def _canonicalize_finviz_market_row(row: Dict[str, Any]) -> Dict[str, Any]:
         )
         if pct_value is not None:
             out[field] = pct_value
+        elif field.startswith("perf_"):
+            out.pop(field)
     out = _mark_finviz_delayed_price(out)
     if _is_known_forex_pair_row(out):
         out = _normalize_finviz_forex_symbol(out)
