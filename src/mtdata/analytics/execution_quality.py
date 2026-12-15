@@ -437,7 +437,16 @@ def analyze_execution_quality(  # noqa: C901
     else:
         deals = raw_deals
         orders = raw_orders
-    order_by_ticket = {int(row.get("ticket") or 0): row for row in orders if row.get("ticket")}
+    order_by_ticket = {
+        ticket: row for row in raw_orders
+        if (ticket := _history_id(row, "ticket")) is not None
+    }
+    # The last broker revision replaces the entire deal, including its symbol,
+    # timestamp and size. Resolve it before filtering or counting partial fills.
+    latest_deal = {
+        ticket: row for row in raw_deals
+        if (ticket := _history_id(row, "ticket")) is not None
+    }
     fills = []
     skipped = {
         "non_trade": 0,
@@ -447,11 +456,20 @@ def analyze_execution_quality(  # noqa: C901
         "future_timestamp": 0,
         "invalid_timestamp": 0,
         "outside_window": 0,
+        "invalid_ticket": 0,
+        "superseded": 0,
     }
     observed_epoch = datetime.now(timezone.utc).timestamp()
     start_epoch, end_epoch = start.timestamp(), end.timestamp()
     eligible_deals = []
     for deal in deals:
+        ticket = _history_id(deal, "ticket")
+        if ticket is None:
+            skipped["invalid_ticket"] += 1
+            continue
+        if latest_deal[ticket] is not deal:
+            skipped["superseded"] += 1
+            continue
         side = _deal_side(deal, gateway)
         volume = coerce_finite_float(deal.get("volume"))
         symbol = str(deal.get("symbol") or "").strip()
@@ -476,12 +494,20 @@ def analyze_execution_quality(  # noqa: C901
             continue
         deal["fill_epoch"] = fill_epoch
         deal["volume"] = volume
+        deal["ticket"] = ticket
+        deal["order"] = _history_id(deal, "order")
+        deal["position_id"] = _history_id(deal, "position_id")
+        order = order_by_ticket.get(deal["order"], {})
+        order_symbol = str(order.get("symbol") or "").strip()
+        deal["matched_order"] = (
+            order if not order_symbol or order_symbol.casefold() == symbol.casefold() else {}
+        )
         eligible_deals.append(deal)
 
     eligible_deals.sort(
         key=lambda row: (
             row["fill_epoch"],
-            int(row.get("ticket") or 0),
+            row["ticket"],
         ),
         reverse=True,
     )
@@ -498,8 +524,8 @@ def analyze_execution_quality(  # noqa: C901
     order_fill_totals: Dict[Any, Dict[str, float]] = {}
     order_completion_deals = 0
     for deal in eligible_deals:
-        order_ticket = int(deal.get("order") or 0)
-        order = order_by_ticket.get(order_ticket)
+        order_ticket = deal["order"]
+        order = deal["matched_order"]
         if not order:
             continue
         initial_volume = coerce_finite_float(order.get("volume_initial"))
@@ -516,7 +542,7 @@ def analyze_execution_quality(  # noqa: C901
         side = _deal_side(deal, gateway)
         volume = deal["volume"]
         symbol = str(deal.get("symbol") or "").strip()
-        order = order_by_ticket.get(int(deal.get("order") or 0), {})
+        order = deal["matched_order"]
         fill_epoch = deal["fill_epoch"]
         setup_epoch = tick_epoch({"time_msc": order.get("time_setup_msc"), "time": order.get("time_setup")})
         if setup_epoch is not None and setup_epoch > fill_epoch:
@@ -725,7 +751,7 @@ def analyze_execution_quality(  # noqa: C901
     fills.sort(
         key=lambda item: (
             float(item.get("fill_epoch") or 0),
-            int(item.get("deal_ticket") or 0),
+            item["deal_ticket"],
         )
     )
     market_order_fills = [item for item in fills if item.get("is_market_order")]

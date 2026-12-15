@@ -157,3 +157,33 @@ def test_manual_execution_filter_matches_only_observed_zero_magic():
     ], magic=0)
     assert [item["deal_ticket"] for item in result["items"]] == [5, 6]
     assert result["data_quality"]["skipped"]["filter"] == 4
+
+
+@pytest.mark.parametrize("bad", [True, 0, 1.25, "malformed", None, 2**64])
+def test_invalid_deal_tickets_do_not_displace_verified_fills(bad):
+    result = _analyze([_fill("18446744073709551615"), _fill(bad, time=START + 4)], limit=1)
+    assert result["items"][0]["deal_ticket"] == 2**64 - 1
+    assert result["data_quality"]["skipped"]["invalid_ticket"] == 1
+    assert result["summary"]["partial_fill_deals_evaluated"] == 1
+
+
+@pytest.mark.parametrize("deal_order, order", [
+    (10.1, {}), (10, {"ticket": 10.2}), (10, {"symbol": "GBPUSD"}),
+    (10, {"ticket": "invalid"}), (True, {"ticket": 1}),
+])
+def test_unrelated_order_cannot_supply_a_price_or_completion_volume(deal_order, order):
+    result = _analyze([_fill(1, order=deal_order)], order=order)
+    assert result["summary"]["fills"] == 0
+    assert result["summary"]["orders_evaluated_for_partial_fills"] == 0
+
+
+def test_revised_deals_replace_earlier_prices_and_sizes_before_filters():
+    result = _analyze([
+        _fill(1, price=99, volume=0.75), _fill(2), _fill("1", order="10", price=102),
+        _fill("2", time=START - 1),
+    ])
+    fill, = result["items"]
+    assert (fill["deal_ticket"], fill["order_ticket"], fill["fill_price"]) == (1, 10, 102)
+    assert result["data_quality"]["skipped"]["superseded"] == 2
+    assert result["summary"]["partial_orders"] == 1
+    assert result["summary"]["partial_fill_deals_evaluated"] == 1
