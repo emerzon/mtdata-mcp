@@ -86,3 +86,13 @@ def test_missing_states_split_regimes_and_cannot_supply_a_current_label(latest):
     else:
         assert result["current_regime"]["since"] == "d"
         assert [row["bars"] for row in result["regimes"]] == [2, 1]
+
+
+@pytest.mark.parametrize("probability", [0.0, 1.01, -0.1, True, float("nan")])
+def test_segment_confidence_preserves_observed_zero_and_omits_invalid_values(probability):
+    result = _consolidate_payload({
+        "times": ["a"], "state": [0], "state_probabilities": [[probability, 1.0]],
+    }, "hmm", "full")
+    expected = 0.0 if probability == 0 else None
+    assert result["current_regime"].get("regime_confidence") == expected
+    assert result["regimes"][0].get("regime_confidence") == expected

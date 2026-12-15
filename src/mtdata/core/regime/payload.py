@@ -874,9 +874,9 @@ def _consolidate_payload(  # noqa: C901
                 if p is not None:
                     try:
                         probability = float(p)
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         probability = float("nan")
-                    if np.isfinite(probability):
+                    if not isinstance(p, bool) and 0 <= probability <= 1:
                         curr_prob_sum += probability
                         curr_prob_count += 1
                 curr_count += 1
@@ -974,12 +974,10 @@ def _consolidate_payload(  # noqa: C901
                     row["label"] = f"{bias}_segment"
                 else:
                     row["label"] = f"segment_{regime_id}"
-                avg_transition_prob = round(float(seg["regime_confidence"]), 4)
-                row["avg_transition_prob"] = avg_transition_prob
-                row["regime_confidence"] = round(
-                    max(0.0, min(1.0, 1.0 - avg_transition_prob)),
-                    4,
-                )
+                if seg.get("regime_confidence") is not None:
+                    avg_transition_prob = float(seg["regime_confidence"])
+                    row["avg_transition_prob"] = round(avg_transition_prob, 4)
+                    row["regime_confidence"] = round(1.0 - avg_transition_prob, 4)
             else:
                 row = {
                     "start": seg["start"],
@@ -1097,9 +1095,7 @@ def _consolidate_payload(  # noqa: C901
                     "bars": last_seg["bars"],
                 }
                 _attach_label_fields(current_regime, method=method)
-                regime_confidence = last_seg.get("regime_confidence") or last_seg.get(
-                    "transition_conf"
-                )
+                regime_confidence = last_seg.get("regime_confidence", last_seg.get("transition_conf"))
                 if regime_confidence is not None:
                     current_regime["regime_confidence"] = regime_confidence
 
