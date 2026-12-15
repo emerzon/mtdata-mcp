@@ -39,3 +39,20 @@ def test_library_continuation_refers_to_rows_after_the_global_page(monkeypatch):
         page = forecast._forecast_list_library_models_impl("all", limit=2, offset=offset)
         assert {row["library"] for row in page["libraries"] if row["has_more"]} == remaining
         assert page["pagination"]["has_more"] is bool(remaining)
+
+
+def test_malformed_capabilities_cannot_shift_pages_or_discard_sibling_libraries(monkeypatch):
+    def capabilities(name, **kwargs):
+        if name == "sktime":
+            raise RuntimeError("provider unavailable")
+        if name == "native":
+            return [None, {"method": "a"}, {}, {"method": " "}, {"method": "b", "available": True}]
+        return []
+
+    monkeypatch.setattr(forecast, "_get_library_forecast_capabilities", capabilities)
+    monkeypatch.setattr(forecast, "import_module", lambda _: None)
+    page = forecast._forecast_list_library_models_impl("all", offset=1, limit=1, detail="full")
+    rows = {row["library"]: row for row in page["libraries"]}
+    assert page["total"] == page["pagination"]["total"] == 2
+    assert rows["native"]["models"][0]["method"] == rows["native"]["capabilities"][0]["method"] == "b"
+    assert "provider unavailable" in rows["sktime"]["error"]

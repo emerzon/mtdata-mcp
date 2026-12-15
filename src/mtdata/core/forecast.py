@@ -1559,6 +1559,20 @@ def _round_robin_library_model_rows(
     return global_rows
 
 
+def _library_capability_rows(library: str) -> List[Dict[str, Any]]:
+    capabilities = _get_library_forecast_capabilities(
+        library, discover_sktime_forecasters=_discover_sktime_forecasters,
+    )
+    if not isinstance(capabilities, list):
+        raise ValueError("Invalid capability catalog.")
+    # Remove unrenderable entries before counting and slicing: each model
+    # must correspond to the capability at the same position on the page.
+    return [
+        row for row in capabilities
+        if isinstance(row, dict) and isinstance(row.get("method"), str) and row["method"].strip()
+    ]
+
+
 def _forecast_list_library_models_impl(
     library: Literal["native", "statsforecast", "sktime", "pretrained", "mlforecast", "all"],
     *,
@@ -1679,11 +1693,13 @@ def _forecast_list_library_models_impl(
         if detail_mode == "full":
             out["unavailable_hidden"] = total_unavailable_hidden
         return out
-    capabilities_raw = _get_library_forecast_capabilities(
-        lib,
-        discover_sktime_forecasters=_discover_sktime_forecasters,
-    )
-    capabilities_all = capabilities_raw if isinstance(capabilities_raw, list) else []
+    try:
+        capabilities_all = _library_capability_rows(lib) if lib in supported_libraries else []
+    except Exception as exc:
+        return {"library": lib, **build_error_payload(
+            f"Failed to discover {lib} models: {exc}", code="library_discovery_failed",
+            operation="forecast_list_library_models",
+        )}
     capabilities = [
         row
         for row in capabilities_all
