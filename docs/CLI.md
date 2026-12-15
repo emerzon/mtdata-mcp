@@ -889,8 +889,9 @@ mtdata-cli trade_close --symbol EURUSD --side BUY --dry-run true
 ```
 
 `trade_close` never falls back between positions and pending orders. Use
-`--target all_exposure` only for a symbol, side, magic, or account-wide bulk scope; its
-response reports the position-close and pending-cancel legs separately.
+`--target all_exposure` with `--symbol`, `--magic`, or `--close-all true`. The
+response reports position closes and pending cancellations separately. `--side`
+restricts only the positions, so it cannot define the scope of both actions alone.
 
 ### Review Trade Journal
 ```bash

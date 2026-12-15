@@ -348,6 +348,21 @@ def _run_trade_close_once(  # noqa: C901
             scope="ticket",
         )
 
+    if (
+        target == "all_exposure" and request.side is not None
+        and request.symbol is None and request.magic is None and not request.close_all
+    ):
+        return _finish(
+            {
+                "error": (
+                    "side filters positions only. For target=all_exposure, specify symbol, magic, "
+                    "or close_all=true to define which pending orders to cancel."
+                ),
+                "error_code": "close_scope_required",
+            },
+            scope="request",
+        )
+
     if request.ticket is not None and request.close_all:
         return _finish(
             {

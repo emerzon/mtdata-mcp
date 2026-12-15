@@ -224,7 +224,7 @@ with `--target all_exposure`. There is no automatic position-to-order fallback.
 | `--target` | `positions` | `positions`, `pending`, or `all_exposure` (bulk scopes only) |
 | `--volume` | — | Partial-close size (validated against broker step) |
 | `--symbol` | — | Restrict closes to a symbol |
-| `--side` | — | Restrict open positions to `BUY`/`LONG` or `SELL`/`SHORT`; pending orders are unaffected |
+| `--side` | — | Restrict open positions to `BUY`/`LONG` or `SELL`/`SHORT`. For `all_exposure`, also specify `--symbol`, `--magic`, or `--close-all true` to scope pending cancellations. |
 | `--magic` | — | Restrict closes to a magic number |
 | `--close-all` | `false` | Select the whole account when ticket, symbol, side, and magic are omitted |
 | `--confirm-close-all` | `false` | **Required** for any ticketless live bulk operation |

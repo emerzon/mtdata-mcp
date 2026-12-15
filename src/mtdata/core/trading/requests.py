@@ -332,13 +332,13 @@ class TradeCloseRequest(_SideNormalizedRequest):
             "Accepts only true or false."
         ),
     )
-    symbol: Optional[str] = None
+    symbol: Optional[str] = Field(default=None, pattern=r"\S")
     side: Optional[Literal["BUY", "SELL"]] = Field(
         default=None,
         description=(
             "Restrict open-position targets by side. BUY/LONG selects long "
             "positions; SELL/SHORT selects short positions. It does not filter "
-            "pending orders."
+            "pending orders. For all_exposure also specify symbol, magic, or close_all."
         ),
     )
     magic: Optional[MT5Magic] = Field(default=None, description=MAGIC_NUMBER_DESCRIPTION)
@@ -390,15 +390,15 @@ class TradeCloseRequest(_SideNormalizedRequest):
     @field_validator("symbol", mode="before")
     @classmethod
     def _reject_numeric_ticket_as_symbol(cls, value: Any) -> Any:
-        if value in (None, ""):
+        if not isinstance(value, str):
             return value
-        text = str(value).strip()
+        text = value.strip()
         if text.isdigit() and len(text) >= 6:
             raise ValueError(
                 f"{text} looks like a position ticket, not a symbol. "
                 "Use --ticket to close by ticket."
             )
-        return value
+        return text
 
     @property
     def profit_only(self) -> bool:

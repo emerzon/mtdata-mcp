@@ -432,6 +432,18 @@ SCHEMA_CONTRACT_CASES = [
         {},
     ),
     (
+        "trade-close-side-only",
+        "trade_close",
+        {"side": "BUY"},
+        {"target": "all_exposure", "side": "BUY"},
+    ),
+    (
+        "trade-close-pending-side",
+        "trade_close",
+        {"target": "all_exposure", "magic": 0, "side": "BUY"},
+        {"target": "pending", "magic": 0, "side": "BUY"},
+    ),
+    (
         "trade-close-volume",
         "trade_close",
         {"ticket": 1, "volume": 0.1},

@@ -534,6 +534,7 @@ def _patch_trade_close_schema(schema: Dict[str, Any]) -> None:
                 {"required": ["ticket"]},
                 {"required": ["symbol"]},
                 {"required": ["magic"]},
+                {"required": ["side"], "properties": {"target": {"const": "positions"}}},
                 _explicit_value("close_all", True),
             ]
         },
@@ -554,6 +555,10 @@ def _patch_trade_close_schema(schema: Dict[str, Any]) -> None:
         {
             "if": _explicit_value("target", "all_exposure"),
             "then": _forbid_fields("ticket"),
+        },
+        {
+            "if": _explicit_value("target", "pending"),
+            "then": _forbid_fields("side"),
         },
         {
             "if": {"required": ["ticket"]},

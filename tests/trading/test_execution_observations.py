@@ -226,6 +226,20 @@ def test_protection_writes_stop_on_uncertain_or_final_replies(monkeypatch, reply
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
+def test_side_alone_does_not_authorize_account_wide_pending_cancellation(dry_run):
+    close, cancel = Mock(), Mock()
+    result = _run_trade_close_once(
+        TradeCloseRequest(target="all_exposure", side="long", dry_run=dry_run, confirm_close_all=True),
+        close_positions=close, cancel_pending=cancel,
+    )
+    assert result["error_code"] == "close_scope_required"
+    close.assert_not_called()
+    cancel.assert_not_called()
+    with pytest.raises(ValueError, match="symbol"):
+        TradeCloseRequest(target="all_exposure", side="BUY", symbol="  ")
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
 def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_actions(dry_run):
     result = _run_trade_close_once(
         TradeCloseRequest(
