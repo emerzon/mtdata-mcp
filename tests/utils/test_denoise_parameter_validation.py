@@ -5,6 +5,7 @@ import pytest
 from mtdata.utils.denoise.api import (
     apply_denoise,
     denoise_series,
+    get_denoise_methods_data,
     normalize_denoise_spec,
 )
 from mtdata.utils.denoise.base import DenoiseParameterError
@@ -101,3 +102,21 @@ def test_denoise_coefficients_reject_nonreal_or_nonscalar_controls(method, key, 
 def test_out_of_domain_coefficients_are_not_clamped_or_interpreted_by_truthiness(method, key, value):
     with pytest.raises(DenoiseParameterError):
         normalize_denoise_spec({"method": method, "params": {key: value}, "causality": "zero_phase"})
+
+
+@pytest.mark.parametrize("name,dependency,causal", [
+    ("savgol", "polynomial._savgol_filter", True), ("butterworth", "spectral._filtfilt", True),
+    ("stl", "polynomial._STL", False), ("loess", "polynomial._lowess", False),
+    ("gaussian", "trend._gaussian_filter1d", False), ("whittaker", "trend._sps", False),
+])
+def test_catalog_and_execution_agree_when_a_backend_is_unavailable(monkeypatch, name, dependency, causal):
+    monkeypatch.setattr(f"mtdata.utils.denoise.filters.{dependency}", None)
+    catalog = {row["method"]: row for row in get_denoise_methods_data()["methods"]}
+    entry = catalog[name]
+    assert entry["available"] is causal
+    values = pd.Series(np.sin(np.arange(60)))
+    if causal:
+        assert entry["supports"]["causality"] == ["causal"]
+        assert not np.allclose(denoise_series(values, name), values)
+    with pytest.raises(RuntimeError, match="requires"):
+        denoise_series(values, name, causality="zero_phase")

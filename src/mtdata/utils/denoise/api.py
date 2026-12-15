@@ -7,6 +7,9 @@ import numpy as np
 import pandas as pd
 
 from ..ohlcv import observed_real
+from . import filters
+from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
+from .parameters import validate_counts, validate_scalars, validate_selection
 
 
 class DenoiseCausalityError(ValueError):
@@ -35,32 +38,6 @@ class DenoiseColumnError(ValueError):
             "for example rsi_14."
         )
 
-# Import optional dependencies for availability checking
-try:
-    import pywt as _pywt
-except Exception:
-    _pywt = None  # type: ignore
-
-try:
-    from PyEMD import CEEMDAN as _CEEMDAN
-    from PyEMD import EEMD as _EEMD
-    from PyEMD import EMD as _EMD
-except Exception:
-    _EMD = _EEMD = _CEEMDAN = None  # type: ignore
-
-try:
-    from skimage.restoration import denoise_tv_chambolle as _skimage_tv_chambolle
-except Exception:
-    _skimage_tv_chambolle = None  # type: ignore
-
-try:
-    from vmdpy import VMD as _VMD
-except Exception:
-    _VMD = None  # type: ignore
-
-from . import filters  # noqa: F401 - registers all filters
-from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
-from .parameters import validate_counts, validate_scalars, validate_selection
 
 _logger = logging.getLogger(__name__)
 
@@ -388,19 +365,29 @@ def is_close_based_denoise_column(
     return name.startswith("close_")
 
 
-def _denoise_availability(name: str) -> tuple[bool, str]:
+def _denoise_availability(name: str, causality: str) -> tuple[bool, str]:
+    """Inspect the actual implementation, including mode-specific dependencies."""
     if name in ('wavelet', 'wavelet_packet'):
-        return (_pywt is not None, 'PyWavelets')
+        return (filters.wavelet._pywt is not None, 'PyWavelets')
     if name == 'tv':
-        return (_skimage_tv_chambolle is not None, 'scikit-image')
-    if name == 'emd':
-        return (_EMD is not None, 'EMD-signal')
-    if name == 'eemd':
-        return (_EEMD is not None, 'EMD-signal')
-    if name == 'ceemdan':
-        return (_CEEMDAN is not None, 'EMD-signal')
+        return (filters.specialized._denoise_tv_chambolle is not None, 'scikit-image')
+    if name in {'emd', 'eemd', 'ceemdan'}:
+        return (getattr(filters.decomposition, f"_{name.upper()}") is not None, 'EMD-signal')
     if name == 'vmd':
-        return (_VMD is not None, 'vmdpy')
+        return (filters.decomposition._VMD is not None, 'vmdpy')
+    if name == "butterworth":
+        signal = filters.spectral
+        apply = signal._filtfilt if causality == "zero_phase" else signal._lfilter
+        if signal._butter is None or apply is None:
+            return False, "scipy.signal"
+    if name == "savgol" and causality == "zero_phase" and filters.polynomial._savgol_filter is None:
+        return False, "scipy.signal"
+    if name == "gaussian" and filters.trend._gaussian_filter1d is None:
+        return False, "scipy.ndimage"
+    if name == "whittaker" and (filters.trend._sps is None or filters.trend._sps_linalg is None):
+        return False, "scipy.sparse"
+    if (name == "loess" and filters.polynomial._lowess is None) or (name == "stl" and filters.polynomial._STL is None):
+        return False, "statsmodels"
     return (True, '')
 
 
@@ -426,17 +413,17 @@ def consume_denoise_warnings(df: pd.DataFrame) -> List[str]:
     return cleaned
 
 
-def _resolve_denoise_handler(method: str):
+def _resolve_denoise_handler(method: str, causality: str):
     handler = get_filter(method)
     if handler is None:
         available = sorted(list_filters().keys())
         raise ValueError(
             f"Unknown denoise method '{method}'. Available methods: {', '.join(available)}."
         )
-    available, requires = _denoise_availability(method)
+    available, requires = _denoise_availability(method, str(causality or "causal").strip().lower())
     if not available:
         raise RuntimeError(
-            f"Denoise method '{method}' requires {requires}, but it is not installed."
+            f"Denoise method '{method}' requires {requires}, but it is unavailable for {causality}."
         )
     return handler
 
@@ -527,7 +514,7 @@ def denoise_series(
     params = _validated_denoise_params(method, params)
     if method == 'none':
         return s
-    handler = _resolve_denoise_handler(method)
+    handler = _resolve_denoise_handler(method, causality)
     causality = _normalize_denoise_causality(method, causality)
     n = len(s)
     if n < 3:
@@ -618,8 +605,8 @@ def apply_denoise(
         else bool(_DENOISE_BASE_DEFAULTS["keep_original"])
     )
     suffix = str(spec.get('suffix') or '_dn')
-    handler = _resolve_denoise_handler(method)
     causality = _normalize_denoise_causality(method, causality)
+    handler = _resolve_denoise_handler(method, causality)
 
     _validate_denoise_columns(df, cols, suffix, keep_original)
     # Replace entire columns on a shallow copy. A later failure must not
@@ -904,24 +891,27 @@ def get_denoise_methods_data() -> Dict[str, Any]:
 
     registry = list_filters()
     for method_name in sorted(registry.keys()):
-        available, requires = _denoise_availability(method_name)
         default_params = _DENOISE_METHOD_DEFAULT_PARAMS.get(method_name, {})
         method_defaults = deepcopy(base_defaults)
         supported_causality = _supported_denoise_causality(method_name)
+        modes = {mode: _denoise_availability(method_name, mode) for mode in supported_causality}
+        available_modes = [mode for mode, (available, _) in modes.items() if available]
+        supported_causality = available_modes or supported_causality
+        requires = modes[supported_causality[0]][1]
         method_defaults["causality"] = (
             "causal" if "causal" in supported_causality else supported_causality[0]
         )
         methods.append({
             "method": method_name,
-            "available": bool(available),
+            "available": bool(available_modes),
             "description": _DENOISE_METHOD_DESCRIPTIONS.get(
                 method_name,
                 method_name.replace("_", " ").capitalize(),
             ),
             "requires": requires,
             "params": _param_defs(method_name, default_params),
-            "supports": {"causality": _supported_denoise_causality(method_name)},
-            "supports_causal": "causal" in _supported_denoise_causality(method_name),
+            "supports": {"causality": supported_causality},
+            "supports_causal": "causal" in supported_causality,
             "requires_causality_opt_in": "causal" not in supported_causality,
             "has_auto_params": any(_has_auto_param(value) for value in default_params.values()),
             "defaults": method_defaults,

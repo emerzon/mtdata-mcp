@@ -372,7 +372,7 @@ class TestDenoiseSeriesDispatch:
 
     def test_short_series_missing_optional_dependency_still_raises(self, monkeypatch):
         s = _make_series(np.array([1.0, 2.0]))
-        monkeypatch.setattr("mtdata.utils.denoise.api._pywt", None)
+        monkeypatch.setattr("mtdata.utils.denoise.filters.wavelet._pywt", None)
 
         with pytest.raises(RuntimeError, match="requires PyWavelets"):
             denoise_series(s, method="wavelet", params={"wavelet": "db4"})
@@ -698,7 +698,6 @@ class TestDenoiseSeriesDispatch:
     def test_emd_missing_backend_raises(self, monkeypatch):
         s = _make_series(NOISY_SIGNAL)
         monkeypatch.setattr("mtdata.utils.denoise.filters.decomposition._EMD", None)
-        monkeypatch.setattr("mtdata.utils.denoise.api._EMD", None)
         with pytest.raises(RuntimeError, match="EMD-signal"):
             denoise_series(s, method="emd", causality="zero_phase")
 
@@ -743,7 +742,7 @@ class TestDenoiseSeriesDispatch:
 
     def test_missing_optional_dependency_raises_clear_error(self, monkeypatch):
         s = _make_series(NOISY_SIGNAL)
-        monkeypatch.setattr("mtdata.utils.denoise.api._pywt", None)
+        monkeypatch.setattr("mtdata.utils.denoise.filters.wavelet._pywt", None)
 
         with pytest.raises(RuntimeError, match="requires PyWavelets"):
             denoise_series(
@@ -1751,7 +1750,7 @@ class TestGetDenoiseMethodsData:
             assert methods[name]["requires_causality_opt_in"] is False
 
     def test_reports_tv_unavailable_when_scikit_image_missing(self, monkeypatch):
-        monkeypatch.setattr(denoise_api, "_skimage_tv_chambolle", None)
+        monkeypatch.setattr("mtdata.utils.denoise.filters.specialized._denoise_tv_chambolle", None)
 
         data = get_denoise_methods_data()
         methods = {entry["method"]: entry for entry in data["methods"]}
