@@ -19,6 +19,7 @@ from ..utils.barriers import (
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.coercion import coerce_finite_float as _optional_finite_float
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
+from .barrier_analytic import reference_check
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import (
@@ -3043,6 +3044,7 @@ def forecast_barrier_optimize(  # noqa: C901
         )
         optuna_seed = normalize_barrier_seed(request_seed_base)
         hmm_sim_meta_records: List[Dict[str, int]] = []
+        base_gbm = {}
 
         def _simulate_paths_for_seed_range(
             seed_base: Optional[int],
@@ -3099,6 +3101,8 @@ def forecast_barrier_optimize(  # noqa: C901
                 simulate_heston=_simulate_heston_mc,
                 simulate_jump_diffusion=_simulate_jump_diffusion_mc,
             )
+            if history_prices is None and not base_gbm and method_name in {"mc_gbm", "mc_gbm_bb"} and simulations:
+                base_gbm.update({k: float(simulations[0][k]) for k in ("mu", "sigma") if k in simulations[0]})
             if not simulations:
                 raise ValueError(
                     f"Unsupported method: {method}. Use 'mc_gbm', 'mc_gbm_bb', "
@@ -4654,6 +4658,11 @@ def forecast_barrier_optimize(  # noqa: C901
             warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
             out["warnings"] = warnings_out
         out["trading_costs"] = dict(trading_costs_payload)
+        if best and len(base_gbm) == 2:
+            out["analytic_reference"] = reference_check(
+                best, simulation_reference_price, base_gbm["mu"], base_gbm["sigma"], horizon_val,
+            )
+            out["calibration"] = {"per_bar": base_gbm, "returns": len(prices) - 1}
         if entry is not None:
             out["entry"] = entry
             out["analysis_mode"] = "conditional_on_assumed_fill"

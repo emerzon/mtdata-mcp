@@ -25,6 +25,7 @@ from ..utils.barriers import (
     resolve_barrier_prices as _resolve_barrier_prices,
 )
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
+from .barrier_analytic import reference_check
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import evaluate_barrier_path_outcomes
@@ -632,6 +633,10 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             out['model_summary'] = str(sim['model_summary'])
         if calibration:
             out["calibration"] = {"per_bar": calibration, "returns": len(prices) - 1}
+        if method_key in {"mc_gbm", "mc_gbm_bb"} and "mu" in sim and "sigma" in sim:
+            out["analytic_reference"] = reference_check(
+                out, simulation_reference_price, float(sim["mu"]), float(sim["sigma"]), horizon_val,
+            )
         if entry is not None:
             out["entry"] = entry
             out["analysis_mode"] = "conditional_on_assumed_fill"

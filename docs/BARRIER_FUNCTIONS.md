@@ -560,6 +560,14 @@ weigh more), or `manual` with `mu`. Volatility supports `ewma`, `robust`
 (scaled median absolute deviation), `garch` (one-step GARCH volatility held
 constant over the horizon, requires `arch`), or `manual` with `sigma`.
 
+### Check a GBM simulation
+
+`analytic_reference` gives continuous first-exit probabilities for the same
+constant drift, volatility, exit quote and levels (the selected pair on a
+grid). `max_absolute_difference` is the largest discrepancy across TP, SL and
+timeout. A close-only simulation can differ even with millions of paths.
+Agreement checks the calculation, not whether GBM describes the market.
+
 ### Validate probabilities on history
 
 ```bash
