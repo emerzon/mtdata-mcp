@@ -81,3 +81,12 @@ def test_duplicate_refresh_rows_cannot_authorize_a_close(broker):
     result = execution._close_positions(gateway=broker)
     assert result["closed_count"] == 0
     broker.order_send.assert_not_called()
+
+
+def test_sparse_cancel_replies_preserve_completed_and_queued_outcomes(broker):
+    broker.orders_get.return_value = [_target(), _target(ticket=8)]
+    broker.order_send.side_effect = [SimpleNamespace(retcode=10009), SimpleNamespace(retcode=10008)]
+    result = execution._cancel_pending(gateway=broker)
+    assert result["cancelled_count"] == 1
+    assert result["partial_failure"] is True
+    assert [row["execution_status"] for row in result["results"]] == ["complete", "queued"]

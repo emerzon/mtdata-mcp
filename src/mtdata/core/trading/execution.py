@@ -2669,9 +2669,9 @@ def _cancel_pending(  # noqa: C901
                         "ticket": order.ticket,
                         "retcode": result.retcode,
                         "retcode_name": mt5.retcode_name(result.retcode),
-                        "deal": result.deal,
-                        "order": result.order,
-                        "comment": result.comment,
+                        "deal": getattr(result, "deal", None),
+                        "order": getattr(result, "order", None),
+                        "comment": getattr(result, "comment", None),
                     }
                     if execution_status != "complete":
                         result_entry["error"] = (
