@@ -47,3 +47,10 @@ def test_strategy_controls_require_observed_numbers(fields):
 def test_exact_cli_counts_and_numeric_strings_remain_supported():
     assert TradeExecutionQualityRequest(markout_seconds=["5.0", "1", "5"]).markout_seconds == [1, 5]
     assert MarketRelativeStrengthRequest(max_spread_pct="0.02").max_spread_pct == 0.02
+
+
+@pytest.mark.parametrize("unit", [1.6e308, 1e-310])
+def test_relative_strength_weights_preserve_horizon_proportions_at_extreme_scales(unit):
+    request = MarketRelativeStrengthRequest(horizons=[20, 5, 10], weights=[unit, 0, unit / 2])
+    assert request.horizons == [5, 10, 20]
+    assert request.weights == pytest.approx([0, 1 / 3, 2 / 3])

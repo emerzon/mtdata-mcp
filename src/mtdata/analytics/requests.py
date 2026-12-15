@@ -547,10 +547,12 @@ class MarketRelativeStrengthRequest(BaseModel):
             raise ValueError("horizons must contain values from 1 to 2000")
         if any(float(item) < 0 or not math.isfinite(float(item)) for item in self.weights):
             raise ValueError("weights must be finite and non-negative")
-        total = float(sum(self.weights))
-        if total <= 0:
+        scale = max(self.weights)
+        if scale <= 0:
             raise ValueError("weights must sum to a positive value")
-        self.weights = [float(item) / total for item in self.weights]
+        scaled = [item / scale for item in self.weights]
+        total = math.fsum(scaled)
+        self.weights = [item / total for item in scaled]
         if self.universe == "all" and not (self.symbols or self.group):
             raise ValueError("universe='all' requires symbols or group")
         return self
