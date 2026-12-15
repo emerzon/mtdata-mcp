@@ -6,6 +6,7 @@ import time
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 import numpy as np
+import pandas as pd
 from pydantic import Field
 
 from mtdata.shared.error_envelope import build_error_payload
@@ -806,20 +807,55 @@ def regime_detect(  # noqa: C901
                 )
         if len(df) < 10:
             return _finish({"error": "Insufficient history"})
+        # Only recorded rejections break continuity. Elapsed wall time alone
+        # cannot distinguish missing candles from normal market closures.
+        times = df["time"].to_numpy(dtype=float)
+        rejected = np.asarray(df.attrs.get("invalid_candle_epochs", ()), dtype=float)
+        rejected = rejected[rejected > times[0]]
+        if np.any(rejected > times[-1]):
+            return _finish(build_error_payload(
+                "The latest completed candle was rejected; no current regime is available.",
+                code="regime_invalid_history", operation="regime_detect",
+            ))
+        breaks = np.searchsorted(times, rejected)
+        df["close"] = pd.to_numeric(df["close"], errors="coerce")
+        missing = np.flatnonzero(~np.isfinite(df["close"].to_numpy(dtype=float)))
+        # BOCPD accepts a sparse sequence of observed returns. Path-based
+        # models and filters instead need an uninterrupted price history.
+        sparse_returns = method == "bocpd" and target == "return" and not denoise
+        if not sparse_returns and (breaks.size or missing.size):
+            restart = max(int(breaks.max(initial=0)), int(missing.max(initial=-1)) + 1)
+            df = df.iloc[restart:].reset_index(drop=True)
+            times = times[restart:]
+            if len(df) < 10:
+                return _finish(build_error_payload(
+                    "Insufficient contiguous history after the last invalid candle.",
+                    code="regime_invalid_history", operation="regime_detect",
+                ))
+            global_warnings.append("Restarted regime analysis after the last invalid candle.")
+            analysis_window_meta["bars_excluded_before_restart"] = restart
+            if start or end:
+                analysis_window_meta["effective_start"] = _format_time_minimal(times[0])
         base_col = resolve_denoise_base_col(
             df, denoise, base_col="close"
         )
         y = df[base_col].astype(float).to_numpy()
-        times = df["time"].astype(float).to_numpy()
         price_mask = np.isfinite(y)
+        if not sparse_returns and price_mask.any() and not price_mask[price_mask.argmax():].all():
+            return _finish(build_error_payload(
+                "Regime prices contain a gap after the filter warmup.",
+                code="regime_invalid_history", operation="regime_detect",
+            ))
         price_series = y[price_mask]
         price_times = times[price_mask]
         try:
             return_series = _log_returns_from_prices(y)
         except ValueError as exc:
             return _finish({"error": str(exc)})
-        calibration_returns = return_series
-        calibration_returns = calibration_returns[np.isfinite(calibration_returns)]
+        if sparse_returns and (breaks.size or missing.size):
+            return_series[breaks - 1] = np.nan
+            global_warnings.append("Excluded returns touching a missing or rejected candle.")
+        calibration_returns = return_series[np.isfinite(return_series)]
         if target == "return":
             x_raw = return_series
             return_mask = np.isfinite(x_raw)
@@ -831,6 +867,11 @@ def regime_detect(  # noqa: C901
 
         if x.size < 2:
             return _finish({"error": "Insufficient finite observations after filter"})
+        if t[-1] != times[-1]:
+            return _finish(build_error_payload(
+                "No valid regime observation for the latest completed candle.",
+                code="regime_invalid_history", operation="regime_detect",
+            ))
 
         if method == "rule_based":
             analysis_limit = int(rule_based_config["window_bars"])

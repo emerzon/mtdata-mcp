@@ -292,3 +292,38 @@ def test_invalid_regime_timestamp_cannot_become_a_state_observation(monkeypatch)
     frame = pd.DataFrame({"time": [*range(11), np.nan], "close": np.arange(100., 112.)})
     result = _regime_history(monkeypatch, frame, method="bocpd", fetch_limit=12)
     assert result["error_code"] == "regime_invalid_history"
+
+
+def test_rejected_candle_breaks_returns_but_session_closure_does_not(monkeypatch):
+    frame = pd.DataFrame({"time": [*range(10), *range(20, 32)], "close": np.arange(100., 122.)})
+    frame.attrs["invalid_candle_epochs"] = (24.5,)
+    result = _regime_history(monkeypatch, frame, method="bocpd", fetch_limit=22)
+    inputs = result["inputs"]
+    assert inputs["t_fmt"] == [*range(1, 10), *range(20, 25), *range(26, 32)]
+    expected = np.delete(np.diff(np.log(frame["close"])), 14)
+    np.testing.assert_allclose(inputs["x"], expected)
+    np.testing.assert_allclose(inputs["calibration_returns"], expected)
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_price_path_restarts_after_invalid_candle(monkeypatch, rejected):
+    frame = pd.DataFrame({"time": np.arange(35), "close": np.arange(100., 135.)})
+    if rejected:
+        frame = frame.drop(11)
+        frame.attrs["invalid_candle_epochs"] = (11.,)
+    else:
+        frame.loc[11, "close"] = np.nan
+    result = _regime_history(monkeypatch, frame, method="rule_based", fetch_limit=35)
+    assert result["analysis_window"]["bars_analyzed"] == 23
+    np.testing.assert_array_equal(result["inputs"]["price_times"], np.arange(12, 35))
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_missing_latest_observation_cannot_refresh_current_regime(monkeypatch, rejected):
+    frame = pd.DataFrame({"time": np.arange(20), "close": np.arange(100., 120.)})
+    if rejected:
+        frame.attrs["invalid_candle_epochs"] = (20.,)
+    else:
+        frame.loc[18, "close"] = np.nan
+    result = _regime_history(monkeypatch, frame, method="bocpd", fetch_limit=20)
+    assert result["error_code"] == "regime_invalid_history"
