@@ -46,6 +46,14 @@ def validate_and_clean_ohlcv_frame(
     for col in numeric_cols:
         clean[col] = pd.to_numeric(clean[col], errors="coerce")
 
+    # Select the broker's last revision before checking its OHLC values.
+    # Otherwise a bad correction silently resurrects the superseded candle.
+    duplicate_mask = np.isfinite(clean[epoch_col]) & clean.duplicated(subset=[epoch_col], keep="last")
+    removed_duplicates = int(duplicate_mask.sum())
+    if removed_duplicates:
+        clean = clean.loc[~duplicate_mask].copy()
+        warnings.append(f"Removed {removed_duplicates} duplicate candle timestamp(s).")
+
     finite_mask = np.isfinite(clean[numeric_cols].to_numpy(dtype=float)).all(axis=1)
     removed_nonfinite = int((~finite_mask).sum())
     if removed_nonfinite:
@@ -77,11 +85,5 @@ def validate_and_clean_ohlcv_frame(
     if not bool(clean[epoch_col].is_monotonic_increasing):
         clean = clean.sort_values(epoch_col, kind="mergesort").reset_index(drop=True)
         warnings.append("Sorted candle rows by timestamp after detecting out-of-order data.")
-
-    duplicate_mask = clean.duplicated(subset=[epoch_col], keep="last")
-    removed_duplicates = int(duplicate_mask.sum())
-    if removed_duplicates:
-        clean = clean.loc[~duplicate_mask].reset_index(drop=True)
-        warnings.append(f"Removed {removed_duplicates} duplicate candle timestamp(s).")
 
     return clean.reset_index(drop=True), warnings
