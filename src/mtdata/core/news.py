@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Annotated, Any, Dict, Literal, Optional, Union
 
 from pydantic import Field
@@ -989,44 +990,18 @@ def _normalize_news_pagination_controls(
 def _parse_news_max_age_seconds(value: Any) -> tuple[Optional[int], Optional[Dict[str, Any]]]:
     if value in (None, ""):
         return None, None
-    if isinstance(value, bool):
-        return None, build_error_payload(
-            "max_age must be seconds or a duration such as 60m or 1h.",
-            code="invalid_parameter",
-            operation="news",
-            details={"max_age": value},
-            remediation="Pass an integer number of seconds or a duration like 3600, 60m, or 1h.",
-        )
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        seconds = float(value)
-        if seconds <= 0:
-            return None, build_error_payload(
-                "max_age must be greater than 0.",
-                code="invalid_parameter",
-                operation="news",
-                details={"max_age": value},
-            )
-        return int(seconds), None
     match = _NEWS_MAX_AGE_RE.fullmatch(str(value))
-    if match is None:
-        return None, build_error_payload(
-            "max_age must be seconds or a duration such as 60m or 1h.",
-            code="invalid_parameter",
-            operation="news",
-            details={"max_age": value},
-            remediation="Pass an integer number of seconds or a duration like 3600, 60m, or 1h.",
-        )
-    amount = float(match.group(1))
-    unit = str(match.group(2) or "").strip().lower()
-    multiplier = _NEWS_MAX_AGE_SECONDS.get(unit if unit else None)
-    if multiplier is None or amount <= 0:
-        return None, build_error_payload(
-            "max_age must be greater than 0.",
-            code="invalid_parameter",
-            operation="news",
-            details={"max_age": value},
-        )
-    return int(amount * multiplier), None
+    if match:
+        unit = (match[2] or "").lower()
+        seconds = Decimal(match[1]) * int(_NEWS_MAX_AGE_SECONDS[unit])
+        if 1 <= seconds <= timedelta.max.days * 86400 and seconds == seconds.to_integral_value():
+            return int(seconds), None
+    return None, build_error_payload(
+        "max_age must resolve to a positive whole number of seconds.",
+        code="invalid_parameter",
+        operation="news",
+        remediation="Pass seconds or a duration like 3600, 60m, or 1.5h.",
+    )
 
 
 def _parse_news_bound(value: Optional[str], *, inclusive_end: bool) -> Optional[datetime]:
@@ -1280,7 +1255,7 @@ def news(
         Optional[Union[int, str]],
         Field(
             description=(
-                "Keep items published within this age. Seconds or a duration "
+                "Keep items published within this age. Whole seconds or a duration "
                 "such as 3600, 60m, or 1h. Combined with start/end as the "
                 "intersection. The end defaults to now. Date-only provider "
                 "rows are excluded because their publication instant is unknown."
@@ -1492,7 +1467,15 @@ def news(
             )
     if max_age_seconds is not None:
         now = datetime.now(timezone.utc)
-        max_age_start = now - timedelta(seconds=max_age_seconds)
+        try:
+            max_age_start = now - timedelta(seconds=max_age_seconds)
+        except OverflowError:
+            return build_error_payload(
+                "max_age exceeds the available datetime range.",
+                code="invalid_parameter",
+                operation="news",
+                remediation="Choose a shorter duration.",
+            )
         start_dt = max_age_start if start_dt is None else max(start_dt, max_age_start)
         if end_dt is None:
             end_dt = now

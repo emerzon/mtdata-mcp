@@ -170,3 +170,15 @@ def test_max_age_preserves_explicit_end(monkeypatch):
     )
     result = _raw_news(max_age="1h", end="2026-09-06T03:00:00Z")
     assert result["recency"]["end"] == "2026-09-06T03:00:00Z"
+
+
+@pytest.mark.parametrize("age", [0.1, "0.1s", "1.5s", False, float("inf"), float("nan"), "1" * 400, "999999d"])
+def test_invalid_age_cannot_open_a_zero_or_unbounded_window(monkeypatch, age):
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: pytest.fail("invalid window"))
+    result = _raw_news(max_age=age)
+    assert result["error_code"] == "invalid_parameter"
+
+
+def test_fractional_duration_converts_to_exact_seconds(monkeypatch):
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: {"success": True})
+    assert _raw_news(max_age="1.15m")["recency"]["max_age_seconds"] == 69
