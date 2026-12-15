@@ -1358,6 +1358,7 @@ def forecast_barrier_backtest(request: ForecastBarrierBacktestRequest) -> Dict[s
     return _run_forecast_operation(
         "forecast_barrier_backtest", symbol=request.symbol, timeframe=request.timeframe,
         require_connection=True, process_payload=_model_payload(request), func=_execute,
+        generic_error_prefix="Barrier backtest failed: ", catch_forecast_error=True,
     )
 
 

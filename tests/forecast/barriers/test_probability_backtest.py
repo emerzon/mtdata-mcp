@@ -1,3 +1,4 @@
+import inspect
 import math
 
 import numpy as np
@@ -53,3 +54,15 @@ def test_short_gap_precedes_both_touches():
     assert engine.observed_exit(
         np.array([[103, 105, 98, 99]]), anchor=100, tp=99, sl=101, policy="tp_first",
     ) == ("sl", 103, False, 1)
+
+
+def test_backtest_tool_reports_history_error(monkeypatch):
+    from mtdata.core import forecast
+
+    monkeypatch.setattr(forecast, "_forecast_connection_error", lambda: None)
+    monkeypatch.setattr(forecast, "_should_isolate_forecast_operation", lambda *args: False)
+    monkeypatch.setattr(engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
+    monkeypatch.setattr(engine, "fetch_history", lambda *args, **kwargs: pd.DataFrame())
+    out = inspect.unwrap(forecast.forecast_barrier_backtest)(experiment())
+    assert out["success"] is False
+    assert "24 completed bars" in out["error"]
