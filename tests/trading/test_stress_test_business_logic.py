@@ -220,6 +220,9 @@ def test_offsetting_positions_use_one_symbol_snapshot_and_isolate_lookup_failure
     assert result["positions_evaluated"] == 2
     assert result["partial_failure"] is True
     assert result["warnings"][0]["ticket"] == 3
+    assert result["pnl_impact_scope"] == "evaluated_positions_only"
+    assert "equity_after" not in result
+    assert "equity_impact_pct" not in result
 
 
 def test_trade_stress_test_labels_entry_price_fallback_as_non_live():
@@ -322,6 +325,30 @@ def test_trade_stress_test_fails_when_no_position_matches_shocks():
 
     assert result["success"] is False
     assert result["error_code"] == "stress_no_positions_evaluated"
+
+
+@pytest.mark.parametrize("unusable_match", [True, False])
+def test_unshocked_rows_cannot_turn_an_unevaluated_scenario_into_success(unusable_match):
+    gateway = _Gateway()
+    positions = gateway.positions_get()
+    if unusable_match:
+        positions.append(SimpleNamespace(symbol="USDJPY", volume=0, ticket=3))
+    gateway.positions_get = lambda: positions
+    result = run_trade_stress_test(
+        TradeStressTestRequest(shocks={"USDJPY": -1}, include_unshocked=True), gateway=gateway,
+    )
+    assert len(result["items"]) == 2
+    assert result["success"] is False
+    assert result["error_code"] == "stress_no_positions_evaluated"
+    assert "equity_after" not in result
+
+
+def test_explicit_zero_shock_is_a_matched_scenario():
+    result = run_trade_stress_test(TradeStressTestRequest(shock_pct=0), gateway=_Gateway())
+    assert result["success"] is True
+    assert result["positions_matched"] == result["positions_matched_evaluated"] == 2
+    assert result["positions_shocked"] == 0
+    assert result["equity_after"] == result["equity_before"]
 
 
 def test_trade_stress_test_freshness_only_covers_evaluated_positions():

@@ -3101,12 +3101,16 @@ def run_trade_stress_test(
     warnings_out: List[Dict[str, Any]] = []
     total_pnl = 0.0
     shocked_positions = 0
+    matched_positions = 0
+    evaluated_matches = 0
     symbol_info_by_name: Dict[str, Any] = {}
     for position in positions:
         symbol = str(getattr(position, "symbol", "") or "").strip()
         shock = request.shocks.get(symbol.upper(), request.shocks.get("*"))
         if shock is None and not request.include_unshocked:
             continue
+        if shock is not None:
+            matched_positions += 1
         shock_value = float(shock or 0.0)
         if symbol not in symbol_info_by_name:
             try:
@@ -3188,6 +3192,8 @@ def run_trade_stress_test(
             continue
         pnl_impact = raw_pnl_sign * applied_tick_value * volume
         total_pnl += pnl_impact
+        if shock is not None:
+            evaluated_matches += 1
         if abs(shock_value) > 0.0:
             shocked_positions += 1
         row: Dict[str, Any] = {
@@ -3219,6 +3225,8 @@ def run_trade_stress_test(
         "scope": "open_positions",
         "shocks": dict(request.shocks),
         "positions_total": len(positions),
+        "positions_matched": matched_positions,
+        "positions_matched_evaluated": evaluated_matches,
         "positions_evaluated": len(rows),
         "positions_shocked": int(shocked_positions),
         "total_pnl_impact": round(float(total_pnl), 2),
@@ -3226,13 +3234,12 @@ def run_trade_stress_test(
         "count": len(rows),
     }
     if equity > 0.0:
-        result.update(
-            {
-                "equity_before": round(float(equity), 2),
-                "equity_after": round(float(stressed_equity), 2),
-                "equity_impact_pct": round(float(total_pnl / equity * 100.0), 4),
-            }
-        )
+        result["equity_before"] = round(float(equity), 2)
+        if not positions or evaluated_matches == matched_positions > 0:
+            result["equity_after"] = round(float(stressed_equity), 2)
+            result["equity_impact_pct"] = round(float(total_pnl / equity * 100.0), 4)
+    if evaluated_matches < matched_positions:
+        result["pnl_impact_scope"] = "evaluated_positions_only"
     if currency:
         result["currency"] = currency
     if not positions:
@@ -3247,7 +3254,7 @@ def run_trade_stress_test(
                 ),
             }
         )
-    elif not rows:
+    elif not evaluated_matches:
         result.update(
             {
                 "success": False,
