@@ -3746,14 +3746,14 @@ def forecast_barrier_optimize(  # noqa: C901
                     row = trial_rows.get(int(trial.number))
                     if not isinstance(row, dict):
                         continue
-                    entry = dict(row)
+                    pareto_row = dict(row)
                     values = list(trial.values) if isinstance(trial.values, (list, tuple)) else []
-                    entry['trial'] = int(trial.number)
-                    entry['objective_values'] = {
+                    pareto_row['trial'] = int(trial.number)
+                    pareto_row['objective_values'] = {
                         metric_name: float(values[idx]) if idx < len(values) else None
                         for idx, (metric_name, _) in enumerate(pareto_objectives)
                     }
-                    front.append(entry)
+                    front.append(pareto_row)
 
                 if front:
                     front.sort(

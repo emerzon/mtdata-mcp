@@ -300,6 +300,7 @@ class TestBarrierOptimizeBasic(_BarrierTestBase):
         self.assertEqual(result.get("optimizer"), "optuna")
         self.assertIn("optuna", result)
         self.assertTrue(result["optuna"].get("pareto"))
+        self.assertNotIn("entry", result)
         self.assertIn("pareto_front", result)
         self.assertLessEqual(result.get("pareto_count", 0), 5)
         self.assertGreaterEqual(result.get("pareto_count", 0), 1)
