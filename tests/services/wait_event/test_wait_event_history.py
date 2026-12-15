@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mtdata.core.data.wait_events import account
+from mtdata.core.data.wait_events import account, loop
 
 GATEWAY = SimpleNamespace(
     DEAL_ENTRY_IN=0, DEAL_ENTRY_OUT=1, DEAL_ENTRY_INOUT=2, DEAL_ENTRY_OUT_BY=3,
@@ -67,9 +67,10 @@ def test_history_order_setup_precision_does_not_override_completion_time():
     created = account._format_account_match("order_created", order, gateway=GATEWAY)
     assert created["observed"]["time_utc"] == "1970-01-01T00:00:15.123000Z"
     order["time_done_msc"] = 30123
-    assert not account._row_within_live_state_cutoff(
-        order, cutoff_utc=datetime.fromtimestamp(30.1229, tz=timezone.utc),
-    )
+    assert account._collect_new_account_history_rows(
+        fetch_impl=lambda *args: [order], started_at_utc=datetime.fromtimestamp(10, tz=timezone.utc),
+        observed_at_utc=datetime.fromtimestamp(30.1229, tz=timezone.utc), state={}, row_kind="order", label="orders",
+    ) == []
 
 
 @pytest.mark.parametrize("value", [False, 0, -1, float("nan"), 2**64 - 1])
@@ -109,3 +110,19 @@ def test_coarse_rows_are_compared_to_the_startup_watermark_as_a_batch():
         **args, state=state, observed_at_utc=start, require_timestamp=True,
     )
     assert [row["ticket"] for row in result] == [12, 14]
+
+
+@pytest.mark.parametrize("setup,existing", [(99, False), (None, False), (100, True)])
+def test_order_completion_cannot_replay_a_placement(setup, existing):
+    row = {"ticket": 5, "time_setup": setup, "time_done": 101, "state": 4}
+    snapshot = {
+        "started_at_utc": datetime.fromtimestamp(100, tz=timezone.utc),
+        "observed_at_utc": datetime.fromtimestamp(101, tz=timezone.utc),
+        "baseline": {"orders": [{"ticket": 5}] if existing else []},
+        "history_orders": [row],
+    }
+    result = loop._evaluate_watch_events(
+        watch_for=[{"type": "order_created"}, {"type": "order_cancelled"}], snapshot=snapshot, gateway=GATEWAY,
+    )
+    assert result["type"] == "order_cancelled"
+    assert result["observed"]["time_utc"] == "1970-01-01T00:01:41Z"

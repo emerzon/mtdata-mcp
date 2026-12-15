@@ -311,6 +311,32 @@ def _remember_order_fill_targets(
         if existing_volume is None or target_volume > existing_volume:
             target_volume_by_order_ticket[order_ticket] = target_volume
 
+def _evaluate_order_created_event(
+    spec: Dict[str, Any], snapshot: Dict[str, Any], *, gateway: Any, cutoff_utc: Optional[datetime],
+) -> Optional[Dict[str, Any]]:
+    baseline = {_row_int(row, "ticket") for row in snapshot.get("baseline", {}).get("orders", [])}
+    start = snapshot.get("started_at_utc")
+    end = cutoff_utc or snapshot.get("observed_at_utc")
+    for source in ("history_orders", "orders"):
+        for row in snapshot.get(source, []):
+            if _row_int(row, "ticket") in baseline:
+                continue
+            # A prior order can enter history because it just filled or was
+            # cancelled. Its completion clock cannot prove a new placement.
+            when, precise = _row_event_clock(row, creation=True)
+            if when is None:
+                if source == "history_orders" or cutoff_utc is not None:
+                    continue
+            else:
+                if start is not None and when < (start if precise else start.replace(microsecond=0)):
+                    continue
+                if end is not None and when > end:
+                    continue
+            if _matches_account_filters(row, spec, gateway=gateway):
+                return _format_account_match("order_created", row, gateway=gateway)
+    return None
+
+
 def _evaluate_order_filled_event(
     spec: Dict[str, Any],
     snapshot: Dict[str, Any],
@@ -734,12 +760,6 @@ def _row_has_time_fields(row: Any) -> bool:
         _row_value(row, field) is not None
         for key in _EVENT_TIME_FIELDS for field in (key, f"{key}_msc")
     )
-
-def _row_within_live_state_cutoff(row: Any, *, cutoff_utc: Optional[datetime]) -> bool:
-    if cutoff_utc is None:
-        return True
-    dt, _ = _row_event_clock(row)
-    return dt is not None and dt <= cutoff_utc
 
 def _row_time_iso(row: Any, *, creation: bool = False) -> Optional[str]:
     dt, _ = _row_event_clock(row, creation=creation)

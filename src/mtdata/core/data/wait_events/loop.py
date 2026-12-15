@@ -17,6 +17,7 @@ from mtdata.core.data.wait_events.account import (
     _build_account_history_state,
     _collect_new_account_history_rows,
     _deal_position_ticket,
+    _evaluate_order_created_event,
     _evaluate_order_filled_event,
     _format_account_match,
     _format_inferred_position_closed,
@@ -25,7 +26,6 @@ from mtdata.core.data.wait_events.account import (
     _is_exit_trigger,
     _is_order_cancelled,
     _matches_account_filters,
-    _row_within_live_state_cutoff,
     _snapshot_position_tickets,
     _update_order_filled_snapshot_state,
 )
@@ -611,6 +611,7 @@ def _collect_snapshot(
     require_history_timestamp: bool = False,
 ) -> Dict[str, Any]:
     snapshot: Dict[str, Any] = {
+        "started_at_utc": started_at_utc,
         "observed_at_utc": observed_at_utc,
         "baseline": baseline,
     }
@@ -689,24 +690,9 @@ def _evaluate_watch_events(  # noqa: C901
     for spec in watch_for:
         event_type = spec["type"]
         if event_type == "order_created":
-            for row in snapshot.get("history_orders", []):
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
-            current_orders = snapshot.get("orders", [])
-            baseline_orders = snapshot.get("baseline", {}).get("orders", [])
-            baseline_tickets = {
-                _row_int(row, "ticket")
-                for row in baseline_orders
-                if _row_int(row, "ticket") is not None
-            }
-            for row in current_orders:
-                ticket = _row_int(row, "ticket")
-                if ticket in baseline_tickets:
-                    continue
-                if not _row_within_live_state_cutoff(row, cutoff_utc=live_state_cutoff_utc):
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
+            match = _evaluate_order_created_event(spec, snapshot, gateway=gateway, cutoff_utc=live_state_cutoff_utc)
+            if match is not None:
+                return match
         elif event_type == "order_filled":
             match = _evaluate_order_filled_event(
                 spec,
