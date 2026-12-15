@@ -8,7 +8,7 @@ from mtdata.forecast.backtest import _compute_performance_metrics, forecast_back
 from mtdata.utils.time import format_epoch_utc
 
 
-def _replay(forecast, *, actual=109.0):
+def _replay(forecast, *, actual=109.0, **costs):
     times = 1699999980 + np.arange(80) * 3600
     close = np.linspace(100, 110, 80)
     close[-1] = actual
@@ -18,7 +18,7 @@ def _replay(forecast, *, actual=109.0):
     ):
         return forecast_backtest(
             symbol="EURUSD", timeframe="H1", horizon=2, methods=["naive"],
-            steps=1,
+            steps=1, **costs,
         )
 
 
@@ -99,3 +99,14 @@ def test_short_path_is_diagnostic_only_and_cannot_rank_or_trade():
     assert not method["metrics_available"]
     assert method["metrics_reason"] == "incomplete_forecast_path"
     assert method["directional_opportunities"] == 0
+
+
+@pytest.mark.parametrize("costs", [{"spread_bps": 2}, {"commission_bps_per_side": 1}])
+def test_partial_cost_metadata_matches_charged_round_trip(costs):
+    result = _replay([110, 111], **costs)
+    trade = result["results"]["naive"]["details"][0]
+    assert trade["trade_return_gross"] - trade["trade_return"] == pytest.approx(0.0002)
+    assumptions = result["cost_assumptions"]
+    assert assumptions["complete"] is False
+    assert assumptions["spread_and_commission"] == "partially_modeled"
+    assert assumptions["score_basis"] == "net_of_partial_costs"

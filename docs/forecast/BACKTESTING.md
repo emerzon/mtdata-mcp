@@ -215,10 +215,10 @@ timestamp-free generic fallback.
 | `--commission-bps-per-side` | unset | Explicit commission in basis points per side, deducted twice per round-trip. Omit to leave commission unmodeled. |
 | `--trade-threshold` | 0.0 | Minimum expected return to trigger a trade |
 
-Slippage alone is not a complete transaction-cost model. Trading metrics are
-gross unless you also pass `--spread-bps` and `--commission-bps-per-side`
-(explicit `0` is a modeled zero). `cost_assumptions.spread_and_commission`
-reports `modeled` only when both are supplied.
+Trading returns deduct each configured cost. Supplying just one of
+`--spread-bps` and `--commission-bps-per-side` gives
+`cost_assumptions.spread_and_commission=partially_modeled`. Supply both for
+a complete cost model; an explicit `0` counts as a modeled zero.
 
 **Example with trading costs:**
 ```bash

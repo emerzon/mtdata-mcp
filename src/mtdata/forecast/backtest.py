@@ -684,6 +684,8 @@ def forecast_cost_assumptions(
     complete = spread_modeled and commission_modeled
     if complete:
         score_basis = "net_of_configured_costs"
+    elif spread_modeled or commission_modeled:
+        score_basis = "net_of_partial_costs"
     elif float(slippage_bps or 0.0) > 0.0:
         score_basis = "net_of_configured_slippage"
     else:
@@ -695,7 +697,10 @@ def forecast_cost_assumptions(
         "commission_bps_per_side": (
             float(commission_bps_per_side) if commission_modeled else None
         ),
-        "spread_and_commission": "modeled" if complete else "not_modeled",
+        "spread_and_commission": (
+            "modeled" if complete else "partially_modeled"
+            if spread_modeled or commission_modeled else "not_modeled"
+        ),
         "complete": complete,
     }
     if trade_threshold is not None:
