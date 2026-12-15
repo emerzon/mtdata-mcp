@@ -75,6 +75,7 @@ from ...utils.mt5_enums import (
 from ...utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
+    positive_quote_value,
     resolve_quote_tick,
     tick_epoch,
     tick_value,
@@ -174,6 +175,8 @@ _SYMBOL_DESCRIBE_COMPACT_DIRECT_FIELDS: tuple[str, ...] = (
     "quote_source",
     "quote_source_state",
     "quote_source_conflict",
+    "send_path_tick_fresh",
+    "send_path_freshness_error",
     "data_stale",
     "data_age_seconds",
     "stale_after_seconds",
@@ -252,6 +255,8 @@ _SYMBOL_DESCRIBE_SUMMARY_DIRECT_FIELDS: tuple[str, ...] = (
     "usable_for_live_trading",
     "quote_source",
     "quote_source_state",
+    "send_path_tick_fresh",
+    "send_path_freshness_error",
     "market_status",
     "market_status_reason",
     "note",
@@ -1189,8 +1194,7 @@ def symbols_describe(  # noqa: C901
                         symbol_data["time"] = str(value)
                 else:
                     if attr in _SYMBOL_DESCRIBE_PRICE_FIELDS:
-                        digits = max(0, int(getattr(symbol_info, "digits", 0) or 0))
-                        value = _market_scan_round(_market_scan_float(value), digits=digits)
+                        value = _market_scan_float(value)
                     symbol_data[attr] = value
 
                 if attr == "filling_mode":
@@ -1255,6 +1259,8 @@ def symbols_describe(  # noqa: C901
                 stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
             )
             resolved_tick_epoch = tick_epoch(resolved_tick)
+            digits = max(0, int(getattr(symbol_info, "digits", 0) or 0))
+            refreshed_price = refreshed_price_field = None
             if resolved_tick_epoch is not None:
                 quote_timestamp_available = True
                 for key in (
@@ -1287,17 +1293,23 @@ def symbols_describe(  # noqa: C901
                     _quote_staleness_fields(
                         resolved_tick_epoch,
                         symbol=resolved_symbol,
+                        symbol_info=symbol_info,
                     )
                 )
                 symbol_data.update(quote_source)
-                digits = max(0, int(getattr(symbol_info, "digits", 0) or 0))
                 point = _market_scan_float(getattr(symbol_info, "point", None))
                 tick_size = _market_scan_float(
                     getattr(symbol_info, "trade_tick_size", None)
                 )
-                bid = _market_scan_float(tick_value(resolved_tick, "bid"))
-                ask = _market_scan_float(tick_value(resolved_tick, "ask"))
-                last = _market_scan_float(tick_value(resolved_tick, "last"))
+                bid = positive_quote_value(tick_value(resolved_tick, "bid"))
+                ask = positive_quote_value(tick_value(resolved_tick, "ask"))
+                last = positive_quote_value(tick_value(resolved_tick, "last"))
+                if bid is None and ask is None and last is None:
+                    symbol_data["quote_status"] = "unavailable"
+                if bid is not None:
+                    refreshed_price, refreshed_price_field = bid, "bid"
+                elif last is not None:
+                    refreshed_price, refreshed_price_field = last, "last"
                 points_per_pip = _market_scan_points_per_pip(
                     symbol_info,
                     point=point or 0.0,
@@ -1333,6 +1345,7 @@ def symbols_describe(  # noqa: C901
                     bid=bid,
                     ask=ask,
                     quote_source_conflict=symbol_data.get("quote_source_conflict"),
+                    point=point,
                 )
 
             price_change_value = (
@@ -1340,21 +1353,8 @@ def symbols_describe(  # noqa: C901
                 if quote_timestamp_available is not False
                 else None
             )
-            refreshed_price = None
-            refreshed_price_field = None
-            if resolved_tick_epoch is not None:
-                for field in ("bid", "last", "mid"):
-                    candidate = _market_scan_float(symbol_data.get(field))
-                    if candidate is not None and candidate > 0.0:
-                        refreshed_price = candidate
-                        refreshed_price_field = field
-                        break
-            previous_close = _market_scan_float(symbol_data.get("session_close"))
-            if (
-                refreshed_price is not None
-                and previous_close is not None
-                and abs(previous_close) > 1e-12
-            ):
+            previous_close = positive_quote_value(symbol_data.get("session_close"))
+            if refreshed_price is not None and previous_close is not None:
                 symbol_data["price_change_pct"] = _market_scan_round(
                     ((refreshed_price - previous_close) / abs(previous_close)) * 100.0,
                     digits=6,
@@ -1394,13 +1394,9 @@ def symbols_describe(  # noqa: C901
                     "end": "broker_symbol_snapshot",
                 }
             elif quote_timestamp_available is not False:
-                session_open = _market_scan_float(symbol_data.get("session_open"))
-                session_close = _market_scan_float(symbol_data.get("session_close"))
-                if (
-                    session_open is not None
-                    and session_close is not None
-                    and abs(session_open) > 1e-12
-                ):
+                session_open = positive_quote_value(symbol_data.get("session_open"))
+                session_close = previous_close
+                if session_open is not None and session_close is not None:
                     symbol_data["price_change_pct"] = _market_scan_round(
                         ((session_close - session_open) / abs(session_open)) * 100.0,
                         digits=6,
@@ -1412,6 +1408,9 @@ def symbols_describe(  # noqa: C901
                     symbol_data["price_change_current_price_field"] = "session_close"
                     symbol_data["price_change_period"] = "broker_current_session"
             symbol_data.pop("price_change", None)
+            for field in _SYMBOL_DESCRIBE_PRICE_FIELDS:
+                if field in symbol_data:
+                    symbol_data[field] = _market_scan_round(symbol_data[field], digits=digits)
 
             _normalize_spread_float_field(symbol_data)
             _add_symbol_currency_diagnostics(symbol_data)

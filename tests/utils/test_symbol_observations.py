@@ -2,6 +2,8 @@ from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from mtdata.core.symbols import catalog
 from mtdata.utils import mt5
 
@@ -19,3 +21,23 @@ def test_metadata_fallback_keeps_normalized_quote_time_on_server_clock(monkeypat
         create.return_value.symbol_info.return_value = info
         result = unwrap(catalog.symbols_describe)("EURUSD", detail="full")
     assert result["details"]["time_epoch"] == 1_704_110_400
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+def test_symbol_changes_use_observed_prices_and_keep_the_submission_blocker(detail):
+    info = SimpleNamespace(name="EURUSD", digits=2, session_close=1.102, session_open=1.103)
+    quote = {"time": 1_704_110_400, "bid": 1.104, "ask": 1.115}
+    source = {"send_path_tick_fresh": False, "send_path_freshness_error": "Stale submission tick"}
+    with (
+        patch.object(catalog, "create_mt5_gateway") as create,
+        patch.object(catalog, "_ensure_symbol_ready"),
+        patch.object(catalog, "resolve_broker_symbol_name", return_value="EURUSD"),
+        patch.object(catalog, "resolve_quote_tick", return_value=(quote, source)),
+    ):
+        create.return_value.symbol_info.return_value = info
+        details = unwrap(catalog.symbols_describe)("EURUSD", detail=detail)["details"]
+    assert details["price_change_pct"] == pytest.approx(100 * (1.104 - 1.102) / 1.102, abs=1e-6)
+    assert details["price_change_current_price"] == 1.104
+    assert details["price_change_reference_price"] == 1.102
+    assert details["send_path_tick_fresh"] is False
+    assert details["usable_for_live_trading"] is False
