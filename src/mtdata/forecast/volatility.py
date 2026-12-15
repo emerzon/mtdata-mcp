@@ -47,6 +47,7 @@ from .forecast_registry import (
     ForecastRegistry,
     get_forecast_method_availability_snapshot,
 )
+from .forecast_validation import observed_volatility
 from .requests import VOLATILITY_PROXY_VALUES
 from .volatility_evidence import (
     VOLATILITY_DIGEST_ALGORITHM,
@@ -2607,19 +2608,22 @@ def forecast_volatility(  # noqa: C901
                 per_method_params = method_params.get(base_method)
                 if isinstance(per_method_params, dict):
                     call_params.update(per_method_params)
-                result = forecast_volatility(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    horizon=horizon,
-                    method=base_method,  # type: ignore[arg-type]
-                    proxy=proxy if base_method in valid_general else None,
-                    params=call_params or None,
-                    as_of=as_of,
-                    start=start,
-                    end=end,
-                    denoise=component_denoise,
-                    detail="full",
-                )
+                try:
+                    result = forecast_volatility(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        horizon=horizon,
+                        method=base_method,  # type: ignore[arg-type]
+                        proxy=proxy if base_method in valid_general else None,
+                        params=call_params or None,
+                        as_of=as_of,
+                        start=start,
+                        end=end,
+                        denoise=component_denoise,
+                        detail="full",
+                    )
+                except Exception as exc:
+                    result = {"error": str(exc), "error_code": "volatility_component_exception"}
                 component_unusable = bool(
                     isinstance(result, dict)
                     and (
@@ -2629,7 +2633,8 @@ def forecast_volatility(  # noqa: C901
                 )
                 if (
                     not isinstance(result, dict)
-                    or not result.get("success")
+                    or result.get("success") is not True
+                    or result.get("error")
                     or component_unusable
                 ):
                     err = result.get('error') if isinstance(result, dict) else None
@@ -2675,29 +2680,28 @@ def forecast_volatility(  # noqa: C901
                                 )
                     component_errors.append(component_error)
                     continue
-                try:
-                    sigma_bar = float(result['volatility_per_bar'])
-                    horizon_sigma = float(result['volatility_horizon'])
-                except Exception:
-                    component_errors.append({"method": base_method, "error": "Component output missing volatility metrics"})
-                    continue
-                if not (np.isfinite(sigma_bar) and np.isfinite(horizon_sigma)):
-                    component_errors.append({"method": base_method, "error": "Component output contains non-finite volatility metrics"})
+                sigma_bar = observed_volatility(result, ("volatility_per_bar",), horizon=horizon)
+                horizon_sigma = observed_volatility(result, ("volatility_horizon",), horizon=horizon)
+                if (
+                    sigma_bar is None or horizon_sigma is None or result.get("truncated")
+                    or result.get("volatility_unit", "return_fraction") != "return_fraction"
+                    or result.get("symbol", symbol) != symbol or result.get("timeframe", timeframe) != timeframe
+                    or result.get("method", base_method) != base_method
+                ):
+                    component_errors.append({
+                        "method": base_method, "error_code": "volatility_component_invalid",
+                        "error": "Expected finite nonnegative return volatility for the requested instrument and horizon.",
+                    })
                     continue
                 component_row: dict[str, Any] = {
                     "method": base_method,
                     "volatility_per_bar": sigma_bar,
                     "volatility_horizon": horizon_sigma,
-                    "volatility_annualized": float(
-                        result.get("volatility_annualized", float("nan"))
-                    ),
-                    "volatility_horizon_annualized": float(
-                        result.get(
-                            "volatility_horizon_annualized",
-                            result.get("volatility_annualized", float("nan")),
-                        )
-                    ),
                 }
+                for key in ("volatility_annualized", "volatility_horizon_annualized"):
+                    annualized = observed_volatility(result, (key,), horizon=horizon)
+                    if annualized is not None:
+                        component_row[key] = annualized
                 if result.get('proxy') is not None:
                     component_row['proxy'] = result.get('proxy')
                 if str(detail or "compact").strip().lower() == "full":
@@ -2778,10 +2782,12 @@ def forecast_volatility(  # noqa: C901
                     return float(np.sum(values * weights))
                 return float(np.mean(values))
 
-            try:
-                bpy = float((first_component_context or {}).get("bars_per_year"))
-            except (TypeError, ValueError):
+            bpy = finite_real((first_component_context or {}).get("bars_per_year"))
+            if bpy is None or bpy <= 0:
                 bpy = annualization_bars_per_year
+                if first_component_context:
+                    first_component_context.pop("bars_per_year", None)
+                    first_component_context.pop("annualization_basis", None)
             component_annualization_basis = str(
                 (first_component_context or {}).get("annualization_basis")
                 or annualization_basis

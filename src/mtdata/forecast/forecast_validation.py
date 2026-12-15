@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from ..utils.coercion import coerce_finite_float, exact_integer, finite_real
+from ..utils.coercion import exact_integer, finite_real
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
 _ZERO_PHASE_DENOISE_WARNING = (
@@ -117,7 +117,7 @@ def observed_volatility(
     for key in keys:
         raw = payload.get(key)
         if raw is not None:
-            sigma = None if isinstance(raw, bool) else coerce_finite_float(raw)
+            sigma = finite_real(raw)
             return sigma if sigma is not None and sigma >= 0 else None
     return None
 
