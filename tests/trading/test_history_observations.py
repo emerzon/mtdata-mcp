@@ -37,7 +37,7 @@ def _history(rows, **request):
         patch.object(account, "_use_client_tz", return_value=False),
     ):
         create.return_value.history_deals_get.return_value = [
-            SimpleNamespace(symbol="TEST", time=1_704_110_400, **row) for row in rows
+            SimpleNamespace(**{"symbol": "TEST", "time": 1_704_110_400, **row}) for row in rows
         ]
         return account._run_trade_history_request(TradeHistoryRequest(minutes_back=120, **request))
 
@@ -70,3 +70,22 @@ def test_magic_filter_cannot_match_unattributed_rows_even_for_zero():
     frame = pd.DataFrame([{"ticket": 1}])
     assert _filter_trade_query_magic(frame, SimpleNamespace(magic=0)).empty
     assert len(_filter_trade_query_magic(frame, SimpleNamespace(magic=None))) == 1
+
+
+@pytest.mark.parametrize("order, expected", [("asc", [1, 2, 3, 4]), ("desc", [2, 1, 4, 3])])
+def test_history_cursor_handles_nonfinite_and_missing_clocks(order, expected):
+    rows = [
+        {"ticket": 1, "time_msc": float("inf")},
+        {"ticket": 2, "time": None, "time_msc": 1_704_110_401_123},
+        {"ticket": 3, "time": float("inf")},
+        {"ticket": 4, "time": 0},
+    ]
+    cursor = None
+    for ticket in expected:
+        page = _history(rows, limit=1, order=order, cursor=cursor)
+        item = page["items"][0]
+        assert item["deal_ticket"] == ticket
+        if ticket == 2:
+            assert item["fill_time"] == "2024-01-01T12:00:01Z"
+        cursor = page["pagination"].get("next_cursor")
+    assert cursor is None

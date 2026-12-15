@@ -11,6 +11,7 @@ from mtdata.core.trading import validation
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
+    _trade_event_seconds,
     _trade_rows_to_dataframe,
     logger,
 )
@@ -343,14 +344,8 @@ def _build_trade_time_columns(
     mt5_epoch_to_utc: Any,
     fmt_time: Any,
 ) -> tuple[Any, Any]:
-    time_src = pd_module.Series(float("nan"), index=df.index)
-    for field in time_source_fields:
-        for column, scale in ((f"{field}_msc", 1000.0), (field, 1.0)):
-            if column in df.columns:
-                seconds = pd_module.to_numeric(df[column], errors="coerce") / scale
-                time_src = time_src.fillna(seconds.where((seconds > 0) & (seconds < math.inf)))
     return _epoch_series_to_utc_and_text(
-        time_src,
+        _trade_event_seconds(df, *time_source_fields, pd_module=pd_module),
         pd_module=pd_module,
         mt5_epoch_to_utc=mt5_epoch_to_utc,
         fmt_time=fmt_time,

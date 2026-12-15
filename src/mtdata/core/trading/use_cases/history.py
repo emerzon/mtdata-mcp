@@ -13,6 +13,7 @@ from mtdata.core.trading import validation
 from mtdata.core.trading.requests import TradeHistoryRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
+    _trade_event_seconds,
     _trade_rows_to_dataframe,
     logger,
 )
@@ -155,7 +156,7 @@ def _attribute_deal_magic(
                 candidate = float(row.get(column)) * multiplier
             except (TypeError, ValueError, OverflowError):
                 continue
-            if math.isfinite(candidate):
+            if math.isfinite(candidate) and 0 < candidate < 253402300800000:
                 timestamp = candidate
                 break
         ticket = _coerce_history_identifier(row.get("ticket")) or 0
@@ -476,38 +477,17 @@ def run_trade_history(  # noqa: C901
             default_window_label: Optional[str] = None
 
             def _normalize_time_col(
-                df: "pd.DataFrame", col: str
-            ) -> Optional["pd.Series"]:
-                if col not in df.columns:
-                    return None
+                df: "pd.DataFrame", col: str, *fallback: str
+            ) -> "pd.Series":
                 utc, text = _epoch_series_to_utc_and_text(
-                    df[col],
+                    _trade_event_seconds(df, col, *fallback, pd_module=pd),
                     pd_module=pd,
                     mt5_epoch_to_utc=mt5_epoch_to_utc,
                     fmt_time=fmt_time,
                 )
-                df[col] = text
+                if col in df.columns or utc.notna().any():
+                    df[col] = text
                 return utc
-
-            def _millisecond_sort_series(
-                df: "pd.DataFrame",
-                *,
-                millisecond_columns: tuple[str, ...],
-                fallback_seconds: Optional["pd.Series"],
-            ) -> "pd.Series":
-                resolved = pd.Series(float("nan"), index=df.index, dtype=float)
-                for column in millisecond_columns:
-                    if column not in df.columns:
-                        continue
-                    candidate = pd.to_numeric(df[column], errors="coerce")
-                    candidate = candidate.where(candidate > 0.0)
-                    resolved = resolved.fillna(candidate)
-                if fallback_seconds is not None:
-                    fallback_milliseconds = (
-                        pd.to_numeric(fallback_seconds, errors="coerce") * 1000.0
-                    )
-                    resolved = resolved.fillna(fallback_milliseconds)
-                return resolved
 
             if request.start and request.minutes_back not in (None, ""):
                 return {"error": "Use either start or minutes_back, not both."}
@@ -867,7 +847,6 @@ def run_trade_history(  # noqa: C901
                 )
                 return df_in.loc[mask]
 
-            sort_milliseconds: Optional["pd.Series"] = None
             if kind == "deals":
                 try:
                     rows = gateway.history_deals_get(history_from_dt, history_to_dt)
@@ -905,13 +884,8 @@ def run_trade_history(  # noqa: C901
                 if len(df) == 0:
                     return _empty_history_message("deals")
                 sort_src = _normalize_time_col(df, "time")
-                sort_milliseconds = _millisecond_sort_series(
-                    df,
-                    millisecond_columns=("time_msc",),
-                    fallback_seconds=sort_src,
-                )
                 observed_history_epoch = time.time()
-                if sort_src is not None:
+                if sort_src.notna().any():
                     future_seconds = sort_src - observed_history_epoch
                     future_mask = future_seconds > 300.0
                     if bool(future_mask.any()):
@@ -977,14 +951,7 @@ def run_trade_history(  # noqa: C901
                 )
                 if len(df) == 0:
                     return _empty_history_message("orders")
-                sort_src = _normalize_time_col(df, "time_setup")
-                if sort_src is None:
-                    sort_src = _normalize_time_col(df, "time")
-                sort_milliseconds = _millisecond_sort_series(
-                    df,
-                    millisecond_columns=("time_setup_msc", "time_msc"),
-                    fallback_seconds=sort_src,
-                )
+                sort_src = _normalize_time_col(df, "time_setup", "time")
                 _normalize_time_col(df, "time_done")
                 for col, prefix in order_enum_columns:
                     _decode_enum_column(df, col, prefix)
@@ -993,10 +960,11 @@ def run_trade_history(  # noqa: C901
                 if len(df) == 0:
                     return _empty_history_message("orders")
 
-            df["__sort_milliseconds"] = (
-                sort_milliseconds
-                if sort_milliseconds is not None
-                else pd.Series(float("nan"), index=df.index, dtype=float)
+            ascending = str(request.order).lower() == "asc"
+            # Keep undated rows last in either direction. NaN cannot cross a
+            # cursor boundary, so use a finite key outside the UTC date range.
+            df["__sort_milliseconds"] = (sort_src * 1000.0).round().fillna(
+                253402300800000.0 if ascending else -1.0
             )
             if "ticket" in df.columns:
                 df["__sort_ticket"] = df["ticket"].apply(
@@ -1024,7 +992,6 @@ def run_trade_history(  # noqa: C901
                 if cursor_state is not None
                 else 0
             )
-            ascending = str(request.order).lower() == "asc"
             df = df.sort_values(
                 ["__sort_milliseconds", "__sort_ticket", "__sort_sequence"],
                 ascending=ascending,

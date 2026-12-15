@@ -906,6 +906,18 @@ def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _trade_event_seconds(df: Any, *fields: str, pd_module: Any) -> Any:
+    """Prefer each event's millisecond clock, falling back separately for each row."""
+    resolved = pd_module.Series(float("nan"), index=df.index)
+    for field in fields:
+        for column, scale in ((f"{field}_msc", 1000.0), (field, 1.0)):
+            if column in df.columns:
+                seconds = pd_module.to_numeric(df[column], errors="coerce") / scale
+                # UTC epoch seconds must fit in a Python datetime.
+                resolved = resolved.fillna(seconds.where((seconds > 0) & (seconds < 253402300800)))
+    return resolved
+
+
 def _epoch_series_to_utc_and_text(
     raw_series: Any,
     *,
@@ -918,7 +930,7 @@ def _epoch_series_to_utc_and_text(
     utc_values: List[float] = []
     text_values: List[Optional[str]] = []
     for raw_value in numeric.tolist():
-        if pd_module.isna(raw_value):
+        if pd_module.isna(raw_value) or not math.isfinite(raw_value):
             utc_values.append(float("nan"))
             text_values.append(None)
             continue
