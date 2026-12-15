@@ -215,10 +215,10 @@ def _extract_ranked_symbols(payload: Any, *, limit: int) -> List[str]:
     seen: set[str] = set()
 
     def _take(value: Any) -> None:
-        symbol = str(value or "").strip().upper()
-        if not symbol or symbol in seen:
+        symbol = str(value or "").strip()
+        if not symbol or symbol.upper() in seen:
             return
-        seen.add(symbol)
+        seen.add(symbol.upper())
         symbols.append(symbol)
 
     if isinstance(payload, dict):
@@ -459,16 +459,14 @@ def run_market_radar(
     if request.rank_by != "watchlist":
         scan_kwargs["rank_order"] = request.rank_order
     scan = caller("scan", scan_kwargs)
-    if _scan_rows(scan) or not seeded:
-        payload = assemble_radar_payload(
-            requested=requested,
-            scan=scan,
-            timeframe=str(request.timeframe),
-            rank_by=request.rank_by,
-            seeded=seeded,
-            allow_partial=allow_partial,
+    if seeded and not _scan_rows(scan) and isinstance(scan, dict) and (
+        len(_scan_authoritative_missing_symbols(scan) or []) == len(requested)
+        or (
+            scan.get("success") is not False
+            and not scan.get("failed_symbols")
+            and not scan.get("universe_size")
         )
-    else:
+    ):
         top = caller(
             "top_markets",
             {
@@ -478,33 +476,28 @@ def run_market_radar(
                 "detail": request.detail,
             },
         )
-        seeded_symbols = _extract_ranked_symbols(top, limit=RADAR_MAX_SYMBOLS)
-        if not seeded_symbols:
+        if isinstance(top, dict) and top.get("success") is False:
+            return build_error_payload(
+                top.get("error") or "Unable to seed the radar from top markets.",
+                code=top.get("error_code") or "radar_seed_failed",
+                operation="market_radar",
+            )
+        requested = _extract_ranked_symbols(top, limit=RADAR_MAX_SYMBOLS)
+        if not requested:
             return build_error_payload(
                 "No broker symbols were available to seed the radar.",
                 code="radar_empty",
                 operation="market_radar",
             )
-        scan = caller(
-            "scan",
-            {
-                "symbols": ",".join(seeded_symbols),
-                "timeframe": request.timeframe,
-                "limit": max(len(seeded_symbols), 1),
-                "rank_by": scan_rank,
-                "quote_usable_only": live_rank,
-                "detail": "compact",
-                "allow_partial": allow_partial,
-            },
-        )
-        payload = assemble_radar_payload(
-            requested=seeded_symbols,
-            scan=scan,
-            timeframe=str(request.timeframe),
-            rank_by=request.rank_by,
-            seeded=True,
-            allow_partial=allow_partial,
-        )
+        scan = caller("scan", {**scan_kwargs, "symbols": ",".join(requested), "limit": len(requested)})
+    payload = assemble_radar_payload(
+        requested=requested,
+        scan=scan,
+        timeframe=str(request.timeframe),
+        rank_by=request.rank_by,
+        seeded=seeded,
+        allow_partial=allow_partial,
+    )
 
     rows = payload.get("rows")
     if isinstance(rows, list):
