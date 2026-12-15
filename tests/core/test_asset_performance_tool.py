@@ -294,3 +294,35 @@ def test_horizon_ranking_uses_unrounded_percentages_across_provider_formats(monk
     assert best["symbol"] == first
     assert best["perf_day_pct"] == 1.0
     assert run(**args, offset=1)["items"][0]["symbol"] == "B"
+
+
+@pytest.mark.parametrize("universe, key, requested, provider", [
+    ("crypto", "coins", "BTCUSD", "BTC"), ("forex", "pairs", "EUR/USD", "EURUSD"),
+    ("futures", "futures", "GOLD", "GC"),
+])
+def test_page_beyond_symbol_matches_still_reports_provider_identity(monkeypatch, universe, key, requested, provider):
+    rows = [{"Ticker": provider, "Name": requested, "Perf Day": "1%"}]
+    monkeypatch.setattr(
+        f"mtdata.core.finviz.markets.get_{universe}_performance",
+        lambda: {"success": True, key: rows},
+    )
+    run = _unwrap(asset_performance)
+    result = run(universe=universe, symbol=requested, offset=1, rank_by="day")
+    assert result["pagination"]["total"] == 1
+    assert result["items"] == []
+    assert result["symbol"] == provider
+    assert "row matched" not in str(result.get("warnings"))
+    rows.clear()
+    missing = run(universe=universe, symbol=requested, rank_by="day")
+    assert "row matched" in str(missing["warnings"])
+
+
+def test_non_forex_count_excludes_other_pairs_and_unranked_rows(monkeypatch):
+    monkeypatch.setattr(
+        "mtdata.core.finviz.markets.get_forex_performance",
+        lambda: {"success": True, "pairs": [
+            {"Pair": "EUR/USD", "Perf Day": "1%"}, {"Pair": "GBP/USD"}, {"Pair": "GOLD"},
+        ]},
+    )
+    result = _unwrap(asset_performance)(symbol="EURUSD", rank_by="day", detail="full")
+    assert result["meta"]["stats"]["filtered_non_forex"] == 1

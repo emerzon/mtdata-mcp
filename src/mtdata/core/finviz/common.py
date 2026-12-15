@@ -1104,11 +1104,13 @@ def _normalize_finviz_market_payload(  # noqa: C901
             )
         normalized_rows.append(normalized_row)
     upstream_count = len(normalized_rows)
+    filtered_non_forex = 0
     symbol_filter_norm: Optional[str] = None
     if rows_key == "pairs":
         normalized_rows = [
             row for row in normalized_rows if _is_known_forex_pair_row(row)
         ]
+        filtered_non_forex = upstream_count - len(normalized_rows)
         if symbol_filter not in (None, ""):
             symbol_filter_norm = finviz_forex_symbol_to_mt5(symbol_filter)
             if symbol_filter_norm is not None:
@@ -1154,7 +1156,7 @@ def _normalize_finviz_market_payload(  # noqa: C901
         )
         if rank_error is not None:
             return rank_error
-        if rank_field is not None:
+        if rank_field is not None and (normalized_rows or symbol_filter_norm is None):
             available_rank_by = _available_finviz_rank_by(normalized_rows)
             if rank_by_value not in available_rank_by:
                 return _finviz_error_payload(
@@ -1265,7 +1267,7 @@ def _normalize_finviz_market_payload(  # noqa: C901
         _attach_finviz_delayed_root_metadata(out)
     if has_price and rows_key == "pairs":
         _append_finviz_warning(out, _FINVIZ_FOREX_DELAYED_PRICE_WARNING)
-    if rows_key == "pairs" and symbol_filter_norm is not None and not output_rows:
+    if rows_key == "pairs" and symbol_filter_norm is not None and not normalized_rows:
         _append_finviz_warning(
             out,
             f"No Finviz forex row matched symbol {symbol_filter_norm}.",
@@ -1273,14 +1275,14 @@ def _normalize_finviz_market_payload(  # noqa: C901
     if rows_key in {"coins", "futures"} and symbol_filter_norm is not None:
         out["requested_symbol"] = symbol_filter_norm
         provider_symbol = None
-        for row in output_rows:
+        for row in output_rows or normalized_rows:
             if isinstance(row, dict) and row.get("symbol") not in (None, ""):
                 provider_symbol = str(row.get("symbol"))
                 break
         if provider_symbol:
             out["provider_symbol"] = provider_symbol
             out["symbol"] = provider_symbol
-        else:
+        elif not normalized_rows:
             _append_finviz_warning(
                 out,
                 (
@@ -1343,7 +1345,7 @@ def _normalize_finviz_market_payload(  # noqa: C901
             stats={
                 "available": available,
                 "returned": len(limited_rows),
-                "filtered_non_forex": max(0, upstream_count - available),
+                "filtered_non_forex": filtered_non_forex if rows_key == "pairs" else None,
             },
         )
     return out
