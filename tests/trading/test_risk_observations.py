@@ -6,8 +6,8 @@ from mtdata.core.trading.requests import TradeRiskAnalyzeRequest
 from mtdata.core.trading.use_cases.risk import run_trade_risk_analyze
 
 
-def _analyze(*, positions=(), orders=(), equity=1000., symbol=None, metadata=True):
-    info = SimpleNamespace(trade_contract_size=1., trade_tick_size=1., trade_tick_value=1.)
+def _analyze(*, positions=(), orders=(), equity=1000., symbol=None, metadata=True, limits=None, **kwargs):
+    info = SimpleNamespace(trade_contract_size=1., trade_tick_size=1., trade_tick_value=1., **(limits or {}))
     gateway = SimpleNamespace(
         ensure_connection=lambda: None,
         account_info=lambda: SimpleNamespace(equity=equity, currency="USD"),
@@ -15,7 +15,7 @@ def _analyze(*, positions=(), orders=(), equity=1000., symbol=None, metadata=Tru
         symbol_info=lambda _: info if metadata else None,
         symbol_info_tick=lambda _: None,
     )
-    return run_trade_risk_analyze(TradeRiskAnalyzeRequest(detail="full", symbol=symbol), gateway=gateway)
+    return run_trade_risk_analyze(TradeRiskAnalyzeRequest(detail="full", symbol=symbol, **kwargs), gateway=gateway)
 
 
 def _position(**overrides):
@@ -78,3 +78,16 @@ def test_unavailable_equity_retains_money_risk_without_claiming_zero_percent(equ
     assert summary["overall_risk_status"] == "incomplete"
     if equity is None:
         assert result["account"]["equity_available"] is False
+
+
+@pytest.mark.parametrize("override", [
+    {"volume_min": True}, {"volume_step": 0.}, {"volume_max": float("inf")},
+    {"volume_min": 1.5}, {"volume_step": None}, {"volume_max": 0.95},
+])
+def test_sizing_needs_consistent_broker_volume_limits(override):
+    result = _analyze(
+        symbol="BTCUSD", sizing={"risk_pct": 1.}, direction="long", entry=100., stop_loss=95.,
+        limits={"volume_min": .1, "volume_max": 1., "volume_step": .1, **override},
+    )
+    assert result["position_sizing_error"]["code"] == "invalid_volume_configuration"
+    assert result["sizing_eligible"] is False

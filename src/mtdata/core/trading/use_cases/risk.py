@@ -2316,9 +2316,9 @@ def run_trade_risk_analyze(  # noqa: C901
                 )
                 if not math.isfinite(tick_size) or tick_size <= 0:
                     tick_size = 0.0
-                min_volume = float(sym_info.volume_min)
-                max_volume = float(sym_info.volume_max)
-                volume_step = float(sym_info.volume_step)
+                min_volume = positive_quote_value(getattr(sym_info, "volume_min", None))
+                max_volume = positive_quote_value(getattr(sym_info, "volume_max", None))
+                volume_step = positive_quote_value(getattr(sym_info, "volume_step", None))
                 if not (
                     math.isfinite(risk_tick_value)
                     and risk_tick_value > 0
@@ -2331,8 +2331,18 @@ def run_trade_risk_analyze(  # noqa: C901
                         details={"symbol": request.symbol},
                     )
                     return result
-                if not (math.isfinite(volume_step) and volume_step > 0):
-                    volume_step = max(min_volume, 0.01)
+                if (
+                    min_volume is None or max_volume is None or volume_step is None
+                    or min_volume > max_volume or not math.isfinite(max_volume / volume_step)
+                    or validation._validate_volume(min_volume, sym_info)[1] is not None
+                    or validation._validate_volume(max_volume, sym_info)[1] is not None
+                ):
+                    result["position_sizing_error"] = _build_position_sizing_error(
+                        code="invalid_volume_configuration",
+                        reason="Sizing requires positive broker volume limits aligned to a valid volume step.",
+                        details={"symbol": request.symbol},
+                    )
+                    return result
                 if not math.isfinite(contract_size) or contract_size <= 0:
                     contract_size = 1.0
 
