@@ -8,9 +8,9 @@ import pandas as pd
 _logger = logging.getLogger(__name__)
 
 try:
-    from scipy.signal import savgol_filter as _savgol_filter
+    from scipy.ndimage import correlate1d as _correlate1d
 except Exception:
-    _savgol_filter = None  # type: ignore
+    _correlate1d = None  # type: ignore
 
 try:
     from statsmodels.nonparametric.smoothers_lowess import lowess as _lowess
@@ -25,6 +25,15 @@ except Exception:
 from ..base import _series_like, register_filter
 
 
+def _polynomial_basis(length: int, degree: int) -> np.ndarray:
+    """Orthonormal basis for a polynomial fit on equally spaced samples."""
+    # Raw sample-index powers cause numerical rank loss even at moderate
+    # window sizes. Only the projection onto the polynomial space matters.
+    time = np.linspace(-1.0, 1.0, length)
+    design = np.polynomial.legendre.legvander(time, degree)
+    return np.linalg.qr(design, mode="reduced")[0]
+
+
 def _savgol_causal_1d(x: np.ndarray, window: int, polyorder: int) -> np.ndarray:
     """Trailing-window Savitzky–Golay: fit on x[t-w+1:t+1], evaluate at t."""
     n = len(x)
@@ -34,29 +43,19 @@ def _savgol_causal_1d(x: np.ndarray, window: int, polyorder: int) -> np.ndarray:
     max_poly = max(0, n - 1)
     poly = max(0, min(int(polyorder), max_poly))
     width = max(poly + 1, int(window))
-    y = np.empty(n, dtype=float)
-    coeff_cache: Dict[int, np.ndarray] = {}
-
-    def _coeffs(length: int) -> np.ndarray:
-        cached = coeff_cache.get(length)
-        if cached is not None:
-            return cached
-        degree = min(poly, length - 1)
-        time = np.arange(length, dtype=float)
-        design = np.vander(time, N=degree + 1, increasing=True)
-        weights = design[-1] @ np.linalg.pinv(design)
-        coeff_cache[length] = weights
-        return weights
+    y = values.copy()
+    if width == poly + 1:
+        return y
 
     warmup = min(n, width - 1)
-    for index in range(warmup):
+    for index in range(poly + 1, warmup):
         length = index + 1
-        if length <= poly:
-            y[index] = values[index]
-            continue
-        y[index] = float(np.dot(_coeffs(length), values[:length]))
+        basis = _polynomial_basis(length, poly)
+        y[index] = basis[-1] @ (basis.T @ values[:length])
     if n >= width:
-        y[width - 1 :] = np.lib.stride_tricks.sliding_window_view(values, width) @ _coeffs(width)
+        basis = _polynomial_basis(width, poly)
+        weights = basis @ basis[-1]
+        y[width - 1 :] = np.lib.stride_tricks.sliding_window_view(values, width) @ weights
     return y
 
 
@@ -74,7 +73,7 @@ def _denoise_savgol_series(
     if causality != 'zero_phase':
         polyorder = max(0, min(polyorder, window - 1))
         return _series_like(s, _savgol_causal_1d(x, window=window, polyorder=polyorder))
-    if _savgol_filter is None:
+    if _correlate1d is None:
         return s
     if window % 2 == 0:
         window += 1
@@ -89,11 +88,13 @@ def _denoise_savgol_series(
         )
     polyorder = max(0, min(polyorder, window - 1))
     mode = str(params.get('mode', 'interp'))
-    try:
-        y = _savgol_filter(x, window_length=window, polyorder=polyorder, mode=mode)
-    except Exception as exc:
-        _logger.warning("savgol_filter failed (window=%d, polyorder=%d): %s", window, polyorder, exc)
-        return s
+    half = window // 2
+    basis = _polynomial_basis(window, polyorder)
+    weights = basis @ basis[half]
+    y = _correlate1d(x, weights, mode="constant" if mode == "interp" else mode)
+    if mode == "interp":
+        y[:half] = basis[:half] @ (basis.T @ x[:window])
+        y[-half:] = basis[-half:] @ (basis.T @ x[-window:])
     return _series_like(s, y)
 
 

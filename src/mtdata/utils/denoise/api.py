@@ -400,8 +400,8 @@ def _denoise_availability(name: str, causality: str) -> tuple[bool, str]:
         apply = signal._filtfilt if causality == "zero_phase" else signal._lfilter
         if signal._butter is None or apply is None:
             return False, "scipy.signal"
-    if name == "savgol" and causality == "zero_phase" and filters.polynomial._savgol_filter is None:
-        return False, "scipy.signal"
+    if name == "savgol" and causality == "zero_phase" and filters.polynomial._correlate1d is None:
+        return False, "scipy.ndimage"
     if name == "gaussian" and filters.trend._gaussian_filter1d is None:
         return False, "scipy.ndimage"
     if name == "whittaker" and (filters.trend._sps is None or filters.trend._sps_linalg is None):

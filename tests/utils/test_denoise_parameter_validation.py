@@ -123,7 +123,7 @@ def test_out_of_domain_coefficients_are_not_clamped_or_interpreted_by_truthiness
 
 
 @pytest.mark.parametrize("name,dependency,causal", [
-    ("savgol", "polynomial._savgol_filter", True), ("butterworth", "spectral._filtfilt", True),
+    ("savgol", "polynomial._correlate1d", True), ("butterworth", "spectral._filtfilt", True),
     ("stl", "polynomial._STL", False), ("loess", "polynomial._lowess", False),
     ("gaussian", "trend._gaussian_filter1d", False), ("whittaker", "trend._sps", False),
 ])
