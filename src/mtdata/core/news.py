@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Any, Dict, Literal, Optional, Union
@@ -19,7 +20,7 @@ from mtdata.shared.output_contract import (
 
 from ..services.research.capabilities import UnifiedNewsSourcePin
 from ..services.research.payload import stamp_provider
-from ..services.unified_news import fetch_unified_news
+from ..services.unified_news import NewsItem, fetch_unified_news
 from ..utils.time import (
     format_datetime_utc,
     format_relative_date,
@@ -1059,42 +1060,45 @@ def _refresh_news_relevance(out: Dict[str, Any]) -> None:
         out["market_wide_note"] = "No symbol-specific headlines remain in this response; general_news contains market-wide context."
 
 
+def _in_news_window(
+    item: Any,
+    start: Optional[datetime],
+    end: Optional[datetime],
+    excluded: Counter[str],
+) -> bool:
+    instant = _news_item_instant(item)
+    if instant is None:
+        excluded["untimestamped"] += 1
+        if isinstance(item, dict) and (item.get("publication_date") or _news_event_is_date_only(item)):
+            excluded["date_only"] += 1
+        return False
+    if start is not None and instant < start:
+        excluded["old"] += 1
+        return False
+    if end is not None and instant > end:
+        excluded["after_end"] += 1
+        return False
+    return True
+
+
 def _apply_news_recency_filter(
     result: Dict[str, Any],
     *,
     start_dt: Optional[datetime],
     end_dt: Optional[datetime],
     max_age_seconds: Optional[int],
+    candidate_exclusions: Optional[Counter[str]] = None,
 ) -> Dict[str, Any]:
     if start_dt is None and end_dt is None:
         return result
     out = dict(result)
-    excluded_old = 0
-    excluded_after_end = 0
-    excluded_untimestamped = 0
-    excluded_date_only = 0
+    excluded = Counter(candidate_exclusions)
     kept_any = False
     for key in _news_row_collections(out):
         rows = out.get(key)
         if not isinstance(rows, list):
             continue
-        kept: list[Any] = []
-        for item in rows:
-            instant = _news_item_instant(item)
-            if instant is None:
-                excluded_untimestamped += 1
-                if isinstance(item, dict) and (
-                    item.get("publication_date") or _news_event_is_date_only(item)
-                ):
-                    excluded_date_only += 1
-                continue
-            if start_dt is not None and instant < start_dt:
-                excluded_old += 1
-                continue
-            if end_dt is not None and instant > end_dt:
-                excluded_after_end += 1
-                continue
-            kept.append(item)
+        kept = [item for item in rows if _in_news_window(item, start_dt, end_dt, excluded)]
         if kept:
             kept_any = True
         if kept or key == "items":
@@ -1122,10 +1126,11 @@ def _apply_news_recency_filter(
         if count_key in out:
             out[count_key] = len(kept)
     recency: Dict[str, Any] = {
-        "excluded_old_count": excluded_old,
-        "excluded_after_end_count": excluded_after_end,
-        "excluded_untimestamped_count": excluded_untimestamped,
-        "excluded_date_only_count": excluded_date_only,
+        "excluded_old_count": excluded["old"],
+        "excluded_after_end_count": excluded["after_end"],
+        "excluded_untimestamped_count": excluded["untimestamped"],
+        "excluded_date_only_count": excluded["date_only"],
+        "scope": "provider_candidates" if candidate_exclusions is not None else "provider_page",
     }
     if start_dt is not None:
         recency["start"] = format_datetime_utc(start_dt)
@@ -1545,7 +1550,15 @@ def news(
     def _run() -> Dict[str, Any]:
         if view in {"ticker", "market"}:
             return _fetch_raw_provider_page()
-        raw = fetch_unified_news(symbol=symbol, source=source)
+        excluded: Counter[str] = Counter()
+
+        def in_window(item: NewsItem) -> bool:
+            return _in_news_window(item.to_dict(), start_dt, end_dt, excluded)
+
+        raw = fetch_unified_news(
+            symbol=symbol, source=source,
+            **({"candidate_filter": in_window} if recency_requested else {}),
+        )
         if isinstance(raw, dict) and raw.get("success") is False:
             return raw
         if recency_requested:
@@ -1554,6 +1567,7 @@ def news(
                 start_dt=start_dt,
                 end_dt=end_dt,
                 max_age_seconds=max_age_seconds,
+                candidate_exclusions=excluded,
             )
         normalized = normalize_news_output(raw, detail=detail_mode)
         out = _apply_news_limit(

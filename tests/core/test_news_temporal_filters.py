@@ -213,3 +213,28 @@ def test_filter_precedes_compact_title_grouping_and_provider_attribution(monkeyp
     assert result["providers_used"] == ["finviz"]
     assert result["recency"]["excluded_after_end_count"] == 1
     assert result["recency"]["excluded_old_count"] == 0
+
+
+def test_older_window_is_applied_before_ranking_and_bucket_caps(monkeypatch):
+    from mtdata.services import unified_news as svc
+
+    class Source:
+        name = "finviz"
+
+        def is_available(self):
+            return True
+
+        def fetch_general_candidates(self, limit):
+            return [
+                svc.NewsItem(f"Daily update {day}", self.name, "Wire",
+                             published_at=datetime(2026, 8, day, 16, tzinfo=timezone.utc))
+                for day in range(31, 0, -1)
+            ]
+
+    aggregator = svc.NewsAggregator()
+    monkeypatch.setattr(aggregator, "_sources", {"finviz": Source()})
+    monkeypatch.setattr(svc, "_news_aggregator", aggregator)
+    result = _raw_news(start="2026-08-01", end="2026-08-02", limit=1, offset=1)
+    assert result["general_news"][0]["title"] == "Daily update 1"
+    assert result["pagination"]["total"] == 2
+    assert result["recency"]["excluded_after_end_count"] == 29

@@ -13,6 +13,7 @@ from enum import IntEnum
 from time import monotonic
 from typing import (
     Any,
+    Callable,
     Collection,
     Dict,
     Iterable,
@@ -2233,6 +2234,8 @@ class NewsAggregator:
         self,
         symbol: Optional[str] = None,
         source: Optional[str] = None,
+        *,
+        candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
     ) -> Dict[str, Any]:
         bucket_size = _DEFAULT_BUCKET_SIZE
         candidate_limit = bucket_size * _CANDIDATE_MULTIPLIER
@@ -2448,6 +2451,11 @@ class NewsAggregator:
                 "recent_count": 0,
             }
 
+        if candidate_filter is not None:
+            general_candidates = list(filter(candidate_filter, general_candidates))
+            related_candidates = list(filter(candidate_filter, related_candidates))
+            calendar_candidates = list(filter(candidate_filter, calendar_candidates))
+            market_context_candidates = list(filter(candidate_filter, market_context_candidates))
         general_pool = _score_then_dedupe_items(general_candidates)
         general_pool.sort(
             key=lambda item: (
@@ -2710,8 +2718,10 @@ def get_news_aggregator() -> NewsAggregator:
 def fetch_unified_news(
     symbol: Optional[str] = None,
     source: Optional[str] = None,
+    *,
+    candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
 ) -> Dict[str, Any]:
     """Fetch general news and, when requested, instrument-related news."""
 
     aggregator = get_news_aggregator()
-    return aggregator.fetch_news(symbol=symbol, source=source)
+    return aggregator.fetch_news(symbol=symbol, source=source, candidate_filter=candidate_filter)

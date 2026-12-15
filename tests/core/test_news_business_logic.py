@@ -1013,7 +1013,7 @@ def test_news_recency_filter_excludes_old_headlines(monkeypatch) -> None:
     raw = _unwrap(news)
     monkeypatch.setattr(
         "mtdata.core.news.fetch_unified_news",
-        lambda symbol=None, source="auto": {
+        lambda symbol=None, source="auto", **kwargs: {
             "success": True,
             "general_news": [
                 {
@@ -1060,7 +1060,7 @@ def test_news_max_age_reports_no_recent_news(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "mtdata.core.news.fetch_unified_news",
-        lambda symbol=None, source="auto": {
+        lambda symbol=None, source="auto", **kwargs: {
             "success": True,
             "general_news": [
                 {
