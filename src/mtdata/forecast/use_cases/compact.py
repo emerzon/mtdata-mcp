@@ -5,7 +5,10 @@ from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
-from mtdata.forecast.forecast_validation import forecast_history_blocked
+from mtdata.forecast.forecast_validation import (
+    forecast_calibration_blocked,
+    forecast_history_blocked,
+)
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
 from mtdata.shared.output_contract import attach_collection_contract
@@ -701,6 +704,8 @@ def _annotate_forecast_direction_interval(
     upper_prices = payload.get("upper_price")
     has_price_interval = (
         ci_status == "available"
+        and payload.get("ci_available") is not False
+        and not forecast_calibration_blocked(payload)
         and isinstance(lower_prices, list)
         and bool(lower_prices)
         and isinstance(upper_prices, list)

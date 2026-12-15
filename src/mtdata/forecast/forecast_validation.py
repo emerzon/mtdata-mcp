@@ -72,10 +72,28 @@ def forecast_history_blocked(payload: Dict[str, Any]) -> bool:
     window = payload.get("data_window")
     return (
         payload.get("history_policy_ok") is False
+        or payload.get("denoise_live_safe") is False
+        or payload.get("denoise_usage") == "research_only"
         or payload.get("last_price_stale") is True
         or payload.get("data_stale") is True
         or (isinstance(window, dict) and window.get("last_observation_stale") is True)
     )
+
+
+def forecast_calibration_blocked(payload: Dict[str, Any]) -> bool:
+    """A positive summary flag cannot override an explicit calibration failure."""
+    for source in (payload, payload.get("conformal")):
+        if not isinstance(source, dict):
+            continue
+        usage = str(source.get("interval_usage") or "").strip().lower()
+        if (
+            source.get("calibration_sufficient") is False
+            or source.get("calibration_complete") is False
+            or usage in {"diagnostic_only", "research_only"}
+            or source.get("ci_status") in {"incomplete_anchor_coverage", "insufficient_calibration"}
+        ):
+            return True
+    return False
 
 
 def _normalize_method_text(value: Any) -> str:

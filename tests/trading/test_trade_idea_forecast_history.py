@@ -8,8 +8,17 @@ from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
     {"history_policy_ok": False},
     {"last_price_stale": True},
     {"data_window": {"last_observation_stale": True}},
+    {"denoise_usage": "research_only"},
+    {"point_forecast_mode": "flat_model_path"},
+    {"forecast_status": "non_informative"},
+    {"ci_status": "insufficient_calibration"},
+    {"ci_available": False},
+    {"interval_usage": "diagnostic_only"},
+    {"calibration_sufficient": False},
+    {"conformal": {"calibration_complete": False}},
+    {"conformal": {"interval_usage": "diagnostic_only"}},
 ])
-def test_live_quote_cannot_reactivate_a_stale_forecast(flag):
+def test_live_quote_cannot_reactivate_a_blocked_forecast(flag):
     calls = []
 
     def section(name, kwargs):

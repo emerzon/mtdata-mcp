@@ -16,7 +16,10 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import attach_success_guidance
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
-from ...forecast.forecast_validation import forecast_history_blocked
+from ...forecast.forecast_validation import (
+    forecast_calibration_blocked,
+    forecast_history_blocked,
+)
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid
@@ -204,6 +207,25 @@ def _forecast_direction(
     if direction == "bearish":
         return "short", "", "interval_confirmed"
     return None, "forecast direction is neutral or unconfirmed", None
+
+
+def _forecast_block_reason(payload: Any, *, historical: bool, point_only: bool) -> Optional[str]:
+    if _section_failed(payload) or (not historical and forecast_history_blocked(payload)):
+        return "forecast failed or its history policy was not met"
+    if (
+        payload.get("path_flat") is True
+        or payload.get("forecast_status") == "non_informative"
+        or payload.get("point_forecast_mode") == "flat_model_path"
+    ):
+        return "forecast path is non-informative"
+    if forecast_calibration_blocked(payload) or (
+        not point_only and (
+            payload.get("ci_available") is False
+            or payload.get("ci_status") not in (None, "", "available")
+        )
+    ):
+        return "forecast interval is unavailable or diagnostic only"
+    return None
 
 
 def _forecast_direction_vs_live_quote(
@@ -1259,14 +1281,15 @@ def run_trade_idea_compose(  # noqa: C901
         allow_point_estimate=requested_direction in {"long", "short"},
     )
     live_direction_context: Optional[Dict[str, Any]] = None
-    forecast_blocked = _section_failed(forecast_payload) or (
-        not historical and forecast_history_blocked(forecast_payload)
+    point_only = forecast_direction_basis == "point_estimate_effect_size"
+    forecast_blocker = _forecast_block_reason(
+        forecast_payload, historical=historical, point_only=point_only,
     )
-    if forecast_blocked:
+    if forecast_blocker:
         suggested_direction = None
         forecast_direction_basis = None
-        forecast_direction_reason = "forecast failed or its history policy was not met"
-    elif not historical:
+        forecast_direction_reason = forecast_blocker
+    elif not historical and not point_only:
         (
             live_suggested_direction,
             live_direction_reason,
@@ -1289,7 +1312,7 @@ def run_trade_idea_compose(  # noqa: C901
             else _gate("fail", "confluence was unavailable")
         ),
         "forecast": (
-            _gate("fail", forecast_direction_reason) if forecast_blocked
+            _gate("fail", forecast_blocker) if forecast_blocker
             else _gate("pass") if forecast_values else _gate("fail", "forecast values missing")
         ),
         "barriers": _gate("skip", "direction not resolved yet"),
