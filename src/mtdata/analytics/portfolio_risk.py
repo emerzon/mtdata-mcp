@@ -22,7 +22,7 @@ from ..utils.quote import (
 )
 from ..utils.time import format_epoch_utc
 from .engine_common import (
-    _log_close_returns,
+    _interval_log_returns,
     _mapping,
     _rates,
 )
@@ -254,6 +254,14 @@ def _bootstrap_window_sums(
         )
     )
     return prefix[starts + int(horizon)] - prefix[starts]
+
+
+def _contiguous_window_starts(intervals: pd.MultiIndex, horizon: int) -> np.ndarray:
+    """Keep only paths whose consecutive returns share a price observation."""
+    starts, ends = (intervals.get_level_values(level).to_numpy() for level in ("start", "end"))
+    runs = np.cumsum(np.r_[True, starts[1:] != ends[:-1]])
+    count = len(intervals) - horizon + 1
+    return np.flatnonzero(runs[:count] == runs[horizon - 1:])
 
 
 
@@ -588,7 +596,7 @@ def decompose_portfolio_risk(  # noqa: C901
                 "reason": f"completed history unavailable: {exc}",
             })
             continue
-        values = _log_close_returns(bars, name=symbol).dropna() if len(bars) else pd.Series(dtype=float)
+        values = _interval_log_returns(bars, name=symbol)
         if len(values) >= 100:
             series[symbol] = values
         else:
@@ -630,7 +638,7 @@ def decompose_portfolio_risk(  # noqa: C901
         returns_available,
         alpha=alpha,
     )
-    standardized = standardized.tail(int(request.lookback)).copy()
+    standardized = standardized.loc[standardized.index.isin(returns.index)]
     ewma_vol = current_vol.copy()
     if request.method == "bootstrap_historical":
         standardized = returns.copy()
@@ -665,10 +673,17 @@ def decompose_portfolio_risk(  # noqa: C901
     if proposed_modeled and proposed_sensitivity is not None:
         proposed_idx = standardized.columns.get_loc(proposed_sensitivity[0])
         base_sensitivity_vec[proposed_idx] -= proposed_sensitivity[1]
+    window_starts = {}
     for horizon in request.horizon_bars:
-        max_start = len(standardized) - horizon
+        available = _contiguous_window_starts(standardized.index, horizon)
+        if len(available) < 2:
+            return _portfolio_error(
+                "Insufficient contiguous return windows for the requested horizon.",
+                "insufficient_data", horizon_bars=horizon, horizon_windows_available=len(available),
+            )
+        window_starts[horizon] = available
         rng = np.random.default_rng([request.seed, horizon - 1])
-        starts = rng.integers(0, max_start + 1, size=request.simulations)
+        starts = available[rng.integers(0, len(available), size=request.simulations)]
         scenario_returns = _bootstrap_window_sums(
             standardized_values,
             starts,
@@ -710,7 +725,7 @@ def decompose_portfolio_risk(  # noqa: C901
                 ),
                 "confidence": confidence,
                 "calibration_observations": int(len(standardized)),
-                "horizon_windows_available": int(max_start + 1),
+                "horizon_windows_available": len(available),
                 "var": var_value,
                 "cvar": after_es,
                 **(
@@ -745,7 +760,8 @@ def decompose_portfolio_risk(  # noqa: C901
         if request.method == "filtered_historical":
             horizon_vol = ewma_vol * math.sqrt(float(horizon))
         else:
-            horizon_vol = returns.rolling(int(horizon)).sum().std(ddof=1)
+            ends = window_starts[horizon] + horizon - 1
+            horizon_vol = returns.rolling(int(horizon)).sum().iloc[ends].std(ddof=1)
         horizon_vol = horizon_vol.reindex(standardized.columns).fillna(0.0)
         signed_loading = float(
             np.dot(sensitivity_vec, horizon_vol.to_numpy(dtype=float))
@@ -865,8 +881,8 @@ def decompose_portfolio_risk(  # noqa: C901
             "The proposed trade could not be priced and was omitted from portfolio "
             "scenarios; incremental CVaR is unavailable."
         )
-    data_start = format_epoch_utc(float(returns.index[0]))
-    data_end = format_epoch_utc(float(returns.index[-1]))
+    data_start = format_epoch_utc(float(returns.index[0][1]))
+    data_end = format_epoch_utc(float(returns.index[-1][1]))
     model_context.update(
         {
             "aligned_returns": len(returns),

@@ -207,6 +207,23 @@ def _log_close_returns(bars: pd.DataFrame, *, name: Optional[str] = None) -> pd.
     )
 
 
+def _interval_log_returns(bars: pd.DataFrame, *, name: str) -> pd.Series:
+    """Identify a return by both bar clocks and exclude known rejected candles."""
+    if bars.empty:
+        return pd.Series(dtype=float, name=name)
+    values = _log_close_returns(bars, name=name)
+    times = values.index.to_numpy()
+    values = values.iloc[1:].copy()
+    values.index = pd.MultiIndex.from_arrays([times[:-1], times[1:]], names=["start", "end"])
+    rejected = bars.attrs.get("invalid_candle_epochs", ())
+    if rejected:
+        # Broker closures are legitimate gaps; a discarded bar between two
+        # prices is explicit evidence that this is not a one-bar change.
+        counts = np.searchsorted(np.sort(rejected), times)
+        values = values[np.diff(counts) == 0]
+    return values.dropna()
+
+
 
 def _round_execution_stat(value: Any, *, significant_digits: int = 6) -> Any:
     """Remove binary float tails from derived execution statistics."""

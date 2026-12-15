@@ -122,3 +122,32 @@ def test_portfolio_isolates_unusable_return_histories(portfolio, monkeypatch, pa
     assert failures[0]["stage"] == "return_history"
     if failure != "read":
         assert failures[0]["returns_available"] == 99
+
+
+@pytest.mark.parametrize("method", ["bootstrap_historical", "filtered_historical"])
+def test_multi_asset_scenarios_match_both_clocks_and_never_bridge_omissions(portfolio, monkeypatch, method):
+    original = portfolio_risk._rates
+    portfolio.positions_get = lambda: [{"symbol": symbol, "type": 0, "volume": 1} for symbol in ("A", "B")]
+
+    def history(gateway, symbol, timeframe, count):
+        bars = original(gateway, symbol, timeframe, count)
+        return bars.drop(bars.index[-50]) if symbol == "B" else bars
+
+    monkeypatch.setattr(portfolio_risk, "_rates", history)
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(lookback=200, method=method, horizon_bars=[1, 3], confidence=[0.95]), portfolio,
+    )
+    # Neither the absent bar nor the mismatched interval immediately after it belongs in the join.
+    assert result["model_context"]["aligned_returns_available"] == 252
+    assert [row["horizon_windows_available"] for row in result["risk"]] == [200, 196]
+
+
+def test_portfolio_requires_contiguous_windows_despite_enough_individual_returns(portfolio, monkeypatch):
+    bars = portfolio_risk._rates(portfolio, "EURUSD", "H1", 500)
+    bars.attrs["invalid_candle_epochs"] = tuple(bars["time"].iloc[::2] + 1)
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(lookback=200, method="bootstrap_historical", horizon_bars=[2]), portfolio,
+    )
+    assert result["error_code"] == "insufficient_data"
+    assert result["horizon_windows_available"] == 0
