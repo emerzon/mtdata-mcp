@@ -129,3 +129,21 @@ def test_live_snapshot_does_not_skip_delayed_trades_or_repeat_volume():
     ticks._refresh_market_state(**kwargs)
     assert [row["volume"] for row in market._activity_ticks(state["TEST"])] == [2, 2, 100]
     assert len(state["TEST"]["ticks"]) == 3
+
+
+@pytest.mark.parametrize("bad", [None, -1, float("inf"), True, "bad"])
+def test_volume_spike_uses_one_complete_source_for_current_and_baseline(bad):
+    rows = [{"volume_real": 1, "volume": 1, "flags": 24} for _ in range(6)]
+    rows[-1].update(volume=10, volume_real=200)
+    spec = dict(type="volume_spike", symbol="T", window={"kind": "ticks", "value": 2},
+                baseline_window={"kind": "ticks", "value": 3}, threshold_mode="ratio_to_baseline",
+                threshold_value=3, source="auto")
+    rows[0]["volume_real"] = bad  # outside the requested baseline
+    assert market._evaluate_volume_spike(spec, {"ticks": rows})["observed"]["volume_source"] == "volume_real"
+    rows[1]["volume_real"] = bad
+    result = market._evaluate_volume_spike(spec, {"ticks": rows})
+    assert result["observed"]["volume_source"] == "volume"
+    assert result["observed"]["ratio"] == 5.5
+    spec["source"] = "volume_real"
+    assert market._evaluate_volume_spike(spec, {"ticks": rows}) is None
+    assert ticks._volume_metric_for_ticks(rows, source="volume_real") is None

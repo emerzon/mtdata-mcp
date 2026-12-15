@@ -30,9 +30,12 @@ from mtdata.core.data.wait_events.ticks import (
     _resolve_market_volume_source,
     _row_int,
     _row_value,
+    _slice_ticks_from_epoch,
     _spread_baseline_samples,
+    _tick_instant,
     _tick_price,
     _volume_baseline_samples,
+    _volume_metric_for_ticks,
     _zscore,
 )
 
@@ -214,7 +217,16 @@ def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[D
     if not ticks:
         return None
 
-    volume_source = _resolve_market_volume_source(ticks, preferred=spec["source"], window_kind=spec["window"]["kind"])
+    # A longer watcher on the same symbol must not affect source selection.
+    window_kind = spec["window"]["kind"]
+    span = spec["window"]["value"] + spec["baseline_window"]["value"]
+    if window_kind == "ticks":
+        ticks = ticks[-int(span):]
+    else:
+        ticks = _slice_ticks_from_epoch(ticks, start_epoch=_tick_instant(ticks[-1]) - span * 60)
+    volume_source = _resolve_market_volume_source(ticks, preferred=spec["source"], window_kind=window_kind)
+    if volume_source != "tick_count" and _volume_metric_for_ticks(ticks, source=volume_source) is None:
+        return None
     current_volume = _current_volume_metric(spec, ticks, source=volume_source)
     if current_volume is None:
         return None

@@ -477,18 +477,10 @@ def _resolve_market_volume_source(
     if preferred != "auto":
         return str(preferred)
     trade_ticks = [tick for tick in ticks if is_mt5_trade_event(tick.get("flags"))]
-    has_real = any(
-        _finite_number(tick.get("volume_real")) not in (None, 0.0)
-        for tick in trade_ticks
-    )
-    if has_real:
-        return "volume_real"
-    has_volume = any(
-        _finite_number(tick.get("volume")) not in (None, 0.0)
-        for tick in trade_ticks
-    )
-    if has_volume:
-        return "volume"
+    for source in ("volume_real", "volume"):
+        total = _trade_volume_total(trade_ticks, source=source)
+        if total is not None and total > 0:
+            return source
     if window_kind == "minutes":
         return "tick_count"
     return "volume"
@@ -565,16 +557,17 @@ def _volume_metric_for_ticks(ticks: List[Dict[str, Any]], *, source: str) -> Opt
     if source == "tick_count":
         return float(len(ticks))
     trade_ticks = [tick for tick in ticks if is_mt5_trade_event(tick.get("flags"))]
-    if not trade_ticks:
-        return 0.0
-    if source == "volume_real":
-        values = [_finite_number(tick.get("volume_real")) for tick in trade_ticks]
-    else:
-        values = [_finite_number(tick.get("volume")) for tick in trade_ticks]
-    clean = [float(value) for value in values if value is not None]
-    if not clean:
-        return None
-    return float(sum(clean))
+    return _trade_volume_total(trade_ticks, source=source)
+
+
+def _trade_volume_total(trades: List[Dict[str, Any]], *, source: str) -> Optional[float]:
+    total = 0.0
+    for tick in trades:
+        value = _row_float(tick, source)
+        if value is None or value < 0:
+            return None
+        total += value
+    return total if math.isfinite(total) else None
 
 def _current_spread_metric(spec: Dict[str, Any], ticks: List[Dict[str, Any]]) -> Optional[float]:
     current_window = _window_ticks(ticks, spec["window"])
