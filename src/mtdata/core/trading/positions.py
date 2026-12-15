@@ -459,10 +459,7 @@ def _attach_open_position_protection_summary(out: Dict[str, Any]) -> None:
         return
 
     def _missing(value: Any) -> bool:
-        try:
-            return value is None or math.isclose(float(value), 0.0, abs_tol=1e-12)
-        except (TypeError, ValueError):
-            return True
+        return positive_quote_value(value) is None
 
     rows = [item for item in items if isinstance(item, dict)]
     without_sl = sum(1 for item in rows if _missing(item.get("sl")))
@@ -791,12 +788,14 @@ def _trade_history_deal_net_pnl(row: Dict[str, Any]) -> Optional[float]:
 
 
 def _round_trade_price_value(value: Any) -> Any:
+    if isinstance(value, bool):
+        return None
     try:
         numeric = float(value)
-    except Exception:
-        return value
+    except (TypeError, ValueError, OverflowError):
+        return None
     if not math.isfinite(numeric):
-        return value
+        return None
     return float(f"{numeric:.12g}")
 
 
@@ -822,12 +821,7 @@ def _round_trade_money_fields(row: Dict[str, Any]) -> Dict[str, Any]:
         if key_text in _TRADE_MONEY_FIELDS:
             out[key] = _round_trade_money_value(value)
         elif key_text in {"sl", "tp"}:
-            rounded = _round_trade_price_value(value)
-            try:
-                is_unset = math.isclose(float(rounded), 0.0, abs_tol=1e-12)
-                out[key] = None if is_unset else rounded
-            except (TypeError, ValueError):
-                out[key] = rounded
+            out[key] = _round_trade_price_value(positive_quote_value(value))
         elif key_text in _TRADE_PRICE_FIELDS:
             out[key] = _round_trade_price_value(value)
         elif key_text in _TRADE_MILLISECOND_TIME_FIELDS:

@@ -138,3 +138,15 @@ def test_missing_or_overflowing_mark_preserves_measured_contract_units(mark):
     positions._attach_open_position_quote_context({"items": [row]}, gateway, now_epoch=1001, account_currency="USD")
     assert row["contract_units"] == 10.
     assert row.get("notional_account") is row.get("notional_quote") is None
+
+
+@pytest.mark.parametrize("bad", [True, -1., "bad", float("inf"), float("nan")])
+def test_public_position_projection_cannot_turn_invalid_prices_into_protection_or_exposure(bad):
+    rows = _read([{"ticket": 1, "sl": bad, "tp": bad, "price_current": bad, "volume": 1.}])
+    payload = positions._normalize_trade_read_output(rows, request=TradeGetOpenRequest(), kind="open_positions")
+    positions._attach_open_position_protection_summary(payload)
+    row = payload["items"][0]
+    positions._attach_position_exposure(row, SimpleNamespace(trade_contract_size=10., currency_profit="USD"), "USD")
+    assert row["sl"] is row["tp"] is None
+    assert payload["protection_summary"]["fully_unprotected_positions"] == 1
+    assert "notional_account" not in row
