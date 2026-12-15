@@ -876,7 +876,6 @@ def outliers_detect(
             }
         gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
         gateway.ensure_connection()
-        price_precision = _outlier_price_precision(gateway, symbol)
         frame, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
@@ -887,6 +886,7 @@ def outliers_detect(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
+        price_precision = _outlier_price_precision(gateway, frame.attrs.get("symbol", symbol))
         data: Dict[str, pd.Series] = {"return": _diagnostic_series(frame, "return", allow_gaps=True).abs()}
         epochs = pd.to_numeric(frame["time"], errors="coerce") if "time" in frame.columns else None
         expected_bar_seconds = TIMEFRAME_SECONDS.get(str(timeframe).strip().upper())
@@ -1137,10 +1137,11 @@ def volatility_term_structure(
         close = pd.to_numeric(frame["close"], errors="coerce")
         returns = np.log(close.where(close > 0)).diff().replace([np.inf, -np.inf], np.nan)
         observed_times = frame["time"] if "time" in frame else None
+        resolved_symbol = frame.attrs.get("symbol", symbol)
         timeframe_seconds = TIMEFRAME_SECONDS.get(str(timeframe).strip().upper())
         intraday = bool(timeframe_seconds and float(timeframe_seconds) < 86400.0)
         bpy, annualization_basis = (
-            annualization_context(timeframe, symbol, observed_times=observed_times)
+            annualization_context(timeframe, resolved_symbol, observed_times=observed_times)
             if annualize
             else (float("nan"), "not_annualized")
         )
@@ -1265,8 +1266,8 @@ def volatility_term_structure(
         if annualize:
             out["bars_per_year"] = round(float(bpy), 4) if math.isfinite(bpy) else None
             sessions_per_year = (
-                365 if is_probably_crypto_symbol(symbol)
-                else 260 if is_probably_forex_symbol(symbol)
+                365 if is_probably_crypto_symbol(resolved_symbol)
+                else 260 if is_probably_forex_symbol(resolved_symbol)
                 else 252
             )
             if intraday and math.isfinite(bpy):

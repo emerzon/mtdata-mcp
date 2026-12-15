@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from mtdata.core import diagnostics
@@ -32,6 +34,23 @@ def test_diagnostics_preserve_unresolved_symbol_error():
         _, error = diagnostics._fetch_diagnostic_bars("MISSING", "H1", 2)
     assert error == "Symbol MISSING not found"
     fetch.assert_not_called()
+
+
+def test_diagnostics_use_the_history_symbol_for_precision_and_session_economics():
+    frame = pd.DataFrame({"time": np.arange(120) * 3600, "close": np.linspace(100, 110, 120)})
+    frame.attrs.update(symbol="BTCUSD", symbol_input="ALIAS")
+    with (
+        patch.object(diagnostics, "create_mt5_gateway") as gateway,
+        patch.object(diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None)),
+    ):
+        gateway.return_value.symbol_info.return_value = SimpleNamespace(digits=3)
+        outliers = diagnostics.outliers_detect.__wrapped__("ALIAS", score_fields="return")
+        cone = diagnostics.volatility_term_structure.__wrapped__("ALIAS", horizons="2")
+    gateway.return_value.symbol_info.assert_called_once_with("BTCUSD")
+    assert outliers["price_precision"] == 3
+    assert cone["symbol"] == "BTCUSD" and cone["symbol_input"] == "ALIAS"
+    assert cone["sessions_per_year"] == 365
+    assert cone["annualization_basis"] == "365_calendar_days_24h_crypto"
 
 
 def test_diagnostic_history_orders_numeric_epochs_and_keeps_last_revision():
