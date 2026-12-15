@@ -6,7 +6,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from ...utils.coercion import coerce_optional_bool
+from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.quote import (
     enforce_quote_execution_readiness,
@@ -230,7 +230,7 @@ def _account_type_fields(trade_mode: Optional[str]) -> Dict[str, Any]:
 
 def _retcode_name(mt5: Any, retcode: Any) -> Optional[str]:
     try:
-        ret = int(retcode)
+        ret = exact_integer(retcode)
     except Exception:
         return None
     try:
@@ -238,7 +238,7 @@ def _retcode_name(mt5: Any, retcode: Any) -> Optional[str]:
             if not attr.startswith("TRADE_RETCODE_"):
                 continue
             try:
-                if int(getattr(mt5, attr)) == ret:
+                if exact_integer(getattr(mt5, attr)) == ret:
                     return attr
             except Exception:
                 continue

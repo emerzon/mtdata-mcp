@@ -9,7 +9,7 @@ from ...shared.market_units import (
     snap_to_increment,
 )
 from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
-from ...utils.coercion import coerce_finite_float, coerce_scalar
+from ...utils.coercion import coerce_finite_float, coerce_scalar, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_LIVE_SECONDS
 from ...utils.quote import tick_age_error, tick_clock_reference, tick_value
@@ -313,20 +313,9 @@ def _validate_deviation(deviation: Union[int, float]) -> Tuple[Optional[int], Op
 def _safe_int_attr(obj: Any, name: str, default: int) -> int:
     """Safely coerce an object attribute to an integer fallback."""
     try:
-        value = getattr(obj, name)
+        return exact_integer(getattr(obj, name))
     except Exception:
         return default
-    if value is None or isinstance(value, bool):
-        return default
-    if not isinstance(value, (int, float, str)):
-        return default
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(numeric) or not numeric.is_integer():
-        return default
-    return int(numeric)
 
 
 def _safe_float_attr(obj: Any, name: str, default: Optional[float] = 0.0) -> Optional[float]:
@@ -443,7 +432,7 @@ def _retcode_is_accepted(
     try:
         if accepted_codes is None:
             accepted_codes = _trade_accepted_codes(mt5)
-        return int(retcode) in accepted_codes
+        return exact_integer(retcode) in accepted_codes
     except Exception:
         return False
 
@@ -451,7 +440,7 @@ def _retcode_is_accepted(
 def _trade_execution_status(mt5: Any, retcode: Any) -> str:
     """Classify an accepted MT5 response without overstating completion."""
     try:
-        value = int(retcode)
+        value = exact_integer(retcode)
     except Exception:
         return "rejected"
     if value == _safe_int_attr(mt5, "TRADE_RETCODE_DONE", 10009):
