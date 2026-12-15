@@ -12,6 +12,7 @@ from mtdata.analytics.requests import PortfolioRiskDecomposeRequest
 
 @pytest.fixture
 def portfolio(monkeypatch):
+    monkeypatch.setattr("mtdata.utils.market_metadata.closed_session_context", lambda *_, **kw: None)
     bars = pd.DataFrame({
         "time": 1700000000 + np.arange(500) * 3600,
         "close": np.exp(np.random.default_rng(13).normal(0, 0.01, 500).cumsum()),
