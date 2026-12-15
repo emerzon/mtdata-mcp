@@ -72,3 +72,28 @@ def test_direction_cannot_be_confirmed_by_truncated_or_inverted_intervals(lower,
     context = result["forecast_vs_last_price"]
     assert context["direction_actionable"] is False
     assert context["direction_interval_basis"] == "not_comparable"
+
+
+@pytest.mark.parametrize("override", [
+    {"forecast_price": [101, None, 103]}, {"forecast_price": [101, True, 103]},
+    {"forecast_price": [101, 0, 103]}, {"last_price": True}, {"last_price": 1e-310},
+    {"forecast_time": [1, 1, 3]}, {"forecast_epoch": [3, 2, 1]}, {"forecast_time": ["invalid"] * 3},
+    {"horizon": 4}, {"direction_threshold_pct": False}, {"truncated": True},
+])
+def test_unverified_forecast_path_cannot_retain_actionable_metadata(override):
+    result = _annotate_forecast_generate_quality({
+        "last_price": 100, "forecast_price": [101, 102, 103], "ci_status": "available",
+        "lower_price": [100, 101, 102], "upper_price": [102, 103, 104],
+        "forecast_vs_last_price": {"direction_actionable": True, "direction": "bullish"},
+        **override,
+    })
+    assert "forecast_vs_last_price" not in result
+    assert result["signal_status"] == "not_actionable"
+
+
+def test_band_that_misses_an_earlier_point_does_not_confirm_direction():
+    result = _annotate_forecast_generate_quality({
+        "last_price": 100, "forecast_price": [101, 103], "ci_status": "available",
+        "lower_price": [102, 102], "upper_price": [103, 104],
+    })
+    assert result["forecast_vs_last_price"]["direction_actionable"] is False

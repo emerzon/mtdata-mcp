@@ -8,8 +8,9 @@ from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
 from mtdata.forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_history_blocked,
-    terminal_price_interval,
+    matches_forecast_horizon,
 )
+from mtdata.forecast.observations import aligned_forecast_steps, forecast_price_interval
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
 from mtdata.shared.output_contract import attach_collection_contract
@@ -17,6 +18,7 @@ from mtdata.utils.coercion import coerce_finite_float as _finite_float
 from mtdata.utils.coercion import round_finite
 from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
+from mtdata.utils.quote import positive_quote_value
 from mtdata.utils.time import parse_iso_utc
 
 _FORECAST_DIRECTION_MIN_THRESHOLD_PCT = 0.05
@@ -615,27 +617,34 @@ def _gate_barrier_optimize_live_readiness(payload: Dict[str, Any]) -> None:
 
 
 def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    last_price = _finite_float(payload.get("last_price"))
+    last_price = positive_quote_value(payload.get("last_price"))
     prices = payload.get("forecast_price")
     if last_price is None or not isinstance(prices, list) or not prices:
         return None
-    first_forecast = _finite_float(prices[0])
-    horizon_forecast = _finite_float(prices[-1])
-    if first_forecast is None or horizon_forecast is None:
+    if (
+        payload.get("success", True) is not True or payload.get("error") or payload.get("truncated")
+        or not matches_forecast_horizon(payload, len(prices))
+        or not aligned_forecast_steps(payload, len(prices), payload.get("forecast"))
+    ):
         return None
+    path = [positive_quote_value(value) for value in prices]
+    if None in path:
+        return None
+    first_forecast, horizon_forecast = path[0], path[-1]
     first_delta = first_forecast - last_price
     horizon_delta = horizon_forecast - last_price
     digits = _forecast_price_digits(payload)
     delta_digits = digits if digits is not None else 6
-    first_delta_pct = None
-    horizon_delta_pct = None
-    if last_price:
-        first_delta_pct = first_delta / last_price * 100.0
-        horizon_delta_pct = horizon_delta / last_price * 100.0
+    first_delta_pct = _finite_float(first_delta / last_price * 100.0)
+    horizon_delta_pct = _finite_float(horizon_delta / last_price * 100.0)
+    if first_delta_pct is None or horizon_delta_pct is None:
+        return None
     threshold_pct = _finite_float(payload.get("direction_threshold_pct"))
+    if isinstance(payload.get("direction_threshold_pct"), bool):
+        return None
     if threshold_pct is None or threshold_pct < _FORECAST_DIRECTION_MIN_THRESHOLD_PCT:
         threshold_pct = _FORECAST_DIRECTION_MIN_THRESHOLD_PCT
-    if horizon_delta_pct is not None and abs(horizon_delta_pct) <= threshold_pct:
+    if abs(horizon_delta_pct) <= threshold_pct:
         direction = "neutral"
     elif horizon_delta > 0:
         direction = "bullish"
@@ -652,9 +661,8 @@ def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
         "first_step_delta": float(round(first_delta, delta_digits)),
         "horizon_delta": float(round(horizon_delta, delta_digits)),
     }
-    if first_delta_pct is not None and horizon_delta_pct is not None:
-        out["first_step_delta_pct"] = float(round(first_delta_pct, 4))
-        out["horizon_delta_pct"] = float(round(horizon_delta_pct, 4))
+    out["first_step_delta_pct"] = float(round(first_delta_pct, 4))
+    out["horizon_delta_pct"] = float(round(horizon_delta_pct, 4))
     return out
 
 
@@ -724,7 +732,10 @@ def _annotate_forecast_direction_interval(
         return
 
     last_price = _finite_float(payload.get("last_price"))
-    bounds = terminal_price_interval(lower_prices, upper_prices, steps=len(payload["forecast_price"]))
+    try:
+        bounds = forecast_price_interval(payload, [float(v) for v in payload["forecast_price"]])
+    except ValueError:
+        bounds = None
     if last_price is None or bounds is None:
         price_context["direction_interval_excludes_last_price"] = None
         price_context["direction_interval_basis"] = "not_comparable"
@@ -853,6 +864,9 @@ def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, An
             "percent (1.0 = 1%)",
         )
         out["units"] = units
+    elif "forecast_price" in out and "last_price" in out:
+        out.pop("forecast_vs_last_price", None)
+        out["signal_status"] = "not_actionable"
     if path_flatness:
         out.update(path_flatness)
         out.setdefault("point_forecast_mode", "flat_model_path")

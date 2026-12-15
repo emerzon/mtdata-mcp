@@ -481,7 +481,7 @@ def test_forecast_generate_defaults_to_compact_payload(monkeypatch):
             "forecast_from": {"time": "t0", "anchor": "last_observation"},
             "forecast_anchor": "next_timeframe_bar_after_last_observation",
             "forecast_step_seconds": 3600,
-            "forecast_time": ["t1", "t2", "t3"],
+            "forecast_time": ["1970-01-01T00:00:01Z", "1970-01-01T00:00:02Z", "1970-01-01T00:00:03Z"],
             "forecast_price": [1.0, 1.1, 1.2],
             "forecast_epoch": [1.0, 2.0, 3.0],
             "last_price": 1.05,
@@ -546,9 +546,9 @@ def test_forecast_generate_defaults_to_compact_payload(monkeypatch):
     assert "forecast_time" not in out
     assert "forecast_price" not in out
     assert out["forecast"] == [
-        {"time": "t1", "value": 1.0},
-        {"time": "t2", "value": 1.1},
-        {"time": "t3", "value": 1.2},
+        {"time": "1970-01-01T00:00:01Z", "value": 1.0},
+        {"time": "1970-01-01T00:00:02Z", "value": 1.1},
+        {"time": "1970-01-01T00:00:03Z", "value": 1.2},
     ]
     assert "series" not in out
     assert "collection_kind" not in out
@@ -923,7 +923,7 @@ def test_forecast_generate_rounds_price_outputs_to_symbol_digits(monkeypatch):
             "method": kwargs["method"],
             "horizon": kwargs["horizon"],
             "quantity": kwargs["quantity"],
-            "forecast_time": ["t1", "t2"],
+            "forecast_time": ["2026-01-01T01:00Z", "2026-01-01T02:00Z"],
             # Span more than one tick so path-flatness does not suppress direction.
             "forecast_price": [1.1731445723463942, 1.1741467944693543],
             "last_price": 1.17266,
@@ -953,8 +953,8 @@ def test_forecast_generate_rounds_price_outputs_to_symbol_digits(monkeypatch):
     assert out["signal_status"] == "not_actionable"
     assert "forecast_price" not in out
     assert out["forecast"] == [
-        {"time": "t1", "value": 1.17314},
-        {"time": "t2", "value": 1.17415},
+        {"time": "2026-01-01T01:00Z", "value": 1.17314},
+        {"time": "2026-01-01T02:00Z", "value": 1.17415},
     ]
     assert "series" not in out
 
@@ -969,7 +969,7 @@ def test_forecast_generate_compact_flags_flat_theta_display(monkeypatch):
             "method": kwargs["method"],
             "horizon": kwargs["horizon"],
             "quantity": kwargs["quantity"],
-            "forecast_time": ["t1", "t2", "t3"],
+            "forecast_time": ["2026-01-01T01:00Z", "2026-01-01T02:00Z", "2026-01-01T03:00Z"],
             "forecast_price": [1.168361, 1.168362, 1.168363],
             "last_price": 1.16317,
             "last_price_source": "candle_close",
@@ -982,9 +982,9 @@ def test_forecast_generate_compact_flags_flat_theta_display(monkeypatch):
 
     assert "forecast_price" not in out
     assert out["forecast"] == [
-        {"time": "t1", "value": 1.16836},
-        {"time": "t2", "value": 1.16836},
-        {"time": "t3", "value": 1.16836},
+        {"time": "2026-01-01T01:00Z", "value": 1.16836},
+        {"time": "2026-01-01T02:00Z", "value": 1.16836},
+        {"time": "2026-01-01T03:00Z", "value": 1.16836},
     ]
     assert "forecast_summary" not in out
     assert "theta_signal" not in out
@@ -1013,7 +1013,7 @@ def test_forecast_generate_compact_flags_one_tick_flat_path(monkeypatch):
             "method": kwargs["method"],
             "horizon": kwargs["horizon"],
             "quantity": kwargs["quantity"],
-            "forecast_time": ["t1", "t2", "t3", "t4", "t5"],
+            "forecast_time": [f"2026-01-01T0{i}:00Z" for i in range(1, 6)],
             "forecast_price": [1.16426, 1.16426, 1.16427, 1.16427, 1.16427],
             "last_price": 1.16505,
             "digits": 5,
@@ -1099,7 +1099,7 @@ def test_forecast_generate_full_flags_flat_theta_display(monkeypatch):
             "method": kwargs["method"],
             "horizon": kwargs["horizon"],
             "quantity": kwargs["quantity"],
-            "forecast_time": ["t1", "t2", "t3"],
+            "forecast_time": [f"2026-01-01T0{i}:00Z" for i in range(1, 4)],
             "forecast_price": [1.168361, 1.168362, 1.168363],
             "last_price": 1.16317,
             "digits": 5,
@@ -1134,7 +1134,7 @@ def test_forecast_generate_compact_nests_available_ci(monkeypatch):
             "method": kwargs["method"],
             "horizon": kwargs["horizon"],
             "quantity": kwargs["quantity"],
-            "forecast_time": ["t1", "t2"],
+            "forecast_time": ["2026-01-01T01:00Z", "2026-01-01T02:00Z"],
             "forecast_bar_states": ["forming", "future"],
             "forecast_price": [100.0, 101.0],
             "lower_price": [99.0, 99.5],
@@ -1184,14 +1184,14 @@ def test_forecast_generate_compact_nests_available_ci(monkeypatch):
     assert "forecast_price" not in out
     assert out["forecast"] == [
         {
-            "time": "t1",
+            "time": "2026-01-01T01:00Z",
             "bar_state": "forming",
             "value": 100.0,
             "lower_price": 99.0,
             "upper_price": 101.0,
         },
         {
-            "time": "t2",
+            "time": "2026-01-01T02:00Z",
             "bar_state": "future",
             "value": 101.0,
             "lower_price": 99.5,
@@ -1222,7 +1222,7 @@ def test_forecast_generate_keeps_direction_when_horizon_interval_confirms_it():
             "method": "arima",
             "horizon": 2,
             "quantity": "price",
-            "forecast_time": ["t1", "t2"],
+            "forecast_time": ["2026-01-01T01:00Z", "2026-01-01T02:00Z"],
             "forecast_price": [100.5, 101.0],
             "lower_price": [99.5, 100.4],
             "upper_price": [101.0, 102.0],
@@ -1483,7 +1483,7 @@ def test_forecast_generate_summary_is_endpoints_not_compact_clone(monkeypatch):
             "method": kwargs["method"],
             "horizon": kwargs["horizon"],
             "quantity": kwargs["quantity"],
-            "forecast_time": ["t1", "t2", "t3"],
+            "forecast_time": [f"2026-01-01T0{i}:00Z" for i in range(1, 4)],
             "forecast_price": [1.0, 1.1, 1.2],
             "last_price": 1.05,
             "last_price_source": "candle_close",
@@ -1507,8 +1507,8 @@ def test_forecast_generate_summary_is_endpoints_not_compact_clone(monkeypatch):
     assert "forecast" not in out
     assert "forecast_time" not in out
     assert "forecast_price" not in out
-    assert out["forecast_endpoints"]["start_time"] == "t1"
-    assert out["forecast_endpoints"]["end_time"] == "t3"
+    assert out["forecast_endpoints"]["start_time"] == "2026-01-01T01:00Z"
+    assert out["forecast_endpoints"]["end_time"] == "2026-01-01T03:00Z"
     assert out["forecast_endpoints"]["start_value"] == 1.0
     assert out["forecast_endpoints"]["end_value"] == 1.2
     assert "forecast_vs_last_price" in out
