@@ -435,9 +435,9 @@ def analyze_execution_quality(  # noqa: C901
     eligible_deals = []
     for deal in deals:
         side = _deal_side(deal, gateway)
-        volume = float(deal.get("volume") or 0.0)
+        volume = coerce_finite_float(deal.get("volume"))
         symbol = str(deal.get("symbol") or "").strip()
-        if side is None or volume <= 0 or not symbol:
+        if side is None or volume is None or volume <= 0 or not symbol:
             skipped["non_trade"] += 1
             continue
         if request.side and side != request.side:
@@ -457,6 +457,7 @@ def analyze_execution_quality(  # noqa: C901
             skipped["outside_window"] += 1
             continue
         deal["fill_epoch"] = fill_epoch
+        deal["volume"] = volume
         eligible_deals.append(deal)
 
     eligible_deals.sort(
@@ -483,24 +484,19 @@ def analyze_execution_quality(  # noqa: C901
         order = order_by_ticket.get(order_ticket)
         if not order:
             continue
-        try:
-            volume = float(deal.get("volume") or 0.0)
-            initial_volume = float(order.get("volume_initial") or 0.0)
-        except (TypeError, ValueError):
-            continue
-        if volume <= 0.0 or initial_volume <= 0.0:
+        initial_volume = coerce_finite_float(order.get("volume_initial"))
+        if initial_volume is None or initial_volume <= 0.0:
             continue
         state = order_fill_totals.setdefault(
             order_ticket,
             {"filled_volume": 0.0, "initial_volume": initial_volume},
         )
-        state["filled_volume"] += volume
-        state["initial_volume"] = max(state["initial_volume"], initial_volume)
+        state["filled_volume"] += deal["volume"]
         order_completion_deals += 1
     for deal in eligible_deals:
         processed_candidates += 1
         side = _deal_side(deal, gateway)
-        volume = float(deal.get("volume") or 0.0)
+        volume = deal["volume"]
         symbol = str(deal.get("symbol") or "").strip()
         order = order_by_ticket.get(int(deal.get("order") or 0), {})
         fill_epoch = deal["fill_epoch"]
@@ -590,7 +586,7 @@ def analyze_execution_quality(  # noqa: C901
             else:
                 markouts[str(horizon)] = None
                 skipped["missing_markout"] += 1
-        initial_volume = float(order.get("volume_initial") or volume)
+        initial_volume = coerce_finite_float(order.get("volume_initial"))
         order_to_fill_duration_ms = (
             round(fill_epoch * 1000.0) - round(setup_epoch * 1000.0)
             if setup_epoch is not None
@@ -639,7 +635,10 @@ def analyze_execution_quality(  # noqa: C901
                 "market_fill_latency" if is_market_order else "pending_time_to_fill"
             ),
             "is_market_order": is_market_order,
-            "deal_fill_ratio": min(1.0, volume / initial_volume) if initial_volume > 0 else None,
+            "deal_fill_ratio": (
+                min(1.0, volume / initial_volume)
+                if initial_volume is not None and initial_volume > 0 else None
+            ),
             "commission": commission,
             "fee": fee,
             "commission_fee_net_cash": commission_fee_net_cash,

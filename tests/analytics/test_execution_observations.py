@@ -15,7 +15,10 @@ def _fill(ticket, **changes):
     }
 
 
-def _analyze(deals, *, order=None, ticks=(), profit=1.0, **request):
+def _analyze(deals, *, order=None, ticks=None, profit=1.0, **request):
+    if ticks is None:
+        # A populated chunk outside the quote window avoids empty-feed retries.
+        ticks = [{"time": START + 30, "bid": 99, "ask": 100}]
     gateway = SimpleNamespace(
         history_deals_get=lambda *args: deals,
         history_orders_get=lambda *args: [{
@@ -88,3 +91,12 @@ def test_bad_fill_price_cannot_displace_a_valid_observation_or_corrupt_shortfall
     assert fill["deal_ticket"] == 1
     assert "execution_shortfall_currency_estimate" not in fill
     assert result["summary"]["slippage_bps"]["mean"] == pytest.approx(100)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "invalid", 0, None])
+def test_missing_order_volume_does_not_imply_a_complete_fill(bad):
+    result = _analyze([_fill(1), _fill(2, volume=bad)], order={"volume_initial": bad})
+    assert result["summary"]["orders_evaluated_for_partial_fills"] == 0
+    assert result["summary"]["partial_fill_pct"] is None
+    assert result["summary"]["fills"] == 1
+    assert result["items"][0]["deal_fill_ratio"] is None
