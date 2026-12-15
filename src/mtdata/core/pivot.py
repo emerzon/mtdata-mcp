@@ -1354,7 +1354,7 @@ def support_resistance_levels(  # noqa: C901
                 result["current_price_as_of"] = reference_quote_as_of
                 result["current_price_time_basis"] = "quote_time"
             else:
-                result["current_price_as_of"] = result.get("structure_as_of")
+                result.setdefault("current_price_as_of", result.get("structure_as_of"))
                 result["current_price_time_basis"] = "completed_bar_close_time"
             if reference_quote_as_of is not None:
                 result["reference_quote_as_of"] = reference_quote_as_of

@@ -1283,18 +1283,12 @@ def _timeframe_sort_key(timeframe: Any) -> tuple[int, str]:
         return (len(_AUTO_TIMEFRAMES), key)
 
 
-def _pick_first_current_price(results: List[Dict[str, Any]]) -> Optional[float]:
-    for result in results:
-        try:
-            value = result.get("current_price")
-            if value is None:
-                continue
-            out = float(value)
-            if math.isfinite(out):
-                return out
-        except Exception:
-            continue
-    return None
+def _current_price_payload(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Keep the price and its provenance together in timeframe preference order."""
+    return next(
+        (row for row in results if _as_finite_float(row.get("current_price")) is not None),
+        {},
+    )
 
 
 def _current_price_position(
@@ -2456,7 +2450,12 @@ def merge_support_resistance_results(  # noqa: C901
 
     usable_clusters = [cluster for cluster in clusters if int(cluster.get("episodes", cluster.get("touches", 0))) >= max(1, int(min_touches))]
 
-    current_price = _pick_first_current_price(results)
+    price_payload = _current_price_payload(results)
+    current_price = _as_finite_float(price_payload.get("current_price"))
+    price_source = price_payload.get("current_price_source") or "last_completed_bar_close"
+    price_as_of = price_payload.get("current_price_as_of")
+    if price_as_of is None and price_source == "last_completed_bar_close":
+        price_as_of = format_epoch_utc(_payload_close_as_of_epoch(price_payload))
     formatted_levels: List[Dict[str, Any]] = []
     for cluster in usable_clusters:
         zone_weight_sum = float(cluster.get("zone_weight_sum", 0.0))
@@ -2671,12 +2670,9 @@ def merge_support_resistance_results(  # noqa: C901
         ),
         "decay_half_life_bars": None if decay_half_life_bars is None else int(decay_half_life_bars),
         "current_price": None if current_price is None else float(round(current_price, 6)),
-        "current_price_source": str(
-            results[0].get("current_price_source") or "last_completed_bar_close"
-        ),
-        "reference_price_structure": results[0].get(
-            "reference_price_structure"
-        ),
+        "current_price_source": price_source,
+        "current_price_as_of": price_as_of,
+        "reference_price_structure": price_payload.get("reference_price_structure"),
         "window": {
             "start": min(start_values) if start_values else None,
             "end": max(end_values) if end_values else None,

@@ -126,3 +126,16 @@ def test_demark_requires_observed_open_but_classic_uses_only_hlc(broker, update)
     ):
         assert "DeMark" in result["error"]
         assert "open" in result["error"]
+
+
+def test_auto_reference_time_is_independent_of_latest_structure_time(broker):
+    merged = pivot.merge_support_resistance_results([
+        {"timeframe": "M15", "current_price": None, "structure_as_of": "2024-01-01T13:45:00Z"},
+        {"timeframe": "H1", "current_price": 101, "structure_as_of": "2024-01-01T13:00:00Z",
+         "reference_price_structure": 101},
+    ])
+    with patch.object(pivot, "compute_support_resistance_payload", return_value=merged):
+        result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T14:00Z")
+    assert merged["reference_price_structure"] == result["reference_price"] == 101
+    assert result["reference_price_as_of"] == "2024-01-01T13:00:00Z"
+    assert result["analysis_as_of"] == "2024-01-01T13:45:00Z"
