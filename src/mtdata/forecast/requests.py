@@ -119,9 +119,14 @@ def forecast_ci_alpha(value: Any) -> Optional[float]:
 class _PublicForecastRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    @field_validator("horizon", "lookback", "steps", "spacing", mode="before", check_fields=False)
+    @field_validator(
+        "horizon", "lookback", "steps", "spacing", "fast_period", "slow_period",
+        "rsi_length", "max_hold_bars", "population", "generations", "n_trials",
+        "n_jobs", "seed", "top_n", "top_k", "n_sims", "bins",
+        mode="before", check_fields=False,
+    )
     @classmethod
-    def _exact_window(cls, value: Any) -> int | None:
+    def _exact_count(cls, value: Any) -> int | None:
         return None if value is None else exact_integer(value)
 
     @field_validator("ci_alpha", mode="before", check_fields=False)

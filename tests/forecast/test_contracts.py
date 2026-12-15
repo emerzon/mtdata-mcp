@@ -26,6 +26,7 @@ from mtdata.forecast.requests import (
     ForecastOptimizeHintsRequest,
     ForecastTuneGeneticRequest,
     ForecastTuneOptunaRequest,
+    StrategyBacktestRequest,
 )
 
 
@@ -41,6 +42,17 @@ def test_rolling_windows_require_exact_counts_before_coercion(model):
         for value in (True, "2.0000000000000001"):
             with pytest.raises(ValidationError, match=field):
                 model(**{**args, field: value})
+
+
+@pytest.mark.parametrize("model,field", [
+    (StrategyBacktestRequest, "fast_period"), (StrategyBacktestRequest, "max_hold_bars"),
+    (ForecastTuneGeneticRequest, "generations"), (ForecastTuneGeneticRequest, "seed"),
+    (ForecastTuneOptunaRequest, "n_trials"), (ForecastTuneOptunaRequest, "n_jobs"),
+    (ForecastOptimizeHintsRequest, "top_n"),
+])
+def test_strategy_and_search_counts_do_not_accept_flags(model, field):
+    with pytest.raises(ValidationError, match=field):
+        model(symbol="EURUSD", **{field: True})
 
 
 def test_contract_inventory_covers_all_declared_request_surfaces() -> None:
