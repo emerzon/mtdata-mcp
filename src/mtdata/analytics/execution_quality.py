@@ -21,6 +21,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
 )
+from ..utils.coercion import coerce_finite_float
 from ..utils.freshness import (
     format_age_seconds,
 )
@@ -527,9 +528,8 @@ def analyze_execution_quality(  # noqa: C901
         is_market_order = (
             order_type_value is None or order_type_value in market_order_types
         )
-        order_price = float(
-            order.get("price_open") or order.get("price_current") or 0.0
-        )
+        # price_current is a market snapshot, not the submitted order price.
+        order_price = coerce_finite_float(order.get("price_open")) or 0.0
         arrival_quote = None
         arrival_quote_epoch = None
         benchmark_price = None
@@ -568,8 +568,8 @@ def analyze_execution_quality(  # noqa: C901
         elif request.benchmark_fallback == "order_price" and order_price > 0:
             benchmark_price = order_price
             benchmark_source = "order_price_fallback"
-        fill_price = float(deal.get("price") or 0.0)
-        if not benchmark_price or fill_price <= 0:
+        fill_price = coerce_finite_float(deal.get("price"))
+        if not benchmark_price or fill_price is None or fill_price <= 0:
             skipped["unbenchmarked"] += 1
             continue
         benchmark_sources[str(benchmark_source)] += 1
@@ -701,8 +701,9 @@ def analyze_execution_quality(  # noqa: C901
             shortfall = gateway.order_calc_profit(
                 action, symbol, volume, benchmark_price, fill_price
             )
-            if shortfall is not None:
-                item["execution_shortfall_currency_estimate"] = float(shortfall)
+            shortfall_value = coerce_finite_float(shortfall)
+            if shortfall_value is not None:
+                item["execution_shortfall_currency_estimate"] = shortfall_value
         except Exception as exc:
             item["execution_shortfall_error"] = str(exc)
             logger.warning("execution shortfall estimate failed: %s", exc)

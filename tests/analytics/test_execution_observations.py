@@ -73,3 +73,18 @@ def test_subsecond_arrival_quote_and_latency_have_the_same_time_basis():
     fill, = result["items"]
     assert fill["benchmark_time"] == "2024-01-01T12:00:02.999000Z"
     assert fill["order_to_fill_duration_ms"] == 1
+
+
+@pytest.mark.parametrize("price", [None, 0, float("inf"), "unavailable"])
+def test_order_price_benchmark_needs_the_submitted_price(price):
+    result = _analyze([_fill(1)], order={"price_open": price, "price_current": 103})
+    assert result["summary"]["fills"] == 0
+    assert result["data_quality"]["skipped"]["unbenchmarked"] == 1
+
+
+def test_bad_fill_price_cannot_displace_a_valid_observation_or_corrupt_shortfall():
+    result = _analyze([_fill(1), _fill(2, price=float("nan"))], limit=1, profit=float("inf"))
+    fill, = result["items"]
+    assert fill["deal_ticket"] == 1
+    assert "execution_shortfall_currency_estimate" not in fill
+    assert result["summary"]["slippage_bps"]["mean"] == pytest.approx(100)
