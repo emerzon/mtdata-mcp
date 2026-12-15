@@ -1809,6 +1809,22 @@ def _forecast_session_projection_metadata(
     }
 
 
+def _validated_interval_paths(
+    bounds: Any, horizon: int,
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Keep only complete, ordered lower and upper paths in the same units."""
+    if bounds is None:
+        return None
+    try:
+        paths = np.asarray(bounds, dtype=float)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if paths.shape != (2, horizon) or not np.isfinite(paths).all():
+        return None
+    lower, upper = paths
+    return (lower, upper) if np.all(lower <= upper) else None
+
+
 def _attach_reconstructed_price_interval(
     result: Dict[str, Any],
     reconstructed_price_ci: Optional[Tuple[np.ndarray, np.ndarray]],
@@ -2458,6 +2474,13 @@ def forecast_engine(  # noqa: C901
         if forecast_values is None:
             return {"error": f"Method '{method}' returned no forecast values"}
 
+        forecast_values = np.asarray(forecast_values, dtype=float)
+        if forecast_values.shape != (horizon,) or not np.isfinite(forecast_values).all():
+            return {
+                "error": f"Method '{method}' must return exactly {horizon} finite forecast values.",
+                "error_code": "invalid_forecast_path",
+            }
+        ci_values = _validated_interval_paths(ci_values, horizon)
         metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
         if isinstance(features, dict) and features:
             attestation_error = _feature_consumption_attestation_error(
@@ -2496,25 +2519,26 @@ def forecast_engine(  # noqa: C901
                 price_anchor_history,
                 target_info,
             )
-            if reconstructed_prices is None:
+            if reconstructed_prices is None or not np.isfinite(reconstructed_prices).all():
                 return {
                     "error": (
                         "Unable to reconstruct price-scale forecast from target "
                         f"transform '{target_transform}'."
                     )
                 }
-            if ci_values is not None and len(ci_values) == 2:
+            if ci_values is not None:
                 reconstructed_price_ci = _reconstruct_price_intervals_from_target(
-                    np.asarray(forecast_values, dtype=float),
-                    (
-                        np.asarray(ci_values[0], dtype=float),
-                        np.asarray(ci_values[1], dtype=float),
-                    ),
+                    forecast_values,
+                    ci_values,
                     reconstructed_prices,
                     price_anchor_history,
                     target_info,
                 )
-                if target_transform.split("(", 1)[0] in {
+                reconstructed_price_ci = _validated_interval_paths(reconstructed_price_ci, horizon)
+                if reconstructed_price_ci is None and quantity_l == "price":
+                    # A transformed-target interval is not a price interval.
+                    ci_values = None
+                elif reconstructed_price_ci is not None and target_transform.split("(", 1)[0] in {
                     "log_return", "return", "pct_change", "pct", "diff"
                 }:
                     metadata["price_interval_reconstruction"] = (

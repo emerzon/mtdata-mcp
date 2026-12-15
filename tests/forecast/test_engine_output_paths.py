@@ -1,0 +1,56 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from mtdata.forecast import forecast_engine as engine
+
+
+def _generate(monkeypatch, path, bounds=None, **kwargs):
+    frame = pd.DataFrame({
+        "time": 1700100000 + np.arange(80) * 3600,
+        "close": np.linspace(100, 105, 80),
+    })
+    monkeypatch.setattr(engine, "_get_available_methods", lambda: ("naive",))
+    monkeypatch.setattr(engine, "get_symbol_info_cached", lambda symbol: None)
+    monkeypatch.setattr(engine, "_run_registered_forecast_method", lambda *a, **kw: (path, bounds, {}))
+    return engine.forecast_engine(
+        symbol="EURUSD", method="naive", timeframe="H1", horizon=2, ci_alpha=0.1,
+        prefetched_df=frame, **kwargs,
+    )
+
+
+@pytest.mark.parametrize("path", [[1], [1, np.inf], [[1], [2]]])
+def test_incomplete_or_nonfinite_method_result_is_not_published(monkeypatch, path):
+    result = _generate(monkeypatch, path)
+    assert result["error_code"] == "invalid_forecast_path"
+
+
+@pytest.mark.parametrize("bounds", [
+    ([100], [102]), ([100, 101], [102]), ([100, 101], [102, np.nan]),
+    ([100, 110], [102, 103]),
+])
+def test_bad_model_intervals_degrade_to_point_only(monkeypatch, bounds):
+    result = _generate(monkeypatch, [101, 102], bounds)
+    assert result["forecast_price"] == [101, 102]
+    assert result["ci_status"] == "unavailable"
+    assert "lower_price" not in result and "upper_price" not in result
+
+
+def test_nonfinite_reconstructed_price_is_not_published(monkeypatch):
+    result = _generate(monkeypatch, [0.01, 1000.0], quantity="return")
+    assert "Unable to reconstruct price" in result["error"]
+
+
+def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monkeypatch):
+    monkeypatch.setattr(
+        engine, "_reconstruct_price_intervals_from_target",
+        lambda *args: ([90, 91], [110, np.inf]),
+    )
+    result = _generate(
+        monkeypatch, [0.01, 0.02], ([-0.1, -0.2], [0.1, 0.2]),
+        quantity="return",
+    )
+    assert result["forecast_price"][0] > 100
+    assert result["ci_status"] == "available"
+    assert result["lower_return"] == [-0.1, -0.2]
+    assert "lower_price" not in result

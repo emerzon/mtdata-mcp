@@ -1555,7 +1555,7 @@ def test_forecast_engine_fetches_sufficient_history_for_analog(monkeypatch):
     class CaptureForecaster(AnalogMethod):
         def forecast(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
             return ForecastResult(
-                forecast=np.array([float(series.iloc[-1])], dtype=float),
+                forecast=np.full(horizon, float(series.iloc[-1]), dtype=float),
                 params_used={},
                 metadata={},
             )
