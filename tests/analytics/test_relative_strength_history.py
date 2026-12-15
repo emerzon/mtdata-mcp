@@ -163,6 +163,30 @@ def test_relative_strength_tick_filter_needs_an_observed_exact_count(volume):
         assert filtered["status"] == "compared"
 
 
+@pytest.mark.parametrize(("bid", "ask", "age", "reason"), [
+    (True, 1.00001, 0, "spread_unavailable"),
+    (1.0, 1.00001, 3600, "spread_unavailable"),
+    (1e308, 1.1e308, 0, "spread_filter"),
+    (1.0, 1.00001, 0, None),
+])
+def test_explicit_spread_filter_requires_a_current_two_sided_quote(monkeypatch, bid, ask, age, reason):
+    gateway = HistoricalGateway()
+    monkeypatch.setattr("mtdata.utils.market_metadata.closed_session_context", lambda *_, **kw: None)
+    monkeypatch.setattr(
+        "mtdata.analytics.relative_strength._rates",
+        lambda _, symbol, tf, count, **kw: gateway.frames[symbol].tail(count),
+    )
+    gateway.symbol_info_tick = lambda _: SimpleNamespace(
+        bid=bid, ask=ask, time=datetime.now(timezone.utc).timestamp() - age,
+    )
+    request = MarketRelativeStrengthRequest(symbols="EURUSD,GBPUSD", detail="full")
+    baseline = rank_relative_strength(request, gateway)
+    assert baseline["universe_size"] == 2
+    filtered = rank_relative_strength(request.model_copy(update={"max_spread_pct": 0.1}), gateway)
+    assert filtered.get("empty_reason") == reason
+    assert filtered["universe_size"] == (0 if reason else 2)
+
+
 def test_rank_stability_replays_each_past_fit_without_the_latest_shock():
     gateway = HistoricalGateway()
     frame = gateway.frames["EURUSD"]

@@ -20,6 +20,7 @@ from ..utils.freshness import (
 )
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.quote import (
+    compute_spread_metrics,
     enforce_quote_execution_readiness,
     resolve_quote_tick,
     tick_epoch,
@@ -459,21 +460,16 @@ def rank_relative_strength(  # noqa: C901
                 now_epoch=datetime.now(timezone.utc).timestamp(),
             )
             quote_quality.update(quote_source)
-            try:
-                bid = float(tick_value(tick, "bid") or 0.0)
-                ask = float(tick_value(tick, "ask") or 0.0)
-            except (TypeError, ValueError):
-                bid = ask = 0.0
-            spread_pct = (
-                (ask - bid) / ((ask + bid) / 2.0) * 100.0
-                if ask > bid > 0.0
-                else None
-            )
+            bid, ask = tick_value(tick, "bid"), tick_value(tick, "ask")
             enforce_quote_execution_readiness(
                 quote_quality,
                 bid=bid,
                 ask=ask,
                 quote_source_conflict=quote_quality.get("quote_source_conflict"),
+            )
+            spread_pct = (
+                compute_spread_metrics(bid, ask)["spread_pct"]
+                if quote_quality.get("usable_for_live_trading") is True else None
             )
         symbol_window = history_windows[symbol]
         if not request.as_of and quote_quality.get("usable_for_live_trading") is not True:
