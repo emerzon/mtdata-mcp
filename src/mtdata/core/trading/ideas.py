@@ -25,6 +25,7 @@ from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid, first_hit_probabilities
 from ...utils.coercion import coerce_finite_float as _as_float
+from ...utils.coercion import exact_integer
 from ...utils.quote import positive_quote_value
 from ...utils.symbol import looks_like_invalid_symbol_error
 from ...utils.time import format_datetime_utc
@@ -476,6 +477,13 @@ def _prices_from_percent(
     if direction == "short":
         return entry * (1.0 - tp_frac), entry * (1.0 + sl_frac)
     return None, None
+
+
+def _matches_horizon(payload: Dict[str, Any], horizon: int) -> bool:
+    try:
+        return exact_integer(payload.get("horizon", horizon)) == horizon
+    except ValueError:
+        return False
 
 
 def _idea_barrier_percents(vol_payload: Any) -> tuple[float, float, str]:
@@ -1485,6 +1493,11 @@ def run_trade_idea_compose(  # noqa: C901
         )
         if _section_failed(barriers_payload):
             gates["barriers"] = _gate("fail", "barrier probabilities unavailable")
+        elif (
+            barriers_payload.get("direction", direction) != direction
+            or not _matches_horizon(barriers_payload, request.horizon)
+        ):
+            gates["barriers"] = _gate("fail", "barrier direction or horizon does not match the idea")
         else:
             if entry_for_barriers is None:
                 entry_for_barriers = _as_float(

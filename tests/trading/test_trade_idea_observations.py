@@ -124,3 +124,13 @@ def test_first_hit_probabilities_allow_rounding_and_neutral_ties():
                 "same_bar_policy": "neutral", "prob_unresolved": .2}
     result, _ = _compose(barriers=barriers)
     assert result["idea_eligible"]
+
+
+@pytest.mark.parametrize("override", [
+    {"direction": "short"}, {"horizon": 11}, {"horizon": "12.0000000000000001"},
+])
+def test_payoff_requires_matching_barrier_direction_and_horizon(override):
+    result, calls = _compose(barriers={**_barriers(), **override})
+    assert result["gates"]["barriers"]["status"] == "fail"
+    assert "prob_tp_first" not in result["barriers"]
+    assert "sizing" not in calls
