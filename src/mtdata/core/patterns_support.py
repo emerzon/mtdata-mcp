@@ -1,4 +1,5 @@
 import importlib
+import math
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -422,16 +423,14 @@ def _row_pattern_bias(row: Dict[str, Any]) -> Optional[str]:
 
 
 def _summarize_pattern_bias(rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    bullish_score = 0.0
-    bearish_score = 0.0
-    bullish_count = 0
-    bearish_count = 0
+    bullish_weights: List[float] = []
+    bearish_weights: List[float] = []
     neutral_count = 0
     strongest_bullish: Optional[Dict[str, Any]] = None
     strongest_bearish: Optional[Dict[str, Any]] = None
 
     for row in rows:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not _is_actionable_highlight_row(row):
             continue
         bias = _row_pattern_bias(row)
         if bias is None:
@@ -441,43 +440,38 @@ def _summarize_pattern_bias(rows: List[Dict[str, Any]]) -> Optional[Dict[str, An
             continue
         label = _pattern_label(row)
         if bias == "bullish":
-            bullish_count += 1
-            bullish_score += weight
+            bullish_weights.append(weight)
             if strongest_bullish is None or weight > float(
                 strongest_bullish.get("confidence", 0.0)
             ):
                 strongest_bullish = {
                     "pattern": label,
-                    "confidence": _round_confidence(weight),
+                    "confidence": weight,
                 }
         elif bias == "bearish":
-            bearish_count += 1
-            bearish_score += weight
+            bearish_weights.append(weight)
             if strongest_bearish is None or weight > float(
                 strongest_bearish.get("confidence", 0.0)
             ):
                 strongest_bearish = {
                     "pattern": label,
-                    "confidence": _round_confidence(weight),
+                    "confidence": weight,
                 }
         else:
             neutral_count += 1
 
+    bullish_count = len(bullish_weights)
+    bearish_count = len(bearish_weights)
     if bullish_count == 0 and bearish_count == 0 and neutral_count == 0:
         return None
 
+    bullish_score = math.fsum(bullish_weights)
+    bearish_score = math.fsum(bearish_weights)
     directional_count = bullish_count + bearish_count
     directional_total = bullish_score + bearish_score
     net_score = bullish_score - bearish_score
-    agreement = (
-        float(abs(net_score) / directional_total)
-        if directional_total > 1e-9
-        else 0.0
-    )
-    evidence_strength = (
-        float(directional_total / directional_count) if directional_count > 0 else 0.0
-    )
-    net_conf = agreement * evidence_strength
+    # Agreement times mean evidence, retaining precision through review gates.
+    net_conf = abs(net_score) / directional_count if directional_count else 0.0
     conflict = bool(bullish_count > 0 and bearish_count > 0)
     if directional_count > 0:
         if bullish_count > bearish_count:
@@ -503,7 +497,7 @@ def _summarize_pattern_bias(rows: List[Dict[str, Any]]) -> Optional[Dict[str, An
 
     out: Dict[str, Any] = {
         "net_bias": net_bias,
-        "net_confidence": _round_confidence(net_conf),
+        "net_confidence": net_conf,
         "net_score": _round_value(net_score),
         "bullish_score": _round_value(bullish_score),
         "bearish_score": _round_value(bearish_score),
@@ -533,11 +527,7 @@ def _summarize_pattern_review(
     if net_bias not in {"bullish", "bearish", "neutral", "mixed"}:
         return None
 
-    try:
-        confidence = float(signal_bias.get("net_confidence") or 0.0)
-    except Exception:
-        confidence = 0.0
-    confidence = _round_confidence(confidence)
+    confidence = observed_confidence(signal_bias.get("net_confidence")) or 0.0
     conflict = bool(signal_bias.get("conflict"))
 
     if net_bias in {"neutral", "mixed"}:
@@ -559,7 +549,7 @@ def _summarize_pattern_review(
     out: Dict[str, Any] = {
         "status": status,
         "status_scope": "historical_window",
-        "confidence": confidence,
+        "confidence": _round_confidence(confidence),
         "review_recommended": review_recommended,
     }
     if suggested_review is not None:
@@ -747,7 +737,7 @@ def _compact_patterns_payload(  # noqa: C901
     except Exception:
         total_i = len(rows)
 
-    signal_rows = [row for row in rows if row.get("signal_eligible") is not False]
+    signal_rows = [row for row in rows if _is_actionable_highlight_row(row)]
     signal_bias = _summarize_pattern_bias(signal_rows)
     signal: Dict[str, Any] = {}
     if signal_bias:
@@ -1169,11 +1159,13 @@ _NON_ACTIONABLE_HIGHLIGHT_LIFECYCLES = {
 
 
 def _is_actionable_highlight_row(row: Dict[str, Any]) -> bool:
+    if "signal_eligible" in row and row["signal_eligible"] is not True:
+        return False
     lifecycle = str(row.get("lifecycle") or "").strip().lower()
     if lifecycle in _NON_ACTIONABLE_HIGHLIGHT_LIFECYCLES:
         return False
     bias_scope = str(row.get("bias_scope") or "").strip().lower()
-    if bias_scope == "historical_structure":
+    if bias_scope in {"historical_structure", "provisional_structure"}:
         return False
     signal_status = str(row.get("signal_status") or "").strip().lower()
     return signal_status not in {"not_actionable", "blocked"}
@@ -1212,7 +1204,6 @@ def _bar_age_recency(row: Dict[str, Any], limit: int) -> float:
         return 0.0
     bars_ago = max(effective_limit - 1 - end_idx, 0)
     half_life = max(effective_limit * 0.20, 1.0)
-    import math
     return math.exp(-0.693 * bars_ago / half_life)
 
 
@@ -1316,7 +1307,13 @@ def _build_highlights(
     """
     candidates: List[Dict[str, Any]] = []
 
-    for row in payload.get("candlestick", {}).get("patterns", []):
+    def eligible(section: str) -> List[Dict[str, Any]]:
+        return [
+            row for row in payload.get(section, {}).get("patterns", [])
+            if _is_actionable_highlight_row(row) and _row_confidence_weight(row) is not None
+        ]
+
+    for row in eligible("candlestick"):
         candidates.append({
             "section": "candlestick",
             "timeframe": row.get("timeframe"),
@@ -1330,7 +1327,7 @@ def _build_highlights(
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["candlestick"],
         })
 
-    for row in payload.get("classic", {}).get("patterns", []):
+    for row in eligible("classic"):
         candidates.append({
             "section": "classic",
             "timeframe": row.get("timeframe"),
@@ -1346,9 +1343,7 @@ def _build_highlights(
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["classic"],
         })
 
-    for row in payload.get("harmonic", {}).get("patterns", []):
-        if not _is_actionable_highlight_row(row):
-            continue
+    for row in eligible("harmonic"):
         candidates.append({
             "section": "harmonic",
             "timeframe": row.get("timeframe"),
@@ -1364,7 +1359,7 @@ def _build_highlights(
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["harmonic"],
         })
 
-    for row in payload.get("elliott", {}).get("patterns", []):
+    for row in eligible("elliott"):
         candidates.append({
             "section": "elliott",
             "timeframe": row.get("timeframe"),
@@ -1378,7 +1373,7 @@ def _build_highlights(
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["elliott"],
         })
 
-    for row in payload.get("fractal", {}).get("patterns", []):
+    for row in eligible("fractal"):
         candidates.append({
             "section": "fractal",
             "timeframe": row.get("timeframe"),

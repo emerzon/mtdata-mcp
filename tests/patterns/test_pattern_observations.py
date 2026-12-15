@@ -264,3 +264,32 @@ def test_ensemble_diagnostics_count_only_visible_valid_detections(detectors):
     assert [item["n_patterns"] for item in result["engine_findings"]] == [1, 0]
     assert [item["n_patterns"] for item in result["ensemble_breakdown"]] == [1, 0]
     assert [item["top_confidence"] for item in result["ensemble_breakdown"]] == [0, None]
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+def test_combined_scan_keeps_provisional_structures_out_of_bias_and_highlights(all_modes, detail):
+    all_modes.format_harmonic_patterns.return_value = [
+        {"name": "Candidate", "bias": "bullish", "confidence": .99, "signal_eligible": False},
+        {"name": "Old", "bias": "bullish", "confidence": .98, "lifecycle": "expired"},
+        {"name": "Current", "bias": "bearish", "confidence": .6, "signal_eligible": True},
+    ]
+    result = run_patterns_detect(_all(timeframe="H1").model_copy(update={"detail": detail}), all_modes)
+    bias = result.get("harmonic", result)["signal_bias"]
+    assert bias["net_bias"] == "bearish" and not bias["conflict"]
+    assert [item["name"] for item in result["highlights"]] == ["Current"]
+    if detail == "full":
+        assert result["harmonic"]["n_patterns"] == 3
+
+
+def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
+    all_modes.format_harmonic_patterns.return_value = [
+        {"name": "Second", "bias": "bullish", "confidence": .49993},
+        {"name": "Best", "bias": "bullish", "confidence": .49994},
+        {"name": "Blocked", "bias": "bearish", "confidence": .99, "signal_eligible": False},
+    ]
+    request = PatternsDetectRequest(symbol="TEST", mode="harmonic", detail="full")
+    output = run_patterns_detect(request, all_modes)
+    bias = output["summary"]["signal_bias"]
+    assert bias["strongest_bullish"]["pattern"] == "Best" and not bias["conflict"]
+    compact = run_patterns_detect(request.model_copy(update={"detail": "compact"}), all_modes)
+    assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
