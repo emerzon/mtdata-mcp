@@ -142,7 +142,7 @@ _TICK_ROW_UNITS = {
 
 
 def _round_tick_price_payload(out: Dict[str, Any], digits: int) -> None:
-    if digits <= 0:
+    if digits < 0:
         return
     stats = out.get("stats")
     if isinstance(stats, dict):
@@ -883,7 +883,7 @@ def fetch_ticks(  # noqa: C901
         with _symbol_ready_guard(symbol, info_before=_info_before) as (err, _info):
             if err:
                 return {"error": err}
-            price_digits = _symbol_price_digits(_info, _info_before)
+            price_digits = _symbol_price_digits(_info, _info_before, default=-1)
             price_currency = _symbol_price_currency(_info, _info_before)
             price_point = _symbol_price_point(_info, _info_before)
             points_per_pip = (
@@ -1596,7 +1596,7 @@ def fetch_ticks(  # noqa: C901
                 },
                 "last_quote": _last_snapshot_quote(df_stats),
             }
-            if price_digits > 0:
+            if price_digits >= 0:
                 out["price_precision"] = int(price_digits)
                 out["bid_ask_precision"] = int(price_digits)
                 out["mid_precision"] = int(price_digits) + 1
@@ -1716,7 +1716,7 @@ def fetch_ticks(  # noqa: C901
                         out["spread_change_pct_note"] = "first spread was zero"
                 except Exception:
                     pass
-            if price_digits > 0:
+            if price_digits >= 0:
                 out["price_precision"] = int(price_digits)
                 out["bid_ask_precision"] = int(price_digits)
                 out["mid_precision"] = int(price_digits) + 1

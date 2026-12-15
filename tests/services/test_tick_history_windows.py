@@ -210,6 +210,21 @@ def test_spread_shape_does_not_depend_on_quote_units(history):
     spread = history(lambda *args: events, limit=4, format="stats")["stats"]["spread"]
     assert spread["skew"] == pytest.approx(2.)
     assert spread["kurtosis"] == pytest.approx(4.)
+    assert spread["std"] == pytest.approx(3**0.5 * 1e-8 / 4, abs=1e-18)
+
+
+@pytest.mark.parametrize("digits", [0, None])
+def test_known_zero_precision_is_distinct_from_missing_metadata(history, digits):
+    info = ticks.get_symbol_info_cached("TEST")
+    info.digits = digits
+    events = [{"time": 1735689600, "bid": 10., "ask": 11., "last": 10.23, "flags": 24, "volume": 2.}]
+    result = history(lambda *args: events, limit=1, format="stats")
+    assert result.get("price_precision") == digits
+    assert result["stats"]["last"]["last"] == (10. if digits == 0 else 10.23)
+    assert result["stats"]["volume"]["vwap_mid"] == 10.5
+    rows = history(lambda *args: events, limit=1, format="full_rows")
+    assert rows.get("price_precision") == digits
+    assert rows["data"][0]["mid"] == 10.5
 
 
 @pytest.mark.parametrize("scale", [1e-250, 1e307])

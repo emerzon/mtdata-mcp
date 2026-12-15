@@ -255,9 +255,12 @@ _CANDLE_PRICE_COLUMNS = frozenset({"open", "high", "low", "close", "spread"})
 
 
 def _round_price_value(value: Any, digits: int) -> Any:
-    if digits <= 0:
+    if digits < 0:
         return value
-    return round_finite(value, digits, on_invalid="passthrough")
+    rounded = round_finite(value, digits, on_invalid="passthrough")
+    if isinstance(rounded, float) and rounded == 0.0 and float(value) != 0.0:
+        return float(value)
+    return rounded
 
 
 def _round_row_price_columns(
@@ -267,7 +270,7 @@ def _round_row_price_columns(
     digits: int,
     price_columns: frozenset[str],
 ) -> List[List[Any]]:
-    if digits <= 0:
+    if digits < 0:
         return rows
     price_indexes = [
         idx for idx, header in enumerate(headers) if str(header) in price_columns
@@ -279,7 +282,7 @@ def _round_row_price_columns(
         rounded = list(row)
         for idx in price_indexes:
             if idx < len(rounded):
-                rounded[idx] = _round_price_value(rounded[idx], digits)
+                rounded[idx] = _round_price_value(rounded[idx], digits + int(headers[idx] == "mid"))
         rounded_rows.append(rounded)
     return rounded_rows
 
@@ -289,7 +292,7 @@ def _round_price_series_vectorized(
     digits: int,
 ) -> pd.Series:
     """Round numeric prices in bulk while matching Python's half-even result."""
-    if digits <= 0:
+    if digits < 0:
         return series
 
     def _scalar_fallback() -> pd.Series:
@@ -336,6 +339,8 @@ def _round_price_series_vectorized(
             values[source_position],
             digits,
         )
+    below_resolution = (rounded == 0) & (values != 0)
+    rounded[below_resolution] = values[below_resolution]
     return pd.Series(rounded, index=series.index)
 
 
@@ -348,7 +353,7 @@ def _candle_table_from_frame(
 ) -> Dict[str, Any]:
     """Build public candle records with one columnar rounding/conversion pass."""
     public_frame = df.loc[:, headers].copy()
-    if digits > 0:
+    if digits >= 0:
         for column in headers:
             if column in price_columns:
                 public_frame[column] = _round_price_series_vectorized(
@@ -2543,7 +2548,7 @@ def fetch_candles(  # noqa: C901
         with _symbol_ready_guard(symbol, info_before=_info_before) as (err, _info):
             if err:
                 return {"error": err}
-            price_digits = _symbol_price_digits(_info, _info_before)
+            price_digits = _symbol_price_digits(_info, _info_before, default=-1)
             price_currency = _symbol_price_currency(_info, _info_before)
             price_point = _symbol_price_point(_info, _info_before)
             price_basis = _symbol_candle_price_basis(_info, _info_before)
@@ -3117,7 +3122,7 @@ def fetch_candles(  # noqa: C901
             "requested_limit": candles_requested,
             "returned_count": candles_returned,
             "as_of": format_epoch_utc(as_of_epoch),
-            "price_precision": int(price_digits),
+            "price_precision": int(price_digits) if price_digits >= 0 else None,
             "price_point": price_point,
             **time_normalization,
             **volume_metadata,
@@ -3195,7 +3200,7 @@ def fetch_candles(  # noqa: C901
                 payload["indicators_spec"] = spec_text
         if ti_spec:
             payload["indicator_engine"] = indicator_engine_provenance(uses_talib=uses_talib)
-        if price_indicator_cols and price_digits > 0:
+        if price_indicator_cols and price_digits >= 0:
             rounding_meta = {
                 "price_columns": price_indicator_cols,
                 "price_precision": int(price_digits),

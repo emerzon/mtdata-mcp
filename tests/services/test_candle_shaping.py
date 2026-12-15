@@ -13,6 +13,14 @@ from mtdata.services.data_service.candles import (
 from mtdata.utils.utils import _format_numeric_rows_from_df, _table_from_rows
 
 
+def test_integer_broker_prices_preserve_nonzero_subtick_observations():
+    prices = pd.DataFrame({"close": [10.2, 11.5, 0.05, 0., -0.05]})
+    result = _candle_table_from_frame(prices, ["close"], digits=0, price_columns=frozenset({"close"}))
+    assert [row["close"] for row in result["data"]] == [10., 12., 0.05, 0., -0.05]
+    assert _round_row_price_columns([[10.2, 10.5]], ["bid", "mid"], digits=0,
+                                    price_columns=frozenset({"bid", "mid"})) == [[10., 10.5]]
+
+
 def test_columnar_candle_table_matches_scalar_rounding_golden() -> None:
     headers = ["time", "open", "high", "low", "close", "tick_volume"]
     frame = pd.DataFrame(
