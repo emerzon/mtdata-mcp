@@ -209,3 +209,20 @@ def test_unobserved_fill_cannot_complete_an_order_or_replace_the_actual_fill(vol
     match = account._evaluate_order_filled_event(spec, snapshot, gateway=gateway)
     assert match["observed"]["ticket"] == 9
     assert match["observed"]["filled_volume"] == 1
+
+
+@pytest.mark.parametrize("initial", [None, 1.0])
+def test_partial_order_at_start_has_a_stable_target_across_polls(initial):
+    gateway = SimpleNamespace(DEAL_ENTRY_IN=0)
+    baseline = {"orders": [{"ticket": 77, "volume_current": 0.6, "volume_initial": initial}]}
+    spec = {"type": "order_filled", "order_ticket": 77}
+    history_state = {}
+    for i in range(2):
+        deal = {"order": 77, "ticket": 10 + i, "volume": 0.3, "entry": 0}
+        snapshot = {"baseline": baseline, "history_deals": [deal]}
+        account._update_order_filled_snapshot_state(snapshot=snapshot, history_state=history_state, gateway=gateway)
+        match = account._evaluate_order_filled_event(spec, snapshot, gateway=gateway)
+        if i == 0:
+            assert match is None
+    assert match["observed"]["target_volume"] == (initial or 0.6)
+    assert match["observed"]["remaining_volume"] == 0

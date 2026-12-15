@@ -202,11 +202,21 @@ def _update_order_filled_snapshot_state(
         {},
     )
     volume_step_by_symbol: Dict[str, Optional[float]] = {}
-    _remember_order_fill_targets(
-        target_volume_by_order_ticket,
-        snapshot.get("baseline", {}).get("orders", []),
-        filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-    )
+    if not deals_state.get("baseline_orders_seeded"):
+        baseline_orders = snapshot.get("baseline", {}).get("orders", [])
+        _remember_order_fill_targets(
+            target_volume_by_order_ticket, baseline_orders,
+            filled_volume_by_order_ticket=filled_volume_by_order_ticket,
+        )
+        # The history cursor starts at the wait, possibly midway through an
+        # order. Credit only the executed quantity visible at that instant.
+        for row in baseline_orders:
+            ticket = _account_order_ticket(row)
+            initial = _row_float(row, "volume_initial")
+            remaining = _row_float(row, "volume_current")
+            if ticket is not None and initial is not None and remaining is not None and 0 < remaining < initial:
+                filled_volume_by_order_ticket[ticket] = initial - remaining
+        deals_state["baseline_orders_seeded"] = True
     _remember_order_fill_targets(
         target_volume_by_order_ticket,
         snapshot.get("orders", []),
