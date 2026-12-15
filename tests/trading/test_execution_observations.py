@@ -107,6 +107,29 @@ def _close(broker):
     )
 
 
+@pytest.mark.parametrize("first_code", [None, "10030", 10004])
+@pytest.mark.parametrize("bid,ask", [(True, 101.), (100., 100.), (102., 101.), (100., float("nan"))])
+def test_close_checks_spread_before_each_send_even_when_age_is_optional(monkeypatch, first_code, bid, ask):
+    broker = _broker(retcode=first_code)
+    monkeypatch.setattr(execution._stdlib_time, "sleep", lambda _: None)
+    valid = [SimpleNamespace(bid=100., ask=101.)] if first_code else []
+    broker.symbol_info_tick.side_effect = [*valid, SimpleNamespace(bid=bid, ask=ask)]
+    result = _close(broker)
+    assert result["error_code"] == "invalid_market_quote"
+    assert result["order_sent"] is bool(first_code)
+    assert broker.order_send.call_count == len(valid)
+
+
+def test_close_requote_budget_covers_all_fill_modes(monkeypatch):
+    broker = _broker()
+    monkeypatch.setattr(execution._stdlib_time, "sleep", lambda _: None)
+    broker.order_send.side_effect = [SimpleNamespace(retcode=code) for code in (10004, 10004, 10030, 10020, 10020)]
+    result = _close(broker)
+    assert not result.get("ambiguous")
+    assert [attempt["type_filling"] for attempt in result["attempts"]] == [0, 0, 0, 1, 1]
+    assert broker.order_send.call_count == 5
+
+
 @pytest.mark.parametrize("volume", [0., .1])
 def test_queued_close_has_no_realized_fill_or_pnl(volume):
     broker = _broker(retcode=10008, volume=volume, profit=None)

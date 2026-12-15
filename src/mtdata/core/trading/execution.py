@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...utils.freshness import QUOTE_LIVE_SECONDS
-from ...utils.quote import resolve_quote_tick
+from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, time, validation
 from .common import build_trade_quote_context
@@ -1328,6 +1328,31 @@ def _modify_pending_order(  # noqa: C901
 _CLOSE_TICK_MAX_AGE_SECONDS = float(QUOTE_LIVE_SECONDS)
 
 
+def _close_quote(mt5: Any, symbol: str, *, require_live_quote: bool) -> tuple[Any, Optional[dict]]:
+    try:
+        tick = mt5.symbol_info_tick(symbol)
+    except Exception:
+        tick = None
+    if tick is None:
+        return None, {
+            "error": f"Failed to get tick data for {symbol}",
+            "last_error": validation._safe_last_error(mt5),
+        }
+    error = validation._validate_tick_freshness(
+        tick, symbol=symbol, max_age_seconds=_CLOSE_TICK_MAX_AGE_SECONDS, required=require_live_quote,
+    )
+    if error is not None:
+        return None, {"error_code": "tick_stale", **error}
+    spread = compute_spread_metrics(tick_value(tick, "bid"), tick_value(tick, "ask"))
+    if not spread["spread_valid"]:
+        return None, {
+            "error": f"Closing a position requires a positive two-sided quote for {symbol}.",
+            "error_code": "invalid_market_quote",
+            "spread_quality": spread["spread_quality"],
+        }
+    return tick, None
+
+
 def _execute_single_close(  # noqa: C901
     mt5: Any,
     position: Any,
@@ -1370,34 +1395,6 @@ def _execute_single_close(  # noqa: C901
             "error": f"Position has invalid volume ({getattr(position, 'volume', None)}) for close operation.",
         }
 
-    tick = mt5.symbol_info_tick(position.symbol)
-    if tick is None:
-        tick_error = validation._safe_last_error(mt5)
-        return {
-            "ticket": position.ticket,
-            "error": f"Failed to get tick data for {position.symbol}",
-            "last_error": tick_error,
-            "attempts": [
-                {
-                    "error": f"Failed to get tick data for {position.symbol}",
-                    "last_error": tick_error,
-                }
-            ],
-        }
-    tick_freshness_error = validation._validate_tick_freshness(
-        tick,
-        symbol=position.symbol,
-        max_age_seconds=_CLOSE_TICK_MAX_AGE_SECONDS,
-        required=require_live_quote,
-    )
-    if tick_freshness_error is not None:
-        return {
-            "ticket": position.ticket,
-            "error_code": "tick_stale",
-            **tick_freshness_error,
-            "attempts": [{"error_code": "tick_stale", **tick_freshness_error}],
-        }
-
     close_type_buy = getattr(mt5, "ORDER_TYPE_BUY", 0)
     close_type_sell = getattr(mt5, "ORDER_TYPE_SELL", 1)
     result = None
@@ -1415,14 +1412,18 @@ def _execute_single_close(  # noqa: C901
         validation._safe_int_attr(mt5, "TRADE_RETCODE_INVALID_FILL", 10030),
     }
     stop_retries = False
+    price_retry_count = 0
     for fill_mode in fill_modes:
-        price_retry_count = 0
         while True:
-            close_price = (
-                validation._safe_float_attr(tick, "bid")
-                if is_buy_position
-                else validation._safe_float_attr(tick, "ask")
-            )
+            tick, quote_error = _close_quote(mt5, position.symbol, require_live_quote=require_live_quote)
+            if quote_error is not None:
+                return {
+                    "ticket": position.ticket,
+                    **quote_error,
+                    "order_sent": bool(attempts),
+                    "attempts": [*attempts, quote_error],
+                }
+            close_price = float(tick_value(tick, "bid" if is_buy_position else "ask"))
             close_type = close_type_sell if is_buy_position else close_type_buy
             close_comment = comments._normalize_close_trade_comment(comment, default="mtdata close")
             applied_close_comment = close_comment
@@ -1481,26 +1482,12 @@ def _execute_single_close(  # noqa: C901
             if validation._ambiguous_trade_retcode(mt5, retcode_val):
                 stop_retries = True
                 break
-            if retcode_val in invalid_fill_codes:
+            retry_code = validation._safe_int_attr(result, "retcode", None)
+            if retry_code in invalid_fill_codes:
                 break
-            if retcode_val not in price_changed_codes or price_retry_count >= 3:
+            if retry_code not in price_changed_codes or price_retry_count >= 3:
                 stop_retries = True
                 break
-            refreshed_tick = mt5.symbol_info_tick(position.symbol)
-            if refreshed_tick is None:
-                stop_retries = True
-                break
-            freshness_error = validation._validate_tick_freshness(
-                refreshed_tick,
-                symbol=position.symbol,
-                max_age_seconds=_CLOSE_TICK_MAX_AGE_SECONDS,
-                required=require_live_quote,
-            )
-            if freshness_error is not None:
-                attempts.append({"error_code": "tick_stale", **freshness_error})
-                stop_retries = True
-                break
-            tick = refreshed_tick
             price_retry_count += 1
             _stdlib_time.sleep(0.15)
         if validation._retcode_is_accepted(mt5, getattr(result, "retcode", None) if result is not None else None):
@@ -1515,17 +1502,9 @@ def _execute_single_close(  # noqa: C901
     )
 
     if not close_accepted:
-        tick_failures = [
-            a for a in attempts if "tick data" in str(a.get("error", "")).lower()
-        ]
-        error_msg = (
-            f"Failed to get tick data for {position.symbol}"
-            if attempts and len(tick_failures) == len(attempts)
-            else "Failed to send close order"
-        )
         fail_result: Dict[str, Any] = {
             "ticket": position.ticket,
-            "error": error_msg,
+            "error": "Failed to send close order",
             "attempts": attempts,
             "last_error": last_send_error,
         }
