@@ -426,6 +426,16 @@ def _prepare_target_series_context(
     target_spec: Optional[Dict[str, Any]],
 ) -> Tuple[pd.Series, str, str, Dict[str, Any]]:
     """Prepare the effective base column and target series consumed by forecasters."""
+    times = finite_forecast_array(df.get("time"), (len(df),))
+    if times is None or np.any(times[1:] <= times[:-1]):
+        raise ValueError("Forecast history requires distinct, increasing bar times.")
+    if not target_spec:
+        for column in dict.fromkeys(("close", base_col)):
+            if column not in df:
+                continue
+            prices = _target_after_warmup(df[column])
+            if (prices <= 0).any():
+                raise ValueError(f"Forecast history requires positive prices in '{column}'.")
     base_col_initial = base_col
     base_col_prepared = _forecast_preprocessing._prepare_base_data(df, quantity_l, base_col)
     base_col_prepared = _forecast_preprocessing._apply_features_and_target_spec(
@@ -436,7 +446,6 @@ def _prepare_target_series_context(
         parse_kv_or_json=_parse_kv_or_json,
     )
 
-    target_series = df[base_col_prepared].dropna()
     target_info: Dict[str, Any] = {}
     if target_spec:
         y_arr, target_info = build_target_series(df, base_col_initial, target_spec, quantity=quantity_l)
@@ -444,14 +453,31 @@ def _prepare_target_series_context(
         base_col_final = target_info.get('base', base_col_initial)
     else:
         base_col_final = base_col_prepared
+        target_series = df[base_col_final]
         if quantity_l == 'return':
             target_info = {'mode': 'return', 'base': base_col_initial, 'transform': 'log_return'}
         else:
-            target_series = df[base_col_final]
             target_info = {'mode': quantity_l, 'base': base_col_final, 'transform': 'none'}
 
-    target_series = target_series.dropna()
+    target_series = _target_after_warmup(target_series)
     return target_series, base_col_initial, base_col_final, target_info
+
+
+def _target_after_warmup(series: pd.Series) -> pd.Series:
+    """Allow leading indicator/lag warmup, never splice out an interior or final bar."""
+    present = np.flatnonzero(series.notna().to_numpy())
+    if not present.size:
+        raise ValueError(f"Not enough valid data points in column '{series.name}'")
+    tail = series.iloc[present[0]:]
+    if tail.dtype.kind in "iuf":
+        values = tail.to_numpy(dtype=float)
+        if np.isfinite(values).all():
+            return tail
+    else:
+        values = finite_forecast_array(tail, (len(tail),))
+        if values is not None:
+            return pd.Series(values, index=tail.index, name=tail.name)
+    raise ValueError("Forecast target must be finite and continuous through the latest bar.")
 
 
 def _reconstruct_prices_from_target(
@@ -2255,7 +2281,9 @@ def forecast_engine(  # noqa: C901
                 target_spec=target_spec,
             )
         except Exception as ex:
-            return {"error": f"Invalid target_spec: {ex}"}
+            if target_spec:
+                return {"error": f"Invalid target_spec: {ex}"}
+            return {"error": str(ex), "error_code": "invalid_forecast_history"}
 
         if len(target_series) < 3:
             return {"error": f"Not enough valid data points in column '{base_col}'"}
