@@ -220,7 +220,10 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
         except Exception as exc:
             signal.attrs["forecast_failure"] = {
                 "error_code": "strategy_forecast_failed",
-                "first_error": error_payload or {"error": str(exc)},
+                "first_error": {
+                    **(error_payload or {}),
+                    "error": (error_payload or {}).get("error") or str(exc),
+                },
                 "failure_stage": "forecast_execution", "failed_anchor_count": 1,
                 "failed_anchor_bar": int(idx), "eligible_anchor_count": len(eligible),
                 "anchors_completed_before_failure": int(signal.notna().sum()),

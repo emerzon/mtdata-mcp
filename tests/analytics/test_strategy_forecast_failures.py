@@ -48,7 +48,12 @@ def test_configuration_errors_precede_all_anchor_calls(monkeypatch, method, para
     execute.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", [RuntimeError("Backend failed"), {"error": "Backend failed", "error_code": "backend_failure"}, {"forecast_price": [float("nan")]}])
+@pytest.mark.parametrize("failure", [
+    RuntimeError("Backend failed"),
+    {"error": "Backend failed", "error_code": "backend_failure"},
+    {"success": False, "error_code": "unavailable"},
+    {"forecast_price": [float("nan")]},
+])
 def test_runtime_failure_is_visible_and_stops_repeated_fits(monkeypatch, failure):
     execute = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=failure)
     monkeypatch.setattr("mtdata.forecast.forecast.execute_forecast", execute)
@@ -67,4 +72,4 @@ def test_runtime_failure_is_visible_and_stops_repeated_fits(monkeypatch, failure
     assert "candidate errors" in result["remediation"]
     assert execute.call_count == 1
     if isinstance(failure, dict) and "error_code" in failure:
-        assert row["first_error"]["error_code"] == "backend_failure"
+        assert row["first_error"]["error_code"] == failure["error_code"]
