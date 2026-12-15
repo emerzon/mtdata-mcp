@@ -25,3 +25,18 @@ def test_lag_tests_do_not_stitch_together_disjoint_observations(tool, target, va
     result = _run(tool, close, target=target)
     assert result["error_code"] == "invalid_series"
     assert "bar spacing" in result["error"]
+
+
+def test_seasonality_ranks_and_classifies_before_display_rounding():
+    # Period 3 is stronger than period 2, but neither reaches the moderate cutoff.
+    def score(acf, power, **kwargs):
+        return 0.0999999 if power > 0.5 else 0.0999996
+
+    close = 100 + np.sin(np.arange(241) * 2 * np.pi / 3)
+    with patch.object(diagnostics, "_seasonality_normalized_score", score):
+        result = _run(diagnostics.seasonality_detect, close, min_period=2, max_period=3, top_n=1)
+    assert result["items"][0]["period_bars"] == 3
+    assert result["items"][0]["score"] == 0.1
+    assert result["signal_quality"] == "weak"
+    assert result["detection_status"] == "not_detected"
+    assert result["dominant_period_bars"] is None

@@ -657,37 +657,31 @@ def seasonality_detect(
                 samples=n,
                 positive_frequency_bins=positive_bin_count,
             )
-            score_rounded = round(score, 6)
-            acf_rounded = round(acf_value, 6)
-            spectral_rounded = round(spectral_strength, 6)
             row: Dict[str, Any] = {
                 "period_bars": int(period),
-                **_seasonality_period_context(
-                    int(period),
-                    timeframe,
-                    observed_times=frame.get("time"),
-                ),
-                "score": score_rounded,
-                "acf": acf_rounded,
-                "spectral_strength": spectral_rounded,
-                "quality_statistic": score_rounded,
+                "score": score,
+                "acf": round(acf_value, 6),
+                "spectral_strength": round(spectral_strength, 6),
                 "signal_quality": _seasonality_signal_quality(
-                    score_rounded,
-                    acf_rounded,
-                    spectral_rounded,
+                    score,
+                    acf_value,
+                    spectral_strength,
                     samples=n,
                 ),
                 "cycles_observed": round(n / float(period), 2),
             }
-            if spectral_rounded == 0.0:
+            if spectral_strength == 0.0:
                 row["spectral_strength_note"] = (
                     "no_periodogram_power_at_this_rounded_period"
                 )
-            rows.append(
-                row
-            )
+            rows.append(row)
         rows.sort(key=lambda row: (-float(row["score"]), int(row["period_bars"])))
         rows = rows[: int(top_n)]
+        for row in rows:
+            row["quality_statistic"] = row["score"] = round(row["score"], 6)
+            row.update(_seasonality_period_context(
+                row["period_bars"], timeframe, observed_times=frame.get("time"),
+            ))
         out: Dict[str, Any] = {
             "success": True,
             "symbol": symbol,
@@ -729,9 +723,9 @@ def seasonality_detect(
                 out["detection_status"] = "detected"
             else:
                 out["detection_status"] = "candidate"
-            if all(float(row.get("spectral_strength") or 0.0) == 0.0 for row in rows):
+            if all("spectral_strength_note" in row for row in rows):
                 out["spectral_strength_note"] = (
-                    "All returned periods have zero rounded spectral strength; ranking is driven by autocorrelation only."
+                    "All returned periods have zero spectral strength; ranking is driven by autocorrelation only."
                 )
             if n < _SEASONALITY_SMALL_SAMPLE:
                 out["small_sample"] = True
