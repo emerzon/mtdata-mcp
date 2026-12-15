@@ -136,7 +136,43 @@ def test_post_filter_retry_failure_keeps_original_target_and_its_metadata():
     assert [row["time"] for row in result["data"]] == list(rates["time"][[-5, -4, -2, -1]])
     assert all("close_dn" in row for row in result["data"])
     assert result["denoise"]["history_context"]["history_bars_fetched"] == 10
+    assert result["meta"]["diagnostics"]["query"]["warmup_retry"]["window_used"] is False
     assert any("retry post-filter failed" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize("retry_succeeds", [True, False])
+def test_retry_pagination_and_freshness_describe_the_published_snapshot(retry_succeeds):
+    rates = _history(40)
+    snapshots = iter((rates[-11:-1], rates))
+
+    def read(*args, diagnostics, **kwargs):
+        batch = next(snapshots)
+        diagnostics.update({
+            "range_fetch": {"provider_bounded": len(batch) == 40},
+            "freshness": {"last_bar_open_epoch": batch["time"][-1]},
+        })
+        return batch, None
+
+    def indicator(frame, spec):
+        if len(frame) > 10 and not retry_succeeds:
+            raise ValueError("retry transform failed")
+        frame["signal"] = frame["close"]
+        if len(frame) == 10:
+            frame.loc[frame.index[-1], "signal"] = np.nan
+        return ["signal"]
+
+    with (
+        patch.object(candles, "resolve_broker_symbol_name", return_value="TEST"),
+        patch.object(candles, "get_symbol_info_cached", return_value=None),
+        patch.object(candles, "_symbol_ready_guard", return_value=nullcontext((None, None))),
+        patch.object(candles, "_fetch_rates_with_warmup", side_effect=read),
+        patch.object(candles, "_apply_ta_indicators", side_effect=indicator),
+    ):
+        result = candles.fetch_candles("TEST", limit=5, end="2024-01-03", indicators="sma(3)")
+    diagnostics = result["meta"]["diagnostics"]
+    assert diagnostics["query"]["provider_bounded"] is retry_succeeds
+    assert diagnostics["query"]["warmup_retry"]["window_used"] is retry_succeeds
+    assert diagnostics["freshness"]["last_bar_open_epoch"] == rates["time"][-1 if retry_succeeds else -2]
 
 
 @pytest.mark.parametrize("stage", ["pre_ti", "post_ti"])

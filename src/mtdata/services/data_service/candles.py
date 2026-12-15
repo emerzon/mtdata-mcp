@@ -2734,6 +2734,7 @@ def fetch_candles(  # noqa: C901
                 if _indicator_gaps(df, ti_cols):
                     # Increase warmup and refetch once
                     warmup_bars_retry = max(int(warmup_bars * TI_NAN_WARMUP_FACTOR), warmup_bars + TI_NAN_WARMUP_MIN_ADD)
+                    retry_diagnostics: Dict[str, Any] = {}
                     with _symbol_ready_guard(symbol, info_before=_info_before) as (err, retry_info):
                         if err:
                             raise ValueError(err)
@@ -2748,6 +2749,7 @@ def fetch_candles(  # noqa: C901
                             include_incomplete=include_incomplete,
                             retry=True,
                             sanity_check=not bool(allow_stale) and not historical_bounds_requested,
+                            diagnostics=retry_diagnostics,
                             range_selection=range_selection,
                             snapshot=snapshot,
                             symbol_info=retry_info or _info_before,
@@ -2755,6 +2757,7 @@ def fetch_candles(  # noqa: C901
                     retry_applied = not rates_retry_error and rates_retry is not None and len(rates_retry) > 0
                     warmup_retry_meta = {
                         "applied": bool(retry_applied),
+                        "window_used": False,
                         "warmup_bars": int(warmup_bars_retry),
                         "raw_bars_fetched": int(len(rates_retry)) if rates_retry is not None else 0,
                     }
@@ -2796,6 +2799,9 @@ def fetch_candles(  # noqa: C901
                         denoise_apps, denoise_warnings = retry_apps, retry_warnings
                         ohlcv_warnings, quality_rows_removed = retry_notices, retry_removed
                         initial_incomplete_trimmed = retry_trimmed
+                        rate_fetch_diagnostics = retry_diagnostics
+                        freshness_diagnostics = retry_diagnostics.get("freshness")
+                        warmup_retry_meta["window_used"] = True
                         raw_bars_fetched = len(rates_retry)
                         rows_after_target_trim = int(len(df))
             except Exception as exc:
