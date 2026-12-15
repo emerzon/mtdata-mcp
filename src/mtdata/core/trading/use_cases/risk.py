@@ -126,6 +126,7 @@ def _resolve_live_trade_risk_entry(
     gateway: Any,
     symbol: str,
     direction: Any,
+    stop_loss: float | None = None,
 ) -> tuple[float | None, str | None, Dict[str, Any]]:
     try:
         raw_tick = gateway.symbol_info_tick(symbol)
@@ -167,6 +168,13 @@ def _resolve_live_trade_risk_entry(
         direction_norm, direction_error = normalize_trade_direction(str(direction))
         if direction_error:
             direction_norm = None
+    elif stop_loss is not None and bid is not None and ask is not None and bid < ask:
+        # Infer only outside the spread. Evaluation and sizing must use the
+        # executable side of the same quote that established the direction.
+        if stop_loss < bid:
+            direction_norm = "long"
+        elif stop_loss > ask:
+            direction_norm = "short"
 
     if direction_norm == "long":
         if ask is not None:
@@ -1127,6 +1135,9 @@ def run_trade_risk_analyze(  # noqa: C901
     *,
     gateway: Any,
 ) -> Dict[str, Any]:
+    # Resolving an omitted entry must not turn it into caller-supplied geometry
+    # on the next invocation with the same request.
+    request = request.model_copy()
     started_at = time.perf_counter()
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace(
         "+00:00", "Z"
@@ -1989,6 +2000,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     gateway=gateway,
                     symbol=request.symbol,
                     direction=request.direction,
+                    stop_loss=request.stop_loss if entry_was_omitted else None,
                 )
                 if request.entry is None and request.stop_loss is not None:
                     if live_quote_context:
@@ -2373,56 +2385,6 @@ def run_trade_risk_analyze(  # noqa: C901
                     )
                     return result
 
-                if entry_was_omitted:
-                    (
-                        directional_entry,
-                        directional_source,
-                        directional_quote_context,
-                    ) = (
-                        _resolve_live_trade_risk_entry(
-                            gateway=gateway,
-                            symbol=request.symbol,
-                            direction=direction_norm,
-                        )
-                    )
-                    if directional_quote_context:
-                        live_quote_context = directional_quote_context
-                        result["quote_context"] = directional_quote_context
-                    if directional_quote_context.get("quote_side_missing"):
-                        required_side = str(
-                            directional_quote_context.get("required_quote_side")
-                            or "quote"
-                        )
-                        result["position_sizing_error"] = _build_position_sizing_error(
-                            code="required_quote_side_missing",
-                            field="entry",
-                            reason=(
-                                "Live risk sizing needs the "
-                                f"{required_side} price; the quote is one-sided."
-                            ),
-                            remediation=(
-                                "Refresh the quote and retry when both bid and "
-                                "ask are available."
-                            ),
-                            details={"required_quote_side": required_side},
-                        )
-                        return result
-                    if directional_entry is not None:
-                        request.entry = float(directional_entry)
-                        entry_source = directional_source or "live_tick"
-                        result["trade_evaluation"] = _build_trade_evaluation(
-                            symbol=request.symbol,
-                            direction=direction_norm,
-                            entry=float(request.entry),
-                            stop_loss=float(request.stop_loss),
-                            take_profit=(
-                                float(request.take_profit)
-                                if request.take_profit is not None
-                                else None
-                            ),
-                            sym_info=sym_info,
-                            entry_source=entry_source,
-                        )
                 level_error = _validate_trade_risk_levels(
                     direction=direction_norm,
                     entry=float(request.entry),

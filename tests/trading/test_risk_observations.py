@@ -1,3 +1,4 @@
+from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -47,6 +48,29 @@ def test_scoped_risk_and_sizing_share_the_validated_symbol_snapshot():
     assert result["scoped_risk"]["total_risk_currency"] == 40.
     assert result["trade_evaluation"]["risk_per_lot"] == 10.
     assert result["position_sizing"]["suggested_volume"] == 5.
+
+
+@pytest.mark.parametrize("stop,expected", [(95., [101., 102.]), (110., [99., 100.])])
+def test_reused_request_infers_entry_from_one_fresh_snapshot_per_analysis(stop, expected):
+    ticks = Mock(side_effect=[
+        SimpleNamespace(bid=99., ask=101., time=time()), SimpleNamespace(bid=100., ask=102., time=time()),
+    ])
+    gateway = SimpleNamespace(
+        ensure_connection=lambda: None, symbol_info_tick=ticks,
+        symbol_info=lambda _: SimpleNamespace(
+            trade_contract_size=1., trade_tick_size=1., trade_tick_value=1.,
+            volume_min=.1, volume_max=10., volume_step=.1,
+        ),
+        account_info=lambda: SimpleNamespace(equity=1000., currency="USD"),
+        positions_get=lambda **kw: [], orders_get=lambda **kw: [],
+    )
+    request = TradeRiskAnalyzeRequest(symbol="BTCUSD", stop_loss=stop, sizing={"risk_pct": 1.}, detail="full")
+    for price in expected:
+        result = run_trade_risk_analyze(request, gateway=gateway)
+        assert request.entry is None
+        assert result["trade_evaluation"]["entry"] == result["position_sizing"]["entry"] == price
+        assert result["trade_evaluation"]["direction_source"] == "inferred_from_stop_loss"
+    assert ticks.call_count == 2
 
 
 def test_failed_valuations_are_still_in_scope():
