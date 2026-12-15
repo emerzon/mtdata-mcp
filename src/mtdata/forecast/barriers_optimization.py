@@ -366,6 +366,13 @@ class _BarrierEvaluationContext:
     pip_size: Optional[float] = None
     path_anchor_price: Optional[float] = None
 
+    def without_probability_filters(self) -> "_BarrierEvaluationContext":
+        """Observed and stressed paths must not be censored by selection thresholds."""
+        return replace(
+            self, min_prob_win_val=None, max_prob_no_hit_val=None,
+            min_prob_resolve_val=None, max_median_time_val=None,
+        )
+
 
 @dataclass(frozen=True)
 class _BarrierBridgeInputs:
@@ -3258,7 +3265,7 @@ def forecast_barrier_optimize(  # noqa: C901
             rows, invalid_count = _evaluate_barrier_bucket(
                 bucket,
                 eval_paths,
-                context=eval_context,
+                context=eval_context.without_probability_filters() if realized else eval_context,
                 bridge_inputs=_BarrierBridgeInputs(
                     enabled=eval_bb_enabled,
                     sigma=float(eval_bb_sigma),
@@ -3275,10 +3282,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     raise ValueError("Use at most 4096 candidates for robust ranking.")
                 # Keep the original selection constraints on baseline probabilities.
                 # Stressed paths must contribute even when they violate those constraints.
-                relaxed = replace(
-                    eval_context, min_prob_win_val=None, max_prob_no_hit_val=None,
-                    min_prob_resolve_val=None, max_median_time_val=None,
-                )
+                relaxed = eval_context.without_probability_filters()
                 pairs = [(r["tp"], r["sl"]) for r in rows]
                 scenarios = {}
 

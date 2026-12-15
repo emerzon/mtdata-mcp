@@ -1,3 +1,6 @@
+import numpy as np
+import pandas as pd
+
 from mtdata.forecast.barrier_robustness import boundary_check, score_scenarios
 from mtdata.forecast.barriers_optimization import forecast_barrier_optimize
 
@@ -20,6 +23,21 @@ def test_losing_stress_is_not_dropped():
 
 
 class TestRobustGrid(_BarrierTestBase):
+    def test_holdout_loss_is_not_filtered_by_win_rate(self):
+        prices = np.exp(np.arange(500) * 0.002)
+        prices[-1] *= 0.97
+        self._set_barrier_history(pd.DataFrame({"close": prices}))
+        result = forecast_barrier_optimize(
+            "BTCUSD", horizon=6, as_of="2025-01-01", viable_only=False, min_prob_win=0.5,
+            params={"seed": 32, "n_sims": 100, "tp_steps": 2, "sl_steps": 2,
+                    "tp_min": 1.1, "tp_max": 1.15, "sl_min": 0.5, "sl_max": 0.8,
+                    "statistical_robustness": True, "enable_oos_validation": True,
+                    "target_ci_width": 0.2, "oos_folds": 2},
+        )
+        walk = result["statistical_robustness"]["walk_forward_oos"]
+        assert walk["folds_completed"] == 2
+        assert walk["folds"][-1]["realized_outcome"] == "sl"
+
     def test_ranking_includes_stressed_paths(self):
         result = forecast_barrier_optimize(
             "BTCUSD", objective="worst_case_ev", viable_only=False, as_of="2025-01-01",
