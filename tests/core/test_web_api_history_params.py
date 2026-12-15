@@ -66,6 +66,11 @@ def test_history_merges_flat_and_nested_tuning_without_losing_pipeline_controls(
 def test_history_uses_start_end_ohlcv_and_preserves_canonical_compact_shape() -> None:
     payload = {
         "success": True,
+        "query_applied": {
+            "mode": "range",
+            "start": "2025-01-01T00:00:00.000000Z",
+            "end": "2025-01-01T03:00:00.000000Z",
+        },
         "data": [
             {"time": 1735689600.0, "close": 1.1},
             {"time": 1735693200.0, "close": 1.2},
@@ -98,8 +103,10 @@ def test_history_uses_start_end_ohlcv_and_preserves_canonical_compact_shape() ->
     assert "forming_candle_included" not in res
     assert "last_candle_open" not in res
     kwargs = mock_fetch.call_args.kwargs
-    assert kwargs["start"] == "2025-01-01 00:00"
-    assert kwargs["end"] == "2025-01-01 03:00"
+    assert kwargs["start"] == "2025-01-01T00:00:00.000000Z"
+    assert kwargs["end"] == "2025-01-01T03:00:00.000000Z"
+    assert res["query_applied"]["start"] == "2025-01-01 00:00"
+    assert res["query_applied"]["end"] == "2025-01-01 03:00"
     assert kwargs["ohlcv"] == "close"
     assert kwargs["include_incomplete"] is False
     assert kwargs["time_as_epoch"] is False
