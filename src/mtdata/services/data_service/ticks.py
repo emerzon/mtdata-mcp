@@ -491,7 +491,6 @@ def _fetch_ticks_forward(
     if from_is_aware != to_is_aware:
         to_date = to_date.replace(tzinfo=from_date.tzinfo if from_is_aware else None)
 
-    requested_end_epoch = float(_utc_epoch_seconds(to_date))
     cursor_start = from_date
     chunk_seconds = 3600.0
     collected: List[Any] = []
@@ -512,20 +511,22 @@ def _fetch_ticks_forward(
         if ticks_candidate is None:
             return None
         boundary_epoch = float(_utc_epoch_seconds(cursor_start))
+        chunk_end_epoch = float(_utc_epoch_seconds(cursor_end))
+        # The provider's enclosing second can overlap the next chunk. Assign
+        # the boundary to the earlier chunk, preserving every same-ms event.
         candidate_rows = [
             tick
-            for tick in list(ticks_candidate)
+            for tick in ticks_candidate
             if (tick_epoch_value := tick_epoch(tick)) is not None
-            and boundary_epoch <= tick_epoch_value <= requested_end_epoch
+            and boundary_epoch <= tick_epoch_value <= chunk_end_epoch
+            and (cursor_start == from_date or tick_epoch_value > boundary_epoch)
         ]
         collected.extend(candidate_rows)
         if len(collected) >= limit:
             break
         if cursor_end >= to_date:
             break
-        # Exclude the already queried boundary on the next chunk while retaining
-        # sub-second tick precision.
-        cursor_start = cursor_end + timedelta(microseconds=1)
+        cursor_start = cursor_end
         if not collected:
             chunk_seconds = min(chunk_seconds * 2.0, 7 * 86_400.0)
 

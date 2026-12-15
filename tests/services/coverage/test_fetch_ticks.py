@@ -881,7 +881,9 @@ class TestFetchTicks(unittest.TestCase):
             tick['ask'] = tick['bid'] + 0.0002
             tick['last'] = tick['bid'] + 0.0001
 
-        mock_range.side_effect = [newer_ticks, older_ticks]
+        # Return the same unordered superset on each provider read. Earlier
+        # chunks must not consume events belonging to a later window.
+        mock_range.return_value = newer_ticks + older_ticks
 
         result = fetch_ticks('EURUSD', limit=5, start='ignored', format='rows')
 

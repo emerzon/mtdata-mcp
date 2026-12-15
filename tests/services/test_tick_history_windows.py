@@ -42,3 +42,26 @@ def test_missing_tick_chunk_is_not_an_empty_or_partial_page(history, direction, 
     assert "history unavailable" in result["error"]
     assert "_tick_page" not in result
     assert len(calls) == failed_chunk
+
+
+def test_forward_pages_partition_fractional_provider_overlap_without_collapsing_events(history):
+    start = datetime(2025, 1, 1, microsecond=125000, tzinfo=timezone.utc)
+    boundary = start + timedelta(hours=1)
+    events = [
+        {"time_msc": int(boundary.timestamp() * 1000) + delta, "bid": bid, "ask": bid + 1}
+        for bid, delta in [(1, -1), (2, 0), (3, 0), (4, 1), (5, 1), (6, 900)]
+    ]
+
+    def provider(symbol, left, right):
+        lo, hi = (dt.replace(tzinfo=timezone.utc).timestamp() * 1000 for dt in (left, right))
+        return [row for row in events if lo <= row["time_msc"] <= hi]
+
+    pages = [
+        history(
+            provider, start=start.isoformat(), end=(boundary + timedelta(seconds=1)).isoformat(),
+            limit=3, range_selection="first_n", format="rows", probe_more=True, page_offset=offset,
+        )
+        for offset in (0, 3)
+    ]
+    assert [row["bid"] for page in pages for row in page["data"]] == [1, 2, 3, 4, 5, 6]
+    assert [page["_tick_page"]["has_more"] for page in pages] == [True, False]
