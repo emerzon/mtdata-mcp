@@ -244,3 +244,17 @@ def test_barrier_maturity_cannot_be_truncated(days):
     result = unwrap(options_mod.options_barrier_price)(spot=100, strike=100, barrier=120, maturity_days=days)
     assert result["error_code"] == "invalid_parameter"
     assert result["details"]["parameter"] == "maturity_days"
+
+
+@pytest.mark.parametrize("parameter", ["risk_free_rate", "dividend_yield"])
+@pytest.mark.parametrize("value", [float("inf"), float("nan"), True])
+def test_options_rates_must_be_finite_before_pricing_or_calibration(monkeypatch, parameter, value):
+    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda *_: pytest.fail("provider gate"))
+    args = {parameter: value}
+    price = unwrap(options_mod.options_barrier_price)(
+        spot=120, strike=100, barrier=110, maturity_days=10, **args,
+    )
+    calibration = unwrap(options_mod.options_heston_calibrate)("AAPL", **args)
+    for result in (price, calibration):
+        assert result["error_code"] == "invalid_parameter"
+        assert result["parameter"] == parameter

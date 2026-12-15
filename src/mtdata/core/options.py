@@ -1418,6 +1418,7 @@ def options_barrier_price(
             func=lambda: date_error,
         )
     from ..forecast.quantlib_tools import price_barrier_option_quantlib as _impl
+    from ..forecast.quantlib_tools import validate_option_rates
 
     def _positive_input_error(parameter: str, received: Any) -> Dict[str, Any]:
         return build_error_payload(
@@ -1468,6 +1469,9 @@ def options_barrier_price(
                 return _positive_input_error("volatility", volatility)
             if not math.isfinite(parsed_vol) or parsed_vol <= 0:
                 return _positive_input_error("volatility", parsed_vol)
+        rate_error = validate_option_rates(risk_free_rate, dividend_yield)
+        if rate_error:
+            return rate_error
         rate_value = float(risk_free_rate)
         vol_value = float(volatility)
         payload = _impl(
@@ -1584,6 +1588,7 @@ def options_heston_calibrate(
     from ..forecast.quantlib_tools import (
         calibrate_heston_quantlib_from_options as _impl,
     )
+    from ..forecast.quantlib_tools import validate_option_rates
 
     symbol_value, symbol_error = _normalize_options_symbol(symbol)
     if symbol_error is not None or symbol_value is None:
@@ -1614,6 +1619,7 @@ def options_heston_calibrate(
                     "max_contracts", max_contracts, minimum=5
                 ),
                 _validate_options_valuation_date(valuation_date),
+                validate_option_rates(risk_free_rate, dividend_yield),
             )
             if error is not None
         ),

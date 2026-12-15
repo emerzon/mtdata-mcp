@@ -281,6 +281,18 @@ def _days_to_expiry(
     return int((expiry_date - valuation_day).days)
 
 
+def validate_option_rates(risk_free_rate: float, dividend_yield: float) -> Dict[str, Any] | None:
+    for name, rate in (("risk_free_rate", risk_free_rate), ("dividend_yield", dividend_yield)):
+        if _option_observation(rate) is None:
+            return {
+                "success": False,
+                "error_code": "invalid_parameter",
+                "error": f"{name} must be a finite decimal rate.",
+                "parameter": name,
+            }
+    return None
+
+
 def _checked_premium(option: Any) -> float:
     premium = float(option.NPV())
     if not math.isfinite(premium) or premium < 0:
@@ -317,6 +329,9 @@ def price_barrier_option_quantlib(  # noqa: C901
     An explicit prior knock-out assumes its on-hit rebate was settled before
     valuation. Such historical cashflows are excluded from remaining premium.
     """
+    rate_error = validate_option_rates(risk_free_rate, dividend_yield)
+    if rate_error:
+        return rate_error
     try:
         model_norm = _normalize_barrier_model(model)
     except ValueError as ex:
@@ -1292,6 +1307,9 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
     maturity_basis: str = _DEFAULT_MATURITY_BASIS,
 ) -> Dict[str, Any]:
     """Calibrate a Heston model from option-chain implied vols using QuantLib."""
+    rate_error = validate_option_rates(risk_free_rate, dividend_yield)
+    if rate_error:
+        return rate_error
     if int(min_open_interest) < 0:
         return {"error": "min_open_interest must be greater than or equal to 0."}
     if int(min_volume) < 0:
