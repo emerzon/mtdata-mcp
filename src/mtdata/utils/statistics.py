@@ -1,9 +1,22 @@
 """Scale-free numerical preparation for time-series statistics."""
 
 import math
+from collections.abc import Iterable
+from decimal import Decimal
 from statistics import mean
 
 import numpy as np
+
+
+def decimal_weighted_mean(values: Iterable[float], weights: Iterable[float]) -> Decimal:
+    """Average paired observations with positive total weight in decimal units."""
+    total = Decimal(0)
+    weighted = Decimal(0)
+    for value, weight in zip(values, weights, strict=True):
+        volume = Decimal(str(weight))
+        total += volume
+        weighted += Decimal(str(value)) * volume
+    return weighted / total
 
 
 def sample_mean(values: np.ndarray) -> float:

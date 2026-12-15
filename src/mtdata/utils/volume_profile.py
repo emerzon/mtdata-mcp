@@ -17,6 +17,7 @@ from typing import (
 
 from .coercion import exact_integer, finite_real, round_finite
 from .quote import canonical_quote_midpoint
+from .statistics import decimal_weighted_mean
 from .tick_flags import is_mt5_trade_event
 
 VolumeProfilePriceSourceLiteral = Literal["mid", "last", "bid", "ask"]
@@ -530,16 +531,6 @@ def _bucket_rows(
     return rows
 
 
-def _weighted_average(values: Sequence[float], weights: Sequence[float]) -> Decimal:
-    total = Decimal(0)
-    weighted = Decimal(0)
-    for value, weight in zip(values, weights, strict=True):
-        volume = Decimal(str(weight))
-        total += volume
-        weighted += Decimal(str(value)) * volume
-    return weighted / total
-
-
 def _select_poc_bucket(
     buckets: Sequence[Dict[str, Any]],
     prices: Sequence[float],
@@ -551,7 +542,7 @@ def _select_poc_bucket(
     if len(candidates) == 1:
         return candidates[0]
     reference = (
-        Decimal(str(reference_price)) if reference_price is not None else _weighted_average(prices, weights)
+        Decimal(str(reference_price)) if reference_price is not None else decimal_weighted_mean(prices, weights)
     )
     return min(
         candidates,

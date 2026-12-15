@@ -148,3 +148,25 @@ def test_invalid_volume_cannot_promote_real_units_or_cancel_traded_volume(histor
     rows = history(lambda *args: events, limit=2, format="rows")["data"]
     assert rows[0]["volume_real"] is rows[1]["volume"] is None
     assert rows[1]["volume_real"] == 0
+
+
+def test_tick_vwaps_use_independent_paired_trade_volumes(history):
+    events = [
+        {"time": 1735689600, "flags": 24, "volume": 3, "bid": 1., "ask": 1.00001, "last": 2.},
+        {"time": 1735689601, "flags": 24, "volume": 1, "bid": None, "ask": 3., "last": 4.},
+        {"time": 1735689602, "flags": 24, "volume": 6, "bid": 4., "ask": 4.00001, "last": 0.},
+        {"time": 1735689603, "flags": 6, "volume": 80, "bid": 8., "ask": 10., "last": 9.},
+    ]
+    vol = history(lambda *args: events, limit=4, format="stats")["stats"]["volume"]
+    assert vol["sum"] == 10
+    assert vol["vwap_mid"] == 3.000005
+    assert vol["vwap_last"] == 2.5
+
+
+def test_tick_vwap_needs_positive_weight_on_a_priced_event(history):
+    events = [
+        {"time": 1735689600, "flags": 24, "volume": 5, "last": 0},
+        {"time": 1735689601, "flags": 6, "volume": 5, "bid": 1., "ask": 2., "last": 2.},
+    ]
+    vol = history(lambda *args: events, limit=2, format="stats")["stats"]["volume"]
+    assert vol["vwap_mid"] is vol["vwap_last"] is None

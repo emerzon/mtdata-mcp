@@ -60,6 +60,7 @@ from ...utils.simplify import (
     _select_indices_for_timeseries,
     _simplify_dataframe_rows_ext,
 )
+from ...utils.statistics import decimal_weighted_mean
 from ...utils.tick_flags import (
     _mt5_flag_value,
     bid_ask_flags,
@@ -154,7 +155,7 @@ def _round_tick_price_payload(out: Dict[str, Any], digits: int) -> None:
             if isinstance(volume_stats, dict):
                 for key in ("vwap_mid", "vwap_last"):
                     if key in volume_stats:
-                        volume_stats[key] = _round_price_value(volume_stats[key], digits)
+                        volume_stats[key] = _round_price_value(volume_stats[key], digits + int(key == "vwap_mid"))
 
 
 def _tick_units_for_headers(headers: List[str]) -> Dict[str, str]:
@@ -1764,13 +1765,16 @@ def fetch_ticks(  # noqa: C901
                         vol_out["spike95_share"] = float(spikes.fillna(0.0).sum() / vol_sum)
                     except Exception:
                         pass
-                    try:
-                        w = vol_vals_num.fillna(0.0)
-                        vol_out["vwap_mid"] = float((df_stats["mid"] * w).sum() / vol_sum)
-                        if has_last:
-                            vol_out["vwap_last"] = float((df_stats["last"] * w).sum() / vol_sum)
-                    except Exception:
-                        pass
+                    for field in ("mid", "last"):
+                        if field == "last" and not has_last:
+                            continue
+                        # A trade can have a last price but no valid quote, or
+                        # vice versa. Each VWAP needs its own paired denominator.
+                        paired = (vol_vals_num > 0) & df_stats[field].notna()
+                        vol_out[f"vwap_{field}"] = (
+                            float(decimal_weighted_mean(df_stats.loc[paired, field], vol_vals_num[paired]))
+                            if paired.any() else None
+                        )
 
                     try:
                         dmid = df_stats["mid"].diff().abs()
