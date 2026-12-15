@@ -232,7 +232,9 @@ def _kalman_robust_1d(
         return xhat
     values = np.asarray(x, dtype=float)
     nu_val = max(float(nu), 1.0)
-    series_var = float(np.var(values)) if n > 1 else 1.0
+    # The initial covariance is part of every subsequent gain. At the first
+    # causal observation there is no variance estimate from the past yet.
+    series_var = float(np.var(values)) if not prefix_auto and measurement_var is None and n > 1 else 1.0
     fallback_meas = series_var if series_var > 0.0 else 1.0
     xhat[0] = float(initial_state) if initial_state is not None else float(values[0])
     initial_measurement = max(

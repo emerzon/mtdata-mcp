@@ -35,3 +35,12 @@ def test_invalid_kalman_configuration_is_an_error(method, causality, key, value)
 def test_valid_kalman_boundaries(params):
     result = denoise_series(pd.Series([1., 3., 2., 4.]), "kalman", params)
     assert np.isfinite(result).all()
+
+
+@pytest.mark.parametrize("params", [{}, {"process_var": 0.01}, {"initial_state": 3.5}])
+def test_robust_kalman_initial_covariance_does_not_see_later_observations(params):
+    prefix = pd.Series([3., 4., 5., 3., 5., 4.])
+    extended = pd.concat([prefix, pd.Series([1e6, -1e6])], ignore_index=True)
+    expected = denoise_series(prefix, "kalman_robust", params)
+    actual = denoise_series(extended, "kalman_robust", params)
+    pd.testing.assert_series_equal(expected, actual.iloc[:len(prefix)], check_exact=True)
