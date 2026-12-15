@@ -17,6 +17,7 @@ from ..shared.validators import (
     unknown_mapping_keys_error,
     unsupported_timeframe_seconds_error,
 )
+from ..utils.coercion import finite_real
 from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import (
@@ -25,6 +26,7 @@ from ..utils.freshness import (
 from ..utils.time import _format_time_minimal, bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
+    _normalize_weights,
     _parse_as_of_bound,
     describe_forecast_calendar_treatment,
     future_as_of_error,
@@ -277,7 +279,7 @@ def get_volatility_methods_data() -> Dict[str, Any]:
         "params": [
             {"name": "methods", "type": "list[str]", "default": [], "description": "Volatility methods to blend (leave blank for defaults)."},
             {"name": "aggregator", "type": "str", "default": "mean", "description": "Aggregation strategy: mean, median, weighted."},
-            {"name": "weights", "type": "list[float]", "default": [], "description": "Optional weights for the weighted aggregator."},
+            {"name": "weights", "type": "list[float]", "default": [], "description": "For weighted aggregation only: one finite positive weight per distinct method."},
             {"name": "expose_components", "type": "bool", "default": True, "description": "Expose individual component forecasts in the response."},
             {"name": "method_params", "type": "dict", "default": {}, "description": "Optional per-method params merged into the shared params payload."},
         ],
@@ -2581,32 +2583,18 @@ def forecast_volatility(  # noqa: C901
                 shared_params.pop(key, None)
             raw_weights = p.get('weights')
             weight_map: dict[str, float] = {}
-            if isinstance(raw_weights, (list, tuple)) and len(raw_weights) == len(base_methods):
-                parsed_weights: list[float] = []
-                for item in raw_weights:
-                    try:
-                        weight = float(item)
-                    except Exception:
-                        parsed_weights = []
-                        break
-                    if not np.isfinite(weight) or weight <= 0.0:
-                        parsed_weights = []
-                        break
-                    parsed_weights.append(weight)
-                if parsed_weights:
-                    total_weight = float(sum(parsed_weights))
-                    if total_weight > 0.0:
-                        weight_map = {
-                            method_name: float(weight / total_weight)
-                            for method_name, weight in zip(base_methods, parsed_weights)
-                        }
-            if aggregator == "weighted" and not weight_map:
-                return {
-                    "error": (
-                        "Weighted ensemble requires one finite positive weight "
-                        "for each component method."
-                    )
-                }
+            if aggregator == "weighted":
+                if (
+                    not isinstance(raw_weights, (list, tuple))
+                    or len(raw_weights) != len(base_methods)
+                    or any((finite_real(item) or 0.0) <= 0.0 for item in raw_weights)
+                ):
+                    return {"error": "Weighted ensemble requires one finite positive weight for each component method."}
+                # Keep the original scale: a small weight may underflow to zero
+                # relative to a large component that subsequently fails.
+                weight_map = dict(zip(base_methods, raw_weights, strict=True))
+            elif raw_weights is not None and not (isinstance(raw_weights, (list, tuple)) and not raw_weights):
+                return {"error": "Volatility ensemble weights require aggregator=weighted."}
 
             component_results: list[dict[str, Any]] = []
             component_errors: list[dict[str, Any]] = []
@@ -2768,33 +2756,12 @@ def forecast_volatility(  # noqa: C901
 
             effective_weight_map: Dict[str, float] = {}
             if aggregator == "weighted":
-                surviving_weight_total = float(
-                    sum(
-                        weight_map.get(str(row["method"]), 0.0)
-                        for row in component_results
-                    )
-                )
-                if surviving_weight_total <= 0.0:
-                    return _finalize_volatility_output(
-                        {
-                            "success": False,
-                            "error": (
-                                "Ensemble failed: successful components have "
-                                "no positive configured weight"
-                            ),
-                            "error_code": (
-                                "volatility_ensemble_survivor_weights_invalid"
-                            ),
-                            "component_errors": component_errors,
-                        },
-                        detail=detail,
-                    )
-                effective_weight_map = {
-                    str(row["method"]): float(
-                        weight_map.get(str(row["method"]), 0.0) / surviving_weight_total
-                    )
-                    for row in component_results
-                }
+                survivors = [row["method"] for row in component_results]
+                effective = _normalize_weights([weight_map[name] for name in survivors], len(survivors))
+                configured = _normalize_weights(raw_weights, len(base_methods))
+                assert effective is not None and configured is not None
+                effective_weight_map = dict(zip(survivors, effective.tolist(), strict=True))
+                weight_map = dict(zip(base_methods, configured.tolist(), strict=True))
 
             def _aggregate_metric(metric_name: str) -> float:
                 values = np.asarray([float(row[metric_name]) for row in component_results], dtype=float)
