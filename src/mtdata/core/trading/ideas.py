@@ -23,6 +23,7 @@ from ...forecast.forecast_validation import (
     observed_volatility,
     terminal_price_interval,
 )
+from ...forecast.observations import forecast_price_path
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid, first_hit_probabilities
@@ -122,26 +123,6 @@ def _section_error_text(payload: Any) -> str:
         return str(error)
     message = payload.get("message") or payload.get("details")
     return str(message) if message not in (None, "") else "section failed"
-
-
-def _forecast_values(payload: Any) -> List[float]:
-    if not isinstance(payload, dict):
-        return []
-    for key in ("forecast_price", "forecast", "forecast_series", "values", "predictions"):
-        raw = payload.get(key)
-        if not isinstance(raw, list):
-            continue
-        values: List[float] = []
-        for item in raw:
-            if isinstance(item, dict):
-                item = item.get("value", item.get("forecast_price"))
-            number = _as_float(item)
-            if number is None:
-                return []
-            values.append(number)
-        if values:
-            return values
-    return []
 
 
 def _forecast_trend(values: List[float]) -> Optional[str]:
@@ -1331,7 +1312,7 @@ def run_trade_idea_compose(  # noqa: C901
         else []
     )
     forecast_payload = sections.get("forecast")
-    forecast_values = _forecast_values(forecast_payload)
+    forecast_values = forecast_price_path(forecast_payload, horizon=request.horizon)
     trend = _forecast_trend(forecast_values)
     if trend is None and isinstance(forecast_payload, dict):
         raw_trend = str(forecast_payload.get("trend") or "").strip().lower()
@@ -1355,7 +1336,7 @@ def run_trade_idea_compose(  # noqa: C901
     bounds = None
     if not forecast_blocker:
         if not forecast_values:
-            forecast_blocker = "forecast values missing or non-finite"
+            forecast_blocker = "forecast price path is invalid, incomplete or misaligned"
         else:
             try:
                 bounds = _idea_price_interval(forecast_payload, len(forecast_values))

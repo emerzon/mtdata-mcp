@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
 import pytest
@@ -80,6 +81,8 @@ def _forecast(*, trend: str = "up") -> Dict[str, Any]:
     values = [1.1001, 1.1004, 1.1008] if trend == "up" else [1.1001, 1.0998, 1.0994]
     if trend == "flat":
         values = [1.1001, 1.1001, 1.1001]
+    values = [values[0], *([values[1]] * 10), values[2]]
+    start = datetime(2026, 8, 1, 21, tzinfo=timezone.utc)
     direction = "bullish" if trend == "up" else "bearish" if trend == "down" else "neutral"
     return {
         "success": True,
@@ -89,11 +92,9 @@ def _forecast(*, trend: str = "up") -> Dict[str, Any]:
         "horizon": 12,
         "forecast_price": values,
         "forecast_time": [
-            "2026-08-01T21:00:00Z",
-            "2026-08-02T21:00:00Z",
-            "2026-08-03T21:00:00Z",
+            (start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ") for i in range(12)
         ],
-        "forecast_bar_states": ["future", "future", "future"],
+        "forecast_bar_states": ["future"] * 12,
         "last_observation_time": "2026-07-31T20:00:00Z",
         "last_price": 1.1001,
         "last_price_source": "candle_close",
@@ -297,6 +298,7 @@ def test_trade_idea_auto_direction_uses_calibrated_interval_vs_live_quote() -> N
             "interval_usage": "calibrated",
             "calibration_sufficient": True,
             "forecast": [
+                *({"value": value, "lower": 1.0999, "upper": 1.1012} for value in forecast["forecast_price"][:-1]),
                 {"value": 1.1008, "lower": 1.1003, "upper": 1.1012},
             ],
         }
@@ -334,7 +336,8 @@ def test_trade_idea_stands_down_when_live_quote_is_inside_forecast_interval(suff
             "interval_usage": "calibrated",
             "calibration_sufficient": True,
             "forecast": [
-                {"value": 1.1008, f"lower{suffix}": 1.0999, f"upper{suffix}": 1.1003},
+                {"value": value, f"lower{suffix}": 1.0999, f"upper{suffix}": 1.1012}
+                for value in forecast["forecast_price"]
             ],
         }
     )
@@ -714,7 +717,7 @@ def test_trade_idea_compose_historical_skips_preview() -> None:
     assert idea["data_as_of"] == "2026-07-31T20:00:00Z"
     assert idea["idea_eligible"] is False
     assert idea["overall_gate_status"] == "research_only"
-    assert idea["forecast"]["points"][-1]["time"] == "2026-08-03T21:00:00Z"
+    assert idea["forecast"]["points"][-1]["time"] == "2026-08-02T08:00:00Z"
 
 
 def test_historical_standard_idea_keeps_structure_lineage() -> None:
@@ -750,7 +753,7 @@ def test_historical_standard_idea_keeps_structure_lineage() -> None:
 
 def test_trade_idea_compose_stands_down_on_unconfirmed_direction() -> None:
     forecast = _forecast(trend="down")
-    forecast["forecast_price"] = [1.15787, 1.15780, 1.15775]
+    forecast["forecast_price"] = [1.15787, *([1.15780] * 10), 1.15775]
     forecast["forecast_vs_last_price"] = {
         "direction": "neutral",
         "direction_basis": "horizon_end",
@@ -887,8 +890,8 @@ def test_trade_idea_compose_full_detail_keeps_source_calls() -> None:
     }
     assert idea["lineage"]["forecast"]["target_window"] == {
         "start": "2026-08-01T21:00:00Z",
-        "end": "2026-08-03T21:00:00Z",
-        "bars": 3,
+        "end": "2026-08-02T08:00:00Z",
+        "bars": 12,
         "time_semantics": "bar_time",
         "value_semantics": "forecast_price",
     }

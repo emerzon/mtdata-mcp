@@ -147,3 +147,29 @@ def test_unusable_volatility_uses_disclosed_default_exits(override):
     assert result["barriers"]["barrier_source"] == "fixed_default"
     assert result["barriers"]["tp_pct"] == pytest.approx(.4)
     assert result["barriers"]["sl_pct"] == pytest.approx(.6)
+
+
+@pytest.mark.parametrize("override", [
+    {"forecast_price": [1.1] * 11}, {"forecast_price": [1.1] * 11 + [True]},
+    {"forecast_price": [1.1] * 11 + [0]}, {"quantity": "return"}, {"truncated": True},
+    {"forecast_time": [1] * 12}, {"forecast_time": list(range(12, 0, -1))},
+    {"forecast_time": [1, 2]}, {"horizon": "12.0000000000000001"},
+    {"forecast": [{"value": 1.1008}]}, {"forecast": [{"value": 1.1008}] * 12},
+])
+def test_trade_idea_requires_one_price_per_ordered_requested_step(override):
+    result, calls = _compose(forecast={**_forecast(), **override})
+    assert result["gates"]["forecast"]["status"] == "fail"
+    assert "suggested_direction" not in result
+    assert not {"barriers", "sizing", "preview"}.intersection(calls)
+
+
+def test_consistent_compact_and_full_forecasts_produce_the_same_idea():
+    full = _forecast()
+    rows = [{"value": price, "time": time, "step": i}
+            for i, (price, time) in enumerate(zip(full["forecast_price"], full["forecast_time"]), 1)]
+    full["forecast"] = rows
+    compact = {k: v for k, v in full.items() if k not in ("forecast_price", "forecast_time")}
+    assert _compose(forecast=full)[0]["idea_eligible"]
+    assert _compose(forecast=compact)[0]["idea_eligible"]
+    rows[1]["step"] = 3
+    assert not _compose(forecast=full)[0]["idea_eligible"]

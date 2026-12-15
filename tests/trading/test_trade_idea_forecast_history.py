@@ -43,7 +43,7 @@ def test_live_quote_cannot_reactivate_a_blocked_forecast(flag):
             }
         return {"success": True}
 
-    idea = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD"), call_section=section)
+    idea = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD", horizon=1), call_section=section)
     assert idea["direction"] == "stand_down"
     assert idea["gates"]["forecast"]["status"] == "fail"
     assert not {"barriers", "sizing", "preview"}.intersection(calls)
