@@ -1216,7 +1216,6 @@ def run_trade_risk_analyze(  # noqa: C901
             pending_orders_without_sl = 0
             total_notional_exposure = 0.0
             total_pending_notional_exposure = 0.0
-            notional_items_total = 0
             notional_items_included = 0
             symbol_info_cache: Dict[str, Any] = {}
 
@@ -1284,7 +1283,6 @@ def run_trade_risk_analyze(  # noqa: C901
                         price=mark_price,
                         symbol_info=sym_info,
                     )
-                    notional_items_total += 1
                     if notional_value is not None:
                         total_notional_exposure += notional_value
                         notional_items_included += 1
@@ -1557,7 +1555,6 @@ def run_trade_risk_analyze(  # noqa: C901
                             price=entry_price,
                             symbol_info=sym_info,
                         )
-                        notional_items_total += 1
                         if notional_value is not None:
                             total_pending_notional_exposure += notional_value
                             notional_items_included += 1
@@ -1822,9 +1819,9 @@ def run_trade_risk_analyze(  # noqa: C901
                     "contingent_pending_risk_currency": _round_optional_number(
                         contingent_pending_risk_currency, 2
                     ),
-                    "positions_count": len(position_risks),
+                    "positions_count": open_risk_items_total,
                     "pending_orders_included": bool(getattr(request, "include_pending", True)),
-                    "pending_orders_count": len(pending_order_risks),
+                    "pending_orders_count": pending_risk_items_total,
                     "positions_without_sl": positions_without_sl,
                     "positions_with_breached_stops": positions_with_breached_stops,
                     "stop_overrun_currency": round(total_stop_overrun_currency, 2),
@@ -1843,10 +1840,10 @@ def run_trade_risk_analyze(  # noqa: C901
                     "open_position_notional_exposure": round(open_position_notional_exposure, 2),
                     "contingent_pending_notional_exposure": round(total_pending_notional_exposure, 2),
                     "notional_exposure_complete": (
-                        notional_items_included == notional_items_total
+                        notional_items_included == risk_items_total
                     ),
                     "notional_positions_included": notional_items_included,
-                    "notional_positions_total": notional_items_total,
+                    "notional_positions_total": risk_items_total,
                     "notional_model": "tick_value_linear_sensitivity",
                 },
                 "positions": position_risks,
@@ -1872,12 +1869,12 @@ def run_trade_risk_analyze(  # noqa: C901
                 if portfolio_positions_total is not None:
                     other_positions_count = max(
                         0,
-                        int(portfolio_positions_total) - len(position_risks),
+                        int(portfolio_positions_total) - open_risk_items_total,
                     )
                 result["scope"] = {
                     "mode": "symbol",
                     "symbol": str(request.symbol),
-                    "matched_positions": len(position_risks),
+                    "matched_positions": open_risk_items_total,
                     **(
                         {"portfolio_positions": int(portfolio_positions_total)}
                         if portfolio_positions_total is not None
@@ -1910,7 +1907,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     result["scope_warning"] = (
                         f"No open {request.symbol} positions matched; "
                         f"{int(other_positions_count)} open position(s) exist on other symbols."
-                        if not position_risks
+                        if not open_risk_items_total
                         else (
                             f"This analysis is scoped to {request.symbol}; "
                             f"{int(other_positions_count)} open position(s) exist on other symbols."
@@ -1948,7 +1945,7 @@ def run_trade_risk_analyze(  # noqa: C901
                 result["risk_visibility"] = "portfolio"
                 result["scope"] = {
                     "mode": "portfolio",
-                    "matched_positions": len(position_risks),
+                    "matched_positions": open_risk_items_total,
                 }
             if getattr(request, "include_pending", True):
                 result["pending_orders"] = pending_order_risks
