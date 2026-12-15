@@ -192,7 +192,7 @@ def _round_level_price(value: Any, *, digits: int) -> Any:
 def _round_level_payload_prices(value: Any, *, digits: Optional[int], key: Optional[str] = None) -> Any:
     if digits is None:
         return value
-    if key == "level_counts":
+    if key in {"level_counts", "tolerance"}:
         return value
     if isinstance(value, dict):
         return {

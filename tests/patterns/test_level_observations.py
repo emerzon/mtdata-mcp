@@ -109,7 +109,7 @@ def test_partial_structure_warnings_do_not_hide_live_quote_fallback(broker):
     }
 
 
-@pytest.mark.parametrize("points, width", [(0, 0), (5, 0.05)])
+@pytest.mark.parametrize("points, width", [(0, 0), (5, 0.05), (0.1, 0.001)])
 def test_confluence_uses_broker_points_even_when_tick_size_differs(broker, points, width):
     broker.info.trade_tick_size = 0.25
     result = pivot.confluence_levels.__wrapped__(

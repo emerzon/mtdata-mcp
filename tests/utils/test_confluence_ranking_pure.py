@@ -47,3 +47,29 @@ def test_decimal_point_and_distance_boundaries_are_inclusive():
 
     assert scan(100.01)["levels"][0]["range"]["width"] == 0.01
     assert scan(100.010001)["levels"] == []
+
+
+def test_subcent_prices_keep_distinct_candidates_distances_and_tightness():
+    result = build_level_confluence_payload(
+        symbol="TEST", pivot_timeframe="D1", sr_timeframe="H1", reference_price=1e-13,
+        pivot_methods=[{"method": "classic", "levels": {"PP": 1e-13, "R1": 1.01e-13, "R2": 2e-13}}],
+        support_resistance_payload={"levels": [{"value": 1e-13}, {"value": 1.01e-13}]},
+        tolerance_pct=1, max_distance_pct=1, detail="full",
+    )
+    assert result["reference_price"] == 1e-13
+    assert [row["price"] for row in result["candidates"]] == [1e-13, 1e-13, 1.01e-13, 1.01e-13]
+    cluster = result["levels"][0]
+    assert cluster["range"] == {"low": 1e-13, "high": 1.01e-13, "width": 1e-15}
+    assert cluster["score_components"]["independent_pivot_prices"] == 2
+    assert cluster["score_components"]["tightness_bonus"] == 0
+    assert cluster["centroid_distance_pct"] == 0.5
+
+
+def test_equal_extreme_observations_have_a_finite_centroid_at_the_reference():
+    result = build_level_confluence_payload(
+        symbol="TEST", pivot_timeframe="D1", sr_timeframe="H1", reference_price=1e308,
+        pivot_methods=[{"method": "classic", "levels": {"PP": 1e308}}],
+        support_resistance_payload={"levels": [{"value": 1e308}]},
+    )
+    assert result["levels"][0]["price"] == 1e308
+    assert result["levels"][0]["centroid_role"] == "at"

@@ -6,14 +6,10 @@ import math
 from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional
 
-from .coercion import coerce_finite_float as _as_float
+from .coercion import finite_real as _as_float
 from .coercion import round_finite
 
 _DEFAULT_TOLERANCE_PCT = 0.15
-
-
-def _round_price(value: Any) -> Optional[float]:
-    return round_finite(value, 8, on_invalid="none")
 
 
 def _round_metric(value: Any) -> Optional[float]:
@@ -42,7 +38,7 @@ def _price_delta(price: float, reference: float) -> float:
 
 
 def _distance_pct(price: float, reference_price: float) -> Optional[float]:
-    if abs(reference_price) <= 1e-12:
+    if reference_price == 0:
         return None
     reference = Decimal(str(reference_price))
     return float((Decimal(str(price)) - reference) * 100 / abs(reference))
@@ -53,7 +49,7 @@ def _zone_distance_pct(
     high: float,
     reference_price: float,
 ) -> Optional[float]:
-    if abs(reference_price) <= 1e-12:
+    if reference_price == 0:
         return None
     if float(low) <= float(reference_price) <= float(high):
         return 0.0
@@ -78,20 +74,13 @@ def _source_weight(record: Dict[str, Any]) -> float:
 
 
 def _weighted_mean(records: Iterable[Dict[str, Any]]) -> float:
-    total_weight = 0.0
-    total_value = 0.0
-    for record in records:
-        price = _as_float(record.get("price"))
-        if price is None:
-            continue
-        weight = _source_weight(record)
-        total_weight += weight
-        total_value += weight * price
-    if total_weight <= 0.0:
-        values = [_as_float(record.get("price")) for record in records]
-        finite = [float(value) for value in values if value is not None]
-        return sum(finite) / len(finite) if finite else 0.0
-    return total_value / total_weight
+    observations = [(float(record["price"]), _source_weight(record)) for record in records]
+    scale = max((abs(price) for price, _ in observations), default=0.0)
+    if scale == 0:
+        return 0.0
+    total = math.fsum(weight for _, weight in observations)
+    mean = math.fsum((price / scale) * weight for price, weight in observations) / total
+    return mean * scale
 
 
 def _pivot_label(method: str, level: str) -> str:
@@ -129,7 +118,7 @@ def _normalize_pivot_records(
             if (
                 method == "camarilla"
                 and label.upper() == "PP"
-                and abs(price - float(reference_price)) <= max(abs(float(reference_price)) * 1e-10, 1e-12)
+                and price == reference_price
             ):
                 continue
             records.append(
@@ -161,10 +150,9 @@ def _dedupe_pivot_formula_records(records: List[Dict[str, Any]]) -> List[Dict[st
         price = _as_float(record.get("price"))
         if price is None:
             continue
-        key = round(float(price), 10)
-        if key in seen:
+        if price in seen:
             continue
-        seen.add(key)
+        seen.add(price)
         unique.append(record)
     return unique
 
@@ -186,7 +174,7 @@ def _normalize_support_resistance_records(
         price = _as_float(level.get("value"))
         if price is None:
             continue
-        key = (str(level.get("type") or ""), round(price, 10))
+        key = (str(level.get("type") or ""), price)
         if key in seen:
             continue
         seen.add(key)
@@ -418,7 +406,7 @@ def _compact_source(record: Dict[str, Any]) -> Dict[str, Any]:
         "source": record.get("source"),
         "family": record.get("source_family"),
         "label": record.get("label"),
-        "price": _round_price(record.get("price")),
+        "price": record["price"],
     }
     for key in ("method", "subtype", "role", "distance_pct", "touches", "score"):
         value = record.get(key)
@@ -442,7 +430,7 @@ def _score_cluster(
         if record.get("source_family") == "pivot_formula"
     }
     independent_pivot_prices = {
-        round(float(record["price"]), 10)
+        float(record["price"])
         for record in records
         if record.get("source_family") == "pivot_formula"
     }
@@ -471,7 +459,7 @@ def _score_cluster(
 
     prices = [float(record["price"]) for record in records]
     width = _price_delta(max(prices), min(prices)) if prices else 0.0
-    tightness_ratio = 1.0 if tolerance_abs <= 0.0 else max(0.0, 1.0 - (width / max(tolerance_abs, 1e-12)))
+    tightness_ratio = 1.0 if tolerance_abs <= 0.0 else max(0.0, 1.0 - width / tolerance_abs)
     tightness_bonus = tightness_ratio * 3.0
 
     total = family_score + pivot_bonus + sr_score_bonus + touch_bonus + fib_bonus + tightness_bonus
@@ -488,7 +476,7 @@ def _score_cluster(
         f"{len(records)} level" + ("" if len(records) == 1 else "s") + " inside tolerance",
     ]
     if width > 0.0:
-        reasons.append(f"cluster width {round(width, 8)}")
+        reasons.append(f"cluster width {width:g}")
     if pivot_methods:
         reasons.append(f"pivot methods: {', '.join(sorted(pivot_methods))}")
     return total, components, reasons
@@ -511,11 +499,11 @@ def _format_cluster(
     families = sorted({str(record.get("source_family") or "unknown") for record in records})
     sources = [_compact_source(record) for record in sorted(records, key=lambda item: (str(item.get("source_family")), str(item.get("label"))))]
     out: Dict[str, Any] = {
-        "price": _round_price(price),
+        "price": price,
         "range": {
-            "low": _round_price(low),
-            "high": _round_price(high),
-            "width": _round_price(_price_delta(high, low)),
+            "low": low,
+            "high": high,
+            "width": _price_delta(high, low),
         },
         "role": _role_for_zone(low, high, reference_price),
         "score": score,
@@ -660,7 +648,7 @@ def build_level_confluence_payload(
     out: Dict[str, Any] = {
         "success": True,
         "symbol": symbol,
-        "reference_price": _round_price(reference),
+        "reference_price": reference,
         "pivot_timeframe": str(pivot_timeframe),
         "sr_timeframe": str(sr_timeframe),
         "timeframes_analyzed": {
