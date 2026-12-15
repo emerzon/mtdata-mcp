@@ -72,6 +72,7 @@ from ...utils.mt5 import (
 from ...utils.mt5_enums import (
     decode_mt5_bitmask_labels,
     decode_mt5_enum_label,
+    symbol_filling_modes,
 )
 from ...utils.quote import (
     compute_spread_metrics,
@@ -1163,13 +1164,7 @@ def symbols_describe(  # noqa: C901
                     symbol_data[attr] = value
 
                 if attr == "filling_mode":
-                    # SYMBOL_FILLING_MODE is a bitmask whose numeric domain is
-                    # distinct from ORDER_FILLING_* request enum values.
-                    labels = [
-                        label
-                        for flag, label in ((1, "FOK"), (2, "IOC"), (4, "BOC"))
-                        if int(value) & flag
-                    ]
+                    labels = symbol_filling_modes(value)
                     if labels:
                         symbol_data["filling_mode_labels"] = labels
                         symbol_data["filling_mode_label"] = ", ".join(labels)

@@ -125,3 +125,10 @@ def test_catalog_and_description_require_binary_spread_flags(flag, expected):
     info = _symbol("GBPUSD", spread_float=flag)
     for row in (_list([info], detail="full")["data"][0], _describe(info)):
         assert row.get("spread_is_floating") is expected
+
+
+@pytest.mark.parametrize("mode", [True, -1, 1.5, "invalid", 2**32 + 1, float("inf")])
+def test_invalid_filling_mask_does_not_claim_capabilities_or_hide_specs(mode):
+    details = _describe(_symbol("GBPUSD", filling_mode=mode, trade_contract_size=100000), detail="standard")
+    assert details["trade_contract_size"] == 100000
+    assert "filling_mode_labels" not in details

@@ -30,6 +30,14 @@ def mt5_enum_code(value: Any) -> Optional[int]:
     return code if -(2**31) <= code < 2**32 else None
 
 
+def symbol_filling_modes(value: Any) -> list[str]:
+    """Decode the SYMBOL_FILLING_MODE flags, distinct from ORDER_FILLING_* codes."""
+    mask = mt5_enum_code(value)
+    if mask is None or mask < 0:
+        return []
+    return [name for bit, name in ((1, "FOK"), (2, "IOC"), (4, "BOC")) if mask & bit]
+
+
 def _enum_token(value: Any) -> str:
     return "_".join(value.upper().replace("_", " ").replace("-", " ").split()) if isinstance(value, str) else ""
 
