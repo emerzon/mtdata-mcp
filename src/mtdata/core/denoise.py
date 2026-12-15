@@ -21,28 +21,42 @@ logger = logging.getLogger(__name__)
 _DENOISE_METHOD_DEFAULT_LIMIT = 30
 
 
-def _summary_denoise_method(row: Dict[str, Any]) -> Dict[str, Any]:
-    supports = row.get("supports") if isinstance(row.get("supports"), dict) else {}
-    causality = supports.get("causality") if isinstance(supports, dict) else None
-    params = row.get("params") if isinstance(row.get("params"), list) else []
-    return {
-        "method": row.get("method"),
-        "available": bool(row.get("available", False)),
-        "causality": list(causality) if isinstance(causality, list) else [],
-        "requires_causality_opt_in": bool(
-            row.get("requires_causality_opt_in", False)
-        ),
-        "requires": row.get("requires") or None,
-        "params": list(params),
-    }
+def _causality_modes(row: Dict[str, Any]) -> List[str]:
+    supports = row.get("supports")
+    modes = supports.get("causality") if isinstance(supports, dict) else None
+    if not isinstance(modes, list):
+        return []
+    return list(dict.fromkeys(mode for mode in modes if mode in ("causal", "zero_phase")))
 
 
 def _denoise_methods(*, available_only: bool = False) -> List[Dict[str, Any]]:
     data = get_denoise_methods_data()
-    rows = data.get("methods") if isinstance(data, dict) else []
-    methods = [dict(row) for row in rows if isinstance(row, dict)]
-    if available_only:
-        methods = [row for row in methods if bool(row.get("available", False))]
+    if not isinstance(data, dict) or data.get("error") or data.get("success", True) is not True:
+        raise ValueError("Denoise method catalog unavailable.")
+    rows = data.get("methods")
+    if not isinstance(rows, list):
+        raise ValueError("Invalid denoise method catalog.")
+    methods = []
+    for row in rows:
+        name = row.get("method") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            continue
+        available = row.get("available") is True
+        if available_only and not available:
+            continue
+        modes = _causality_modes(row)
+        supports = row.get("supports") if isinstance(row.get("supports"), dict) else {}
+        methods.append({
+            **row,
+            "method": name.strip(),
+            "available": available,
+            "causality": modes,
+            "supports": {**supports, "causality": list(modes)},
+            "supports_causal": "causal" in modes,
+            "requires_causality_opt_in": "causal" not in modes or row.get("requires_causality_opt_in") is True,
+            "requires": row.get("requires"),
+            "params": row.get("params") if isinstance(row.get("params"), list) else [],
+        })
     return methods
 
 
@@ -59,16 +73,7 @@ def _filter_denoise_methods(
     if causality_value:
         if causality_value not in {"causal", "zero_phase"}:
             raise ValueError("Invalid causality filter. Use 'causal' or 'zero_phase'.")
-        filtered = [
-            row
-            for row in filtered
-            if causality_value
-            in (
-                row.get("supports", {}).get("causality", [])
-                if isinstance(row.get("supports"), dict)
-                else []
-            )
-        ]
+        filtered = [row for row in filtered if causality_value in _causality_modes(row)]
     return filtered
 
 
@@ -88,11 +93,14 @@ def denoise_list_methods(
 
     def _run() -> Dict[str, Any]:
         detail_mode = normalize_output_detail(detail)
-        methods = _filter_denoise_methods(
-            _denoise_methods(available_only=available_only),
-            causality=causality,
-            core_only=core_only,
-        )
+        try:
+            methods = _denoise_methods(available_only=available_only)
+        except Exception as exc:
+            return build_error_payload(str(exc), code="denoise_catalog_error", operation="denoise_list_methods")
+        try:
+            methods = _filter_denoise_methods(methods, causality=causality, core_only=core_only)
+        except ValueError as exc:
+            return build_error_payload(str(exc), code="denoise_invalid_causality", operation="denoise_list_methods")
         try:
             limit_value = exact_integer(limit)
         except ValueError:
@@ -116,29 +124,20 @@ def denoise_list_methods(
         visible = methods[offset_value : offset_value + limit_value]
         hidden = max(0, len(methods) - offset_value - len(visible))
         compact_mode = detail_mode == "compact"
-        method_rows = (
-            [
-                {
-                    "method": row.get("method"),
-                    "available": bool(row.get("available", False)),
-                    "causality": list(
-                        row.get("supports", {}).get("causality", [])
-                        if isinstance(row.get("supports"), dict)
-                        else []
-                    ),
-                    "requires_causality_opt_in": bool(
-                        row.get("requires_causality_opt_in", False)
-                    ),
-                }
-                for row in visible
-            ]
-            if compact_mode
-            else (
-                [_summary_denoise_method(row) for row in visible]
-                if detail_mode == "standard"
-                else visible
-            )
-        )
+        method_rows = []
+        for row in visible:
+            if detail_mode == "full":
+                method_rows.append(row)
+                continue
+            projected = {
+                "method": row.get("method"),
+                "available": row.get("available") is True,
+                "causality": _causality_modes(row),
+                "requires_causality_opt_in": row.get("requires_causality_opt_in") is True,
+            }
+            if not compact_mode:
+                projected.update(requires=row.get("requires") or None, params=row.get("params") or [])
+            method_rows.append(projected)
         columns = [
             "method",
             "available",
@@ -193,7 +192,10 @@ def denoise_describe(method: str) -> Dict[str, Any]:
 
     def _run() -> Dict[str, Any]:
         wanted = str(method or "").strip().lower()
-        methods = _denoise_methods()
+        try:
+            methods = _denoise_methods()
+        except Exception as exc:
+            return build_error_payload(str(exc), code="denoise_catalog_error", operation="denoise_describe")
         for row in methods:
             if str(row.get("method") or "").strip().lower() == wanted:
                 described = dict(row)

@@ -30,6 +30,33 @@ def test_indicator_page_preserves_exact_large_offsets(monkeypatch):
     assert result["pagination"]["returned"] == 0
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+def test_denoise_pages_require_declared_causality_and_availability(monkeypatch, detail):
+    rows = [
+        None, {}, {"method": "  ", "available": True},
+        {"method": "first", "available": "false", "supports": {"causality": ["causal"]}},
+        {"method": "second", "available": True, "supports": {"causality": "noncausal"}},
+        {"method": "third", "available": True, "supports": {"causality": None}},
+        {"method": " ema ", "available": True, "supports": {"causality": ["causal", "causal"]}},
+    ]
+    monkeypatch.setattr(denoise, "get_denoise_methods_data", lambda: {"methods": rows})
+    result = unwrap(denoise.denoise_list_methods)(available_only=True, causality="causal", detail=detail)
+    assert result["pagination"]["total"] == 1
+    row = result["methods"][0]
+    assert row["method"] == "ema" and row["causality"] == ["causal"]
+    assert set(result["columns"]) <= row.keys()
+    described = unwrap(denoise.denoise_describe)("EMA")["method"]
+    assert described["supports"]["causality"] == row["causality"]
+    assert "causality_note" not in unwrap(denoise.denoise_describe)("second")["method"]
+    assert unwrap(denoise.denoise_describe)("")["success"] is False
+
+
+def test_denoise_catalog_outage_is_distinct_from_an_empty_catalog(monkeypatch):
+    monkeypatch.setattr(denoise, "get_denoise_methods_data", lambda: {"success": False, "methods": []})
+    assert unwrap(denoise.denoise_list_methods)()["error_code"] == "denoise_catalog_error"
+    assert unwrap(denoise.denoise_describe)("ema")["error_code"] == "denoise_catalog_error"
+
+
 @pytest.mark.parametrize("tool, field", [
     (catalog.symbols_list, "limit"), (catalog.symbols_list, "offset"),
     (scan.symbols_top_markets, "candidate_offset"), (scan.symbols_top_markets, "candidate_limit"),
