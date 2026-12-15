@@ -148,6 +148,14 @@ def run_forecast_barrier_prob(
                     direction=request.direction,
                 )
                 return result
+            params = request.params
+            overrides = {k: getattr(request, k) for k in ("mu", "sigma") if getattr(request, k, None) is not None}
+            if overrides:
+                if method_val not in {"mc_gbm", "mc_gbm_bb"}:
+                    return {"error": "mu and sigma require an explicit GBM or closed_form method.", "error_code": "invalid_input"}
+                if any(k in (params or {}) for k in overrides):
+                    return {"error": "Supply mu and sigma only once.", "error_code": "invalid_input"}
+                params = {**(params or {}), **overrides}
             result = barrier_hit_probabilities_impl(
                 symbol=request.symbol,
                 timeframe=request.timeframe,
@@ -156,7 +164,7 @@ def run_forecast_barrier_prob(
                 direction=direction,
                 same_bar_policy=request.same_bar_policy,
                 **barrier_kwargs,
-                params=request.params,
+                params=params,
                 denoise=request.denoise,
                 **_analysis_time_kwargs(request),
             )

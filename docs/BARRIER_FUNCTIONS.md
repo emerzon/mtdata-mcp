@@ -544,6 +544,13 @@ Note: `garch` requires the `arch` package; auto falls back to `heston` if it is 
 
 ## Optimization: Finding Optimal TP/SL
 
+### Override the GBM assumptions
+
+For `mc_gbm`, `mc_gbm_bb` and `closed_form`, `mu` is annual **log** drift and
+`sigma` is annual volatility, both decimal fractions. For example `--mu 0
+--sigma 0.5` models zero log drift and 50% annual volatility. The GBM optimizer
+accepts these in `params`. The bridge uses the same per-bar volatility as the paths.
+
 ### Grid Search (`forecast_barrier_optimize`)
 
 Searches combinations of TP/SL to maximize an objective function.

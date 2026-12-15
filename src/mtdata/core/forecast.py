@@ -1382,7 +1382,7 @@ def forecast_barrier_prob(
         tick/point, not FX pips; use unit=pips for conventional forex pips.
         For closed_form, pass {"kind":"single_price","level":1.2700}.
     
-    Closed Form Parameters (method="closed_form"):
+    Annual overrides (closed_form, mc_gbm and mc_gbm_bb):
     ----------------------------------------------
     mu : float, optional
         Annual log-return drift as a decimal fraction on the shared

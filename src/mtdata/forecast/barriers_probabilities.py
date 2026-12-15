@@ -374,9 +374,13 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                     observed_times=df.get("time"),
                     observed_timeframe=timeframe,
                 )
+            from .barrier_calibration import gbm_inputs
+
+            calibration = gbm_inputs(method_requested, p, prices, symbol, timeframe, df.get("time"))
             simulations = run_barrier_method_simulations(
                 method_key,
                 prices,
+                gbm_inputs=calibration,
                 horizon=horizon_val,
                 n_sims=int(sims),
                 seed=normalize_barrier_seed(request_seed_base),
@@ -413,6 +417,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             reference_price=simulation_reference_price,
             bb_enabled=bb_enabled,
             seed_base=request_seed_base,
+            simulation_sigma=calibration.get("sigma"),
         )
         S, H = price_paths.shape
         

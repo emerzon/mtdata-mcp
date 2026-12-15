@@ -125,6 +125,7 @@ def run_barrier_method_simulations(
     params: Optional[Dict[str, Any]] = None,
     seed_count: int = 1,
     antithetic: Optional[bool] = None,
+    gbm_inputs: Optional[Dict[str, float]] = None,
     heston_bars_per_year: Any = None,
     simulate_gbm: Any = _simulate_gbm_mc,
     simulate_hmm: Any = _simulate_hmm_mc,
@@ -142,7 +143,7 @@ def run_barrier_method_simulations(
     for offset in offsets:
         sim_seed = offset_barrier_seed(seed, offset)
         if method in {"mc_gbm", "mc_gbm_bb"}:
-            gbm_kwargs: Dict[str, Any] = {}
+            gbm_kwargs: Dict[str, Any] = dict(gbm_inputs or {})
             if antithetic is not None:
                 gbm_kwargs["antithetic"] = antithetic
             simulations.append(
@@ -422,6 +423,7 @@ def _prepare_brownian_bridge_draws(
     bb_enabled: bool,
     seed_base: Any,
     seed_offset: int = 7,
+    simulation_sigma: Optional[float] = None,
 ) -> Tuple[
     np.ndarray,
     bool,
@@ -457,6 +459,8 @@ def _prepare_brownian_bridge_draws(
     rets = _log_returns_from_prices(np.asarray(calibration_prices, dtype=float))
     rets = rets[np.isfinite(rets)]
     bb_sigma = float(np.std(rets, ddof=1)) if rets.size else 0.0
+    if simulation_sigma is not None:
+        bb_sigma = float(simulation_sigma)
     if not np.isfinite(bb_sigma) or bb_sigma <= 0:
         return paths, False, bb_sigma, None, None, None
 

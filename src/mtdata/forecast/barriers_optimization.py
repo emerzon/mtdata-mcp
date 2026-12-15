@@ -3026,9 +3026,16 @@ def forecast_barrier_optimize(  # noqa: C901
             heston_bars_per_year = None
             if method_name == "heston":
                 heston_bars_per_year, _ = _annualization_context(timeframe, symbol)
+            from .barrier_calibration import gbm_inputs
+
+            calibration = gbm_inputs(
+                method, params_dict, calibration_prices, symbol, timeframe,
+                df.get("time")[:len(calibration_prices)] if "time" in df else None,
+            )
             simulations = run_barrier_method_simulations(
                 method_name,
                 calibration_prices,
+                gbm_inputs=calibration,
                 horizon=horizon_val,
                 n_sims=local_sims,
                 seed=local_seed_base,
@@ -3081,6 +3088,7 @@ def forecast_barrier_optimize(  # noqa: C901
                 reference_price=simulation_reference_price,
                 bb_enabled=local_bb_enabled,
                 seed_base=local_seed_base,
+                simulation_sigma=calibration.get("sigma"),
             )
 
             return (
