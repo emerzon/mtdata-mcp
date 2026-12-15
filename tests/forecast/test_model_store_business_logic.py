@@ -80,6 +80,12 @@ class TestModelStoreBusinessLogic(unittest.TestCase):
         self.assertEqual(self.store.cleanup_expired(), 0)
         self.assertEqual(self.store.load_bytes("unknown0/d/p"), b"data")
 
+    def test_mark_used_reports_failed_metadata_update(self):
+        handle = self.store.save("m", "d", "p", b"data")
+        with patch("mtdata.forecast.model_store.atomic_write_text", side_effect=OSError("busy")):
+            self.assertFalse(self.store.mark_used(handle.model_id))
+        self.assertEqual(self.store.describe_model(handle)["last_used"], handle.created_at)
+
     def test_legacy_clock_matches_listing_at_ttl_boundary(self):
         handle = self.store.save("m", "d", "p", b"data")
         meta_path = self.store._model_dir("m", "d", "p") / "metadata.json"

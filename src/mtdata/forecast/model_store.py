@@ -336,8 +336,6 @@ class ModelStore:
                 with self._lock:
                     if not (model_dir / "model.bin").is_file():
                         return False
-                    if self._read_raw_meta(model_dir) is None:
-                        return False
                     self._touch_last_used(model_dir)
             return True
         except Exception as exc:
@@ -647,7 +645,7 @@ class ModelStore:
         """Update ``last_used`` in metadata.json without rewriting the artifact."""
         meta = self._read_raw_meta(model_dir)
         if meta is None:
-            return
+            raise FileNotFoundError(f"No readable model metadata at {model_dir}")
         now = time.time()
         meta["last_used"] = now
         created_at = self._coerce_timestamp(meta.get("created_at"), now)
@@ -657,12 +655,7 @@ class ModelStore:
             store_metadata=meta.get("store_metadata"),
         )
         meta_path = model_dir / "metadata.json"
-        try:
-            atomic_write_text(
-                meta_path, json.dumps(meta, indent=2, default=str),
-            )
-        except Exception as exc:
-            logger.debug("Failed to update last_used for %s: %s", model_dir, exc)
+        atomic_write_text(meta_path, json.dumps(meta, indent=2, default=str))
 
     def _lock_root(self) -> Path:
         return self._resolve_within_root(self._root / ".locks")
