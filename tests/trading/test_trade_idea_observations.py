@@ -67,3 +67,25 @@ def test_trade_idea_requires_current_permission_and_session_preconditions(overri
     assert result["gates"]["session"]["status"] == "fail"
     assert not result["idea_eligible"]
     assert "sizing" not in calls and "preview" not in calls
+
+
+@pytest.mark.parametrize("override", [
+    {"success": False}, {"error": "account unavailable"}, {"candidate_valid": False},
+    {"sizing_eligible": False}, {"geometry_valid": False},
+    {"position_sizing": {"suggested_volume": True}},
+    {"position_sizing": {"suggested_volume": 1, "recommendation_status": "blocked"}},
+    {"position_sizing": {"suggested_volume": 1, "candidate_valid": False}},
+])
+def test_failed_or_contradictory_sizing_cannot_reach_preview(override):
+    result, calls = _compose(sizing={**_sizing(), **override})
+    assert "sizing" in calls and "preview" not in calls
+    assert result["gates"]["sizing"]["status"] == "fail"
+    assert result["sizing"]["suggested_volume"] == 0
+    assert not result["idea_eligible"]
+
+
+def test_sizing_requires_confirmed_candidate_even_with_positive_volume():
+    sizing = {"position_sizing": {"suggested_volume": .1}}
+    assert "preview" not in _compose(sizing=sizing)[1]
+    result, calls = _compose(sizing={**sizing, "candidate_valid": True, "sizing_eligible": True})
+    assert "preview" in calls and result["idea_eligible"]

@@ -945,8 +945,10 @@ def _compact_sizing(payload: Any) -> Dict[str, Any]:
     ):
         if source.get(key) not in (None, ""):
             compact[key] = source[key]
-    if payload.get("candidate_valid") is not None and "candidate_valid" not in compact:
-        compact["candidate_valid"] = payload.get("candidate_valid")
+    if "candidate_valid" in payload or "candidate_valid" in source:
+        compact["candidate_valid"] = all(
+            section.get("candidate_valid", True) is True for section in (source, payload)
+        )
     if payload.get("error_code") not in (None, ""):
         compact["error_code"] = payload.get("error_code")
     for key in (
@@ -969,6 +971,21 @@ def _compact_sizing(payload: Any) -> Dict[str, Any]:
             if quote.get(key) not in (None, "") and key not in compact:
                 compact[key] = quote[key]
     return compact
+
+
+def _eligible_sizing_volume(payload: Any) -> Optional[float]:
+    if _section_failed(payload) or payload.get("position_sizing_error"):
+        return None
+    source = payload.get("position_sizing", payload)
+    if _section_failed(source) or source.get("recommendation_status", "proposed") != "proposed":
+        return None
+    for section in (source, payload):
+        if any(section.get(key, True) is not True for key in ("sizing_eligible", "geometry_valid")):
+            return None
+    sizing = _compact_sizing(payload)
+    if sizing.get("candidate_valid") is not True:
+        return None
+    return positive_quote_value(sizing.get("suggested_volume"))
 
 
 def _compact_preview(payload: Any) -> Dict[str, Any]:
@@ -1574,11 +1591,9 @@ def run_trade_idea_compose(  # noqa: C901
                 "risk_pct": float(request.risk_pct),
             },
         )
-        sizing_compact = _compact_sizing(sizing_payload)
-        volume = _as_float(sizing_compact.get("suggested_volume"))
-        candidate_valid = sizing_compact.get("candidate_valid")
-        if volume is not None and volume > 0.0 and candidate_valid is not False:
-            suggested_volume = float(volume)
+        volume = _eligible_sizing_volume(sizing_payload)
+        if volume is not None:
+            suggested_volume = volume
             gates["sizing"] = _gate("pass")
         else:
             gates["sizing"] = _gate("fail", "no valid suggested volume")
