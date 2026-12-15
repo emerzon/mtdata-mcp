@@ -115,6 +115,15 @@ def test_johansen_rejects_unsupported_critical_table_size(coint_tool):
     assert "12 symbols" in result["error"]
 
 
+@pytest.mark.parametrize("trend, required", [("n", 11), ("c", 12), ("ct", 12)])
+def test_johansen_needs_room_for_both_residual_blocks(coint_tool, johansen, trend, required):
+    kwargs = dict(method="johansen", trend=trend, k_ar_diff=2, min_overlap=2)
+    too_short = coint_tool("A,B", window_bars=required - 1, **kwargs)
+    assert too_short["error_code"] == "insufficient_overlap"
+    assert str(required) in too_short["error"]
+    assert coint_tool("A,B", window_bars=required, **kwargs)["success"] is True
+
+
 @pytest.mark.parametrize("rank", [0, 1, 2])
 def test_johansen_only_intermediate_rank_supports_cointegration(coint_tool, johansen, rank):
     johansen.trace_stat = johansen.max_eig_stat = np.array([20] * rank + [1] * (2 - rank))

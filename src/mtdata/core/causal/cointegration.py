@@ -953,9 +953,17 @@ def cointegration_test(  # noqa: C901
                     warnings=warnings_out,
                 )
             sample = complete.tail(window_bars_value)
-            if int(len(sample)) <= int(k_ar_diff) + len(symbols_used) + 1:
+            # Differencing and lagging lose k+1 rows. Both residual blocks (levels
+            # and changes) need room after projecting out k lags of every symbol.
+            # Otherwise their column spaces intersect, forcing a canonical
+            # correlation of one regardless of the data.
+            lags = int(k_ar_diff)
+            dimensions = len(symbols_used)
+            minimum_rows = 1 + lags + (lags + 2) * dimensions + int(trend_value != "n")
+            if len(sample) < minimum_rows:
                 return _causal_error(
-                    "The Johansen test needs more observations than symbols plus lagged differences.",
+                    f"The Johansen test needs at least {minimum_rows} observations for "
+                    f"{dimensions} symbols and {lags} lagged differences; got {len(sample)}.",
                     code="insufficient_overlap",
                     meta=meta,
                     warnings=warnings_out,
