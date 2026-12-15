@@ -98,13 +98,13 @@ def _attribute_deal_magic(
     *,
     pd_module: Any,
 ) -> None:
-    """Attribute every deal leg to its position's originating entry magic.
+    """Attribute deals to the position origin observed by the time of the fill.
 
     MT5 stamps each deal independently, so a manual exit commonly has magic
     zero even when the position was opened by an EA. When the opening deal is
-    present in the requested history window, all rows for that position inherit
-    its magic for strategy filtering while ``deal_magic`` preserves the raw
-    broker value.
+    present in the requested history window, subsequent exits inherit its magic
+    for strategy filtering. A reversal realizes the old position and establishes
+    a new origin for subsequent deals under the same MT5 position identifier.
     """
     if "magic" not in df.columns:
         return
@@ -124,52 +124,25 @@ def _attribute_deal_magic(
         dtype=object,
     )
 
-    def _position_key(row: Any) -> Optional[int]:
-        for column in ("position_id", "position_by_id"):
-            ticket = _coerce_history_identifier(row.get(column))
-            if ticket not in (None, 0):
-                return ticket
-        return None
-
-    def _origin_sort_key(index: Any) -> tuple[float, int]:
-        row = df.loc[index]
-        timestamp = float("inf")
-        for column, multiplier in (("time_msc", 1.0), ("time", 1000.0)):
-            try:
-                candidate = float(row.get(column)) * multiplier
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if math.isfinite(candidate) and 0 < candidate < 253402300800000:
-                timestamp = candidate
-                break
-        ticket = _coerce_history_identifier(row.get("ticket")) or 0
-        return timestamp, ticket
-
-    position_keys = pd_module.Series(
-        [_position_key(row) for _, row in df.iterrows()],
-        index=df.index,
-        dtype=object,
-    )
-    for position_key in position_keys.dropna().unique().tolist():
-        group_indices = position_keys.index[position_keys.eq(position_key)].tolist()
-        entry_indices = [
-            index
-            for index in group_indices
-            if validation._trade_history_action(
-                df.loc[index].to_dict(),
-                history_kind="deals",
-            )
-            == "open"
-        ]
-        if not entry_indices:
+    clocks = _trade_event_seconds(df, "time", pd_module=pd_module)
+    events = []
+    for index, row in zip(df.index, df.to_dict(orient="records")):
+        position = validation._safe_int_ticket(row.get("position_id"))
+        ticket = validation._safe_int_ticket(row.get("ticket"))
+        action = validation._trade_history_action(row, history_kind="deals")
+        if position is None or ticket is None or action is None or pd_module.isna(clocks.at[index]):
             continue
-        origin_index = min(entry_indices, key=_origin_sort_key)
-        origin_magic = deal_magic.loc[origin_index]
-        if origin_magic is None:
-            continue
-        for index in group_indices:
-            attributed_magic.loc[index] = origin_magic
-            attribution_method.loc[index] = "position_origin_entry"
+        key = (str(row.get("symbol") or ""), position)
+        events.append((clocks.at[index], ticket, index, key, action))
+    origins: Dict[tuple[str, int], Optional[int]] = {}
+    for _, _, index, key, action in sorted(events):
+        if action == "open":
+            origins.setdefault(key, deal_magic.at[index])
+        if origins.get(key) is not None:
+            attributed_magic.at[index] = origins[key]
+            attribution_method.at[index] = "position_origin_entry"
+        if action == "reverse":
+            origins[key] = deal_magic.at[index]
 
     df["deal_magic"] = pd_module.Series(deal_magic, index=df.index, dtype=object)
     df["attributed_magic"] = pd_module.Series(

@@ -92,6 +92,24 @@ def test_history_filters_cannot_select_inexact_broker_identifiers(bad):
         assert [row["deal_ticket"] for row in _history(rows, **{selector: 7})["items"]] == [2]
 
 
+def test_strategy_attribution_follows_position_chronology_and_reversal_boundaries():
+    position = 2**63 + 17
+    rows = [
+        {"ticket": 50, "position_id": position, "magic": 0, "entry": "Out", "time_msc": 1003},
+        {"ticket": 40, "position_id": position, "magic": 19, "entry": "InOut", "time_msc": 1002},
+        {"ticket": 39, "position_id": position, "magic": 0, "entry": "Out", "time_msc": 1002},
+        {"ticket": 36, "position_id": position, "magic": 0, "entry": "Out", "time_msc": 1000},
+        {"ticket": 20, "position_id": position, "magic": 13, "entry": "In", "time_msc": 1001},
+        {"ticket": 10, "position_by_id": position, "magic": 0, "entry": "Out By", "time_msc": 1002},
+        {"ticket": 60, "position_id": position, "magic": 0, "entry": "Out", "time": None},
+    ]
+    for magic, expected in [(13, [20, 39, 40]), (19, [50]), (0, [36, 10, 60])]:
+        page = _history(rows, detail="full", magic=magic, order="asc")
+        assert [item["deal_ticket"] for item in page["items"]] == expected
+    reversal = _history(rows, detail="full", deal_ticket=40)["items"][0]
+    assert reversal["deal_magic"] == 19 and reversal["attributed_magic"] == 13
+
+
 def test_open_and_pending_magic_filter_keeps_large_identifiers_exact():
     target = 2**53 + 1
     frame = _trade_rows_to_dataframe(
