@@ -270,6 +270,14 @@ def compute_volume_profile(
     return result
 
 
+def profile_level_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Read the level list or its named compact representation."""
+    rows = payload.get("levels")
+    if not isinstance(rows, list):
+        rows = [payload.get(key) for key in ("poc", "vah", "val")]
+    return [row for row in rows if isinstance(row, dict)]
+
+
 def annotate_level_confluence(
     rows: Sequence[Dict[str, Any]],
     levels: Sequence[Dict[str, Any]],

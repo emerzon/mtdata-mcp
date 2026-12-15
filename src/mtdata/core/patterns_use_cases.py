@@ -12,6 +12,7 @@ from ..patterns.ensemble import (
 )
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
+from ..utils.volume_profile import profile_level_rows
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import (
     _build_highlights,
@@ -932,7 +933,7 @@ def run_patterns_detect(  # noqa: C901
             if vp_payload.get("success") is True and not vp_payload.get("error"):
                 out_list = deps.annotate_level_confluence(
                     out_list,
-                    vp_payload.get("levels") or [],
+                    profile_level_rows(vp_payload),
                     tolerance_points=_config_float(
                         request.config, "volume_profile_tolerance_points", 25.0
                     ),

@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from .coercion import finite_real as _as_float
 from .coercion import round_finite
+from .volume_profile import profile_level_rows
 
 _DEFAULT_TOLERANCE_PCT = 0.15
 
@@ -265,19 +266,10 @@ def _normalize_volume_profile_records(
     reference_price: float,
     max_distance_pct: Optional[float],
 ) -> List[Dict[str, Any]]:
-    if not isinstance(payload, dict) or payload.get("success") is not True:
+    if not isinstance(payload, dict) or payload.get("success") is not True or payload.get("error"):
         return []
-    raw_levels = payload.get("levels")
-    if not isinstance(raw_levels, list):
-        raw_levels = [
-            value
-            for value in (payload.get("poc"), payload.get("vah"), payload.get("val"))
-            if isinstance(value, dict)
-        ]
     records: List[Dict[str, Any]] = []
-    for level in raw_levels:
-        if not isinstance(level, dict):
-            continue
+    for level in profile_level_rows(payload):
         price = _as_float(level.get("price"))
         if price is None:
             continue
