@@ -435,7 +435,7 @@ def _indicator_preferred_spec(name: str, params: List[Dict[str, Any]], context: 
         return "vwap"
     if lname == "cdl_pattern":
         return "cdl_pattern"
-    period_defaults: List[Any] = []
+    period_defaults: Dict[str, Any] = {}
     non_period_defaults: List[Any] = []
     for raw in params or []:
         if not isinstance(raw, dict):
@@ -447,7 +447,7 @@ def _indicator_preferred_spec(name: str, params: List[Dict[str, Any]], context: 
             continue
         param_name = str(raw.get("name") or "").strip().lower()
         if param_name in _PERIOD_PARAM_NAMES:
-            period_defaults.append(default)
+            period_defaults[param_name] = default
         else:
             non_period_defaults.append(default)
     typical = str(context.get("typical_parameters") or "")
@@ -464,12 +464,17 @@ def _indicator_preferred_spec(name: str, params: List[Dict[str, Any]], context: 
         uses_non_period_default = (
             first_number is not None
             and any(abs(float(first_number) - float(value)) < 1e-12 for value in non_period_defaults)
-            and not any(abs(float(first_number) - float(value)) < 1e-12 for value in period_defaults)
+            and not any(abs(float(first_number) - float(value)) < 1e-12 for value in period_defaults.values())
         )
         if _compact_indicator_spec_is_parser_valid(spec) and not uses_non_period_default:
             return spec
     if period_defaults:
-        spec = f"{lname}({period_defaults[0]})"
+        key, value = next(iter(period_defaults.items()))
+        # A period inferred from a later parameter must not bind to a
+        # different input (e.g. KST's signal would otherwise set roc1).
+        first = params[0].get("name") if isinstance(params[0], dict) else None
+        argument = str(value) if key == first else f"{key}={value}"
+        spec = f"{lname}({argument})"
         if _compact_indicator_spec_is_parser_valid(spec):
             return spec
     fallback = _INDICATOR_PERIOD_FALLBACKS.get(lname)

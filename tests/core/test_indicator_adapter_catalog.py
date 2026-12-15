@@ -40,3 +40,13 @@ def test_catalog_does_not_offer_unusable_single_frame_specs(name):
         _apply_ta_indicators(frame, f"sma(5),{name}")
     assert usage["note"] in str(error.value)
     assert list(frame.columns) == ["close"]
+
+
+@pytest.mark.parametrize(("name", "first", "period"), [
+    ("decay", "kind", "length"), ("kst", "roc1", "signal"),
+    ("massi", "fast", "slow"), ("stc", "tclength", "fast"),
+])
+def test_inferred_period_example_binds_to_its_own_parameter(name, first, period):
+    params = [{"name": first}, {"name": period, "default": 9}]
+    spec = indicators._indicator_preferred_spec(name, params, {})
+    assert spec == f"{name}({period}=9)"
