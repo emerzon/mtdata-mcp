@@ -103,3 +103,24 @@ def test_positive_preview_flag_does_not_override_failed_checks(override):
     assert "preview" in calls and result["gates"]["preview"]["status"] == "fail"
     assert result["direction"] == "stand_down" and result["sizing"]["suggested_volume"] == 0
     assert result["preview"]["preview_ok"] is result["idea_eligible"] is False
+
+
+@pytest.mark.parametrize("override", [
+    {"prob_tp_first": True}, {"prob_sl_first": -0.1}, {"prob_no_hit": float("nan")},
+    {"prob_tp_first": 1.1}, {"prob_tp_first": .9, "prob_sl_first": .2},
+    {"prob_no_hit": .1}, {"prob_unresolved": .3}, {"prob_resolve": .9},
+    {"success": False, "first_hit_contribution_pct": .01},
+])
+def test_unusable_first_hit_probabilities_cannot_support_an_idea(override):
+    result, calls = _compose(barriers={**_barriers(), **override})
+    assert result["gates"]["barriers"]["status"] == "fail"
+    assert "first_hit_contribution_pct" not in result["barriers"]
+    assert "Barrier sketch" not in result["narrative"]
+    assert "sizing" not in calls
+
+
+def test_first_hit_probabilities_allow_rounding_and_neutral_ties():
+    barriers = {**_barriers(), "prob_no_hit": .149999, "prob_same_bar": .05,
+                "same_bar_policy": "neutral", "prob_unresolved": .2}
+    result, _ = _compose(barriers=barriers)
+    assert result["idea_eligible"]

@@ -23,7 +23,7 @@ from ...forecast.forecast_validation import (
 )
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
-from ...utils.barriers import barrier_prices_are_valid
+from ...utils.barriers import barrier_prices_are_valid, first_hit_probabilities
 from ...utils.coercion import coerce_finite_float as _as_float
 from ...utils.quote import positive_quote_value
 from ...utils.symbol import looks_like_invalid_symbol_error
@@ -516,8 +516,7 @@ def _barrier_first_hit_contribution_pct(
     entry: Optional[float],
     take_profit: Optional[float],
     stop_loss: Optional[float],
-    prob_tp_first: Optional[float],
-    prob_sl_first: Optional[float],
+    probabilities: Optional[tuple[float, float]],
 ) -> Optional[float]:
     """Return the gross first-hit payoff contribution using the idea's final exit geometry."""
     if (
@@ -525,13 +524,13 @@ def _barrier_first_hit_contribution_pct(
         or entry <= 0.0
         or take_profit is None
         or stop_loss is None
-        or prob_tp_first is None
-        or prob_sl_first is None
+        or probabilities is None
     ):
         return None
     reward_pct = abs(take_profit - entry) / entry * 100.0
     risk_pct = abs(entry - stop_loss) / entry * 100.0
-    return float(prob_tp_first * reward_pct - prob_sl_first * risk_pct)
+    prob_tp_first, prob_sl_first = probabilities
+    return _as_float(prob_tp_first * reward_pct - prob_sl_first * risk_pct)
 
 
 def _snap_exit(
@@ -1433,6 +1432,7 @@ def run_trade_idea_compose(  # noqa: C901
     evaluated_direction = direction if direction in {"long", "short"} else None
 
     barriers_payload: Any = None
+    first_hit_contribution_pct = None
     entry_for_barriers: Optional[float] = None
     take_profit: Optional[float] = None
     stop_loss: Optional[float] = None
@@ -1500,20 +1500,18 @@ def run_trade_idea_compose(  # noqa: C901
                 )
                 take_profit = take_profit if take_profit is not None else payload_tp
                 stop_loss = stop_loss if stop_loss is not None else payload_sl
-            tp_prob = _as_float(barriers_payload.get("prob_tp_first")) if isinstance(barriers_payload, dict) else None
-            sl_prob = _as_float(barriers_payload.get("prob_sl_first")) if isinstance(barriers_payload, dict) else None
             first_hit_contribution_pct = _barrier_first_hit_contribution_pct(
                 entry=entry_for_barriers,
                 take_profit=take_profit,
                 stop_loss=stop_loss,
-                prob_tp_first=tp_prob,
-                prob_sl_first=sl_prob,
+                probabilities=first_hit_probabilities(barriers_payload),
             )
             first_hit_contribution_after_costs_pct = (
                 first_hit_contribution_pct - round_trip_cost_pct
                 if first_hit_contribution_pct is not None else None
             )
-            if isinstance(barriers_payload, dict) and first_hit_contribution_after_costs_pct is not None:
+            if first_hit_contribution_after_costs_pct is not None:
+                barriers_payload = dict(barriers_payload)
                 barriers_payload["no_hit_gross_payoff_assumption_pct"] = 0.0
                 barriers_payload["timeout_mark_to_market_included"] = False
                 barriers_payload["first_hit_contribution_after_costs_pct"] = first_hit_contribution_after_costs_pct
@@ -1670,7 +1668,7 @@ def run_trade_idea_compose(  # noqa: C901
 
     assembled_at = format_datetime_utc(datetime.now(timezone.utc))
     barriers_compact = _compact_barriers(
-        barriers_payload,
+        barriers_payload if first_hit_contribution_pct is not None else None,
         take_profit=take_profit,
         stop_loss=stop_loss,
     )

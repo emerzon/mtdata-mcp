@@ -95,6 +95,41 @@ def resolve_same_bar_probabilities(
     }
 
 
+def first_hit_probabilities(payload: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """Validate mutually exclusive outcomes, allowing for six-place display rounding."""
+    values = {}
+    for key in ("prob_tp_first", "prob_sl_first", "prob_no_hit", "prob_same_bar",
+                "prob_resolve", "prob_unresolved"):
+        if key not in payload:
+            continue
+        raw = payload[key]
+        value = coerce_finite_float(raw)
+        if isinstance(raw, bool) or value is None or not 0 <= value <= 1:
+            return None
+        values[key] = value
+    tp, sl = values.get("prob_tp_first"), values.get("prob_sl_first")
+    if tp is None or sl is None:
+        return None
+    resolved = tp + sl
+    tolerance = 1.5e-6
+    if resolved > 1 + tolerance or abs(values.get("prob_resolve", resolved) - resolved) > tolerance:
+        return None
+    if "prob_unresolved" in values and abs(resolved + values["prob_unresolved"] - 1) > tolerance:
+        return None
+    # Only the neutral tie policy leaves simultaneous hits unresolved.
+    policy = payload.get("same_bar_policy", "sl_first")
+    if policy not in ("sl_first", "tp_first", "neutral"):
+        return None
+    tied = values.get("prob_same_bar", 0.0)
+    if policy != "neutral" and tied > (tp if policy == "tp_first" else sl) + tolerance:
+        return None
+    if "prob_no_hit" in values:
+        total = resolved + values["prob_no_hit"] + (tied if policy == "neutral" else 0.0)
+        if abs(total - 1) > (2e-6 + 1e-12 if policy == "neutral" else tolerance):
+            return None
+    return tp, sl
+
+
 def validate_barrier_unit_family_exclusivity(values: Any) -> Any:
     """Reject ambiguous barrier inputs that mix units on the same side."""
     if not isinstance(values, dict):
