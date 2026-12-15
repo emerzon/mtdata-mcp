@@ -24,7 +24,7 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
-from ..utils.coercion import round_finite
+from ..utils.coercion import coerce_finite_float, round_finite
 from ..utils.freshness import (
     COMPLETED_BAR_FRESHNESS_KEYS,
     completed_bar_freshness_fields,
@@ -70,7 +70,6 @@ from ..utils.time import (
     _use_client_tz,
     bar_close_epoch,
     display_timezone_label,
-    format_datetime_utc,
     format_epoch_utc,
     parse_iso_utc,
 )
@@ -1020,23 +1019,30 @@ def confluence_levels(  # noqa: C901
                 decay_half_life_bars=None if decay_half_life_bars is None else int(decay_half_life_bars),
             )
 
-            reference_price = live_reference_price
-            reference_price_source = (
-                "historical_window_close"
-                if historical_cutoff is not None
-                else "live_tick_mid"
-            )
-            if reference_price is None:
-                if historical_cutoff is None:
-                    reference_price_source = "last_completed_bar_close"
-                try:
-                    sr_current = sr_payload.get("current_price")
-                    reference_price = float(sr_current) if sr_current is not None else None
-                except Exception:
-                    reference_price = None
-            if reference_price is None or not math.isfinite(float(reference_price)):
+            period_start = float(source_bar["time"])
+            pivot_close_epoch = bar_close_epoch(period_start, pivot_tf)
+            sr_close_epochs = _support_resistance_close_epochs(sr_payload)
+            sr_current = coerce_finite_float(sr_payload.get("current_price"))
+            if live_reference_price is not None:
+                reference_price = live_reference_price
+                reference_price_source = "live_tick_mid"
+                reference_as_of = quote_tick_epoch(tick)
+                reference_basis = "resolved live tick midpoint"
+            elif sr_current is not None and sr_current > 0:
+                reference_price = sr_current
+                reference_price_source = (
+                    "historical_window_close" if historical_cutoff is not None
+                    else "last_completed_bar_close"
+                )
+                reference_as_of = _as_of_epoch(sr_payload.get("current_price_as_of"))
+                if reference_as_of is None:
+                    reference_as_of = max(sr_close_epochs, default=None)
+                reference_basis = "historical S/R window close" if historical_cutoff else "S/R window close"
+            else:
                 reference_price = close
                 reference_price_source = "last_completed_bar_close"
+                reference_as_of = pivot_close_epoch
+                reference_basis = "pivot source bar close"
 
             detail_value = str(detail).strip().lower()
             if detail_value in {"summary"}:
@@ -1132,42 +1138,14 @@ def confluence_levels(  # noqa: C901
                     )
                 ),
             }
-            period_start = float(source_bar["time"]) if _has_field(source_bar, "time") else float("nan")
-            pivot_close_epoch = (
-                bar_close_epoch(period_start, pivot_tf)
-                if math.isfinite(period_start)
-                else None
+            payload["reference_price_as_of"] = format_epoch_utc(
+                reference_as_of,
+                timespec="milliseconds" if reference_as_of and not reference_as_of.is_integer() else "seconds",
             )
             if reference_price_source == "live_tick_mid":
-                payload["reference_quote_as_of"] = (
-                    format_datetime_utc(datetime.now(timezone.utc))
-                )
+                payload["reference_quote_as_of"] = payload["reference_price_as_of"]
             elif historical_cutoff is not None:
-                sr_close_epochs = _support_resistance_close_epochs(sr_payload)
-                if sr_close_epochs:
-                    payload["reference_price_as_of"] = format_epoch_utc(
-                        max(sr_close_epochs)
-                    )
-                else:
-                    reference_as_of = sr_payload.get("structure_as_of")
-                    if reference_as_of is None:
-                        scan_window = sr_payload.get("scan_window")
-                        if not isinstance(scan_window, dict):
-                            scan_window = sr_payload.get("window")
-                        if isinstance(scan_window, dict):
-                            reference_as_of = scan_window.get("end")
-                    payload["reference_price_as_of"] = reference_as_of
-                analysis_epochs = list(sr_close_epochs)
-                if pivot_close_epoch is not None:
-                    analysis_epochs.append(float(pivot_close_epoch))
-                if analysis_epochs:
-                    payload["analysis_as_of"] = format_epoch_utc(max(analysis_epochs))
-                else:
-                    payload["analysis_as_of"] = payload.get(
-                        "reference_price_as_of"
-                    ) or format_datetime_utc(
-                        historical_cutoff.replace(tzinfo=timezone.utc)
-                    )
+                payload["analysis_as_of"] = format_epoch_utc(max([pivot_close_epoch, *sr_close_epochs]))
             else:
                 quote_source = str(
                     reference_quote_context.get("quote_source") or ""
@@ -1221,11 +1199,7 @@ def confluence_levels(  # noqa: C901
                 payload["calculation_basis"] = {
                     "pivot_source_bar": f"last completed {pivot_tf} bar",
                     "support_resistance_timeframe": str(sr_payload.get("timeframe") or sr_tf),
-                    "reference_price": (
-                        "historical S/R window close"
-                        if historical_cutoff is not None
-                        else "latest tick midpoint/last when available, else S/R current price or pivot close"
-                    ),
+                    "reference_price": reference_basis,
                     "volume_profile": (
                         f"{volume_profile_payload.get('source')} source"
                         if isinstance(volume_profile_payload, dict) and volume_profile_payload.get("success")

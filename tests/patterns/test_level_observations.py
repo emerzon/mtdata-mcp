@@ -50,3 +50,25 @@ def test_historical_confluence_does_not_depend_on_live_quote_access(broker):
     resolve.assert_not_called()
     assert result["reference_price_source"] == "historical_window_close"
     assert "reference_quote_as_of" not in result
+
+
+def test_confluence_reports_resolved_quote_milliseconds(broker):
+    broker.tick.return_value = {"time": START}
+    quote = ({"time_msc": START * 1000 + 345}, 101, {"usable_for_live_trading": True})
+    with patch.object(pivot, "_resolve_reference_quote", return_value=quote):
+        result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1")
+    assert result["reference_price"] == 101
+    assert result["reference_price_as_of"] == result["reference_quote_as_of"] == "2024-01-01T12:00:00.345Z"
+
+
+@pytest.mark.parametrize("bad_close", [float("nan"), 0, None])
+def test_confluence_fallback_uses_pivot_close_time_even_with_newer_structure(broker, bad_close):
+    sr = {"current_price": bad_close, "structure_as_of": "2024-01-01T14:00:00Z"}
+    with patch.object(pivot, "compute_support_resistance_payload", return_value=sr):
+        result = pivot.confluence_levels.__wrapped__(
+            "TEST", pivot_timeframe="H1", end="2024-01-01T14:30Z", detail="full",
+        )
+    assert result["reference_price"] == 100
+    assert result["calculation_basis"]["reference_price"] == "pivot source bar close"
+    assert result["reference_price_as_of"] == "2024-01-01T13:00:00Z"
+    assert result["analysis_as_of"] == "2024-01-01T14:00:00Z"
