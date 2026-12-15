@@ -78,6 +78,17 @@ def test_trade_stress_test_rejects_non_numeric_shock_with_value() -> None:
         TradeStressTestRequest(shocks={"EURUSD": "two"})
 
 
+@pytest.mark.parametrize("values", [
+    {"shocks": {"EURUSD": 1, " eurusd ": -1}},
+    {"shocks": {"*": False}},
+    {"shocks": {1: 2}},
+    {"shock_pct": True},
+])
+def test_trade_stress_test_rejects_ambiguous_scenarios(values):
+    with pytest.raises(ValidationError):
+        TradeStressTestRequest(**values)
+
+
 def test_trade_stress_test_schema_publishes_exclusive_minimum() -> None:
     schema = TradeStressTestRequest.model_json_schema()
     additional = schema["properties"]["shocks"]["additionalProperties"]

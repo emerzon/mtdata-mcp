@@ -763,9 +763,13 @@ class TradeStressTestRequest(BaseModel):
             raise ValueError("shocks must contain at least one symbol or '*' fallback.")
         normalized: Dict[str, float] = {}
         for raw_symbol, raw_shock in value.items():
-            symbol = str(raw_symbol or "").strip().upper()
-            if not symbol:
+            if not isinstance(raw_symbol, str) or not raw_symbol.strip():
                 raise ValueError("shock symbols must be non-empty strings.")
+            symbol = raw_symbol.strip().upper()
+            if symbol in normalized:
+                raise ValueError(f"Duplicate shock symbol after normalization: {symbol}.")
+            if isinstance(raw_shock, bool):
+                raise ValueError(f"Invalid shock value {raw_shock!r} for symbol {symbol}.")
             if isinstance(raw_shock, str):
                 text = raw_shock.strip()
                 if text.endswith("%"):
@@ -773,7 +777,7 @@ class TradeStressTestRequest(BaseModel):
                 raw_shock = text
             try:
                 shock = float(raw_shock)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(
                     f"Invalid shock value {raw_shock!r} for symbol {symbol}. "
                     "Use a numeric percent like -2 or -2%."
