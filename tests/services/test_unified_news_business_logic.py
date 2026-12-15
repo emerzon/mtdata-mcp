@@ -2003,6 +2003,10 @@ def test_fetch_unified_news_can_rerank_with_embeddings(monkeypatch) -> None:
 
     assert result["related_news"][0]["title"] == "Nasdaq 100 rallies after chip earnings"
     assert result["related_news"][0]["metadata"]["embedding_used"] is True
+    for item in result["related_news"]:
+        assert item["relevance_score"] == item["metadata"]["final_relevance_score"]
+    for item in result["general_news"] + result["impact_news"]:
+        assert "embedding_used" not in item.get("metadata", {})
     assert result["market_context"] == []
     assert result["matching"]["embeddings"]["enabled"] is True
 

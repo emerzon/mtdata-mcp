@@ -2508,7 +2508,9 @@ class NewsAggregator:
                 if _should_promote_general_item_to_related(item, context)
             ]
             related_pool = _score_then_dedupe_items(
-                list(related_candidates) + promoted_general_candidates,
+                # Reranking mutates both scores and source metadata. Keep these
+                # independent of the general and systemic-impact selections.
+                deepcopy(related_candidates + promoted_general_candidates),
                 context,
             )
             upcoming_events, recent_events = _split_calendar_events(related_pool, context)
@@ -2572,13 +2574,11 @@ class NewsAggregator:
                 related_selection["raw_continuation_tool"] = "news"
 
             impact_pool = _score_then_dedupe_items(
-                list(related_candidates) + list(general_pool),
+                deepcopy([item for item in related_candidates + general_pool if item.kind != "economic_event"]),
                 context,
             )
             impact_candidates: List[NewsItem] = []
             for item in impact_pool:
-                if item.kind == "economic_event":
-                    continue
                 systemic_score, impact_terms = _score_systemic_impact(item, context)
                 if systemic_score < 2.4 or item.importance_score < 3.0:
                     continue
