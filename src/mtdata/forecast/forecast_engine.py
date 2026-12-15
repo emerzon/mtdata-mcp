@@ -2479,6 +2479,11 @@ def forecast_engine(  # noqa: C901
             not custom_target
             and (quantity_l == "return" or target_transform != "none")
         )
+        if not custom_target and not needs_price_reconstruction and np.any(forecast_values <= 0):
+            return {
+                "error": f"Method '{method}' returned a nonpositive forecast price.",
+                "error_code": "invalid_forecast_path",
+            }
         if quantity_l == 'return':
             forecast_return_vals = np.asarray(forecast_values, dtype=float)
         if needs_price_reconstruction:
@@ -2487,12 +2492,14 @@ def forecast_engine(  # noqa: C901
                 price_anchor_history,
                 target_info,
             )
-            if reconstructed_prices is None or not np.isfinite(reconstructed_prices).all():
+            reconstructed_prices = finite_forecast_array(reconstructed_prices, (horizon,))
+            if reconstructed_prices is None or np.any(reconstructed_prices <= 0):
                 return {
                     "error": (
                         "Unable to reconstruct price-scale forecast from target "
                         f"transform '{target_transform}'."
-                    )
+                    ),
+                    "error_code": "invalid_forecast_path",
                 }
             if ci_values is not None:
                 reconstructed_price_ci = _reconstruct_price_intervals_from_target(

@@ -85,6 +85,25 @@ def test_nonfinite_reconstructed_price_is_not_published(monkeypatch):
     assert "Unable to reconstruct price" in result["error"]
 
 
+@pytest.mark.parametrize("quantity,path", [
+    ("price", [0, 101]), ("price", [101, -1]), ("return", [-1000, 0.1]),
+])
+def test_nonpositive_native_and_reconstructed_prices_fail_at_the_engine(monkeypatch, quantity, path):
+    result = _generate(monkeypatch, path, quantity=quantity)
+    assert result["error_code"] == "invalid_forecast_path"
+    assert "forecast_price" not in result
+
+
+def test_signed_forecasts_are_valid_in_return_and_custom_units(monkeypatch):
+    path = [-0.01, 0]
+    returns = _generate(monkeypatch, path, quantity="return")
+    assert returns["forecast_return"] == path
+    assert all(price > 0 for price in returns["forecast_price"])
+    custom = _generate(monkeypatch, path, target_spec={"base": "close", "transform": "diff"})
+    assert custom["forecast_target"] == path
+    assert "forecast_price" not in custom
+
+
 def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monkeypatch):
     monkeypatch.setattr(
         engine, "_reconstruct_price_intervals_from_target",
