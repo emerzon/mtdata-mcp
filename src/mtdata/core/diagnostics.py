@@ -867,7 +867,9 @@ def outliers_detect(
             except ValueError as exc:
                 return {"error": str(exc)}
         max_scores = score_frame.max(axis=1, skipna=True)
-        flagged = frame.loc[max_scores >= float(threshold)].copy()
+        flag_mask = max_scores >= float(threshold)
+        total = int(flag_mask.sum())
+        flagged = frame.loc[flag_mask].copy()
         flagged["_score"] = max_scores.loc[flagged.index]
         flagged = flagged.sort_values("_score", ascending=False, kind="stable").head(int(limit))
         rows: List[Dict[str, Any]] = []
@@ -953,10 +955,10 @@ def outliers_detect(
             "score_meaning": score_meaning,
             "fields_analyzed": requested,
             "samples": int(len(frame)),
-            "outliers_total": int((max_scores >= float(threshold)).sum()),
+            "outliers_total": total,
             "items": rows,
             "count": len(rows),
-            "truncated": bool(int((max_scores >= float(threshold)).sum()) > len(rows)),
+            "truncated": total > len(rows),
             **_diagnostic_history_metadata(
                 frame, timeframe=timeframe, include_incomplete=include_incomplete
             ),
@@ -975,13 +977,13 @@ def outliers_detect(
                 else "bid_update_count"
             )
             result["units"]["field_scores.volume"] = score_units
-        gap_flagged = sum(1 for row in rows if row.get("session_gap") is True)
+        gap_flagged = int((flag_mask & session_gap_mask).sum())
         if gap_flagged:
             result["session_gap_outliers"] = int(gap_flagged)
             warnings_out = list(result.get("warnings") or [])
             warnings_out.append(
-                f"{gap_flagged} flagged bar(s) span a session gap (weekend or "
-                "holiday open) and are calendar artifacts, not information events."
+                f"{gap_flagged} flagged bar(s) follow a possible session gap. "
+                "Check for market closures or missing history when interpreting these bars."
             )
             result["warnings"] = warnings_out
         return result

@@ -51,3 +51,16 @@ def test_zero_scale_spikes_do_not_borrow_the_requested_threshold(method):
     assert spike["fields"] == spike["unbounded_fields"] == ["volume"]
     assert spike["score"] is None
     assert spike["field_scores"] == {"volume": None, "return": 0}
+
+
+def test_gap_outlier_total_covers_the_whole_window_even_when_rows_are_limited():
+    frame = pd.DataFrame({"time": 1704067200 + np.arange(40) * 3600, "close": 100, "tick_volume": 10})
+    for index in (10, 20, 30):
+        frame.loc[index:, "time"] += 2 * 86400
+        frame.loc[index, "tick_volume"] = 200
+    with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
+        diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
+    ):
+        result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="volume", limit=1)
+    assert result["count"] == 1
+    assert result["outliers_total"] == result["session_gap_outliers"] == 3
