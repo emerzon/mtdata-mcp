@@ -79,3 +79,25 @@ def test_exact_decimal_window_and_fractional_ssa_energy_are_distinct_controls():
     series = pd.Series([1., 20., 30.])
     result = denoise_series(series, "sma", {"window": "2.0"})
     assert result.tolist() == [1., 10.5, 25.]
+
+
+@pytest.mark.parametrize("method,key", [
+    ("kalman", "r"), ("kalman_robust", "nu"), ("ema", "alpha"), ("hampel", "n_sigmas"),
+    ("gaussian", "sigma"), ("lms", "mu"), ("rls", "lambda"), ("butterworth", "cutoff"),
+    ("vmd", "tau"), ("tv", "weight"), ("wavelet", "threshold"),
+])
+@pytest.mark.parametrize("value", [True, np.bool_(True), 1 + 0j, np.array([1.]), np.nan, np.inf])
+def test_denoise_coefficients_reject_nonreal_or_nonscalar_controls(method, key, value):
+    with pytest.raises(DenoiseParameterError):
+        denoise_series(pd.Series([1., 2.]), method, {key: value}, "zero_phase")
+
+
+@pytest.mark.parametrize("method,key,value", [
+    ("loess", "frac", 1.01), ("loess", "delta", -1), ("rls", "delta", 0),
+    ("lms", "bias", "false"), ("stl", "robust", 1), ("lms", "mu", 2.0),
+    ("rls", "lambda", 0.1), ("lowpass_fft", "cutoff_ratio", -1), ("bilateral", "sigma_r", 0),
+    ("hampel", "n_sigmas", -1), ("butterworth", "cutoff", [0.8, 0.2]), ("beta", "eps", 0),
+])
+def test_out_of_domain_coefficients_are_not_clamped_or_interpreted_by_truthiness(method, key, value):
+    with pytest.raises(DenoiseParameterError):
+        normalize_denoise_spec({"method": method, "params": {key: value}, "causality": "zero_phase"})

@@ -9,33 +9,7 @@ try:
 except Exception:
     _denoise_tv_chambolle = None  # type: ignore[assignment]
 
-from ..base import DenoiseParameterError, _series_like, register_filter
-
-
-def validate_kalman_params(method: str, params: Dict[str, Any]) -> None:
-    """Reject invalid explicit states and variances before filtering."""
-    for name in ("process_var", "measurement_var", "initial_state", "initial_cov", "nu"):
-        raw = params.get(name)
-        if raw is None or (name in {"process_var", "measurement_var"} and raw == "auto"):
-            continue
-        allowed = "a finite number"
-        if name in {"process_var", "measurement_var", "initial_cov"}:
-            allowed += " >= 0" if name != "measurement_var" else " > 0"
-        if name == "nu":
-            allowed += " >= 1"
-        try:
-            value = float(raw)
-            valid = np.isfinite(value) and not isinstance(raw, bool)
-            if name in {"process_var", "initial_cov"}:
-                valid = valid and value >= 0
-            if name == "measurement_var":
-                valid = valid and value > 0
-            if name == "nu":
-                valid = valid and value >= 1
-        except (TypeError, ValueError, OverflowError):
-            valid = False
-        if not valid:
-            raise DenoiseParameterError(method, name, raw, allowed)
+from ..base import _series_like, register_filter
 
 
 def _kalman_filter_1d(

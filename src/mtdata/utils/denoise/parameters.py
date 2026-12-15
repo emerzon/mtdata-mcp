@@ -14,6 +14,62 @@ _INTEGER_MINIMUMS = {
 _WINDOW_MINIMUMS = {"preaverage": 2, "ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
 _NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "random_state", "components"}
 
+_POSITIVE = {
+    "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
+    "tol", "frac", "keep_ratio", "threshold_scale", "measurement_var",
+}
+_NONNEGATIVE = {"tau", "lamb", "noise_strength", "threshold", "process_var", "initial_cov"}
+_INTERVALS = {
+    "cutoff_ratio": (0., 1.), "beta": (0., 2.), "leak": (0., 1.),
+    "lambda_": (0.9, 0.999), "mu": (1e-4, 1.5),
+}
+
+
+def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, Any]) -> None:
+    """Keep automatic settings distinct from explicitly supplied finite numbers."""
+    for name, raw in params.items():
+        default = defaults[name]
+        if isinstance(default, bool):
+            if not isinstance(raw, bool):
+                raise DenoiseParameterError(method, name, raw, "true or false")
+            continue
+        if name in _INTEGER_MINIMUMS or name in {"keep_imfs", "drop_imfs", "keep_modes", "drop_modes"}:
+            continue
+        if isinstance(default, str) and default != "auto":
+            continue
+        if raw is None and (default is None or default == "auto"):
+            if default == "auto":
+                params[name] = "auto"
+            continue
+        if default == "auto" and isinstance(raw, str) and raw == "auto":
+            continue
+        if name == "cutoff" and isinstance(raw, (list, tuple)):
+            pair = [finite_real(item) for item in raw]
+            if len(pair) != 2 or None in pair or not 0 < pair[0] < pair[1] < 1:
+                raise DenoiseParameterError(method, name, raw, "two frequencies with 0 < low < high < 1")
+            params[name] = pair
+            continue
+        value = finite_real(raw)
+        if value is None:
+            raise DenoiseParameterError(method, name, raw, "a finite number")
+        if name in _POSITIVE and value <= 0:
+            raise DenoiseParameterError(method, name, raw, "a positive number")
+        if name in _NONNEGATIVE and value < 0:
+            raise DenoiseParameterError(method, name, raw, "a nonnegative number")
+        if name in {"frac", "keep_ratio"} and value > 1:
+            raise DenoiseParameterError(method, name, raw, "a fraction in (0, 1]")
+        if name in _INTERVALS:
+            low, high = _INTERVALS[name]
+            if not low <= value <= high:
+                raise DenoiseParameterError(method, name, raw, f"{low} <= {name} <= {high}")
+        if name == "nu" and value < 1:
+            raise DenoiseParameterError(method, name, raw, "nu >= 1")
+        if name == "delta":
+            minimum = 1e-6 if method == "rls" else 0.
+            if value < minimum:
+                raise DenoiseParameterError(method, name, raw, f"delta >= {minimum}")
+        params[name] = value
+
 
 def validate_counts(method: str, params: dict[str, Any]) -> None:
     """Canonicalize exact counts on the private, alias-resolved parameter copy."""
