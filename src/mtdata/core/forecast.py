@@ -1619,6 +1619,9 @@ def _forecast_list_library_models_impl(
         global_rows = _round_robin_library_model_rows(library_results)
         page_end = None if limit_value is None else offset_value + limit_value
         selected_rows = global_rows[offset_value:page_end]
+        remaining_libraries = (
+            {name for name, _, _ in global_rows[page_end:]} if page_end is not None else set()
+        )
 
         sections: List[Dict[str, Any]] = []
         for library_name, section in library_results:
@@ -1637,8 +1640,7 @@ def _forecast_list_library_models_impl(
                 "total_filtered": section.get("total_filtered"),
                 "available": section.get("available"),
                 "models_shown": len(selected_for_library),
-                "has_more": len(selected_for_library)
-                < int(section.get("total_filtered") or 0),
+                "has_more": library_name in remaining_libraries,
             }
             if detail_mode == "full":
                 section_out.update(

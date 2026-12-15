@@ -27,3 +27,15 @@ def test_indicator_page_preserves_exact_large_offsets(monkeypatch):
     result = unwrap(indicators.indicators_list)(offset=str(offset), limit="2.0")
     assert result["pagination"]["offset"] == offset
     assert result["pagination"]["returned"] == 0
+
+
+def test_library_continuation_refers_to_rows_after_the_global_page(monkeypatch):
+    def capabilities(name, **kwargs):
+        return [{"method": str(i), "available": True} for i in range({"native": 3, "sktime": 2}.get(name, 0))]
+
+    monkeypatch.setattr(forecast, "_get_library_forecast_capabilities", capabilities)
+    monkeypatch.setattr(forecast, "import_module", lambda _: None)
+    for offset, remaining in [(2, {"native"}), (4, set()), (9, set())]:
+        page = forecast._forecast_list_library_models_impl("all", limit=2, offset=offset)
+        assert {row["library"] for row in page["libraries"] if row["has_more"]} == remaining
+        assert page["pagination"]["has_more"] is bool(remaining)
