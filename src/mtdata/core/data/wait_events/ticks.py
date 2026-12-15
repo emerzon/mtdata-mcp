@@ -744,13 +744,11 @@ def _window_prices(prices: List[tuple[float, float]], window: Dict[str, Any]) ->
 def _spread_values_for_ticks(ticks: List[Dict[str, Any]]) -> List[float]:
     values: List[float] = []
     for tick in ticks:
-        bid = _finite_number(tick.get("bid"))
-        ask = _finite_number(tick.get("ask"))
-        if bid is None or ask is None:
+        bid = _row_float(tick, "bid")
+        ask = _row_float(tick, "ask")
+        if bid is None or ask is None or not 0 < bid < ask:
             continue
-        spread = float(ask) - float(bid)
-        if math.isfinite(spread) and spread >= 0.0:
-            values.append(spread)
+        values.append(ask - bid)
     return values
 
 def _max_spread_for_ticks(ticks: List[Dict[str, Any]]) -> Optional[float]:
@@ -832,7 +830,7 @@ def _tick_key_component(value: Any) -> Any:
     return float(numeric)
 
 def _tick_float(row: Any, key: str) -> float:
-    value = _finite_number(_tick_value(row, key))
+    value = _row_float(row, key)
     return float("nan") if value is None else float(value)
 
 def _tick_int(row: Any, key: str) -> Optional[int]:
@@ -872,31 +870,20 @@ def _mt5_millis_to_utc(value_millis: float) -> int:
         return 0
 
 def _tick_price(tick: Dict[str, Any], *, source: str) -> Optional[float]:
-    price_candidates: List[Optional[float]]
-    if source == "bid":
-        price_candidates = [_finite_number(tick.get("bid"))]
-    elif source == "ask":
-        price_candidates = [_finite_number(tick.get("ask"))]
-    elif source == "last":
-        price_candidates = [_finite_number(tick.get("last"))]
-    elif source == "mid":
-        bid = _finite_number(tick.get("bid"))
-        ask = _finite_number(tick.get("ask"))
-        price_candidates = [None if bid is None or ask is None else (bid + ask) / 2.0]
-    else:
-        bid = _finite_number(tick.get("bid"))
-        ask = _finite_number(tick.get("ask"))
-        mid = None if bid is None or ask is None else (bid + ask) / 2.0
-        price_candidates = [
-            mid,
-            _finite_number(tick.get("last")),
-            bid,
-            ask,
-        ]
-    for candidate in price_candidates:
-        if candidate is not None:
-            return float(candidate)
-    return None
+    bid = _row_float(tick, "bid")
+    ask = _row_float(tick, "ask")
+    if bid is not None and ask is not None and bid >= ask > 0:
+        bid = ask = None
+    if source in ("bid", "ask"):
+        price = bid if source == "bid" else ask
+        return price if price is not None and price > 0 else None
+    if source in ("mid", "auto") and bid is not None and ask is not None and 0 < bid < ask:
+        return bid + (ask - bid) / 2
+    if source == "mid":
+        return None
+    last = _row_float(tick, "last")
+    candidates = (last, bid, ask) if source == "auto" else (last,)
+    return next((price for price in candidates if price is not None and price > 0), None)
 
 def _coerce_rows(rows: Any) -> List[Any]:
     if rows is None:
@@ -912,7 +899,8 @@ _row_value = _tick_value
 _row_int = _tick_int
 
 def _row_float(row: Any, key: str) -> Optional[float]:
-    return _finite_number(_row_value(row, key))
+    value = _row_value(row, key)
+    return None if isinstance(value, bool) else _finite_number(value)
 
 def _first_int(*values: Optional[int]) -> Optional[int]:
     for value in values:

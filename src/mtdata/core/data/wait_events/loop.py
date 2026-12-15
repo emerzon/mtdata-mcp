@@ -53,6 +53,7 @@ from mtdata.core.data.wait_events.ticks import (
     _normalize_tick_rows,
     _normalize_utc_datetime,
     _refresh_market_state,
+    _row_float,
     _row_int,
     _row_value,
     _tick_clock,
@@ -60,7 +61,7 @@ from mtdata.core.data.wait_events.ticks import (
     _wait_event_symbol_error,
 )
 from mtdata.core.trading.time import _sleep_until_next_candle
-from mtdata.utils.freshness import closed_session_context
+from mtdata.utils.freshness import QUOTE_STALE_SECONDS, closed_session_context
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.time import format_epoch_utc
 
@@ -1160,8 +1161,8 @@ def _wait_result_quote_payload(
             payload.update(quote_after_observation=True, usable_for_live_trading=False)
     bid = _finite_number(payload.get("bid"))
     ask = _finite_number(payload.get("ask"))
-    if bid is not None and ask is not None:
-        spread_valid = bool(ask > bid)
+    if payload:
+        spread_valid = bid is not None and ask is not None and 0 < bid < ask
         payload["spread_valid"] = spread_valid
         payload["spread_quality"] = (
             "two_sided" if spread_valid else "locked_or_one_sided"
@@ -1169,6 +1170,7 @@ def _wait_result_quote_payload(
         payload["quote_usable"] = bool(
             spread_valid and payload.get("usable_for_live_trading") is True
         )
+        payload["usable_for_live_trading"] = payload["quote_usable"]
     precision = _symbol_price_precision_from_gateway(gateway, symbol=symbol)
     if precision is not None:
         payload["price_precision"] = precision
@@ -1214,17 +1216,11 @@ def _latest_quote_row_from_gateway(gateway: Any, *, symbol: str) -> Any:
         return None
 
 def _quote_mid_from_row(row: Any) -> Optional[float]:
-    bid = _finite_number(_row_value(row, "bid"))
-    ask = _finite_number(_row_value(row, "ask"))
-    if bid is not None and ask is not None:
-        return (bid + ask) / 2.0
-    return bid if bid is not None else ask
-
-
-def _quote_is_two_sided(row: Any) -> bool:
-    bid = _finite_number(_row_value(row, "bid"))
-    ask = _finite_number(_row_value(row, "ask"))
-    return bid is not None and ask is not None and ask >= bid
+    bid = _row_float(row, "bid")
+    ask = _row_float(row, "ask")
+    if bid is None or ask is None or not 0 < bid < ask:
+        return None
+    return bid + (ask - bid) / 2
 
 
 def _quote_agreement_tolerance(
@@ -1289,19 +1285,6 @@ def _executable_quotes_agree(
     )
 
 
-def _live_quote_is_spliceable(live_row: Any, *, last_tick: Any) -> bool:
-    bid = _finite_number(_row_value(live_row, "bid"))
-    ask = _finite_number(_row_value(live_row, "ask"))
-    live_two_sided = bid is not None and ask is not None and ask >= bid
-    if live_two_sided:
-        return True
-    if bid is not None and ask is not None and ask < bid:
-        return False
-    if bid is None and ask is None:
-        return False
-    return not _quote_is_two_sided(last_tick)
-
-
 def _executable_quote_tick_from_live_row(
     live_row: Any,
     *,
@@ -1309,7 +1292,7 @@ def _executable_quote_tick_from_live_row(
     last_tick: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
     payload = _quote_payload_from_row(live_row)
-    if not payload:
+    if _quote_mid_from_row(payload) is None:
         return None
     # A cached quote is evidence at the broker timestamp, not at poll time.
     # Equal-time revisions retain their observed order without inventing a tick.
@@ -1318,7 +1301,9 @@ def _executable_quote_tick_from_live_row(
         return None
     time_msc = clock[1]
     epoch = time_msc / 1000.0
-    if epoch > observed_at_utc.timestamp() or (last_tick is not None and epoch < _tick_instant(last_tick)):
+    if not 0 <= observed_at_utc.timestamp() - epoch <= QUOTE_STALE_SECONDS:
+        return None
+    if last_tick is not None and epoch < _tick_instant(last_tick):
         return None
     normalized = _normalize_tick_rows(
         [
@@ -1364,10 +1349,7 @@ def _reconcile_market_state_quotes(
         live_row = _latest_quote_row_from_gateway(gateway, symbol=symbol)
         ticks = list(state.get("ticks") or [])
         last_tick = ticks[-1] if ticks else None
-        if live_row is None or not _live_quote_is_spliceable(
-            live_row,
-            last_tick=last_tick,
-        ):
+        if _quote_mid_from_row(live_row) is None:
             continue
         try:
             symbol_info = gateway.symbol_info(symbol)
@@ -1393,11 +1375,11 @@ def _reconcile_market_state_quotes(
 def _quote_payload_from_row(row: Any) -> Dict[str, Any]:
     if row is None:
         return {}
-    bid = _finite_number(_row_value(row, "bid"))
-    ask = _finite_number(_row_value(row, "ask"))
+    bid = _row_float(row, "bid")
+    ask = _row_float(row, "ask")
     payload: Dict[str, Any] = {}
-    if bid is not None:
+    if bid is not None and bid > 0:
         payload["bid"] = float(bid)
-    if ask is not None:
+    if ask is not None and ask > 0:
         payload["ask"] = float(ask)
     return payload

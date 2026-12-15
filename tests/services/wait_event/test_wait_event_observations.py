@@ -82,3 +82,26 @@ def test_later_display_quote_cannot_establish_readiness_for_earlier_event():
     assert payload["quote_after_observation"] is True
     assert payload["quote_usable"] is False
     assert payload["usable_for_live_trading"] is False
+
+
+@pytest.mark.parametrize("bid,ask", [(0, 2), (-1, 2), (2, 2), (3, 2), (True, 2), (1, None)])
+def test_invalid_pairs_never_supply_a_midpoint_spread_or_ready_quote(bid, ask):
+    observed = datetime(2026, 7, 14, 20, tzinfo=timezone.utc)
+    quote = {"bid": bid, "ask": ask, "time": observed.timestamp(), "last": 0}
+    assert ticks._tick_price(quote, source="mid") is None
+    assert ticks._tick_price(quote, source="last") is None
+    assert not ticks._spread_values_for_ticks([quote])
+    assert loop._executable_quote_tick_from_live_row(quote, observed_at_utc=observed, last_tick=None) is None
+    payload = loop._wait_result_quote_payload(
+        request=WaitEventRequest(symbol="EURUSD", timeframe="M1"),
+        watch_for_payload=[], gateway=None, observed_at_utc=observed,
+        market_state={"EURUSD": {"ticks": [quote]}},
+    )
+    assert payload["quote_usable"] is payload["usable_for_live_trading"] is False
+
+
+def test_stale_live_quote_cannot_extend_history():
+    quote = {"bid": 10, "ask": 11, "time": 100}
+    assert loop._executable_quote_tick_from_live_row(
+        quote, observed_at_utc=datetime.fromtimestamp(500, timezone.utc), last_tick={"epoch": 99},
+    ) is None
