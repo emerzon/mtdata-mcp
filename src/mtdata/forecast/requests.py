@@ -27,6 +27,7 @@ from ..shared.schema import (
 from ..utils.barriers import (
     normalize_trade_direction_alias,
 )
+from ..utils.coercion import exact_integer
 from ..utils.utils import validate_historical_range
 from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS, BarrierProbMethodLiteral
 from .tuning_contract import FitnessWeights, TuningMetricLiteral, TuningModeLiteral
@@ -107,6 +108,11 @@ def _normalize_methods_value(value: Any) -> Any:
 
 class _PublicForecastRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("horizon", "lookback", mode="before", check_fields=False)
+    @classmethod
+    def _exact_window(cls, value: Any) -> int | None:
+        return None if value is None else exact_integer(value)
 
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
@@ -1075,6 +1081,24 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
         return self
 
 
+def volatility_lookback(lookback: Any, nested: Any) -> int | None:
+    """Resolve the shared history window before either value can be truncated."""
+    try:
+        outer = exact_integer(lookback) if lookback is not None else None
+        inner = exact_integer(nested) if nested is not None else None
+    except ValueError as exc:
+        raise ValueError("Volatility lookback must be a positive integer.") from exc
+    if outer is not None and inner is not None and outer != inner:
+        raise ValueError(
+            f"Conflicting volatility lookbacks: top-level lookback={lookback} and "
+            f"params.lookback={nested}. Use one value or make them equal."
+        )
+    count = outer if outer is not None else inner
+    if count is not None and count < 1:
+        raise ValueError("Volatility lookback must be a positive integer.")
+    return count
+
+
 class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
@@ -1117,15 +1141,5 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
         nested = (
             None if not isinstance(self.params, dict) else self.params.get("lookback")
         )
-        if self.lookback is not None and nested is not None:
-            try:
-                lookbacks_match = int(nested) == int(self.lookback)
-            except (TypeError, ValueError):
-                lookbacks_match = False
-            if not lookbacks_match:
-                raise ValueError(
-                    "Conflicting volatility lookbacks: top-level lookback="
-                    f"{self.lookback} and params.lookback={nested}. Use one "
-                    "value or make them equal."
-                )
+        volatility_lookback(self.lookback, nested)
         return self

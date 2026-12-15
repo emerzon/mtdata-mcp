@@ -17,7 +17,7 @@ from ..shared.validators import (
     unknown_mapping_keys_error,
     unsupported_timeframe_seconds_error,
 )
-from ..utils.coercion import finite_real
+from ..utils.coercion import exact_integer, finite_real
 from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import (
@@ -48,7 +48,7 @@ from .forecast_registry import (
     get_forecast_method_availability_snapshot,
 )
 from .forecast_validation import finite_forecast_array, observed_volatility
-from .requests import VOLATILITY_PROXY_VALUES
+from .requests import MAX_FORECAST_HORIZON, VOLATILITY_PROXY_VALUES, volatility_lookback
 from .volatility_evidence import (
     VOLATILITY_DIGEST_ALGORITHM,
     VOLATILITY_DIGEST_ENCODING,
@@ -2461,6 +2461,12 @@ def forecast_volatility(  # noqa: C901
     Meta: ensemble aggregates multiple successful component volatility forecasts.
     """
     try:
+        try:
+            horizon = exact_integer(horizon)
+        except ValueError:
+            horizon = 0
+        if not 1 <= horizon <= MAX_FORECAST_HORIZON:
+            return {"error": f"Volatility horizon must be an integer between 1 and {MAX_FORECAST_HORIZON}."}
         user_denoise_columns = (
             denoise.get("columns") if isinstance(denoise, dict) and "columns" in denoise else None
         )
@@ -2507,22 +2513,16 @@ def forecast_volatility(  # noqa: C901
             lookback_supplied=lookback is not None,
         ):
             return _har_rv_lookback_error()
-        if lookback is not None:
-            nested_lookback = p.get("lookback")
-            if nested_lookback is not None:
-                try:
-                    lookbacks_match = int(nested_lookback) == int(lookback)
-                except (TypeError, ValueError):
-                    lookbacks_match = False
-                if not lookbacks_match:
-                    return {
-                        "error": (
-                            "Conflicting volatility lookbacks: top-level lookback="
-                            f"{lookback} and params.lookback={nested_lookback}. Use one "
-                            "value or make them equal."
-                        )
-                    }
-            p["lookback"] = int(lookback)
+        try:
+            window = volatility_lookback(lookback, p.get("lookback"))
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if window is not None:
+            p["lookback"] = window
+            if lookback is not None:
+                lookback = window
+        else:
+            p.pop("lookback", None)
         param_error = unknown_mapping_keys_error(
             p,
             _volatility_allowed_param_keys(method_l),

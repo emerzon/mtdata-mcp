@@ -42,22 +42,18 @@ def execute_forecast(
         quantity_l = str(quantity).lower().strip()
 
         if quantity_l == 'volatility' or method_l.startswith('vol_'):
+            from .requests import volatility_lookback
             from .volatility import forecast_volatility
+
             params_for_volatility = dict(params or {})
-            nested_lookback = params_for_volatility.get("lookback")
-            if lookback is not None and nested_lookback is not None:
-                try:
-                    lookbacks_match = int(nested_lookback) == int(lookback)
-                except (TypeError, ValueError):
-                    lookbacks_match = False
-                if not lookbacks_match:
-                    raise ForecastError(
-                        "Conflicting volatility lookbacks: top-level lookback="
-                        f"{lookback} and params.lookback={nested_lookback}. Use one "
-                        "value or make them equal."
-                    )
-            if lookback is not None:
-                params_for_volatility["lookback"] = int(lookback)
+            try:
+                window = volatility_lookback(lookback, params_for_volatility.get("lookback"))
+            except ValueError as exc:
+                raise ForecastError(str(exc)) from exc
+            if window is not None:
+                params_for_volatility["lookback"] = window
+                if lookback is not None:
+                    lookback = window
             proxy_value = proxy
             if proxy_value is None and isinstance(params, dict):
                 proxy_candidate = params_for_volatility.pop("proxy", None)
