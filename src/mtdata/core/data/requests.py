@@ -94,7 +94,7 @@ def _parse_indicator_param_value(value: Any, *, raw_text: str, source_spec: str)
         if parsed_float is None:
             raise _indicator_param_value_error(raw_text, source_spec)
         return parsed_float
-    if isinstance(parsed, str) and parsed.strip():
+    if isinstance(parsed, str) and parsed.strip() and not re.search(r"[,()=]", parsed):
         return parsed.strip()
     raise _indicator_param_value_error(raw_text, source_spec)
 
@@ -102,9 +102,11 @@ def _parse_indicator_param_value(value: Any, *, raw_text: str, source_spec: str)
 def _normalize_indicator_param_mapping(params: Dict[Any, Any], *, source_spec: str) -> Dict[str, Any]:
     normalized: Dict[str, Any] = {}
     for raw_key, raw_value in params.items():
-        key = str(raw_key or "").strip()
-        if not key:
-            raise ValueError("Indicator param names must be non-empty strings.")
+        key = raw_key.strip() if isinstance(raw_key, str) else ""
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            raise ValueError("Indicator param names must be non-empty identifiers.")
+        if key in normalized:
+            raise ValueError(f"Indicator specifies '{key}' more than once.")
         normalized[key] = _parse_indicator_param_value(
             raw_value,
             raw_text=f"{key}={raw_value}",
@@ -113,29 +115,47 @@ def _normalize_indicator_param_mapping(params: Dict[Any, Any], *, source_spec: s
     return normalized
 
 
+def _unique_indicator_fields(pairs: List[tuple[str, Any]]) -> Dict[str, Any]:
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Indicator specifies '{key}' more than once.")
+        fields[key] = value
+    return fields
+
+
+def _normalize_indicator_object(value: Dict[str, Any]) -> Dict[str, Any]:
+    normalized = dict(value)
+    if "params" not in normalized and "kwargs" in normalized:
+        normalized["params"] = normalized.pop("kwargs")
+    if set(normalized) - {"name", "params"}:
+        raise ValueError("Indicator objects accept only 'name' and optional 'params'.")
+    name = normalized.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Indicator objects require a non-empty name.")
+    params = normalized.get("params")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name.strip()):
+        if params or not re.fullmatch(r"[A-Za-z0-9_]+\([^()]*\)", name.strip()):
+            raise ValueError("Use a single indicator name and specify its parameters only once.")
+        return _normalize_indicator_entry(name)
+    source_spec = json.dumps(value, ensure_ascii=False, default=str)
+    if isinstance(params, dict):
+        normalized["params"] = _normalize_indicator_param_mapping(params, source_spec=source_spec)
+    elif isinstance(params, (list, tuple)):
+        normalized["params"] = [
+            _parse_indicator_param_value(item, raw_text=str(item), source_spec=source_spec)
+            for item in params
+        ]
+    elif params is not None:
+        raise ValueError(
+            "'params' must be a list of scalar values like [14] or a named map like {\"mamode\": \"ema\"}."
+        )
+    return normalized
+
+
 def _normalize_indicator_entry(value: Any) -> Dict[str, Any]:
     if isinstance(value, dict):
-        normalized = dict(value)
-        if "params" not in normalized and "kwargs" in normalized:
-            normalized["params"] = normalized.pop("kwargs")
-        params = normalized.get("params")
-        source_spec = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-        if isinstance(params, dict):
-            normalized["params"] = _normalize_indicator_param_mapping(params, source_spec=source_spec)
-        elif isinstance(params, (list, tuple)):
-            normalized["params"] = [
-                _parse_indicator_param_value(
-                    item,
-                    raw_text=str(item),
-                    source_spec=source_spec,
-                )
-                for item in params
-            ]
-        elif params is not None:
-            raise ValueError(
-                "'params' must be a list of scalar values like [14] or a named map like {\"mamode\": \"ema\"}."
-            )
-        return normalized
+        return _normalize_indicator_object(value)
     if value is None:
         raise ValueError("Indicator entries cannot be null.")
     if not isinstance(value, str):
@@ -147,7 +167,7 @@ def _normalize_indicator_entry(value: Any) -> Dict[str, Any]:
 
     if stripped.startswith("{") and stripped.endswith("}"):
         try:
-            parsed = json.loads(stripped)
+            parsed = json.loads(stripped, object_pairs_hook=_unique_indicator_fields)
         except Exception as exc:
             raise ValueError(f"Invalid indicator JSON: {exc}") from exc
         if not isinstance(parsed, dict):
@@ -191,8 +211,10 @@ def _normalize_indicator_entry(value: Any) -> Dict[str, Any]:
         if "=" in part:
             key, raw_value = part.split("=", 1)
             key = key.strip()
-            if not key:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
                 raise ValueError(f"Invalid named indicator param in {stripped!r}.")
+            if key in named:
+                raise ValueError(f"Indicator '{name}' specifies '{key}' more than once.")
             named[key] = _parse_indicator_param_value(
                 raw_value,
                 raw_text=part,
@@ -225,9 +247,9 @@ def _normalize_indicator_specs(value: Any) -> Any:
             return []
         if stripped.startswith("[") and stripped.endswith("]"):
             try:
-                parsed = json.loads(stripped)
-            except Exception:
-                parsed = None
+                parsed = json.loads(stripped, object_pairs_hook=_unique_indicator_fields)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid indicator JSON: {exc}") from exc
             if isinstance(parsed, list):
                 return [_normalize_indicator_entry(item) for item in parsed]
         return [_normalize_indicator_entry(token) for token in _split_indicator_spec_tokens(stripped)]
