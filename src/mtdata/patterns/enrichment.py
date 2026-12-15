@@ -174,6 +174,25 @@ def _row_confidence_weight(row: Dict[str, Any]) -> Optional[float]:
     return observed_confidence(row.get("confidence", row.get("strength")))
 
 
+def latest_candlestick_match(rows: list[dict[str, Any]], index_frame_bars: Any) -> Optional[bool]:
+    """Check the full detection set against its warmup-inclusive source frame."""
+    try:
+        size = exact_integer(index_frame_bars)
+    except ValueError:
+        return None
+    if size <= 0:
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or _row_confidence_weight(row) is None:
+            continue
+        try:
+            if exact_integer(row.get("end_index")) == size - 1:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def ranked_pattern_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Rank single-mode previews by fit, latest bar, then stable detector order."""
     def rank(row: dict[str, Any]) -> tuple[float, int]:

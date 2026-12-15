@@ -816,6 +816,7 @@ def _compact_patterns_payload(  # noqa: C901
         "lookback_satisfied": payload.get("lookback_satisfied"),
         "mode": payload.get("mode"),
         "n_patterns": total_i,
+        "latest_bar_has_pattern": payload.get("latest_bar_has_pattern"),
         "applied_last_n_bars": payload.get("applied_last_n_bars"),
         "top_k_contract": payload.get("top_k_contract"),
         "effective_window": payload.get("effective_window"),

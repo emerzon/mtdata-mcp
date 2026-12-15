@@ -134,6 +134,26 @@ def _all(**options):
     return PatternsDetectRequest(symbol="TEST", mode="all", detail="full", **options)
 
 
+@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
+@pytest.mark.parametrize("end, active", [(159, True), (149, False), (159.5, False), (True, False)])
+def test_latest_candle_uses_full_frame_before_top_k(all_modes, detail, end, active):
+    from mtdata.core.market_snapshot import _latest_bar_has_pattern
+
+    all_modes.detect_candlestick_patterns.return_value = {
+        "index_frame_bars": 160, "candles": 150,
+        "data": [
+            {"pattern": "Hammer", "direction": "bullish", "confidence": .9, "end_index": 158},
+            {"pattern": "Doji", "direction": "neutral", "confidence": .6, "end_index": end},
+        ],
+    }
+    request = PatternsDetectRequest(symbol="TEST", mode="candlestick", lookback=150, top_k=1, detail=detail)
+    result = run_patterns_detect(request, all_modes)
+    if detail == "summary":
+        assert [r["name"] for r in result["highlights"]] == ["Hammer"]
+    assert result["latest_bar_has_pattern"] is active
+    assert _latest_bar_has_pattern(result) is active
+
+
 def test_all_mode_failed_detectors_cannot_supply_highlights(all_modes):
     stale = {"name": "Triangle", "status": "forming", "confidence": 1., "bias": "bullish"}
     all_modes.detect_candlestick_patterns.return_value = {"success": False, "data": [stale]}

@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from ..patterns.enrichment import ranked_pattern_rows
+from ..patterns.enrichment import latest_candlestick_match, ranked_pattern_rows
 from ..patterns.ensemble import (
     classic_engine_config_error,
     classic_observation,
@@ -671,6 +671,10 @@ def run_patterns_detect(  # noqa: C901
                 detail=detail_value,
             )
             rows = out.get("data")
+            if isinstance(rows, list):
+                latest = latest_candlestick_match(rows, out.get("index_frame_bars"))
+                if latest is not None:
+                    out["latest_bar_has_pattern"] = latest
             if isinstance(rows, list) and not rows and not out.get("note"):
                 out["note"] = _empty_patterns_note(
                     "candlestick",
@@ -700,6 +704,7 @@ def run_patterns_detect(  # noqa: C901
                 "highlights": highlights,
             }
             for key in (
+                "latest_bar_has_pattern",
                 "pattern_status",
                 "status_scope",
                 "status_window_bars",
