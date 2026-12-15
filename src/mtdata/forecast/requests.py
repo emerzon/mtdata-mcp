@@ -691,14 +691,14 @@ class ForecastTuneOptunaRequest(_ForecastTuneRequestBase):
 class ForecastBarrierBacktestRequest(_PublicForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    barrier: BarrierPairSpec
+    barrier: BarrierPairSpec = Field(description="TP/SL levels or distances replayed at each historical close.")
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field(
         "sl_first", description="Resolve both levels touched in one bar; neutral scores a separate tie."
     )
     method: Literal["mc_gbm", "mc_gbm_bb", "bootstrap", "garch", "hmm_mc", "heston", "jump_diffusion"] = "mc_gbm_bb"
     params: Dict[str, Any] = Field(default_factory=dict, description="Method-specific parameters only.")
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Outcome bars after each historical close.")
     lookback: int = Field(250, ge=10, le=100_000)
     steps: int = Field(50, ge=1, le=MAX_BACKTEST_STEPS)
     spacing: Optional[int] = Field(None, ge=1, le=MAX_BACKTEST_SPACING, description="Defaults to horizon.")
@@ -753,8 +753,11 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
     barrier: ForecastBarrierSpec
-    entry: Optional[BarrierEntry] = Field(None, description="Research entry price and assumed spread.")
-    params: Optional[Dict[str, Any]] = None
+    entry: Optional[BarrierEntry] = Field(None, description="Assumed fill or pending order with price, spread and expiry_bars.")
+    params: Optional[Dict[str, Any]] = Field(None, description=(
+        "Simulation settings, e.g. seed, n_sims, calibration_windows, drift_mode, volatility_mode, "
+        "bridge_mode (independent, adaptive, joint) or selection_mode=walk_forward for auto."
+    ))
     denoise: DenoiseSpecInput = None
     mu: Optional[FiniteFloat] = Field(
         None,
@@ -955,7 +958,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     model_config = {"populate_by_name": True, "extra": "forbid"}
 
     symbol: str
-    entry: Optional[BarrierEntry] = Field(None, description="Hypothetical entry for a research grid.")
+    entry: Optional[BarrierEntry] = Field(None, description="Assumed fill or pending order with price, spread and expiry_bars.")
     timeframe: TimeframeLiteral = "H1"
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     as_of: Optional[str] = None
@@ -993,7 +996,9 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     min_kelly: Optional[FiniteFloat] = None
     grid_style: Literal["fixed", "volatility", "ratio", "preset"] = "fixed"
     preset: Optional[str] = None
-    search_profile: Literal["fast", "medium", "long", "robust"] = "medium"
+    search_profile: Literal["fast", "medium", "long", "robust"] = Field(
+        "medium", description="Search intensity: fast, medium, long, or robust for scenario ranking and holdouts."
+    )
     spread_bps: Optional[float] = Field(
         None,
         ge=0.0,

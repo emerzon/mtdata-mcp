@@ -1422,6 +1422,12 @@ def forecast_barrier_prob(
     params : dict, optional
         Monte Carlo controls such as seed and n_sims. If seed is omitted, a
         deterministic seed is derived from the request inputs and returned.
+        Compare trailing calibration_windows, or use bridge_mode=joint with
+        mc_gbm_bb for continuous first-exit ordering.
+
+    entry : object, optional
+        Research a hypothetical fill or a pending limit/stop. For a pending
+        entry, expiry_bars limits the wait; horizon starts after a fill.
     
     Returns:
     --------
@@ -1429,7 +1435,8 @@ def forecast_barrier_prob(
         Probability analysis including:
         - success: bool
         - symbol: str
-        - probabilities: dict with TP/SL hit probabilities
+        - prob_tp_first, prob_sl_first, prob_no_hit for TP/SL pairs
+        - quality, assessment: diagnostic evidence and flags
         - method_used: str
     
     Examples:

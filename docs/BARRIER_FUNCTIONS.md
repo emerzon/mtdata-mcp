@@ -542,7 +542,7 @@ Note: `garch` requires the `arch` package; auto falls back to `heston` if it is 
 
 ---
 
-## Optimization: Finding Optimal TP/SL
+## Calibration and validation
 
 ### Override the GBM assumptions
 
@@ -648,6 +648,10 @@ partition submitted paths; TP/SL rates use only fills. `unconditional` includes
 the chance of filling. A touch is not a rejection/retest signal. For robustness
 checks on an exit grid, supply a hypothetical fill instead.
 
+```bash
+mtdata-cli forecast_barrier_prob BTCUSD --direction short --entry '{"type":"sell_limit","price":45950,"expiry_bars":12,"spread":5}' --barrier 'unit=pct,take_profit=1,stop_loss=1.5' --horizon 8
+```
+
 ### Check sensitivity to the history window
 
 Set `params.calibration_windows` to `[100,250,500]` in a simulation or
@@ -656,6 +660,8 @@ windows of completed bars. The optimizer checks its selected pair. The largest
 range of either first-hit probability is graded at `stability_thresholds`
 (default `[0.05,0.10,0.20]`); a reversal is at least unstable. These are
 diagnostic thresholds, not sampling confidence intervals.
+
+## Optimization: Finding Optimal TP/SL
 
 ### Grid Search (`forecast_barrier_optimize`)
 
@@ -693,6 +699,7 @@ does not combine statistics from different member-specific optima.
 | `fast` | 1,200 | 24 | 4 × 4 | off |
 | `medium` (default) | 4,000 | 63 | 7 × 9 | off |
 | `long` | 10,000 | 600 | 41 × 51 | on |
+| `robust` | 2,000 per seed | grid only | 6 × 6 | off |
 
 Use `--search-profile fast` for the fast profile. Explicit `params` values such
 as `n_sims` and `tp_steps` override the profile values. Parameter names are
