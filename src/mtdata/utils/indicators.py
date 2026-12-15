@@ -119,8 +119,12 @@ def _parse_doc_default_value(raw: str) -> Any:
 
 
 def _parse_ti_value(token: str) -> Any:
+    token = token.strip().strip("\"'")
     if token.lower() in {"true", "false"}:
         return token.lower() == "true"
+    if re.fullmatch(r"[a-zA-Z_]\w*", token):
+        # Check textual choices after binding positional arguments to names.
+        return token.lower()
     return _parse_ti_number(token)
 
 
@@ -606,6 +610,29 @@ def _validate_ta_indicator_parameters(
             )
 
 
+def _validate_indicator_choice(indicator: str, name: str, value: Any, *, talib: bool) -> None:
+    """Reject unknown modes instead of allowing the backend to substitute its default."""
+    choices = {
+        ("decay", "kind"): ("linear", "exponential"),
+        ("decay", "mode"): ("linear", "exp"),
+        ("cpr", "method"): ("classic", "camarilla", "fibonacci", "woodie"),
+        ("cpr", "timeframe"): ("intraday", "daily", "weekly", "monthly"),
+        ("cpr", "levels"): ("basic", "standard", "extended", "all"),
+    }.get((indicator, name))
+    if name == "mamode":
+        if talib:
+            if indicator not in {"bbands", "apo", "ppo"}:
+                raise ValueError(f"Indicator '{indicator}' requires talib=false to honor mamode.")
+            choices = ("sma", "ema", "wma", "dema", "tema", "trima", "kama", "mama", "t3")
+        elif indicator == "zlma":
+            choices = ("dema", "ema", "hma", "linreg", "rma", "sma", "swma", "t3", "tema", "trima", "vidya", "wma")
+        else:
+            choices = tuple(pta.ma())
+    if not choices or value not in choices:
+        allowed = ", ".join(choices) if choices else "no compact values; omit this parameter"
+        raise ValueError(f"Indicator '{indicator}' parameter '{name}' must be one of: {allowed}.")
+
+
 def _prepare_ta_indicator_parameters(
     indicator: str,
     args: List[Any],
@@ -647,6 +674,11 @@ def _prepare_ta_indicator_parameters(
 
     for name, value in explicit.items():
         parameter = params[name]
+        if parameter.annotation is str or str in get_args(parameter.annotation) or isinstance(parameter.default, str):
+            _validate_indicator_choice(lname, name, value, talib=explicit.get("talib") is True)
+            continue
+        if isinstance(value, str):
+            raise ValueError(f"Indicator '{lname}' parameter '{name}' must be a finite number.")
         boolean = (
             parameter.annotation is bool
             or bool in get_args(parameter.annotation)
