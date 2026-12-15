@@ -619,6 +619,7 @@ def _bar_completion_context(
 
 def _transform_frame(frame: pd.DataFrame, transform: str) -> pd.DataFrame:
     transform = transform.strip().lower()
+    frame = frame.replace([np.inf, -np.inf], np.nan)
     if transform not in {
         "log_return", "logret", "log-returns", "log_level", "log",
         "log-price", "log_price", "pct", "return", "pct_change",
@@ -642,7 +643,7 @@ def _transform_frame(frame: pd.DataFrame, transform: str) -> pd.DataFrame:
             values = series.pct_change(fill_method=None)
         else:
             values = series.diff()
-        transformed[str(column)] = values
+        transformed[str(column)] = values.replace([np.inf, -np.inf], np.nan)
     frame = pd.concat(transformed, axis=1, join="outer").sort_index()
     # Keep pairwise-complete rows for each tested symbol pair later.
     return frame.dropna(how="all")
@@ -757,7 +758,7 @@ def _standardize_frame(frame: pd.DataFrame) -> pd.DataFrame:
 
 def _transform_cointegration_frame(frame: pd.DataFrame, transform: str) -> pd.DataFrame:
     mode = _normalize_cointegration_transform(transform)
-    numeric = frame.astype(float)
+    numeric = frame.astype(float).replace([np.inf, -np.inf], np.nan)
     if mode == "log_level":
         clean = numeric.where(numeric > 0)
         clean = clean.mask(clean <= 0)
@@ -788,7 +789,7 @@ def _transform_aligned_pair(
     transform: str,
 ) -> pd.DataFrame:
     """Align a raw price pair before deriving pairwise transformed values."""
-    raw_pair = frame[[left, right]].dropna(how="any")
+    raw_pair = frame[[left, right]].replace([np.inf, -np.inf], np.nan).dropna(how="any")
     if raw_pair.empty:
         return raw_pair
     return _transform_frame(raw_pair, transform).dropna(how="any")
