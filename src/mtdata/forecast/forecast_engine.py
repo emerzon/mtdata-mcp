@@ -1836,12 +1836,18 @@ _ENGINE_OUTPUT_KEYS = {
 
 def _attach_method_metadata(result: Dict[str, Any], metadata: Dict[str, Any]) -> None:
     """Merge diagnostics without injecting or overriding optional engine observations."""
+    ensemble = str(result.get("method", "")).lower() == "ensemble"
+    shared = {"params_used", "diagnostics", "model_info", "ci_unavailable_reason", "price_interval_reconstruction"}
     for key, value in metadata.items():
-        if key == "warnings" and isinstance(value, list):
-            warnings = result.setdefault("warnings", [])
-            warnings.extend(item for item in value if item not in warnings)
-        elif key not in _ENGINE_OUTPUT_KEYS:
-            result.setdefault(key, value)
+        if key == "warnings":
+            for warning in value if isinstance(value, list) else [value]:
+                if warning and warning not in result.get("warnings", []):
+                    result.setdefault("warnings", []).append(warning)
+        elif key not in _ENGINE_OUTPUT_KEYS and key not in result:
+            if ensemble and key not in shared:
+                result.setdefault("ensemble", {})[key] = value
+            else:
+                result[key] = value
 
 
 def _format_forecast_output(
@@ -2658,17 +2664,6 @@ def forecast_engine(  # noqa: C901
                 )
             )
         attach_denoise_causality_disclosure(result, dn_spec_used)
-        if method_l == 'ensemble' and metadata:
-            generic_metadata_keys = {"params_used", "diagnostics", "model_info", "warnings"}
-            ensemble_metadata = {
-                key: value
-                for key, value in metadata.items()
-                if key not in generic_metadata_keys
-            }
-            for key in ensemble_metadata:
-                result.pop(key, None)
-            if ensemble_metadata:
-                result["ensemble"] = ensemble_metadata
         return result
 
     except ModelCompatibilityError:

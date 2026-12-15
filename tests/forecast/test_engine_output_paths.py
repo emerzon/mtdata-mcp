@@ -6,16 +6,16 @@ from mtdata.forecast import forecast_engine as engine
 from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
 
-def _generate(monkeypatch, path, bounds=None, metadata=None, **kwargs):
+def _generate(monkeypatch, path, bounds=None, metadata=None, method="naive", **kwargs):
     frame = pd.DataFrame({
         "time": 1700100000 + np.arange(80) * 3600,
         "close": np.linspace(100, 105, 80),
     })
-    monkeypatch.setattr(engine, "_get_available_methods", lambda: ("naive",))
+    monkeypatch.setattr(engine, "_get_available_methods", lambda: ("naive", "ensemble"))
     monkeypatch.setattr(engine, "get_symbol_info_cached", lambda symbol: None)
     monkeypatch.setattr(engine, "_run_registered_forecast_method", lambda *a, **kw: (path, bounds, metadata or {}))
     return engine.forecast_engine(
-        symbol="EURUSD", method="naive", timeframe="H1", horizon=2, ci_alpha=0.1,
+        symbol="EURUSD", method=method, timeframe="H1", horizon=2, ci_alpha=0.1,
         prefetched_df=frame, **kwargs,
     )
 
@@ -35,6 +35,19 @@ def test_model_metadata_cannot_replace_validated_observations_or_hide_interval_f
     assert "model warning" in result["warnings"]
     assert any("confidence intervals" in warning for warning in result["warnings"])
     assert result["diagnostics"]["fit"] == "ok"
+
+
+def test_ensemble_metadata_is_routed_without_removing_engine_observations(monkeypatch):
+    result = _generate(monkeypatch, [101, 102], method="ensemble", metadata={
+        "mode_used": "average", "forecast_price": [1], "horizon": 1, "success": False,
+        "warnings": "adapter warning", "symbol": "other", "quantity": "return",
+    })
+    assert result["success"] and result["symbol"] == "EURUSD"
+    assert result["quantity"] == "price" and result["horizon"] == 2
+    assert result["forecast_price"] == [101, 102]
+    assert result["ensemble"] == {"mode_used": "average"}
+    assert "adapter warning" in result["warnings"]
+    assert "mode_used" not in result
 
 
 @pytest.mark.parametrize("metadata", [{"ci_available": False}, {"ci_status": "unavailable"}])
