@@ -1,5 +1,6 @@
 import difflib
 import math
+import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -803,15 +804,11 @@ def _volatility_denoise_application(
 
 
 def _finite_int_or_none(value: Any) -> Optional[int]:
-    if isinstance(value, (bool, np.bool_)):
-        return None
     try:
-        numeric = float(value)
-    except (TypeError, ValueError):
+        count = exact_integer(value)
+    except ValueError:
         return None
-    if not math.isfinite(numeric) or not numeric.is_integer():
-        return None
-    return int(numeric)
+    return count if abs(count) <= sys.maxsize else None
 
 
 def _finite_float_or_none(value: Any) -> Optional[float]:
@@ -2531,26 +2528,37 @@ def forecast_volatility(  # noqa: C901
         if param_error is not None:
             return param_error
 
+        if method_l in valid_direct:
+            for key in ("window", "window_w", "window_m", "bandwidth", "fit_bars", "p", "q", "o"):
+                if key not in p or (key == "bandwidth" and p[key] is None):
+                    continue
+                count = _finite_int_or_none(p[key])
+                minimum = 0 if key in {"p", "q", "o"} else 1
+                if count is None or count < minimum:
+                    return {"error": f"{method_l} {key} must be an integer >= {minimum}."}
+                p[key] = count
+        if method_l == "har_rv" and not 1 < p.get("window_w", 5) < p.get("window_m", 22):
+            return {"error": "HAR-RV requires distinct lags: 1 < window_w < window_m."}
+        if method_l == "realized_kernel":
+            kernel = str(p.get("kernel", "tukey_hanning")).strip().lower()
+            if kernel not in {"tukey_hanning", "bartlett", "triangular", "parzen", "parzen_bartlett"}:
+                return {"error": "Unknown realized kernel. Use tukey_hanning, bartlett, triangular or parzen."}
+            p["kernel"] = kernel
+        if method_l in garch_family:
+            if str(p.get("mean", "Zero")).strip().lower() not in {"zero", "constant"}:
+                return {"error": "GARCH mean must be Zero or Constant."}
+            if p.get("fit_bars", 2000) < 100:
+                return {"error": "GARCH fit_bars must allow at least 100 returns."}
         if method_l == "ewma":
-            try:
-                lookback_value = int(p.get("lookback", 1500))
-            except (TypeError, ValueError):
-                return {"error": "EWMA lookback must be a positive integer."}
-            if lookback_value < 2:
+            if p.get("lookback", 1500) < 2:
                 return {"error": "EWMA lookback must be at least 2."}
             if p.get("halflife") is not None:
-                try:
-                    halflife_value = float(p["halflife"])
-                except (TypeError, ValueError):
+                halflife_value = finite_real(p["halflife"])
+                if halflife_value is None or halflife_value <= 0.0:
                     return {"error": "EWMA halflife must be finite and greater than 0."}
-                if not math.isfinite(halflife_value) or halflife_value <= 0.0:
-                    return {"error": "EWMA halflife must be finite and greater than 0."}
-            if p.get("lambda_") is not None:
-                try:
-                    lambda_value = float(p["lambda_"])
-                except (TypeError, ValueError):
-                    return {"error": "EWMA lambda_ must be finite and between 0 and 1."}
-                if not math.isfinite(lambda_value) or not 0.0 < lambda_value < 1.0:
+            if "lambda_" in p:
+                lambda_value = finite_real(p["lambda_"])
+                if lambda_value is None or not 0.0 < lambda_value < 1.0:
                     return {"error": "EWMA lambda_ must be finite and strictly between 0 and 1."}
 
         if method_l == 'ensemble':
@@ -3350,18 +3358,8 @@ def forecast_volatility(  # noqa: C901
                             "Use an intraday rv_timeframe such as M5, M15, or H1."
                         ),
                     }
-                days_value = p.get('days', 120)
-                try:
-                    days = int(days_value)
-                    days_numeric = float(days_value)
-                except (OverflowError, TypeError, ValueError):
-                    return {"error": "HAR-RV days must be a positive integer."}
-                if (
-                    isinstance(days_value, bool)
-                    or not math.isfinite(days_numeric)
-                    or days_numeric != float(days)
-                    or days <= 0
-                ):
+                days = _finite_int_or_none(p.get('days', 120))
+                if days is None or days <= 0:
                     return {"error": "HAR-RV days must be a positive integer."}
                 w = int(p.get('window_w', 5))
                 m = int(p.get('window_m', 22))
@@ -3369,20 +3367,8 @@ def forecast_volatility(  # noqa: C901
                     "minimum_daily_coverage_fraction",
                     HAR_RV_MIN_DAILY_COVERAGE_FRACTION,
                 )
-                try:
-                    minimum_daily_coverage = float(minimum_coverage_value)
-                except (OverflowError, TypeError, ValueError):
-                    return {
-                        "error": (
-                            "HAR-RV minimum_daily_coverage_fraction must be "
-                            "greater than 0 and at most 1."
-                        )
-                    }
-                if (
-                    isinstance(minimum_coverage_value, bool)
-                    or not math.isfinite(minimum_daily_coverage)
-                    or not 0 < minimum_daily_coverage <= 1
-                ):
+                minimum_daily_coverage = finite_real(minimum_coverage_value)
+                if minimum_daily_coverage is None or not 0 < minimum_daily_coverage <= 1:
                     return {
                         "error": (
                             "HAR-RV minimum_daily_coverage_fraction must be "
@@ -3393,23 +3379,8 @@ def forecast_volatility(  # noqa: C901
                     "maximum_missing_bars_per_gap",
                     HAR_RV_MAX_MISSING_BARS_PER_GAP,
                 )
-                try:
-                    maximum_missing_bars_per_gap = int(maximum_missing_value)
-                    maximum_missing_numeric = float(maximum_missing_value)
-                except (OverflowError, TypeError, ValueError):
-                    return {
-                        "error": (
-                            "HAR-RV maximum_missing_bars_per_gap must be a "
-                            "non-negative integer."
-                        )
-                    }
-                if (
-                    isinstance(maximum_missing_value, bool)
-                    or not math.isfinite(maximum_missing_numeric)
-                    or maximum_missing_numeric
-                    != float(maximum_missing_bars_per_gap)
-                    or maximum_missing_bars_per_gap < 0
-                ):
+                maximum_missing_bars_per_gap = _finite_int_or_none(maximum_missing_value)
+                if maximum_missing_bars_per_gap is None or maximum_missing_bars_per_gap < 0:
                     return {
                         "error": (
                             "HAR-RV maximum_missing_bars_per_gap must be a "
@@ -4604,11 +4575,7 @@ def forecast_volatility(  # noqa: C901
         if method_l == 'realized_kernel':
             window = int(p.get('window', 50))
             kernel = str(p.get('kernel', 'tukey_hanning') or 'tukey_hanning')
-            bandwidth = p.get('bandwidth')
-            try:
-                bandwidth_val = int(bandwidth) if bandwidth is not None else None
-            except Exception:
-                bandwidth_val = None
+            bandwidth_val = p.get('bandwidth')
             tail = r[-window:] if r.size >= window else r
             effective_bandwidth = (
                 max(1, int(np.floor(np.sqrt(len(tail)))))
