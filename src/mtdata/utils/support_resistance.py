@@ -2689,6 +2689,12 @@ def compact_support_resistance_level(level: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(level, dict):
         return None
     out: Dict[str, Any] = {}
+    # A range's center and width cannot reconstruct an asymmetric zone.
+    # Preserve the actual edges for consumers checking a newer quote.
+    if level.get("type") == "range":
+        for key in ("zone_low", "zone_high"):
+            if not isinstance(level.get(key), bool) and (edge := _as_finite_float(level.get(key))) is not None:
+                out[key] = edge
     for key in (
         "type",
         "value",

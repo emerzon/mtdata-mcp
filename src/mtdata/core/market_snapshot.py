@@ -17,7 +17,12 @@ from ..shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_
 from ..utils.coercion import coerce_finite_float as _coerce_float
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import resolve_public_symbol
-from ..utils.quote import enforce_quote_execution_readiness, tick_epoch
+from ..utils.quote import (
+    compute_spread_metrics,
+    enforce_quote_execution_readiness,
+    positive_quote_value,
+    tick_epoch,
+)
 from ..utils.symbol import (
     looks_like_invalid_symbol_error,
     symbol_suggestions_from_gateway,
@@ -472,8 +477,6 @@ def _nearest_level_value(
     if not isinstance(payload, dict):
         return None
 
-    if reference_price is None:
-        reference_price = _coerce_float(payload.get("current_price"))
     # The final quote may have moved since the levels section was built.
     candidates = [payload.get(f"nearest_{side}")]
     nearest = payload.get("nearest")
@@ -486,8 +489,8 @@ def _nearest_level_value(
     best_distance = None
     for level in candidates:
         value = level.get("value") if isinstance(level, dict) else level
-        price = _coerce_float(value)
-        if price is None or isinstance(value, bool):
+        price = positive_quote_value(value)
+        if price is None:
             continue
         if reference_price is None:
             return value
@@ -495,6 +498,19 @@ def _nearest_level_value(
         if distance >= 0 and (best_distance is None or distance < best_distance):
             best, best_distance = value, distance
     return best
+
+
+def _containing_range(ranges: Any, reference_price: Optional[float]) -> Optional[Dict[str, Any]]:
+    if reference_price is None or not isinstance(ranges, list):
+        return None
+    for zone in ranges:
+        if not isinstance(zone, dict):
+            continue
+        low = positive_quote_value(zone.get("zone_low", zone.get("low")))
+        high = positive_quote_value(zone.get("zone_high", zone.get("high")))
+        if low is not None and high is not None and low <= reference_price <= high:
+            return zone
+    return None
 
 
 def _bias_from_signal_bias(value: Any) -> Optional[str]:
@@ -687,14 +703,12 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
     if execution:
         out["execution"] = execution
 
-    reference_price = _coerce_float(out.get("mid"))
-    if reference_price is None:
-        bid = _coerce_float(out.get("bid"))
-        ask = _coerce_float(out.get("ask"))
-        if bid is not None and ask is not None:
-            reference_price = (bid + ask) / 2.0
-
     if isinstance(levels, dict) and not _section_failed(levels):
+        reference_price = positive_quote_value(out.get("mid"))
+        if reference_price is None:
+            reference_price = compute_spread_metrics(out.get("bid"), out.get("ask"))["mid"]
+        if reference_price is None:
+            reference_price = positive_quote_value(levels.get("current_price"))
         support = _nearest_level_value(
             levels, "support", reference_price=reference_price
         )
@@ -722,8 +736,9 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
             range_count = len(ranges) if isinstance(ranges, list) else 0
         if int(range_count) > 0:
             out["range_count"] = int(range_count)
-            if isinstance(ranges, list) and ranges:
-                out["containing_range"] = ranges[0]
+            containing = _containing_range(ranges, reference_price)
+            if containing is not None:
+                out["containing_range"] = containing
         score_basis = levels.get("score_basis")
         if isinstance(score_basis, dict):
             compact_basis = {

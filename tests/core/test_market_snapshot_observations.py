@@ -136,3 +136,26 @@ def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):
     alone = _compose(monkeypatch, {"levels": levels})["snapshot"]
     assert alone["nearest_support"] == 99
     assert alone["nearest_resistance"] == 100.5
+
+
+def test_snapshot_rechecks_compact_zone_edges_after_quote_moves(monkeypatch):
+    from mtdata.utils.support_resistance import compact_support_resistance_payload
+
+    levels = compact_support_resistance_payload({
+        "current_price": 100,
+        "ranges": [
+            {"type": "range", "zone_low": 99, "zone_high": 100.99999999, "contains_current_price": True},
+            {"type": "range", "zone_low": 98, "zone_high": 101, "contains_current_price": True},
+        ],
+    })
+    at_edge = _compose(monkeypatch, {"quote": {"bid": 100.9, "ask": 101.1}, "levels": levels})
+    assert at_edge["snapshot"]["containing_range"]["zone_low"] == 98
+    outside = _compose(monkeypatch, {"quote": {"mid": 102}, "levels": levels})
+    assert "containing_range" not in outside["snapshot"]
+    assert outside["snapshot"]["range_count"] == 2
+
+
+def test_invalid_quote_geometry_does_not_displace_levels_reference(monkeypatch):
+    levels = {"current_price": 100, "supports": [{"value": -1}, {"value": 99}, {"value": 106}]}
+    result = _compose(monkeypatch, {"quote": {"mid": False, "bid": 111, "ask": 110}, "levels": levels})
+    assert result["snapshot"]["nearest_support"] == 99
