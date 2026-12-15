@@ -110,3 +110,21 @@ def test_partial_cost_metadata_matches_charged_round_trip(costs):
     assert assumptions["complete"] is False
     assert assumptions["spread_and_commission"] == "partially_modeled"
     assert assumptions["score_basis"] == "net_of_partial_costs"
+
+
+def test_close_only_proxy_is_timestamped_before_a_session_gap():
+    times = 1704067200 + np.arange(80) * 3600
+    times[-2:] += 48 * 3600
+    frame = pd.DataFrame({"time": times, "close": [100.0] * 78 + [105.0, 110.0]})
+    with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
+        "mtdata.forecast.backtest.forecast", return_value={"forecast_price": [104, 110]},
+    ):
+        result = forecast_backtest(
+            symbol="EURUSD", timeframe="H1", horizon=2, methods=["naive"],
+            steps=1, detail="full",
+        )
+    trade = result["results"]["naive"]["details"][0]
+    assert trade["entry_price"] == 100
+    assert trade["entry_time"] == format_epoch_utc(times[-3] + 3600, timespec="minutes")
+    assert trade["entry_price_source"] == "anchor_close_proxy_missing_open"
+    assert result["execution_timing"] == result["execution_policy"]["entry"] == trade["entry_price_source"]

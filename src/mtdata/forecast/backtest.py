@@ -2824,9 +2824,9 @@ def forecast_backtest(  # noqa: C901
     Parameters: symbol, timeframe, horizon, steps, spacing, methods?, params_per_method?, quantity, denoise?
     - Picks `steps` anchor points spaced `spacing` bars apart, each with `horizon` future bars for validation.
     - For each method, runs our `forecast` as-of that anchor and reports MAE/RMSE/directional accuracy.
-    - Trading metrics use a fixed execution_policy: enter at the next bar's
-      open, exit at the first close that reaches the terminal forecast else the
-      horizon, and no stop-loss.
+    - Enter at the next bar's open (anchor-close proxy for close-only history),
+      exit at the first close reaching the terminal forecast else the horizon,
+      and use no stop-loss.
     """
     cleanup_gpu_after_run = False
     try:
@@ -3132,11 +3132,8 @@ def forecast_backtest(  # noqa: C901
 
         # Build ground-truth windows for each anchor
         closes = df['close'].astype(float).to_numpy()
-        opens = (
-            df['open'].astype(float).to_numpy()
-            if 'open' in df.columns
-            else closes
-        )
+        opens = df["open"].astype(float).to_numpy() if "open" in df.columns else None
+        entry_price_source = "next_bar_open" if opens is not None else "anchor_close_proxy_missing_open"
         times = df['time'].astype(float).to_numpy()
         actual_windows: Dict[int, Tuple[List[float], List[float]]] = {}
         for idx in anchor_indices:
@@ -3560,21 +3557,13 @@ def forecast_backtest(  # noqa: C901
                         per_anchor.append(detail_row)
                         continue
                     entry_idx = int(idx + 1)
-                    entry_price = (
-                        float(opens[entry_idx])
-                        if 'open' in df.columns and entry_idx < len(opens)
-                        else float(closes[idx])
-                        if idx < len(closes)
-                        else float('nan')
-                    )
-                    entry_price_source = (
-                        "next_bar_open"
-                        if 'open' in df.columns
-                        else "next_bar_close_fallback_missing_open"
-                    )
-                    signal_reference_price = (
-                        float(closes[idx]) if idx < len(closes) else float("nan")
-                    )
+                    signal_reference_price = float(closes[idx])
+                    if opens is not None:
+                        entry_price = float(opens[entry_idx])
+                        entry_epoch = float(times[entry_idx])
+                    else:
+                        entry_price = signal_reference_price
+                        entry_epoch = bar_close_epoch(times[idx], timeframe)
                     (
                         (da, directional_calls_made, directional_opportunities),
                         (
@@ -3726,7 +3715,7 @@ def forecast_backtest(  # noqa: C901
                         "entry_price": entry_price,
                         "signal_reference_price": signal_reference_price,
                         "entry_time": _format_backtest_bar_time(
-                            float(times[entry_idx]),
+                            entry_epoch,
                             exact_seconds=explicit_anchor_mode,
                         ),
                         "entry_price_source": entry_price_source,
@@ -4091,12 +4080,12 @@ def forecast_backtest(  # noqa: C901
             ),
             "trade_threshold": trade_threshold_value,
             "signal_timing": "completed_bar_close",
-            "execution_timing": "next_bar_open",
+            "execution_timing": entry_price_source,
             "execution_policy": {
-                "entry": "next_bar_open",
+                "entry": entry_price_source,
                 "exit": "first_close_reaching_terminal_forecast_else_horizon",
                 "target_fill": "forecast_target",
-                "marketable_at_entry_fill": "entry_open",
+                "marketable_at_entry_fill": "entry_open" if opens is not None else "anchor_close",
                 "horizon_fill": "horizon_close",
                 "stop_loss": "none",
             },
