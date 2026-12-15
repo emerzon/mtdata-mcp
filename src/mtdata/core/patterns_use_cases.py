@@ -805,11 +805,17 @@ def run_patterns_detect(  # noqa: C901
         per_engine: Dict[str, List[Dict[str, Any]]] = {}
         engine_errors: Dict[str, str] = {}
         for eng in engines:
-            patt_rows, eng_err = deps.run_classic_engine(
-                eng, request.symbol, df, cfg, request.config
-            )
+            try:
+                patt_rows, eng_err = deps.run_classic_engine(
+                    eng, request.symbol, df, cfg, request.config
+                )
+            except Exception as exc:
+                engine_errors[eng] = str(exc) or type(exc).__name__
+                continue
             if eng_err:
                 engine_errors[eng] = eng_err
+            elif not isinstance(patt_rows, list):
+                engine_errors[eng] = "Classic engine returned no pattern list."
             else:
                 per_engine[eng] = patt_rows
         if not per_engine:
@@ -855,6 +861,7 @@ def run_patterns_detect(  # noqa: C901
         _attach_signal_bias_summary(resp, deps)
         if engine_errors:
             resp["engine_errors"] = engine_errors
+            resp["partial_failure"] = True
         return resp
 
     if mode_value == "fractal":
@@ -1446,43 +1453,45 @@ def run_patterns_detect(  # noqa: C901
                     end=request.end,
                     denoise=request.denoise,
                 )
-                if isinstance(candle_result, dict) and not candle_result.get("error"):
-                    rows = candle_result.get("data", [])
+                if (
+                    isinstance(candle_result, dict) and not candle_result.get("error")
+                    and candle_result.get("success") is not False and isinstance(candle_result.get("data"), list)
+                ):
+                    rows = candle_result["data"]
                     # end_index is an index into the warmup-inclusive frame, so
                     # scaling recency by the shorter reported `candles` clamped
                     # bars_ago to 0 for every pattern inside the warmup span.
                     candle_bars = candle_result.get(
                         "index_frame_bars", candle_result.get("candles")
                     )
-                    if isinstance(rows, list):
-                        for row in rows:
-                            if isinstance(row, dict):
-                                row["timeframe"] = tf
-                                if candle_bars is not None:
-                                    row["_data_length"] = candle_bars
-                                candlestick_patterns.append(row)
-                elif isinstance(candle_result, dict) and candle_result.get("error"):
-                    section_errors.setdefault("candlestick", {})[tf] = str(
-                        candle_result["error"]
-                    )
+                    for row in rows:
+                        if isinstance(row, dict):
+                            observed = {**row, "timeframe": tf}
+                            if candle_bars is not None:
+                                observed["_data_length"] = candle_bars
+                            candlestick_patterns.append(observed)
+                else:
+                    message = candle_result.get("error") if isinstance(candle_result, dict) else None
+                    section_errors.setdefault("candlestick", {})[tf] = str(message or "Candlestick scan failed.")
             except Exception as exc:
                 section_errors.setdefault("candlestick", {})[tf] = str(exc)
 
             # ── Shared data fetch for classic + harmonic + elliott + fractal ──
-            df, fetch_err = _fetch_pattern_frame(
-                tf,
-                tf_limit,
-                fetch_floor_bars=min(
-                    _MODE_FETCH_FLOOR_BARS["all"],
-                    max(30, int(tf_limit)),
-                ),
-            )
-            if fetch_err:
-                err_msg = str(fetch_err.get("error", "data fetch failed"))
-                section_errors.setdefault("classic", {})[tf] = err_msg
-                section_errors.setdefault("harmonic", {})[tf] = err_msg
-                section_errors.setdefault("elliott", {})[tf] = err_msg
-                section_errors.setdefault("fractal", {})[tf] = err_msg
+            try:
+                df, fetch_err = _fetch_pattern_frame(
+                    tf,
+                    tf_limit,
+                    fetch_floor_bars=min(
+                        _MODE_FETCH_FLOOR_BARS["all"],
+                        max(30, int(tf_limit)),
+                    ),
+                )
+            except Exception as exc:
+                df, fetch_err = None, {"error": str(exc) or type(exc).__name__}
+            if fetch_err or df is None:
+                err_msg = str((fetch_err or {}).get("error", "data fetch failed"))
+                for section in ("classic", "harmonic", "elliott", "fractal"):
+                    section_errors.setdefault(section, {}).setdefault(tf, err_msg)
                 continue
 
             if request.include_series:
@@ -1514,20 +1523,18 @@ def run_patterns_detect(  # noqa: C901
             n_bars = len(df)
             if classic_config_error_msg:
                 section_errors.setdefault("classic", {})[tf] = classic_config_error_msg
-            else:
+            elif tf not in section_errors.get("classic", {}):
                 try:
                     patt_rows, eng_err = deps.run_classic_engine(
                         "native", request.symbol, df, classic_cfg, request.config
                     )
                     if eng_err:
                         section_errors.setdefault("classic", {})[tf] = eng_err
-                    if patt_rows:
+                    elif patt_rows:
                         enriched = deps.enrich_classic_patterns(patt_rows, df, classic_cfg)
                         for row in enriched:
                             if isinstance(row, dict):
-                                row["timeframe"] = tf
-                                row["_data_length"] = n_bars
-                                classic_patterns.append(row)
+                                classic_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
                 except Exception as exc:
                     section_errors.setdefault("classic", {})[tf] = str(exc)
 
@@ -1537,25 +1544,22 @@ def run_patterns_detect(  # noqa: C901
                     harmonic_rows = deps.format_harmonic_patterns(df, harmonic_cfg)
                     for row in harmonic_rows:
                         if isinstance(row, dict):
-                            row["timeframe"] = tf
-                            row["_data_length"] = n_bars
-                            harmonic_patterns.append(row)
+                            harmonic_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
                 except Exception as exc:
                     section_errors.setdefault("harmonic", {})[tf] = str(exc)
 
             # ── Elliott ──
-            try:
-                elliott_rows = deps.format_elliott_patterns(df, elliott_cfg)
-                adaptation = df.attrs.get("elliott_adaptation")
-                if isinstance(adaptation, dict):
-                    elliott_adaptations[tf] = dict(adaptation)
-                for row in elliott_rows:
-                    if isinstance(row, dict):
-                        row["timeframe"] = tf
-                        row["_data_length"] = n_bars
-                        elliott_patterns.append(row)
-            except Exception as exc:
-                section_errors.setdefault("elliott", {})[tf] = str(exc)
+            if tf not in section_errors.get("elliott", {}):
+                try:
+                    elliott_rows = deps.format_elliott_patterns(df, elliott_cfg)
+                    adaptation = df.attrs.get("elliott_adaptation")
+                    if isinstance(adaptation, dict):
+                        elliott_adaptations[tf] = dict(adaptation)
+                    for row in elliott_rows:
+                        if isinstance(row, dict):
+                            elliott_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
+                except Exception as exc:
+                    section_errors.setdefault("elliott", {})[tf] = str(exc)
 
             # ── Fractal ──
             if tf not in section_errors.get("fractal", {}):
@@ -1563,9 +1567,7 @@ def run_patterns_detect(  # noqa: C901
                     fractal_rows = deps.format_fractal_patterns(df, fractal_cfg)
                     for row in fractal_rows:
                         if isinstance(row, dict):
-                            row["timeframe"] = tf
-                            row["_data_length"] = n_bars
-                            fractal_patterns.append(row)
+                            fractal_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
                 except Exception as exc:
                     section_errors.setdefault("fractal", {})[tf] = str(exc)
 

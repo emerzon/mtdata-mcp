@@ -107,3 +107,46 @@ def test_malformed_detection_cannot_promote_or_outvote_a_valid_pattern(invalid):
     result, = merge_classic_ensemble({"first": [bad], "second": [good]}, {})
     assert result["source_engines"] == ["second"]
     assert result["confidence"] == .6 and result["status"] == "forming"
+
+
+def test_classic_engine_exception_keeps_verified_sibling_and_reweights_breakdown(detectors):
+    row = {"name": "Triangle", "status": "forming", "start_index": 0, "end_index": 2, "confidence": .6}
+    detectors.run_classic_engine.side_effect = [([row], None), RuntimeError("offline")]
+    output = run_patterns_detect(_classic(detail="full"), detectors)
+    assert output["partial_failure"] and output["engine_errors"] == {"stock_pattern": "offline"}
+    assert output["patterns"][0]["support_count"] == 1
+    assert output["ensemble_breakdown"][0]["effective_weight"] == 1
+
+
+@pytest.fixture
+def all_modes(detectors):
+    return replace(
+        detectors, detect_candlestick_patterns=Mock(return_value={"data": []}),
+        format_elliott_patterns=Mock(return_value=[]), format_fractal_patterns=Mock(return_value=[]),
+        format_harmonic_patterns=Mock(return_value=[]),
+    )
+
+
+def _all(**options):
+    return PatternsDetectRequest(symbol="TEST", mode="all", detail="full", **options)
+
+
+def test_all_mode_failed_detectors_cannot_supply_highlights(all_modes):
+    stale = {"name": "Triangle", "status": "forming", "confidence": 1., "bias": "bullish"}
+    all_modes.detect_candlestick_patterns.return_value = {"success": False, "data": [stale]}
+    all_modes.run_classic_engine.return_value = ([stale], "missing engine")
+    output = run_patterns_detect(_all(timeframe="H1", allow_partial=False), all_modes)
+    assert output["error_code"] == "patterns_partial_failure" and output["failed_count"] == 2
+    assert output["total_patterns"] == 0 and output["highlights"] == []
+
+
+def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(all_modes):
+    candle = {"pattern": "Hammer", "confidence": .75, "direction": "bullish", "end_index": 2}
+    all_modes.detect_candlestick_patterns.return_value = {"data": [candle], "candles": 3}
+    good = all_modes.fetch_pattern_data.return_value
+    all_modes.fetch_pattern_data.side_effect = [good, RuntimeError("offline"), good, good, good]
+    output = run_patterns_detect(_all(), all_modes)
+    assert output["failed_count"] == 4 and output["succeeded_count"] == 21
+    assert all(item["timeframe"] == "H1" for item in output["failed_items"])
+    assert {r["timeframe"] for r in output["candlestick"]["patterns"]} == set(output["timeframes"])
+    assert "timeframe" not in candle and "relevance" not in candle
