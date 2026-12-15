@@ -29,6 +29,17 @@ def test_walk_forward_fits_are_isolated_at_the_completed_anchor(monkeypatch):
         assert call.kwargs["model_cache"] == "ephemeral"
 
 
+@pytest.mark.parametrize("path", [[101], [np.nan, 101], [[101, 102]], [100, 101, 102]])
+def test_incomplete_price_path_cannot_supply_a_validation_signal(monkeypatch, path):
+    execute = Mock(return_value={"forecast_price": path, "expected_return": 0.05})
+    monkeypatch.setattr("mtdata.forecast.forecast.execute_forecast", execute)
+    candidate = StrategyCandidate(id="bad", type="forecast_threshold", method="naive", horizon=2)
+    signal = _forecast_signal(_frame(), candidate, "EURUSD", "H1")
+    assert signal.isna().all()
+    assert signal.attrs["forecast_failure"]["failure_stage"] == "forecast_execution"
+    assert execute.call_count == 1
+
+
 @pytest.mark.parametrize("method,params,match", [
     ("no_such_model", {"lookback": 30}, "Unknown method"),
     ("theta", {"alpha": .3}, "alpha"),

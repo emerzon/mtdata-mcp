@@ -204,15 +204,16 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
                 error_payload = result
                 raise ValueError(str(result.get("error") or "Forecast returned success=false"))
             expected = result.get("expected_return")
-            if expected is None:
-                values = (
-                    result.get("forecast_price")
-                    or result.get("forecast")
-                    or result.get("values")
-                    or result.get("predictions")
-                )
-                if isinstance(values, list) and values:
-                    expected = (float(values[-1]) - float(history["close"].iloc[-1])) / float(history["close"].iloc[-1])
+            for key in ("forecast_price", "forecast", "values", "predictions"):
+                if key not in result:
+                    continue
+                path = np.asarray(result[key], dtype=float)
+                if path.shape != (candidate.horizon,) or not np.isfinite(path).all():
+                    raise ValueError(f"Expected {candidate.horizon} finite prices in {key}")
+                if expected is None:
+                    anchor_price = float(history["close"].iloc[-1])
+                    expected = (float(path[-1]) - anchor_price) / anchor_price
+                break
             if expected is None or not math.isfinite(float(expected)):
                 raise ValueError("Forecast did not return a finite price or expected return")
             value = float(expected)
