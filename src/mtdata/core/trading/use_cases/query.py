@@ -25,6 +25,7 @@ from mtdata.utils.continuation import (
     encode_continuation_cursor,
 )
 from mtdata.utils.mt5 import MT5ConnectionError, _ensure_symbol_ready
+from mtdata.utils.mt5_enums import mt5_enum_code, trade_direction
 from mtdata.utils.time import _format_datetime_second_explicit
 
 _TRADE_QUERY_CURSOR_MAX_AGE_SECONDS = 3_600
@@ -99,8 +100,24 @@ def run_trade_get_pending(
     return result
 
 
-def _mt5_int_const(gateway: Any, name: str, fallback: int) -> int:
-    return validation._safe_int_attr(gateway, name, fallback)
+def _query_trade_types(values: Any, gateway: Any, *, pending: bool) -> Any:
+    names = ("BUY", "SELL")
+    if pending:
+        names += ("BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT")
+    prefix = "ORDER_TYPE_" if pending else "POSITION_TYPE_"
+    codes = {validation._safe_int_attr(gateway, prefix + name, i): name for i, name in enumerate(names)}
+
+    def decode(value: Any) -> Optional[str]:
+        code = mt5_enum_code(value)
+        if code is not None:
+            return codes.get(code)
+        if isinstance(value, str):
+            label = validation._canonical_enum_token(value.strip()).removeprefix(prefix)
+            if label in names:
+                return label
+        return None
+
+    return values.map(decode)
 
 
 def _trade_query_cursor_scope(request: Any, *, snapshot: str) -> Dict[str, Any]:
@@ -409,14 +426,9 @@ def _build_trade_get_open_output(
             if col in df.columns
         ]
     ).copy()
-    if "type" in open_df.columns:
-        mapped = open_df["type"].map(
-            {
-                _mt5_int_const(gateway, "POSITION_TYPE_BUY", 0): "BUY",
-                _mt5_int_const(gateway, "POSITION_TYPE_SELL", 1): "SELL",
-            }
-        )
-        open_df["side"] = mapped.fillna(open_df["type"].astype(str))
+    open_df["side"] = _query_trade_types(
+        _pick_trade_series(open_df, pd_module, "type", "side"), gateway, pending=False,
+    )
     return pd_module.DataFrame(
         {
             "symbol": _pick_trade_series(open_df, pd_module, "symbol"),
@@ -487,25 +499,10 @@ def _build_trade_get_pending_output(
             if col in pending_df.columns
         ]
     ).copy()
-    if "type" in pending_df.columns:
-        mapped = pending_df["type"].map(
-            {
-                _mt5_int_const(gateway, "ORDER_TYPE_BUY", 0): "BUY",
-                _mt5_int_const(gateway, "ORDER_TYPE_SELL", 1): "SELL",
-                _mt5_int_const(gateway, "ORDER_TYPE_BUY_LIMIT", 2): "BUY_LIMIT",
-                _mt5_int_const(gateway, "ORDER_TYPE_SELL_LIMIT", 3): "SELL_LIMIT",
-                _mt5_int_const(gateway, "ORDER_TYPE_BUY_STOP", 4): "BUY_STOP",
-                _mt5_int_const(gateway, "ORDER_TYPE_SELL_STOP", 5): "SELL_STOP",
-                _mt5_int_const(
-                    gateway, "ORDER_TYPE_BUY_STOP_LIMIT", 6
-                ): "BUY_STOP_LIMIT",
-                _mt5_int_const(
-                    gateway, "ORDER_TYPE_SELL_STOP_LIMIT", 7
-                ): "SELL_STOP_LIMIT",
-            }
-        )
-        pending_df["order_type"] = mapped.fillna(pending_df["type"].astype(str))
-        pending_df["side"] = pending_df["order_type"].astype(str).str.split("_").str[0]
+    pending_df["order_type"] = _query_trade_types(
+        _pick_trade_series(pending_df, pd_module, "type", "order_type"), gateway, pending=True,
+    )
+    pending_df["side"] = pending_df["order_type"].map(lambda value: trade_direction(value, orders=True))
     return pd_module.DataFrame(
         {
             "symbol": _pick_trade_series(pending_df, pd_module, "symbol"),

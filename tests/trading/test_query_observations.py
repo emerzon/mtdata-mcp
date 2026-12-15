@@ -37,6 +37,17 @@ def test_ticket_and_symbol_both_restrict_overbroad_broker_results(pending):
     assert "message" in _read(rows, pending=pending, ticket=55)[0]
 
 
+@pytest.mark.parametrize("pending,valid", [(True, "ORDER_TYPE_BUY_STOP_LIMIT"), (False, "POSITION_TYPE_BUY")])
+def test_side_filters_reject_flags_and_unknown_type_suffixes(pending, valid):
+    rows = [{"ticket": i, "type": value} for i, value in enumerate(
+        [False, True, "BUY_UNKNOWN", valid, "0", 1.1, "Sell Canceled"], 1,
+    )]
+    assert [r["ticket"] for r in _read(rows, pending=pending, side="buy")] == [4, 5]
+    assert "message" in _read(rows, pending=pending, side="sell")[0]
+    if pending:
+        assert [r["ticket"] for r in _read(rows, pending=True, order_type="buy_stop_limit")] == [4]
+
+
 def test_open_positions_share_a_quote_and_respect_spread_veto():
     payload = {"items": [{"symbol": "EURUSD", "ticket": i} for i in range(2)]}
     gateway = SimpleNamespace(symbol_info_tick=Mock(return_value=SimpleNamespace(time=1000, bid=1., ask=1.)))
