@@ -185,3 +185,28 @@ def test_subsecond_tick_timing_preserves_exact_broker_milliseconds(history, mode
         assert result["stats"]["volume"]["per_second"] == 6000
     if mode == "full_rows":
         assert [row["tick_gap_ms"] for row in result["data"]] == [None, 1., 0., 1.]
+
+
+def test_tick_distribution_retains_finite_moments_when_price_sums_overflow(history):
+    events = [
+        {"time": 1735689600 + i, "bid": 1e307, "ask": ask}
+        for i, ask in enumerate([1e308, 1e308, 1e308, 1.4e308])
+    ]
+    stats = history(lambda *args: events, limit=4, format="stats")["stats"]
+    assert stats["ask"]["mean"] == pytest.approx(1.1e308)
+    assert stats["ask"]["median"] == 1e308
+    assert stats["ask"]["std"] == pytest.approx(3**0.5 * 1e307)
+    assert stats["ask"]["skew"] == pytest.approx(2.)
+    assert stats["ask"]["kurtosis"] == pytest.approx(4.)
+    rows = history(lambda *args: events, limit=4, format="rows")
+    assert rows["stats"]["spread"]["mean"] == pytest.approx(1e308)
+
+
+def test_spread_shape_does_not_depend_on_quote_units(history):
+    events = [
+        {"time": 1735689600 + i, "bid": 1., "ask": ask}
+        for i, ask in enumerate([1.00000001] * 3 + [1.00000002])
+    ]
+    spread = history(lambda *args: events, limit=4, format="stats")["stats"]["spread"]
+    assert spread["skew"] == pytest.approx(2.)
+    assert spread["kurtosis"] == pytest.approx(4.)

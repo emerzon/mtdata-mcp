@@ -62,7 +62,13 @@ from ...utils.simplify import (
     _select_indices_for_timeseries,
     _simplify_dataframe_rows_ext,
 )
-from ...utils.statistics import decimal_weighted_mean
+from ...utils.statistics import (
+    centered_observations,
+    decimal_weighted_mean,
+    population_std,
+    sample_mean,
+    sample_median,
+)
 from ...utils.tick_flags import (
     _mt5_flag_value,
     bid_ask_flags,
@@ -1530,7 +1536,7 @@ def fetch_ticks(  # noqa: C901
                         {
                             "low": float(spread.min()),
                             "high": float(spread.max()),
-                            "mean": float(spread.mean()),
+                            "mean": sample_mean(spread.to_numpy(dtype=float)),
                         }
                         if not spread.empty
                         else {"available": False}
@@ -1591,10 +1597,14 @@ def fetch_ticks(  # noqa: C901
                 last = float(vals.iloc[-1])
                 low = float(vals.min())
                 high = float(vals.max())
-                mean = float(vals.mean())
-                std = float(vals.std(ddof=0)) if n > 0 else float("nan")
-                stderr = float(std / math.sqrt(n)) if n > 0 else float("nan")
-                kurtosis = float(vals.kurtosis()) if n >= 4 else None
+                observed = vals.to_numpy(dtype=float)
+                mean = sample_mean(observed)
+                std = population_std(observed)
+                stderr = std / math.sqrt(n)
+                # Pandas' moment estimators use an absolute variance floor.
+                # Calculate shape on unit-scale residuals, including for FX spreads.
+                centered = pd.Series(centered_observations(observed))
+                kurtosis = float(centered.kurtosis()) if n >= 4 else None
                 change = float(last - first)
                 change_pct = float((change / first) * 100.0) if first != 0.0 else float("nan")
                 out = {
@@ -1610,8 +1620,8 @@ def fetch_ticks(  # noqa: C901
                     "change_pct": change_pct,
                 }
                 if detailed_stats:
-                    out["median"] = float(vals.median())
-                    out["skew"] = float(vals.skew()) if n >= 3 else float("nan")
+                    out["median"] = sample_median(observed)
+                    out["skew"] = float(centered.skew()) if n >= 3 else float("nan")
                     out["q25"] = float(vals.quantile(0.25))
                     out["q75"] = float(vals.quantile(0.75))
                 if detailed_stats or n != int(total_count):
