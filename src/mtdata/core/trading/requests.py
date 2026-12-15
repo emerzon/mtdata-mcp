@@ -44,11 +44,22 @@ def _strict_trade_bool(value: Any) -> bool:
 StrictTradeBool = Annotated[bool, BeforeValidator(_strict_trade_bool)]
 
 
+def _reject_numeric_flag(value: Any) -> Any:
+    if isinstance(value, bool):
+        raise ValueError("expected a number, not a boolean")
+    return value
+
+
+TradePrice = Annotated[Union[int, float], BeforeValidator(_reject_numeric_flag)]
+TradeAmount = Annotated[float, BeforeValidator(_reject_numeric_flag), Field(allow_inf_nan=False)]
+TradeDeviation = Annotated[int, BeforeValidator(_reject_numeric_flag)]
+
+
 class FixedFractionSizing(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     method: Literal["fixed_fraction"] = "fixed_fraction"
-    risk_pct: float = Field(
+    risk_pct: TradeAmount = Field(
         gt=0.0,
         le=100.0,
         description=(
@@ -62,23 +73,23 @@ class KellySizing(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     method: Literal["kelly"] = "kelly"
-    win_rate: float = Field(ge=0.0, le=1.0, description="Win probability as a fraction.")
-    avg_win: float = Field(
+    win_rate: TradeAmount = Field(ge=0.0, le=1.0, description="Win probability as a fraction.")
+    avg_win: TradeAmount = Field(
         gt=0.0,
         description=(
             "Average stake-normalized winning return (R-multiple), not "
             "account-currency PnL from trade_journal_analyze."
         ),
     )
-    avg_loss: float = Field(
+    avg_loss: TradeAmount = Field(
         gt=0.0,
         description=(
             "Average stake-normalized losing return magnitude (R-multiple), not "
             "account-currency PnL from trade_journal_analyze."
         ),
     )
-    fraction_multiplier: float = Field(0.5, ge=0.0, description="Multiplier applied to raw Kelly.")
-    max_risk_pct: float = Field(
+    fraction_multiplier: TradeAmount = Field(0.5, ge=0.0, description="Multiplier applied to raw Kelly.")
+    max_risk_pct: TradeAmount = Field(
         2.0,
         gt=0.0,
         le=100.0,
@@ -149,9 +160,8 @@ class TradePlaceRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     symbol: str = Field(min_length=1)
-    volume: float = Field(
+    volume: TradeAmount = Field(
         gt=0.0,
-        allow_inf_nan=False,
         description="Order size in lots (e.g. 0.01), not traded/tick volume.",
     )
     order_type: OrderTypeLiteral = Field(
@@ -161,21 +171,21 @@ class TradePlaceRequest(BaseModel):
             "SELL_STOP_LIMIT for pending orders."
         ),
     )
-    price: Optional[Union[int, float]] = Field(
+    price: Optional[TradePrice] = Field(
         default=None,
         description=(
             "Pending entry or stop-trigger price. Required for every pending order."
         ),
     )
-    stop_limit_price: Optional[Union[int, float]] = Field(
+    stop_limit_price: Optional[TradePrice] = Field(
         default=None,
         description=(
             "Limit price activated after the trigger for BUY_STOP_LIMIT or "
             "SELL_STOP_LIMIT. Required for stop-limit orders and invalid otherwise."
         ),
     )
-    stop_loss: Optional[Union[int, float]] = None
-    take_profit: Optional[Union[int, float]] = None
+    stop_loss: Optional[TradePrice] = None
+    take_profit: Optional[TradePrice] = None
     expiration: Optional[ExpirationValue] = None
     comment: Optional[str] = None
     magic: Optional[MT5Magic] = Field(
@@ -185,7 +195,7 @@ class TradePlaceRequest(BaseModel):
             "strategy trades. Defaults to configured order_magic when omitted."
         ),
     )
-    deviation: int = Field(
+    deviation: TradeDeviation = Field(
         default=20,
         ge=0,
         description="Maximum allowed execution slippage in points.",
@@ -242,22 +252,22 @@ class TradeModifyRequest(BaseModel):
         default="compact",
         description="Response detail level for modify previews and result payloads.",
     )
-    price: Optional[Union[int, float]] = None
-    stop_limit_price: Optional[Union[int, float]] = Field(
+    price: Optional[TradePrice] = None
+    stop_limit_price: Optional[TradePrice] = Field(
         default=None,
         description=(
             "New limit leg for a stop-limit pending order. When omitted, an existing "
             "stop-limit order preserves its broker price_stoplimit value."
         ),
     )
-    stop_loss: Optional[Union[int, float]] = Field(
+    stop_loss: Optional[TradePrice] = Field(
         default=None,
         description=(
             "New stop-loss price. Zero is rejected; pass clear_stop_loss=true "
             "to remove an existing stop."
         ),
     )
-    take_profit: Optional[Union[int, float]] = Field(
+    take_profit: Optional[TradePrice] = Field(
         default=None,
         description=(
             "New take-profit price. Zero is rejected; pass clear_take_profit=true "
@@ -332,7 +342,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
         ),
     )
     magic: Optional[MT5Magic] = Field(default=None, description=MAGIC_NUMBER_DESCRIPTION)
-    volume: Optional[float] = Field(
+    volume: Optional[TradeAmount] = Field(
         default=None,
         gt=0.0,
         description="Partial close volume in lots. Requires ticket.",
@@ -367,7 +377,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
         ),
     )
     comment: Optional[str] = None
-    deviation: int = Field(default=20, ge=0)
+    deviation: TradeDeviation = Field(default=20, ge=0)
     idempotency_key: Optional[str] = Field(
         default=None,
         description=(
@@ -581,7 +591,7 @@ class TradeRiskAnalyzeRequest(BaseModel):
         ),
     )
     direction: Optional[Literal["long", "short"]] = None
-    entry: Optional[float] = Field(
+    entry: Optional[TradeAmount] = Field(
         default=None,
         description=(
             "Proposed entry price. When omitted with symbol and stop_loss, "
@@ -589,8 +599,8 @@ class TradeRiskAnalyzeRequest(BaseModel):
             "bid for short, or mid when direction is not specified."
         ),
     )
-    stop_loss: Optional[float] = None
-    take_profit: Optional[float] = None
+    stop_loss: Optional[TradeAmount] = None
+    take_profit: Optional[TradeAmount] = None
 
     @field_validator("sizing", mode="before")
     @classmethod
