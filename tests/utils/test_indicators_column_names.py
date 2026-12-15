@@ -75,11 +75,12 @@ def test_apply_ta_indicators_rejects_unknown_indicators_before_partial_apply() -
     assert list(df.columns) == ["close"]
 
 
-def test_apply_ta_indicators_rejects_reversed_macd_periods() -> None:
+@pytest.mark.parametrize("spec", ["macd(26,12,9)", "macd(fast=26)", "macd(30)", "macd(slow=10)"])
+def test_apply_ta_indicators_rejects_reversed_macd_periods(spec: str) -> None:
     df = _sample_df()
 
     with pytest.raises(ValueError, match=r"fast < slow"):
-        _apply_ta_indicators(df, "macd(26,12,9)")
+        _apply_ta_indicators(df, spec)
 
 
 @pytest.mark.parametrize("ti_spec", ["rsi(0)", "sma(-1)"])

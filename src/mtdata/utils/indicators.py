@@ -589,21 +589,10 @@ def _validate_ta_indicator_parameters(
                 "or use a shorter period."
             )
     if str(indicator or "").strip().lower() == "macd":
-        fast = values.get("fast", values.get("fast_period"))
-        slow = values.get("slow", values.get("slow_period"))
-        try:
-            fast_value = float(fast) if fast is not None else None
-            slow_value = float(slow) if slow is not None else None
-        except (TypeError, ValueError, OverflowError):
-            fast_value = None
-            slow_value = None
-        if (
-            fast_value is not None
-            and slow_value is not None
-            and math.isfinite(fast_value)
-            and math.isfinite(slow_value)
-            and fast_value >= slow_value
-        ):
+        # pandas-ta swaps reversed periods, including an omitted default.
+        fast = values.get("fast", 12)
+        slow = values.get("slow", 26)
+        if fast >= slow:
             raise ValueError(
                 f"Indicator 'macd' requires fast < slow; received fast={fast!r}, "
                 f"slow={slow!r}."
