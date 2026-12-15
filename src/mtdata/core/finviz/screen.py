@@ -128,13 +128,16 @@ def _unknown_finviz_screen_shorthand_tokens(raw: str) -> List[str]:
 
 
 def _compact_finviz_filter_token(value: Any, *, keep_sign: bool = False) -> str:
-    text = str(value or "").strip().lower()
+    text = str(value if value is not None else "").strip().lower()
     return "".join(
-        ch for ch in text if ch.isalnum() or (keep_sign and ch in {"+", "-"})
+        ch for ch in text if ch.isalnum() or (keep_sign and ch in {"+", "-", ".", "<", ">"})
     )
 
 
 def _resolve_finviz_filter_option(spec: Dict[str, Any], raw_value: str) -> Optional[str]:
+    value_key = _compact_finviz_filter_token(raw_value, keep_sign=True)
+    if not value_key:
+        return None
     aliases: Dict[str, str] = {}
     for option_name, option_code in (spec.get("option") or {}).items():
         option_name_text = str(option_name)
@@ -145,10 +148,9 @@ def _resolve_finviz_filter_option(spec: Dict[str, Any], raw_value: str) -> Optio
         if first_word.startswith(("+", "-")):
             aliases[_compact_finviz_filter_token(first_word, keep_sign=True)] = option_name_text
 
-    value_key = _compact_finviz_filter_token(raw_value, keep_sign=True)
     if value_key in aliases:
         return aliases[value_key]
-    if value_key.startswith(("+", "-")):
+    if value_key.startswith("+"):
         return aliases.get(value_key[1:])
     return None
 

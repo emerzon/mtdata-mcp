@@ -13,6 +13,28 @@ def _unwrap(fn):
     return fn
 
 
+@pytest.mark.parametrize("filters", ["pe_under=1.5", "country=", {"Country": None}, "marketcap=-mega"])
+def test_screener_never_changes_a_threshold_or_empty_option_into_a_broader_screen(monkeypatch, filters):
+    monkeypatch.setattr(
+        "mtdata.core.finviz.screen.screen_stocks",
+        lambda **kw: pytest.fail("invalid filter should not fetch results"),
+    )
+    result = _unwrap(screener)(filters=filters)
+    assert result["success"] is False
+    assert result["operation"] == "screener"
+
+
+def test_screener_keeps_distinct_decimal_thresholds(monkeypatch):
+    monkeypatch.setattr(
+        "mtdata.core.finviz.screen._finviz_filter_dict",
+        lambda: {"Beta": {"option": {"Under 1.5": "u1.5", "Under 15": "u15"}}},
+    )
+    monkeypatch.setattr(
+        "mtdata.core.finviz.screen.screen_stocks", lambda **kw: {"success": True, **kw},
+    )
+    assert _unwrap(screener)(filters="beta_under=1.5")["filters"] == {"Beta": "Under 1.5"}
+
+
 def test_screener_list_filters_uses_finviz_catalog(monkeypatch) -> None:
     monkeypatch.setattr(
         "mtdata.core.finviz.finviz_filters_list",
