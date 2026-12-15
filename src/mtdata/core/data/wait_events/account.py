@@ -428,26 +428,11 @@ def _matches_account_filters(row: Any, spec: Dict[str, Any], *, gateway: Any) ->
         if row_side != side:
             return False
 
-    order_ticket = spec.get("order_ticket")
-    if order_ticket is not None:
-        row_order_ticket = _first_int(
-            _row_int(row, "order"),
-            _row_int(row, "ticket"),
-            _row_int(row, "order_ticket"),
-        )
-        if row_order_ticket != int(order_ticket):
-            return False
-
-    position_ticket = spec.get("position_ticket")
-    if position_ticket is not None:
-        row_position_ticket = _first_int(
-            _row_int(row, "position_id"),
-            _row_int(row, "position"),
-            _row_int(row, "position_by_id"),
-            _row_int(row, "ticket"),
-        )
-        if row_position_ticket != int(position_ticket):
-            return False
+    event_type = spec.get("type")
+    if spec.get("order_ticket") is not None and _account_order_ticket(row, event_type) != spec["order_ticket"]:
+        return False
+    if spec.get("position_ticket") is not None and _account_position_ticket(row, event_type) != spec["position_ticket"]:
+        return False
 
     return True
 
@@ -456,17 +441,8 @@ def _format_account_match(event_type: str, row: Any, *, gateway: Any) -> Dict[st
         "type": event_type,
         "observed": {
             "ticket": _row_int(row, "ticket"),
-            "order_ticket": _first_int(
-                _row_int(row, "order"),
-                _row_int(row, "order_ticket"),
-                _row_int(row, "ticket"),
-            ),
-            "position_ticket": _first_int(
-                _row_int(row, "position_id"),
-                _row_int(row, "position"),
-                _row_int(row, "position_by_id"),
-                _row_int(row, "ticket"),
-            ),
+            "order_ticket": _account_order_ticket(row, event_type),
+            "position_ticket": _account_position_ticket(row, event_type),
             "symbol": _row_value(row, "symbol"),
             "magic": _row_int(row, "magic"),
             "side": _row_side(row, gateway=gateway),
@@ -481,16 +457,8 @@ def _format_inferred_position_closed(row: Any, *, gateway: Any, observed_at_utc:
         "type": "position_closed",
         "observed": {
             "ticket": None,
-            "order_ticket": _first_int(
-                _row_int(row, "order"),
-                _row_int(row, "order_ticket"),
-            ),
-            "position_ticket": _first_int(
-                _row_int(row, "position_id"),
-                _row_int(row, "position"),
-                _row_int(row, "position_by_id"),
-                _row_int(row, "ticket"),
-            ),
+            "order_ticket": _account_order_ticket(row, "position_closed"),
+            "position_ticket": _account_position_ticket(row, "position_closed"),
             "symbol": _row_value(row, "symbol"),
             "magic": _row_int(row, "magic"),
             "side": _row_side(row, gateway=gateway),
@@ -638,12 +606,15 @@ def _row_side(row: Any, *, gateway: Any) -> Optional[str]:
         return None
     return None
 
-def _account_order_ticket(row: Any) -> Optional[int]:
-    return _first_int(
-        _row_int(row, "order"),
-        _row_int(row, "order_ticket"),
-        _row_int(row, "ticket"),
-    )
+def _account_order_ticket(row: Any, event_type: Optional[str] = None) -> Optional[int]:
+    for field in ("order", "order_ticket"):
+        if _row_value(row, field) is not None:
+            return _row_int(row, field)
+    # Legacy fills sometimes expose only a ticket. A position's ticket,
+    # however, is never evidence of which order opened or closed it.
+    if event_type is None or event_type in _ORDER_STATE_EVENT_TYPES | {"order_cancelled", "order_filled"}:
+        return _row_int(row, "ticket")
+    return None
 
 
 def _deal_position_ticket(row: Any) -> Optional[int]:
@@ -651,8 +622,14 @@ def _deal_position_ticket(row: Any) -> Optional[int]:
     return _first_int(
         _row_int(row, "position_id"),
         _row_int(row, "position"),
-        _row_int(row, "position_by_id"),
+        _row_int(row, "position_ticket"),
     )
+
+
+def _account_position_ticket(row: Any, event_type: Optional[str]) -> Optional[int]:
+    if event_type in _POSITION_STATE_EVENT_TYPES and _row_value(row, "entry") is None:
+        return _first_int(_row_int(row, "ticket"), _deal_position_ticket(row))
+    return _deal_position_ticket(row)
 
 
 def _snapshot_position_tickets(rows: List[Any]) -> set[int]:
@@ -701,11 +678,7 @@ def _account_history_row_key(row: Any, *, row_kind: str) -> Optional[tuple[Any, 
         _row_int(row, "order"),
         _row_int(row, "order_ticket"),
     )
-    position_ticket = _first_int(
-        _row_int(row, "position_id"),
-        _row_int(row, "position"),
-        _row_int(row, "position_by_id"),
-    )
+    position_ticket = _deal_position_ticket(row)
     time_millis = _row_event_time_millis(row)
     symbol = str(_row_value(row, "symbol") or "").upper().strip() or None
     entry = _row_value(row, "entry")
@@ -732,11 +705,7 @@ def _account_history_row_watermark(row: Any, *, row_kind: str) -> Optional[tuple
         _row_int(row, "order"),
         _row_int(row, "order_ticket"),
     )
-    position_ticket = _first_int(
-        _row_int(row, "position_id"),
-        _row_int(row, "position"),
-        _row_int(row, "position_by_id"),
-    )
+    position_ticket = _deal_position_ticket(row)
     time_millis = _row_event_time_millis(row)
     symbol = str(_row_value(row, "symbol") or "").upper().strip()
     entry = _row_value(row, "entry")

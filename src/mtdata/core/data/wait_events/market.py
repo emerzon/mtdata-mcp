@@ -12,6 +12,8 @@ from typing import (
 )
 
 from mtdata.core.data.wait_events.account import (
+    _account_order_ticket,
+    _account_position_ticket,
     _matches_account_filters,
     _row_side,
     _row_time_iso,
@@ -23,7 +25,6 @@ from mtdata.core.data.wait_events.ticks import (
     _current_spread_metric,
     _current_volume_metric,
     _finite_number,
-    _first_int,
     _market_price_points,
     _price_change_baseline_samples,
     _range_baseline_samples,
@@ -591,7 +592,7 @@ def _evaluate_pending_near_fill(
             },
             "observed": {
                 "ticket": _row_int(row, "ticket"),
-                "order_ticket": _first_int(_row_int(row, "ticket"), _row_int(row, "order")),
+                "order_ticket": _account_order_ticket(row, spec["type"]),
                 "symbol": _row_value(row, "symbol"),
                 "side": side,
                 "order_price": round(float(order_price), 8),
@@ -648,11 +649,7 @@ def _evaluate_stop_threat(
             },
             "observed": {
                 "ticket": _row_int(row, "ticket"),
-                "position_ticket": _first_int(
-                    _row_int(row, "ticket"),
-                    _row_int(row, "position_id"),
-                    _row_int(row, "position"),
-                ),
+                "position_ticket": _account_position_ticket(row, spec["type"]),
                 "symbol": _row_value(row, "symbol"),
                 "side": side,
                 "stop_price": round(stop_price, 8),

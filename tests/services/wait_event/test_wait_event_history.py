@@ -33,3 +33,27 @@ def test_state_reason_and_side_use_complete_broker_enum_values():
     assert account._row_side({"type": 2}, gateway=GATEWAY) == "buy"
     for value in (2, False, 1.1, "not_buy", "DEAL_TYPE_SELL_CANCELED"):
         assert account._row_side({"entry": 0, "type": value}, gateway=GATEWAY) is None
+
+
+def test_fill_filters_and_result_use_explicit_order_and_position_identifiers():
+    deal = {"ticket": 31, "order_ticket": 42, "position_ticket": 53, "entry": 0, "volume": 1}
+    spec = {"type": "order_filled", "order_ticket": 42, "position_ticket": 53}
+    result = account._evaluate_order_filled_event(spec, {"history_deals": [deal]}, gateway=GATEWAY)
+    for field in ("order_ticket", "position_ticket"):
+        assert result["observed"][field] == spec[field]
+        assert not account._matches_account_filters(deal, {**spec, field: 31}, gateway=GATEWAY)
+    assert not account._matches_account_filters(
+        {"ticket": 31, "order": 3.5}, {"type": "order_filled", "order_ticket": 31}, gateway=GATEWAY,
+    )
+
+
+@pytest.mark.parametrize("event,row,unrelated", [
+    ("position_closed", {"entry": 1}, "position_ticket"),
+    ("position_opened", {}, "order_ticket"),
+    ("order_created", {}, "position_ticket"),
+    ("order_cancelled", {"position_by_id": 31}, "position_ticket"),
+])
+def test_generic_tickets_do_not_match_unrelated_account_filters(event, row, unrelated):
+    row = {"ticket": 31, **row}
+    assert not account._matches_account_filters(row, {"type": event, unrelated: 31}, gateway=GATEWAY)
+    assert account._format_account_match(event, row, gateway=GATEWAY)["observed"][unrelated] is None
