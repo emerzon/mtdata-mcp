@@ -100,10 +100,34 @@ def validate_analog_similarity_settings(
     return requested_metric, metric, scale, refine_metric, search_engine
 
 
+def _component_weights(raw: Any) -> Dict[str, float]:
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, str):
+        items = []
+        for token in raw.split(","):
+            key, sep, value = token.replace(":", "=").partition("=")
+            if not sep:
+                raise ValueError("Analog component_weights must contain timeframe=weight pairs.")
+            items.append((key, value))
+    else:
+        raise ValueError("Analog component_weights must be a mapping or timeframe=weight pairs.")
+    parsed: Dict[str, float] = {}
+    for key, value in items:
+        tf = str(key).strip().upper()
+        weight = finite_real(value)
+        if not tf or tf in parsed or weight is None or weight <= 0:
+            raise ValueError("Analog component_weights require distinct timeframes and finite positive weights.")
+        parsed[tf] = weight
+    return parsed
+
+
 def validated_analog_params(params: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize search and acceptance controls before allocating history or building an index."""
     validate_analog_similarity_settings(params)
     out = dict(params)
+    if params.get("component_weights") is not None:
+        out["component_weights"] = _component_weights(params["component_weights"])
     out["window_size"], out["search_depth"] = analog_window(params)
     out["top_k"] = forecast_count("top_k", params.get("top_k", 20))
     for name in ("min_primary_paths", "min_total_paths", "min_separation", "max_search_rounds"):
@@ -177,9 +201,13 @@ def _weighted_nanstd(values: np.ndarray, weights: np.ndarray) -> float:
     total = float(np.sum(w))
     if total <= 0:
         return float("nan")
-    mean = float(np.sum(vals * w) / total)
-    var = float(np.sum(w * (vals - mean) ** 2) / total)
-    return float(np.sqrt(max(var, 0.0)))
+    scale = float(np.max(np.abs(vals)))
+    if scale == 0:
+        return 0.0
+    scaled = vals / scale
+    mean = float(np.sum(scaled * w) / total)
+    var = float(np.sum(w * (scaled - mean) ** 2) / total)
+    return float(np.sqrt(max(var, 0.0)) * scale)
 
 
 def _effective_sample_size(weights: np.ndarray) -> float:
@@ -581,34 +609,10 @@ class AnalogMethod(ForecastMethod):
             raise ValueError("Analog projection did not produce finite positive prices.")
         return projected, mode_used, scale_factor
 
-    def _parse_component_weight_overrides(self, raw_value: Any) -> Dict[str, float]:
-        parsed: Dict[str, float] = {}
-        items: List[Tuple[str, Any]] = []
-        if isinstance(raw_value, dict):
-            items = [(str(key), value) for key, value in raw_value.items()]
-        elif isinstance(raw_value, str):
-            for token in [part.strip() for part in raw_value.split(",") if part.strip()]:
-                for sep in ("=", ":"):
-                    if sep in token:
-                        left, right = token.split(sep, 1)
-                        items.append((left.strip(), right.strip()))
-                        break
-        for key, value in items:
-            try:
-                numeric = float(value)
-            except Exception:
-                continue
-            if np.isfinite(numeric) and numeric > 0:
-                parsed[str(key).strip()] = float(numeric)
-        return parsed
-
     def _component_weight_map(self, components_used: List[str], overrides: Dict[str, float]) -> Dict[str, float]:
         raw = np.asarray([float(overrides.get(tf, 1.0)) for tf in components_used], dtype=float)
-        raw[~np.isfinite(raw) | (raw <= 0)] = 1.0
+        raw /= raw.max()
         total = float(np.sum(raw))
-        if total <= 0:
-            total = float(len(raw)) if len(raw) > 0 else 1.0
-            raw = np.ones(len(raw), dtype=float)
         return {tf: float(weight / total) for tf, weight in zip(components_used, raw.tolist())}
 
     def _score_weights(self, scores: np.ndarray, temperature: Optional[float]) -> np.ndarray:
@@ -618,14 +622,18 @@ class AnalogMethod(ForecastMethod):
             return vals
         if not np.any(mask):
             return np.full(vals.shape, 1.0 / max(len(vals), 1), dtype=float)
-        shifted = np.full(vals.shape, np.nan, dtype=float)
-        shifted[mask] = vals[mask] - float(np.nanmin(vals[mask]))
-        scale = float(temperature) if temperature is not None and np.isfinite(temperature) and float(temperature) > 0 else 0.0
-        if scale <= 0:
-            positive = shifted[mask][shifted[mask] > 0]
-            scale = float(np.median(positive)) if positive.size else 1.0
+        finite = vals[mask]
+        scale = float(np.max(np.abs(finite))) or 1.0
+        normalized = finite / scale
+        shifted = normalized - normalized.min()
+        if temperature is None:
+            positive = shifted[shifted > 0]
+            temperature = float(np.median(positive)) if positive.size else 1.0
+        else:
+            temperature /= scale
         weights = np.zeros(vals.shape, dtype=float)
-        weights[mask] = np.exp(-shifted[mask] / max(scale, 1e-12))
+        with np.errstate(over="ignore"):
+            weights[mask] = np.exp(-shifted / temperature) if temperature else (shifted == 0)
         total = float(np.sum(weights))
         if total <= 0:
             weights[mask] = 1.0
@@ -1055,6 +1063,13 @@ class AnalogMethod(ForecastMethod):
                 secondary_tfs = [s.strip() for s in sec_tf_param.split(",") if s.strip()]
             elif isinstance(sec_tf_param, list):
                 secondary_tfs = [str(s) for s in sec_tf_param]
+            else:
+                raise ValueError("Analog secondary_timeframes must be a list or comma-separated string.")
+            secondary_tfs = list(dict.fromkeys(tf.strip().upper() for tf in secondary_tfs))
+        component_weight_overrides = params.get("component_weights") or {}
+        unknown_weights = set(component_weight_overrides).difference([primary_tf, *secondary_tfs])
+        if unknown_weights:
+            raise ValueError(f"Analog component_weights reference unrequested timeframes: {sorted(unknown_weights)}")
 
         resolved_primary_history_df, resolved_primary_history_base_col, resolved_primary_history_denoise_spec, _primary_history_source = self._resolve_timeframe_history_context(
             primary_timeframe=str(primary_tf),
@@ -1316,7 +1331,6 @@ class AnalogMethod(ForecastMethod):
         if not pool_entries:
             raise RuntimeError("No valid paths generated")
 
-        component_weight_overrides = self._parse_component_weight_overrides(params.get("component_weights"))
         component_weight_map = self._component_weight_map(components_used, component_weight_overrides)
         weight_temperature = params.get("weight_temperature")
 
@@ -1327,9 +1341,7 @@ class AnalogMethod(ForecastMethod):
                 continue
             local_scores = np.asarray([pool_entries[idx]["score"] for idx in component_indices], dtype=float)
             local_weights = self._score_weights(local_scores, weight_temperature)
-            component_weight = float(component_weight_map.get(timeframe, 0.0))
-            if component_weight <= 0:
-                component_weight = 1.0 / max(len(components_used), 1)
+            component_weight = component_weight_map[timeframe]
             local_weights = component_weight * local_weights
             for idx, value in zip(component_indices, local_weights.tolist()):
                 path_weights[idx] = float(value)
@@ -1387,7 +1399,8 @@ class AnalogMethod(ForecastMethod):
             futures_matrix, [lower_q, 0.5, upper_q], axis=0,
             method="inverted_cdf", weights=broadcast_path_weights,
         )
-        spread = float(np.nanmean([_weighted_nanstd(futures_matrix[:, col], path_weights) for col in range(futures_matrix.shape[1])]))
+        spreads = [_weighted_nanstd(column, path_weights) for column in futures_matrix.T]
+        spread = sum(value / len(spreads) for value in spreads)
         stdev = spread
         self._update_timeframe_diagnostic(
             primary_tf,

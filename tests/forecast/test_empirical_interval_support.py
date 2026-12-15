@@ -85,6 +85,37 @@ def test_partial_analog_paths_cannot_pass_count_gates_or_influence_earlier_steps
         method.forecast(series, 2, 1, {**params, "min_primary_paths": 2})
 
 
+@pytest.mark.parametrize("weights", [
+    {"H1": True}, {"H1": -1}, {"H1": 0}, {"H1": np.inf}, {"H4": 1}, "H1:1,h1=2", "H1=1,H4", [1],
+])
+def test_analog_weights_cannot_silently_revert_to_equal_weights(monkeypatch, weights):
+    method = AnalogMethod()
+    monkeypatch.setattr(method, "_run_single_timeframe", lambda *a, **kw: pytest.fail("searched"))
+    with pytest.raises(ValueError, match="component_weights"):
+        method.forecast(pd.Series([100.0] * 100), 2, 1, {
+            "symbol": "TEST", "timeframe": "H1", "component_weights": weights,
+        })
+
+
+def test_analog_weights_are_normalized_over_distinct_timeframes_before_summing(monkeypatch):
+    method = AnalogMethod()
+    calls = []
+
+    def search(symbol, timeframe, horizon, params, **kwargs):
+        calls.append(timeframe)
+        return [np.full(horizon, 1e300 if timeframe == "H1" else 2e300)], [{"score": 0.1}]
+
+    monkeypatch.setattr(method, "_run_single_timeframe", search)
+    result = method.forecast(pd.Series([1e300] * 100), 4, 1, {
+        "symbol": "TEST", "timeframe": "H1", "secondary_timeframes": "H4,h4,H4",
+        "component_weights": "H1=1.5e308,H4=3e307",
+    })
+    assert calls == ["H1", "H4"]
+    assert result.metadata["component_weights"] == pytest.approx({"H1": 5 / 6, "H4": 1 / 6})
+    assert result.metadata["ensemble_metrics"]["n_paths"] == 2
+    assert result.metadata["ensemble_metrics"]["spread"] == pytest.approx(np.sqrt(5) * 1e300 / 24)
+
+
 @pytest.mark.parametrize("alpha", [0.0, 1.0, -0.1, float("nan"), float("inf")])
 def test_empirical_interval_support_rejects_invalid_alpha(alpha):
     with pytest.raises(ValueError, match="alpha"):
