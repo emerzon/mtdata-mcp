@@ -69,6 +69,22 @@ def test_scan_sma_filter_compares_unrounded_average(scan_prices):
     assert result["data"][0]["symbol"] == "AAA"
 
 
+@pytest.mark.parametrize("usable", [False, None])
+def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
+        {"symbol": symbol.name, "mid": 199 if symbol.name == "AAA" else 102,
+         "usable_for_live_trading": usable if symbol.name == "AAA" else True}, None,
+    ))
+    result = _get_symbols_top_markets()(rank_by="live_price_change", universe="visible")
+    assert [row["symbol"] for row in result["data"]] == ["BBB"]
+    assert result["ranking_complete"] is False
+    assert result["evaluation_failures"]["price_change"]["count"] == 1
+    del scan_prices["BBB"]
+    failed = _get_symbols_top_markets()(rank_by="abs_live_price_change", universe="visible")
+    assert failed["success"] is False
+    assert failed["error_code"] == "market_scan_incomplete"
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):

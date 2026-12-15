@@ -2005,7 +2005,9 @@ def symbols_top_markets(  # noqa: C901
     and absolute price-change leaderboards. Row `time` follows `data_source`:
     `live_tick` (quote time) for spread rankings, otherwise the selected
     `timeframe`'s completed-bar time. Volume and price-change rankings use
-    the most recent completed bar on `timeframe`. Uses compact leaderboard rows by default. Set
+    the most recent completed bar on `timeframe`. Live change rankings require
+    a usable live quote and measure its midpoint against the previous completed
+    close. Uses compact leaderboard rows by default. Set
     `detail="full"` for the expanded row shape and collection metadata. Use
     Large universes are scanned globally within `scan_budget_seconds`; a result
     that exhausts the budget is explicitly partial. Set the budget to 0 to wait
@@ -2309,12 +2311,16 @@ def symbols_top_markets(  # noqa: C901
             )
             live_rank = rank_kind in {"live_price_change", "abs_live_price_change"}
             if live_rank:
-                price_change_rows = [
-                    row
-                    for row in price_change_rows
-                    if row.get("quote_usable_for_live_trading") is not False
-                    and row.get("live_price_change_pct") is not None
-                ]
+                eligible = []
+                for row in price_change_rows:
+                    # Top-market rows retain the original quote readiness field,
+                    # while market_scan uses the namespaced equivalent.
+                    usable = row.get("quote_usable_for_live_trading", row.get("usable_for_live_trading"))
+                    if usable is True and _market_scan_float(row.get("live_price_change_pct")) is not None:
+                        eligible.append(row)
+                    else:
+                        _record_issue("price_change", row["symbol"], "Usable live quote change unavailable.")
+                price_change_rows = eligible
             change_key = "live_price_change_pct" if live_rank else "price_change_pct"
             abs_rank = rank_kind in {"abs_price_change", "abs_live_price_change"}
             price_change_rows.sort(
