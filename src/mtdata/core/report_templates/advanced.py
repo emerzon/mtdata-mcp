@@ -1,15 +1,13 @@
-import math
 from typing import Any, Dict, List, Optional
 
 from ...shared.schema import DenoiseSpec
 from ..report.utils import (
-    current_only_section_omission as _current_only_section_omission,
-)
-from ..report.utils import (
-    is_bounded_report_window as _is_bounded_report_window,
-)
-from ..report.utils import (
+    _report_number,
+    current_only_section_omission,
+    is_bounded_report_window,
+    report_intervals_available,
     report_section_enabled,
+    valid_report_interval_rows,
 )
 from .basic import (
     _first_volatility_value,
@@ -23,11 +21,8 @@ def _finite_number_list(value: Any) -> List[float]:
         return []
     numbers: List[float] = []
     for item in value:
-        try:
-            number = float(item)
-        except (TypeError, ValueError):
-            return []
-        if not math.isfinite(number):
+        number = _report_number(item)
+        if number is None:
             return []
         numbers.append(number)
     return numbers
@@ -48,8 +43,19 @@ def _conformal_report_section(
     times = payload.get("forecast_time")
     times = times if isinstance(times, list) else []
     expected = int(horizon)
+    if not report_intervals_available(payload):
+        return {
+            "status": "error",
+            "method": method,
+            "error": "Conformal interval calibration was unavailable or incomplete.",
+            **{key: payload[key] for key in (
+                "ci_status", "calibration_remediation", "required_calibration_points",
+                "calibration_anchor_tests_succeeded", "calibration_anchor_tests_failed",
+            ) if key in payload},
+        }
     if not (
-        len(lower) == expected
+        _report_number(payload.get("horizon", expected)) == expected
+        and len(lower) == expected
         and len(upper) == expected
         and len(forecast) == expected
         and len(times) == expected
@@ -69,15 +75,6 @@ def _conformal_report_section(
         zip(times, forecast, lower, upper, per_step_q, strict=True),
         start=1,
     ):
-        if time_value in (None, "") or not low <= point <= high:
-            return {
-                "status": "error",
-                "method": method,
-                "error": (
-                    "Conformal interval output contained a missing timestamp or an "
-                    f"unordered bound at step {index}."
-                ),
-            }
         intervals.append(
             {
                 "step": index,
@@ -88,8 +85,15 @@ def _conformal_report_section(
                 "per_step_q": quantile,
             }
         )
+    if not valid_report_interval_rows(intervals, expected):
+        return {
+            "status": "error",
+            "method": method,
+            "error": "Conformal intervals require increasing timestamps, ordered bounds and nonnegative quantiles.",
+        }
     return {
         "method": method,
+        "horizon": expected,
         "intervals": intervals,
         "lower_price": lower,
         "upper_price": upper,
@@ -202,8 +206,8 @@ def template_advanced(
     )
     if not report_section_enabled(p, 'forecast_conformal'):
         pass
-    elif _is_bounded_report_window(start, end):
-        base['sections']['forecast_conformal'] = _current_only_section_omission(
+    elif is_bounded_report_window(start, end):
+        base['sections']['forecast_conformal'] = current_only_section_omission(
             'forecast_conformal', start=start, end=end
         )
     elif has_native_interval:

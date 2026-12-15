@@ -21,9 +21,12 @@ from ...utils.time import bar_close_epoch, format_datetime_utc
 from .requests import ReportGenerateRequest, template_timeframe_compatibility
 from .utils import (
     _parse_report_timestamp,
+    _report_number,
     extract_report_forecast_values,
     normalize_report_methods,
     report_execution_scope,
+    report_intervals_available,
+    valid_report_interval_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -490,39 +493,14 @@ def _barrier_section_all_non_viable(payload: Any) -> bool:
 
 
 def _has_finite_conformal_intervals(payload: Any) -> bool:
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not report_intervals_available(payload):
         return False
     intervals = payload.get("intervals")
-    if isinstance(intervals, list) and intervals:
-        for row in intervals:
-            if not isinstance(row, dict) or row.get("time") in (None, ""):
-                return False
-            try:
-                point = float(row.get("forecast"))
-                lower = float(row.get("lower_price"))
-                upper = float(row.get("upper_price"))
-            except (TypeError, ValueError):
-                return False
-            if not all(math.isfinite(value) for value in (point, lower, upper)):
-                return False
-            if not lower <= point <= upper:
-                return False
-        return True
-    lower_values = payload.get("lower_price")
-    upper_values = payload.get("upper_price")
-    if not isinstance(lower_values, list) or not isinstance(upper_values, list):
-        return False
-    if not lower_values or len(lower_values) != len(upper_values):
-        return False
-    try:
-        return all(
-            math.isfinite(float(lower))
-            and math.isfinite(float(upper))
-            and float(lower) <= float(upper)
-            for lower, upper in zip(lower_values, upper_values, strict=True)
-        )
-    except (TypeError, ValueError):
-        return False
+    return (
+        isinstance(intervals, list)
+        and _report_number(payload.get("horizon", len(intervals))) == len(intervals)
+        and valid_report_interval_rows(intervals, len(intervals))
+    )
 
 
 def _is_report_error_noise(message: str) -> bool:

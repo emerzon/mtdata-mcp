@@ -191,3 +191,21 @@ def test_invalid_epochs_do_not_break_the_report_clock_or_create_fake_history():
         "context": {"last_snapshot": {"time": True, "time_epoch": 1704067200}},
     }, base_timeframe="H1")
     assert contract["as_of"] == "2024-01-01T01:00:00Z"
+
+
+@pytest.mark.parametrize("override", [
+    {"forecast_time": [2, 1]}, {"forecast_time": [1, True]}, {"forecast_time": ["bad", 2]},
+    {"conformal": {"per_step_q": [0.1, -0.1]}}, {"lower_price": [True, 1.9]},
+    {"conformal": {"per_step_q": [0.1, 0.1], "calibration_complete": False}},
+    {"calibration_sufficient": False}, {"ci_available": False}, {"interval_usage": "diagnostic_only"},
+    {"calibration_anchor_tests_failed": 1}, {"success": False}, {"horizon": 3},
+])
+def test_diagnostic_or_unaligned_conformal_bounds_never_become_a_healthy_section(override):
+    data = {
+        "forecast_price": [1, 2], "lower_price": [0.9, 1.9], "upper_price": [1.1, 2.1],
+        "forecast_time": [1, 2], "conformal": {"per_step_q": [0.1, 0.1]}, **override,
+    }
+    section = advanced._conformal_report_section(data, method="theta", horizon=2)
+    assert section["error"]
+    assert "intervals" not in section
+    assert _build_sections_status({"forecast_conformal": section})["sections"]["forecast_conformal"] == "error"

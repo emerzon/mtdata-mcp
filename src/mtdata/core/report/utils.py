@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from ...forecast.forecast_validation import forecast_calibration_blocked
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.market_units import forex_pip_size
 from ...utils.barriers import get_tick_size as _get_tick_size
@@ -133,6 +134,47 @@ def _ordered_forecast_times(times: Any, steps: int) -> bool:
         if current is None or (previous is not None and current <= previous):
             return False
         previous = current
+    return True
+
+
+def report_intervals_available(payload: Dict[str, Any]) -> bool:
+    """Respect explicit negative evidence in both full and compact forecasts."""
+    if payload.get("success", True) is not True or payload.get("error"):
+        return False
+    if payload.get("status") in ("partial", "failed", "error", "omitted"):
+        return False
+    if forecast_calibration_blocked(payload):
+        return False
+    for source in (payload, payload.get("conformal")):
+        if not isinstance(source, dict):
+            continue
+        if source.get("ci_status") not in (None, "", "available"):
+            return False
+        if any(source.get(key, True) is not True for key in (
+            "ci_available", "calibration_complete", "calibration_sufficient",
+        )):
+            return False
+        if _report_number(source.get("calibration_anchor_tests_failed", 0)) != 0:
+            return False
+    return True
+
+
+def valid_report_interval_rows(rows: Any, steps: int) -> bool:
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return False
+    if not _ordered_forecast_times([row.get("time") for row in rows], steps):
+        return False
+    for index, row in enumerate(rows, 1):
+        if _report_number(row.get("step", index)) != index:
+            return False
+        point = _report_number(row.get("forecast"))
+        low = _report_number(row.get("lower_price"))
+        high = _report_number(row.get("upper_price"))
+        if point is None or low is None or high is None or not low <= point <= high:
+            return False
+        quantile = _report_number(row.get("per_step_q", 0))
+        if quantile is None or quantile < 0:
+            return False
     return True
 
 
