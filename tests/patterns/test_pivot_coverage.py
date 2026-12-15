@@ -791,7 +791,7 @@ class TestPivotMethods:
         assert abs(m["woodie"]["PP"] - expected) < 1e-6
 
     def test_demark_c_lt_o(self):
-        H, L, C, O = 1.1050, 1.0950, 1.0900, 1.1000  # C < O
+        H, L, C, O = 1.1050, 1.0850, 1.0900, 1.1000  # L < C < O
         m = self._levels(H, L, C, O)
         X = H + 2 * L + C
         assert abs(m["demark"]["PP"] - X / 4.0) < 1e-6

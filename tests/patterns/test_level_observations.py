@@ -98,3 +98,14 @@ def test_confluence_uses_broker_points_even_when_tick_size_differs(broker, point
         "TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z", tolerance_points=points,
     )
     assert result["tolerance"]["price"] == width
+
+
+@pytest.mark.parametrize("prices", [{"low": 102, "high": 98}, {"close": 103}, {"close": 97}])
+def test_inconsistent_bar_ranges_cannot_generate_pivot_levels(broker, prices):
+    broker.rates.return_value = [{**BAR, **prices}]
+    for result in (
+        pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1"),
+        pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z"),
+    ):
+        assert "low <= close <= high" in result["error"]
+        assert "levels" not in result
