@@ -182,10 +182,7 @@ def _trade_query_row_key(time_value: Any, ticket_value: Any) -> Tuple[float, int
     # Undated rows sort behind dated ones and still need a finite cursor key.
     if not math.isfinite(milliseconds) or milliseconds <= 0:
         milliseconds = -1.0
-    try:
-        ticket = int(ticket_value)
-    except (TypeError, ValueError, OverflowError):
-        ticket = 0
+    ticket = validation._safe_int_ticket(ticket_value) or 0
     return milliseconds, ticket
 
 
@@ -197,6 +194,20 @@ def _pick_trade_series(df: Any, pd_module: Any, *names: str):
     if out is None:
         return pd_module.Series([None] * len(df), index=df.index)
     return out
+
+
+def _filter_trade_query_scope(df: Any, request: Any) -> Any:
+    # An adapter can return the full book even on a scoped read. Apply both
+    # selectors locally, including when ticket took precedence at the gateway.
+    if request.ticket is not None:
+        if "ticket" not in df.columns:
+            return df.iloc[0:0]
+        df = df.loc[df["ticket"].map(lambda value: validation._safe_int_ticket(value) == request.ticket)]
+    if request.symbol is not None:
+        if "symbol" not in df.columns:
+            return df.iloc[0:0]
+        df = df.loc[df["symbol"].astype(str).str.upper() == request.symbol.upper()]
+    return df
 
 
 def _filter_trade_query_magic(df: Any, request: Any) -> Any:
@@ -628,6 +639,9 @@ def _run_trade_query_impl(
             ]
 
         df = _trade_rows_to_dataframe(rows, pd_module=pd_module)
+        df = _filter_trade_query_scope(df, request)
+        if df.empty:
+            return [{"message": no_ticket_message(request.ticket) if request.ticket else no_symbol_message(request.symbol)}]
         df = _filter_trade_query_magic(df, request)
         df = _filter_trade_query_profit(df, request, pd_module)
         df = _sort_trade_query_close_priority(df, request, pd_module)

@@ -85,6 +85,13 @@ def test_missing_identifiers_do_not_merge_adjacent_uint64_values(field, selector
     assert result["items"][0][selector] == target
 
 
+@pytest.mark.parametrize("bad", [7., "7.0", "7e0", "+7"])
+def test_history_filters_cannot_select_inexact_broker_identifiers(bad):
+    rows = [{"ticket": 1, "order": bad, "magic": bad}, {"ticket": 2, "order": 7, "magic": 7}]
+    for selector in ("order_ticket", "magic"):
+        assert [row["deal_ticket"] for row in _history(rows, **{selector: 7})["items"]] == [2]
+
+
 def test_open_and_pending_magic_filter_keeps_large_identifiers_exact():
     target = 2**53 + 1
     frame = _trade_rows_to_dataframe(

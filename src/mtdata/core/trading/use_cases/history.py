@@ -6,7 +6,6 @@ import math
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from mtdata.core.trading import validation
@@ -90,26 +89,8 @@ def _attach_history_price_currency(
 
 
 def _coerce_history_identifier(value: Any) -> Optional[int]:
-    """Return an exact integer identifier without routing through float."""
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return int(text)
-    except ValueError:
-        try:
-            numeric = Decimal(text)
-        except InvalidOperation:
-            return None
-        if not numeric.is_finite() or not 0 <= numeric <= validation.MT5_UINT64_MAX:
-            return None
-        if numeric != numeric.to_integral_value():
-            return None
-        return int(numeric)
+    """The shared MT5 uint64 domain includes the manual-trade magic value zero."""
+    return validation._safe_int_magic(value)
 
 
 def _attribute_deal_magic(
@@ -855,7 +836,9 @@ def run_trade_history(  # noqa: C901
                 if len(rows) == 0:
                     return _empty_history_message("deals")
                 df = _trade_rows_to_dataframe(rows, pd_module=pd, deals=True)
-                if request.symbol and "symbol" in df.columns:
+                if request.symbol:
+                    if "symbol" not in df.columns:
+                        return _empty_history_message("deals")
                     df = df.loc[
                         df["symbol"].astype(str).str.upper()
                         == str(request.symbol).upper()
@@ -929,7 +912,9 @@ def run_trade_history(  # noqa: C901
                 if len(rows) == 0:
                     return _empty_history_message("orders")
                 df = _trade_rows_to_dataframe(rows, pd_module=pd)
-                if request.symbol and "symbol" in df.columns:
+                if request.symbol:
+                    if "symbol" not in df.columns:
+                        return _empty_history_message("orders")
                     df = df.loc[
                         df["symbol"].astype(str).str.upper()
                         == str(request.symbol).upper()
