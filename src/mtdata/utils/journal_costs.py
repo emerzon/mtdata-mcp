@@ -1,10 +1,47 @@
-"""Volume-weighted entry costs for a position's chronological deal history."""
+"""Deal P&L and volume-weighted costs for chronological trading history."""
 
+import math
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 from .coercion import coerce_finite_float
+
+DEAL_MONEY_FIELDS = ("profit", "commission", "swap", "fee")
+
+
+def normalize_deal_money(row: dict[str, Any]) -> None:
+    """Record malformed observations before pandas merges NaN and absent fields."""
+    invalid = []
+    for field in DEAL_MONEY_FIELDS:
+        raw = row.get(field)
+        if raw is None:
+            continue
+        value = None if isinstance(raw, bool) else coerce_finite_float(raw)
+        row[field] = value
+        if value is None:
+            invalid.append(field)
+    if invalid:
+        row["invalid_money_fields"] = invalid
+
+
+def deal_net_pnl(row: dict[str, Any], *, require_profit: bool) -> float | None:
+    """Account for reported costs without manufacturing profit for an exit."""
+    if row.get("invalid_money_fields") or (require_profit and row.get("profit") is None):
+        return None
+    values = []
+    for field in DEAL_MONEY_FIELDS:
+        raw = row.get(field)
+        if raw is None:
+            continue
+        value = None if isinstance(raw, bool) else coerce_finite_float(raw)
+        if value is None:
+            return None
+        values.append(value)
+    try:
+        return math.fsum(values) if values else None
+    except OverflowError:
+        return None
 
 
 @dataclass

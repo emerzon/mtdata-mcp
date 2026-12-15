@@ -28,6 +28,7 @@ from mtdata.utils.continuation import (
     decode_continuation_cursor,
     encode_continuation_cursor,
 )
+from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.time import _format_datetime_second_explicit
 from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
@@ -207,26 +208,28 @@ def _format_trade_history_snapshot_bound(value: datetime) -> str:
 
 def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, Any]:
     """Aggregate matching history rows without returning a row tape."""
-    import pandas as pd
-
     count = int(len(df))
     summary: Dict[str, Any] = {"count": count, "history_kind": str(history_kind)}
     if str(history_kind) != "deals":
         return summary
-    net = 0.0
-    seen = False
-    for key in ("profit", "commission", "swap", "fee"):
-        if key not in df.columns:
-            continue
-        numeric = pd.to_numeric(df[key], errors="coerce")
-        if not bool(numeric.notna().any()):
-            continue
-        net += float(numeric.fillna(0.0).sum())
-        seen = True
-    if seen:
-        summary["net_pnl"] = round(net, 2)
-    elif count == 0:
-        summary["net_pnl"] = 0.0
+    fields = (*DEAL_MONEY_FIELDS, "invalid_money_fields", "entry_label", "entry", "deal_effect")
+    components = df[[key for key in fields if key in df.columns]].astype(object)
+    records = components.where(components.notna(), None).to_dict(orient="records")
+    observed = []
+    for row in records:
+        action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
+        net = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
+        if net is not None:
+            observed.append(net)
+    if len(observed) != count:
+        summary["net_pnl"] = None
+        summary["deals_without_net_pnl"] = count - len(observed)
+    else:
+        try:
+            summary["net_pnl"] = round(math.fsum(observed), 2)
+        except OverflowError:
+            summary["net_pnl"] = None
+            summary["net_pnl_unavailable"] = "aggregate_overflow"
     return summary
 
 
@@ -860,7 +863,7 @@ def run_trade_history(  # noqa: C901
                     )
                 if len(rows) == 0:
                     return _empty_history_message("deals")
-                df = _trade_rows_to_dataframe(rows, pd_module=pd)
+                df = _trade_rows_to_dataframe(rows, pd_module=pd, deals=True)
                 if request.symbol and "symbol" in df.columns:
                     df = df.loc[
                         df["symbol"].astype(str).str.upper()

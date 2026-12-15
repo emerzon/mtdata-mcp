@@ -11,6 +11,7 @@ from mtdata.shared.output_contract import build_pagination_meta, resolve_output_
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ...shared.constants import BROKER_VOLUME_UNIT
+from ...utils.journal_costs import deal_net_pnl
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     account_currency_from_gateway,
@@ -746,6 +747,7 @@ _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "swap",
     "fee",
     "net_pnl",
+    "invalid_money_fields",
     "profit_basis",
     "comment",
     "comment_truncated",
@@ -829,18 +831,9 @@ def _round_trade_money_value(value: Any) -> Any:
 
 def _trade_history_deal_net_pnl(row: Dict[str, Any]) -> Optional[float]:
     """Sum the broker profit field and its separately reported deal costs."""
-    total = 0.0
-    seen = False
-    for key in ("profit", "commission", "swap", "fee"):
-        try:
-            value = float(row.get(key))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not math.isfinite(value):
-            continue
-        total += value
-        seen = True
-    return float(round(total, 2)) if seen else None
+    action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
+    total = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
+    return round(total, 2) if total is not None else None
 
 
 def _round_trade_price_value(value: Any) -> Any:
@@ -1019,7 +1012,7 @@ def _full_trade_history_row(
             "position_ticket", "position_id", "position_by_id", "time", "time_msc",
             "type", "type_label", "symbol", "volume", "price", "price_currency",
             "price_basis", "price_currency_unavailable", "profit",
-            "commission", "swap", "fee", "net_pnl", "profit_basis", "magic",
+            "commission", "swap", "fee", "net_pnl", "invalid_money_fields", "profit_basis", "magic",
             "deal_magic", "attributed_magic", "attribution_method", "comment",
             "exit_trigger", "exit_trigger_price", "timestamp_anomaly",
             "original_fill_time", "fill_time_future_seconds",

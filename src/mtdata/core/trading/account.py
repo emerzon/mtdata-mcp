@@ -233,6 +233,8 @@ def _is_exit_deal_row(row: Dict[str, Any]) -> bool:
 
 
 def _trade_journal_net_pnl(row: Dict[str, Any]) -> Optional[float]:
+    if row.get("profit") is None:
+        return None
     return _trade_history_deal_net_pnl(row)
 
 
@@ -311,6 +313,9 @@ def _allocate_trade_journal_entry_costs(
             continue
         pool = pools.setdefault(position_key, EntryCostPool())
         if _is_entry_deal_row(row):
+            if {"commission", "fee"}.intersection(row.get("invalid_money_fields") or ()):
+                pool.complete = False
+                continue
             pool.add(row.get("volume"), row.get("commission"), row.get("fee"))
         elif _is_exit_deal_row(row):
             costs = pool.take(row.get("volume"))
@@ -796,6 +801,7 @@ def _run_trade_journal_request(  # noqa: C901
         rows, newest_first=history_result.get("order") == "desc",
     )
     analyzed_rows: List[Dict[str, Any]] = []
+    incomplete_exits = 0
     for index, row in enumerate(rows):
         if row.get("timestamp_anomaly") is True:
             continue
@@ -808,6 +814,7 @@ def _run_trade_journal_request(  # noqa: C901
             continue
         net_pnl = _trade_journal_net_pnl(row)
         if net_pnl is None:
+            incomplete_exits += 1
             continue
         enriched = dict(row)
         enriched["symbol"] = symbol
@@ -828,10 +835,20 @@ def _run_trade_journal_request(  # noqa: C901
         analyzed_rows.append(enriched)
 
     entry_cost_coverage = _trade_journal_cost_coverage(analyzed_rows)
+    if incomplete_exits:
+        period_context["excluded_exits_missing_pnl"] = incomplete_exits
+        period_context["warnings"] = [
+            f"Excluded {incomplete_exits} exit deal(s) with missing profit or invalid monetary fields."
+        ]
 
     breakdown_limit = int(max(1, int(request.breakdown_limit)))
     if not analyzed_rows:
         sample_quality = _trade_journal_sample_quality(0, minimum=minimum_sample)
+        empty_message = (
+            "No realized exit deals had usable profit and cost observations."
+            if incomplete_exits
+            else "No realized exit deals found in the requested trade history."
+        )
         if request.check_only:
             return {
                 "success": True,
@@ -841,7 +858,7 @@ def _run_trade_journal_request(  # noqa: C901
                 "sample_size": 0,
                 "sample_quality": sample_quality,
                 "sample_provenance": _sample_provenance(0),
-                "message": "No realized exit deals found in the requested trade history.",
+                "message": empty_message,
                 "meta": {
                     "history_rows": int(len(rows)),
                     "exit_deals": 0,
@@ -861,7 +878,7 @@ def _run_trade_journal_request(  # noqa: C901
             "sample_size": 0,
             "sample_quality": sample_quality,
             "sample_provenance": _sample_provenance(0),
-            "message": "No realized exit deals found in the requested trade history.",
+            "message": empty_message,
             "meta": {
                 "history_rows": int(len(rows)),
                 "exit_deals": 0,
@@ -870,6 +887,8 @@ def _run_trade_journal_request(  # noqa: C901
             },
             **({"sample_warning": sample_warning} if sample_warning else {}),
         }
+        if incomplete_exits:
+            payload["summary"]["net_pnl"] = None
         if breakdowns:
             payload["breakdowns"] = breakdowns
         return _attach_trade_journal_units(payload, currency=currency)
@@ -944,7 +963,7 @@ def _run_trade_journal_request(  # noqa: C901
     sample_warning = _trade_journal_sample_warning(len(analyzed_rows), minimum=minimum_sample)
     if sample_warning:
         payload["sample_warning"] = sample_warning
-    warnings_out: List[str] = []
+    warnings_out: List[str] = list(period_context.get("warnings") or [])
     if anomalous_rows:
         warnings_out.append(
             f"Excluded {anomalous_rows} future-dated broker deal(s) from journal statistics."

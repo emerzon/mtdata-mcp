@@ -89,3 +89,24 @@ def test_history_cursor_handles_nonfinite_and_missing_clocks(order, expected):
             assert item["fill_time"] == "2024-01-01T12:00:01Z"
         cursor = page["pagination"].get("next_cursor")
     assert cursor is None
+
+
+@pytest.mark.parametrize("invalid", [float("inf"), float("nan"), "bad", True])
+def test_history_withholds_partial_net_when_cost_observation_is_invalid(invalid):
+    rows = [
+        {"ticket": 1, "entry": "In", "fee": 0},
+        {"ticket": 2, "entry": "Out", "profit": 10, "commission": invalid},
+        {"ticket": 3, "entry": "Out", "profit": 5},
+    ]
+    items = _history(rows)["items"]
+    assert [row["net_pnl"] for row in items] == [5, None, 0]
+    assert items[1]["invalid_money_fields"] == ["commission"]
+    summary = _history(rows, detail="summary")["summary"]
+    assert summary["net_pnl"] is None
+    assert summary["deals_without_net_pnl"] == 1
+
+
+def test_history_cost_only_entry_is_distinct_from_unobserved_exit_profit():
+    rows = [{"ticket": 1, "entry": "In", "fee": -1}, {"ticket": 2, "entry": "Out", "fee": -1}]
+    assert [row["net_pnl"] for row in _history(rows)["items"]] == [None, -1]
+    assert _history(rows, detail="summary")["summary"]["net_pnl"] is None

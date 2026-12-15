@@ -19,6 +19,7 @@ from mtdata.shared.error_envelope import normalize_error_payload
 from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import resolve_output_contract
 from mtdata.utils.coercion import round_finite
+from mtdata.utils.journal_costs import normalize_deal_money
 from mtdata.utils.mt5 import mt5_adapter
 
 logger = logging.getLogger("mtdata.core.trading.use_cases")
@@ -310,10 +311,13 @@ def _trade_row_to_dict(row: Any) -> Dict[str, Any]:
         raise TypeError(f"Unsupported trade row type: {type(row).__name__}") from exc
 
 
-def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any) -> Any:
+def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any, deals: bool = False) -> Any:
     row_dicts = [_trade_row_to_dict(row) for row in list(rows)]
     if not row_dicts:
         return pd_module.DataFrame()
+    if deals:
+        for row in row_dicts:
+            normalize_deal_money(row)
     frame = pd_module.DataFrame.from_records(row_dicts)
     # A missing identifier makes pandas infer float64, merging distinct uint64
     # tickets above 2**53. Build identifier columns directly from broker values.
