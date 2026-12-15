@@ -112,7 +112,6 @@ def test_analog_method_aggregates_primary_and_secondary_paths(monkeypatch):
             "symbol": "EURUSD",
             "timeframe": "H1",
             "secondary_timeframes": "M30",
-            "ci_alpha": 2.0,  # invalid should normalize to 0.05
         },
     )
 

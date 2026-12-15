@@ -17,6 +17,7 @@ from ..forecast_validation import (
     forecast_count,
 )
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
+from ..requests import forecast_ci_alpha
 
 _ANALOG_METRIC_ALIASES = {"l2": "euclidean"}
 _ANALOG_METRICS = ("euclidean", "cosine", "correlation")
@@ -971,16 +972,10 @@ class AnalogMethod(ForecastMethod):
         symbol = params.get("symbol")
         primary_tf = params.get("timeframe")
         as_of = params.get("as_of")
-        ci_alpha = params.get("ci_alpha", 0.05)
+        ci_alpha = forecast_ci_alpha(kwargs.get("ci_alpha", params.get("ci_alpha", 0.05)))
 
         if not symbol or not primary_tf:
             raise ValueError("Analog method requires 'symbol' and 'timeframe'")
-        try:
-            ci_alpha = float(ci_alpha) if ci_alpha is not None else 0.05
-        except Exception:
-            ci_alpha = 0.05
-        if not (0.0 < ci_alpha < 1.0):
-            ci_alpha = 0.05
 
         horizon = forecast_count("horizon", horizon)
         params = validated_analog_params(params)
@@ -1387,16 +1382,15 @@ class AnalogMethod(ForecastMethod):
             raise RuntimeError(self._format_timeframe_failure(symbol, primary_tf, "Analog ensemble rejected"))
 
         quality_gate_state["status"] = "passed" if quality_gate_thresholds else "not_configured"
-        lower_q = max(0.0, min(1.0, ci_alpha / 2.0))
-        upper_q = max(0.0, min(1.0, 1.0 - ci_alpha / 2.0))
         weight_row = np.asarray(path_weights, dtype=float)
         weight_row = np.where(np.isfinite(weight_row) & (weight_row > 0), weight_row, 0.0)
         broadcast_path_weights = np.broadcast_to(
             weight_row.reshape(-1, 1),
             futures_matrix.shape,
         )
-        p_lower, p50, p_upper = np.quantile(
-            futures_matrix, [lower_q, 0.5, upper_q], axis=0,
+        quantiles = [0.5] if ci_alpha is None else [ci_alpha / 2, 0.5, 1 - ci_alpha / 2]
+        estimates = np.quantile(
+            futures_matrix, quantiles, axis=0,
             method="inverted_cdf", weights=broadcast_path_weights,
         )
         spreads = [_weighted_nanstd(column, path_weights) for column in futures_matrix.T]
@@ -1503,6 +1497,9 @@ class AnalogMethod(ForecastMethod):
             },
         }
 
+        if ci_alpha is None:
+            return ForecastResult(forecast=estimates[0], ci_values=None, params_used=params_used, metadata=metadata)
+        p_lower, p50, p_upper = estimates
         interval_support = empirical_interval_support(
             n_paths=int(futures_matrix.shape[0]),
             effective_paths=effective_paths,

@@ -2,13 +2,47 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.forecast import forecast_engine as engine
 from mtdata.forecast.common import empirical_interval_support
 from mtdata.forecast.forecast_engine import _format_forecast_output
 from mtdata.forecast.methods.analog import AnalogMethod
+from mtdata.forecast.requests import (
+    ForecastConformalIntervalsRequest,
+    ForecastGenerateRequest,
+)
 from mtdata.forecast.use_cases.compact import (
     _annotate_forecast_generate_quality,
     _forecast_compact_ci,
 )
+
+
+@pytest.mark.parametrize("alpha", [False, True, 2.0, -0.1, np.inf, np.nan, np.array(0.1)])
+def test_invalid_alpha_never_defaults_to_another_confidence_level(monkeypatch, alpha):
+    monkeypatch.setattr(engine, "_fetch_history", lambda *a, **kw: pytest.fail("fetched history"))
+    for request in (ForecastGenerateRequest, ForecastConformalIntervalsRequest):
+        with pytest.raises(ValueError, match="ci_alpha"):
+            request(symbol="TEST", ci_alpha=alpha)
+    assert engine.forecast_engine("TEST", method="analog", ci_alpha=alpha)["error_code"] == "invalid_ci_alpha"
+    with pytest.raises(ValueError, match="ci_alpha"):
+        AnalogMethod().forecast(pd.Series([100.0] * 80), 2, 1, {"symbol": "TEST", "timeframe": "H1", "ci_alpha": alpha})
+
+
+def test_conflicting_interval_requests_cannot_mislabel_native_bounds(monkeypatch):
+    monkeypatch.setattr(engine, "_fetch_history", lambda *a, **kw: pytest.fail("fetched history"))
+    result = engine.forecast_engine("TEST", method="analog", ci_alpha=0.05, params={"ci_alpha": 0.5})
+    assert result["error_code"] == "invalid_ci_alpha"
+
+
+def test_analog_point_only_and_interval_requests_share_the_same_median(monkeypatch):
+    method = AnalogMethod()
+    paths = [np.full(2, 100.0 + i) for i in range(20)]
+    monkeypatch.setattr(method, "_run_single_timeframe", lambda *a, **kw: (paths, [{"score": 1}] * 20))
+    args = (pd.Series([100.0] * 80), 2, 1, {"symbol": "TEST", "timeframe": "H1"})
+    point = method.forecast(*args, ci_alpha=0)
+    bands = method.forecast(*args, ci_alpha=0.1)
+    np.testing.assert_array_equal(point.forecast, bands.forecast)
+    assert point.ci_values is None and "ci_sample_support" not in point.metadata
+    assert bands.ci_values is not None and bands.params_used["ci_alpha"] == 0.1
 
 
 @pytest.mark.parametrize(("count", "available"), [(1, False), (2, False), (39, False), (40, True)])

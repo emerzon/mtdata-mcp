@@ -82,7 +82,7 @@ from .model_compatibility import (
     fingerprint_mismatches,
 )
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
-from .requests import MAX_FORECAST_HORIZON
+from .requests import MAX_FORECAST_HORIZON, forecast_ci_alpha
 
 if TYPE_CHECKING:
     from .interface import ForecastMethod
@@ -2208,6 +2208,14 @@ def forecast_engine(  # noqa: C901
 
         # Parse method params
         p = _parse_kv_or_json(params)
+        try:
+            ci_alpha = forecast_ci_alpha(ci_alpha)
+            if "ci_alpha" in p:
+                if forecast_ci_alpha(p["ci_alpha"]) != ci_alpha:
+                    raise ValueError("params.ci_alpha conflicts with ci_alpha; specify ci_alpha only at the top level.")
+                p = {key: value for key, value in p.items() if key != "ci_alpha"}
+        except ValueError as exc:
+            return {"error": str(exc), "error_code": "invalid_ci_alpha"}
         if method_l == "analog":
             from .methods.analog import validated_analog_params
 

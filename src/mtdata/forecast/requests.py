@@ -27,7 +27,7 @@ from ..shared.schema import (
 from ..utils.barriers import (
     normalize_trade_direction_alias,
 )
-from ..utils.coercion import exact_integer
+from ..utils.coercion import exact_integer, finite_real
 from ..utils.utils import validate_historical_range
 from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS, BarrierProbMethodLiteral
 from .tuning_contract import FitnessWeights, TuningMetricLiteral, TuningModeLiteral
@@ -106,6 +106,16 @@ def _normalize_methods_value(value: Any) -> Any:
     return value
 
 
+def forecast_ci_alpha(value: Any) -> Optional[float]:
+    """Normalize the engine's point-only sentinels before invoking an adapter."""
+    if value is None:
+        return None
+    alpha = finite_real(value)
+    if alpha is None or not 0.0 <= alpha <= 0.5:
+        raise ValueError("ci_alpha must be a finite number between 0 and 0.5.")
+    return alpha or None
+
+
 class _PublicForecastRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -113,6 +123,14 @@ class _PublicForecastRequest(BaseModel):
     @classmethod
     def _exact_window(cls, value: Any) -> int | None:
         return None if value is None else exact_integer(value)
+
+    @field_validator("ci_alpha", mode="before", check_fields=False)
+    @classmethod
+    def _validate_ci_alpha(cls, value: Any) -> float:
+        alpha = finite_real(value)
+        if alpha is None:
+            raise ValueError("ci_alpha must be a finite number.")
+        return alpha
 
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
