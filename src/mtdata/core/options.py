@@ -391,19 +391,19 @@ def _validate_options_optional_number(
     *,
     minimum: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
-    if value in (None, ""):
+    if value is None:
         return None
     try:
         numeric = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         numeric = float("nan")
-    if isinstance(value, bool) or numeric != numeric:
+    if isinstance(value, bool) or not math.isfinite(numeric):
         return {
             "success": False,
             "error": f"{parameter} must be a finite number.",
             "error_code": "invalid_input",
             "parameter": parameter,
-            "value": value,
+            "value": str(value),
         }
     if minimum is not None and numeric < minimum:
         return {

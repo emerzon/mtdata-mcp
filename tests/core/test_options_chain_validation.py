@@ -227,9 +227,12 @@ def test_options_barrier_price_help_discloses_bsm_rate_convention() -> None:
     ("options_chain", "limit", True),
     ("options_chain", "offset", 1.5),
     ("options_chain", "min_volume", float("inf")),
+    ("options_chain", "max_strike", float("inf")),
+    ("options_chain", "min_moneyness_pct", float("-inf")),
+    ("options_chain", "max_quote_age_seconds", float("nan")),
     ("options_heston_calibrate", "max_contracts", 5.2),
 ])
-def test_invalid_options_counts_rejected_before_provider_access(monkeypatch, tool, parameter, value):
+def test_invalid_options_controls_rejected_before_provider_access(monkeypatch, tool, parameter, value):
     monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda *_: pytest.fail("provider gate"))
     result = unwrap(getattr(options_mod, tool))("AAPL", **{parameter: value})
     assert result["error_code"] == "invalid_input"
