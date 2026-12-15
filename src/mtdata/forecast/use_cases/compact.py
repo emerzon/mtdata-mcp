@@ -511,6 +511,7 @@ _BARRIER_OPTIMIZE_COMPACT_OMIT_KEYS = frozenset(
 )
 
 _BARRIER_RANKED_CANDIDATE_KEYS = (
+    "robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev", "robust_viable",
     "tp",
     "sl",
     "prob_tp_first",
@@ -602,6 +603,10 @@ def _gate_barrier_optimize_live_readiness(payload: Dict[str, Any]) -> None:
             if normalized and normalized not in blockers:
                 blockers.append(normalized)
     payload["execution_blockers"] = blockers
+    if isinstance(payload.get("assessment"), dict):
+        payload["assessment"]["execution_blockers"] = list(dict.fromkeys([
+            *payload["assessment"].get("execution_blockers", []), *blockers,
+        ]))
 
 
 def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1760,6 +1765,8 @@ def _apply_barrier_prob_detail(
             "auto_reason",
             "direction",
             "barrier_side",
+            "quality",
+            "assessment",
             "horizon",
             "barrier",
             "reference_price",
@@ -1833,6 +1840,8 @@ def _apply_barrier_prob_detail(
         "calibration",
         "analytic_reference",
         "model_selection",
+        "quality",
+        "assessment",
         "stability",
         "entry",
         "analysis_mode",

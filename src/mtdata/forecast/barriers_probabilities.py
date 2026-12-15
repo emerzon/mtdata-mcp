@@ -30,6 +30,7 @@ from .barrier_bridge import bridge_mode, joint_hits, uses_joint
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import classify_hit_masks, evaluate_barrier_path_outcomes
+from .barrier_quality import with_quality
 from .barrier_selection import select_auto
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import effective_sample_size as _effective_sample_size
@@ -440,12 +441,13 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 price_paths, order, bid=last_price_close, calibration_anchor=prices[-1], horizon=horizon_val,
             )
             if not len(price_paths):
-                return {
+                return with_quality({
                     "success": True, "status": "no_fills", "entry": entry, "n_sims": 0,
-                    "symbol": symbol, "horizon": horizon_val, "method": method_key,
+                    "symbol": symbol, "timeframe": timeframe, "horizon": horizon_val, "method": method_key,
+                    "history_bars_used": len(prices), "direction": direction_norm,
                     "last_price": last_price, "last_price_source": last_price_source,
                     "tp_price": tp_price, "sl_price": sl_price, **entry_report(pending, None),
-                }
+                })
         (
             price_paths,
             bb_enabled,
@@ -710,7 +712,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         if warnings_out:
             out["warnings"] = warnings_out
              
-        return out
+        return with_quality(out)
     except (KeyError, AttributeError, IndexError):
         raise
     except Exception as e:
@@ -925,7 +927,7 @@ def forecast_barrier_closed_form(  # noqa: C901
             result["price_precision"] = int(price_precision)
         if already_hit:
             result["already_hit"] = True
-        return result
+        return with_quality(result)
     except (KeyError, AttributeError, IndexError):
         raise
     except Exception as e:

@@ -560,6 +560,18 @@ weigh more), or `manual` with `mu`. Volatility supports `ewma`, `robust`
 (scaled median absolute deviation), `garch` (one-step GARCH volatility held
 constant over the horizon, requires `arch`), or `manual` with `sigma`.
 
+### Read the quality summary
+
+Both probability and optimizer results include `quality` and `assessment`,
+even in compact detail. Check `quality.max_probability_ci95_width` for
+simulation noise and `quality.window_stability` for sensitivity to history.
+`not_tested` means no evidence was collected. `assessment.flags` highlights
+issues such as a direction reversal, stress loss, incomplete cost assumptions
+or over 50% timeouts. `wide_sampling_interval` means a width above 0.10.
+`unavailable` means no fill or no selected pair. `no_flags` describes the
+checks that ran; it does not imply predictive accuracy or trade readiness.
+Review `execution_blockers` separately.
+
 ### Check a GBM simulation
 
 `analytic_reference` gives continuous first-exit probabilities for the same

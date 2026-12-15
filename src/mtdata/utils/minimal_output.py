@@ -1452,6 +1452,15 @@ def _normalize_wait_event_payload(
     return _format_price_fields_with_digits(payload, digits=digits_i)
 
 
+_BARRIER_EVIDENCE_KEYS = (
+    "quality", "assessment", "stability", "calibration", "analytic_reference",
+    "model_selection", "bridge_mode", "bridge_dual_barrier_model", "bridge_joint_first_passage",
+    "entry", "analysis_mode", "entry_detection", "entry_quote", "entry_quote_side",
+    "paths_requested", "paths_filled", "prob_fill", "prob_cancelled", "prob_expired",
+    "median_fill_bars", "conditional_on_fill", "unconditional",
+)
+
+
 def _normalize_barrier_optimize_payload(
     payload: Dict[str, Any],
     *,
@@ -1492,6 +1501,10 @@ def _normalize_barrier_optimize_payload(
         "recommendation",
         "remediation",
         "search_config",
+        "boundary_analysis",
+        "ev_per_order",
+        "objective",
+        *_BARRIER_EVIDENCE_KEYS,
         "warnings",
     ):
         value = payload.get(key)
@@ -1500,6 +1513,7 @@ def _normalize_barrier_optimize_payload(
     best = payload.get("best")
     if isinstance(best, dict):
         best_keys = [
+            "robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev", "robust_viable",
             "tp",
             "sl",
             "rr",
@@ -1557,6 +1571,8 @@ def _normalize_barrier_prob_payload(
 
     out: Dict[str, Any] = {}
     for key in (
+        *_BARRIER_EVIDENCE_KEYS,
+        "status",
         "success",
         "symbol",
         "timeframe",

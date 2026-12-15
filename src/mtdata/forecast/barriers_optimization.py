@@ -29,6 +29,7 @@ from .barrier_outcomes import (
     classify_hit_masks,
     evaluate_barrier_path_outcomes,
 )
+from .barrier_quality import with_quality
 from .barrier_robustness import ROBUST_OBJECTIVES, boundary_check, score_scenarios
 from .barrier_selection import compare_models, performance_weights, select_auto
 from .barrier_stability import calibration_windows, window_stability
@@ -1304,6 +1305,7 @@ def _finalize_barrier_output(
         concise_val=concise_val,
     )
     out["output_mode"] = resolved_mode
+    with_quality(out)
     if viable_only_val:
         out["viable_only"] = True
     if concise_val:
@@ -3316,8 +3318,12 @@ def forecast_barrier_optimize(  # noqa: C901
             }
 
         if expiry and not len(paths):
-            return {"success": True, "status": "no_fills", "symbol": symbol, "entry": entry,
-                    "best": None, "results": [], **entry_report(pending, None)}
+            return with_quality({
+                "success": True, "status": "no_fills", "symbol": symbol, "entry": entry,
+                "timeframe": timeframe, "horizon": horizon_val, "direction": direction_norm,
+                "method": method_name, "history_bars_used": len(prices),
+                "best": None, "results": [], **entry_report(pending, None),
+            })
         S, H = paths.shape
 
         # Evaluate candidates
