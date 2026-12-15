@@ -115,6 +115,7 @@ def test_snapshot_uses_confirmed_horizon_direction_even_when_path_slopes_down(mo
     {"forecast": [{"price": 100, "time": t} for t in (1, 3, 2)]},
     {"forecast_time": [1, 2, 2]}, {"forecast_price": [100, 104, 102]},
     {"horizon": "3.0000000000000001"}, {"quantity": "return"},
+    {"lower_price": [90, 102, 100], "upper_price": [101, 103, 105]},
     {"data_window": {"last_observation_stale": True}},
     {"last_observation_stale": True}, {"forecast_status": "non_informative"},
     {"signal_status": "not_actionable",

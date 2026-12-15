@@ -308,12 +308,16 @@ def _latest_direction(forecast: Any, *, horizon: Optional[int] = None) -> Option
     if _section_failed(forecast):
         return None
     from ..forecast.forecast_validation import forecast_direction_blocked
-    from ..forecast.observations import forecast_price_path
+    from ..forecast.observations import forecast_price_interval, forecast_price_path
 
     if forecast_direction_blocked(forecast):
         return None
     prices = forecast_price_path(forecast, horizon=horizon)
     if not prices:
+        return None
+    try:
+        forecast_price_interval(forecast, prices)
+    except ValueError:
         return None
     # Respect forecast_generate's horizon-end decision, including suppression.
     context = forecast.get("forecast_vs_last_price")

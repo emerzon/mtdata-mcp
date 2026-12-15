@@ -270,6 +270,14 @@ def test_forecast_clocks_compare_instants_across_offsets():
     assert extract_report_forecast_values(payload) == [10, 11]
 
 
+def test_report_preserves_valid_generic_price_bands_and_rejects_conflicting_aliases():
+    payload = {"forecast_price": [10, 11], "lower": [9, 10], "upper": [11, 12]}
+    adapted = adapt_forecast_payload_for_report(payload)
+    assert adapted["lower_price"] == [9, 10] and adapted["upper_price"] == [11, 12]
+    payload.update(lower_price=[8, 10], upper_price=[11, 12])
+    assert adapt_forecast_payload_for_report(payload)["forecast_mode"] == "point_only"
+
+
 def test_invalid_epochs_do_not_break_the_report_clock_or_create_fake_history():
     contract = _derive_report_timestamp_contract({
         "forecast": {"last_observation_epoch": 1e200},
@@ -313,6 +321,8 @@ def test_compact_native_forecast_rows_avoid_redundant_calibration(monkeypatch):
 
 @pytest.mark.parametrize("override", [
     {"lower_price": [0]}, {"upper_price": [2, 1.9]}, {"upper_price": [True, 2]},
+    {"forecast": [{"value": 1, "lower_price": 0, "upper_price": 2, "lower": True, "upper": 2},
+                  {"value": 2, "lower_price": 1, "upper_price": 3, "lower": 1, "upper": 3}]},
     {"calibration_sufficient": False}, {"ci_available": False}, {"interval_usage": "diagnostic_only"},
 ])
 def test_invalid_native_bounds_preserve_only_points_and_do_not_skip_calibration(monkeypatch, override):

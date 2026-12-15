@@ -173,3 +173,20 @@ def test_consistent_compact_and_full_forecasts_produce_the_same_idea():
     assert _compose(forecast=compact)[0]["idea_eligible"]
     rows[1]["step"] = 3
     assert not _compose(forecast=full)[0]["idea_eligible"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"lower": True}, {"lower": 1.0998}, {"upper": 1.1002},
+    {"lower_price": 1.0998, "upper_price": 1.1012}, {"lower_price": None},
+])
+def test_all_price_bands_must_agree_even_before_the_terminal_step(bad):
+    forecast = _forecast()
+    rows = [{"value": p, "lower": 1.0999, "upper": 1.1012} for p in forecast["forecast_price"]]
+    rows[-1]["lower"] = 1.1003
+    forecast.update(forecast=rows, interval_usage="calibrated",
+                    lower_price=[r["lower"] for r in rows], upper_price=[r["upper"] for r in rows])
+    assert _compose(forecast=forecast)[0]["idea_eligible"]
+    rows[2].update(bad)
+    result, calls = _compose(forecast=forecast)
+    assert result["gates"]["forecast"]["status"] == "fail"
+    assert "barriers" not in calls

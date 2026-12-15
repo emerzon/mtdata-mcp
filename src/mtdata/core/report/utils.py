@@ -11,7 +11,11 @@ from ...forecast.forecast_validation import (
     matches_forecast_horizon,
     observed_volatility,
 )
-from ...forecast.observations import aligned_forecast_steps
+from ...forecast.observations import (
+    aligned_forecast_steps,
+    forecast_price_interval,
+    forecast_price_path,
+)
 from ...forecast.observations import forecast_timestamp as _parse_report_timestamp
 from ...forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from ...shared.constants import TIMEFRAME_SECONDS
@@ -291,30 +295,11 @@ def has_native_report_interval(payload: Any, horizon: int) -> bool:
         return False
     if payload.get("quantity") not in (None, "price") or payload.get("forecast_mode") == "point_only":
         return False
-    points = extract_report_forecast_values(payload)
-    if not horizon or len(points) != horizon:
+    points = forecast_price_path(payload, horizon=horizon)
+    try:
+        return forecast_price_interval(payload, points) is not None
+    except ValueError:
         return False
-    series = []
-    if "lower_price" in payload or "upper_price" in payload:
-        series.append((payload.get("lower_price"), payload.get("upper_price")))
-    rows = payload.get("forecast")
-    if _has_row_bounds(rows):
-        if not all(isinstance(row, dict) for row in rows):
-            return False
-        series.append((
-            [row.get("lower_price", row.get("lower")) for row in rows],
-            [row.get("upper_price", row.get("upper")) for row in rows],
-        ))
-    if not series:
-        return False
-    for lower, upper in series:
-        if not all(isinstance(side, list) and len(side) == horizon for side in (lower, upper)):
-            return False
-        for point, low, high in zip(points, lower, upper, strict=True):
-            low, high = _report_number(low), _report_number(high)
-            if low is None or high is None or not low <= point <= high:
-                return False
-    return len(series) == 1 or series[0] == series[1]
 
 
 def report_forecast_direction_context(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -344,10 +329,15 @@ def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]
         }
     if "forecast_vs_last_price" in out:
         out["forecast_vs_last_price"] = report_forecast_direction_context(payload)
-    if payload.get("quantity") in (None, "price") and (
-        payload.get("ci_status") == "available" or "lower_price" in payload or "upper_price" in payload
-        or _has_row_bounds(payload.get("forecast"))
-    ) and not has_native_report_interval(payload, len(points)):
+    price_bounds = payload.get("quantity") in (None, "price") and (
+        payload.get("ci_status") == "available" or _has_row_bounds(payload.get("forecast"))
+        or any(k in payload for k in ("lower", "upper", "lower_price", "upper_price"))
+    )
+    if price_bounds and has_native_report_interval(payload, len(points)):
+        if "lower" in payload:
+            out.setdefault("lower_price", payload["lower"])
+            out.setdefault("upper_price", payload["upper"])
+    elif price_bounds:
         out.pop("lower_price", None)
         out.pop("upper_price", None)
         if isinstance(out.get("forecast"), list):

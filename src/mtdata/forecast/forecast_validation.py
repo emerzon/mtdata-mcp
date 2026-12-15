@@ -153,19 +153,12 @@ def terminal_price_interval(
     lower: Any, upper: Any, *, steps: int,
 ) -> Optional[Tuple[float, float]]:
     """Read paired price bounds without combining steps or skipping a missing endpoint."""
-    if not isinstance(lower, list) or not isinstance(upper, list):
+    if not steps or not isinstance(lower, list) or not isinstance(upper, list):
         return None
-    if not steps or len(lower) != steps or len(upper) != steps:
+    bounds = finite_forecast_array((lower, upper), (2, steps))
+    if bounds is None or np.any(bounds[0] > bounds[1]):
         return None
-    terminal = None
-    for lo, hi in zip(lower, upper):
-        if isinstance(lo, (bool, np.bool_)) or isinstance(hi, (bool, np.bool_)):
-            return None
-        low, high = coerce_finite_float(lo), coerce_finite_float(hi)
-        if low is None or high is None or low > high:
-            return None
-        terminal = (low, high)
-    return terminal
+    return float(bounds[0, -1]), float(bounds[1, -1])
 
 
 def forecast_calibration_blocked(payload: Dict[str, Any]) -> bool:

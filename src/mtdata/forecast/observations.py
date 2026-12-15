@@ -6,7 +6,7 @@ from typing import Any
 from ..utils.coercion import exact_integer
 from ..utils.quote import positive_quote_value
 from ..utils.time import parse_iso_utc
-from .forecast_validation import matches_forecast_horizon
+from .forecast_validation import finite_forecast_array, matches_forecast_horizon
 
 
 def forecast_timestamp(value: Any) -> datetime | None:
@@ -96,3 +96,34 @@ def forecast_price_path(payload: Any, *, horizon: int | None = None) -> list[flo
             return []
         prices = series
     return prices
+
+
+def forecast_price_interval(payload: dict[str, Any], prices: list[float]) -> tuple[float, float] | None:
+    """Return the terminal interval only after reconciling every price band.
+
+    Omitted bounds are distinct from malformed evidence. Generic bounds on
+    returns and transformed targets are not price intervals.
+    """
+    pairs = [("lower_price", "upper_price")]
+    if payload.get("quantity") in (None, "price"):
+        pairs.append(("lower", "upper"))
+    rows = payload.get("forecast")
+    reference = None
+    for low, high in pairs:
+        sources = []
+        if low in payload or high in payload:
+            sources.append((payload.get(low), payload.get(high)))
+        if isinstance(rows, list) and any(isinstance(r, dict) and (low in r or high in r) for r in rows):
+            if not all(isinstance(r, dict) for r in rows):
+                raise ValueError("invalid forecast interval rows")
+            sources.append(([r.get(low) for r in rows], [r.get(high) for r in rows]))
+        for lower, upper in sources:
+            if not prices or not isinstance(lower, list) or not isinstance(upper, list):
+                raise ValueError("incomplete forecast price intervals")
+            bounds = finite_forecast_array((lower, upper), (2, len(prices)))
+            if bounds is None or not ((bounds[0] <= prices) & (prices <= bounds[1])).all():
+                raise ValueError("invalid or misaligned forecast price intervals")
+            if reference is not None and not (bounds == reference).all():
+                raise ValueError("conflicting forecast price intervals")
+            reference = bounds
+    return None if reference is None else (float(reference[0, -1]), float(reference[1, -1]))

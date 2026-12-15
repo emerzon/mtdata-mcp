@@ -21,9 +21,8 @@ from ...forecast.forecast_validation import (
     forecast_history_blocked,
     matches_forecast_horizon,
     observed_volatility,
-    terminal_price_interval,
 )
-from ...forecast.observations import forecast_price_path
+from ...forecast.observations import forecast_price_interval, forecast_price_path
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid, first_hit_probabilities
@@ -213,30 +212,6 @@ def _forecast_block_reason(payload: Any, *, historical: bool, point_only: bool) 
     ):
         return "forecast interval is unavailable or diagnostic only"
     return None
-
-
-def _idea_price_interval(payload: Dict[str, Any], steps: int) -> Optional[tuple[float, float]]:
-    """Accept legacy metadata-only forecasts, but never fall back past bad bounds."""
-    bounds = None
-    if "lower_price" in payload or "upper_price" in payload:
-        bounds = terminal_price_interval(payload.get("lower_price"), payload.get("upper_price"), steps=steps)
-        if bounds is None:
-            raise ValueError("invalid or incomplete forecast price intervals")
-    rows = payload.get("forecast")
-    if isinstance(rows, list) and any(
-        isinstance(row, dict) and any(key in row for key in ("lower_price", "upper_price", "lower", "upper"))
-        for row in rows
-    ):
-        points = _forecast_points(payload)
-        row_bounds = terminal_price_interval(
-            [point.get("lower") for point in points],
-            [point.get("upper") for point in points],
-            steps=len(rows),
-        )
-        if row_bounds is None or (bounds is not None and bounds != row_bounds):
-            raise ValueError("invalid or conflicting forecast row intervals")
-        bounds = row_bounds
-    return bounds
 
 
 def _forecast_direction_vs_live_quote(
@@ -1339,7 +1314,7 @@ def run_trade_idea_compose(  # noqa: C901
             forecast_blocker = "forecast price path is invalid, incomplete or misaligned"
         else:
             try:
-                bounds = _idea_price_interval(forecast_payload, len(forecast_values))
+                bounds = forecast_price_interval(forecast_payload, forecast_values)
             except ValueError as exc:
                 forecast_blocker = str(exc)
     if forecast_blocker:
