@@ -145,6 +145,7 @@ _COLUMN_ALIASES_OHLC = frozenset({"ohlc"})
 _COLUMN_ALIASES_CLOSE = frozenset({"price"})
 _COLUMN_ALIASES_OHLCV = frozenset({"ohlcv"})
 _COLUMN_ALIASES_ALL = frozenset({"all", "*", "numeric"})
+_CLOCK_COLUMNS = frozenset({"time", "__epoch", "time_msc", "timestamp"})
 _COLUMN_ALIASES = (
     _COLUMN_ALIASES_OHLC
     | _COLUMN_ALIASES_CLOSE
@@ -332,9 +333,10 @@ def _expand_column_selection(cols: Any, df: pd.DataFrame) -> List[str]:
         return [
             column
             for column in df.columns
-            if column != "time"
+            if str(column).casefold() not in _CLOCK_COLUMNS
             and not str(column).startswith("_")
             and pd.api.types.is_numeric_dtype(df[column])
+            and not pd.api.types.is_bool_dtype(df[column])
         ]
     except Exception:
         return list(_DENOISE_BASE_DEFAULTS["columns"])
@@ -578,6 +580,8 @@ def _validate_denoise_columns(df: pd.DataFrame, columns: List[str], suffix: str,
         raise DenoiseExecutionError("Denoise requires unique input column names.")
     existing = {str(column).casefold() for column in df.columns}
     for column in columns:
+        if str(column).casefold() in _CLOCK_COLUMNS:
+            raise DenoiseExecutionError(f"Denoise cannot filter the observation clock '{column}'.")
         if column not in df.columns:
             raise DenoiseColumnError([str(column)], available=[str(name) for name in df.columns])
         if keep_original:

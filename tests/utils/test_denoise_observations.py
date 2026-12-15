@@ -79,3 +79,12 @@ def test_failed_second_column_does_not_publish_first_result(keep):
     pd.testing.assert_frame_equal(frame, original)
     assert frame.attrs["denoise_last_application"] == {"added_columns": [], "overwrote_columns": []}
     assert any("close" in message for message in api.consume_denoise_warnings(frame))
+
+
+@pytest.mark.parametrize("clock", ["time", "__epoch", "time_msc", "Timestamp"])
+def test_denoise_cannot_rewrite_observation_clocks(clock):
+    frame = pd.DataFrame({clock: [10, 20, 30], "close": [5., 6., 9.], "spread_available": [True, False, True]})
+    with pytest.raises(DenoiseExecutionError, match="clock"):
+        api.apply_denoise(frame, {"method": "ema", "columns": [clock], "keep_original": False})
+    assert api.apply_denoise(frame, {"method": "ema", "columns": "all"}) == ["close_dn"]
+    assert frame[clock].tolist() == [10, 20, 30]
