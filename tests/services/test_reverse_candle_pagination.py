@@ -251,6 +251,7 @@ def real_candle_pages(monkeypatch):
             "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15,
             "tick_volume": 100, "real_volume": 0, "spread": 1,
         } for value in opens)
+        return rows
 
     def fetch(request):
         return run_data_fetch_candles(
@@ -302,6 +303,39 @@ def test_real_service_reverse_pages_cover_all_source_rows(real_candle_pages, inc
         allow_stale=True,
     )
     assert _collect_reverse_pages(fetch, request) == [datetime.fromisoformat(value).timestamp() for value in opens]
+
+
+@pytest.mark.parametrize("start", [None, "2026-05-01T10:00:00Z"])
+def test_reverse_candle_lookup_expands_past_invalid_revisions(real_candle_pages, start):
+    set_history, fetch = real_candle_pages
+    opens = [f"2026-05-01T{hour:02d}:00:00Z" for hour in range(10, 17)]
+    rows = set_history(opens)
+    rows.insert(-1, {**rows[-2], "high": 0.9})
+    rows.insert(-1, {**rows[-2], "low": float("nan")})
+    request = DataFetchCandlesRequest(
+        symbol="EURUSD", timeframe="H1", start=start, end="2026-05-01T18:00:00Z",
+        selection="last_n", limit=2, allow_stale=True,
+    )
+    result = fetch(request)
+    assert [datetime.fromisoformat(row["time"]) for row in result["data"]] == [
+        datetime.fromisoformat(opens[i]) for i in (4, 6)
+    ]
+    assert result["pagination"]["has_more"] is True
+    assert result["pagination"]["offset"] == 0
+
+
+@pytest.mark.parametrize("invalid_correction", [False, True])
+def test_duplicate_or_rejected_candle_does_not_promote_an_empty_page(real_candle_pages, invalid_correction):
+    set_history, fetch = real_candle_pages
+    opens = [f"2026-05-01T{hour:02d}:00:00Z" for hour in range(10, 12)]
+    rows = set_history(opens)
+    rows.insert(1, {**rows[0], "close": 0.9 if invalid_correction else 1.11})
+    result = fetch(DataFetchCandlesRequest(
+        symbol="EURUSD", timeframe="H1", end="2026-05-01T12:00:00Z",
+        limit=2, allow_stale=True,
+    ))
+    assert len(result["data"]) == (1 if invalid_correction else 2)
+    assert not result.get("pagination", {}).get("next_cursor")
 
 
 @pytest.mark.parametrize("include_incomplete", [False, True])

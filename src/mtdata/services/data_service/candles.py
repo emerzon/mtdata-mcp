@@ -40,6 +40,7 @@ from ...utils.coercion import (
     coerce_finite_float,
     coerce_scalar,
     exact_integer,
+    finite_real,
     round_finite,
 )
 from ...utils.denoise import (
@@ -200,11 +201,7 @@ def _rate_row_epoch(row: Any) -> Optional[float]:
     mapped = row if isinstance(row, dict) else _rate_row_as_mapping(row)
     if not mapped or "time" not in mapped:
         return None
-    try:
-        epoch = float(mapped["time"])
-    except (TypeError, ValueError):
-        return None
-    return epoch if math.isfinite(epoch) else None
+    return finite_real(mapped["time"])
 
 
 def _normalize_provider_rate_rows(
@@ -721,6 +718,53 @@ def _fetch_rates_with_warmup(  # noqa: C901
     # The inclusive provider cutoff can return a bar that closes after end.
     # Keep another row beyond that boundary to prove whether a page has more.
     extra_bars = 2 if trailing_range else 0 if include_incomplete else 1
+
+    def _fetch_trailing(upper: datetime, lower: Optional[datetime] = None):
+        budget = max(1, candles + warmup_bars + extra_bars)
+        max_budget = max(100_000, budget * 2)
+        lower_epoch = _utc_epoch_seconds(lower) if lower is not None else 0.0
+        upper_epoch = _utc_epoch_seconds(upper)
+        while True:
+            trailing = _copy_rates_from(upper, budget)
+            if trailing is None:
+                return None
+            rows, shape_error = _normalize_provider_rate_rows(trailing)
+            if shape_error:
+                raise _RateDataShapeError(shape_error)
+            filtered = [
+                row for row in (rows or [])
+                if (epoch := _rate_row_epoch(row)) is not None
+                and lower_epoch <= epoch <= upper_epoch
+            ]
+            qualifying = _eligible_range_count(
+                filtered, timeframe, start_datetime, end_datetime,
+                include_incomplete=include_incomplete, snapshot=snapshot,
+            )
+            # Duplicate revisions, bad corrections and a cutoff bar can fill
+            # the entire provider budget without proving another page exists.
+            exhausted = len(trailing) < budget or any(
+                (epoch := _rate_row_epoch(row)) is not None and epoch <= lower_epoch
+                for row in (rows or [])
+            )
+            if qualifying > candles or exhausted:
+                break
+            if budget >= max_budget:
+                raise _RateDataShapeError(build_error_payload(
+                    "Could not establish candle pagination within the provider row budget.",
+                    code="candle_history_window_exhausted", operation="data_fetch_candles",
+                    remediation="Narrow the requested range or reduce the candle limit.",
+                ))
+            budget = min(max_budget, budget * 2)
+        if diagnostics is not None:
+            diagnostics.setdefault("range_fetch", {}).update({
+                "provider_bounded": qualifying > candles,
+                "provider_row_budget": budget,
+                "provider_end": _format_time_minimal(upper_epoch),
+                "provider_end_bounded": True,
+                "selection_anchor": "end",
+            })
+        return filtered
+
     if diagnostics is not None:
         diagnostics.pop("freshness", None)
     if start_datetime and end_datetime:
@@ -787,37 +831,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
 
         def _fetch():
             if str(range_selection or "").strip().lower() == "last_n":
-                trailing = _copy_rates_from(
-                    to_date,
-                    requested_rows,
-                )
-                if trailing is None:
-                    return None
-                normalized, shape_error = _normalize_provider_rate_rows(trailing)
-                if shape_error:
-                    raise _RateDataShapeError(shape_error)
-                start_epoch = _utc_epoch_seconds(from_date_internal)
-                filtered = [
-                    row
-                    for row in (normalized or [])
-                    if (epoch := _rate_row_epoch(row)) is not None
-                    and epoch >= start_epoch
-                ]
-                if diagnostics is not None:
-                    diagnostics["range_fetch"].update(
-                        {
-                            "provider_bounded": _trailing_range_has_more(
-                                filtered, timeframe, candles,
-                                start_datetime, end_datetime,
-                                include_incomplete=include_incomplete,
-                                snapshot=snapshot,
-                            ),
-                            "provider_end": _format_time_minimal(expected_end_ts),
-                            "provider_end_bounded": True,
-                            "selection_anchor": "end",
-                        }
-                    )
-                return filtered
+                return _fetch_trailing(to_date, from_date_internal)
             candidate_end = min(
                 to_date,
                 from_date_internal + timedelta(seconds=initial_span_seconds),
@@ -910,39 +924,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
 
         def _fetch():
             if last_n_requested:
-                trailing = _copy_rates_from(
-                    now_utc,
-                    max(1, candles + warmup_bars + extra_bars),
-                )
-                if trailing is None:
-                    return None
-                normalized, shape_error = _normalize_provider_rate_rows(trailing)
-                if shape_error:
-                    raise _RateDataShapeError(shape_error)
-                # Retain warmup and calendar-period overlap until the shared
-                # target clipping applies the request's date/instant policy.
-                start_epoch = _utc_epoch_seconds(from_date_internal)
-                filtered = [
-                    row
-                    for row in (normalized or [])
-                    if (epoch := _rate_row_epoch(row)) is not None
-                    and epoch >= start_epoch
-                ]
-                if diagnostics is not None:
-                    diagnostics["range_fetch"].update(
-                        {
-                            "provider_bounded": _trailing_range_has_more(
-                                filtered, timeframe, candles,
-                                start_datetime, end_datetime,
-                                include_incomplete=include_incomplete,
-                                snapshot=snapshot,
-                            ),
-                            "provider_end": _format_time_minimal(expected_end_ts),
-                            "provider_end_bounded": True,
-                            "selection_anchor": "end",
-                        }
-                    )
-                return filtered
+                return _fetch_trailing(now_utc, from_date_internal)
             # Closed sessions consume calendar time without producing rows.
             # Expand only when the bounded response cannot satisfy the first-N
             # contract, stopping at the present rather than guessing a fixed
@@ -1009,26 +991,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
         expected_end_ts = _utc_epoch_seconds(to_date)
 
         def _fetch():
-            requested_rows = candles + warmup_bars + extra_bars
-            trailing = _copy_rates_from(to_date, requested_rows)
-            if trailing is None:
-                return None
-            normalized, shape_error = _normalize_provider_rate_rows(trailing)
-            if shape_error:
-                raise _RateDataShapeError(shape_error)
-            if diagnostics is not None:
-                diagnostics["range_fetch"] = {
-                    "provider_bounded": _trailing_range_has_more(
-                        normalized or [], timeframe, candles, None, end_datetime,
-                        include_incomplete=include_incomplete,
-                        snapshot=snapshot,
-                    ),
-                    "provider_row_budget": requested_rows,
-                    "provider_end": _format_time_minimal(expected_end_ts),
-                    "provider_end_bounded": True,
-                    "selection_anchor": "end",
-                }
-            return normalized
+            return _fetch_trailing(to_date)
 
     else:
         utc_now = datetime.now(dt_timezone.utc)
@@ -1401,21 +1364,27 @@ def _trim_df_to_target(
     return out.copy() if copy_rows else out
 
 
-def _trailing_range_has_more(
-    rates: List[Dict[str, Any]],
+def _eligible_range_count(
+    rates: Any,
     timeframe: str,
-    candles: int,
     start: Optional[str],
     end: Optional[str],
     *,
     include_incomplete: bool,
     snapshot: Optional[datetime] = None,
-) -> bool:
-    """Count eligible lookahead rows before one-sided ranges trim to limit."""
-    if not rates:
-        return False
-    frame = pd.DataFrame(rates)
-    frame["__epoch"] = frame["time"]
+) -> int:
+    """Count distinct, valid target bars before a one-sided range trims to limit."""
+    if not len(rates):
+        return 0
+    frame = _build_rates_df(rates, False, format_time=False)
+    try:
+        frame, _ = validate_and_clean_ohlcv_frame(frame, epoch_col="__epoch")
+    except ValueError as exc:
+        raise _RateDataShapeError(build_error_payload(
+            str(exc), code="data_shape_invalid", operation="data_fetch_candles",
+        )) from exc
+    if frame.empty:
+        return 0
     eligible = _trim_df_to_target(
         frame, start, end, len(frame),
         copy_rows=False, timeframe=timeframe, range_selection="last_n",
@@ -1426,7 +1395,7 @@ def _trailing_range_has_more(
             eligible, timeframe,
             current_time_epoch=min(clock, snapshot.timestamp()) if snapshot is not None else clock,
         )
-    return len(eligible) > candles
+    return len(eligible)
 
 
 def _next_calendar_period_date(value: Any, timeframe: str):
