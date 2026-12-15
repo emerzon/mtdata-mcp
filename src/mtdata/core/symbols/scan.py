@@ -1719,6 +1719,12 @@ def _build_market_scan_signal_row(
         row["sma_distance_pct"] = sma_distance_pct
     return row, None
 
+def _scan_rank_value(row: Dict[str, Any], metric: str) -> Optional[int | float]:
+    if metric == "tick_volume":
+        return _market_scan_bar_int(row.get(metric))
+    return _market_scan_float(row.get(metric))
+
+
 def _market_scan_missing_required_metric(
     row: Dict[str, Any],
     *,
@@ -1765,7 +1771,7 @@ def _market_scan_missing_required_metric(
         requirements.append(("sma_value", f"Not enough history to compute SMA({int(sma_period)})."))
 
     for key, message in requirements:
-        if _market_scan_float(row.get(key)) is None:
+        if _scan_rank_value(row, key) is None:
             return message
     return None
 
@@ -1828,8 +1834,10 @@ def _metric_cut_for_freshness(
     if end <= 0 or end >= len(ranked_rows):
         return False
 
-    def priority(row: Dict[str, Any]) -> float:
-        value = _market_scan_float(row.get(metric_key))
+    def priority(row: Dict[str, Any]) -> float | int:
+        if metric_key == "spread_pct" and row.get("spread_valid") is False:
+            return -math.inf
+        value = _scan_rank_value(row, metric_key)
         if value is None:
             return -math.inf
         if absolute:
@@ -1864,55 +1872,23 @@ def _market_scan_sort_rows(
         rsi_below=rsi_below,
     )
 
-    if rank_by == "abs_price_change_pct":
-        rows.sort(
-            key=lambda row: (
-                bool(row.get("bar_stale")),
-                row.get("price_change_pct") is None,
-                (
-                    abs(float(row.get("price_change_pct") or 0.0))
-                    if order == "asc"
-                    else -abs(float(row.get("price_change_pct") or 0.0))
-                ),
-                row.get("symbol") or "",
-            )
-        )
-        return
-    if rank_by == "abs_live_price_change_pct":
-        rows.sort(
-            key=lambda row: (
-                row.get("quote_usable_for_live_trading") is not True,
-                bool(row.get("bar_stale")),
-                row.get("live_price_change_pct") is None,
-                (
-                    abs(float(row.get("live_price_change_pct") or 0.0))
-                    if order == "asc"
-                    else -abs(float(row.get("live_price_change_pct") or 0.0))
-                ),
-                row.get("symbol") or "",
-            )
-        )
-        return
+    metric = rank_by.removeprefix("abs_")
 
-    missing_value = float("inf") if order == "asc" else 0.0
-
-    rows.sort(
-        key=lambda row: (
+    def sort_key(row: Dict[str, Any]) -> tuple:
+        value = _scan_rank_value(row, metric)
+        score = value if value is not None else 0
+        if rank_by.startswith("abs_"):
+            score = abs(score)
+        return (
             rank_by == "spread_pct" and row.get("spread_valid") is not True,
-            (
-                rank_by == "live_price_change_pct"
-                and row.get("quote_usable_for_live_trading") is not True
-            ),
+            metric == "live_price_change_pct" and row.get("quote_usable_for_live_trading") is not True,
             bool(row.get("bar_stale")),
-            row.get(rank_by) is None,
-            (
-                float(row.get(rank_by) if row.get(rank_by) is not None else missing_value)
-                if order == "asc"
-                else -(float(row.get(rank_by) or 0.0))
-            ),
+            value is None,
+            score if order == "asc" else -score,
             row.get("symbol") or "",
         )
-    )
+
+    rows.sort(key=sort_key)
 
 _RANK_BY_ALIASES = {
     "abs_price_change": "abs_price_change_pct",
@@ -2396,11 +2372,13 @@ def symbols_top_markets(  # noqa: C901
                 "price_change": len(price_change_rows),
                 "abs_price_change": len(abs_price_change_rows),
             }
-            freshness_cut_larger_mover = _metric_cut_for_freshness(
-                price_change_rows, limit_value, change_key, absolute=abs_rank,
-            ) or (
-                rank_kind == "all" and _metric_cut_for_freshness(
-                    abs_price_change_rows, limit_value, "price_change_pct", absolute=True,
+            freshness_cut = any(
+                _metric_cut_for_freshness(rows, limit_value, metric, absolute=absolute, ascending=ascending)
+                for rows, metric, absolute, ascending in (
+                    (spread_rows, "spread_pct", False, True),
+                    (volume_rows, "tick_volume", False, False),
+                    (price_change_rows, change_key, abs_rank, False),
+                    (abs_price_change_rows if rank_kind == "all" else [], "price_change_pct", True, False),
                 )
             )
 
@@ -2464,7 +2442,7 @@ def symbols_top_markets(  # noqa: C901
                 ),
                 "ranking_complete": bool(
                     scan_completed
-                    and not freshness_cut_larger_mover
+                    and not freshness_cut
                     and (
                         not partition_requested
                         or (
@@ -3468,25 +3446,13 @@ def market_scan(  # noqa: C901
             )
             total_matches = len(matched_rows)
             limited_rows = matched_rows[offset_value : offset_value + limit_value]
-            freshness_cut_larger_mover = False
-            if rank_by_value in {
-                "abs_price_change_pct",
-                "price_change_pct",
-                "abs_live_price_change_pct",
-                "live_price_change_pct",
-            }:
-                metric_key = (
-                    "live_price_change_pct"
-                    if "live_price_change" in rank_by_value
-                    else "price_change_pct"
-                )
-                freshness_cut_larger_mover = _metric_cut_for_freshness(
-                    matched_rows,
-                    offset_value + limit_value,
-                    metric_key,
-                    absolute=rank_by_value.startswith("abs_"),
-                    ascending=effective_rank_order == "asc",
-                )
+            freshness_cut = _metric_cut_for_freshness(
+                matched_rows,
+                offset_value + limit_value,
+                rank_by_value.removeprefix("abs_"),
+                absolute=rank_by_value.startswith("abs_"),
+                ascending=effective_rank_order == "asc",
+            )
 
             limited_rows = [_display_scan_row(row) for row in limited_rows]
             full_headers = [
@@ -3684,7 +3650,7 @@ def market_scan(  # noqa: C901
                 "rank_by": rank_by_value,
                 "rank_order": effective_rank_order,
                 "ranking_policy": _market_scan_ranking_policy(rank_by_value, effective_rank_order),
-                "ranking_complete": not freshness_cut_larger_mover and not skipped_symbols,
+                "ranking_complete": not freshness_cut and not skipped_symbols,
                 "ranking": _market_scan_ranking_label(
                     rank_by_value,
                     rank_order=effective_rank_order,

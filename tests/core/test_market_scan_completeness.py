@@ -198,6 +198,35 @@ def test_bar_leaders_are_independent_of_optional_quote_freshness(monkeypatch, sc
         assert top(rank_by=metric, limit=1)["data"][0]["symbol"] == "BBB"
 
 
+def test_exact_volume_order_and_freshness_displacement_across_rankings(monkeypatch, scan_prices):
+    stale = False
+
+    def history(name, **kwargs):
+        bars = _make_bars(scan_prices[name])
+        bars[-1]["tick_volume"] = 2**53 + int(name == "BBB")
+        return bars
+
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", history)
+    monkeypatch.setattr(scan, "_market_scan_bar_freshness_fields", lambda *a, symbol, **kw: {
+        "bar_stale": stale and symbol.name == "BBB",
+    })
+    for stale in (False, True):
+        for tool in (_get_market_scan(), _get_symbols_top_markets()):
+            result = tool(rank_by="tick_volume", universe="visible", limit=1)
+            assert result["data"][0]["symbol"] == ("AAA" if stale else "BBB")
+            assert result["ranking_complete"] is not stale
+
+
+@pytest.mark.parametrize("metric", ["gap_pct", "rsi", "spread_pct"])
+def test_metric_precedence_discloses_displaced_candidates(monkeypatch, scan_prices, metric):
+    monkeypatch.setattr(scan, "_build_market_scan_signal_row", lambda s, **kw: ({
+        "bar_stale": s.name == "BBB", metric: 2 if s.name == "BBB" else 1, "spread_valid": True,
+    }, None))
+    result = _get_market_scan()(rank_by=metric, rank_order="desc", limit=1, quote_usable_only=False)
+    assert result["data"][0]["symbol"] == "AAA"
+    assert not result["ranking_complete"]
+
+
 @pytest.mark.parametrize("invalid", [None, -1, True, 100.75])
 def test_unobserved_tick_counts_do_not_enter_volume_rankings(monkeypatch, scan_prices, invalid):
     def history(symbol, **kwargs):
