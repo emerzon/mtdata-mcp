@@ -1160,9 +1160,21 @@ def run_trade_risk_analyze(  # noqa: C901
         gateway.ensure_connection()
     except MT5ConnectionError as exc:
         return _finish({"error": str(exc)})
-    symbol_error = validation._validate_trading_symbol(gateway, request.symbol)
+    candidate_symbol_info, symbol_error = validation._lookup_trading_symbol(gateway, request.symbol)
     if symbol_error is not None:
         return _finish(symbol_error)
+
+    symbol_info_cache: Dict[str, Any] = {}
+    if request.symbol:
+        symbol_info_cache[request.symbol] = candidate_symbol_info
+
+    def _symbol_info(symbol: str) -> Any:
+        if symbol not in symbol_info_cache:
+            try:
+                symbol_info_cache[symbol] = gateway.symbol_info(symbol)
+            except Exception:
+                symbol_info_cache[symbol] = None
+        return symbol_info_cache[symbol]
 
     def _analyze_risk():  # noqa: C901
         try:
@@ -1229,15 +1241,11 @@ def run_trade_risk_analyze(  # noqa: C901
             total_notional_exposure = 0.0
             total_pending_notional_exposure = 0.0
             notional_items_included = 0
-            symbol_info_cache: Dict[str, Any] = {}
-
             for pos in positions:
                 open_risk_items_total += 1
                 try:
                     symbol_key = str(getattr(pos, "symbol", ""))
-                    if symbol_key not in symbol_info_cache:
-                        symbol_info_cache[symbol_key] = gateway.symbol_info(pos.symbol)
-                    sym_info = symbol_info_cache[symbol_key]
+                    sym_info = _symbol_info(symbol_key)
                     if sym_info is None:
                         risk_calculation_failures.append(
                             {
@@ -1485,9 +1493,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     pending_risk_items_total += 1
                     try:
                         symbol_key = str(getattr(order, "symbol", ""))
-                        if symbol_key not in symbol_info_cache:
-                            symbol_info_cache[symbol_key] = gateway.symbol_info(symbol_key)
-                        sym_info = symbol_info_cache[symbol_key]
+                        sym_info = _symbol_info(symbol_key)
                         if sym_info is None:
                             risk_calculation_failures.append(
                                 {
@@ -2023,17 +2029,6 @@ def run_trade_risk_analyze(  # noqa: C901
                     else:
                         result["analysis_mode"] = "research_geometry"
 
-            candidate_symbol_info = None
-            if (
-                request.symbol
-                and request.entry is not None
-                and request.stop_loss is not None
-            ):
-                try:
-                    candidate_symbol_info = gateway.symbol_info(request.symbol)
-                except Exception:
-                    candidate_symbol_info = None
-
             direction_inference_ambiguous = False
             if (
                 entry_was_omitted
@@ -2285,7 +2280,7 @@ def run_trade_risk_analyze(  # noqa: C901
                 if not request.symbol:
                     return {"error": "symbol is required for position sizing"}
 
-                sym_info = candidate_symbol_info or gateway.symbol_info(request.symbol)
+                sym_info = candidate_symbol_info
                 if sym_info is None:
                     return {"error": f"Symbol {request.symbol} not found"}
 

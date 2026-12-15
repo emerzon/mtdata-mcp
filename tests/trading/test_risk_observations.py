@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -23,6 +24,29 @@ def _analyze(*, positions=(), orders=(), equity=1000., symbol=None, metadata=Tru
 def _position(**overrides):
     row = dict(ticket=42, symbol="BTCUSD", type=0, price_open=100., price_current=100., volume=1., sl=90., tp=120.)
     return SimpleNamespace(**{**row, **overrides})
+
+
+def test_scoped_risk_and_sizing_share_the_validated_symbol_snapshot():
+    lookup = Mock(side_effect=[
+        SimpleNamespace(
+            trade_contract_size=1., trade_tick_size=1., trade_tick_value=2.,
+            volume_min=.1, volume_max=10., volume_step=.1,
+        ),
+        RuntimeError("broker economics changed"),
+    ])
+    gateway = SimpleNamespace(
+        ensure_connection=lambda: None, symbol_info=lookup, symbol_info_tick=lambda _: None,
+        account_info=lambda: SimpleNamespace(equity=10000., currency="USD"),
+        positions_get=lambda **kw: [_position()], orders_get=lambda **kw: [_position(type=2, ticket=9)],
+    )
+    result = run_trade_risk_analyze(TradeRiskAnalyzeRequest(
+        symbol="BTCUSD", direction="long", entry=100., stop_loss=95.,
+        sizing={"risk_pct": .5}, detail="full",
+    ), gateway=gateway)
+    lookup.assert_called_once_with("BTCUSD")
+    assert result["scoped_risk"]["total_risk_currency"] == 40.
+    assert result["trade_evaluation"]["risk_per_lot"] == 10.
+    assert result["position_sizing"]["suggested_volume"] == 5.
 
 
 def test_failed_valuations_are_still_in_scope():

@@ -1214,12 +1214,20 @@ def _validate_basic_protection_levels(
 
 
 def _validate_trading_symbol(gateway: Any, symbol: Optional[str]) -> Optional[Dict[str, Any]]:
+    _, error = _lookup_trading_symbol(gateway, symbol)
+    return error
+
+
+def _lookup_trading_symbol(
+    gateway: Any, symbol: Optional[str],
+) -> tuple[Any, Optional[Dict[str, Any]]]:
+    """Return the broker metadata that established the symbol's existence."""
     symbol_value = str(symbol or "").strip()
     if not symbol_value:
-        return None
+        return None, None
     symbol_info = getattr(gateway, "symbol_info", None)
     if not callable(symbol_info):
-        return None
+        return None, None
     try:
         info = symbol_info(symbol_value)
         if info is None:
@@ -1227,10 +1235,10 @@ def _validate_trading_symbol(gateway: Any, symbol: Optional[str]) -> Optional[Di
             if callable(symbol_select) and symbol_select(symbol_value, True):
                 info = symbol_info(symbol_value)
     except Exception:
-        return None
+        return None, None
     if info is not None:
-        return None
-    return {
+        return info, None
+    return None, {
         "success": False,
         "error": f"Symbol '{symbol_value}' was not found by MT5.",
         "error_code": "symbol_not_found",
