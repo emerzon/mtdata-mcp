@@ -15,8 +15,8 @@ from ..shared.schema import (
     IndicatorNameLiteral,
 )
 from ..utils.coercion import exact_integer
+from ..utils.indicators import candle_indicator_limitation, indicator_engine_provenance
 from ..utils.indicators import clean_help_text as _clean_help_text
-from ..utils.indicators import indicator_engine_provenance
 from ..utils.indicators import list_ta_indicators as _list_ta_indicators
 from ..utils.utils import _table_from_rows
 from ._mcp_instance import mcp
@@ -516,6 +516,8 @@ def _indicator_usage_metadata(
     context: Dict[str, Any],
 ) -> Dict[str, Any]:
     lname = str(name or "").strip().lower()
+    if limitation := candle_indicator_limitation(lname):
+        return {"compact_spec": None, "cli_supported": False, "note": limitation}
     if lname == "cdl_pattern":
         return {
             "compact_spec": None,
@@ -810,6 +812,12 @@ def indicators_list(  # noqa: C901
                     ],
                 )
             result["detail"] = detail_mode
+            limitations = {
+                item["name"]: note for item in items
+                if (note := candle_indicator_limitation(item["name"]))
+            }
+            if limitations:
+                result["candle_feature_limitations"] = limitations
             if style_q:
                 result["trading_style"] = style_q
                 heuristic_matches = int(

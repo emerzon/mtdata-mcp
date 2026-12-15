@@ -43,6 +43,21 @@ _TA_PERIOD_PARAMETER_NAMES = frozenset(
     }
 )
 _TA_LENGTH_ALIASES = ("period", "timeperiod", "window")
+_CANDLE_INDICATOR_LIMITS = {
+    "beta": "Requires a separate benchmark series.",
+    "correl": "Requires a separate benchmark series.",
+    "long_run": "Requires two input series for the fast and slow signals.",
+    "short_run": "Requires two input series for the fast and slow signals.",
+    "tsignals": "Requires an input trend series.",
+    "xsignals": "Requires an input signal series and crossing levels.",
+    "ma": "Select a specific moving average such as sma(20) or ema(20).",
+    "vp": "Produces price bins rather than candle rows. Use volume_profile_levels.",
+}
+
+
+def candle_indicator_limitation(name: str) -> Optional[str]:
+    """Explain why a backend catalog entry cannot be applied to one candle frame."""
+    return _CANDLE_INDICATOR_LIMITS.get(name.strip().lower())
 
 
 def _canonicalize_ta_period_kwargs(
@@ -597,6 +612,8 @@ def _prepare_ta_indicator_parameters(
 ) -> tuple[Any, Dict[str, inspect.Parameter], Dict[str, Any]]:
     """Bind and validate explicit parameters without invoking an indicator."""
     lname = _normalize_ta_indicator_name(indicator)
+    if limitation := candle_indicator_limitation(lname):
+        raise ValueError(f"Indicator '{lname}' is unavailable for candle features. {limitation}")
     func = getattr(pta, lname, None)
     if not callable(func):
         raise ValueError(_format_unknown_ta_indicators_error([lname]))
