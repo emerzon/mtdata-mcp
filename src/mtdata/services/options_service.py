@@ -604,14 +604,17 @@ def _to_numeric(
 def _extract_expiration_epochs(payload: Dict[str, Any]) -> List[int]:
     expiration_epochs = payload.get("expirationDates", [])
     if not isinstance(expiration_epochs, list):
-        expiration_epochs = []
-    return sorted(
-        {
-            _to_numeric(value, int, 0)
-            for value in expiration_epochs
-            if isinstance(value, (int, float))
-        }
-    )
+        return []
+    by_date: dict[str, int] = {}
+    for value in expiration_epochs:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if not 0 < value < 1e11 or int(value) != value:
+            continue
+        epoch = int(value)
+        day = _epoch_to_ymd(epoch)
+        by_date[day] = min(by_date.get(day, epoch), epoch)
+    return sorted(by_date.values())
 
 
 def _epoch_to_ymd(epoch: int) -> str:
@@ -1336,12 +1339,19 @@ def _extract_tradier_expiration_dates(payload: Dict[str, Any]) -> List[str]:
     elif isinstance(expirations, list):
         date_values = expirations
     if isinstance(date_values, str):
-        values = [date_values]
+        values = [date_values.strip()]
     elif isinstance(date_values, list):
         values = [str(value).strip() for value in date_values]
     else:
         values = []
-    return sorted(value for value in values if value)
+    valid = set()
+    for value in values:
+        try:
+            if _dt.date.fromisoformat(value).isoformat() == value:
+                valid.add(value)
+        except ValueError:
+            continue
+    return sorted(valid)
 
 
 def _extract_tradier_quote(payload: Dict[str, Any]) -> Dict[str, Any]:
