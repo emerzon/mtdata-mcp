@@ -60,3 +60,30 @@ def test_provider_slice_and_individual_contracts_must_match_selected_expiration(
         option_type="call", min_open_interest=0, min_volume=0, underlying_price=100, expiration="2023-11-14",
     )
     assert contracts == []
+
+
+def test_tradier_close_does_not_borrow_last_trade_timestamp(monkeypatch):
+    monkeypatch.setattr(options, "_fetch_tradier_expirations_payload", lambda *_: {
+        "expirations": {"date": "2026-12-18"},
+    })
+    monkeypatch.setattr(options, "_fetch_tradier_quote_payload", lambda *_: {
+        "quotes": {"quote": {"last": float("inf"), "close": 104, "trade_date": 1700000000}},
+    })
+    result = options._get_tradier_options_expirations("AAPL")
+    assert result["underlying_price"] == 104
+    assert result["underlying_price_source"] == "tradier_close"
+    assert result["underlying_as_of"] is None
+    assert result["underlying_data_stale"] is None
+
+
+@pytest.mark.parametrize("spot", [True, float("inf"), -1, None])
+def test_missing_underlying_cannot_imply_moneyness(monkeypatch, spot):
+    result = _yahoo_chain(monkeypatch, [{"calls": [{"strike": 90}]}], spot=spot)
+    assert result["underlying_price"] is None
+    assert "moneyness_pct" not in result["options"][0]
+    assert result["options"][0]["in_the_money"] is None
+    row, = options._normalize_tradier_options(
+        [{"option_type": "call", "strike": 90}],
+        option_type="call", min_open_interest=0, min_volume=0, underlying_price=spot,
+    )
+    assert row["in_the_money"] is None

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from ..bootstrap.settings import options_data_config
-from ..utils.coercion import coerce_finite_float as _finite_option_quote
+from ..utils.coercion import coerce_finite_float
 from ..utils.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,21 @@ class _OptionsRateLimitError(ValueError):
         super().__init__(f"{provider} options provider rate limit exceeded.{retry_text}")
 
 
+def _finite_option_quote(value: Any) -> Optional[float]:
+    return None if isinstance(value, bool) else coerce_finite_float(value)
+
+
+def _positive_price(value: Any) -> Optional[float]:
+    price = _finite_option_quote(value)
+    return price if price is not None and price > 0 else None
+
+
+def _underlying_price(provider: str, quote: Dict[str, Any]) -> Optional[float]:
+    if provider == "yahoo":
+        return _positive_price(quote.get("regularMarketPrice"))
+    return _positive_price(quote.get("last")) or _positive_price(quote.get("close"))
+
+
 def _options_quote_metadata(
     provider: str,
     quote: Optional[Dict[str, Any]] = None,
@@ -96,6 +111,11 @@ def _options_quote_metadata(
         timestamp_value = quote.get("regularMarketTime")
         price_source = "yahoo_regular_market_price"
         price_session = "regular_market"
+    elif _positive_price(quote.get("last")) is None and _positive_price(quote.get("close")) is not None:
+        # The last trade clock cannot establish the age of a closing price.
+        timestamp_value = None
+        price_source = "tradier_close"
+        price_session = "provider_reported_close"
     else:
         timestamp_value = quote.get("trade_date") or quote.get("last_trade_date")
         price_source = "tradier_last"
@@ -724,15 +744,7 @@ def _options_expirations_unavailable_payload(
     """Return a typed failure when a provider resolves no listed expirations."""
     symbol_norm = str(symbol).upper().strip()
     quote = quote if isinstance(quote, dict) else {}
-    price_key = "regularMarketPrice" if provider == "yahoo" else "last"
-    underlying_price = _to_numeric(
-        quote.get(price_key) or quote.get("close"),
-        float,
-        float("nan"),
-        field_name=f"quote.{price_key}",
-    )
-    if underlying_price != underlying_price:
-        underlying_price = None
+    underlying_price = _underlying_price(provider, quote)
     remediation = (
         "Verify the provider-specific underlier symbol and retry, or use a "
         "different supported options provider."
@@ -1617,10 +1629,7 @@ def _normalize_tradier_options(
     expiration: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    try:
-        underlying = float(underlying_price)
-    except Exception:
-        underlying = float("nan")
+    underlying = _positive_price(underlying_price)
     observed_epoch = float(_time.time())
     for row in rows:
         if expiration and not _matches_expiration(row.get("expiration_date"), expiration):
@@ -1642,8 +1651,8 @@ def _normalize_tradier_options(
         if implied_volatility in (None, ""):
             implied_volatility = greeks.get("mid_iv")
         mapped_greeks = _greeks_contract_fields(_tradier_greeks_fields(greeks))
-        in_the_money = False
-        if underlying == underlying:
+        in_the_money = None
+        if underlying is not None:
             if side == "call":
                 in_the_money = float(strike) < underlying
             elif side == "put":
@@ -1676,7 +1685,7 @@ def _normalize_tradier_options(
                 float("nan"),
                 field_name="implied_volatility",
             ),
-            "in_the_money": bool(in_the_money),
+            "in_the_money": in_the_money,
             "last_trade_epoch": last_trade_epoch,
             "currency": currency,
             **_option_contract_market_metadata(
@@ -1932,7 +1941,7 @@ def _options_chain_payload(
     symbol: str,
     expiration: str,
     expiration_status: str,
-    underlying_price: float,
+    underlying_price: Optional[float],
     currency: Any,
     expirations: List[str],
     available: List[Dict[str, Any]],
@@ -2041,12 +2050,7 @@ def _get_tradier_options_expirations(symbol: str) -> Dict[str, Any]:
         **_options_underlying_metadata("tradier", quote),
         **_options_catalog_metadata(),
         "symbol": symbol_norm,
-        "underlying_price": _to_numeric(
-            quote.get("last") or quote.get("close"),
-            float,
-            float("nan"),
-            field_name="quote.last",
-        ),
+        "underlying_price": _underlying_price("tradier", quote),
         "currency": quote.get("currency") or "USD",
         "expirations": expirations,
         "expiration_count": int(len(expirations)),
@@ -2096,12 +2100,7 @@ def _get_tradier_options_chain(
         quote = _extract_tradier_quote(_fetch_tradier_quote_payload(symbol_norm))
     except Exception:
         quote = {}
-    underlying_price = _to_numeric(
-        quote.get("last") or quote.get("close"),
-        float,
-        float("nan"),
-        field_name="quote.last",
-    )
+    underlying_price = _underlying_price("tradier", quote)
     rows = _extract_tradier_option_rows(
         _fetch_tradier_chain_payload(symbol_norm, chosen_expiry)
     )
@@ -2171,12 +2170,7 @@ def _get_yahoo_options_expirations(symbol: str) -> Dict[str, Any]:
         **_options_underlying_metadata("yahoo", quote),
         **_options_catalog_metadata(),
         "symbol": str(symbol).upper().strip(),
-        "underlying_price": _to_numeric(
-            quote.get("regularMarketPrice"),
-            float,
-            float("nan"),
-            field_name="quote.regularMarketPrice",
-        ),
+        "underlying_price": _underlying_price("yahoo", quote),
         "currency": quote.get("currency"),
         "expirations": expirations,
         "expiration_count": int(len(expirations)),
@@ -2287,7 +2281,7 @@ def _get_yahoo_options_chain(
                     float("nan"),
                     field_name="impliedVolatility",
                 ),
-                "in_the_money": bool(row.get("inTheMoney", False)),
+                "in_the_money": row.get("inTheMoney") if isinstance(row.get("inTheMoney"), bool) else None,
                 "last_trade_epoch": last_trade_epoch,
                 "currency": row.get("currency"),
                 **_option_contract_market_metadata(
@@ -2309,12 +2303,7 @@ def _get_yahoo_options_chain(
 
     calls = _norm(calls_raw, "call") if option_type in {"call", "both"} else []
     puts = _norm(puts_raw, "put") if option_type in {"put", "both"} else []
-    underlying_price = _to_numeric(
-        quote.get("regularMarketPrice"),
-        float,
-        float("nan"),
-        field_name="quote.regularMarketPrice",
-    )
+    underlying_price = _underlying_price("yahoo", quote)
     available = calls + puts
     available, combined, extra_filters = _select_option_page(
         available,
