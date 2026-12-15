@@ -1874,13 +1874,19 @@ def _apply_indicator_stage(
     suffix = str((spec or {}).get("suffix") or "_dn")
     denoised_sources = {
         column: df[f"{column}{suffix}"].copy()
-        for column in ("open", "high", "low", "close", "volume", "tick_volume")
+        for column in ("open", "high", "low", "close", "real_volume", "volume", "tick_volume")
         if column in df.columns and f"{column}{suffix}" in added
     }
     original_sources = {
         column: df[column].copy() for column in denoised_sources
     }
+    filtered = set(denoised_sources) | overwritten
+    # An explicitly transformed volume alias is now its own input. Otherwise
+    # the broker tick series takes precedence over its stale synthetic copy.
+    filtered_alias = "volume" in filtered and df.attrs.get("volume_source") == "tick_volume"
     try:
+        if filtered_alias:
+            df.attrs.pop("volume_source")
         for column, values in denoised_sources.items():
             df[column] = values
         columns_before = {str(column) for column in df.columns}
@@ -1888,6 +1894,8 @@ def _apply_indicator_stage(
             str(column) for column in _apply_ta_indicators(df, ti_spec)
         ]
     finally:
+        if filtered_alias and "volume" not in overwritten:
+            df.attrs["volume_source"] = "tick_volume"
         for column, values in original_sources.items():
             df[column] = values
     created_columns = [
@@ -1896,7 +1904,6 @@ def _apply_indicator_stage(
     ti_cols = list(dict.fromkeys([*reported_columns, *created_columns]))
     inputs = df.attrs.get("indicator_inputs", {})
     display_names = _normalize_indicator_columns_for_display(df, ti_cols)
-    filtered = set(denoised_sources) | overwritten
     affected = {
         display for column, display in zip(ti_cols, display_names)
         if filtered.intersection(inputs.get(column, filtered))

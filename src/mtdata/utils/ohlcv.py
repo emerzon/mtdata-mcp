@@ -67,6 +67,14 @@ def select_bar_volume(
     return None, None
 
 
+def select_ohlcv_volume(frame: pd.DataFrame) -> tuple[str | None, pd.Series | None]:
+    """Use traded volume first and ignore synthetic copies of broker tick counts."""
+    sources = ("real_volume", "volume", "tick_volume")
+    if frame.attrs.get("volume_source") == "tick_volume" and "tick_volume" in frame:
+        sources = ("real_volume", "tick_volume")
+    return select_bar_volume(frame, sources)
+
+
 def validate_and_clean_ohlcv_frame(
     df: pd.DataFrame,
     *,

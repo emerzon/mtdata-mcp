@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..ohlcv import observed_real
+from ..ohlcv import observed_real, select_ohlcv_volume
 from . import filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
 from .parameters import validate_counts, validate_scalars, validate_selection
@@ -316,10 +316,9 @@ def _expand_column_selection(cols: Any, df: pd.DataFrame) -> List[str]:
             name for name in ("open", "high", "low", "close") if name in df.columns
         ]
         if selection in _COLUMN_ALIASES_OHLCV:
-            if "volume" in df.columns:
-                selected.append("volume")
-            elif "tick_volume" in df.columns:
-                selected.append("tick_volume")
+            source, _ = select_ohlcv_volume(df)
+            if source:
+                selected.append(source)
         return selected if selected else list(_DENOISE_BASE_DEFAULTS["columns"])
     try:
         return [

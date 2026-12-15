@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple, get_args
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
-from .ohlcv import observed_volume, select_bar_volume
+from .ohlcv import observed_volume, select_ohlcv_volume
 
 try:
     import pandas_ta_classic as pta
@@ -21,7 +21,6 @@ except ModuleNotFoundError as exc:
 
 
 _INDICATOR_SERIES_NAMES = ("open", "open_", "high", "low", "close", "volume")
-_VOLUME_SOURCE_COLUMNS = ("real_volume", "volume", "tick_volume")
 logger = logging.getLogger(__name__)
 _DEFAULT_TOKEN_RE = r"(?:'[^']*'|\"[^\"]*\"|True|False|None|null|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_]*)"
 _DEFAULT_MISSING = object()
@@ -472,7 +471,7 @@ def _resolve_indicator_volume_series(
     *,
     record_source: bool = True,
 ) -> Optional[pd.Series]:
-    source, volumes = select_bar_volume(df, _VOLUME_SOURCE_COLUMNS)
+    source, volumes = select_ohlcv_volume(df)
     if record_source and source is not None:
         df.attrs["indicator_volume_source"] = source
     return volumes

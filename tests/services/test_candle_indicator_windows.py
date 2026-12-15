@@ -239,3 +239,31 @@ def test_filtering_an_unused_column_does_not_relabel_raw_indicators():
     assert result["indicator_input"] == "raw_ohlcv"
     assert result["indicator_columns"] == ["sma_5"]
     assert "indicator_column_suffix" not in result
+
+
+@pytest.mark.parametrize("keep", [True, False])
+@pytest.mark.parametrize("target,has_trades,source", [
+    ("real_volume", True, "real_volume"), ("tick_volume", False, "tick_volume"),
+    ("volume", False, "volume"), ("ohlcv", True, "real_volume"), ("ohlcv", False, "tick_volume"),
+])
+def test_vwap_uses_the_filtered_volume_series_even_with_a_synthetic_alias(target, has_trades, source, keep, monkeypatch):
+    from datetime import timezone
+
+    from mtdata.utils import time as time_utils
+
+    monkeypatch.setattr(time_utils, "_broker_calendar_timezone", lambda at: timezone.utc)
+    bars = pd.DataFrame.from_records(_history(12))
+    bars["tick_volume"] = [1] * 11 + [200]
+    bars["real_volume"] = [2, 10, 1, 9] * 3 if has_trades else 0
+    result, _ = _fetch(
+        bars.to_records(index=False), limit=1, indicators="vwap,sma(3)",
+        denoise={"method": "sma", "window": 3, "columns": target, "keep_original": keep},
+    )
+    assert result.get("success"), result
+    weights = bars.real_volume if has_trades else bars.tick_volume
+    prices = bars.close.rolling(3, min_periods=1).mean() if target == "ohlcv" else bars.close
+    expected = np.average(prices, weights=weights.rolling(3, min_periods=1).mean())
+    row = result["data"][-1]
+    assert row["vwap_d_dn" if keep else "vwap_d"] == pytest.approx(expected)
+    assert ("sma_3_dn" in row) == (keep and target == "ohlcv")
+    assert result["meta"]["diagnostics"]["indicators"]["volume_source"] == source
