@@ -184,3 +184,23 @@ def test_stacked_windows_include_history_for_both_rolling_operations(stage):
     assert read.call_args.args[4] >= 99 + 29
     expected = pd.Series(rates["close"]).rolling(30).mean().rolling(100).mean().iloc[-1]
     assert result["data"][0]["sma_30_dn"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("spec", ["rsi(14)", "rsi(talib=false)", "sma(20,false)", "vwap"])
+def test_native_candle_backend_is_independent_of_installed_optional_packages(spec):
+    result, _ = _fetch(_history(), indicators=spec, limit=5)
+    assert result["indicator_engine"]["effective_backend"] == "pandas-ta-classic"
+
+
+def test_requested_talib_backend_is_required_and_reported(monkeypatch):
+    from mtdata.utils.indicators import pta
+
+    if candles.indicator_engine_provenance()["talib"]["available"]:
+        result, _ = _fetch(_history(), indicators="rsi(14),sma(10,true)", limit=5)
+        assert result.get("success"), result
+        assert result["indicator_engine"]["effective_backend"] == "pandas-ta-classic+talib"
+    monkeypatch.setitem(pta.Imports, "talib", False)
+    result, read = _fetch(_history(), indicators="rsi(talib=true)", limit=5)
+    assert result["error_code"] == "invalid_indicator_parameter"
+    assert "TA-Lib is unavailable" in result["error"]
+    read.assert_not_called()

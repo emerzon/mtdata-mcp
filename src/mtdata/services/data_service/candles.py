@@ -2917,6 +2917,7 @@ def fetch_candles(  # noqa: C901
         )
 
         # Optionally reduce number of rows for readability/output size
+        uses_talib = df.attrs.get("indicator_uses_talib") is True
         original_rows = len(df)
         simplify_eff = _normalize_simplify_spec(simplify, limit=limit, fallback_rows=original_rows)
         df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, simplify_eff if simplify_eff is not None else simplify)
@@ -3158,7 +3159,7 @@ def fetch_candles(  # noqa: C901
             if spec_text:
                 payload["indicators_spec"] = spec_text
         if ti_spec:
-            payload["indicator_engine"] = indicator_engine_provenance()
+            payload["indicator_engine"] = indicator_engine_provenance(uses_talib=uses_talib)
         if price_indicator_cols and price_digits > 0:
             rounding_meta = {
                 "price_columns": price_indicator_cols,

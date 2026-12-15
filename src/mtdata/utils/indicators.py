@@ -302,7 +302,7 @@ def list_ta_indicators(*, detailed: bool = False) -> List[Dict[str, Any]]:
     return copy.deepcopy(list(_list_ta_indicators_cached(bool(detailed))))
 
 
-def indicator_engine_provenance() -> Dict[str, Any]:
+def indicator_engine_provenance(*, uses_talib: bool = False) -> Dict[str, Any]:
     """Return compact pandas-ta / TA-Lib provenance for candle indicator output."""
     from importlib import metadata as importlib_metadata
 
@@ -318,7 +318,7 @@ def indicator_engine_provenance() -> Dict[str, Any]:
     try:
         import talib  # type: ignore
 
-        talib_available = True
+        talib_available = bool(pta.Imports.get("talib"))
         talib_version = getattr(talib, "__version__", None)
         if not talib_version:
             try:
@@ -332,7 +332,7 @@ def indicator_engine_provenance() -> Dict[str, Any]:
         "pandas_ta": {"name": library_name, "version": library_version},
         "talib": {"available": talib_available, "version": talib_version},
         "effective_backend": (
-            "pandas-ta-classic+talib" if talib_available else "pandas-ta-classic"
+            "pandas-ta-classic+talib" if uses_talib and talib_available else "pandas-ta-classic"
         ),
     }
 
@@ -683,6 +683,8 @@ def _prepare_ta_indicator_parameters(
         if not boolean and isinstance(value, bool):
             raise ValueError(f"Indicator '{lname}' parameter '{name}' requires a number, not a boolean.")
 
+    if explicit.get("talib") is True and not indicator_engine_provenance()["talib"]["available"]:
+        raise ValueError(f"Indicator '{lname}' requested talib=true, but TA-Lib is unavailable.")
     offset = explicit.get("offset", 0)
     if offset < 0 or int(offset) != offset:
         raise ValueError(f"Indicator '{lname}' offset must be a nonnegative whole number of bars; negative offsets require future data.")
@@ -860,6 +862,10 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
     finally:
         if original_index is not None:
             df.index = original_index
+    df.attrs["indicator_uses_talib"] = any(
+        explicit.get("talib") is True or (name == "cdl_pattern" and pta.Imports.get("talib"))
+        for name, _, _, explicit in prepared_specs
+    )
     return added_cols
 
 _RECURSIVE_WARMUP_MULTIPLIER = 25
