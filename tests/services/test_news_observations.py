@@ -126,3 +126,32 @@ def test_only_measured_cosines_participate_in_reranking(monkeypatch):
     assert svc._apply_embedding_rerank(items, context)
     assert [item for item in items if item.metadata.get("embedding_used")] == [items[5]]
     assert all(item.relevance_score == 2 for item in items)
+
+
+def test_failed_market_context_does_not_discard_the_calendar(monkeypatch):
+    def unavailable():
+        raise TimeoutError("forex timeout")
+
+    monkeypatch.setattr(svc, "get_forex_performance", unavailable)
+    monkeypatch.setattr(svc, "get_economic_calendar", lambda **kw: {"success": True, "items": [
+        {"event": "CPI", "date": "2099-01-01T14:00:00Z", "ticker": "USD"},
+    ]})
+    source = svc.FinvizNewsSource()
+    context = svc.InstrumentContext("EURUSD", "forex", "EUR", "USD", (), ())
+    assert [item.title for item in source.fetch_related_candidates(context, 10)] == ["CPI (USD)"]
+    assert source.endpoint_errors["market_context"]["retryable"] is True
+
+
+def test_failed_alias_lookup_is_not_evidence_of_an_unknown_symbol(monkeypatch):
+    def fetch(candidate, **kw):
+        if candidate == "BRK-B":
+            raise TimeoutError("timeout")
+        return {"success": False, "error": "symbol not found"}
+
+    monkeypatch.setattr(svc, "get_stock_news", fetch)
+    context = svc.InstrumentContext("BRK.B", "equity", "BRK", None, (), ())
+    for aliases in (["BRK.B", "BRK-B"], ["BRK-B", "BRK.B"]):
+        monkeypatch.setattr(svc, "_build_equity_symbol_candidates", lambda context: aliases)
+        source = svc.FinvizNewsSource()
+        assert source._fetch_direct_equity_news(context, 10) == []
+        assert source.endpoint_errors["related_news"]["retryable"] is True

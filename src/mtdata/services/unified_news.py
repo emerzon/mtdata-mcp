@@ -1855,12 +1855,20 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
         items: List[NewsItem] = []
         if context.asset_class == "equity":
             items.extend(self._fetch_direct_equity_news(context, limit))
-        if context.asset_class == "crypto":
-            items.extend(self._fetch_market_snapshots(get_crypto_performance(), context, rows_key="coins", market="crypto"))
-        elif context.asset_class == "forex":
-            items.extend(self._fetch_market_snapshots(get_forex_performance(), context, rows_key="pairs", market="forex"))
-        elif context.asset_class in {"commodity", "index"}:
-            items.extend(self._fetch_market_snapshots(get_futures_performance(), context, rows_key="futures", market="futures"))
+        markets = {
+            "crypto": (get_crypto_performance, "coins", "crypto"),
+            "forex": (get_forex_performance, "pairs", "forex"),
+            "commodity": (get_futures_performance, "futures", "futures"),
+            "index": (get_futures_performance, "futures", "futures"),
+        }
+        if context.asset_class in markets:
+            fetch, rows_key, market = markets[context.asset_class]
+            try:
+                payload = fetch()
+                self._record_endpoint_error("market_context", payload)
+                items.extend(self._fetch_market_snapshots(payload, context, rows_key=rows_key, market=market))
+            except Exception as exc:
+                self._record_endpoint_exception("market_context", exc)
         items.extend(self.fetch_calendar_candidates(limit))
         return items
 
@@ -1869,15 +1877,15 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
         if not candidates:
             return []
 
-        attempted_candidates = 0
         unavailable_candidates = 0
+        succeeded = False
         for candidate in candidates:
             try:
                 result = get_stock_news(candidate, limit=limit, page=1)
-            except Exception:
+            except Exception as exc:
                 logger.exception("Error fetching direct Finviz equity news for %s via %s", context.symbol, candidate)
+                self._record_endpoint_exception("related_news", exc)
                 continue
-            attempted_candidates += 1
             if not result.get("success"):
                 error_text = _safe_text(result.get("error")).lower()
                 if (
@@ -1885,8 +1893,13 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                     or "not a finviz-supported symbol" in error_text
                 ):
                     unavailable_candidates += 1
+                    if "related_news" in self.endpoint_errors:
+                        continue
+                self._record_endpoint_error("related_news", result)
                 continue
 
+            succeeded = True
+            self._record_endpoint_success("related_news")
             out: List[NewsItem] = []
             for rank, item in enumerate(result.get("news", [])):
                 metadata: Dict[str, Any] = {
@@ -1911,11 +1924,9 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             if out:
                 return out
 
-        if (
-            attempted_candidates > 0
-            and unavailable_candidates == attempted_candidates
-            and not context.metadata_hints
-        ):
+        if succeeded:
+            self._record_endpoint_success("related_news")
+        if unavailable_candidates == len(candidates) and not context.metadata_hints:
             raise NewsSymbolUnavailableError(
                 f"Symbol '{context.symbol}' was not found by the equity news provider."
             )
