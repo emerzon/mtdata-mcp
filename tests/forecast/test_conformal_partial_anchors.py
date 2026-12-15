@@ -184,3 +184,32 @@ def test_confirmed_interval_does_not_override_failed_history_policy():
     assert context["direction_actionable"] is False
     assert context["direction_suppressed_reason"] == "forecast_history_policy_not_met"
     assert result["signal_status"] == "not_actionable"
+
+
+@pytest.mark.parametrize("top, method", [
+    ({"status": "partial"}, {}), ({"anchor_tests_failed": 1}, {}),
+    ({"anchor_tests_succeeded": 29}, {}), ({}, {"num_tests": 29}),
+    ({}, {"failed_tests": 1}), ({}, {"successful_tests": 29}), ({}, {"complete_success": False}),
+])
+def test_complete_looking_paths_cannot_override_failed_anchor_evidence(top, method):
+    details = [{"forecast": [100], "actual": [102]}] * 30
+    result = run_forecast_conformal_intervals(
+        ForecastConformalIntervalsRequest(symbol="EURUSD", horizon=1, steps=30),
+        backtest_impl=lambda **kw: {**top, "results": {"theta": {**method, "details": details}}},
+        forecast_impl=lambda **kw: {"forecast_price": [105], "last_price": 100},
+    )
+    assert result["calibration_complete"] is False
+    assert result["ci_available"] is False
+    assert result["forecast_vs_last_price"]["direction_actionable"] is False
+    assert "0 of 30" not in str(result["warnings"])
+
+
+@pytest.mark.parametrize("count", [True, 30.1, "30.000000000000001", -1])
+def test_invalid_anchor_totals_are_not_rounded_to_observed_coverage(count):
+    details = [{"forecast": [100], "actual": [102]}] * 30
+    with pytest.raises(ForecastError, match="num_tests"):
+        run_forecast_conformal_intervals(
+            ForecastConformalIntervalsRequest(symbol="EURUSD", horizon=1, steps=30),
+            backtest_impl=lambda **kw: {"results": {"theta": {"num_tests": count, "details": details}}},
+            forecast_impl=lambda **kw: {"forecast_price": [105]},
+        )

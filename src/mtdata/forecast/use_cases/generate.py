@@ -57,6 +57,7 @@ from mtdata.shared.execution_logging import (
     log_operation_start,
 )
 from mtdata.utils.coercion import coerce_finite_float as _finite_float
+from mtdata.utils.coercion import exact_integer
 
 logger = logging.getLogger("mtdata.forecast.use_cases")
 
@@ -247,7 +248,7 @@ def _conformal_calibration_residuals(
     *,
     horizon: int,
     requested_steps: int,
-    declared_tests: Any,
+    declared_tests: int,
 ) -> tuple[List[List[float]], int, int, int]:
     residuals: List[List[float]] = [[] for _ in range(horizon)]
     for detail in details:
@@ -265,17 +266,20 @@ def _conformal_calibration_residuals(
             for step, error in enumerate(errors):
                 residuals[step].append(error)
 
-    declared_tests_value = _finite_float(declared_tests)
-    planned = max(
-        int(requested_steps),
-        int(round(declared_tests_value))
-        if declared_tests_value is not None
-        else 0,
-        len(details),
-    )
+    planned = max(requested_steps, declared_tests, len(details))
     succeeded = len(residuals[0])
     failed = max(0, planned - succeeded)
     return residuals, planned, succeeded, failed
+
+
+def _declared_anchor_count(source: Dict[str, Any], key: str, default: int) -> int:
+    try:
+        count = exact_integer(source.get(key, default))
+        if count >= 0:
+            return count
+    except ValueError:
+        pass
+    raise ForecastError(f"Invalid calibration anchor count: {key}")
 
 
 def _leave_one_out_conformal_coverage(
@@ -621,8 +625,9 @@ def run_forecast_conformal_intervals(
             params_per_method={method: dict(request.params or {})},
             detail="full",
         ))
-        res = bt.get("results", {}).get(method)
-        if not res or not res.get("details"):
+        results = bt.get("results") if isinstance(bt, dict) else None
+        res = results.get(method) if isinstance(results, dict) else None
+        if not isinstance(res, dict) or not isinstance(res.get("details"), list) or not res["details"]:
             raise ForecastError(
                 "Residual-quantile interval calibration failed: no backtest details"
             )
@@ -630,6 +635,8 @@ def run_forecast_conformal_intervals(
         # Build per-step residuals |y_hat_i - y_i|.
         fh = int(request.horizon)
         details = res["details"]
+        declared = _declared_anchor_count(res, "num_tests", len(details))
+        planned = _declared_anchor_count(bt, "anchor_tests_planned", declared)
         (
             errs,
             calibration_anchor_tests_planned,
@@ -639,9 +646,17 @@ def run_forecast_conformal_intervals(
             details,
             horizon=fh,
             requested_steps=int(request.steps),
-            declared_tests=res.get("num_tests"),
+            declared_tests=max(declared, planned),
         )
-        calibration_complete = calibration_anchor_tests_failed == 0
+        calibration_complete = (
+            calibration_anchor_tests_failed == 0
+            and calibration_anchor_tests_succeeded == request.steps == declared == planned
+            and has_complete_forecast_backtest_coverage(bt)
+            and has_complete_forecast_backtest_coverage(res)
+            and _declared_anchor_count(res, "successful_tests", declared) == declared
+            and _declared_anchor_count(bt, "anchor_tests_succeeded", planned) == planned
+            and _declared_anchor_count(bt, "anchor_tests_failed", 0) == 0
+        )
         required_points = required_calibration_points(request.ci_alpha)
         import numpy as _np
 
@@ -681,6 +696,8 @@ def run_forecast_conformal_intervals(
             raise ForecastError(
                 "Residual-quantile interval calibration failed: no complete finite residual paths"
             )
+        if not has_complete_forecast_backtest_coverage(out):
+            raise ForecastError("Current point forecast failed or was incomplete")
         yhat = finite_forecast_array(out.get("forecast_price"), (fh,))
         if yhat is None or not matches_forecast_horizon(out, fh) or out.get("truncated"):
             raise ForecastError(f"Expected a point forecast of exactly {fh} finite prices")
@@ -816,7 +833,7 @@ def run_forecast_conformal_intervals(
                 "diagnostic only and are not true conformal prediction intervals."
             )
             _append_forecast_warning(result, sample_warning)
-        if not calibration_complete:
+        if calibration_anchor_tests_failed:
             anchor_warning = (
                 f"Residual calibration is incomplete: "
                 f"{calibration_anchor_tests_failed} of "
@@ -824,6 +841,12 @@ def run_forecast_conformal_intervals(
                 "produce a complete finite forecast path. Bounds are diagnostic only."
             )
             _append_forecast_warning(result, anchor_warning)
+        elif not calibration_complete:
+            _append_forecast_warning(
+                result,
+                "Backtest status or anchor counts do not confirm the requested calibration window. "
+                "Bounds are diagnostic only.",
+            )
         if result.get("coverage_status") == "below_nominal_target":
             coverage_warning = (
                 f"Empirical coverage {float(empirical_coverage):.3f} is below the "
