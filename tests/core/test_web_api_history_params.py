@@ -17,6 +17,16 @@ def test_history_timestamp_format_defaults_to_iso_utc() -> None:
     assert parameter.default == "iso_utc"
 
 
+def test_wavelet_catalog_only_offers_discrete_denoising_families():
+    pywt = pytest.importorskip("pywt")
+    response = web_api.get_wavelets()
+    assert response["available"]
+    assert set(response["wavelets"]) == set(pywt.wavelist(kind="discrete"))
+    assert set(response["families"]) == set(response["by_family"])
+    assert all(response["by_family"].values())
+    assert {name for names in response["by_family"].values() for name in names} == set(response["wavelets"])
+
+
 @pytest.mark.parametrize("method,params", [
     ("sma", "window=3.5"), ("ema", '{"alpha":true}'), ("ema", "lenght=3"),
     ("kalman", '{"params":{"q":1,"process_var":2}}'), ("sma", "columns=close,window=-1"),

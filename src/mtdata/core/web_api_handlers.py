@@ -368,31 +368,36 @@ def get_wavelets_response() -> Dict[str, Any]:
         families = list(pywt.families())  # type: ignore[attr-defined]
     except Exception:
         families = []
+    # PyWavelets ignores kind= when a family is specified. Intersect family
+    # listings with the global discrete catalog used by both denoisers.
+    try:
+        discrete = list(pywt.wavelist(kind="discrete"))
+    except Exception:
+        discrete = None
     by_family: Dict[str, List[str]] = {}
-    flat: List[str] = []
-    if families:
-        for family in families:
-            names: List[str] = []
-            try:
-                names = list(pywt.wavelist(family))  # type: ignore[attr-defined]
-            except Exception:
-                try:
-                    names = list(pywt.wavelist(family, kind="discrete"))  # type: ignore[attr-defined]
-                except Exception:
-                    names = []
-            by_family[family] = names
-            for wavelet in names:
-                if wavelet not in flat:
-                    flat.append(wavelet)
-    else:
+    for family in families:
         try:
-            flat = list(pywt.wavelist(kind="discrete"))  # type: ignore[attr-defined]
+            names = list(pywt.wavelist(family))
         except Exception:
             try:
-                flat = list(pywt.wavelist())  # type: ignore[attr-defined]
+                names = list(pywt.wavelist(family, kind="discrete"))
             except Exception:
-                flat = []
-    return {"available": True, "families": families, "wavelets": flat, "by_family": by_family}
+                continue
+        if discrete is not None:
+            names = [name for name in names if name in discrete]
+        else:
+            verified = []
+            for name in names:
+                try:
+                    pywt.Wavelet(name)
+                except (TypeError, ValueError):
+                    continue
+                verified.append(name)
+            names = verified
+        if names:
+            by_family[family] = names
+    flat = discrete if discrete is not None else list(dict.fromkeys(name for names in by_family.values() for name in names))
+    return {"available": bool(flat), "families": list(by_family), "wavelets": flat, "by_family": by_family}
 
 
 def get_history_response(  # noqa: C901
