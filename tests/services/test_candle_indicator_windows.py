@@ -145,3 +145,19 @@ def test_invalid_named_lookback_fails_before_candle_fetch(spec):
     result, read = _fetch(_history(), indicators=spec)
     assert result["error_code"] == "invalid_indicator_parameter"
     read.assert_not_called()
+
+
+def test_single_minute_vwap_includes_the_start_of_a_long_broker_day(monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from mtdata.utils import time as time_utils
+
+    zone = ZoneInfo("Europe/London")
+    monkeypatch.setattr(time_utils, "_broker_calendar_timezone", lambda at: zone)
+    rates = _history(1500)
+    rates["time"] = int(pd.Timestamp("2024-10-27", tz=zone).timestamp()) + np.arange(1500) * 60
+    rates["tick_volume"][0] = 10**6
+    result, read = _fetch(rates, timeframe="M1", limit=1, indicators="vwap")
+    assert result.get("success"), result
+    assert read.call_args.args[4] >= 1499
+    assert result["data"][0]["vwap_d"] == pytest.approx(np.average(rates["close"], weights=rates["tick_volume"]))

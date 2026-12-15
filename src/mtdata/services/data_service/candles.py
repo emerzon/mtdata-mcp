@@ -2538,6 +2538,12 @@ def fetch_candles(  # noqa: C901
                     details={"unknown_indicators": unknown_indicators},
                 )
             indicator_warmup_bars = _estimate_warmup_bars(ti_spec)
+            if ti_spec and any(name == "vwap" for name, _, _ in _parse_ti_specs(ti_spec)):
+                # A broker-local day may gain an hour at the DST transition.
+                # Even a one-row M1 display needs the entire session prefix.
+                bar_seconds = TIMEFRAME_SECONDS.get(timeframe)
+                if bar_seconds and bar_seconds < 86400:
+                    indicator_warmup_bars = max(indicator_warmup_bars, math.ceil(25 * 3600 / bar_seconds))
             denoise_history_context = _denoise_history_context(denoise)
             denoise_warmup_bars = int(
                 (denoise_history_context or {}).get("warmup_bars") or 0
