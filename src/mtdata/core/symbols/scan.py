@@ -88,11 +88,7 @@ from ...utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ...utils.time import (
-    _format_time_minimal,
-    bar_close_epoch,
-    format_observation_utc,
-)
+from ...utils.time import bar_close_epoch, format_observation_utc
 from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway
@@ -2302,6 +2298,7 @@ def symbols_top_markets(  # noqa: C901
                         _record_issue("price_change", symbol_name, err)
 
             scan_finished_epoch = time.time()
+            sampling_duration = time.perf_counter() - started_at
             scan_completed = scanned_symbol_count == ranking_universe_size
 
             spread_rows.sort(
@@ -2449,12 +2446,9 @@ def symbols_top_markets(  # noqa: C901
                     limit=max(1, ranking_universe_size),
                 ),
                 "sampling_window": {
-                    "started_at": _format_time_minimal(scan_started_epoch),
-                    "ended_at": _format_time_minimal(scan_finished_epoch),
-                    "duration_seconds": round(
-                        max(0.0, scan_finished_epoch - scan_started_epoch),
-                        3,
-                    ),
+                    "started_at": format_observation_utc(scan_started_epoch),
+                    "ended_at": format_observation_utc(scan_finished_epoch),
+                    "duration_seconds": round(sampling_duration, 3),
                     "basis": "sequential_per_symbol",
                     "atomic": False,
                     "comparable": scanned_symbol_count <= 1,

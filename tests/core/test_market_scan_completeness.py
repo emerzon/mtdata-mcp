@@ -77,6 +77,21 @@ def test_scan_gap_warning_compares_raw_returned_prices_only(monkeypatch, scan_pr
         assert ("abs_live_price_change_pct" in warnings) == (usable and offset == 0)
 
 
+def test_sampling_duration_uses_budget_clock_when_wall_clock_jumps(monkeypatch, scan_prices):
+    from types import SimpleNamespace
+
+    wall = iter([1700000000.125, 1700000060.375])
+    elapsed = iter([1.0, 1.25])
+    monkeypatch.setattr(scan, "time", SimpleNamespace(
+        time=lambda: next(wall, 1700000061), perf_counter=lambda: next(elapsed, 2.0),
+    ))
+    result = _get_symbols_top_markets()(rank_by="spread", universe="visible", scan_budget_seconds=0)
+    window = result["sampling_window"]
+    assert window["started_at"] == "2023-11-14T22:13:20.125Z"
+    assert window["ended_at"] == "2023-11-14T22:14:20.375Z"
+    assert window["duration_seconds"] == .25
+
+
 def test_scan_sma_filter_compares_unrounded_average(scan_prices):
     scan_prices["AAA"] = [100.0000001, 100, 100.0000001]
     result = _get_market_scan()(symbols="AAA", sma_period=3, lookback=3, price_vs_sma="above")
