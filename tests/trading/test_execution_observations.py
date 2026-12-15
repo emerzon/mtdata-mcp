@@ -96,3 +96,30 @@ def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_ac
     if dry_run:
         assert result["matched_positions_count"] == 3
         assert result["preview_ok"] is False
+
+
+@pytest.mark.parametrize("refresh", [None, Mock(return_value=False), Mock(side_effect=RuntimeError("offline"))])
+def test_failed_price_refresh_cannot_retry_original_price_with_another_fill_mode(refresh):
+    broker = _broker(retcode=10020)
+    result, _, attempts, _ = orders._send_order_with_fill_mode_retry(
+        broker, {"type_filling": 0, "price": 101.}, price_refresh=refresh,
+    )
+    assert result.retcode == 10020
+    assert len(attempts) == 1
+    broker.order_send.assert_called_once()
+
+
+def test_requote_budget_is_not_reset_by_switching_fill_modes(monkeypatch):
+    broker = _broker(retcode=10004)
+    monkeypatch.setattr(orders._stdlib_time, "sleep", lambda _: None)
+
+    def refresh(request):
+        request["price"] += 1.
+        return True
+
+    orders._send_order_with_fill_mode_retry(
+        broker, {"type_filling": 0, "price": 101.}, price_refresh=refresh, max_price_retries=2,
+    )
+    sent = [call.args[0] for call in broker.order_send.call_args_list]
+    assert [request["price"] for request in sent] == [101., 102., 103.]
+    assert {request["type_filling"] for request in sent} == {0}

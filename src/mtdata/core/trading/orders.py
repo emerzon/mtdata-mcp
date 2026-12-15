@@ -578,10 +578,10 @@ def _send_order_with_fill_mode_retry(
         if fill_mode not in fill_modes:
             fill_modes.append(fill_mode)
 
+    price_retry_count = 0
     for fill_mode in fill_modes:
-        attempt_request = dict(request)
+        attempt_request = dict(last_request)
         attempt_request["type_filling"] = int(fill_mode)
-        price_retry_count = 0
         while True:
             request_to_send = dict(attempt_request)
             result = mt5.order_send(request_to_send)
@@ -615,25 +615,21 @@ def _send_order_with_fill_mode_retry(
             # Trying another fill mode is safe only when the broker explicitly
             # rejected the requested mode. Other failures, especially timeout,
             # may have accepted the order despite the missing/negative reply.
-            if validation._ambiguous_trade_retcode(mt5, retcode) or (
-                retcode not in invalid_fill_codes and retcode not in price_changed_codes
+            if validation._ambiguous_trade_retcode(mt5, retcode):
+                return result, last_error, attempts, last_request
+            if retcode in invalid_fill_codes:
+                break
+            if (
+                retcode not in price_changed_codes or price_refresh is None
+                or price_retry_count >= max(0, int(max_price_retries))
             ):
                 return result, last_error, attempts, last_request
-            should_retry_same_fill = (
-                retcode in price_changed_codes
-                and price_retry_count < max(0, int(max_price_retries))
-            )
-            if not should_retry_same_fill:
-                break
-
-            refreshed = True
-            if price_refresh is not None:
-                try:
-                    refreshed = bool(price_refresh(attempt_request))
-                except Exception:
-                    refreshed = False
+            try:
+                refreshed = price_refresh(attempt_request) is True
+            except Exception:
+                refreshed = False
             if not refreshed:
-                break
+                return result, last_error, attempts, last_request
 
             price_retry_count += 1
             _stdlib_time.sleep(0.15)
