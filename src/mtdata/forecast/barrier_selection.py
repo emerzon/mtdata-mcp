@@ -84,3 +84,14 @@ def select_auto(
     if evidence.get("selected"):
         return evidence["selected"], "auto: lowest penalized walk-forward loss", evidence
     return *fallback, evidence
+
+
+def performance_weights(evidence: dict[str, Any]) -> dict[str, float]:
+    """Soft minimum, shrunk 20% toward equal weighting for a short sample."""
+    if evidence.get("status") != "validated":
+        return {}
+    scores = evidence["scores"]
+    losses = np.array([s["penalized_loss"] for s in scores.values()])
+    scaled = np.exp(-(losses - losses.min()) / 0.1)
+    weights = 0.8 * scaled / scaled.sum() + 0.2 / len(losses)
+    return dict(zip(scores, weights.tolist()))

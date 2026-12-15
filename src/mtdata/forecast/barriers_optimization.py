@@ -30,7 +30,7 @@ from .barrier_outcomes import (
     evaluate_barrier_path_outcomes,
 )
 from .barrier_robustness import ROBUST_OBJECTIVES, boundary_check, score_scenarios
-from .barrier_selection import select_auto
+from .barrier_selection import compare_models, performance_weights, select_auto
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import (
     bootstrap_metric_uncertainty as _bootstrap_uncertainty,
@@ -2418,7 +2418,11 @@ def forecast_barrier_optimize(  # noqa: C901
         supported_member_methods = ['mc_gbm', 'mc_gbm_bb', 'hmm_mc', 'garch', 'bootstrap', 'heston', 'jump_diffusion', 'auto']
 
         if method_name == 'ensemble':
-            ensemble_methods_raw = params_dict.get('ensemble_methods', ['hmm_mc', 'garch', 'heston', 'jump_diffusion'])
+            performance = params_dict.get("ensemble_agg") == "performance"
+            default_members = ["mc_gbm_bb", "bootstrap", "mc_gbm"] if performance else [
+                "hmm_mc", "garch", "heston", "jump_diffusion",
+            ]
+            ensemble_methods_raw = params_dict.get('ensemble_methods', default_members)
             ensemble_methods: List[str] = []
             if isinstance(ensemble_methods_raw, str):
                 ensemble_methods = [p.strip().lower() for p in ensemble_methods_raw.split(',') if p.strip()]
@@ -2427,7 +2431,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     if isinstance(item, str) and item.strip():
                         ensemble_methods.append(item.strip().lower())
             if not ensemble_methods:
-                ensemble_methods = ['hmm_mc', 'garch', 'heston', 'jump_diffusion']
+                ensemble_methods = default_members
             dedup_members: List[str] = []
             seen_members: Set[str] = set()
             for member_name in ensemble_methods:
@@ -2459,6 +2463,19 @@ def forecast_barrier_optimize(  # noqa: C901
                         continue
                     ensemble_weight_map[str(mk).strip().lower()] = float(w)
 
+            member_frame = df
+            if performance:
+                if weight_map_raw is not None:
+                    return {"error": "Performance weighting cannot be combined with ensemble_weights."}
+                selection = compare_models(df, methods=ensemble_methods, **selection_experiment())
+                ensemble_weight_map = performance_weights(selection)
+                if ensemble_weight_map:
+                    ensemble_agg = "weighted_mean"
+                    member_frame = df.iloc[-selection["lookback"]:]
+                    freshness_context["history_bars_used"] = len(member_frame)
+                else:
+                    ensemble_agg = "median"
+
             member_params = dict(params_dict)
             for extra_key in (
                 'ensemble_methods',
@@ -2476,6 +2493,7 @@ def forecast_barrier_optimize(  # noqa: C901
             member_runs: List[Dict[str, Any]] = []
             member_errors: List[Dict[str, Any]] = []
             for member_method in ensemble_methods:
+                allowed_keys = _barrier_optimizer_param_keys(member_method)
                 member_out = forecast_barrier_optimize(
                     symbol=symbol,
                     timeframe=timeframe,
@@ -2489,8 +2507,11 @@ def forecast_barrier_optimize(  # noqa: C901
                     sl_min=sl_min_val,
                     sl_max=sl_max_val,
                     sl_steps=sl_steps_val,
-                    params=member_params,
+                    params={k: v for k, v in member_params.items() if k in allowed_keys},
                     entry=entry,
+                    as_of=as_of,
+                    start=start,
+                    end=end,
                     denoise=denoise,
                     objective=objective_val,  # type: ignore[arg-type]
                     return_grid=True,
@@ -2530,7 +2551,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     power_effect_size=power_effect_size_val,
                     enable_sensitivity_analysis=bool(enable_sensitivity_analysis_val),
                     sensitivity_params=sensitivity_params_requested,
-                    _prefetched_history=df,
+                    _prefetched_history=member_frame,
                 )
                 if not isinstance(member_out, dict) or not member_out.get('success'):
                     err_msg = None
@@ -2910,6 +2931,11 @@ def forecast_barrier_optimize(  # noqa: C901
             }
             if symbol_requested:
                 out["symbol_requested"] = symbol_requested
+            if selection:
+                out["model_selection"] = selection
+            if entry is not None:
+                out["entry"] = entry
+                out["analysis_mode"] = "conditional_on_assumed_fill"
             candidate_filters = _barrier_candidate_filter_config(
                 tradable_only=tradable_only_val,
                 min_ev=min_ev_val,

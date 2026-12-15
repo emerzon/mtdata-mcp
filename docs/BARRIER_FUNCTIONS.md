@@ -611,6 +611,13 @@ volatility regime gets 25% weight if at least 15 observations match. Missing
 evidence or nonpositive winning skill keeps the heuristic. These scores are
 used for selection; reserve later data to evaluate the selected model.
 
+For optimizer `method=ensemble`, set `params.ensemble_agg=performance` for
+the same comparison across explicit `ensemble_methods` (defaults here:
+`mc_gbm_bb`, `bootstrap`, `mc_gbm`). Weights decay exponentially with excess
+penalized loss (scale 0.1) and shrink 20% toward equal weights. The ensemble
+falls back to its median if evidence is incomplete. Use `weighted_mean` for
+manually supplied weights.
+
 ### Test an assumed entry
 
 Pass `entry={"type":"hypothetical","price":45950,"spread":5}` to either
