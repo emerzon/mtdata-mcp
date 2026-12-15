@@ -211,3 +211,25 @@ def test_broker_exception_keeps_other_instruments_and_independent_metrics(monkey
     assert leaders["available_counts"]["lowest_spread"] == 1
     assert leaders["available_counts"]["highest_price_change_pct"] == 2
     assert set(leaders["evaluation_failures"]) == {"spread"}
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_combined_leaderboard_counts_every_observed_source_time(monkeypatch, scan_prices, missing):
+    scan_prices["CCC"] = [100, 99]
+    clocks = {
+        "AAA": "2023-11-14T23:13:20.001Z",
+        "BBB": None if missing else "2023-11-14T23:13:20.002Z",
+        "CCC": "2023-11-14T23:13:20.003Z",
+    }
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
+        {"symbol": symbol.name, "tick_time": clocks[symbol.name], "spread_pct": .01}, None,
+    ))
+    leaders = _get_symbols_top_markets()(rank_by="all", universe="visible")
+    assert "data_as_of" not in leaders
+    assert leaders["data_time_alignment"] == {
+        "status": "incomplete" if missing else "mixed",
+        "comparable": False, "distinct_timestamps": 3 if missing else 4,
+    }
+    assert leaders["data_as_of_range"] == {
+        "oldest": "2023-11-14T23:13:20Z", "newest": clocks["CCC"],
+    }

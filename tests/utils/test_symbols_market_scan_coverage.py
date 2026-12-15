@@ -1669,9 +1669,9 @@ class TestSymbolsTopMarkets:
             _make_symbol("USDJPY", description="Yen"),
         ]
         mock_tick.side_effect = lambda symbol: {
-            "EURUSD": _make_tick(bid=1.1000, ask=1.1001),
-            "GBPUSD": _make_tick(bid=1.3000, ask=1.3004),
-            "USDJPY": _make_tick(bid=150.0, ask=150.02),
+            "EURUSD": SimpleNamespace(bid=1.1000, ask=1.1001, time=1700003600),
+            "GBPUSD": SimpleNamespace(bid=1.3000, ask=1.3004, time=1700003600),
+            "USDJPY": SimpleNamespace(bid=150.0, ask=150.02, time=1700003600),
         }[symbol]
         mock_rates.side_effect = lambda symbol, timeframe, start_pos, count: {
             "EURUSD": _make_bars([1.1000, 1.1010], tick_volume=99),

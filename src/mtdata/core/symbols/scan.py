@@ -310,6 +310,12 @@ def _market_scan_bar_freshness_fields(
         if input_name in fields
     }
 
+def _scan_timestamp(epoch: float) -> Optional[str]:
+    return format_epoch_utc(
+        epoch, timespec="seconds" if float(epoch).is_integer() else "milliseconds",
+    )
+
+
 def _market_scan_quote_freshness_fields(
     tick_time: Optional[float],
     *,
@@ -319,9 +325,7 @@ def _market_scan_quote_freshness_fields(
     if tick_time is None:
         return {}
     return {
-        "tick_time": format_epoch_utc(
-            tick_time, timespec="seconds" if float(tick_time).is_integer() else "milliseconds",
-        ),
+        "tick_time": _scan_timestamp(tick_time),
         **_quote_staleness_fields(
             tick_time,
             symbol=symbol,
@@ -582,7 +586,7 @@ def _project_market_scan_completed_bars(
         {
             "timeframe": timeframe,
             "data_source": f"{timeframe}_bars",
-            "time": _format_time_minimal(bar_time) if bar_time is not None else None,
+            "time": _scan_timestamp(bar_time) if bar_time is not None else None,
             **_market_scan_bar_freshness_fields(
                 bar_time,
                 timeframe=timeframe,
@@ -927,6 +931,11 @@ def _attach_market_scan_source(payload: Dict[str, Any], gateway: Any = None) -> 
     out["source"] = build_mt5_source_provenance(gateway)
     return out
 
+def _scan_time_key(stamp: str) -> str:
+    # Whole seconds precede fractional successors, but "Z" sorts after ".".
+    return stamp.removesuffix("Z")
+
+
 def _market_scan_freshness_summary(
     rows: List[Dict[str, Any]],
     *,
@@ -972,11 +981,9 @@ def _market_scan_freshness_summary(
             if _row_stale(row) and str(row.get("symbol") or "").strip()
         ]
     def observed_times(field: str) -> list[str]:
-        # UTC strings with whole seconds must sort before their fractional
-        # successors (the literal "Z" would otherwise sort after ".001Z").
         return sorted(
             (stamp for row in rows if (stamp := str(row.get(field) or "").strip())),
-            key=lambda stamp: stamp.removesuffix("Z"),
+            key=_scan_time_key,
         )
 
     bar_rows = [
@@ -993,7 +1000,7 @@ def _market_scan_freshness_summary(
             symbols_by_time.setdefault(timestamp, [])
             if symbol and symbol not in symbols_by_time[timestamp]:
                 symbols_by_time[timestamp].append(symbol)
-        bar_times = sorted(symbols_by_time)
+        bar_times = sorted(symbols_by_time, key=_scan_time_key)
         aligned = len(bar_times) == 1
         out["bar_time_alignment"] = {
             "status": "aligned" if aligned else "mixed",
@@ -2713,7 +2720,6 @@ def symbols_top_markets(  # noqa: C901
                 "largest_abs_price_change_pct": abs_price_change_rows,
             }
             ranking_context: Dict[str, Dict[str, Any]] = {}
-            ranking_times: List[str] = []
             for ranking_name, rows_for_ranking in ranking_rows.items():
                 freshness_context = _market_scan_freshness_summary(
                     rows_for_ranking,
@@ -2737,37 +2743,28 @@ def symbols_top_markets(  # noqa: C901
                 if rows_for_ranking:
                     context["data_source"] = rows_for_ranking[0].get("data_source")
                     context["timeframe"] = rows_for_ranking[0].get("timeframe")
-                ranking_time = str(context.get("data_as_of") or "").strip()
-                if ranking_time:
-                    ranking_times.append(ranking_time)
-                ranking_range = context.get("data_as_of_range")
-                if isinstance(ranking_range, dict):
-                    ranking_times.extend(
-                        str(ranking_range.get(key) or "").strip()
-                        for key in ("oldest", "newest")
-                        if str(ranking_range.get(key) or "").strip()
-                    )
                 ranking_context[ranking_name] = context
             out["ranking_context"] = ranking_context
-            if ranking_times:
-                distinct_ranking_times = sorted(set(ranking_times))
-                out["data_as_of_range"] = {
-                    "oldest": distinct_ranking_times[0],
-                    "newest": distinct_ranking_times[-1],
-                }
-                if len(distinct_ranking_times) == 1:
-                    out["data_as_of"] = distinct_ranking_times[0]
+            if all_rows:
+                # Range endpoints omit intermediate observations and cannot
+                # establish whether every returned row has a source clock.
+                clocks = [row["time"] for row in all_rows if row.get("time")]
+                distinct = sorted(set(clocks), key=_scan_time_key)
+                incomplete = len(clocks) != len(all_rows)
+                aligned = not incomplete and len(distinct) == 1
+                if distinct:
+                    out["data_as_of_range"] = {"oldest": distinct[0], "newest": distinct[-1]}
+                if aligned:
+                    out["data_as_of"] = distinct[0]
                     out["data_as_of_basis"] = "shared_source_timestamp_across_rankings"
                 else:
                     out.pop("data_as_of", None)
                     out.pop("bar_as_of", None)
                     out["data_as_of_basis"] = "per_ranking_source_timestamps"
                 out["data_time_alignment"] = {
-                    "status": (
-                        "aligned" if len(distinct_ranking_times) == 1 else "mixed"
-                    ),
-                    "comparable": len(distinct_ranking_times) == 1,
-                    "distinct_timestamps": len(distinct_ranking_times),
+                    "status": "incomplete" if incomplete else "aligned" if aligned else "mixed",
+                    "comparable": aligned,
+                    "distinct_timestamps": len(distinct),
                 }
             if detail_mode == "full":
                 out["scan_stats"] = {
