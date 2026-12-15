@@ -701,6 +701,7 @@ def _normalize_finviz_market_performance_fields(
         pct_value = finviz_percent_value(
             value,
             fraction_input=rows_key != "futures",
+            decimals=None,
         )
         if pct_value is not None:
             out[f"{field}_pct"] = pct_value
@@ -1183,6 +1184,12 @@ def _normalize_finviz_market_payload(  # noqa: C901
     limit_value = min(requested_limit, effective_limit)
     offset_value = _coerce_finviz_offset(offset)
     limited_rows = normalized_rows[offset_value : offset_value + limit_value]
+    if rows_key in {"pairs", "coins", "futures"}:
+        for row in limited_rows:
+            if isinstance(row, dict):
+                for field in _FINVIZ_PERFORMANCE_RANK_BY.values():
+                    if field in row:
+                        row[field] = round(row[field], 6)
     if detail_mode != "full" and rows_key in {"pairs", "coins", "futures"}:
         output_rows = [
             _compact_finviz_market_row(row, rows_key=rows_key)
@@ -1383,6 +1390,7 @@ def _canonicalize_finviz_market_row(row: Dict[str, Any]) -> Dict[str, Any]:
         pct_value = finviz_percent_value(
             out.get(field),
             fraction_input=field in _FINVIZ_SCREEN_FRACTION_PERCENT_FIELDS,
+            decimals=None if field.startswith("perf_") else 6,
         )
         if pct_value is not None:
             out[field] = pct_value

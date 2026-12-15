@@ -33,8 +33,9 @@ def finviz_percent_value(
     value: Any,
     *,
     fraction_input: bool = True,
+    decimals: Optional[int] = 6,
 ) -> Optional[float]:
-    """Normalize Finviz performance values to percent."""
+    """Normalize to percent, optionally retaining full precision for ranking."""
     parsed = to_float_or_none(value)
     if parsed is None:
         return None
@@ -45,7 +46,9 @@ def finviz_percent_value(
             text = str(value).strip()
             if text and not text.endswith("%"):
                 parsed *= 100.0
-    return round(parsed, 6) if math.isfinite(parsed) else None
+    if not math.isfinite(parsed):
+        return None
+    return parsed if decimals is None else round(parsed, decimals)
 
 
 def values_equivalent(lhs: Any, rhs: Any) -> bool:
