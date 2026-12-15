@@ -1849,6 +1849,7 @@ def _apply_barrier_prob_detail(
         "probability_edge_definition",
         "intra_bar_hit_detection",
         "bridge_correction",
+        "bridge_mode",
         "bridge_dual_barrier_model",
         "bridge_joint_first_passage",
         "same_bar_policy",

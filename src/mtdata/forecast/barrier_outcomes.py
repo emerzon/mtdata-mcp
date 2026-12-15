@@ -74,6 +74,12 @@ def evaluate_barrier_path_outcomes(
             )
         target |= extra_arr
 
+    return classify_hit_masks(hit_tp, hit_sl)
+
+
+def classify_hit_masks(hit_tp: np.ndarray, hit_sl: np.ndarray) -> BarrierPathOutcomes:
+    """Classify complete masks, including mutually exclusive joint-bridge exits."""
+    horizon = hit_tp.shape[1]
     any_tp = hit_tp.any(axis=1)
     any_sl = hit_sl.any(axis=1)
     first_tp = hit_tp.argmax(axis=1)

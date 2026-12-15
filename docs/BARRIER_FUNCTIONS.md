@@ -568,6 +568,14 @@ grid). `max_absolute_difference` is the largest discrepancy across TP, SL and
 timeout. A close-only simulation can differ even with millions of paths.
 Agreement checks the calculation, not whether GBM describes the market.
 
+With `mc_gbm_bb`, set `params.bridge_mode` to `joint` to sample the first
+exit conditional on each pair of log-price endpoints. The image expansion
+accounts for a crossing of the opposite level before a close outside the
+interval. Ties have zero probability; the full hit curves count first exits.
+`adaptive` uses joint sampling for widths up to six one-bar log standard
+deviations and independent draws for wider barriers. `independent` is the
+compatible default. The optimizer reports the selected pair's bridge model.
+
 ### Validate probabilities on history
 
 ```bash

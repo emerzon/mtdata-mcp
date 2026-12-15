@@ -26,9 +26,10 @@ from ..utils.barriers import (
 )
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_analytic import reference_check
+from .barrier_bridge import bridge_mode, joint_hits, uses_joint
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
-from .barrier_outcomes import evaluate_barrier_path_outcomes
+from .barrier_outcomes import classify_hit_masks, evaluate_barrier_path_outcomes
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import effective_sample_size as _effective_sample_size
 from .barriers_shared import (
@@ -168,6 +169,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         except ValueError as exc:
             return {"error": str(exc)}
         p = _parse_kv_or_json(params)
+        bridge = bridge_mode(p)
         method_key = normalize_barrier_method(method)
         if method_key is None:
             return {"error": barrier_method_error(method)}
@@ -447,24 +449,28 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         
         tp_bridge = None
         sl_bridge = None
-        if bb_enabled and bb_log_paths is not None and bb_uniform_tp is not None and bb_uniform_sl is not None:
+        joint = bb_enabled and uses_joint(bridge, tp_price, sl_price, bb_sigma)
+        if bb_enabled and not joint and bb_log_paths is not None and bb_uniform_tp is not None and bb_uniform_sl is not None:
             tp_dir = "up" if dir_long else "down"
             sl_dir = "down" if dir_long else "up"
             tp_bridge = _brownian_bridge_hits(bb_log_paths, float(np.log(tp_price)), bb_sigma, direction=tp_dir, uniform=bb_uniform_tp)
             sl_bridge = _brownian_bridge_hits(bb_log_paths, float(np.log(sl_price)), bb_sigma, direction=sl_dir, uniform=bb_uniform_sl)
 
-        outcomes = evaluate_barrier_path_outcomes(
-            price_paths,
-            tp_trigger=tp_price,
-            sl_trigger=sl_price,
-            direction="long" if dir_long else "short",
-            extra_tp_hits=tp_bridge,
-            extra_sl_hits=sl_bridge,
-        )
+        if joint:
+            outcomes = classify_hit_masks(*joint_hits(bb_log_paths, tp_price, sl_price, bb_sigma, bb_uniform_tp))
+        else:
+            outcomes = evaluate_barrier_path_outcomes(
+                price_paths,
+                tp_trigger=tp_price,
+                sl_trigger=sl_price,
+                direction="long" if dir_long else "short",
+                extra_tp_hits=tp_bridge,
+                extra_sl_hits=sl_bridge,
+            )
         idx_tp_val = outcomes.first_tp
         idx_sl_val = outcomes.first_sl
-        any_tp = idx_tp_val < outcomes.horizon
-        any_sl = idx_sl_val < outcomes.horizon
+        any_tp = outcomes.wins if joint else idx_tp_val < outcomes.horizon
+        any_sl = outcomes.losses if joint else idx_sl_val < outcomes.horizon
 
         tp_first = np.sum(outcomes.wins)
         sl_first = np.sum(outcomes.losses)
@@ -554,7 +560,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             "horizon": horizon_val,
             "direction": direction_norm,
             "same_bar_policy": same_bar_policy_value,
-            "same_bar_policy_applied": bool(bb_enabled),
+            "same_bar_policy_applied": bool(bb_enabled and not joint),
             "last_price": last_price,
             "last_price_close": float(last_price_close),
             "last_price_source": last_price_source,
@@ -614,9 +620,14 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 out["auto_reason"] = auto_reason
         if bb_enabled:
             out["bridge_correction"] = True
-            out["bridge_dual_barrier_model"] = BROWNIAN_BRIDGE_DUAL_BARRIER_MODEL
-            out["bridge_joint_first_passage"] = False
-            warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
+            out["bridge_mode"] = bridge
+            out["bridge_dual_barrier_model"] = "joint_first_exit" if joint else BROWNIAN_BRIDGE_DUAL_BARRIER_MODEL
+            out["bridge_joint_first_passage"] = joint
+            if joint:
+                out["same_bar_policy_reason"] = "continuous_first_exit"
+                out["hit_curve_basis"] = "first_exit"
+            else:
+                warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
         else:
             out["same_bar_policy_reason"] = "close_only_path"
             warnings_out.append(

@@ -56,7 +56,7 @@ GBM_CALIBRATION_KEYS = frozenset({
 })
 BARRIER_METHOD_SIM_PARAM_KEYS = {
     "mc_gbm": GBM_CALIBRATION_KEYS,
-    "mc_gbm_bb": GBM_CALIBRATION_KEYS,
+    "mc_gbm_bb": GBM_CALIBRATION_KEYS | {"bridge_mode"},
     "hmm_mc": frozenset({"n_states"}),
     "garch": frozenset({"p", "q"}),
     "bootstrap": frozenset({"block_size"}),

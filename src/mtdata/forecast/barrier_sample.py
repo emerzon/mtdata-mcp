@@ -5,8 +5,9 @@ from typing import Any
 import numpy as np
 
 from ..utils.barriers import resolve_same_bar_probabilities
+from .barrier_bridge import bridge_mode, joint_hits, uses_joint
 from .barrier_calibration import gbm_inputs
-from .barrier_outcomes import evaluate_barrier_path_outcomes
+from .barrier_outcomes import classify_hit_masks, evaluate_barrier_path_outcomes
 from .barriers_shared import (
     _brownian_bridge_hits,
     _prepare_brownian_bridge_draws,
@@ -36,14 +37,17 @@ def score_sample(
         reference_price=anchor, bb_enabled=method == "mc_gbm_bb", seed_base=seed,
         simulation_sigma=calibration.get("sigma"),
     )
-    tp_hits = sl_hits = None
-    if enabled:
-        tp_hits = _brownian_bridge_hits(log_paths, np.log(tp), sigma, direction="up" if long else "down", uniform=u_tp)
-        sl_hits = _brownian_bridge_hits(log_paths, np.log(sl), sigma, direction="down" if long else "up", uniform=u_sl)
-    outcomes = evaluate_barrier_path_outcomes(
-        paths, tp_trigger=tp, sl_trigger=sl, direction="long" if long else "short",
-        extra_tp_hits=tp_hits, extra_sl_hits=sl_hits,
-    )
+    if enabled and uses_joint(bridge_mode(params), tp, sl, sigma):
+        outcomes = classify_hit_masks(*joint_hits(log_paths, tp, sl, sigma, u_tp))
+    else:
+        tp_hits = sl_hits = None
+        if enabled:
+            tp_hits = _brownian_bridge_hits(log_paths, np.log(tp), sigma, direction="up" if long else "down", uniform=u_tp)
+            sl_hits = _brownian_bridge_hits(log_paths, np.log(sl), sigma, direction="down" if long else "up", uniform=u_sl)
+        outcomes = evaluate_barrier_path_outcomes(
+            paths, tp_trigger=tp, sl_trigger=sl, direction="long" if long else "short",
+            extra_tp_hits=tp_hits, extra_sl_hits=sl_hits,
+        )
     probs = resolve_same_bar_probabilities(
         tp_strict=float(outcomes.wins.mean()), sl_strict=float(outcomes.losses.mean()),
         same_bar=float(outcomes.ties.mean()), no_hit=float(outcomes.unresolved.mean()),

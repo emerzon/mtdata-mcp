@@ -20,11 +20,13 @@ from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.coercion import coerce_finite_float as _optional_finite_float
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_analytic import reference_check
+from .barrier_bridge import bridge_mode, joint_hits, uses_joint
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import (
     BarrierPathOutcomes,
     barrier_path_payoffs,
+    classify_hit_masks,
     evaluate_barrier_path_outcomes,
 )
 from .barrier_robustness import ROBUST_OBJECTIVES, boundary_check, score_scenarios
@@ -371,6 +373,7 @@ class _BarrierEvaluationContext:
     gap_aware_stops: bool = False
     pip_size: Optional[float] = None
     path_anchor_price: Optional[float] = None
+    bridge_mode: str = "independent"
 
     def without_probability_filters(self) -> "_BarrierEvaluationContext":
         """Observed and stressed paths must not be censored by selection thresholds."""
@@ -658,6 +661,11 @@ def _candidate_hit_arrays(
         and bridge_inputs.uniform_tp is not None
         and bridge_inputs.uniform_sl is not None
     ):
+        if uses_joint(context.bridge_mode, tp_trigger, sl_trigger, bridge_inputs.sigma):
+            outcomes = classify_hit_masks(*joint_hits(
+                bridge_inputs.log_paths, tp_trigger, sl_trigger, bridge_inputs.sigma, bridge_inputs.uniform_tp,
+            ))
+            return outcomes.first_tp, outcomes.first_sl, outcomes.wins, outcomes.losses, outcomes.ties
         tp_dir = "up" if context.dir_long else "down"
         sl_dir = "down" if context.dir_long else "up"
         tp_bridge = _brownian_bridge_hits(
@@ -3290,6 +3298,7 @@ def forecast_barrier_optimize(  # noqa: C901
             ),
             pip_size=_optional_finite_float(pip_size),
             path_anchor_price=_optional_finite_float(simulation_reference_price),
+            bridge_mode=bridge_mode(params_dict),
         )
 
         def _evaluate(
@@ -4652,11 +4661,14 @@ def forecast_barrier_optimize(  # noqa: C901
                 out["auto_reason"] = auto_reason
         if bb_enabled:
             out["bridge_correction"] = True
-            out["bridge_dual_barrier_model"] = BROWNIAN_BRIDGE_DUAL_BARRIER_MODEL
-            out["bridge_joint_first_passage"] = False
-            warnings_out = list(out.get("warnings") or [])
-            warnings_out.append(BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING)
-            out["warnings"] = warnings_out
+            out["bridge_mode"] = eval_context.bridge_mode
+            joint = uses_joint(eval_context.bridge_mode, best["tp_price"], best["sl_price"], bb_sigma) if best else (
+                eval_context.bridge_mode == "joint"
+            )
+            out["bridge_dual_barrier_model"] = "joint_first_exit" if joint else BROWNIAN_BRIDGE_DUAL_BARRIER_MODEL
+            out["bridge_joint_first_passage"] = joint
+            if not joint:
+                out["warnings"] = [*(out.get("warnings") or []), BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING]
         out["trading_costs"] = dict(trading_costs_payload)
         if best and len(base_gbm) == 2:
             out["analytic_reference"] = reference_check(
