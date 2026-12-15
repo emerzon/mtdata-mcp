@@ -569,12 +569,10 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                             out["data"].update(spread_metrics)
                             out["capabilities"]["spread_overlay_applied"] = True
                             out["units"].update(_MARKET_DEPTH_SPREAD_UNITS)
-                depth_tick = mt5_gateway.symbol_info_tick(broker_symbol)
                 depth_now = time.time()
                 depth_tick, quote_metadata = resolve_quote_tick(
                     mt5_gateway,
                     broker_symbol,
-                    depth_tick,
                     now_epoch=depth_now,
                     stale_after_seconds=_MARKET_TICKER_STALE_SECONDS,
                 )
@@ -601,17 +599,18 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     },
                     "recommended_alternative": "market_ticker",
                 }
-            tick = mt5_gateway.symbol_info_tick(broker_symbol)
-            if tick is None:
-                return {"error": f"Failed to get tick data for {broker_symbol}"}
             quote_now = time.time()
             tick, quote_metadata = resolve_quote_tick(
                 mt5_gateway,
                 broker_symbol,
-                tick,
                 now_epoch=quote_now,
                 stale_after_seconds=_MARKET_TICKER_STALE_SECONDS,
             )
+            if tick is None:
+                return _finalize(build_error_payload(
+                    f"Failed to get tick data for {broker_symbol}",
+                    code="market_depth_tick_unavailable", operation="market_depth_fetch",
+                ))
 
             out = {
                 "success": True,
@@ -781,7 +780,13 @@ def market_ticker(  # noqa: C901
                     )
                 )
 
-            tick = mt5_gateway.symbol_info_tick(resolved_symbol)
+            quote_now_epoch = float(time.time())
+            tick, quote_source_metadata = resolve_quote_tick(
+                mt5_gateway,
+                resolved_symbol,
+                now_epoch=quote_now_epoch,
+                stale_after_seconds=_MARKET_TICKER_STALE_SECONDS,
+            )
             if tick is None:
                 remediation, details = _market_ticker_live_symbol_recovery(
                     mt5_gateway,
@@ -799,15 +804,6 @@ def market_ticker(  # noqa: C901
                         details=details,
                     )
                 )
-
-            quote_now_epoch = float(time.time())
-            tick, quote_source_metadata = resolve_quote_tick(
-                mt5_gateway,
-                resolved_symbol,
-                tick,
-                now_epoch=quote_now_epoch,
-                stale_after_seconds=_MARKET_TICKER_STALE_SECONDS,
-            )
 
             digits = symbol_price_digits(symbol_info)
             point = symbol_price_point(symbol_info) or 0.0

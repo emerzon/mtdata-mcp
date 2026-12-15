@@ -1,4 +1,5 @@
 from inspect import unwrap
+from time import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -6,6 +7,24 @@ import pytest
 
 from mtdata.core import market_depth
 from mtdata.core.market_depth import _compact_market_ticker_payload
+
+
+@pytest.mark.parametrize("depth", [False, True])
+def test_quote_stream_can_supply_analysis_prices_without_a_submission_tick(monkeypatch, depth):
+    monkeypatch.setattr(market_depth, "ensure_mt5_connection_or_raise", lambda: None)
+    with patch.object(market_depth, "mt5") as mt5:
+        mt5.symbol_select.return_value = True
+        mt5.symbol_info.return_value = SimpleNamespace(digits=2, point=0.01)
+        mt5.symbol_info_tick.return_value = None
+        mt5.market_book_add.return_value = False
+        mt5.market_book_get.return_value = []
+        mt5.copy_ticks_range.return_value = [{"time": time() - 1, "bid": 100, "ask": 101}]
+        result = (market_depth._market_depth_fetch_impl("BTCUSD") if depth else
+                  unwrap(market_depth.market_ticker)("BTCUSD", detail="full"))
+    assert (result["data"] if depth else result)["bid"] == 100
+    assert result["quote_source"] == "mt5.copy_ticks_range"
+    assert result["send_path_tick_fresh"] is False
+    assert result["usable_for_live_trading"] is False
 
 
 @pytest.mark.parametrize("invalid", [True, 0, -1, float("nan")])
