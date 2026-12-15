@@ -6,6 +6,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from ..ohlcv import observed_real
+
 
 class DenoiseCausalityError(ValueError):
     """Raised when a zero-phase-only method lacks explicit user consent."""
@@ -463,7 +465,7 @@ def _run_denoise_handler(
     causality: str,
 ) -> pd.Series:
     # Materialize a writable contiguous buffer
-    numeric = pd.to_numeric(s, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    numeric = observed_real(s).astype(float)
     missing_mask = numeric.isna()
     prepared = numeric.ffill() if causality == "causal" else numeric.ffill().bfill()
     first_valid_position = 0
@@ -476,10 +478,18 @@ def _run_denoise_handler(
     if x.size == 0 or not np.isfinite(x).any():
         series_name = str(getattr(s, "name", "") or "<unnamed>")
         raise ValueError(f"Series '{series_name}' contains no finite values for denoise")
-    handler_series = s.iloc[first_valid_position:] if first_valid_position else s
-    result = handler(handler_series, x, params, causality)
+    result = handler(prepared, x, params, causality)
     if not isinstance(result, pd.Series):
-        result = pd.Series(result, index=handler_series.index)
+        if np.shape(result) != x.shape:
+            raise DenoiseExecutionError("Denoise output must have one value per input observation.")
+        result = pd.Series(result, index=prepared.index)
+    if not result.index.equals(prepared.index):
+        raise DenoiseExecutionError("Denoise output does not match the input observation index.")
+    checked = observed_real(result)
+    if (checked.isna() & ~missing_mask.iloc[first_valid_position:]).any():
+        raise DenoiseExecutionError("Denoise output must contain finite real values at observed positions.")
+    checked.attrs.update(result.attrs)
+    result = checked
     if first_valid_position:
         suffix_result = result
         result = pd.Series(np.nan, index=s.index, name=s.name, dtype=float)
@@ -619,7 +629,7 @@ def apply_denoise(
             _append_denoise_warning(df, warning_text)
         # Detect silent fallback: filter returned input unchanged
         try:
-            orig_vals = df[col].to_numpy(dtype=float, na_value=np.nan)
+            orig_vals = observed_real(df[col]).to_numpy(dtype=float, na_value=np.nan)
             new_vals = y.to_numpy(dtype=float, na_value=np.nan)
             finite_orig = orig_vals[np.isfinite(orig_vals)]
             has_meaningful_variation = (
