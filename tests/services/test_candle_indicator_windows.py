@@ -161,3 +161,26 @@ def test_single_minute_vwap_includes_the_start_of_a_long_broker_day(monkeypatch)
     assert result.get("success"), result
     assert read.call_args.args[4] >= 1499
     assert result["data"][0]["vwap_d"] == pytest.approx(np.average(rates["close"], weights=rates["tick_volume"]))
+
+
+@pytest.mark.parametrize("method", ["sma", "median"])
+def test_one_candle_request_still_smooths_a_full_rolling_window(method):
+    rates = _history(40)
+    result, read = _fetch(rates, limit=1, denoise={"method": method, "params": {"window": 40}})
+    assert result["success"], result
+    assert read.call_args.args[4] >= 39
+    expected = np.mean if method == "sma" else np.median
+    assert result["data"][0]["close_dn"] == pytest.approx(expected(rates["close"]))
+
+
+@pytest.mark.parametrize("stage", ["pre_ti", "post_ti"])
+def test_stacked_windows_include_history_for_both_rolling_operations(stage):
+    rates = _history(150)
+    spec = {"method": "sma", "params": {"window": 100}, "when": stage}
+    if stage == "post_ti":
+        spec["columns"] = ["sma_30"]
+    result, read = _fetch(rates, limit=1, indicators="sma(30)", denoise=spec)
+    assert result["success"], result
+    assert read.call_args.args[4] >= 99 + 29
+    expected = pd.Series(rates["close"]).rolling(30).mean().rolling(100).mean().iloc[-1]
+    assert result["data"][0]["sma_30_dn"] == pytest.approx(expected)

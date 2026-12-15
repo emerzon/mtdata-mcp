@@ -1787,8 +1787,16 @@ def _denoise_history_context(
     elif method in {"kalman", "kalman_robust"}:
         context["recommended_bars"] = 20
         context["warmup_bars"] = 20
+    elif method in {"sma", "median", "hampel", "beta"}:
+        window = params["window"]
+        context["warmup_bars"] = window // 2 if causality == "zero_phase" else window - 1
+        context["recommended_bars"] = window
+    elif method in {"gaussian", "bilateral"}:
+        scale = params["sigma"] if method == "gaussian" else params["sigma_s"]
+        radius = scale * params["truncate"]
+        context["warmup_bars"] = int(radius + 0.5) if method == "gaussian" else max(1, round(radius))
     elif method in {"savgol", "kama", "preaverage"}:
-        window = max(2, int(params.get("window", 10)))
+        window = params["window"]
         context["warmup_bars"] = window
         context["recommended_bars"] = window
     elif method == "supersmoother":
@@ -2548,7 +2556,10 @@ def fetch_candles(  # noqa: C901
             denoise_warmup_bars = int(
                 (denoise_history_context or {}).get("warmup_bars") or 0
             )
-            warmup_bars = max(indicator_warmup_bars, denoise_warmup_bars)
+            # Each stage needs usable values from its predecessor. In
+            # particular, post-TI smoothing cannot count indicator NaNs as
+            # part of its history, and pre-TI windows need their own seed.
+            warmup_bars = indicator_warmup_bars + denoise_warmup_bars
             rate_fetch_diagnostics: Dict[str, Any] = {}
             freshness_diagnostics: Optional[Dict[str, Any]] = None
             historical_bounds_requested = bool(start_datetime or end_datetime)
