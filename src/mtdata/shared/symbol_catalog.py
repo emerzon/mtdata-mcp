@@ -92,7 +92,7 @@ def _extract_group_path(sym) -> str:
     name = getattr(sym, 'name', '') or ''
     if not raw:
         return 'Unknown'
-    parts = raw.split('\\')
+    parts = _normalize_group_path_query(raw).split('\\')
     tail = parts[-1] if parts else ""
     tail_norm = _normalize_symbol_token(tail)
     name_norm = _normalize_symbol_token(name)

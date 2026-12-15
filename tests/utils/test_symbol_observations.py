@@ -96,3 +96,14 @@ def test_market_watch_requires_confirmed_visibility_across_catalog_groups_and_sc
     for group in (None, "Majors"):
         selected, _, error = scan._select_market_scan_symbols(symbols, group=group, universe="visible")
         assert not error and selected == symbols[:1]
+
+
+@pytest.mark.parametrize("group", ["Stock\\Tech", "Stock/Tech"])
+def test_group_paths_and_descriptions_are_not_collapsed_as_currency_pairs(group):
+    symbol = _symbol("Example", path=f"{group}\\Example")
+    symbol.description = "Oil/Gas"
+    groups = _list([symbol], list_mode="groups", search_term="stock/tech", search_mode="exact")
+    assert groups["data"][0]["group"] == "Stock\\Tech"
+    matches = _list([symbol], search_term="stock/tech", search_mode="group")
+    assert matches["data"][0]["symbol"] == "Example"
+    assert _list([symbol], search_term="Oil/Gas", search_mode="description")["count"] == 1

@@ -470,12 +470,18 @@ def symbols_list(  # noqa: C901
     the resulting symbol set.
     """
     raw_search_term = str(search_term or "").strip() or None
-    normalized_search_term = _normalize_symbol_search_term(search_term)
+    mode = str(list_mode or "symbols").strip().lower()
+    search_mode_value = str(search_mode or "auto").strip().lower()
+    if mode == "groups" or search_mode_value == "group":
+        normalized_search_term = _normalize_group_path_query(raw_search_term or "") or None
+    elif search_mode_value == "description":
+        normalized_search_term = raw_search_term
+    else:
+        normalized_search_term = _normalize_symbol_search_term(search_term)
     group_filter = _normalize_group_path_query(group) if group else None
     currency_filter = str(currency or "").strip().upper() or None
     category_filter = _normalize_symbol_category_filter(category)
     detail_mode = normalize_output_detail(detail, default="compact")
-    search_mode_value = str(search_mode or "auto").strip().lower()
     universe_value = (
         str(universe).strip().lower() if universe is not None else None
     )
@@ -501,7 +507,6 @@ def symbols_list(  # noqa: C901
             )
             mt5_gateway.ensure_connection()
             source = build_mt5_source_provenance(mt5_gateway)
-            mode = str(list_mode or "symbols").strip().lower()
             if mode not in ("symbols", "groups"):
                 return {"error": "list_mode must be 'symbols' or 'groups'."}
             if universe_value is not None and universe_value not in {"visible", "all"}:
@@ -903,18 +908,18 @@ def _list_symbol_groups(
         # Filter by search term if provided
         filtered_items = list(groups.items())
         if search_term:
-            q = search_term.strip().lower()
+            q = _normalize_group_path_query(search_term).casefold()
             if search_mode_value == "exact":
                 filtered_items = [
                     (key, value)
                     for key, value in filtered_items
-                    if q == str(key or "").lower()
+                    if q == _normalize_group_path_query(key).casefold()
                 ]
             else:
                 filtered_items = [
                     (key, value)
                     for key, value in filtered_items
-                    if q in str(key or "").lower()
+                    if q in _normalize_group_path_query(key).casefold()
                 ]
 
         group_search_note = (
