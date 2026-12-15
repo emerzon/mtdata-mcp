@@ -10,6 +10,7 @@ method parameters, and optional feature indicators.
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..utils.coercion import coerce_finite_float
 from .tuning_contract import DEFAULT_FITNESS_WEIGHTS, validate_fitness_weights
 
 
@@ -91,52 +92,22 @@ def composite_fitness_score(
     total = math.fsum(v / largest for v in w.values())
     w = {k: (v / largest) / total for k, v in w.items()}
 
+    # Retain a fixed denominator across candidates. Missing observations earn
+    # no credit; in particular an unknown drawdown is not a neutral risk score.
+    def observed(key: str) -> Optional[float]:
+        raw = backtest_metrics.get(key)
+        return None if isinstance(raw, bool) else coerce_finite_float(raw)
+
     score = 0.0
-    if w.get("avg_rmse", 0) > 0:
-        rmse = backtest_metrics.get("avg_rmse")
-        if isinstance(rmse, (int, float)) and not isinstance(rmse, bool) and math.isfinite(rmse) and rmse >= 0:
-            score += w["avg_rmse"] / (1.0 + rmse)
-
-    # Keep unbounded metrics bounded without hard caps. The scale controls how
-    # quickly each component approaches its asymptote; values above the old
-    # fixed windows remain distinguishable.
-    if 'sharpe_ratio' in w and w['sharpe_ratio'] > 0:
-        sr = backtest_metrics.get('sharpe_ratio')
-        sr_scaled = _bounded_symmetric_score(sr, scale=5.0)
-        score += w['sharpe_ratio'] * sr_scaled
-
-    # Win rate has a real [0, 1] domain, so use that full domain instead of
-    # saturating at the former 30%-70% typical-value window.
-    if 'win_rate' in w and w['win_rate'] > 0:
-        wr = backtest_metrics.get('win_rate')
-        wr_scaled = scale_metric_to_01(wr, vmin=0.0, vmax=1.0)
-        score += w['win_rate'] * wr_scaled
-
-    # Inverse max drawdown: penalize large drawdowns
-    # Invert so that smaller drawdowns → higher score
-    if 'inverse_max_drawdown' in w and w['inverse_max_drawdown'] > 0:
-        md = backtest_metrics.get('max_drawdown')
-        if md is not None:
-            try:
-                md_f = float(md)
-                if math.isfinite(md_f) and md_f >= 0:
-                    # Bounded and monotone for any non-negative drawdown.
-                    inv_dd = 1.0 / (1.0 + md_f)
-                else:
-                    inv_dd = 0.5
-            except Exception:
-                inv_dd = 0.5
-        else:
-            inv_dd = 0.5
-        score += w['inverse_max_drawdown'] * inv_dd
-
-    # Average return per trade is unbounded above. A 10% scale preserves useful
-    # resolution near zero without allowing an extreme return to dominate.
-    if 'avg_return' in w and w['avg_return'] > 0:
-        ar = backtest_metrics.get('avg_return_per_trade')
-        ar_scaled = _bounded_symmetric_score(ar, scale=0.1)
-        score += w['avg_return'] * ar_scaled
-
+    for weight, metric in (("avg_rmse", "avg_rmse"), ("inverse_max_drawdown", "max_drawdown")):
+        value = observed(metric)
+        if value is not None and value >= 0:
+            score += w.get(weight, 0.) / (1.0 + value)
+    win_rate = observed("win_rate")
+    if win_rate is not None and 0 <= win_rate <= 1:
+        score += w.get("win_rate", 0.) * win_rate
+    score += w.get("sharpe_ratio", 0.) * _bounded_symmetric_score(observed("sharpe_ratio"), scale=5.)
+    score += w.get("avg_return", 0.) * _bounded_symmetric_score(observed("avg_return_per_trade"), scale=.1)
     return max(0.0, min(1.0, score))
 
 

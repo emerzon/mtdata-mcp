@@ -13,6 +13,8 @@ from ..utils.security import redact_url_credentials
 from .backtest import _backtest_units
 from .backtest import forecast_backtest as _forecast_backtest
 from .tuning_contract import (
+    DEFAULT_FITNESS_WEIGHTS,
+    FITNESS_COMPONENTS,
     MIN_ANNUALIZED_TUNING_TRADES,
     TRADING_TUNING_METRICS,
     has_complete_forecast_backtest_coverage,
@@ -168,7 +170,7 @@ def _has_trading_fitness_metrics(metrics: Dict[str, Any], metric: str = "composi
     )
 
 
-def _forecast_accuracy_fitness(metrics: Dict[str, Any]) -> float:
+def _forecast_accuracy_fitness(metrics: Dict[str, Any]) -> Optional[float]:
     directional = _finite_metric(metrics, "avg_directional_accuracy")
     error = _finite_metric(metrics, "avg_rmse")
     if error is None:
@@ -179,7 +181,7 @@ def _forecast_accuracy_fitness(metrics: Dict[str, Any]) -> float:
         components.append(directional)
     if error is not None and error >= 0.0:
         components.append(1.0 / (1.0 + error))
-    return float(sum(components) / len(components)) if components else 0.0
+    return float(sum(components) / len(components)) if components else None
 
 
 # Sensible default search spaces per method (lightweight, CPU-friendly)
@@ -1345,6 +1347,10 @@ def genetic_search_optimize_hints(  # noqa: C901
         if fitness_metric != "composite":
             raise ValueError("fitness_weights require fitness_metric='composite'")
         fitness_weights = validate_fitness_weights(fitness_weights)
+    weighted_metrics = [
+        FITNESS_COMPONENTS[key] for key, weight in (fitness_weights or DEFAULT_FITNESS_WEIGHTS).items()
+        if weight > 0
+    ]
     fitness_score_direction = (
         "higher_is_better" if metric_mode == "max" else "lower_is_better"
     )
@@ -1466,12 +1472,19 @@ def genetic_search_optimize_hints(  # noqa: C901
                 backtest_metrics = _extract_method_backtest_metrics(res, method)
             except Exception:
                 backtest_metrics = {}
-            if _has_trading_fitness_metrics(backtest_metrics):
+            missing = [name for name in weighted_metrics if _finite_metric(backtest_metrics, name) is None]
+            accuracy_only = weighted_metrics == ["avg_rmse"]
+            if accuracy_only and not missing:
+                fitness_source = "forecast_error_composite"
+                fitness_score = 1.0 - _composite_fitness(backtest_metrics, weights=fitness_weights)
+            elif _has_trading_fitness_metrics(backtest_metrics) and (fitness_weights is None or not missing):
                 fitness = _composite_fitness(backtest_metrics, weights=fitness_weights)
                 fitness_source = "trading_composite"
                 fitness_score = 1.0 - fitness
             else:
                 forecast_accuracy = _forecast_accuracy_fitness(backtest_metrics)
+                if forecast_accuracy is None:
+                    return math.inf, res
                 fitness_source = "forecast_accuracy_fallback"
                 # Keep accuracy-only candidates below every trading composite.
                 # Their score is useful for ordering fallbacks, but it is not a
@@ -1480,9 +1493,10 @@ def genetic_search_optimize_hints(  # noqa: C901
             if isinstance(res, dict):
                 res = dict(res)
                 res['_optimization_fitness_source'] = fitness_source
-                res['_optimization_trading_sample'] = _trading_sample_metadata(
-                    backtest_metrics
-                )
+                if not accuracy_only:
+                    res['_optimization_trading_sample'] = _trading_sample_metadata(backtest_metrics)
+                if missing:
+                    res['_optimization_missing_metrics'] = missing
                 if fitness_source == "forecast_accuracy_fallback":
                     res['_optimization_forecast_accuracy_score'] = forecast_accuracy
         else:
@@ -1673,6 +1687,8 @@ def genetic_search_optimize_hints(  # noqa: C901
         }
         if fitness_source:
             hint['fitness_source'] = fitness_source
+            if backtest_res.get('_optimization_missing_metrics'):
+                hint['missing_fitness_metrics'] = backtest_res['_optimization_missing_metrics']
         if isinstance(trading_sample, dict):
             for key, value in trading_sample.items():
                 if value is not None:
@@ -1686,7 +1702,7 @@ def genetic_search_optimize_hints(  # noqa: C901
             )
         elif fitness_metric == 'composite':
             hint['fitness_comparable'] = True
-            hint['ranking_tier'] = 'trading_composite'
+            hint['ranking_tier'] = fitness_source
 
         # Extract backtest metrics
         try:

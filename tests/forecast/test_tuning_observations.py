@@ -31,6 +31,42 @@ def test_weighted_inverse_rmse_respects_relative_weights_without_overflow():
         assert composite_fitness_score(metrics, weights={"avg_rmse": scale, "win_rate": scale}) == pytest.approx(.6)
 
 
+@pytest.mark.parametrize("metric,weight,value", [
+    ("max_drawdown", "inverse_max_drawdown", None), ("max_drawdown", "inverse_max_drawdown", -1.),
+    ("max_drawdown", "inverse_max_drawdown", False), ("win_rate", "win_rate", 2.),
+    ("sharpe_ratio", "sharpe_ratio", True), ("avg_return_per_trade", "avg_return", True),
+])
+def test_invalid_composite_components_get_no_credit(metric, weight, value):
+    assert composite_fitness_score({metric: value}, weights={weight: 1}) == 0.
+
+
+def _hint_search(monkeypatch, metrics, **kwargs):
+    monkeypatch.setattr(tune, "_forecast_backtest", lambda **kw: {
+        "results": {"theta": {"success": True, "avg_rmse": .25, "metrics": metrics}},
+    })
+    return tune.genetic_search_optimize_hints(
+        symbol="S", timeframes=["H1"], methods=["theta"], population=2, generations=1, steps=30,
+        fitness_metric="composite", **kwargs,
+    )
+
+
+def test_custom_composite_cannot_use_unrelated_metrics_as_evidence(monkeypatch):
+    result = _hint_search(monkeypatch, {"trades_observed": 40, "win_rate": .8},
+                          fitness_weights={"inverse_max_drawdown": 1., "win_rate": 0.})
+    hint = result["hints"][0]
+    assert hint["fitness_comparable"] is False
+    assert hint["missing_fitness_metrics"] == ["max_drawdown"]
+    assert hint["forecast_accuracy_score"] == pytest.approx(.8)
+
+
+def test_explicit_error_only_weight_never_claims_trading_evidence(monkeypatch):
+    result = _hint_search(monkeypatch, {}, fitness_weights={"avg_rmse": 1.})
+    hint = result["hints"][0]
+    assert hint["fitness_source"] == "forecast_error_composite"
+    assert hint["fitness_score"] == pytest.approx(.8)
+    assert "sample_warning" not in hint
+
+
 def _score(monkeypatch, method, metric="avg_rmse", **envelope):
     result = {**envelope, "results": {"theta": {"success": True, **method}}}
     monkeypatch.setattr(tune, "_forecast_backtest", lambda **kw: result)
