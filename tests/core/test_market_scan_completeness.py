@@ -192,3 +192,22 @@ def test_leaderboards_disclose_failed_evaluations(monkeypatch, rank_by, failed):
     if failed:
         assert result["partial_failure"] is True
         assert result["evaluation_failures"]
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_broker_exception_keeps_other_instruments_and_independent_metrics(monkeypatch, scan_prices, strict):
+    def spread(symbol, *args, **kwargs):
+        if symbol.name == "AAA":
+            raise RuntimeError("temporary quote outage")
+        return {"symbol": symbol.name, "spread_pct": .01}, None
+
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", spread)
+    result = _get_market_scan()(symbols="AAA,BBB", allow_partial=not strict)
+    assert result["success"] is not strict and result["ranking_complete"] is False
+    assert [row["symbol"] for row in result["data"]] == ["BBB"]
+    assert [row["symbol"] for row in result["failed_symbols"]] == ["AAA"]
+    leaders = _get_symbols_top_markets()(rank_by="all", universe="visible")
+    assert leaders["success"] and not leaders["ranking_complete"]
+    assert leaders["available_counts"]["lowest_spread"] == 1
+    assert leaders["available_counts"]["highest_price_change_pct"] == 2
+    assert set(leaders["evaluation_failures"]) == {"spread"}

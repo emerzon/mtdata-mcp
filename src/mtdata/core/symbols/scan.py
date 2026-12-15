@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import (
     Annotated,
     Any,
+    Callable,
     Dict,
     List,
     Literal,
@@ -333,6 +334,23 @@ def _market_scan_points_per_pip(symbol: Any, *, point: float, digits: int) -> Op
         point=point,
         digits=digits,
     )
+
+def _read_scan_row(
+    build: Callable[..., tuple[Optional[Dict[str, Any]], Optional[str]]],
+    symbol: Any,
+    *args: Any,
+    **kwargs: Any,
+) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Keep broker failures local to the affected instrument and metric."""
+    try:
+        row, error = build(symbol, *args, **kwargs)
+    except Exception as exc:
+        logger.exception("Market scan read failed for %s", getattr(symbol, "name", ""))
+        return None, f"Market data read failed ({type(exc).__name__})."
+    if error or not row:
+        return None, error or "Market data is unavailable."
+    return row, None
+
 
 def _build_market_scan_spread_row(
     symbol: Any,
@@ -2201,7 +2219,8 @@ def symbols_top_markets(  # noqa: C901
 
                 spread_row = None
                 if rank_kind != "volume":
-                    spread_row, spread_error = _build_market_scan_spread_row(
+                    spread_row, spread_error = _read_scan_row(
+                        _build_market_scan_spread_row,
                         symbol,
                         mt5_gateway,
                         spread_cost_currency=spread_cost_currency,
@@ -2212,7 +2231,8 @@ def symbols_top_markets(  # noqa: C901
                         spread_rows.append(spread_row)
 
                 if needs_bar_data and mt5_timeframe is not None:
-                    bar_row, bar_error = _build_market_scan_bar_row(
+                    bar_row, bar_error = _read_scan_row(
+                        _build_market_scan_bar_row,
                         symbol,
                         timeframe=timeframe_value,
                         mt5_timeframe=mt5_timeframe,
@@ -3297,7 +3317,8 @@ def market_scan(  # noqa: C901
                 nonlocal evaluated_symbols, quote_eligibility_excluded
                 symbol_name = str(getattr(symbol_obj, "name", "") or "")
 
-                spread_row, spread_error = _build_market_scan_spread_row(
+                spread_row, spread_error = _read_scan_row(
+                    _build_market_scan_spread_row,
                     symbol_obj,
                     mt5_gateway,
                     spread_cost_currency=spread_cost_currency,
@@ -3306,7 +3327,8 @@ def market_scan(  # noqa: C901
                     _record_issue(symbol_name, spread_error or "Spread data is unavailable.")
                     return
 
-                signal_row, signal_error = _build_market_scan_signal_row(
+                signal_row, signal_error = _read_scan_row(
+                    _build_market_scan_signal_row,
                     symbol_obj,
                     timeframe=timeframe_value,
                     mt5_timeframe=mt5_timeframe,
