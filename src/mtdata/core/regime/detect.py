@@ -1882,6 +1882,17 @@ def _detect_garch(  # noqa: C901
     # Based on volatility distribution characteristics
     n_states_input = p.get("n_states")
     state_count_warnings: List[str] = []
+    vol_threshold, threshold_error = _coerce_param(
+        p, "vol_threshold", default=None, cast=float,
+        error="params.vol_threshold must be a positive finite volatility.",
+    )
+    if threshold_error:
+        return {"error": threshold_error}
+    if vol_threshold is not None:
+        if isinstance(p["vol_threshold"], bool) or not math.isfinite(vol_threshold) or vol_threshold <= 0:
+            return {"error": "params.vol_threshold must be a positive finite volatility."}
+        if n_states_input is None:
+            n_states_input = 2
 
     if n_states_input is None:
         # Calculate rolling realized volatility for better characterization
@@ -1935,10 +1946,10 @@ def _detect_garch(  # noqa: C901
         garch_auto_n_states = False
     garch_p, _ = _coerce_param(p, "p_order", default=1, cast=int)
     garch_q, _ = _coerce_param(p, "q_order", default=1, cast=int)
-    vol_threshold, _ = _coerce_param(
-        p, "vol_threshold", default=None, cast=float
-    )
-
+    if garch_p < 1 or garch_q < 1:
+        return {"error": "GARCH p_order and q_order must each be >= 1."}
+    if vol_threshold is not None and n_states_garch != 2:
+        return {"error": "params.vol_threshold requires two GARCH states."}
     if n_states_garch < 2:
         return {"error": "n_states must be >= 2 for garch method."}
 
@@ -1951,8 +1962,8 @@ def _detect_garch(  # noqa: C901
         am = arch_model(
             x_scaled,
             vol="GARCH",
-            p=max(1, garch_p),
-            q=max(1, garch_q),
+            p=garch_p,
+            q=garch_q,
             dist="normal",
             mean="Constant",
         )

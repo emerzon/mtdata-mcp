@@ -223,3 +223,18 @@ def test_garch_only_reports_aligned_nonnegative_volatility(monkeypatch):
     assert summary["avg_conditional_vol"] == 0.02
     assert summary["current_conditional_vol"] is None
     assert summary["last_state"] is None
+
+
+@pytest.mark.parametrize("params", [
+    {"vol_threshold": float("nan")}, {"vol_threshold": -1}, {"vol_threshold": True},
+    {"n_states": 3, "vol_threshold": 0.01}, {"p_order": 0}, {"q_order": -1},
+])
+def test_garch_rejects_ignored_or_invalid_controls(monkeypatch, params):
+    assert "error" in _garch(monkeypatch, [1.] * 24, **params)
+
+
+def test_absolute_garch_threshold_selects_two_tiers_without_auto_detection(monkeypatch):
+    result = _garch(monkeypatch, [1.] * 12 + [2.] * 12, n_states=None, vol_threshold=0.015)
+    assert result["params_used"]["n_states_auto"] is False
+    assert result["params_used"]["volatility_thresholds"] == [0.015]
+    assert result["series"]["state"] == [0] * 13 + [1] * 11
