@@ -7,6 +7,7 @@ import {
   buildIndicatorOverlays,
   buildIndicatorsQuery,
   expectedIndicatorColumns,
+  filteredClosePoints,
   historyOhlcvForIndicators,
   missingIndicatorMessages,
   normalizeChartIndicators,
@@ -87,6 +88,20 @@ describe('missingIndicatorMessages', () => {
 })
 
 describe('buildIndicatorOverlays', () => {
+  it('uses confirmed filtered columns with the selected suffix for close and indicators', () => {
+    const bars = [bar({ time: 1, close_dn: 999, close_ma: 1.2, rsi_14: 55, rsi_14_ma: 52 })]
+    const context = {
+      spec: { method: 'sma', columns: 'all', suffix: '_ma' },
+      status: 'applied', added: ['close', 'rsi_14'],
+    }
+    const selection = { ...DEFAULT_CHART_INDICATORS, rsi14: true }
+    expect(filteredClosePoints(bars, context)).toEqual([{ time: 1, value: 1.2 }])
+    expect(buildIndicatorOverlays(bars, selection, context)[0].points[0].value).toBe(52)
+    expect(filteredClosePoints(bars, { ...context, status: 'skipped' })).toEqual([])
+    expect(filteredClosePoints(bars, { ...context, added: ['rsi_14'] })).toEqual([])
+    expect(buildIndicatorOverlays(bars, selection, { ...context, added: ['close'] })[0].points[0].value).toBe(55)
+  })
+
   it('maps EMA to the price pane and RSI to its own pane', () => {
     const overlays = buildIndicatorOverlays(
       [

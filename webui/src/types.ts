@@ -82,6 +82,7 @@ export type HistoryResponse = {
   denoise_status_reason?: string
   denoise_applied?: boolean
   denoise_method?: string | string[]
+  denoise_columns?: string[]
   denoise_overwrote_columns?: string[]
   denoise_live_safe?: boolean
   meta?: {
@@ -363,6 +364,7 @@ export type DenoiseSpecUI = {
   when?: 'pre_ti' | 'post_ti'
   causality?: 'zero_phase' | 'causal'
   keep_original?: boolean
+  suffix?: string
 }
 
 export type DimensionalityReductionSpecUI = {

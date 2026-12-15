@@ -438,19 +438,19 @@ export function useChartWorkspace() {
     ),
     [chartDenoise, histDataResponse, isLive, liveDataResponse]
   )
-  const indicatorOverlays = useMemo(
-    () => buildIndicatorOverlays(bars, chartIndicators, {
+  const denoiseContext = useMemo(
+    () => ({
       spec: chartDenoise,
       status: histDataResponse?.denoise_status
         || (histDataResponse?.denoise_applied === true ? 'applied' : undefined),
+      added: histDataResponse?.denoise_columns,
+      overwritten: histDataResponse?.denoise_overwrote_columns,
     }),
-    [
-      bars,
-      chartDenoise,
-      chartIndicators,
-      histDataResponse?.denoise_applied,
-      histDataResponse?.denoise_status,
-    ]
+    [chartDenoise, histDataResponse]
+  )
+  const indicatorOverlays = useMemo(
+    () => buildIndicatorOverlays(bars, chartIndicators, denoiseContext),
+    [bars, chartIndicators, denoiseContext]
   )
   const forecastAndIndicatorOverlays = useMemo(
     () => [...forecastOverlays, ...indicatorOverlays],
@@ -460,6 +460,7 @@ export function useChartWorkspace() {
   const chartOverlays = useChartOverlays(
     bars,
     forecastAndIndicatorOverlays,
+    denoiseContext,
   )
 
   const priceLines: PriceLineSpec[] = useMemo(() => {

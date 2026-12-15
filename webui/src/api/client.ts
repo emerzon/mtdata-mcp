@@ -153,6 +153,7 @@ export async function getHistory(params: HistoryParams, signal?: AbortSignal): P
       extras.causality = dn.causality
     }
     if (typeof dn.keep_original === 'boolean') extras.keep_original = dn.keep_original
+    if (dn.suffix) extras.suffix = dn.suffix
     if (Object.keys(extras).length) {
       query.denoise_params = JSON.stringify(extras)
     }

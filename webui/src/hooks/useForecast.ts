@@ -17,6 +17,7 @@ import type {
   ParamDef,
 } from '../types'
 import { mapCompactForecastToSeries } from '../lib/compactForecast'
+import { filteredClosePoints, type IndicatorDenoiseContext } from '../lib/indicatorSpec'
 import { loadJSON, saveJSON } from '../lib/storage'
 import { createToolRunGate } from '../lib/toolRunState'
 import { formatDateTime } from '../lib/time'
@@ -306,6 +307,7 @@ export function useForecast(
 export function useChartOverlays(
   bars: HistoryBar[],
   forecastOverlays: ChartOverlay[],
+  denoise?: IndicatorDenoiseContext,
 ): ChartOverlay[] {
   return useMemo(() => {
     const map = new Map<string, ChartOverlay>()
@@ -317,24 +319,17 @@ export function useChartOverlays(
 
     forecastOverlays.forEach(addOverlay)
 
-    if (bars.some((bar) => Number.isFinite(bar.close_dn))) {
-      const dnPoints = bars
-        .filter((bar): bar is HistoryBar & { close_dn: number } => 
-          Number.isFinite(bar.time) && Number.isFinite(bar.close_dn)
-        )
-        .map(bar => ({ time: bar.time, value: bar.close_dn }))
-
-      if (dnPoints.length) {
-        addOverlay({
-          name: 'denoise:close',
-          points: dnPoints,
-          color: '#f59e0b',
-          lineWidth: 2,
-          label: 'Close · filtered',
-        })
-      }
+    const dnPoints = filteredClosePoints(bars, denoise)
+    if (dnPoints.length) {
+      addOverlay({
+        name: 'denoise:close',
+        points: dnPoints,
+        color: '#f59e0b',
+        lineWidth: 2,
+        label: 'Close · filtered',
+      })
     }
 
     return Array.from(map.values())
-  }, [bars, forecastOverlays])
+  }, [bars, forecastOverlays, denoise])
 }

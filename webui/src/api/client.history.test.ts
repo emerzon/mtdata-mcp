@@ -45,6 +45,18 @@ describe('getHistory indicator contract', () => {
     expect(result.indicator_columns).toEqual(['ema_20'])
   })
 
+  it('sends the selected column suffix alongside the filter settings', async () => {
+    getMock.mockResolvedValueOnce({ data: { data: [] } })
+    const { getHistory } = await import('./client')
+    await getHistory({
+      symbol: 'TEST', timeframe: 'H1', limit: 100,
+      denoise: { method: 'sma', suffix: '_smooth', params: { window: 5 }, causality: 'causal' },
+    })
+    expect(JSON.parse(getMock.mock.calls[0][1].params.denoise_params)).toEqual({
+      suffix: '_smooth', params: { window: 5 }, causality: 'causal',
+    })
+  })
+
   it('omits empty indicator/ohlcv params', async () => {
     getMock.mockResolvedValueOnce({ data: { data: [] } })
     const { getHistory } = await import('./client')

@@ -29,6 +29,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
   const [when, setWhen] = useState<'pre_ti' | 'post_ti'>(value?.when || 'post_ti')
   const [explicitMode, setExplicitMode] = useState(value?.causality)
   const [keepOriginal, setKeepOriginal] = useState<boolean>(value?.keep_original ?? true)
+  const [suffix, setSuffix] = useState(value?.suffix ?? '')
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false)
   useEscapeKey(open, onClose)
 
@@ -58,14 +59,15 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
     setWhen(value?.when || 'post_ti')
     setExplicitMode(value?.causality)
     setKeepOriginal(value?.keep_original ?? true)
+    setSuffix(value?.suffix ?? '')
     const advancedActive = Boolean(
       value?.columns ||
         (value?.when && value?.when !== 'post_ti') ||
-        value?.causality ||
+        value?.causality || value?.suffix ||
         value?.keep_original === false
     )
     setShowAdvanced(advancedActive)
-  }, [open, value?.method, value?.params, value?.columns, value?.when, value?.causality, value?.keep_original])
+  }, [open, value?.method, value?.params, value?.columns, value?.when, value?.causality, value?.keep_original, value?.suffix])
 
   if (!open) return null
 
@@ -92,6 +94,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
       when,
       causality,
       keep_original: keepOriginal,
+      ...(keepOriginal && suffix.trim() ? { suffix: suffix.trim() } : {}),
     })
     onClose()
   }
@@ -196,6 +199,12 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
                       <input type="checkbox" checked={keepOriginal} onChange={e => setKeepOriginal(e.target.checked)} />
                       <span className="label">Keep original columns</span>
                     </label>
+                    {keepOriginal && (
+                      <label className="flex flex-col gap-1">
+                        <span className="label">Filtered column suffix</span>
+                        <input className="input" value={suffix} onChange={e => setSuffix(e.target.value)} placeholder="_dn" />
+                      </label>
+                    )}
                   </div>
                 )}
               </div>

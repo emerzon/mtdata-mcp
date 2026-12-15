@@ -142,6 +142,8 @@ function linePoints(bars: HistoryBar[], column: string): ChartOverlay['points'] 
 export type IndicatorDenoiseContext = {
   spec?: DenoiseSpecUI
   status?: string
+  added?: string[]
+  overwritten?: string[]
 }
 
 type ResolvedIndicatorColumn = {
@@ -149,14 +151,17 @@ type ResolvedIndicatorColumn = {
   filtered: boolean
 }
 
-function requestedDenoiseColumns(spec: DenoiseSpecUI | undefined): Set<string> {
-  const values = Array.isArray(spec?.columns) ? spec.columns : [spec?.columns ?? 'close']
-  return new Set(
-    values
-      .flatMap((value) => String(value).split(','))
-      .map((value) => value.trim().toLowerCase())
-      .filter(Boolean)
-  )
+function filterSelected(column: string, context: IndicatorDenoiseContext): boolean {
+  const { spec, added, overwritten } = context
+  const confirmed = spec?.keep_original === false ? overwritten : added
+  if (confirmed) return confirmed.includes(column)
+  const columns = Array.isArray(spec?.columns) ? spec.columns : [spec?.columns ?? 'close']
+  const aliases = ['all', '*', 'numeric']
+  if (column === 'close') aliases.push('price', 'ohlc', 'ohlcv')
+  return columns.flatMap(value => value.split(',')).some(value => {
+    const key = value.trim().toLowerCase()
+    return key === column || aliases.includes(key)
+  })
 }
 
 function resolveIndicatorColumn(
@@ -165,18 +170,23 @@ function resolveIndicatorColumn(
   denoise: IndicatorDenoiseContext | undefined
 ): ResolvedIndicatorColumn {
   const status = String(denoise?.status || '').trim().toLowerCase()
-  const selected = requestedDenoiseColumns(denoise?.spec).has(column.toLowerCase())
-  if (!selected || status !== 'applied') return { column, filtered: false }
+  if (!denoise || status !== 'applied' || !filterSelected(column, denoise)) return { column, filtered: false }
 
   if (denoise?.spec?.keep_original === false) {
     return { column, filtered: true }
   }
 
-  const suffixed = `${column}_dn`
+  const suffixed = `${column}${denoise.spec?.suffix || '_dn'}`
   if (bars.some((bar) => numericBarField(bar, suffixed) !== undefined)) {
     return { column: suffixed, filtered: true }
   }
   return { column, filtered: false }
+}
+
+export function filteredClosePoints(bars: HistoryBar[], context?: IndicatorDenoiseContext): ChartOverlay['points'] {
+  if (context?.spec?.keep_original === false) return []
+  const close = resolveIndicatorColumn(bars, 'close', context)
+  return close.filtered ? linePoints(bars, close.column) : []
 }
 
 function filteredLabel(label: string, resolved: ResolvedIndicatorColumn): string {
