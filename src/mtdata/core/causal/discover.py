@@ -704,7 +704,7 @@ def causal_discover_signals(  # noqa: C901
             )
         rows_for_output = (
             rows_sorted
-            if detail_mode in {"standard", "full"}
+            if not inference_supported or detail_mode in {"standard", "full"}
             else significant_rows
         )
         output_rows, output_truncated, pagination = _limit_pair_rows(
@@ -787,6 +787,11 @@ def causal_discover_signals(  # noqa: C901
             out["result"] = "no_tests_run"
             out["message"] = (
                 "No Granger predictive links tested (insufficient data or all tests failed)."
+            )
+        elif not inference_supported:
+            out["result"] = "diagnostics_only"
+            out["message"] = (
+                "Price-level fits are descriptive only. Significance was not assessed."
             )
         elif not significant_rows:
             out["message"] = (

@@ -162,3 +162,14 @@ def test_invalid_granger_lag_cannot_reduce_the_correction_factor(granger_tool, m
     assert result["error_code"] == "no_tests_completed"
     assert result["meta"]["stats"]["pairs_tested"] == 0
     assert result["meta"]["stats"]["pairs_failed"] == 2
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_level_granger_fits_are_not_described_as_near_misses(granger_tool, monkeypatch, detail):
+    tests = {1: ({"ssr_ftest": (10, 0.001)}, None)}
+    monkeypatch.setattr(stattools, "grangercausalitytests", lambda *_a, **_k: tests)
+    result = granger_tool("A,B", max_lag=1, transform="level", detail=detail)
+    assert result["result"] == "diagnostics_only"
+    assert "near_misses" not in result
+    assert len(result["items"]) == 2
+    assert all(row["inference_valid"] is False for row in result["items"])
