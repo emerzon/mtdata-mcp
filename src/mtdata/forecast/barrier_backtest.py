@@ -5,7 +5,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..utils.barriers import get_pip_size, get_tick_size, resolve_barrier_prices
+from ..utils.barriers import (
+    get_pip_size,
+    get_tick_size,
+    observed_exit,
+    resolve_barrier_prices,
+)
 from .barrier_metrics import probability_scores
 from .barrier_sample import score_sample
 from .common import fetch_history, resolve_forecast_symbol
@@ -16,28 +21,6 @@ def volatility_regime(prices: np.ndarray) -> str:
     r = np.diff(np.log(prices))
     ratio = r[-min(20, len(r) // 2):].std() / max(r.std(), 1e-12)
     return "high" if ratio > 1.25 else "low" if ratio < 0.75 else "normal"
-
-
-def observed_exit(
-    future: np.ndarray, *, anchor: float, tp: float, sl: float, policy: str,
-) -> tuple[str, float, bool, int]:
-    """Resolve the first OHLC touch, respecting opening gaps before intrabar extremes."""
-    long = tp > sl
-    for step, (opening, high, low, _) in enumerate(future, 1):
-        take = high >= tp if long else low <= tp
-        stop = low <= sl if long else high >= sl
-        if not (take or stop):
-            continue
-        if opening >= tp if long else opening <= tp:
-            return "tp", tp, False, step
-        if opening <= sl if long else opening >= sl:
-            return "sl", opening, False, step
-        if take and stop and policy == "neutral":
-            return "tie", anchor, True, step
-        if take and (not stop or policy == "tp_first"):
-            return "tp", tp, bool(stop), step
-        return "sl", sl, bool(take), step
-    return "timeout", future[-1, 3], False, len(future)
 
 
 def required_bars(request: ForecastBarrierBacktestRequest) -> int:

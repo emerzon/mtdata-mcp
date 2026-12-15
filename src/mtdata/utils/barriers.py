@@ -1,5 +1,5 @@
 import math
-from typing import Any, Dict, Literal, Optional, Tuple
+from typing import Any, Dict, Literal, Optional, Sequence, Tuple
 
 from ..shared.market_units import forex_pip_size, snap_to_increment
 from .coercion import coerce_finite_float
@@ -7,6 +7,28 @@ from .mt5 import get_symbol_info_cached
 
 SameBarPolicy = Literal["sl_first", "tp_first", "neutral"]
 SAME_BAR_POLICIES = {"sl_first", "tp_first", "neutral"}
+
+
+def observed_exit(
+    future: Sequence[Sequence[float]], *, anchor: float, tp: float, sl: float, policy: str,
+) -> tuple[str, float, bool, int]:
+    """Resolve the first OHLC touch; only intrabar dual hits need a tie policy."""
+    long = tp > sl
+    for step, (opening, high, low, _) in enumerate(future, 1):
+        if opening >= tp if long else opening <= tp:
+            return "tp", tp, False, step
+        if opening <= sl if long else opening >= sl:
+            return "sl", opening, False, step
+        take = high >= tp if long else low <= tp
+        stop = low <= sl if long else high >= sl
+        if take and stop and policy == "neutral":
+            return "tie", anchor, True, step
+        if take and (not stop or policy == "tp_first"):
+            return "tp", tp, bool(stop), step
+        if stop:
+            return "sl", sl, bool(take), step
+    return "timeout", future[-1][3], False, len(future)
+
 
 _BARRIER_FAMILY_FIELDS = (
     ("abs", ("tp_abs", "sl_abs")),

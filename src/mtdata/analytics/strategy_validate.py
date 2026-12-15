@@ -11,7 +11,7 @@ from scipy.stats import kurtosis, norm, skew
 
 from mtdata.analytics.requests import StrategyCandidate, StrategyValidateRequest
 
-from ..utils.barriers import normalize_same_bar_policy
+from ..utils.barriers import normalize_same_bar_policy, observed_exit
 from ..utils.quote import quote_spread_bps, symbol_info_spread_bps
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from .engine_common import (
@@ -265,6 +265,7 @@ def _barrier_returns(
     outcomes: List[float] = []
     tp = float(tp_pct) / 100.0
     sl = float(sl_pct) / 100.0
+    ohlc = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
     next_eligible_signal = 0
     for idx in range(len(df) - horizon):
         if idx < next_eligible_signal:
@@ -273,46 +274,20 @@ def _barrier_returns(
         if direction == 0:
             continue
         entry_idx = idx + 1
-        entry = float(df["open"].iloc[entry_idx])
+        future = ohlc[entry_idx:entry_idx + horizon]
+        entry = float(future[0, 0])
         if not math.isfinite(entry) or entry <= 0.0:
-            entry = float(df["close"].iloc[entry_idx])
-        result = None
-        for step in range(horizon):
-            outcome_idx = entry_idx + step
-            bar_open = float(df["open"].iloc[outcome_idx])
-            if not math.isfinite(bar_open) or bar_open <= 0.0:
-                bar_open = float(df["close"].iloc[outcome_idx])
-            high = float(df["high"].iloc[outcome_idx])
-            low = float(df["low"].iloc[outcome_idx])
-            favorable = (high / entry - 1.0) if direction > 0 else (1.0 - low / entry)
-            adverse = (1.0 - low / entry) if direction > 0 else (high / entry - 1.0)
-            opening_adverse = (
-                1.0 - bar_open / entry
-                if direction > 0
-                else bar_open / entry - 1.0
-            )
-            realized_stop_loss = max(sl, opening_adverse)
-            if opening_adverse >= sl:
-                result = -realized_stop_loss
-                break
-            adverse_hit = adverse >= sl
-            favorable_hit = favorable >= tp
-            if adverse_hit and favorable_hit:
-                if same_bar_policy == "tp_first":
-                    result = tp
-                elif same_bar_policy == "neutral":
-                    result = 0.0
-                else:
-                    result = -realized_stop_loss
-                break
-            if adverse_hit:
-                result = -realized_stop_loss
-                break
-            if favorable_hit:
-                result = tp
-                break
-        if result is None:
-            result = direction * (float(df["close"].iloc[idx + horizon]) / entry - 1.0)
+            continue
+        target = entry + direction * entry * tp
+        stop = entry - direction * entry * sl
+        outcome, fill, _, _ = observed_exit(
+            future, anchor=entry, tp=target, sl=stop, policy=same_bar_policy,
+        )
+        result = direction * (fill - entry) / entry
+        if outcome == "tp":
+            result = tp
+        elif outcome == "sl" and fill == stop:
+            result = -sl
         indices.append(idx)
         outcomes.append(float(result))
         # A persistent state is one position, not a fresh overlapping trade on
