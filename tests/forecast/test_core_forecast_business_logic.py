@@ -2038,7 +2038,6 @@ def test_run_forecast_generate_routes_date_range_to_impl(monkeypatch):
         captured.update(kwargs)
         return {
             "success": True,
-            "forecast_price": [1.0, 1.1],
             "volatility_per_bar": 0.01,
             "quantity": "volatility",
         }
@@ -2065,7 +2064,7 @@ def test_run_forecast_generate_routes_volatility_proxy_to_impl():
 
     def fake_forecast_impl(**kwargs):
         captured.update(kwargs)
-        return {"success": True, "method": kwargs["method"], "proxy": kwargs.get("proxy")}
+        return {"success": True, "method": kwargs["method"], "proxy": kwargs.get("proxy"), "volatility_per_bar": 0.01}
 
     result = forecast_use_cases.run_forecast_generate(
         ForecastGenerateRequest(
@@ -2088,7 +2087,7 @@ def test_run_forecast_generate_defaults_general_volatility_proxy():
 
     def fake_forecast_impl(**kwargs):
         captured.update(kwargs)
-        return {"success": True, "method": kwargs["method"], "proxy": kwargs.get("proxy")}
+        return {"success": True, "method": kwargs["method"], "proxy": kwargs.get("proxy"), "volatility_per_bar": 0.01}
 
     result = forecast_use_cases.run_forecast_generate(
         ForecastGenerateRequest(

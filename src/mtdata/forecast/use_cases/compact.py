@@ -14,11 +14,13 @@ from mtdata.forecast.forecast_validation import (
 from mtdata.forecast.observations import (
     FORECAST_PATH_FIELDS,
     FORECAST_ROW_KEYS,
+    VOLATILITY_ESTIMATES,
     aligned_forecast_steps,
     forecast_observation_bounds,
     forecast_observation_path,
     forecast_price_interval,
     forecast_timestamp,
+    scalar_volatility_row,
 )
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
@@ -39,6 +41,7 @@ _FORECAST_PARALLEL_SERIES_KEYS = (
     "forecast_price",
     "forecast_return",
     "forecast_target",
+    "forecast_volatility",
     "forecast_bar_states",
     "forecast_market_status",
     "lower_price",
@@ -47,6 +50,8 @@ _FORECAST_PARALLEL_SERIES_KEYS = (
     "upper_return",
     "lower_target",
     "upper_target",
+    "lower_volatility",
+    "upper_volatility",
     "lower",
     "upper",
 )
@@ -316,7 +321,7 @@ def _verify_forecast_intervals(payload: Dict[str, Any]) -> None:
         payload["ci_available"] = False
         payload["ci_unavailable_reason"] = "Intervals could not be verified for the requested forecast path."
         payload.pop("uncertainty", None)
-    if any(key in payload for key in ("forecast_price", "forecast_return", "forecast_target", "forecast")):
+    if any(key in payload for key in (*FORECAST_ROW_KEYS, "forecast_price", "forecast_return", "forecast_target", "forecast_volatility")):
         for key in bounds_to_remove:
             payload.pop(key, None)
         for key in FORECAST_ROW_KEYS:
@@ -383,19 +388,10 @@ def _round_forecast_generate_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def _round_forecast_volatility_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(payload)
-    digits_by_key = {
-        "volatility_per_bar": 6,
-        "volatility_annualized": 6,
-        "volatility_horizon": 6,
-        "volatility_horizon_annualized": 6,
-        "volatility_per_bar_pct": 4,
-        "volatility_annualized_pct": 4,
-        "volatility_horizon_pct": 4,
-        "volatility_horizon_annualized_pct": 4,
-    }
-    for key, digits in digits_by_key.items():
-        if key in out:
-            out[key] = _round_forecast_number(out.get(key), digits=digits)
+    for name in VOLATILITY_ESTIMATES:
+        for key, digits in ((name, 6), (f"{name}_pct", 4)):
+            if key in out:
+                out[key] = round(out[key], digits) or out[key]
     return out
 
 
@@ -1078,8 +1074,10 @@ def _forecast_generate_data_window(payload: Dict[str, Any]) -> Optional[Dict[str
 def _prepare_forecast_path(payload: Dict[str, Any], horizon: int) -> bool:
     """Reconcile input copies once, before rebuilding rows at display precision."""
     quantity = str(payload.get("quantity") or "price")
-    if quantity == "volatility" or not any(
-        key in payload for key in (*FORECAST_ROW_KEYS, "forecast_price", "forecast_target", "forecast_return")
+    if quantity == "volatility" and "forecast_volatility" not in payload:
+        return True
+    if not any(
+        key in payload for key in (*FORECAST_ROW_KEYS, "forecast_price", "forecast_target", "forecast_return", "forecast_volatility")
     ):
         return True
     points = _forecast_display_points(payload, quantity)
@@ -1163,56 +1161,13 @@ def _forecast_generate_volatility_rows(
     *,
     horizon: Any,
 ) -> List[Dict[str, Any]]:
-    volatility = _finite_float(payload.get("volatility_per_bar"))
-    volatility_pct = _finite_float(payload.get("volatility_per_bar_pct"))
-    volatility_annualized = _finite_float(payload.get("volatility_annualized"))
-    volatility_annualized_pct = _finite_float(payload.get("volatility_annualized_pct"))
-    horizon_volatility = _finite_float(payload.get("volatility_horizon"))
-    horizon_volatility_pct = _finite_float(payload.get("volatility_horizon_pct"))
-    horizon_volatility_annualized = _finite_float(payload.get("volatility_horizon_annualized"))
-    horizon_volatility_annualized_pct = _finite_float(payload.get("volatility_horizon_annualized_pct"))
-    if all(
-        value is None
-        for value in (
-            volatility,
-            volatility_pct,
-            volatility_annualized,
-            volatility_annualized_pct,
-            horizon_volatility,
-            horizon_volatility_pct,
-            horizon_volatility_annualized,
-            horizon_volatility_annualized_pct,
-        )
-    ):
+    row = scalar_volatility_row(payload, horizon=horizon, allow_labels=True)
+    if row is None:
         return []
-    try:
-        count = max(1, int(horizon or payload.get("horizon") or 1))
-    except Exception:
-        count = 1
-    times = payload.get("forecast_time")
-    if not isinstance(times, list):
-        times = payload.get("times") if isinstance(payload.get("times"), list) else []
-    row: Dict[str, Any] = {"horizon_steps": count}
-    if times:
-        row["start_time"] = times[0]
-        row["end_time"] = times[min(count - 1, len(times) - 1)]
-    if volatility is not None:
-        row["volatility_per_bar"] = float(round(volatility, 6))
-    if volatility_pct is not None:
-        row["volatility_per_bar_pct"] = float(round(volatility_pct, 4))
-    if volatility_annualized is not None:
-        row["volatility_annualized"] = float(round(volatility_annualized, 6))
-    if volatility_annualized_pct is not None:
-        row["volatility_annualized_pct"] = float(round(volatility_annualized_pct, 4))
-    if horizon_volatility is not None:
-        row["volatility_horizon"] = float(round(horizon_volatility, 6))
-    if horizon_volatility_pct is not None:
-        row["volatility_horizon_pct"] = float(round(horizon_volatility_pct, 4))
-    if horizon_volatility_annualized is not None:
-        row["volatility_horizon_annualized"] = float(round(horizon_volatility_annualized, 6))
-    if horizon_volatility_annualized_pct is not None:
-        row["volatility_horizon_annualized_pct"] = float(round(horizon_volatility_annualized_pct, 4))
-    return [row]
+    for key in ("start_time", "end_time"):
+        if key in row:
+            row[key] = _format_forecast_time_utc(row[key])
+    return [_round_forecast_volatility_payload(row)]
 
 
 _ANALOG_COMPACT_COMPONENT_KEYS = (
@@ -1341,6 +1296,10 @@ def _forecast_generate_summary_from_compact(compact: Dict[str, Any]) -> Dict[str
         "units",
         "path_flat",
         "point_forecast_mode",
+        "forecast_summary_mode",
+        "forecast_window",
+        "volatility_unit",
+        *VOLATILITY_ESTIMATES,
     ):
         value = compact.get(key)
         if value not in (None, "", [], {}):
@@ -1388,8 +1347,19 @@ def _apply_forecast_generate_detail(  # noqa: C901
         )
     payload = _round_forecast_generate_payload(payload)
     payload = _normalize_forecast_time_fields(payload)
-    if str(payload.get("quantity") or request.quantity or "").strip().lower() == "volatility":
-        payload = _round_forecast_volatility_payload(payload)
+    volatility_rows = []
+    if payload.get("quantity") == "volatility" and "forecast_volatility" not in payload:
+        volatility_rows = _forecast_generate_volatility_rows(payload, horizon=request.horizon)
+        if not volatility_rows:
+            return build_error_payload(
+                f"Expected a consistent finite volatility estimate for {request.horizon} steps.",
+                code="invalid_forecast_path", operation="forecast_generate",
+            )
+        for key in FORECAST_ROW_KEYS:
+            payload.pop(key, None)
+        payload.update({k: v for k, v in volatility_rows[0].items() if k.startswith("volatility_")})
+        payload["horizon"] = request.horizon
+        payload["forecast_summary_mode"] = "scalar_volatility_estimate"
     payload = _annotate_forecast_generate_quality(payload)
     ci_status = str(payload.get("ci_status") or "").strip().lower()
     ci_summary = _forecast_compact_ci(payload, include_intervals=False)
@@ -1402,13 +1372,6 @@ def _apply_forecast_generate_detail(  # noqa: C901
         else "point_only"
     )
     training_period = _forecast_training_period(payload)
-    volatility_rows = _forecast_generate_volatility_rows(
-        payload,
-        horizon=getattr(request, "horizon", None),
-    )
-    volatility_summary_mode = bool(
-        volatility_rows and str(payload.get("quantity") or request.quantity or "").strip().lower() == "volatility"
-    )
 
     requested_detail = _requested_detail_label(getattr(request, "detail", "compact"))
     detail_value = _normalize_trader_detail(getattr(request, "detail", "compact"))
@@ -1428,8 +1391,7 @@ def _apply_forecast_generate_detail(  # noqa: C901
         row_series = forecast_rows or volatility_rows
         if row_series:
             out.setdefault("forecast", row_series)
-        if volatility_summary_mode and not forecast_rows:
-            out.setdefault("forecast_summary_mode", "scalar_volatility_estimate")
+        if volatility_rows:
             out.setdefault(
                 "quantity_note",
                 "forecast contains a single volatility summary row; horizon_steps records the requested horizon "
@@ -1541,13 +1503,7 @@ def _apply_forecast_generate_detail(  # noqa: C901
         if simulation:
             compact["simulation"] = simulation
     if str(compact.get("quantity") or "").strip().lower() == "volatility":
-        for key in (
-            "volatility_per_bar",
-            "volatility_annualized",
-            "volatility_horizon",
-            "volatility_horizon_annualized",
-            "volatility_unit",
-        ):
+        for key in (*VOLATILITY_ESTIMATES, "volatility_unit"):
             value = payload.get(key)
             if value not in (None, "", [], {}):
                 compact[key] = value
@@ -1595,6 +1551,9 @@ def _apply_forecast_generate_detail(  # noqa: C901
             "forecast_price",
             "forecast_return",
             "forecast_target",
+            "forecast_volatility",
+            "lower_volatility",
+            "upper_volatility",
             "lower_target",
             "upper_target",
             "forecast_anchor",

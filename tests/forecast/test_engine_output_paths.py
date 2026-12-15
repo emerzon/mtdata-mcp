@@ -271,3 +271,40 @@ def test_interval_confirmation_cannot_override_failed_calibration_or_signal_flag
     })
     assert result["forecast_vs_last_price"]["direction_actionable"] is False
     assert result["signal_status"] == "not_actionable"
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "full", "summary"])
+def test_scalar_volatility_survives_every_detail_and_report_projection(detail):
+    from mtdata.core.report.utils import extract_report_forecast_values
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    request = ForecastGenerateRequest(symbol="TEST", horizon=2, quantity="volatility", detail=detail)
+    result = _apply_forecast_generate_detail({
+        "volatility_per_bar": 1e-9, "volatility_horizon": 2e-9, "volatility_unit": "return_fraction",
+        "forecast_window": {"bars": 2, "start": 1, "end": 2},
+    }, request)
+    assert result["forecast_summary_mode"] == "scalar_volatility_estimate"
+    assert result["volatility_horizon"] == 2e-9
+    assert extract_report_forecast_values(result) == [1e-9]
+    if detail == "full":
+        assert result["forecast"] == result["series"]
+        assert result["forecast"][0]["end_time"] == "1970-01-01T00:00:02Z"
+        result["series"] = [{"horizon_steps": 2, "volatility_per_bar": 1e-8}]
+        assert not extract_report_forecast_values(result)
+
+
+@pytest.mark.parametrize("override", [
+    {"horizon": 3}, {"forecast_time": [1]}, {"forecast_epoch": [1, 1]}, {"times": [1, 3]},
+    {"volatility_per_bar": True}, {"volatility_horizon": -1e-12}, {"volatility_annualized": np.inf},
+    {"series": [{"volatility_per_bar": 0.01000001}]}, {"forecast": [{"horizon_steps": 1, "volatility_per_bar": 0.01}]},
+    {"forecast_window": {"bars": 2, "start": 1, "end": 3}}, {"forecast_price": [10, 11]},
+    {"forecast_volatility": [1]}, {"forecast_summary_mode": "scalar_volatility_estimate", "forecast": []},
+])
+def test_scalar_volatility_rejects_conflicts_before_rounding(override):
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    request = ForecastGenerateRequest(symbol="TEST", horizon=2, quantity="volatility")
+    result = _apply_forecast_generate_detail({"volatility_per_bar": 0.01, "forecast_time": [1, 2], **override}, request)
+    assert result["error_code"] == "invalid_forecast_path"

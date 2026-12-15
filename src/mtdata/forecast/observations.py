@@ -75,6 +75,82 @@ FORECAST_PATH_FIELDS = {
     "volatility": ("forecast_volatility", "volatility"),
 }
 FORECAST_ROW_KEYS = ("forecast", "forecast_series", "series", "values", "predictions")
+VOLATILITY_ESTIMATES = (
+    "volatility_per_bar", "volatility_annualized", "volatility_horizon", "volatility_horizon_annualized",
+)
+
+
+def scalar_volatility_row(
+    payload: dict[str, Any], *, horizon: int | None = None, allow_labels: bool = False,
+) -> dict[str, Any] | None:
+    """Reconcile a horizon estimate, its displayed copies and any supplied clocks."""
+    if (
+        payload.get("quantity") not in (None, "volatility")
+        or payload.get("success", True) is not True or payload.get("error") or payload.get("truncated")
+        or payload.get("status") in ("partial", "failed", "error", "omitted")
+        or any(key in payload for key, _ in FORECAST_PATH_FIELDS.values())
+    ):
+        return None
+    sources = [payload]
+    for key in FORECAST_ROW_KEYS:
+        if key not in payload:
+            continue
+        rows = payload[key]
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            return None
+        if not any(field in rows[0] for field in VOLATILITY_ESTIMATES):
+            return None
+        sources.append(rows[0])
+    window = payload.get("forecast_window", {})
+    if not isinstance(window, dict):
+        return None
+    try:
+        steps = exact_integer(horizon if horizon is not None else payload.get("horizon", sources[-1].get("horizon_steps", 1)))
+        if (
+            steps < 1 or not matches_forecast_horizon(payload, steps)
+            or exact_integer(window.get("bars", steps)) != steps
+            or any(exact_integer(row.get("horizon_steps", steps)) != steps for row in sources)
+        ):
+            return None
+    except ValueError:
+        return None
+    result: dict[str, Any] = {"horizon_steps": steps}
+    for source in sources:
+        for name in VOLATILITY_ESTIMATES:
+            for field in (name, f"{name}_pct"):
+                if field in source:
+                    value = finite_real(source[field])
+                    if value is None or value < 0 or value != result.setdefault(field, value):
+                        return None
+    if not any(key in result for key in VOLATILITY_ESTIMATES):
+        return None
+    clocks = [payload[key] for key in ("forecast_time", "forecast_epoch", "times") if key in payload]
+    endpoints = [(row.get("start_time"), row.get("end_time")) for row in sources[1:]
+                 if "start_time" in row or "end_time" in row]
+    if "start" in window or "end" in window:
+        endpoints.append((window.get("start"), window.get("end")))
+    if clocks:
+        clock = clocks[0]
+        if not isinstance(clock, list) or len(clock) != steps:
+            return None
+        if allow_labels and len(clocks) == 1 and "forecast_epoch" not in payload and not endpoints and all(
+            isinstance(t, str) and t.strip() and forecast_timestamp(t) is None for t in clock
+        ):
+            if len(set(clock)) != steps:
+                return None
+            return {**result, "start_time": clock[0], "end_time": clock[-1]}
+        for other in clocks:
+            if not aligned_forecast_steps({"forecast_time": clock, "forecast_epoch": other}, steps):
+                return None
+        endpoints.insert(0, (clock[0], clock[-1]))
+    if endpoints:
+        start, end = map(forecast_timestamp, endpoints[0])
+        if start is None or end is None or end < start or (start == end) != (steps == 1):
+            return None
+        if any((forecast_timestamp(a), forecast_timestamp(b)) != (start, end) for a, b in endpoints[1:]):
+            return None
+        result["start_time"], result["end_time"] = endpoints[0]
+    return result
 
 
 def forecast_observation_path(payload: dict[str, Any], *, quantity: str, horizon: int | None = None) -> list[float]:
