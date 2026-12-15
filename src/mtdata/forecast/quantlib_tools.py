@@ -281,6 +281,13 @@ def _days_to_expiry(
     return int((expiry_date - valuation_day).days)
 
 
+def _checked_premium(option: Any) -> float:
+    premium = float(option.NPV())
+    if not math.isfinite(premium) or premium < 0:
+        raise ValueError("Option premium must be finite and nonnegative.")
+    return premium
+
+
 @_isolated_quantlib_settings
 def price_barrier_option_quantlib(  # noqa: C901
     *,
@@ -630,7 +637,7 @@ def price_barrier_option_quantlib(  # noqa: C901
                     _HESTON_BARRIER_V_GRID,
                 )
             )
-            return float(barrier_opt.NPV())
+            return _checked_premium(barrier_opt)
         process = _build_bs_merton_process(
             ql,
             ql_today,
@@ -642,12 +649,12 @@ def price_barrier_option_quantlib(  # noqa: C901
             day_count,
         )
         barrier_opt.setPricingEngine(ql.AnalyticBarrierEngine(process))
-        return float(barrier_opt.NPV())
+        return _checked_premium(barrier_opt)
 
     try:
         npv = _price_with(spot_val, vol)
     except Exception as ex:
-        return {"error": f"QuantLib pricing failed: {ex}"}
+        return {"success": False, "error_code": "pricing_failed", "error": f"QuantLib pricing failed: {ex}"}
 
     delta: Optional[float] = None
     gamma: Optional[float] = None
@@ -850,12 +857,12 @@ def _price_knocked_in_as_vanilla(
 
     def _price_with(spot_local: float) -> float:
         _set_engine(spot_local)
-        return float(option.NPV())
+        return _checked_premium(option)
 
     try:
         npv = _price_with(spot_val)
     except Exception as ex:
-        return {"error": f"QuantLib pricing failed: {ex}"}
+        return {"success": False, "error_code": "pricing_failed", "error": f"QuantLib pricing failed: {ex}"}
 
     delta: Optional[float] = None
     gamma: Optional[float] = None
@@ -878,6 +885,8 @@ def _price_knocked_in_as_vanilla(
         for greek_name in ("delta", "gamma", "vega"):
             try:
                 value = float(getattr(option, greek_name)())
+                if not math.isfinite(value):
+                    raise ValueError("non-finite estimate")
             except Exception as ex:
                 greeks_warnings.append(
                     f"{greek_name} unavailable for knocked-in vanilla pricing ({ex})."
@@ -917,9 +926,9 @@ def _price_knocked_in_as_vanilla(
         "valuation_date_source": valuation_date_source,
         "maturity_date": maturity_day.isoformat(),
         "time_to_maturity_years": time_to_maturity_years,
-        "delta": delta,
-        "gamma": gamma,
-        "vega": vega,
+        "delta": coerce_finite_float(delta),
+        "gamma": coerce_finite_float(gamma),
+        "vega": coerce_finite_float(vega),
         "greeks_status": greeks_status,
         "greeks_method": greeks_method,
         **({"greeks_warnings": greeks_warnings} if greeks_warnings else {}),
