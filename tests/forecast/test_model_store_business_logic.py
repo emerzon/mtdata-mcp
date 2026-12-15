@@ -65,6 +65,40 @@ class TestModelStoreBusinessLogic(unittest.TestCase):
         # No metadata.json present: returns None without emitting a warning.
         self.assertIsNone(self.store._read_raw_meta(model_dir))
 
+    def test_unknown_usage_does_not_imply_expiration(self):
+        self.store.save("keep", "d", "p", b"data")
+        for index, value in enumerate([None, "invalid", -1, "NaN", "Infinity", False]):
+            name = f"unknown{index}"
+            self.store.save(name, "d", "p", b"data")
+            meta_path = self.store._model_dir(name, "d", "p") / "metadata.json"
+            meta = json.loads(meta_path.read_text())
+            meta.update(created_at=1, last_used=value)
+            meta_path.write_text(json.dumps(meta))
+        self.assertEqual([h.method for h in self.store.list_models(include_expired=True)], ["keep"])
+        self.assertEqual(self.store.cleanup_expired(), 0)
+        self.assertEqual(self.store.load_bytes("unknown0/d/p"), b"data")
+
+    def test_legacy_clock_matches_listing_at_ttl_boundary(self):
+        handle = self.store.save("m", "d", "p", b"data")
+        meta_path = self.store._model_dir("m", "d", "p") / "metadata.json"
+        meta = json.loads(meta_path.read_text())
+        del meta["last_used"], meta["store_metadata"]
+        meta_path.write_text(json.dumps(meta))
+        with patch("mtdata.forecast.model_store.time.time", return_value=handle.created_at + 1):
+            self.assertFalse(self.store.describe_model(handle)["expired"])
+            self.assertEqual(len(self.store.list_models()), 1)
+            self.assertEqual(self.store.cleanup_expired(), 0)
+
+    def test_incomplete_model_records_do_not_break_peer_inventory(self):
+        self.store.save("good", "d", "p", b"data")
+        self.store.save("missing", "d", "p", b"data")
+        (self.store._model_dir("missing", "d", "p") / "model.bin").unlink()
+        self.store.save("bad", "d", "p", b"data")
+        path = self.store._model_dir("bad", "d", "p") / "metadata.json"
+        for contents in ["[]", '{"metadata": 42, "created_at": 123}']:
+            path.write_text(contents)
+            self.assertEqual([h.method for h in self.store.list_models(include_expired=True)], ["good"])
+
 
 if __name__ == "__main__":
     unittest.main()

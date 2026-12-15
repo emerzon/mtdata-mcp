@@ -41,6 +41,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import threading
@@ -408,9 +409,10 @@ class ModelStore:
         """Return operational metadata for a stored model handle."""
         model_dir = self._model_dir(handle.method, handle.data_scope, handle.params_hash)
         with self._lock:
-            meta = self._read_raw_meta(model_dir) or {}
-            created_at = self._coerce_timestamp(meta.get("created_at"), handle.created_at)
-            last_used = self._last_used_from_meta(meta, created_at)
+            meta = self._read_raw_meta(model_dir)
+            if not meta:
+                raise FileNotFoundError(f"Missing model metadata for {handle.model_id}")
+            created_at, last_used = self._usage_times(meta)
             size_bytes = 0
             file_count = 0
             if include_size and model_dir.is_dir():
@@ -428,7 +430,7 @@ class ModelStore:
         expired = False
         if ttl > 0:
             expires_in_seconds = ttl - max(0.0, now - last_used)
-            expired = expires_in_seconds <= 0
+            expired = expires_in_seconds < 0
         return {
             "model_dir": str(model_dir),
             "created_at": created_at,
@@ -450,11 +452,10 @@ class ModelStore:
             for handle in self.list_models(include_expired=True):
                 model_dir = self._model_dir(handle.method, handle.data_scope, handle.params_hash)
                 meta = self._read_raw_meta(model_dir)
-                last_used = (
-                    self._last_used_from_meta(meta, handle.created_at)
-                    if meta
-                    else handle.created_at
-                )
+                try:
+                    _, last_used = self._usage_times(meta)
+                except ValueError:
+                    continue
                 if (now - last_used) <= self._ttl:
                     continue
                 with self._model_dir_lock(model_dir, blocking=False) as locked:
@@ -466,9 +467,10 @@ class ModelStore:
                         continue
                     with self._lock:
                         meta = self._read_raw_meta(model_dir)
-                        if meta is None:
+                        try:
+                            _, locked_last_used = self._usage_times(meta)
+                        except ValueError:
                             continue
-                        locked_last_used = self._last_used_from_meta(meta, handle.created_at)
                         if (time.time() - locked_last_used) <= self._ttl:
                             continue
                         if self._remove_dir(model_dir):
@@ -513,11 +515,15 @@ class ModelStore:
         self, model_dir: Path, *, skip_expiry: bool = False,
     ) -> Optional[TrainedModelHandle]:
         meta = self._read_raw_meta(model_dir)
-        if meta is None:
+        if not meta or not (model_dir / "model.bin").is_file():
             return None
 
-        created_at = self._coerce_timestamp(meta.get("created_at"), 0.0)
-        last_used = self._last_used_from_meta(meta, created_at)
+        try:
+            created_at, last_used = self._usage_times(meta)
+        except ValueError:
+            return None
+        if meta.get("metadata") is not None and not isinstance(meta["metadata"], dict):
+            return None
 
         if not skip_expiry and self._ttl > 0 and (time.time() - last_used) > self._ttl:
             return None
@@ -544,17 +550,24 @@ class ModelStore:
         except (TypeError, ValueError):
             return fallback
 
-    def _last_used_from_meta(self, meta: Dict[str, Any], created_at: float) -> float:
+    @staticmethod
+    def _usage_times(meta: Optional[Dict[str, Any]]) -> tuple[float, float]:
+        """Only legacy records with no usage field can fall back to creation."""
+        if not meta:
+            raise ValueError("Missing model timestamps")
         store_metadata = meta.get("store_metadata")
-        store_last_used = (
-            store_metadata.get("last_used")
-            if isinstance(store_metadata, dict)
-            else None
-        )
-        return self._coerce_timestamp(
-            meta.get("last_used", store_last_used),
-            created_at,
-        )
+        created = meta.get("created_at")
+        fallback = store_metadata.get("last_used", created) if isinstance(store_metadata, dict) else created
+        used = meta.get("last_used", fallback)
+        if isinstance(created, bool) or isinstance(used, bool):
+            raise ValueError("Invalid model timestamps")
+        try:
+            times = float(created), float(used)
+        except (TypeError, OverflowError) as exc:
+            raise ValueError("Invalid model timestamps") from exc
+        if not all(0 <= stamp < math.inf for stamp in times):
+            raise ValueError("Invalid model timestamps")
+        return times
 
     @staticmethod
     def _build_store_metadata(
@@ -595,7 +608,10 @@ class ModelStore:
             return None
         try:
             with open(meta_path, "r", encoding="utf-8") as f:
-                return json.load(f)
+                meta = json.load(f)
+                if not isinstance(meta, dict):
+                    raise ValueError("Expected a model metadata object")
+                return meta
         except Exception as exc:
             logger.warning(
                 "Corrupt or unreadable model metadata at %s: %s: %s; the model is "
