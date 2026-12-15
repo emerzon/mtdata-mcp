@@ -23,11 +23,11 @@ from mtdata.shared.output_contract import build_pagination_meta
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
 from mtdata.shared.symbol_catalog import _normalize_group_path_query
 from mtdata.utils.mt5 import (
-    _ensure_symbol_ready,
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
     ensure_mt5_connection_or_raise,
     mt5,
+    symbol_history_guard,
 )
 from mtdata.utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
 from mtdata.utils.utils import (
@@ -482,9 +482,6 @@ def _fetch_series(
     include_incomplete: bool = False,
 ) -> Tuple[pd.Series, str | None]:
     """Fetch close prices, excluding the current forming bar by default."""
-    err = _ensure_symbol_ready(symbol)
-    if err:
-        return pd.Series(dtype=float), err
     start_dt, end_dt, window_error = _resolve_history_window(
         start,
         end,
@@ -497,16 +494,15 @@ def _fetch_series(
         anchor = anchor.replace(tzinfo=timezone.utc)
 
     for _attempt in range(retries):
-        if start_dt is not None:
-            data = _mt5_copy_rates_range(symbol, timeframe, start_dt, end_dt)
-        elif end_dt is not None:
-            data = _mt5_copy_rates_from(
-                symbol, timeframe, end_dt, count + (0 if include_incomplete else 1)
-            )
-        else:
-            data = _mt5_copy_rates_from(
-                symbol, timeframe, anchor, count + (0 if include_incomplete else 1)
-            )
+        with symbol_history_guard(symbol) as (err, _):
+            if err:
+                return pd.Series(dtype=float), err
+            if start_dt is not None:
+                data = _mt5_copy_rates_range(symbol, timeframe, start_dt, end_dt)
+            else:
+                data = _mt5_copy_rates_from(
+                    symbol, timeframe, anchor, count + (0 if include_incomplete else 1)
+                )
         if data is None or len(data) == 0:
             time.sleep(pause)
             continue

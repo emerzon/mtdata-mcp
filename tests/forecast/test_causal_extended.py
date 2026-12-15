@@ -179,7 +179,7 @@ class TestExpandSymbolsForGroupPath:
 
 class TestFetchSeries:
     @patch("mtdata.core.causal.common._mt5_copy_rates_from")
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value="symbol not ready")
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value="symbol not ready")
     def test_symbol_not_ready(self, mock_ensure, mock_copy):
         series, err = _fetch_series("BAD", None, 100)
         assert err == "symbol not ready"
@@ -187,7 +187,7 @@ class TestFetchSeries:
 
     @patch("mtdata.core.causal.common.time.sleep")
     @patch("mtdata.core.causal.common._mt5_copy_rates_from", return_value=None)
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_all_retries_fail(self, mock_ensure, mock_copy, mock_sleep):
         series, err = _fetch_series("EURUSD", None, 100, retries=2, pause=0.0)
         assert "Failed to fetch data" in err
@@ -195,13 +195,13 @@ class TestFetchSeries:
 
     @patch("mtdata.core.causal.common.time.sleep")
     @patch("mtdata.core.causal.common._mt5_copy_rates_from", return_value=None)
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_single_retry_message(self, mock_ensure, mock_copy, mock_sleep):
         series, err = _fetch_series("X", None, 100, retries=1, pause=0.0)
         assert "after" not in err
 
     @patch("mtdata.core.causal.common._mt5_copy_rates_from")
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_success(self, mock_ensure, mock_copy):
         data = np.array([(1000, 1.1, 1.2, 1.0, 1.15, 100, 10, 0),
                          (2000, 1.15, 1.25, 1.05, 1.20, 200, 20, 0)],
@@ -212,17 +212,18 @@ class TestFetchSeries:
         assert err is None
         assert len(series) == 2
         assert series.iloc[0] == 1.15
+        mock_ensure.assert_called_once_with("EURUSD", gateway=None, require_tick=False)
 
     @patch("mtdata.core.causal.common.time.sleep")
     @patch("mtdata.core.causal.common._mt5_copy_rates_from")
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_empty_df_retries(self, mock_ensure, mock_copy, mock_sleep):
         mock_copy.return_value = np.array([])
         series, err = _fetch_series("X", None, 50, retries=2, pause=0.0)
         assert "Failed" in err
 
     @patch("mtdata.core.causal.common._mt5_copy_rates_from")
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_truncates_excess_data(self, mock_ensure, mock_copy):
         times = list(range(1000, 1000 + 200))
         closes = [1.1 + i * 0.001 for i in range(200)]
@@ -236,7 +237,7 @@ class TestFetchSeries:
         assert len(series) == 50
 
     @patch("mtdata.core.causal.common._mt5_copy_rates_range")
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_explicit_date_range_preserves_all_rows(self, mock_ensure, mock_copy):
         times = list(range(1_700_000_000, 1_700_000_200))
         closes = [1.1 + i * 0.001 for i in range(200)]
@@ -277,7 +278,7 @@ class TestFetchSeries:
         assert len(series) == 200
 
     @patch("mtdata.core.causal.common._mt5_copy_rates_from")
-    @patch("mtdata.core.causal.common._ensure_symbol_ready", return_value=None)
+    @patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None)
     def test_deduplicates_duplicate_timestamps(self, mock_ensure, mock_copy):
         data = np.array(
             [

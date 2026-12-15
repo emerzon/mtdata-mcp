@@ -178,7 +178,7 @@ def test_fetch_series_excludes_forming_bar_by_default():
     ]
 
     with (
-        patch.object(common, "_ensure_symbol_ready", return_value=None),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(common, "_mt5_copy_rates_from", return_value=rates),
     ):
         closed, error = common._fetch_series(

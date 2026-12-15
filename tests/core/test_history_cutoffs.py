@@ -62,7 +62,7 @@ def test_pair_history_uses_close_availability(timeframe, opened, closed, inside,
     anchor = datetime.fromtimestamp(close_epoch + (1800 if inside else 0), timezone.utc).isoformat()
     rows = [{"time": pd.Timestamp(opened).timestamp(), "close": 1.1}, {"time": close_epoch, "close": 9.9}]
     with (
-        patch.object(common, "_ensure_symbol_ready", return_value=None),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(common, "_mt5_copy_rates_from", return_value=rows),
     ):
         result, error = common._fetch_series("TEST", common.TIMEFRAME_MAP[timeframe], 2, end=anchor, timeframe_key=timeframe)
@@ -80,7 +80,7 @@ def test_historical_partial_values_are_not_reconstructed():
         _, error = diagnostics._fetch_diagnostic_bars("TEST", "H1", 2, as_of="2024-01-01T12:30Z", include_incomplete=True)
     assert error["error_code"] == "historical_partial_candle_unavailable"
     with (
-        patch.object(common, "_ensure_symbol_ready", return_value=None),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(common, "_mt5_copy_rates_from", return_value=rows),
     ):
         _, error = common._fetch_series("TEST", common.TIMEFRAME_MAP["H1"], 2, end="2024-01-01T12:30Z", timeframe_key="H1", include_incomplete=True)
