@@ -46,3 +46,23 @@ def test_heston_verifies_two_sided_quotes_even_when_flags_are_positive(chain, ba
     assert result["contracts_usable"] == 4
     assert result["contract_quality_rejections"]["contract_quote_not_two_sided"] == 1
     assert not backend.HestonModelHelper.created
+
+
+@pytest.mark.parametrize("update, reason", [
+    ({"strike": 95}, "duplicate_contract"),
+    ({"contract": "call-95"}, "duplicate_contract"),
+    ({"side": "put"}, "contract_side_mismatch"),
+    ({"expiration": "2027-01-15"}, "contract_expiration_mismatch"),
+])
+def test_heston_minimum_counts_distinct_contracts_in_the_requested_slice(chain, backend, update, reason):
+    chain["options"][0].update(update)
+    result = _calibrate()
+    assert result["contracts_usable"] == 4
+    assert result["contract_quality_rejections"][reason] == 1
+    assert not backend.HestonModelHelper.created
+
+
+def test_heston_rejects_provider_expiration_substitution(chain, backend):
+    chain["expiration"] = "2027-01-15"
+    assert _calibrate()["error_code"] == "chain_expiration_mismatch"
+    assert not backend.HestonModelHelper.created

@@ -1513,6 +1513,8 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
     rows: List[Dict[str, Any]] = []
     contract_quality_rejections: Dict[str, int] = {}
     contracts_with_valid_iv = 0
+    seen_contracts: set[str] = set()
+    seen_quotes: set[tuple[str, float]] = set()
     for row in contracts:
         if not isinstance(row, dict):
             continue
@@ -1532,17 +1534,28 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
             row,
             spot_epoch=spot_epoch,
         )
+        contract_side = str(row.get("side") or "").strip().lower()
+        contract_id = str(row.get("contract") or "").strip().upper()
+        if contract_side not in {"call", "put"} or side not in {"both", contract_side}:
+            quality_failures.append("contract_side_mismatch")
+        if row.get("expiration") not in (None, "", expiration):
+            quality_failures.append("contract_expiration_mismatch")
+        if contract_id in seen_contracts or (contract_side, strike) in seen_quotes:
+            quality_failures.append("duplicate_contract")
         if quality_failures:
             for failure in quality_failures:
                 contract_quality_rejections[failure] = (
                     contract_quality_rejections.get(failure, 0) + 1
                 )
             continue
+        if contract_id:
+            seen_contracts.add(contract_id)
+        seen_quotes.add((contract_side, strike))
         selected_row = {
             "contract": row.get("contract"),
             "strike": strike,
             "iv": iv,
-            "side": row.get("side"),
+            "side": contract_side,
             "bid": row.get("bid"),
             "ask": row.get("ask"),
             "contract_as_of": row.get("contract_as_of"),
@@ -1637,6 +1650,16 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
     else:
         rows = rows[:contract_limit]
     expiry_text = str(chain.get("expiration") or "")
+    if expiry_text and expiry_text != expiration:
+        return {
+            "success": False,
+            "error": "Provider chain expiration does not match the selected Heston expiration.",
+            "error_code": "chain_expiration_mismatch",
+            "usable_for_pricing": False,
+            "expiration": expiration,
+            "provider_expiration": expiry_text,
+            **chain_provenance,
+        }
     if not expiry_text:
         return {
             "error": "Options expiration date missing from chain output.",
