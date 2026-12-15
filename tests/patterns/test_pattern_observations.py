@@ -338,3 +338,20 @@ def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, 
         assert output["harmonic"]["patterns"][0]["name"] == "Best"
     if detail == "full":
         assert output["harmonic"]["patterns"][-1]["relevance"] is None
+
+
+def test_latest_fractal_context_compares_event_times_across_timeframes(all_modes):
+    def observations(index, date):
+        return [
+            {"name": "Support", "level_state": "active", "direction": "bullish", "confidence": .7,
+             "confirmation_index": index, "confirmation_date": date, "level_price": 1.},
+            {"name": "Break", "level_state": "broken", "breakout_direction": "bearish", "confidence": .7,
+             "breakout_index": index, "breakout_date": date, "level_price": 1.},
+        ]
+
+    all_modes.format_fractal_patterns.side_effect = [
+        observations(140, "2026-03-01T10:00Z"), [], [], observations(2, "2026-03-02T10:00Z"), [],
+    ]
+    result = run_patterns_detect(_all(include_completed=True), all_modes)["fractal"]
+    assert result["active_levels"]["bullish"]["timeframe"] == "D1"
+    assert result["latest_breakouts"]["bearish"]["timeframe"] == "D1"

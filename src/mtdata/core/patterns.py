@@ -1213,16 +1213,32 @@ def _summarize_fractal_context(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
     def _latest_row(
         candidates: List[Dict[str, Any]],
-        key_name: str,
+        event: str,
     ) -> Optional[Dict[str, Any]]:
-        latest: Optional[Dict[str, Any]] = None
+        # Index 100 on M30 and index 30 on W1 are not comparable clocks.
+        use_dates = len({row.get("timeframe") for row in candidates}) > 1
+        latest = None
         latest_value = float("-inf")
         for row in candidates:
             try:
-                value = float(row.get(key_name))
-            except Exception:
-                value = float("-inf")
-            if value >= latest_value:
+                if use_dates:
+                    details = row.get("details") or {}
+                    epoch = details.get(f"{event}_time")
+                    if epoch is None:
+                        date = row.get(f"{event}_date")
+                        if not isinstance(date, str):
+                            continue
+                        epoch = pd.to_datetime(date, utc=True).timestamp()
+                    if isinstance(epoch, bool) or not np.isfinite(float(epoch)):
+                        continue
+                    value = float(epoch)
+                else:
+                    value = exact_integer(row.get(f"{event}_index"))
+                    if value < 0:
+                        continue
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if value > latest_value:
                 latest = row
                 latest_value = value
         return latest
@@ -1234,7 +1250,7 @@ def _summarize_fractal_context(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             if str(row.get("direction", "")).strip().lower() == direction
             and str(row.get("level_state", "")).strip().lower() == "active"
         ]
-        latest_active = _latest_row(active_candidates, "confirmation_index")
+        latest_active = _latest_row(active_candidates, "confirmation")
         if latest_active is not None:
             item: Dict[str, Any] = {
                 "pattern": latest_active.get("name"),
@@ -1242,7 +1258,7 @@ def _summarize_fractal_context(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "status": latest_active.get("status"),
                 "bias": latest_active.get("bias"),
             }
-            for key in ("confirmation_date", "bars_since_confirmation", "reference_price"):
+            for key in ("timeframe", "confirmation_date", "bars_since_confirmation", "reference_price"):
                 value = latest_active.get(key)
                 if value not in (None, ""):
                     item[key] = value
@@ -1254,7 +1270,7 @@ def _summarize_fractal_context(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             for row in rows
             if str(row.get("breakout_direction", "")).strip().lower() == breakout_direction
         ]
-        latest_breakout = _latest_row(breakout_candidates, "breakout_index")
+        latest_breakout = _latest_row(breakout_candidates, "breakout")
         if latest_breakout is not None:
             item = {
                 "pattern": latest_breakout.get("name"),
@@ -1264,7 +1280,7 @@ def _summarize_fractal_context(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "status": latest_breakout.get("status"),
                 "bias": latest_breakout.get("bias"),
             }
-            for key in ("breakout_date", "confirmation_date", "reference_price"):
+            for key in ("timeframe", "breakout_date", "confirmation_date", "reference_price"):
                 value = latest_breakout.get(key)
                 if value not in (None, ""):
                     item[key] = value
