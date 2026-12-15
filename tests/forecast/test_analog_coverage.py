@@ -125,6 +125,21 @@ class TestRunSingleTimeframe:
         assert len(meta) == len(futures)
 
     @patch("mtdata.forecast.methods.analog.build_index")
+    def test_refinement_cannot_inflate_or_replace_disjoint_evidence(self, mock_bi):
+        idx = _make_mock_index(n_windows=20, window_size=8, horizon=2)
+        idx.search.return_value = ([0, 0, 1, 2, 3, 4, 19, -1, 20, True, 5.5], [0.1] * 11)
+        idx.refine_matches.return_value = (
+            [19, 6, 3.5, 0, 0, 1, 2, 3, 4], [0, 0, 0, 0.1, 0.1, True, np.inf, np.nan, 0.2]
+        )
+        mock_bi.return_value = idx
+        paths, meta = self.m._run_single_timeframe(
+            "EURUSD", "H1", 2, {"window_size": 8, "top_k": 10, "min_separation": 0},
+        )
+        assert len(paths) == 2
+        assert [row["index"] for row in meta] == [0, 4]
+        assert idx.refine_matches.call_args.args[1].tolist() == [0, 1, 2, 3, 4]
+
+    @patch("mtdata.forecast.methods.analog.build_index")
     def test_build_index_exception(self, mock_bi):
         mock_bi.side_effect = RuntimeError("no data")
         futures, meta = self.m._run_single_timeframe("EURUSD", "H1", 10, {})

@@ -560,7 +560,7 @@ def test_exact_decimal_analog_controls_reach_the_index_and_diagnostics():
     result = AnalogMethod().forecast(
         frame.close, 2, 1,
         {"symbol": "TEST", "timeframe": "H1", "window_size": "8.0", "search_depth": "2e0",
-         "top_k": "2.00", "min_separation": "0.0", "min_primary_paths": "2.0"},
+         "top_k": "2.00", "min_separation": "0.0", "min_primary_paths": "2.0", "refine_metric": "none"},
         history_df=frame,
     )
     assert result.params_used["n_paths"] == 2

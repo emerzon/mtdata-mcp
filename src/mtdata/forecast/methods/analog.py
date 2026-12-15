@@ -5,13 +5,17 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ...utils.coercion import finite_real
+from ...utils.coercion import exact_integer, finite_real
 from ...utils.denoise import is_close_based_denoise_column
 from ...utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ...utils.time import coerce_time_epoch_seconds
 from ..common import empirical_interval_support
 from ..forecast_registry import ForecastRegistry
-from ..forecast_validation import analog_overhead_bars, analog_window, forecast_count
+from ..forecast_validation import (
+    analog_overhead_bars,
+    analog_window,
+    forecast_count,
+)
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
 
 _ANALOG_METRIC_ALIASES = {"l2": "euclidean"}
@@ -129,6 +133,22 @@ def validated_analog_params(params: Dict[str, Any]) -> Dict[str, Any]:
             "projection_mode", params["projection_mode"], ("auto", "relative", "delta")
         )
     return out
+
+
+def _scored_candidates(indices: Any, scores: Any, allowed: range | set[int]) -> List[Tuple[int, float]]:
+    """Keep distinct scored starts in search order; refinement cannot introduce new matches."""
+    if len(indices) != len(scores):
+        return []
+    accepted: Dict[int, float] = {}
+    for raw_index, raw_score in zip(indices, scores):
+        try:
+            index = exact_integer(raw_index)
+        except ValueError:
+            continue
+        score = finite_real(raw_score)
+        if index in allowed and score is not None:
+            accepted.setdefault(index, score)
+    return list(accepted.items())
 
 
 def _weighted_nanstd(values: np.ndarray, weights: np.ndarray) -> float:
@@ -786,11 +806,11 @@ class AnalogMethod(ForecastMethod):
                 return fail("search_failed", str(exc))
             valid_candidates = []
             overlap_excluded = 0
-            for cand_idx, dist in zip(raw_idxs, raw_dists):
-                if self._candidate_overlaps_query(idx, int(cand_idx), query_start, fallback_cutoff, str(symbol)):
+            for cand_idx, dist in _scored_candidates(raw_idxs, raw_dists, range(n_windows)):
+                if self._candidate_overlaps_query(idx, cand_idx, query_start, fallback_cutoff, str(symbol)):
                     overlap_excluded += 1
                     continue
-                valid_candidates.append((int(cand_idx), float(dist)))
+                valid_candidates.append((cand_idx, dist))
             diverse_count = 0
             if valid_candidates:
                 candidate_idxs = np.asarray(
@@ -851,10 +871,13 @@ class AnalogMethod(ForecastMethod):
         except Exception as exc:
             return fail("refine_failed", str(exc))
 
+        refined = _scored_candidates(refined_idxs, refined_scores, set(valid_idxs.tolist()))
+        if not refined:
+            return fail("no_refined_candidates", "Refinement returned no valid scored historical matches")
         final_idxs, final_scores, skipped_near_duplicates = self._select_diverse_matches(
             idx,
-            np.asarray(refined_idxs, dtype=int),
-            np.asarray(refined_scores, dtype=float),
+            np.asarray([row[0] for row in refined], dtype=int),
+            np.asarray([row[1] for row in refined], dtype=float),
             top_k=k,
             min_separation=min_separation,
         )
