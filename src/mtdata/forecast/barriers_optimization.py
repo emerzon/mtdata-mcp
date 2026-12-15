@@ -30,7 +30,12 @@ from .barrier_outcomes import (
     evaluate_barrier_path_outcomes,
 )
 from .barrier_quality import with_quality
-from .barrier_robustness import ROBUST_OBJECTIVES, boundary_check, score_scenarios
+from .barrier_robustness import (
+    ROBUST_OBJECTIVES,
+    boundary_check,
+    score_neighborhood,
+    score_scenarios,
+)
 from .barrier_selection import compare_models, performance_weights, select_auto
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import (
@@ -3957,6 +3962,8 @@ def forecast_barrier_optimize(  # noqa: C901
                     bb_uniform_sl,
                 )
             )
+            if objective_val == "stability_adjusted_ev":
+                score_neighborhood(results, float(params_dict.get("robust_penalty", 1.0)))
             _sort_candidate_results(results, objective_val)
 
         candidate_views = _select_barrier_candidate_views(
@@ -4767,13 +4774,24 @@ def forecast_barrier_optimize(  # noqa: C901
                     paths, bb_enabled, bb_sigma, bb_log_paths, bb_uniform_tp, bb_uniform_sl,
                     count_invalid=False,
                 )
-                eligible = [row for row in probe_rows if _candidate_is_viable(row, cost_per_trade)]
-                compared = [best, *eligible]
+                baseline = best
+                if objective_val == "stability_adjusted_ev" and probe_rows:
+                    combined = [dict(row) for row in results]
+                    baseline = next(row for row in combined if (row["tp"], row["sl"]) == (best["tp"], best["sl"]))
+                    score_neighborhood([*combined, *probe_rows], float(params_dict.get("robust_penalty", 1.0)))
+                eligible = [row for row in probe_rows if _candidate_passes_threshold_filters(
+                    row, cost_per_trade=cost_per_trade, tradable_only_val=True,
+                    min_ev_val=min_ev_val, min_edge_val=min_edge_val, min_kelly_val=min_kelly_val,
+                )]
+                compared = [baseline, *eligible]
                 _sort_candidate_results(compared, objective_val)
                 winner = compared[0]
+                metric = "prob_loss" if objective_val == "min_loss_prob" else objective_val
+                if winner.get(metric) == baseline.get(metric):
+                    winner = baseline
                 flags.update({
                     "probes": len(probe_rows), "viable_probes": len(eligible),
-                    "boundary_sensitive": winner is not best,
+                    "boundary_sensitive": winner is not baseline if eligible else None,
                     "tp_shift": winner["tp"] - best["tp"], "sl_shift": winner["sl"] - best["sl"],
                 })
             out["boundary_analysis"] = flags

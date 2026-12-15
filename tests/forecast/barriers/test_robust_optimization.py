@@ -23,6 +23,17 @@ def test_losing_stress_is_not_dropped():
 
 
 class TestRobustGrid(_BarrierTestBase):
+    def test_tied_boundary_probe_is_not_an_improvement(self):
+        self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(500) * 0.002)}))
+        result = forecast_barrier_optimize(
+            "BTCUSD", objective="prob_tp_first", as_of="2025-01-01",
+            params={"boundary_expansion": 0.15, "n_sims": 100, "tp_steps": 2, "sl_steps": 2},
+        )
+        check = result["boundary_analysis"]
+        assert check["viable_probes"] > 0
+        assert check["boundary_sensitive"] is False
+        assert check["tp_shift"] == check["sl_shift"] == 0
+
     def test_stress_uses_calibrated_drift_and_keeps_low_resolution_scenarios(self):
         self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(500) * 0.002)}))
         result = forecast_barrier_optimize(

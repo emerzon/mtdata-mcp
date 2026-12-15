@@ -28,14 +28,26 @@ def score_scenarios(
             scenario_ev=estimates, robust_ev=float(values.mean() - penalty * values.std()),
             worst_case_ev=float(values.min()), ev_lower_bound=row["ev"] - 1.96 * row["ev_se"],
         )
+    if objective == "stability_adjusted_ev":
+        score_neighborhood(rows, penalty)
+    for row in rows:
+        row["robust_viable"] = row[objective] > 0
+
+
+def score_neighborhood(rows: list[dict[str, Any]], penalty: float) -> None:
+    """Use a common neighborhood across the original and refined grids."""
+    if len(rows) > 4096:
+        raise ValueError("Use at most 4096 candidates for neighborhood ranking.")
     # Relative distance keeps the neighborhood invariant to tick/percent units.
+    rows = sorted(rows, key=lambda row: (row["tp"], row["sl"]))
     coords = np.log([[r["tp"], r["sl"]] for r in rows])
     scores = np.array([r["robust_ev"] for r in rows])
     for point, row in zip(coords, rows):
         distance = np.sum((coords - point) ** 2, axis=1)
         local = scores[np.argsort(distance, kind="stable")[:5]]
         row["stability_adjusted_ev"] = float(min(row["robust_ev"], local.mean()) - penalty * local.std())
-        row["robust_viable"] = row[objective] > 0
+        row["robust_viable"] = row["stability_adjusted_ev"] > 0
+
 
 def boundary_check(
     best: dict[str, Any], grid: list[tuple[float, float]], expansion: float,
