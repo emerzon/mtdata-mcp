@@ -25,10 +25,12 @@ from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid
 from ...utils.coercion import coerce_finite_float as _as_float
+from ...utils.quote import positive_quote_value
 from ...utils.symbol import looks_like_invalid_symbol_error
 from ...utils.time import format_datetime_utc
 from .._mcp_instance import mcp
 from ..tool_calling import call_tool_sync_structured
+from .context import _quote_readiness_blocker
 from .ideas_requests import (
     DEFAULT_STOP_LOSS_PCT,
     DEFAULT_TAKE_PROFIT_PCT,
@@ -272,10 +274,10 @@ def _forecast_direction_vs_live_quote(
         return None, "calibrated forecast interval is unavailable", None
     lower, upper = bounds
 
-    bid = _as_float(quote.get("bid"))
-    ask = _as_float(quote.get("ask"))
-    mid = _as_float(quote.get("mid"))
-    if bid is None or ask is None or not 0 < bid <= ask:
+    bid = positive_quote_value(quote.get("bid"))
+    ask = positive_quote_value(quote.get("ask"))
+    mid = positive_quote_value(quote.get("mid"))
+    if bid is None or ask is None or bid >= ask:
         return None, "live bid/ask comparison is unavailable", None
 
     direction = "neutral"
@@ -336,6 +338,9 @@ def _extract_quote(session: Any) -> Dict[str, Any]:
         "spread",
         "spread_pips",
         "spread_quality",
+        "spread_valid",
+        "send_path_tick_fresh",
+        "timestamp_in_future",
         "usable_for_live_trading",
         "usable_for_live_trading_basis",
         "data_stale",
@@ -369,24 +374,26 @@ def _extract_quote(session: Any) -> Dict[str, Any]:
         compact["market_status"] = session.get("market_status")
     if session.get("market_status_reason") not in (None, ""):
         compact["market_status_reason"] = session.get("market_status_reason")
-    blockers = compact.get("execution_blockers")
-    bid, ask = _as_float(compact.get("bid")), _as_float(compact.get("ask"))
+    quality = session.get("quote_quality")
     not_live = (
-        compact.get("usable_for_live_trading") is not True
-        or bid is None or ask is None or not 0 < bid <= ask
-        or compact.get("data_stale") is True
+        _section_failed(quote)
+        or "bid" not in quote or "ask" not in quote
+        or _quote_readiness_blocker(quote) is not None
+        or (isinstance(quality, dict) and quality.get("usable_for_live_trading") is False)
         or compact.get("quote_not_live_ready") is True
-        or (isinstance(blockers, list) and bool(blockers))
+        or bool(compact.get("execution_blockers"))
     )
-    compact["quote_not_live_ready"] = bool(not_live)
+    compact["quote_not_live_ready"] = not_live
+    if not_live:
+        compact["usable_for_live_trading"] = False
     return compact
 
 
 def _reference_price(quote: Dict[str, Any], direction: Optional[str]) -> Optional[float]:
     if direction == "long":
-        return _as_float(quote.get("ask"))
+        return positive_quote_value(quote.get("ask"))
     if direction == "short":
-        return _as_float(quote.get("bid"))
+        return positive_quote_value(quote.get("bid"))
     return (
         _as_float(quote.get("mid"))
         or _as_float(quote.get("last"))

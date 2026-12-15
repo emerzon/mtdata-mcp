@@ -1,7 +1,31 @@
 import pytest
 from pydantic import ValidationError
 
+from mtdata.core.trading.ideas import run_trade_idea_compose
 from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
+from tests.trading.test_trade_idea_compose import (
+    _barriers,
+    _forecast,
+    _preview,
+    _session,
+    _sizing,
+    _volatility,
+)
+
+
+def _compose(**overrides):
+    sections = {
+        "session": _session(), "forecast": _forecast(), "volatility": _volatility(),
+        "barriers": _barriers(), "sizing": _sizing(), "preview": _preview(), **overrides,
+    }
+    calls = []
+
+    def call(name, kwargs):
+        calls.append(name)
+        return sections[name]
+
+    result = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD"), call_section=call)
+    return result, calls
 
 
 @pytest.mark.parametrize("params", [
@@ -12,3 +36,17 @@ from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
 def test_trade_idea_rejects_ambiguous_or_unrepresentable_controls(params):
     with pytest.raises(ValidationError):
         TradeIdeaComposeRequest(symbol="EURUSD", **params)
+
+
+@pytest.mark.parametrize("override", [
+    {"bid": 1.1002}, {"bid": True}, {"spread_valid": False}, {"spread_quality": "locked"},
+    {"timestamp_in_future": True}, {"send_path_tick_fresh": False}, {"success": False},
+])
+def test_contradictory_session_quote_cannot_reach_sizing(override):
+    session = _session()
+    session["quote"].update(override)
+    result, calls = _compose(session=session)
+    assert result["quote"]["usable_for_live_trading"] is False
+    assert result["gates"]["quote_fresh"]["status"] == "fail"
+    assert result["direction"] == "stand_down"
+    assert "sizing" not in calls and "preview" not in calls
