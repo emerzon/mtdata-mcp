@@ -19,3 +19,21 @@ def test_zero_gross_profit_is_defined_when_realized_losses_exist():
     assert "profit_factor_note" not in result["summary"]
     assert result["breakdowns"]["by_symbol"][0]["profit_factor"] == 0
     assert _journal({"profit": 10})["summary"]["profit_factor"] is None
+
+
+def test_large_journal_limit_fetches_multiple_history_pages():
+    rows = [{"ticket": i, "symbol": "EURUSD", "deal_effect": "close", "profit": 1} for i in range(1, 604)]
+
+    def history(request):
+        start = int(request.cursor or 0)
+        stop = start + request.limit
+        return {
+            "success": True, "items": rows[start:stop],
+            "pagination": {"has_more": stop < len(rows), "next_cursor": str(stop), "total": len(rows)},
+        }
+
+    with patch.object(account, "_run_trade_history_request", side_effect=history) as fetch:
+        result = account._run_trade_journal_request(TradeJournalAnalyzeRequest(detail="full", limit=600))
+    assert fetch.call_count >= 2
+    assert len(result["items"]) == 600
+    assert result["sample_size"] == result["summary"]["net_pnl"] == 603

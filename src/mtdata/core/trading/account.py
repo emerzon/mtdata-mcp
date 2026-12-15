@@ -45,7 +45,11 @@ from . import comments, safety, validation
 from .common import account_context_id
 from .gateway import create_trading_gateway
 from .positions import _trade_history_deal_net_pnl, normalize_trade_history_output
-from .requests import TradeHistoryRequest, TradeJournalAnalyzeRequest
+from .requests import (
+    TRADE_HISTORY_PAGE_LIMIT,
+    TradeHistoryRequest,
+    TradeJournalAnalyzeRequest,
+)
 from .use_cases import run_trade_history
 from .use_cases.history import _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS
 
@@ -654,7 +658,7 @@ def _run_trade_journal_request(  # noqa: C901
     if request.magic is not None:
         period_context["magic"] = int(request.magic)
     requested_item_limit = int(request.limit)
-    page_limit = min(1_000, max(100, requested_item_limit * 2))
+    page_limit = min(TRADE_HISTORY_PAGE_LIMIT, max(100, requested_item_limit * 2))
     raw_rows: List[Dict[str, Any]] = []
     currency: Optional[str] = None
     message: Any = None

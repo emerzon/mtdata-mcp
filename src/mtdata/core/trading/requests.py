@@ -399,6 +399,9 @@ class TradeCloseRequest(_SideNormalizedRequest):
         return self.pnl_filter == "loss"
 
 
+TRADE_HISTORY_PAGE_LIMIT = 500
+
+
 class TradeHistoryRequest(_SideNormalizedRequest):
     history_kind: Literal["deals", "orders"] = Field(
         default="deals",
@@ -454,7 +457,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     limit: int = Field(
         default=20,
         ge=1,
-        le=500,
+        le=TRADE_HISTORY_PAGE_LIMIT,
         description=(
             "Maximum rows returned per page. Defaults to 20; the safety cap is "
             "500. Use cursor pagination for larger result sets."
