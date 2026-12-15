@@ -912,28 +912,25 @@ def run_patterns_detect(  # noqa: C901
                 max_m1_bars=max(1, min(int(request.lookback) * 60, 50_000)),
                 detail="compact",
             )
-            if isinstance(vp_payload, dict) and vp_payload.get("success"):
+            if not isinstance(vp_payload, dict):
+                vp_payload = build_error_payload(
+                    "Volume profile unavailable.", code="volume_profile_unavailable", operation="patterns_detect",
+                )
+            if vp_payload.get("success") is True and not vp_payload.get("error"):
                 out_list = deps.annotate_level_confluence(
                     out_list,
                     vp_payload.get("levels") or [],
                     tolerance_points=_config_float(
                         request.config, "volume_profile_tolerance_points", 25.0
                     ),
-                    price_point=vp_payload.get("price_point") or vp_payload.get("bucket_size"),
+                    price_point=vp_payload.get("price_point"),
                     price_key="level_price",
                 )
         # The detector's own opt-in; without honouring it here the flag is a
         # no-op unless include_completed is also set.
         include_stale = bool(getattr(cfg, "include_stale_levels", False))
-        visible_statuses = {"active"} | ({"stale"} if include_stale else set())
-        visible_rows = (
-            list(out_list)
-            if request.include_completed
-            else [
-                row
-                for row in out_list
-                if str(row.get("status", "")).strip().lower() in visible_statuses
-            ]
+        visible_rows = _visible_pattern_rows(
+            out_list, include_completed=request.include_completed, include_stale=include_stale,
         )
         resp = deps.build_pattern_response(
             request.symbol,
@@ -954,12 +951,16 @@ def run_patterns_detect(  # noqa: C901
             resp.update(fractal_context)
         if vp_payload is not None:
             resp["volume_profile"] = vp_payload
-            resp["n_volume_profile_confluences"] = sum(
-                1
-                for row in out_list
-                if isinstance(row, dict)
-                and (row.get("volume_profile_confluence") or {}).get("within_tolerance")
-            )
+            comparisons = [
+                (row.get("volume_profile_confluence") or {}).get("within_tolerance")
+                for row in visible_rows
+            ]
+            resp["n_volume_profile_compared"] = sum(isinstance(value, bool) for value in comparisons)
+            if (
+                resp["n_volume_profile_compared"] == len(visible_rows)
+                and vp_payload.get("success") is True and not vp_payload.get("error")
+            ):
+                resp["n_volume_profile_confluences"] = sum(value is True for value in comparisons)
         _attach_signal_bias_summary(resp, deps)
         return _project_rows(resp)
 

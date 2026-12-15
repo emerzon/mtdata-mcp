@@ -355,3 +355,23 @@ def test_latest_fractal_context_compares_event_times_across_timeframes(all_modes
     result = run_patterns_detect(_all(include_completed=True), all_modes)["fractal"]
     assert result["active_levels"]["bullish"]["timeframe"] == "D1"
     assert result["latest_breakouts"]["bearish"]["timeframe"] == "D1"
+
+
+@pytest.mark.parametrize("point", [None, .01])
+def test_hidden_breaks_and_bucket_width_cannot_supply_fractal_confluence(all_modes, point):
+    all_modes.format_fractal_patterns.return_value = [
+        {"name": "Break", "status": "broken", "level_price": 10., "confidence": .7},
+        {"name": "Support", "status": "active", "level_price": 11., "confidence": .6},
+    ]
+    deps = replace(all_modes, compute_volume_profile_payload=lambda **_: {
+        "success": True, "price_point": point, "bucket_size": 1., "levels": [{"price": 10., "level": "POC"}],
+    })
+    result = run_patterns_detect(PatternsDetectRequest(
+        mode="fractal", symbol="TEST", config={"volume_profile": True}, detail="full",
+    ), deps)
+    assert result["n_patterns"] == 1
+    if point is None:
+        assert result["n_volume_profile_compared"] == 0 and "n_volume_profile_confluences" not in result
+        assert "within_tolerance" not in result["patterns"][0]["volume_profile_confluence"]
+    else:
+        assert result["n_volume_profile_compared"] == 1 and result["n_volume_profile_confluences"] == 0
