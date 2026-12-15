@@ -30,7 +30,7 @@ from ...utils.symbol import looks_like_invalid_symbol_error
 from ...utils.time import format_datetime_utc
 from .._mcp_instance import mcp
 from ..tool_calling import call_tool_sync_structured
-from .context import _quote_readiness_blocker
+from .context import _current_opening_permission, _quote_readiness_blocker
 from .ideas_requests import (
     DEFAULT_STOP_LOSS_PCT,
     DEFAULT_TAKE_PROFIT_PCT,
@@ -402,30 +402,29 @@ def _reference_price(quote: Dict[str, Any], direction: Optional[str]) -> Optiona
     )
 
 
-def _session_open_gate(payload: Any) -> Optional[bool]:
-    if not isinstance(payload, dict):
-        return None
-    if payload.get("is_session_open") is False:
+def _session_tradable(session: Dict[str, Any], quote: Dict[str, Any]) -> bool:
+    ready = session.get("trade_ready", {})
+    if not isinstance(ready, dict) or session.get("market_status_error"):
         return False
-    if payload.get("trade_mode_allows_opening") is False:
-        return False
-    return None
-
-
-def _session_tradable(session: Any, quote: Dict[str, Any]) -> bool:
-    if _session_open_gate(quote) is False:
-        return False
-    if quote.get("is_tradable") is False:
-        return False
-    if isinstance(session, dict):
-        if _session_open_gate(session) is False:
+    for source in (session, ready):
+        if source.get("is_session_open") is False or source.get("is_tradable") is False:
             return False
-        if session.get("is_tradable") is False:
+        if source.get("trade_mode_allows_opening", True) is not True:
             return False
-        trade_ready = session.get("trade_ready")
-        if _session_open_gate(trade_ready) is False:
-            return False
-    return True
+    blockers = ready.get("blockers", [])
+    # Keep a proven quote-only failure on the quote gate. That gate still
+    # prevents sizing and preview even when the market session is open.
+    if (
+        quote.get("quote_not_live_ready") is True and session.get("is_session_open") is True
+        and session.get("trade_mode_allows_opening") is True and isinstance(blockers, list)
+        and blockers and all(str(reason).startswith("quote_") for reason in blockers)
+    ):
+        return True
+    if blockers or ready.get("any_blockers") or ready.get("execution_preconditions_met", True) is not True:
+        return False
+    if any(source.get("execution_preconditions_allow_open", True) is not True for source in (session, ready)):
+        return False
+    return _current_opening_permission(session) is True
 
 
 def _compact_structure(payload: Any) -> List[Dict[str, Any]]:
@@ -1360,8 +1359,8 @@ def run_trade_idea_compose(  # noqa: C901
             gates["session"] = _gate("fail", "session context unavailable")
             stand_down_reasons.append("session context unavailable")
         elif not _session_tradable(session, quote):
-            gates["session"] = _gate("fail", "market is not accepting new positions")
-            stand_down_reasons.append("market is not accepting new positions")
+            gates["session"] = _gate("fail", "session opening permission or account readiness not confirmed")
+            stand_down_reasons.append(gates["session"]["reason"])
 
     direction = "stand_down"
     direction_basis = (

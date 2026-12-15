@@ -50,3 +50,20 @@ def test_contradictory_session_quote_cannot_reach_sizing(override):
     assert result["gates"]["quote_fresh"]["status"] == "fail"
     assert result["direction"] == "stand_down"
     assert "sizing" not in calls and "preview" not in calls
+
+
+@pytest.mark.parametrize("override", [
+    {}, {"now_tradable": False}, {"can_open_new_positions": False}, {"can_open_new_positions": 1},
+    {"now_tradable": True, "market_status": "session_closed"},
+    {"now_tradable": True, "execution_preconditions_allow_open": False},
+    {"now_tradable": True, "trade_ready": {"execution_preconditions_met": False}},
+    {"now_tradable": True, "trade_ready": {"blockers": ["no_free_margin"]}},
+])
+def test_trade_idea_requires_current_permission_and_session_preconditions(override):
+    session = _session()
+    session.pop("can_open_new_positions")
+    session.update(trade_mode_allows_opening=True, **override)
+    result, calls = _compose(session=session)
+    assert result["gates"]["session"]["status"] == "fail"
+    assert not result["idea_eligible"]
+    assert "sizing" not in calls and "preview" not in calls

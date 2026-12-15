@@ -225,7 +225,7 @@ _CLOSED_SESSION_STATES = frozenset({
 
 def _current_opening_permission(status: Dict[str, Any]) -> Optional[bool]:
     """Broker mode is a prerequisite, not evidence of current permission."""
-    state = str(status.get("status") or "").strip().lower()
+    state = str(status.get("status") or status.get("market_status") or "").strip().lower()
     current = [
         status[key] for key in ("can_open_new_positions", "tradable_now", "now_tradable")
         if key in status
