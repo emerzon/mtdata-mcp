@@ -286,8 +286,10 @@ def _resolve_dataframe_column(df: pd.DataFrame, name: str) -> Optional[str]:
     """Return the DataFrame column matching *name*, ignoring case."""
     if name in df.columns:
         return name
-    lowered = {str(column).lower(): column for column in df.columns}
-    return lowered.get(str(name).lower())
+    matches = [column for column in df.columns if str(column).casefold() == name.casefold()]
+    if len(matches) > 1:
+        raise DenoiseExecutionError(f"Ambiguous denoise column '{name}'; specify the exact spelling.")
+    return matches[0] if matches else None
 
 
 def _expand_column_selection(cols: Any, df: pd.DataFrame) -> List[str]:
@@ -364,9 +366,7 @@ def effective_denoise_base_col(
             added = [
                 str(name) for name in (application.get("added_columns") or [])
             ]
-        else:
-            added = []
-    if candidate in added or candidate in df.columns:
+    if candidate in df.columns and (added is None or candidate in added):
         return candidate
     return base_col
 
@@ -573,6 +573,20 @@ def _repair_denoised_ohlc_geometry(
     return int(changed.sum())
 
 
+def _validate_denoise_columns(df: pd.DataFrame, columns: List[str], suffix: str, keep_original: bool) -> None:
+    if not df.columns.is_unique:
+        raise DenoiseExecutionError("Denoise requires unique input column names.")
+    existing = {str(column).casefold() for column in df.columns}
+    for column in columns:
+        if column not in df.columns:
+            raise DenoiseColumnError([str(column)], available=[str(name) for name in df.columns])
+        if keep_original:
+            target = f"{column}{suffix}"
+            if target.casefold() in existing:
+                raise DenoiseExecutionError(f"Denoise output column '{target}' already exists. Choose a different suffix.")
+            existing.add(target.casefold())
+
+
 def apply_denoise(
     df: pd.DataFrame,
     spec: Optional[Dict[str, Any]],
@@ -602,14 +616,8 @@ def apply_denoise(
     handler = _resolve_denoise_handler(method)
     causality = _normalize_denoise_causality(method, causality)
 
-    attempted_columns = 0
+    _validate_denoise_columns(df, cols, suffix, keep_original)
     for col in cols:
-        if col not in df.columns:
-            raise DenoiseColumnError(
-                [str(col)],
-                available=[str(column) for column in df.columns],
-            )
-        attempted_columns += 1
         try:
             y = _run_denoise_handler(df[col], handler, params, causality)
         except DenoiseParameterError:
@@ -662,7 +670,7 @@ def apply_denoise(
         else:
             df[col] = y
             overwritten_cols.append(str(col))
-    if attempted_columns and not added_cols and not overwritten_cols:
+    if cols and not added_cols and not overwritten_cols:
         warnings_out = df.attrs.get("denoise_warnings")
         reason = (
             str(warnings_out[-1])

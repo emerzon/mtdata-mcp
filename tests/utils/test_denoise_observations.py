@@ -45,3 +45,26 @@ def test_geometry_repair_respects_one_tick_and_preserves_unobserved_extremes(pri
     application = frame.attrs["denoise_last_application"]
     assert application["ohlc_geometry_repaired"] == 2
     assert set(application["overwrote_columns"]) == {"close", "high", "low"}
+
+
+@pytest.mark.parametrize("existing", ["close_dn", "CLOSE_DN"])
+def test_denoise_preserves_existing_columns_before_writing_any_outputs(existing):
+    frame = pd.DataFrame({"open": [1., 2., 3.], "close": [2., 3., 4.], existing: [0., 0., 0.]})
+    original = frame.copy()
+    with pytest.raises(DenoiseExecutionError, match="already exists"):
+        api.apply_denoise(frame, {"method": "sma", "columns": ["open", "close"]})
+    pd.testing.assert_frame_equal(frame, original)
+
+
+def test_denoise_rejects_ambiguous_case_insensitive_inputs():
+    frame = pd.DataFrame({"RSI": [1., 2., 3.], "rsi": [2., 3., 4.]})
+    with pytest.raises(DenoiseExecutionError, match="Ambiguous"):
+        api.apply_denoise(frame, {"method": "sma", "columns": ["Rsi"]})
+
+
+def test_stale_suffixed_price_is_not_evidence_of_a_new_filter_result():
+    frame = pd.DataFrame({"open": [1., 2., 3.], "close": [2., 3., 4.], "close_dn": [0., 0., 0.]})
+    spec = {"method": "sma", "columns": ["open"]}
+    added = api.apply_denoise(frame, spec)
+    assert api.effective_denoise_base_col(frame, spec, added_columns=added) == "close"
+    assert api.effective_denoise_base_col(frame, spec) == "close"
