@@ -372,6 +372,17 @@ def test_unrepresentable_stress_impact_cannot_contaminate_equity():
     assert "representable" in result["warnings"][0]["warning"]
 
 
+@pytest.mark.parametrize("invalid_side", [False, True, 0.1, 1.5, "BUYBACK", "SELL_UNKNOWN"])
+def test_stress_rejects_truncated_or_ambiguous_position_sides(invalid_side):
+    gateway = _Gateway()
+    position = gateway.positions_get()[0]
+    position.type = invalid_side
+    gateway.positions_get = lambda: [position]
+    result = run_trade_stress_test(TradeStressTestRequest(shock_pct=-1), gateway=gateway)
+    assert result["positions_evaluated"] == 0
+    assert "side" in result["warnings"][0]["warning"]
+
+
 def test_trade_stress_test_freshness_only_covers_evaluated_positions():
     gateway = _Gateway()
     gateway.positions_get = lambda: [

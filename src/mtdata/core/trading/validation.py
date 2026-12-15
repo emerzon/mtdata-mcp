@@ -373,11 +373,12 @@ def _resolve_position_side(position: Any, mt5: Any = None) -> Optional[str]:
         return None
 
     if isinstance(raw_type, str):
-        normalized = raw_type.strip().upper()
-        if normalized.startswith("BUY"):
-            return "BUY"
-        if normalized.startswith("SELL"):
-            return "SELL"
+        normalized = raw_type.strip().upper().replace(" ", "_")
+        direction, separator, suffix = normalized.partition("_")
+        if direction in {"BUY", "SELL"} and (not separator or suffix in {"LIMIT", "STOP", "STOP_LIMIT"}):
+            return direction
+    if isinstance(raw_type, bool):
+        return None
 
     position_type_buy = _safe_int_attr(
         mt5,
@@ -391,6 +392,8 @@ def _resolve_position_side(position: Any, mt5: Any = None) -> Optional[str]:
     )
     try:
         position_type = int(raw_type)
+        if not isinstance(raw_type, str) and raw_type != position_type:
+            return None
     except Exception:
         return None
     if position_type == int(position_type_buy):
