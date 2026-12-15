@@ -51,6 +51,8 @@ _CANDLE_INDICATOR_LIMITS = {
     "tsignals": "Requires an input trend series.",
     "xsignals": "Requires an input signal series and crossing levels.",
     "ma": "Select a specific moving average such as sma(20) or ema(20).",
+    "mavp": "Requires a separate period series. The backend default uses the final sample length and revises earlier candles.",
+    "tos_stdevall": "Fits one regression and deviation to the entire window, using future observations on earlier candles.",
     "vp": "Produces price bins rather than candle rows. Use volume_profile_levels.",
 }
 

@@ -27,7 +27,9 @@ def test_describe_preserves_adapter_overrides(detail):
     assert chikou["default"] is False
 
 
-@pytest.mark.parametrize("name", ["beta", "correl", "long_run", "short_run", "ma", "tsignals", "xsignals", "vp"])
+@pytest.mark.parametrize("name", [
+    "beta", "correl", "long_run", "short_run", "ma", "tsignals", "xsignals", "vp", "mavp", "tos_stdevall",
+])
 def test_catalog_does_not_offer_unusable_single_frame_specs(name):
     page = inspect.unwrap(indicators.indicators_list)(search_term=name, limit=1)
     usage = inspect.unwrap(indicators.indicators_describe)(name)["indicator"]["usage"]
