@@ -29,6 +29,7 @@ _MARKET_ESTIMATED_SECONDS_PER_TICK = 2.0
 _MARKET_BUFFER_EXTRA_TICKS = 32
 
 _MARKET_TICK_RETENTION_MAX_TICKS = 100_000
+_MAX_TICK_SECONDS = datetime.max.replace(tzinfo=timezone.utc, microsecond=0).timestamp()
 
 def _build_market_state(
     *,
@@ -91,7 +92,7 @@ def _refresh_market_state(
         if retention_error is not None:
             return retention_error
         state["ticks"] = trimmed
-        state["last_epoch"] = float(trimmed[-1]["epoch"]) if trimmed else last_epoch
+        state["last_epoch"] = _tick_instant(trimmed[-1]) if trimmed else last_epoch
     return market_state
 
 def _market_symbols(watch_for: List[Dict[str, Any]]) -> List[str]:
@@ -148,7 +149,7 @@ def _bootstrap_market_ticks(
     )
     if retention_error is not None:
         return retention_error
-    last_epoch = float(trimmed[-1]["epoch"]) if trimmed else observed_at_utc.timestamp()
+    last_epoch = _tick_instant(trimmed[-1]) if trimmed else observed_at_utc.timestamp()
     return {"ticks": trimmed, "last_epoch": last_epoch}
 
 def _fetch_market_ticks_range(
@@ -183,7 +184,8 @@ def _fetch_market_ticks_range(
         )
     except Exception as exc:
         return {"error": f"Failed to fetch tick data for {symbol}: {exc}"}
-    return _normalize_tick_rows(rows)
+    cutoff = to_dt_utc.timestamp()
+    return [tick for tick in _normalize_tick_rows(rows) if _tick_instant(tick) <= cutoff]
 
 def _wait_event_symbol_error(
     symbol: str,
@@ -217,13 +219,15 @@ def _bootstrap_duration_seconds(
 
 def _normalize_tick_rows(rows: Any) -> List[Dict[str, Any]]:
     normalized: List[Dict[str, Any]] = []
+    seen = set()
     for row in _coerce_rows(rows):
-        epoch = _tick_epoch(row)
-        if epoch is None:
+        clock = _tick_clock(row)
+        if clock is None:
             continue
+        epoch, millis = clock
         tick = {
             "epoch": float(epoch),
-            "time_msc": _tick_time_msc(row, fallback_epoch=float(epoch)),
+            "time_msc": millis,
             "bid": _tick_float(row, "bid"),
             "ask": _tick_float(row, "ask"),
             "last": _tick_float(row, "last"),
@@ -240,8 +244,10 @@ def _normalize_tick_rows(rows: Any) -> List[Dict[str, Any]]:
             _tick_key_component(tick["volume_real"]),
             int(tick["flags"]),
         )
-        normalized.append(tick)
-    normalized.sort(key=lambda item: (int(item["time_msc"]), float(item["epoch"])))
+        if tick["key"] not in seen:
+            normalized.append(tick)
+            seen.add(tick["key"])
+    normalized.sort(key=_tick_instant)
     return normalized
 
 def _merge_market_ticks(
@@ -261,6 +267,10 @@ def _merge_market_ticks(
             if key not in seen:
                 out.append(tick)
                 seen.add(key)
+        # An overlapping poll may contain a late observation from before the
+        # last retained tick. Bisect-based window calculations need time order.
+        if new_ticks and _tick_instant(new_ticks[0]) < _tick_instant(existing[-1]):
+            out.sort(key=_tick_instant)
         merged = out
     if specs is not None and observed_at_utc is not None:
         merged = _trim_market_ticks(ticks=merged, specs=specs, observed_at_utc=observed_at_utc)
@@ -279,7 +289,7 @@ def _trim_market_ticks(
     start_idx = 0
     if keep_seconds > 0.0:
         cutoff = observed_at_utc.timestamp() - keep_seconds - max(1.0, _MARKET_ESTIMATED_SECONDS_PER_TICK)
-        start_idx = bisect_left(ticks, cutoff, key=lambda tick: float(tick["epoch"]))
+        start_idx = bisect_left(ticks, cutoff, key=_tick_instant)
     if keep_ticks > 0:
         start_idx = min(start_idx, max(0, len(ticks) - keep_ticks))
     return ticks[start_idx:]
@@ -336,8 +346,8 @@ def _market_tick_retention_failure(
         "buffer_extra_ticks": _MARKET_BUFFER_EXTRA_TICKS,
     }
     if ticks:
-        diagnostics["first_retained_epoch"] = float(ticks[0]["epoch"])
-        diagnostics["last_retained_epoch"] = float(ticks[-1]["epoch"])
+        diagnostics["first_retained_epoch"] = _tick_instant(ticks[0])
+        diagnostics["last_retained_epoch"] = _tick_instant(ticks[-1])
     return {
         "retained_for_text": ", ".join(retained_for) if retained_for else "current wait-event requirements",
         "diagnostics": diagnostics,
@@ -349,7 +359,7 @@ def _market_price_points(ticks: List[Dict[str, Any]], *, source: str) -> List[tu
         price = _tick_price(tick, source=source)
         if price is None:
             continue
-        points.append((float(tick["epoch"]), float(price)))
+        points.append((_tick_instant(tick), float(price)))
     return points
 
 def _slice_prices_from_epoch(
@@ -373,7 +383,7 @@ def _slice_ticks_from_epoch(
     end_epoch: Optional[float] = None,
     epochs: Optional[List[float]] = None,
 ) -> List[Dict[str, Any]]:
-    epoch_values = epochs if epochs is not None else [float(tick["epoch"]) for tick in ticks]
+    epoch_values = epochs if epochs is not None else [_tick_instant(tick) for tick in ticks]
     start_idx = bisect_left(epoch_values, float(start_epoch))
     if end_epoch is None:
         return ticks[start_idx:]
@@ -490,7 +500,7 @@ def _current_volume_metric(
             return None
         return _volume_metric_for_ticks(ticks[-window_ticks:], source=source)
     window_seconds = float(spec["window"]["value"]) * 60.0
-    end_epoch = ticks[-1]["epoch"]
+    end_epoch = _tick_instant(ticks[-1])
     start_epoch = end_epoch - window_seconds
     window_ticks_rows = _slice_ticks_from_epoch(ticks, start_epoch=start_epoch)
     if not window_ticks_rows:
@@ -519,11 +529,11 @@ def _volume_baseline_samples(
         return samples
     window_seconds = float(spec["window"]["value"]) * 60.0
     baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
-    latest_epoch = float(ticks[-1]["epoch"])
+    latest_epoch = _tick_instant(ticks[-1])
     current_start = latest_epoch - window_seconds
     baseline_start = current_start - baseline_seconds
     sample_count = max(1, int(math.floor(baseline_seconds / max(window_seconds, 1.0))))
-    tick_epochs = [float(tick["epoch"]) for tick in ticks]
+    tick_epochs = [_tick_instant(tick) for tick in ticks]
     samples: List[float] = []
     for sample_idx in range(sample_count):
         window_start = baseline_start + sample_idx * window_seconds
@@ -640,11 +650,11 @@ def _window_metric_baseline_samples(
         return samples
     window_seconds = float(spec["window"]["value"]) * 60.0
     baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
-    latest_epoch = float(ticks[-1]["epoch"])
+    latest_epoch = _tick_instant(ticks[-1])
     current_start = latest_epoch - window_seconds
     baseline_start = current_start - baseline_seconds
     sample_count = max(1, int(math.floor(baseline_seconds / max(window_seconds, 1.0))))
-    tick_epochs = [float(tick["epoch"]) for tick in ticks]
+    tick_epochs = [_tick_instant(tick) for tick in ticks]
     samples: List[float] = []
     for sample_idx in range(sample_count):
         window_start = baseline_start + sample_idx * window_seconds
@@ -714,7 +724,7 @@ def _window_ticks(ticks: List[Dict[str, Any]], window: Dict[str, Any]) -> List[D
             return []
         return ticks[-window_ticks:]
     window_seconds = float(window["value"]) * 60.0
-    end_epoch = float(ticks[-1]["epoch"])
+    end_epoch = _tick_instant(ticks[-1])
     start_epoch = end_epoch - window_seconds
     return _slice_ticks_from_epoch(ticks, start_epoch=start_epoch)
 
@@ -834,26 +844,30 @@ def _tick_int(row: Any, key: str) -> Optional[int]:
     except Exception:
         return None
 
-def _tick_epoch(row: Any) -> Optional[float]:
-    value = _tick_value(row, "time")
-    if value is None:
+def _tick_instant(tick: Dict[str, Any]) -> float:
+    """Use the same precision for event cutoffs, window slices and ordering."""
+    return tick["time_msc"] / 1000.0 if tick.get("time_msc") else float(tick["epoch"])
+
+
+def _tick_clock(row: Any) -> Optional[tuple[float, int]]:
+    seconds = _tick_value(row, "time")
+    epoch = None if isinstance(seconds, bool) else _finite_number(seconds)
+    raw = _tick_value(row, "time_msc")
+    millis = None if isinstance(raw, bool) else _finite_number(raw)
+    if millis is not None and millis.is_integer() and 0 < millis < _MAX_TICK_SECONDS * 1000:
+        # Preserve the provider's whole-second field for raw diagnostics.
+        if epoch is None or int(epoch) != millis // 1000:
+            epoch = millis / 1000.0
+        return epoch, int(millis)
+    if epoch is None or not 0 < epoch < _MAX_TICK_SECONDS:
         return None
-    try:
-        return float(value)
-    except Exception:
-        return None
+    return epoch, round(epoch * 1000)
 
 def _mt5_millis_to_utc(value_millis: float) -> int:
     try:
         return int(round(float(value_millis)))
     except Exception:
         return 0
-
-def _tick_time_msc(row: Any, *, fallback_epoch: float) -> int:
-    value = _tick_int(row, "time_msc")
-    if value is not None:
-        return _mt5_millis_to_utc(value)
-    return int(round(float(fallback_epoch) * 1000.0))
 
 def _tick_price(tick: Dict[str, Any], *, source: str) -> Optional[float]:
     price_candidates: List[Optional[float]]
