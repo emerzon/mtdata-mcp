@@ -124,3 +124,10 @@ def test_unusable_costs_withhold_totals_but_preserve_priced_fills(bad):
         assert row["total_commission_fee_net"] is None
         assert row["total_commission_fee_gross_cost"] is None
     assert any("incomplete totals" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize("kind", [0, "0", None, 99])
+def test_ambiguous_or_market_order_type_cannot_bypass_arrival_quote_policy(kind):
+    result = _analyze([_fill(1)], order={"type": kind}, benchmark="arrival_quote")
+    assert result["summary"]["fills"] == 0
+    assert result["data_quality"]["skipped"]["unbenchmarked"] == 1

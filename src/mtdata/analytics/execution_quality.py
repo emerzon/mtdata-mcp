@@ -525,16 +525,10 @@ def analyze_execution_quality(  # noqa: C901
             fill_time_quote = float(fill_tick["ask"] if side == "buy" else fill_tick["bid"])
         order_type_value = order.get("type")
         order_type_label = _order_type_label(order_type_value, gateway)
-        market_order_types = {
-            getattr(gateway, "ORDER_TYPE_BUY", 0),
-            getattr(gateway, "ORDER_TYPE_SELL", 1),
-        }
         # Historical gateways can omit the originating order type. In that
         # ambiguous case, retain the conservative market-fill benchmark rather
         # than silently treating the deal as a pending-order fill.
-        is_market_order = (
-            order_type_value is None or order_type_value in market_order_types
-        )
+        is_market_order = order_type_label in {"BUY", "SELL", "UNKNOWN"}
         # price_current is a market snapshot, not the submitted order price.
         order_price = coerce_finite_float(order.get("price_open")) or 0.0
         arrival_quote = None
