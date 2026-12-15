@@ -77,6 +77,7 @@ from .model_compatibility import (
     build_model_reuse_metadata,
     fingerprint_mismatches,
 )
+from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
 
 if TYPE_CHECKING:
     from .interface import ForecastMethod
@@ -1822,6 +1823,27 @@ def _attach_reconstructed_price_interval(
     result["upper_price"] = [float(v) for v in reconstructed_price_ci[1]]
 
 
+_ENGINE_OUTPUT_KEYS = {
+    *FORECAST_ROW_KEYS, "lower", "upper", "digits", "price_precision",
+    "ci_status", "ci_available", "ci_alpha", "uncertainty", "forecast_vs_last_price",
+    "last_price", "last_price_source", "price_basis", "direction_threshold_pct",
+    "direction_threshold_basis", "forecast_market_status", "target", "target_units",
+    "target_quantity", "last_target", "timeframe", "symbol", "symbol_requested",
+    *(key for primary, field in FORECAST_PATH_FIELDS.values()
+      for key in (primary, f"lower_{field}", f"upper_{field}")),
+}
+
+
+def _attach_method_metadata(result: Dict[str, Any], metadata: Dict[str, Any]) -> None:
+    """Merge diagnostics without injecting or overriding optional engine observations."""
+    for key, value in metadata.items():
+        if key == "warnings" and isinstance(value, list):
+            warnings = result.setdefault("warnings", [])
+            warnings.extend(item for item in value if item not in warnings)
+        elif key not in _ENGINE_OUTPUT_KEYS:
+            result.setdefault(key, value)
+
+
 def _format_forecast_output(
     forecast_values: np.ndarray,
     last_epoch: float,
@@ -2102,7 +2124,7 @@ def _format_forecast_output(
     })
     
     if metadata:
-        result.update(metadata)
+        _attach_method_metadata(result, metadata)
 
     if (
         uses_standard_weekend_projection(symbol, tf_secs)
@@ -2469,6 +2491,11 @@ def forecast_engine(  # noqa: C901
                 "error_code": "invalid_forecast_path",
             }
         ci_values = forecast_interval_paths(ci_values, forecast_values)
+        if metadata and (
+            metadata.get("ci_available", True) is not True
+            or metadata.get("ci_status") not in (None, "", "available", "native", "ok")
+        ):
+            ci_values = None
         metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
         if isinstance(features, dict) and features:
             attestation_error = _feature_consumption_attestation_error(

@@ -6,18 +6,42 @@ from mtdata.forecast import forecast_engine as engine
 from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
 
-def _generate(monkeypatch, path, bounds=None, **kwargs):
+def _generate(monkeypatch, path, bounds=None, metadata=None, **kwargs):
     frame = pd.DataFrame({
         "time": 1700100000 + np.arange(80) * 3600,
         "close": np.linspace(100, 105, 80),
     })
     monkeypatch.setattr(engine, "_get_available_methods", lambda: ("naive",))
     monkeypatch.setattr(engine, "get_symbol_info_cached", lambda symbol: None)
-    monkeypatch.setattr(engine, "_run_registered_forecast_method", lambda *a, **kw: (path, bounds, {}))
+    monkeypatch.setattr(engine, "_run_registered_forecast_method", lambda *a, **kw: (path, bounds, metadata or {}))
     return engine.forecast_engine(
         symbol="EURUSD", method="naive", timeframe="H1", horizon=2, ci_alpha=0.1,
         prefetched_df=frame, **kwargs,
     )
+
+
+def test_model_metadata_cannot_replace_validated_observations_or_hide_interval_failures(monkeypatch):
+    result = _generate(monkeypatch, [101, 102], metadata={
+        "quantity": "return", "horizon": 1, "method": "other", "forecast_price": [900],
+        "forecast": [900], "forecast_epoch": [1], "last_price": 1000, "digits": 0,
+        "lower_price": [100, 101], "upper_price": [102, 103], "ci_status": "available", "ci_available": True,
+        "warnings": ["model warning"], "diagnostics": {"fit": "ok"},
+    })
+    assert result["method"] == "naive" and result["quantity"] == "price"
+    assert result["forecast_price"] == [101, 102] and result["last_price"] == 105
+    assert len(result["forecast_epoch"]) == result["horizon"] == 2
+    assert result["ci_status"] == "unavailable" and result["ci_available"] is False
+    assert not {"forecast", "lower_price", "upper_price", "digits"}.intersection(result)
+    assert "model warning" in result["warnings"]
+    assert any("confidence intervals" in warning for warning in result["warnings"])
+    assert result["diagnostics"]["fit"] == "ok"
+
+
+@pytest.mark.parametrize("metadata", [{"ci_available": False}, {"ci_status": "unavailable"}])
+def test_model_can_withhold_but_cannot_invent_confidence_bands(monkeypatch, metadata):
+    result = _generate(monkeypatch, [101, 102], bounds=([100, 101], [102, 103]), metadata=metadata)
+    assert result["ci_status"] == "unavailable"
+    assert "lower_price" not in result
 
 
 @pytest.mark.parametrize("path", [
