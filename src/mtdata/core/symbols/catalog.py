@@ -1132,10 +1132,9 @@ def symbols_describe(  # noqa: C901
                     value = _clean_broker_text(value)
                 if attr == "time":
                     try:
-                        from ...utils.mt5 import _mt5_epoch_to_utc
-
-                        epoch = float(value)
-                        if not math.isfinite(epoch) or epoch <= 0.0:
+                        # Gateway symbol metadata is already normalized to UTC.
+                        utc_epoch = float(value)
+                        if not math.isfinite(utc_epoch) or utc_epoch <= 0.0:
                             quote_timestamp_available = False
                             symbol_data.update(
                                 {
@@ -1148,7 +1147,6 @@ def symbols_describe(  # noqa: C901
                                 }
                             )
                             continue
-                        utc_epoch = _mt5_epoch_to_utc(epoch)
                         quote_timestamp_available = True
                         symbol_data["quote_status"] = "available"
                         if contract.shape_detail == "full":
