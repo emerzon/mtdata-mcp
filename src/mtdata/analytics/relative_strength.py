@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import numpy as np
 import pandas as pd
@@ -730,6 +730,10 @@ def rank_relative_strength(  # noqa: C901
         for symbol in ranked_symbols
         if symbol in candidate_histories and not candidate_histories[symbol].empty
     }
+    if benchmark_symbol and ranked_latest_epochs:
+        ranked_latest_epochs[benchmark_symbol] = bar_close_epoch(
+            float(histories[benchmark_symbol]["time"].iloc[-1]), request.timeframe,
+        )
     alignment_tolerance_seconds = int(TIMEFRAME_SECONDS[request.timeframe])
     endpoint_alignment: Dict[str, Any] = {
         "timestamp_basis": "bar_close",
@@ -951,7 +955,7 @@ def rank_relative_strength(  # noqa: C901
         )
     if endpoint_alignment.get("comparable") is False:
         result_warnings.append(
-            "Candidate symbols do not share comparable latest-bar endpoints within "
+            "Scored symbols and their benchmark do not share comparable latest-bar endpoints within "
             f"the {alignment_tolerance_seconds}s tolerance; no ranking was returned."
         )
     elif tied_universe:

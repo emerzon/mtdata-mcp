@@ -119,3 +119,14 @@ def test_short_factor_overlap_cannot_pass_as_long_momentum():
     ), gateway)
     assert result["empty_reason"] == "insufficient_factor_alignment"
     assert result["empty_reason_details"]["required_aligned_observations"] == 80
+
+
+def test_stale_benchmark_prevents_pairwise_ranking():
+    gateway = HistoricalGateway()
+    gateway.frames["GBPUSD"] = gateway.frames["GBPUSD"].iloc[:215]
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD", benchmark="GBPUSD", as_of="2025-01-15T12:00:00Z",
+    ), gateway)
+    assert result["status"] == "incomparable"
+    assert result["leaders"] == []
+    assert result["data_window"]["endpoint_alignment"]["lagging_symbols"] == ["GBPUSD"]
