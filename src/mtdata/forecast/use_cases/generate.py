@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from fractions import Fraction
 from typing import Any, Dict, List, Optional
 
 from mtdata.forecast.backtest import (
@@ -17,6 +18,7 @@ from mtdata.forecast.forecast_validation import (
     forecast_parameter_error,
 )
 from mtdata.forecast.requests import (
+    MAX_BACKTEST_STEPS,
     ForecastConformalIntervalsRequest,
     ForecastGenerateRequest,
     ForecastVolatilityEstimateRequest,
@@ -26,6 +28,7 @@ from mtdata.forecast.use_cases.compact import (
     _annotate_forecast_generate_method,
     _annotate_forecast_generate_quality,
     _annotate_price_currency,
+    _append_forecast_warning,
     _apply_forecast_generate_detail,
     _attach_analysis_time_window,
     _attach_invalid_method_guidance,
@@ -210,6 +213,11 @@ def _apply_conformal_intervals_detail(
 _MIN_CONFORMAL_CALIBRATION_POINTS = 30
 
 
+def _residual_rank(n: int, alpha: Fraction) -> int:
+    """One-based order statistic, capped at the maximum for diagnostics."""
+    return min(n, math.ceil((n + 1) * (1 - alpha)))
+
+
 def _finite_sample_conformal_quantile(values: List[float], alpha: float) -> float:
     if not values:
         return float("nan")
@@ -217,11 +225,11 @@ def _finite_sample_conformal_quantile(values: List[float], alpha: float) -> floa
     import numpy as _np
 
     arr = _np.asarray(values, dtype=float)
-    if _np.isnan(arr).any():
+    if not _np.isfinite(arr).all():
         return float("nan")
 
     n = int(arr.size)
-    rank = max(1, min(n, math.ceil((n + 1) * (1.0 - float(alpha)))))
+    rank = _residual_rank(n, Fraction(str(alpha)))
     return float(_np.partition(arr, rank - 1)[rank - 1])
 
 
@@ -272,16 +280,12 @@ def _leave_one_out_conformal_coverage(
 ) -> Optional[float]:
     if len(values) < 2:
         return None
-    covered = 0
-    evaluated = 0
-    for index, value in enumerate(values):
-        calibration = values[:index] + values[index + 1 :]
-        quantile = _finite_sample_conformal_quantile(calibration, alpha)
-        if not math.isfinite(quantile):
-            continue
-        evaluated += 1
-        covered += int(float(value) <= quantile)
-    return float(covered / evaluated) if evaluated else None
+    # Removing a point at or below the full sample's kth value can only
+    # increase that cutoff. Removing one above it leaves the cutoff intact.
+    # Thus a single order statistic also handles ties at the boundary.
+    rank = _residual_rank(len(values) - 1, Fraction(str(alpha)))
+    cutoff = sorted(values)[rank - 1]
+    return sum(value <= cutoff for value in values) / len(values)
 
 
 def _conformal_coverage_status(
@@ -633,6 +637,12 @@ def run_forecast_conformal_intervals(
             declared_tests=res.get("num_tests"),
         )
         calibration_complete = calibration_anchor_tests_failed == 0
+        # ceil((n + 1) * (1 - alpha)) must not exceed n. A maximum
+        # substituted for an unattainable rank is only a diagnostic band.
+        required_points = max(
+            _MIN_CONFORMAL_CALIBRATION_POINTS,
+            math.ceil(1 / Fraction(str(request.ci_alpha))) - 1,
+        )
         import numpy as _np
 
         qerrs = [
@@ -651,6 +661,11 @@ def run_forecast_conformal_intervals(
             else None
         )
         min_calibration_points = min(calibration_points) if calibration_points else 0
+        calibration_sufficient = (
+            min_calibration_points >= required_points
+            and empirical_coverage is not None
+            and calibration_complete
+        )
 
         # 2) Forecast now (latest).
         out = raise_if_error_result(forecast_impl(
@@ -704,11 +719,8 @@ def run_forecast_conformal_intervals(
             "per_step_q": [float(v) for v in qerrs],
             "calibration_points_per_step": calibration_points,
             "min_calibration_points": int(min_calibration_points),
-            "required_calibration_points": _MIN_CONFORMAL_CALIBRATION_POINTS,
-            "calibration_sufficient": (
-                min_calibration_points >= _MIN_CONFORMAL_CALIBRATION_POINTS
-                and calibration_complete
-            ),
+            "required_calibration_points": required_points,
+            "calibration_sufficient": calibration_sufficient,
             "empirical_coverage_per_step": coverage_per_step,
             "empirical_coverage": empirical_coverage,
             "coverage_target": round(1.0 - float(request.ci_alpha), 6),
@@ -736,11 +748,6 @@ def run_forecast_conformal_intervals(
             nominal_confidence,
             calibration_complete=calibration_complete,
         )
-        calibration_sufficient = (
-            min_calibration_points >= _MIN_CONFORMAL_CALIBRATION_POINTS
-            and empirical_coverage is not None
-            and calibration_complete
-        )
         result["calibration_anchor_tests_planned"] = (
             calibration_anchor_tests_planned
         )
@@ -751,7 +758,7 @@ def run_forecast_conformal_intervals(
             calibration_anchor_tests_failed
         )
         result["calibration_complete"] = calibration_complete
-        result["required_calibration_points"] = _MIN_CONFORMAL_CALIBRATION_POINTS
+        result["required_calibration_points"] = required_points
         result["calibration_sufficient"] = calibration_sufficient
         if calibration_sufficient:
             result["lower_price"] = bounds_lower
@@ -772,15 +779,21 @@ def run_forecast_conformal_intervals(
                 "upper_price": bounds_upper,
                 "usage": "diagnostic_only",
             }
-            result["calibration_remediation"] = (
-                "Resolve every failed calibration anchor and rerun the same "
-                "preregistered calibration window before using intervals."
-                if not calibration_complete
-                else (
-                    "Increase --steps until every forecast horizon has at least "
-                    f"{_MIN_CONFORMAL_CALIBRATION_POINTS} calibration residuals."
+            if required_points > MAX_BACKTEST_STEPS:
+                result["calibration_remediation"] = (
+                    f"Increase --ci-alpha (for example to 0.05). The requested "
+                    f"coverage requires more than the limit of {MAX_BACKTEST_STEPS} anchors."
                 )
-            )
+            elif not calibration_complete:
+                result["calibration_remediation"] = (
+                    "Resolve every failed calibration anchor and rerun the same "
+                    "preregistered calibration window before using intervals."
+                )
+            else:
+                result["calibration_remediation"] = (
+                    "Increase --steps until every forecast horizon has at least "
+                    f"{required_points} calibration residuals."
+                )
         result["conformal"]["interval_usage"] = result["interval_usage"]
         result = _attach_analysis_time_window(result, request)
         alpha_warning = _conformal_alpha_warning(request.ci_alpha)
@@ -795,26 +808,16 @@ def run_forecast_conformal_intervals(
                 result.pop("warnings", None)
         if alpha_warning:
             result["ci_warning"] = alpha_warning
-            warnings_list = result.get("warnings")
-            if not isinstance(warnings_list, list):
-                warnings_list = []
-            if alpha_warning not in warnings_list:
-                warnings_list.append(alpha_warning)
-            result["warnings"] = warnings_list
-        if min_calibration_points < _MIN_CONFORMAL_CALIBRATION_POINTS:
+            _append_forecast_warning(result, alpha_warning)
+        if min_calibration_points < required_points:
             sample_warning = (
                 "Residual-quantile calibration has as few as "
                 f"{min_calibration_points} residual(s) per forecast step; "
-                f"at least {_MIN_CONFORMAL_CALIBRATION_POINTS} are required before "
+                f"at least {required_points} are required before "
                 "intervals are available for decision use. Returned bounds are "
                 "diagnostic only and are not true conformal prediction intervals."
             )
-            warnings_list = result.get("warnings")
-            if not isinstance(warnings_list, list):
-                warnings_list = []
-            if sample_warning not in warnings_list:
-                warnings_list.append(sample_warning)
-            result["warnings"] = warnings_list
+            _append_forecast_warning(result, sample_warning)
         if not calibration_complete:
             anchor_warning = (
                 f"Residual calibration is incomplete: "
@@ -822,24 +825,14 @@ def run_forecast_conformal_intervals(
                 f"{calibration_anchor_tests_planned} anchor tests failed or did not "
                 "produce a complete finite forecast path. Bounds are diagnostic only."
             )
-            warnings_list = result.get("warnings")
-            if not isinstance(warnings_list, list):
-                warnings_list = []
-            if anchor_warning not in warnings_list:
-                warnings_list.append(anchor_warning)
-            result["warnings"] = warnings_list
+            _append_forecast_warning(result, anchor_warning)
         if result.get("coverage_status") == "below_nominal_target":
             coverage_warning = (
                 f"Empirical coverage {float(empirical_coverage):.3f} is below the "
                 f"nominal target {nominal_confidence:.3f}; use empirical_coverage "
                 "when assessing historical calibration quality."
             )
-            warnings_list = result.get("warnings")
-            if not isinstance(warnings_list, list):
-                warnings_list = []
-            if coverage_warning not in warnings_list:
-                warnings_list.append(coverage_warning)
-            result["warnings"] = warnings_list
+            _append_forecast_warning(result, coverage_warning)
         result = _annotate_forecast_generate_quality(result)
         result = _apply_conformal_intervals_detail(result, request)
     except Exception as exc:

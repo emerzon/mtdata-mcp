@@ -119,8 +119,9 @@ mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --h
   calibration target, not a finite-sample guarantee. Compare it with the
   top-level `empirical_coverage` and `coverage_status` fields before using the
   interval as evidence of historical calibration quality.
-- `ci_available=true` requires at least 30 calibration residuals for every
-  forecast step and complete forecast paths from every planned anchor. Smaller
+- `ci_available=true` requires complete forecast paths from every planned
+  anchor and at least `max(30, ceil(1 / ci_alpha) - 1)` residuals per step.
+  For example, 95% bands need 30 residuals and 99% bands need 99. Smaller
   samples return `ci_status=insufficient_calibration`. A failed or incomplete
   anchor returns `ci_status=incomplete_anchor_coverage`. Both cases set
   `ci_available=false` and keep any bounds diagnostic-only.

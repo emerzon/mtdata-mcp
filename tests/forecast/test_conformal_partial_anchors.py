@@ -120,3 +120,29 @@ def test_only_residual_bands_are_exposed_in_full_output(steps):
         assert "lower_price" not in result and "upper_price" not in result
         assert "lower" not in row and "upper" not in row
         assert result["diagnostic_bounds"]["lower_price"] == [99]
+
+
+@pytest.mark.parametrize("steps", [98, 99])
+def test_extreme_coverage_needs_an_observable_quantile(steps):
+    result = _intervals(
+        [{"forecast": [1], "actual": [2]}] * steps, {"forecast_price": [100]}, ci_alpha=0.01,
+    )
+    assert result["required_calibration_points"] == 99
+    assert result["ci_available"] == (steps == 99)
+    assert result["conformal"]["calibration_sufficient"] == result["ci_available"]
+
+
+def test_unreachable_tail_explains_how_to_adjust_coverage():
+    result = _intervals(
+        [{"forecast": [1], "actual": [2]}] * 50, {"forecast_price": [100]}, ci_alpha=0.001,
+    )
+    assert result["ci_available"] is False
+    assert "--ci-alpha" in result["calibration_remediation"]
+
+
+def test_leave_one_out_includes_every_residual_tied_at_the_cutoff():
+    result = _intervals(
+        [{"forecast": [0], "actual": [v]} for v in (1, 3, 3, 3, 6, 8)],
+        {"forecast_price": [100]}, ci_alpha=0.5,
+    )
+    assert result["empirical_coverage"] == pytest.approx(4 / 6)
