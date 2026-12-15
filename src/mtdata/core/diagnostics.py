@@ -393,24 +393,24 @@ def _kpss_is_stationary(
     critical_values: Any,
     alpha: float,
     bound_warning: Optional[str] = None,
-) -> bool:
+) -> Optional[bool]:
     """Decide KPSS stationarity. H0 is stationarity; reject at p <= alpha.
 
     Statsmodels censors lookup-table p-values at 0.01/0.10, so a displayed
-    p-value equal to alpha can hide a stronger rejection. Prefer the matching
-    critical value, then honor bound-direction warnings, then use p > alpha.
+    p-value equal to alpha can hide a stronger rejection. A one-sided bound
+    that straddles alpha cannot cast a vote.
     """
     crit_key = _kpss_critical_key(alpha)
     if crit_key and isinstance(critical_values, dict) and crit_key in critical_values:
         try:
-            return float(statistic) <= float(critical_values[crit_key])
+            return float(statistic) < float(critical_values[crit_key])
         except (TypeError, ValueError):
             pass
     warning_low = str(bound_warning or "").lower()
-    if "smaller than the reported" in warning_low and float(p_value) <= float(alpha):
-        return False
-    if "greater than the reported" in warning_low and float(p_value) >= float(alpha):
-        return True
+    if "smaller than the reported" in warning_low:
+        return False if p_value <= alpha else None
+    if "greater than the reported" in warning_low:
+        return True if p_value >= alpha else None
     return float(p_value) > float(alpha)
 
 
@@ -514,6 +514,13 @@ def stationarity_test(
                 result = kpss(series.to_numpy(), regression=trend, nlags="auto")
             kpss_warnings = [_clean_stationarity_warning(item) for item in caught]
             critical_values = _critical_values(result[3])
+            stationary = _kpss_is_stationary(
+                p_value=float(result[1]),
+                statistic=float(result[0]),
+                critical_values=result[3],
+                alpha=alpha,
+                bound_warning=" ".join(kpss_warnings),
+            )
             rows.append(
                 {
                     "test": "kpss",
@@ -521,14 +528,8 @@ def stationarity_test(
                     "p_value": float(result[1]),
                     "lags": int(result[2]),
                     "samples": int(len(series)),
-                    "stationary": _kpss_is_stationary(
-                        p_value=float(result[1]),
-                        statistic=float(result[0]),
-                        critical_values=critical_values,
-                        alpha=alpha,
-                        bound_warning=" ".join(kpss_warnings),
-                    ),
-                    "status": "ok",
+                    "stationary": stationary,
+                    "status": "ok" if stationary is not None else "inconclusive_p_value_bound",
                     "null_hypothesis": "stationary",
                     **({"critical_values": critical_values} if detail_mode == "full" else {}),
                 }
