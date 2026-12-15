@@ -119,9 +119,10 @@ def _expanded_watch_specs(
         return list(raw_watch_specs)
 
     expanded: List[Any] = []
+    basket = {symbol.upper(): symbol for symbol in request.symbols}
     for spec in raw_watch_specs:
         if getattr(spec, "symbol", None):
-            expanded.append(spec)
+            expanded.append(spec.model_copy(update={"symbol": basket[spec.symbol.upper()]}))
             continue
         expanded.extend(
             spec.model_copy(update={"symbol": symbol})
@@ -200,7 +201,7 @@ def _compile_account_event(spec: Any, *, request: WaitEventRequest) -> Dict[str,
     side = _normalize_side(_resolved_value(spec, request, "side"))
     return {
         "type": str(spec.type),
-        "symbol": str(symbol).upper() if symbol else None,
+        "symbol": symbol,
         "order_ticket": _resolved_value(spec, request, "order_ticket"),
         "position_ticket": _resolved_value(spec, request, "position_ticket"),
         "magic": _resolved_value(spec, request, "magic"),
@@ -247,7 +248,7 @@ def _compile_window_metric_event(
         }
     payload: Dict[str, Any] = {
         "type": event_type,
-        "symbol": str(symbol).upper(),
+        "symbol": symbol,
         "threshold_mode": spec.threshold_mode,
         "threshold_value": float(spec.threshold_value),
         "window": _window_payload(spec.window),
@@ -275,7 +276,7 @@ def _compile_price_level_event(spec: Any, *, request: WaitEventRequest) -> Dict[
         return {"error": f"{event_type} events require symbol at the event or request level."}
     payload: Dict[str, Any] = {
         "type": event_type,
-        "symbol": str(symbol).upper(),
+        "symbol": symbol,
         "price_source": str(spec.price_source),
         "required_tick_count": 2,
         "required_history_seconds": _MARKET_BOOTSTRAP_MIN_SECONDS,
@@ -404,12 +405,12 @@ def _resolved_wait_result_symbol(
 ) -> Optional[str]:
     if request.symbols is not None:
         return None
-    request_symbol = str(request.symbol or "").upper().strip()
+    request_symbol = str(request.symbol or "").strip()
     if request_symbol:
         return request_symbol
 
     candidates = {
-        str(item.get("symbol") or "").upper().strip()
+        str(item.get("symbol") or "").strip()
         for item in watch_for_payload
         if isinstance(item, dict)
     }

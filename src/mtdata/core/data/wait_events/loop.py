@@ -63,6 +63,7 @@ from mtdata.core.data.wait_events.ticks import (
 from mtdata.core.trading.time import _sleep_until_next_candle
 from mtdata.utils.freshness import QUOTE_STALE_SECONDS, closed_session_context
 from mtdata.utils.market_metadata import build_tick_freshness_context
+from mtdata.utils.mt5 import resolve_broker_symbol_name
 from mtdata.utils.time import format_epoch_utc
 
 _WAIT_EVENT_IDENTITY_FIELDS = ("symbol", "ticket", "order_ticket", "position_ticket")
@@ -98,6 +99,8 @@ def run_wait_event_loop(  # noqa: C901
     compiled = _compile_request(request, started_at_utc=started_at_utc)
     if "error" in compiled:
         return compiled
+    # Preflight can discover terminal casing. Keep it local to this wait.
+    request = request.model_copy()
 
     watch_for = compiled["watch_for"]
     boundaries = compiled["end_on"]
@@ -155,6 +158,7 @@ def run_wait_event_loop(  # noqa: C901
                 request=request,
                 watch_for=watch_for,
                 boundaries=boundaries,
+                watch_for_payload=watch_for_payload,
             )
             if symbol_error is not None:
                 return symbol_error
@@ -196,6 +200,7 @@ def run_wait_event_loop(  # noqa: C901
         request=request,
         watch_for=watch_for,
         boundaries=boundaries,
+        watch_for_payload=watch_for_payload,
     )
     if symbol_error is not None:
         return symbol_error
@@ -829,9 +834,10 @@ def _wait_event_symbol_preflight(
     request: WaitEventRequest,
     watch_for: List[Dict[str, Any]],
     boundaries: List[Dict[str, Any]],
+    watch_for_payload: List[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
     symbols = {
-        str(symbol).upper().strip()
+        str(symbol).strip()
         for symbol in [
             request.symbol,
             *(request.symbols or []),
@@ -845,6 +851,18 @@ def _wait_event_symbol_preflight(
         if hasattr(gateway, "symbol_info"):
             try:
                 info_before = gateway.symbol_info(symbol)
+                name = _row_value(info_before, "name") if info_before is not None else resolve_broker_symbol_name(
+                    symbol, gateway=gateway,
+                )
+                if isinstance(name, str) and name != symbol and name.casefold() == symbol.casefold():
+                    if request.symbol == symbol:
+                        request.symbol = name
+                    if request.symbols:
+                        request.symbols = [name if item == symbol else item for item in request.symbols]
+                    for item in (*watch_for, *watch_for_payload):
+                        if item.get("symbol") == symbol:
+                            item["symbol"] = name
+                    symbol = name
             except Exception as exc:
                 return _wait_event_symbol_error(
                     symbol,
@@ -1087,7 +1105,7 @@ def _wait_event_identity_payload(item: Any) -> Dict[str, Any]:
         if value is None and isinstance(criteria, dict):
             value = criteria.get(field_name)
         if field_name == "symbol":
-            value = str(value or "").upper().strip() or None
+            value = str(value or "").strip() or None
         if value is not None:
             identity[field_name] = value
     return identity
@@ -1115,7 +1133,7 @@ def _wait_result_identity_payload(
         watch_for_payload=watch_for_payload,
     )
     if symbol is not None:
-        identity["symbol"] = str(symbol).upper().strip()
+        identity["symbol"] = str(symbol).strip()
     for field_name in ("order_ticket", "position_ticket"):
         if identity.get(field_name) is None:
             value = getattr(request, field_name, None)
@@ -1199,7 +1217,7 @@ def _latest_quote_row_from_market_state(
 ) -> Any:
     if not isinstance(market_state, dict):
         return None
-    symbol_state = market_state.get(str(symbol).upper()) or {}
+    symbol_state = market_state.get(symbol) or {}
     ticks = list((symbol_state or {}).get("ticks", []))
     for tick in reversed(ticks):
         if _quote_payload_from_row(tick):

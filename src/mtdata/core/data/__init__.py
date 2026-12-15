@@ -19,6 +19,7 @@ from .requests import (
     DataFetchCandlesRequest,
     DataFetchTicksRequest,
     WaitEventRequest,
+    normalize_wait_symbol,
 )
 from .use_cases import (
     run_data_fetch_candles,
@@ -121,15 +122,15 @@ def _normalize_wait_event_symbols(
     normalized: List[str] = []
     seen: set[str] = set()
     for raw_symbol in value:
-        symbol = str(raw_symbol or "").upper().strip()
-        if not symbol:
+        if not isinstance(raw_symbol, str) or not raw_symbol.strip():
             return None, "wait_event symbols entries must be non-empty strings."
-        if symbol in seen:
+        symbol = normalize_wait_symbol(raw_symbol)
+        if symbol.upper() in seen:
             return None, (
                 "wait_event symbols entries must be unique after normalization; "
                 f"received duplicate {symbol}."
             )
-        seen.add(symbol)
+        seen.add(symbol.upper())
         normalized.append(symbol)
     return normalized, None
 

@@ -553,6 +553,15 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
 WAIT_EVENT_MAX_TICKS = 100_000
 
 
+def normalize_wait_symbol(value: str) -> str:
+    symbol = value.strip()
+    if not symbol:
+        raise ValueError("symbol must be non-empty.")
+    # Keep legacy shorthand for plain lowercase tickers without destroying
+    # case-sensitive broker spellings such as EURUSDm and US500.cash.
+    return symbol.upper() if symbol.isalpha() and symbol.islower() else symbol
+
+
 class _WaitInput(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -565,6 +574,11 @@ class _WaitInput(BaseModel):
         if isinstance(value, bool):
             raise ValueError(f"{info.field_name} cannot be a boolean.")
         return value
+
+    @field_validator("symbol", check_fields=False)
+    @classmethod
+    def _validate_symbol(cls, value: Optional[str]) -> Optional[str]:
+        return normalize_wait_symbol(value) if value is not None else None
 
 
 class WaitEventWindow(_WaitInput):
@@ -842,15 +856,15 @@ class WaitEventRequest(_WaitAccountEventBase):
         normalized: List[str] = []
         seen: set[str] = set()
         for raw_symbol in value:
-            symbol = str(raw_symbol or "").upper().strip()
-            if not symbol:
+            if not raw_symbol.strip():
                 raise ValueError("symbols entries must be non-empty strings.")
-            if symbol in seen:
+            symbol = normalize_wait_symbol(raw_symbol)
+            if symbol.upper() in seen:
                 raise ValueError(
                     "symbols entries must be unique after normalization; "
                     f"received duplicate {symbol}."
                 )
-            seen.add(symbol)
+            seen.add(symbol.upper())
             normalized.append(symbol)
         return normalized
 
@@ -880,7 +894,7 @@ class WaitEventRequest(_WaitAccountEventBase):
         if self.symbol is not None and self.symbols is not None:
             raise ValueError("symbol and symbols cannot be combined.")
         if self.symbols is not None and self.watch_for:
-            basket = set(self.symbols)
+            basket = {symbol.upper() for symbol in self.symbols}
             outside_basket = sorted(
                 {
                     str(item.symbol).upper().strip()

@@ -82,12 +82,12 @@ def _boundary_closed_candle_collection(
             continue
         failures.append(
             {
-                "symbol": str(symbol).upper().strip(),
+                "symbol": symbol,
                 "timeframe": timeframe,
                 "error_code": "wait_event_closed_candle_unavailable",
                 "error": (
                     f"No completed {timeframe} candle was available for "
-                    f"{str(symbol).upper().strip()} at the boundary."
+                    f"{symbol} at the boundary."
                 ),
             }
         )
@@ -258,7 +258,7 @@ def _format_boundary_closed_candle(
     spread = _row_float(row, "spread")
 
     payload: Dict[str, Any] = {
-        "symbol": str(symbol).upper().strip(),
+        "symbol": symbol,
         "timeframe": timeframe,
         "open_time_utc": _format_utc_iso(open_at_utc),
         "close_time_utc": _format_utc_iso(close_at_utc),

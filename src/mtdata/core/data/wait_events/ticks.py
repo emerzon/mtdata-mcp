@@ -101,7 +101,7 @@ def _market_symbols(watch_for: List[Dict[str, Any]]) -> List[str]:
     seen: set[str] = set()
     symbols: List[str] = []
     for spec in watch_for:
-        symbol = str(spec.get("symbol") or "").upper().strip()
+        symbol = str(spec.get("symbol") or "").strip()
         if not symbol or symbol in seen:
             continue
         seen.add(symbol)
@@ -200,7 +200,7 @@ def _wait_event_symbol_error(
         "status": "error",
         "error": message,
         "error_code": code,
-        "symbol": str(symbol).upper(),
+        "symbol": symbol,
         "remediation": "Verify the broker symbol name and that it is available in Market Watch.",
     }
 

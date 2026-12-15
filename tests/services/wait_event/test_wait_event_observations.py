@@ -263,3 +263,33 @@ def test_tick_drought_cannot_be_measured_over_a_fixed_count_of_ticks():
         "baseline_window": {"kind": "ticks", "value": 10},
     }])
     assert "requires a minutes window" in _compile_request(request, started_at_utc=datetime.now(timezone.utc))["error"]
+
+
+@pytest.mark.parametrize("symbol", ["EURUSDm", "US500.cash", "US500.CASH"])
+def test_wait_preserves_broker_spelling_in_queries_and_result(symbol):
+    actual = "EURUSDm" if symbol == "EURUSDm" else "US500.cash"
+    calls = []
+
+    class Gateway:
+        def symbol_info(self, query):
+            return SimpleNamespace(name=actual) if query == actual else None
+
+        def symbols_get(self):
+            return [SimpleNamespace(name=actual)]
+
+        def symbol_select(self, name, visible):
+            calls.append(name)
+            return name == actual
+
+        def copy_ticks_range(self, name, start, end, flags):
+            calls.append(name)
+            now = int(end.timestamp())
+            return [{"time": now - 1, "bid": 99}, {"time": now, "bid": 101}]
+
+    request = WaitEventRequest(symbols=[symbol], max_wait_seconds=5, accept_preexisting=True,
+                               watch_for=[{"type": "price_touch_level", "symbol": symbol.upper(), "level": 100}])
+    result = run_wait_event(request, gateway=Gateway())
+    assert calls == [actual] * 3
+    assert result["symbols"] == [actual]
+    assert result["matched_event"]["symbol"] == result["symbol"] == actual
+    assert request.symbols == [symbol]
