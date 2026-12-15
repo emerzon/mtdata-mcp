@@ -13,6 +13,7 @@ from mtdata.analytics.requests import StrategyCandidate, StrategyValidateRequest
 
 from ..utils.barriers import normalize_same_bar_policy, observed_exit
 from ..utils.quote import quote_spread_bps, symbol_info_spread_bps
+from ..utils.strategy_execution import MissingFillPrice, reversal_trades
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from .engine_common import (
     _bootstrap_mean_ci,
@@ -297,83 +298,20 @@ def _barrier_returns(
     return np.asarray(indices, dtype=int), np.asarray(outcomes, dtype=float)
 
 
-def _execution_price(df: pd.DataFrame, bar_idx: int) -> Optional[float]:
-    if bar_idx < 0 or bar_idx >= len(df):
-        return None
-    open_price = float(df["open"].iloc[bar_idx])
-    if math.isfinite(open_price) and open_price > 0.0:
-        return open_price
-    close_price = float(df["close"].iloc[bar_idx])
-    if math.isfinite(close_price) and close_price > 0.0:
-        return close_price
-    return None
-
-
 def _position_reversal_returns(
     df: pd.DataFrame,
     signal: pd.Series,
     max_hold_bars: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Always-in state/reversal trades matching strategy_backtest ema_cross."""
-    entry_indices: List[int] = []
-    exit_indices: List[int] = []
-    outcomes: List[float] = []
-    current_direction = 0
-    max_hold_reentry_block = 0
-    entry_idx: Optional[int] = None
-    entry_price: Optional[float] = None
-    signals = signal.to_numpy(dtype=float)
-    last_signal_idx = len(df) - 2
-    for signal_idx in range(0, last_signal_idx + 1):
-        raw_signal = float(signals[signal_idx]) if signal_idx < len(signals) and np.isfinite(signals[signal_idx]) else 0.0
-        desired_direction = int(np.sign(raw_signal))
-        action_idx = int(signal_idx + 1)
-        action_price = _execution_price(df, action_idx)
-        if action_price is None:
-            continue
-        if current_direction == 0:
-            if max_hold_reentry_block != 0:
-                if desired_direction == max_hold_reentry_block:
-                    continue
-                max_hold_reentry_block = 0
-            if desired_direction != 0:
-                current_direction = desired_direction
-                entry_idx = action_idx
-                entry_price = float(action_price)
-            continue
-        if entry_idx is None or entry_price is None:
-            continue
-        bars_held = int(action_idx - entry_idx)
-        hit_max_hold = max_hold_bars is not None and bars_held >= int(max_hold_bars)
-        if desired_direction == current_direction and not hit_max_hold:
-            continue
-        result = float(current_direction) * (float(action_price) / float(entry_price) - 1.0)
-        entry_indices.append(int(entry_idx) - 1)
-        exit_indices.append(int(action_idx))
-        outcomes.append(result)
-        exited_direction = current_direction
-        current_direction = 0
-        entry_idx = None
-        entry_price = None
-        if hit_max_hold and desired_direction == exited_direction:
-            max_hold_reentry_block = exited_direction
-        elif desired_direction != 0:
-            current_direction = desired_direction
-            entry_idx = action_idx
-            entry_price = float(action_price)
-    if current_direction != 0 and entry_idx is not None and entry_price is not None:
-        final_exit_idx = len(df) - 1
-        final_exit_price = float(df["close"].iloc[final_exit_idx])
-        if not math.isfinite(final_exit_price) or final_exit_price <= 0.0:
-            final_exit_price = _execution_price(df, final_exit_idx) or float(entry_price)
-        result = float(current_direction) * (float(final_exit_price) / float(entry_price) - 1.0)
-        entry_indices.append(int(entry_idx) - 1)
-        exit_indices.append(int(final_exit_idx))
-        outcomes.append(result)
+    trades = reversal_trades(
+        signal.to_numpy(dtype=float), df["open"].to_numpy(dtype=float),
+        df["close"].to_numpy(dtype=float), max_hold_bars=max_hold_bars,
+    )
     return (
-        np.asarray(entry_indices, dtype=int),
-        np.asarray(exit_indices, dtype=int),
-        np.asarray(outcomes, dtype=float),
+        np.asarray([t.entry_idx - 1 for t in trades], dtype=int),
+        np.asarray([t.exit_idx for t in trades], dtype=int),
+        np.asarray([t.direction * (t.exit_price - t.entry_price) / t.entry_price for t in trades], dtype=float),
     )
 
 
@@ -673,11 +611,20 @@ def validate_strategies(  # noqa: C901
         same_bar_policy = normalize_same_bar_policy(request.barrier.same_bar_policy)
         if signal_definition == "state_reversal":
             max_hold = candidate.params.get("max_hold_bars")
-            indices, exit_indices, gross = _position_reversal_returns(
-                df,
-                signal,
-                None if max_hold in (None, "") else int(max_hold),
-            )
+            try:
+                indices, exit_indices, gross = _position_reversal_returns(
+                    df, signal, None if max_hold in (None, "") else int(max_hold),
+                )
+            except MissingFillPrice as exc:
+                results.append({
+                    **_candidate_result_identity(candidate),
+                    "evaluation_status": "failed",
+                    "signal_definition": signal_definition,
+                    "error_code": "missing_fill_price",
+                    "failure_stage": "trade_execution",
+                    "first_error": {"error": str(exc), "bar": exc.index, "field": exc.field},
+                })
+                continue
             outcome_end = exit_indices
             outcome_model = "position_reversal"
         else:

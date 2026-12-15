@@ -14,6 +14,7 @@ from ..utils.coercion import coerce_finite_float
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.mt5 import mt5, symbol_candle_price_basis_for
 from ..utils.quote import quote_spread_bps, symbol_info_spread_bps
+from ..utils.strategy_execution import MissingFillPrice, reversal_trades
 from ..utils.time import (
     _format_time_minimal,
     bar_close_epoch,
@@ -2093,11 +2094,6 @@ def strategy_backtest(  # noqa: C901
         observed_spread_costs: List[float] = []
         missing_spread_costs = 0
         historical_spread_trade_count = 0
-        current_direction = 0
-        max_hold_reentry_block = 0
-        entry_idx = None
-        entry_time = None
-        entry_price = None
 
         def _trade_spread_cost(
             *,
@@ -2123,60 +2119,26 @@ def strategy_backtest(  # noqa: C901
                 return historical_cost, "mt5_historical_bar_spread"
             return None, "unavailable"
 
-        def _execution_price(bar_idx: int) -> Optional[float]:
-            if bar_idx < 0 or bar_idx >= len(opens):
-                return None
-            open_price = float(opens[bar_idx])
-            if math.isfinite(open_price) and open_price > 0.0:
-                return open_price
-            close_price = float(closes[bar_idx])
-            if math.isfinite(close_price) and close_price > 0.0:
-                return close_price
-            return None
-
-        for signal_idx in range(int(start_signal_idx), len(df) - 1):
-            raw_signal = float(signals[signal_idx]) if math.isfinite(float(signals[signal_idx])) else 0.0
-            desired_direction = int(np.sign(raw_signal))
-            action_idx = int(signal_idx + 1)
-            action_price = _execution_price(action_idx)
-            if action_price is None:
-                continue
-
-            if current_direction == 0:
-                if max_hold_reentry_block != 0:
-                    if desired_direction == max_hold_reentry_block:
-                        continue
-                    max_hold_reentry_block = 0
-                if desired_direction != 0:
-                    current_direction = desired_direction
-                    entry_idx = action_idx
-                    entry_time = float(times[action_idx])
-                    entry_price = float(action_price)
-                continue
-
-            if entry_idx is None or entry_time is None or entry_price is None:
-                raise RuntimeError("Strategy backtest position state is incomplete.")
-            bars_held = int(action_idx - entry_idx)
-            hit_max_hold = max_hold_bars is not None and bars_held >= int(max_hold_bars)
-            if desired_direction == current_direction and not hit_max_hold:
-                continue
-            exit_reason = (
-                "max_hold"
-                if hit_max_hold and desired_direction == current_direction
-                else (
-                    "signal_flat"
-                    if desired_direction == 0
-                    else "signal_reversal"
-                )
+        try:
+            fills = reversal_trades(
+                signals, opens, closes, start_signal_idx=int(start_signal_idx),
+                max_hold_bars=int(max_hold_bars) if max_hold_bars is not None else None,
             )
-            exited_direction = current_direction
+        except MissingFillPrice as exc:
+            return {
+                "success": False, "error": str(exc), "error_code": "missing_fill_price",
+                "details": {"bar": exc.index, "field": exc.field},
+            }
 
+        for fill in fills:
+            final = fill.exit_reason == "end_of_data"
+            exit_epoch = float(times[fill.exit_idx])
             trade_spread_bps, trade_spread_source = _trade_spread_cost(
-                direction=current_direction,
-                trade_entry_idx=int(entry_idx),
-                trade_exit_idx=action_idx,
-                trade_entry_price=float(entry_price),
-                trade_exit_price=float(action_price),
+                direction=fill.direction,
+                trade_entry_idx=fill.entry_idx,
+                trade_exit_idx=fill.exit_idx,
+                trade_entry_price=fill.entry_price,
+                trade_exit_price=fill.exit_price,
             )
             spread_cost_available = trade_spread_bps is not None
             if not spread_cost_available:
@@ -2186,68 +2148,20 @@ def strategy_backtest(  # noqa: C901
                 observed_spread_costs.append(float(trade_spread_bps))
             trades.append(
                 _build_strategy_trade(
-                    direction=current_direction,
-                    entry_idx=int(entry_idx),
-                    exit_idx=action_idx,
-                    entry_time=float(entry_time),
-                    exit_time=float(times[action_idx]),
-                    entry_price=float(entry_price),
-                    exit_price=float(action_price),
+                    direction=fill.direction,
+                    entry_idx=fill.entry_idx,
+                    exit_idx=fill.exit_idx,
+                    entry_time=float(times[fill.entry_idx]),
+                    exit_time=bar_close_epoch(exit_epoch, timeframe) if final else exit_epoch,
+                    entry_price=fill.entry_price,
+                    exit_price=fill.exit_price,
                     slippage_bps=float(slippage_bps),
                     spread_bps=float(trade_spread_bps),
                     commission_bps_per_side=float(commission_bps_per_side),
                     spread_cost_available=spread_cost_available,
                     spread_cost_source=trade_spread_source,
-                    exit_reason=exit_reason,
-                )
-            )
-            current_direction = 0
-            entry_idx = None
-            entry_time = None
-            entry_price = None
-
-            if exit_reason == "max_hold":
-                max_hold_reentry_block = exited_direction
-            elif desired_direction != 0:
-                current_direction = desired_direction
-                entry_idx = action_idx
-                entry_time = float(times[action_idx])
-                entry_price = float(action_price)
-
-        if current_direction != 0 and entry_idx is not None and entry_time is not None and entry_price is not None:
-            final_exit_idx = len(df) - 1
-            final_exit_price = float(closes[final_exit_idx])
-            if not math.isfinite(final_exit_price) or final_exit_price <= 0.0:
-                final_exit_price = _execution_price(final_exit_idx) or float(entry_price)
-            trade_spread_bps, trade_spread_source = _trade_spread_cost(
-                direction=current_direction,
-                trade_entry_idx=int(entry_idx),
-                trade_exit_idx=int(final_exit_idx),
-                trade_entry_price=float(entry_price),
-                trade_exit_price=float(final_exit_price),
-            )
-            spread_cost_available = trade_spread_bps is not None
-            if not spread_cost_available:
-                missing_spread_costs += 1
-                trade_spread_bps = 0.0
-            else:
-                observed_spread_costs.append(float(trade_spread_bps))
-            trades.append(
-                _build_strategy_trade(
-                    direction=current_direction,
-                    entry_idx=int(entry_idx),
-                    exit_idx=int(final_exit_idx),
-                    entry_time=float(entry_time),
-                    exit_time=bar_close_epoch(times[final_exit_idx], timeframe),
-                    entry_price=float(entry_price),
-                    exit_price=float(final_exit_price),
-                    slippage_bps=float(slippage_bps),
-                    spread_bps=float(trade_spread_bps),
-                    commission_bps_per_side=float(commission_bps_per_side),
-                    spread_cost_available=spread_cost_available,
-                    spread_cost_source=trade_spread_source,
-                    exit_reason="end_of_data",
-                    exit_time_basis="bar_close_time",
+                    exit_reason=fill.exit_reason,
+                    exit_time_basis="bar_close_time" if final else "bar_open_time",
                 )
             )
 
