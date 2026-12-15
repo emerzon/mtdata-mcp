@@ -5,13 +5,36 @@ from __future__ import annotations
 import ast
 import json
 import math
+import numbers
 import re
 from typing import Any, List, Literal, Optional
 
 UNPARSED_BOOL = object()
+MT5_UINT64_MAX = (1 << 64) - 1
 _JSON_NUMBER_RE = re.compile(
     r"^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$"
 )
+
+
+def parse_mt5_uint64(value: Any, *, name: str, allow_zero: bool) -> Optional[int]:
+    """Parse an MT5 ``ulong`` identifier without floating-point coercion."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (bool, float, complex)):
+        raise ValueError(f"{name} must be a decimal integer, not a floating-point value.")
+    if isinstance(value, numbers.Integral):
+        parsed = int(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text.isascii() or not text.isdecimal():
+            raise ValueError(f"{name} must be a decimal integer.")
+        parsed = int(text, 10)
+    else:
+        raise ValueError(f"{name} must be a decimal integer.")
+    minimum = 0 if allow_zero else 1
+    if parsed < minimum or parsed > MT5_UINT64_MAX:
+        raise ValueError(f"{name} must be between {minimum} and {MT5_UINT64_MAX}, inclusive.")
+    return parsed
 
 
 def split_top_level_csv(value: Any) -> List[str]:

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.use_cases import run_wait_event
@@ -226,3 +227,17 @@ def test_partial_order_at_start_has_a_stable_target_across_polls(initial):
             assert match is None
     assert match["observed"]["target_volume"] == (initial or 0.6)
     assert match["observed"]["remaining_volume"] == 0
+
+
+@pytest.mark.parametrize("key", ["order_ticket", "position_ticket", "magic"])
+def test_wait_account_filters_match_exact_broker_identifiers_only(key):
+    maximum = (1 << 64) - 1
+    event = {"type": "order_created"}
+    request = WaitEventRequest(max_wait_seconds=1, watch_for=[{**event, key: str(maximum)}])
+    assert getattr(request.watch_for[0], key) == maximum
+    for bad in ("", True, 1.0, 3.9, maximum + 1, -1):
+        with pytest.raises(ValidationError):
+            WaitEventRequest(max_wait_seconds=1, watch_for=[{**event, key: bad}])
+        with pytest.raises(ValidationError):
+            WaitEventRequest(max_wait_seconds=1, watch_for=[event], **{key: bad})
+        assert ticks._row_int({key: bad}, key) is None

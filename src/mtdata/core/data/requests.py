@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -27,7 +28,7 @@ from ...shared.schema import (
     normalize_required_symbol,
     reject_removed_field,
 )
-from ...utils.coercion import coerce_finite_float, split_top_level_csv
+from ...utils.coercion import coerce_finite_float, parse_mt5_uint64, split_top_level_csv
 
 _INDICATOR_FORMAT_HELP = (
     "Prefer compact CLI specs like 'rsi(14),macd(12,26,9)' "
@@ -280,15 +281,6 @@ def _validate_positive_float(value: float, name: str) -> float:
     if value_f <= 0:
         raise ValueError(f"{name} must be greater than 0.")
     return value_f
-
-
-def _validate_optional_ticket(value: Optional[int], name: str) -> Optional[int]:
-    if value is None:
-        return None
-    value_i = int(value)
-    if value_i <= 0:
-        raise ValueError(f"{name} must be greater than 0.")
-    return value_i
 
 
 def _validate_indicator_entries(value: Any) -> Any:
@@ -578,15 +570,13 @@ class _WaitAccountEventBase(BaseModel):
     magic: Optional[int] = Field(default=None, description=_MAGIC_NUMBER_DESCRIPTION)
     side: Optional[Literal["buy", "sell"]] = None
 
-    @field_validator("order_ticket")
+    @field_validator("order_ticket", "position_ticket", "magic", mode="before")
     @classmethod
-    def _validate_order_ticket(cls, value: Optional[int]) -> Optional[int]:
-        return _validate_optional_ticket(value, "order_ticket")
-
-    @field_validator("position_ticket")
-    @classmethod
-    def _validate_position_ticket(cls, value: Optional[int]) -> Optional[int]:
-        return _validate_optional_ticket(value, "position_ticket")
+    def _validate_identifier(cls, value: Any, info: ValidationInfo) -> Optional[int]:
+        name = str(info.field_name)
+        if value == "":
+            raise ValueError(f"{name} cannot be empty.")
+        return parse_mt5_uint64(value, name=name, allow_zero=name == "magic")
 
 
 class CandleCloseEventSpec(BaseModel):
@@ -778,8 +768,7 @@ _WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS = 0.1
 WAIT_EVENT_MAX_SYMBOLS = 12
 
 
-class WaitEventRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class WaitEventRequest(_WaitAccountEventBase):
 
     _watch_for_inferred: bool = PrivateAttr(default=False)
 
@@ -800,7 +789,6 @@ class WaitEventRequest(BaseModel):
         ),
     )
     end_on: List[WaitBoundaryEventSpec] = Field(default_factory=list)
-    symbol: Optional[str] = None
     symbols: Optional[List[str]] = Field(
         default=None,
         min_length=1,
@@ -818,10 +806,6 @@ class WaitEventRequest(BaseModel):
             "max_wait_seconds."
         ),
     )
-    order_ticket: Optional[int] = None
-    position_ticket: Optional[int] = None
-    magic: Optional[int] = Field(default=None, description=_MAGIC_NUMBER_DESCRIPTION)
-    side: Optional[Literal["buy", "sell"]] = None
     buffer_seconds: float = Field(1.0, ge=0.0)
     poll_interval_seconds: float = Field(0.5, ge=_WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS)
     max_wait_seconds: Optional[float] = Field(
@@ -853,16 +837,6 @@ class WaitEventRequest(BaseModel):
             seen.add(symbol)
             normalized.append(symbol)
         return normalized
-
-    @field_validator("order_ticket")
-    @classmethod
-    def _validate_order_ticket(cls, value: Optional[int]) -> Optional[int]:
-        return _validate_optional_ticket(value, "order_ticket")
-
-    @field_validator("position_ticket")
-    @classmethod
-    def _validate_position_ticket(cls, value: Optional[int]) -> Optional[int]:
-        return _validate_optional_ticket(value, "position_ticket")
 
     @field_validator("buffer_seconds")
     @classmethod

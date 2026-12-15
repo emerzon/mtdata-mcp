@@ -16,6 +16,7 @@ from typing import (
 
 from mtdata.core.data.requests import WaitEventWindow
 from mtdata.utils.coercion import coerce_finite_float as _finite_number
+from mtdata.utils.coercion import parse_mt5_uint64
 from mtdata.utils.mt5 import _to_server_query_dt
 from mtdata.utils.tick_flags import is_mt5_trade_event
 from mtdata.utils.time import format_datetime_utc
@@ -804,11 +805,9 @@ def _tick_float(row: Any, key: str) -> float:
 
 def _tick_int(row: Any, key: str) -> Optional[int]:
     value = _tick_value(row, key)
-    if value is None:
-        return None
     try:
-        return int(value)
-    except Exception:
+        return parse_mt5_uint64(value, name=key, allow_zero=key in ("magic", "flags"))
+    except (TypeError, ValueError):
         return None
 
 def _tick_instant(tick: Dict[str, Any]) -> float:

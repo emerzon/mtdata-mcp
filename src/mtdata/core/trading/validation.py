@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
-import numbers
 from typing import TYPE_CHECKING, Any, Dict, Literal, Optional, Tuple, Union
 
 from ...shared.market_units import (
     snap_to_increment,
 )
+from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
 from ...utils.coercion import coerce_finite_float, coerce_scalar
+from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_LIVE_SECONDS
 from ...utils.quote import tick_age_error, tick_clock_reference, tick_value
 from .sizing import _floor_volume_steps
@@ -1281,37 +1282,6 @@ def _prevalidate_trade_place_market_input(
         elif err not in (None, False):
             return result
     return None
-
-
-MT5_UINT64_MAX = (1 << 64) - 1
-
-
-def _parse_mt5_uint64(
-    value: Any,
-    *,
-    name: str,
-    allow_zero: bool,
-) -> Optional[int]:
-    """Parse an MT5 ``ulong`` identifier without floating-point coercion."""
-    if value in (None, ""):
-        return None
-    if isinstance(value, bool) or isinstance(value, (float, complex)):
-        raise ValueError(f"{name} must be a decimal integer, not a floating-point value.")
-    if isinstance(value, numbers.Integral):
-        parsed = int(value)
-    elif isinstance(value, str):
-        text = value.strip()
-        if not text.isascii() or not text.isdecimal():
-            raise ValueError(f"{name} must be a decimal integer.")
-        parsed = int(text, 10)
-    else:
-        raise ValueError(f"{name} must be a decimal integer.")
-    minimum = 0 if allow_zero else 1
-    if parsed < minimum or parsed > MT5_UINT64_MAX:
-        raise ValueError(
-            f"{name} must be between {minimum} and {MT5_UINT64_MAX}, inclusive."
-        )
-    return parsed
 
 
 def _parse_mt5_ticket(value: Any, *, name: str = "ticket") -> Optional[int]:
