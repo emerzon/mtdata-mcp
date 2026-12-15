@@ -34,12 +34,12 @@ from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
     _mt5_copy_rates_from,
-    _symbol_ready_guard,
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_public_symbol,
     symbol_price_digits_optional,
 )
+from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
 from ..utils.pivot_points import (
     compute_pivot_method_levels,
     compute_pivot_methods,

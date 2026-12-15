@@ -17,10 +17,10 @@ from ..shared.symbols import is_probably_crypto_symbol
 from ..utils.freshness import closed_session_context, standard_weekend_window
 from ..utils.mt5 import (
     MT5ConnectionError,
-    _symbol_ready_guard,
     ensure_mt5_connection_or_raise,
     resolve_public_symbol,
 )
+from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
 from ..utils.time import _format_datetime_explicit, bar_close_epoch
 from ..utils.utils import (
     _parse_end_datetime,

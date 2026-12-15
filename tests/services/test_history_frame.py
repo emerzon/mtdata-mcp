@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pandas as pd
 import pytest
@@ -91,6 +92,26 @@ def test_fetch_history_frame_preserves_full_explicit_range(monkeypatch):
     assert len(frame) == 5
     assert captured["fetch_args"][3] >= 7
     assert captured["fetch_args"][5:7] == (start, end)
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_history_requires_selection_but_not_a_live_quote(monkeypatch, selected):
+    gateway = Mock()
+    gateway.symbols_get.return_value = [SimpleNamespace(name="TEST")]
+    gateway.symbol_info.return_value = SimpleNamespace(visible=False)
+    gateway.symbol_select.return_value = selected
+    gateway.symbol_info_tick.side_effect = RuntimeError("no live feed")
+    fetch = Mock(return_value=([_rate(1704067200, 100)], None))
+    monkeypatch.setattr(candles, "_fetch_rates_with_warmup", fetch)
+    if selected:
+        frame = candles.fetch_history_frame("TEST", "H1", 1, end="2024-01-01T01:00Z", gateway=gateway)
+        assert frame["close"].tolist() == [100]
+        assert gateway.symbol_select.call_args_list == [call("TEST", True), call("TEST", False)]
+    else:
+        with pytest.raises(RuntimeError, match="could not be selected"):
+            candles.fetch_history_frame("TEST", "H1", 1, gateway=gateway)
+        fetch.assert_not_called()
+    gateway.symbol_info_tick.assert_not_called()
 
 
 def test_fetch_history_frame_rejects_coarser_provider_cadence(monkeypatch):

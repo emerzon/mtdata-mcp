@@ -14,7 +14,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
+from functools import lru_cache, partial
 from types import SimpleNamespace
 from typing import Any, Dict, Iterator, Optional, Tuple
 from uuid import uuid4
@@ -1727,8 +1727,8 @@ def _symbol_info_from_source(symbol_source: Any, symbol: str) -> Any:
     )
 
 
-def _ensure_symbol_ready(symbol: str, *, gateway: Any = None) -> Optional[str]:
-    """Ensure a symbol is selected and its tick data is initialized.
+def _ensure_symbol_ready(symbol: str, *, gateway: Any = None, require_tick: bool = True) -> Optional[str]:
+    """Ensure a symbol is selected and, when needed, its tick data is initialized.
 
     Returns an error string if selection or data readiness fails, else None.
     """
@@ -1765,6 +1765,8 @@ def _ensure_symbol_ready(symbol: str, *, gateway: Any = None) -> Optional[str]:
                 f"Symbol '{symbol}' exists but could not be selected in MT5. "
                 f"MT5 error: {last_error}"
             )
+        if not require_tick:
+            return None
         # If we just made it visible, wait briefly for fresh tick data
         if was_visible is False and callable(select_symbol):
             deadline = time.time() + data_ready_timeout
@@ -1797,6 +1799,7 @@ def _symbol_ready_guard(
     info_before: Optional[Any] = None,
     *,
     gateway: Any = None,
+    require_tick: bool = True,
 ) -> Iterator[Tuple[Optional[str], Optional[Any]]]:
     """Ensure symbol readiness and restore original visibility on exit."""
     with _symbol_visibility_snapshot_guard():
@@ -1811,11 +1814,7 @@ def _symbol_ready_guard(
             if info is not None and getattr(info, "visible", None) is not None
             else None
         )
-        err = (
-            _ensure_symbol_ready(symbol)
-            if gateway is None
-            else _ensure_symbol_ready(symbol, gateway=symbol_source)
-        )
+        err = _ensure_symbol_ready(symbol, gateway=gateway, require_tick=require_tick)
         try:
             yield err, info
         finally:
@@ -1824,6 +1823,11 @@ def _symbol_ready_guard(
                     symbol_source.symbol_select(symbol, False)
                 except Exception:
                     pass
+
+
+# Historical reads still need the Market Watch lock, selection and cleanup.
+# A missing current tick does not determine whether history is available.
+symbol_history_guard = partial(_symbol_ready_guard, require_tick=False)
 
 
 def inspect_mt5_time_alignment(

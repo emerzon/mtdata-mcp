@@ -78,7 +78,6 @@ from ...utils.mt5 import (
     _mt5_copy_rates_range,
     _rates_to_df,
     _symbol_info_from_source,
-    _symbol_ready_guard,
     describe_mt5_time_normalization,
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
@@ -86,6 +85,9 @@ from ...utils.mt5 import (
 )
 from ...utils.mt5 import (
     symbol_candle_price_basis as _symbol_candle_price_basis,
+)
+from ...utils.mt5 import (
+    symbol_history_guard as _symbol_ready_guard,
 )
 from ...utils.mt5 import (
     symbol_price_currency as _symbol_price_currency,

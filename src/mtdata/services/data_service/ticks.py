@@ -23,11 +23,13 @@ from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     _mt5_copy_ticks_range,
     _symbol_info_from_source,
-    _symbol_ready_guard,
     describe_mt5_time_normalization,
     get_symbol_info_cached,
     mt5,
     resolve_broker_symbol_name,
+)
+from ...utils.mt5 import (
+    symbol_history_guard as _symbol_ready_guard,
 )
 from ...utils.mt5 import (
     symbol_path as _symbol_path,
