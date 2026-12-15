@@ -30,6 +30,7 @@ from .barrier_bridge import bridge_mode, joint_hits, uses_joint
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import classify_hit_masks, evaluate_barrier_path_outcomes
+from .barrier_selection import select_auto
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import effective_sample_size as _effective_sample_size
 from .barriers_shared import (
@@ -335,10 +336,24 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             return {"error": f"Invalid n_sims: {sims}. Must be >= 1."}
         method_requested = method_key
         auto_reason = None
+        selection = None
         if method_key == 'auto':
-            method_key, auto_reason = _auto_barrier_method(
-                symbol, timeframe, prices, horizon=horizon_val
+            if p.get("selection_mode") == "walk_forward" and (expiry or denoise):
+                return {"error": "Walk-forward selection requires unfiltered history and immediate entry."}
+            method_key, auto_reason, selection = select_auto(
+                df, fallback=_auto_barrier_method(symbol, timeframe, prices, horizon=horizon_val),
+                params=p, symbol=symbol, timeframe=timeframe, direction=direction_norm, horizon=horizon_val,
+                same_bar_policy=same_bar_policy_value, barrier={
+                    "unit": "pct", "take_profit": 100 * abs(tp_price / simulation_reference_price - 1),
+                    "stop_loss": 100 * abs(sl_price / simulation_reference_price - 1),
+                },
             )
+        calibration_frame = df
+        stability_prices = prices
+        if selection and selection.get("selected"):
+            prices = prices[-selection["lookback"]:]
+            calibration_frame = df.iloc[-len(prices):]
+            freshness_context["history_bars_used"] = len(prices)
         bb_enabled = method_key == 'mc_gbm_bb'
         if not bb_enabled and same_bar_policy_value != "sl_first":
             return {
@@ -390,7 +405,9 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 )
             from .barrier_calibration import gbm_inputs
 
-            calibration = gbm_inputs(method_requested, p, prices, symbol, timeframe, df.get("time"))
+            calibration = gbm_inputs(
+                method_key if selection else method_requested, p, prices, symbol, timeframe, calibration_frame.get("time"),
+            )
             simulations = run_barrier_method_simulations(
                 method_key,
                 prices,
@@ -613,6 +630,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 warnings_out.append(str(warning_text))
         if price_precision is not None:
             out["price_precision"] = int(price_precision)
+        if selection:
+            out["model_selection"] = selection
         if method_requested != method_key:
             out["method_requested"] = method_requested
             out["method_used"] = method_key
@@ -656,7 +675,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 out["conditioning_note"] = "Exit odds use filled paths only. Entry is checked at bar closes; holding starts next bar."
         if windows:
             out["stability"] = window_stability(
-                prices, times=df.get("time"), params=p, method=method_key, symbol=symbol,
+                stability_prices, times=df.get("time"), params=p, method=method_key, symbol=symbol,
                 timeframe=timeframe, anchor=simulation_reference_price, tp=tp_price, sl=sl_price,
                 horizon=horizon_val, seed=request_seed_base, n_sims=sims, same_bar_policy=same_bar_policy_value,
             )

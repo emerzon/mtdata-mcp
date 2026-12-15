@@ -598,6 +598,19 @@ neighboring forecasts can share training history. Fewer than 50 samples or
 volatility (at most half the training window) with training volatility at
 each anchor, using 0.75 and 1.25 as cutoffs.
 
+### Compare models before selecting one
+
+`method=auto` defaults to history heuristics. On unfiltered, immediate-entry
+data, `params.selection_mode=walk_forward` compares GBM with and without
+bridges and bootstrap on the latest 50–60 disjoint OHLC outcomes, with 250
+training bars per fit. It uses the requested percentage distances (converted
+from the exit quote) or the center of a fixed optimizer grid. `model_selection`
+records the experiment and any fallback. Lower Brier loss wins after penalties
+for calibration error, changes between halves and log loss. The current
+volatility regime gets 25% weight if at least 15 observations match. Missing
+evidence or nonpositive winning skill keeps the heuristic. These scores are
+used for selection; reserve later data to evaluate the selected model.
+
 ### Test an assumed entry
 
 Pass `entry={"type":"hypothetical","price":45950,"spread":5}` to either

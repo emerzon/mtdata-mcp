@@ -1832,6 +1832,7 @@ def _apply_barrier_prob_detail(
         "sl_price",
         "calibration",
         "analytic_reference",
+        "model_selection",
         "stability",
         "entry",
         "analysis_mode",

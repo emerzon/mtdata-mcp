@@ -30,6 +30,7 @@ from .barrier_outcomes import (
     evaluate_barrier_path_outcomes,
 )
 from .barrier_robustness import ROBUST_OBJECTIVES, boundary_check, score_scenarios
+from .barrier_selection import select_auto
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import (
     bootstrap_metric_uncertainty as _bootstrap_uncertainty,
@@ -2403,6 +2404,17 @@ def forecast_barrier_optimize(  # noqa: C901
 
         method_requested = method_name
         auto_reason = None
+        selection = None
+
+        def selection_experiment() -> dict[str, Any]:
+            if grid_style_val != "fixed" or expiry or denoise or enable_oos_validation_val:
+                raise ValueError("Performance selection needs an unfiltered, immediate-entry fixed grid without OOS reuse.")
+            return {
+                "symbol": symbol, "timeframe": timeframe, "direction": direction_norm,
+                "horizon": horizon_val, "params": params_dict, "same_bar_policy": same_bar_policy_value,
+                "barrier": {"unit": mode_val, "take_profit": (tp_min_val + tp_max_val) / 2,
+                            "stop_loss": (sl_min_val + sl_max_val) / 2},
+            }
         supported_member_methods = ['mc_gbm', 'mc_gbm_bb', 'hmm_mc', 'garch', 'bootstrap', 'heston', 'jump_diffusion', 'auto']
 
         if method_name == 'ensemble':
@@ -3021,10 +3033,20 @@ def forecast_barrier_optimize(  # noqa: C901
                 selection_diagnostics=diagnostics,
             )
 
+        stability_prices = prices
+        calibration_frame = df
         if method_name == 'auto':
             method_name, auto_reason = _auto_barrier_method(
                 symbol, timeframe, prices, horizon=horizon_val
             )
+            if params_dict.get("selection_mode", "heuristic") != "heuristic":
+                method_name, auto_reason, selection = select_auto(
+                    df, fallback=(method_name, auto_reason), **selection_experiment(),
+                )
+                if selection and selection.get("selected"):
+                    prices = prices[-selection["lookback"]:]
+                    calibration_frame = df.iloc[-len(prices):]
+                    freshness_context["history_bars_used"] = len(prices)
         seed_raw = params_dict.get('seed')
         seed_provided = seed_raw is not None
         # The live reference price affects grid scoring but not path generation.
@@ -3088,8 +3110,8 @@ def forecast_barrier_optimize(  # noqa: C901
             from .barrier_calibration import gbm_inputs
 
             calibration = gbm_inputs(
-                method, params_dict, calibration_prices, symbol, timeframe,
-                df.get("time")[:len(calibration_prices)] if "time" in df else None,
+                method_name if selection else method, params_dict, calibration_prices, symbol, timeframe,
+                calibration_frame["time"].iloc[:len(calibration_prices)] if "time" in calibration_frame else None,
             )
             simulations = run_barrier_method_simulations(
                 method_name,
@@ -4654,6 +4676,8 @@ def forecast_barrier_optimize(  # noqa: C901
         if objective_changed:
             out["objective_requested"] = objective_requested
             out["objective_used"] = objective_val
+        if selection:
+            out["model_selection"] = selection
         if method_requested != method_name:
             out["method_requested"] = method_requested
             out["method_used"] = method_name
@@ -4705,7 +4729,7 @@ def forecast_barrier_optimize(  # noqa: C901
             out["boundary_analysis"] = flags
         if best and calibration_windows(params_dict):
             out["stability"] = window_stability(
-                prices, times=df.get("time"), params=params_dict, method=method_name, symbol=symbol,
+                stability_prices, times=df.get("time"), params=params_dict, method=method_name, symbol=symbol,
                 timeframe=timeframe, anchor=simulation_reference_price, tp=best["tp_price"], sl=best["sl_price"],
                 horizon=horizon_val, seed=request_seed_base, n_sims=int(sims), same_bar_policy=same_bar_policy_value,
             )
