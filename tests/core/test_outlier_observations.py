@@ -78,3 +78,19 @@ def test_bad_volume_cannot_choose_the_source_or_count_as_a_spike(bad):
         result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="volume", detail="full")
     assert result["volume_source"] == "tick_volume"
     assert [row["volume"] for row in result["items"]] == [100]
+
+
+def test_inverted_ranges_cannot_create_spikes_or_certify_a_clean_sample():
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(30) * 3600, "close": 100,
+        "high": [101] * 28 + [0, 109], "low": 99, "tick_volume": [10] * 28 + [100, 10],
+    })
+    with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
+        diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
+    ):
+        result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="range,volume")
+        assert result["scored_observations"] == {"range": 29, "volume": 30}
+        assert [row["fields"] for row in result["items"]] == [["volume"], ["range"]]
+        frame["high"] = 0
+        result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="range")
+        assert result["error_code"] == "insufficient_data"

@@ -17,6 +17,20 @@ def observed_real(values: pd.Series) -> pd.Series:
     )
 
 
+def observed_bar_range(frame: pd.DataFrame) -> pd.Series:
+    """Use ordered finite extremes consistent with each available body price."""
+    high = observed_real(frame["high"]).astype(float)
+    low = observed_real(frame["low"]).astype(float)
+    valid = high >= low
+    for name in ("open", "close"):
+        if name in frame:
+            price = observed_real(frame[name])
+            valid &= price.isna() | price.between(low, high)
+    with np.errstate(over="ignore"):
+        width = high - low
+    return width.where(valid & np.isfinite(width))
+
+
 def observed_volume(values: pd.Series) -> pd.Series:
     """Keep genuine zeroes and mask unusable broker sizes without mixing units."""
     numeric = observed_real(values)

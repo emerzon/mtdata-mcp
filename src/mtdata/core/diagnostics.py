@@ -35,7 +35,7 @@ from ..utils.mt5 import (
     symbol_history_guard,
     symbol_price_digits_optional,
 )
-from ..utils.ohlcv import observed_real, select_bar_volume
+from ..utils.ohlcv import observed_bar_range, observed_real, select_bar_volume
 from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
 from ..utils.stationarity import stationarity_result
 from ..utils.time import bar_close_epoch, format_datetime_utc
@@ -834,6 +834,16 @@ def _outlier_price_precision(gateway: Any, symbol: str) -> Optional[int]:
         return None
 
 
+def _outlier_field_scores(
+    frame: pd.DataFrame, data: Dict[str, pd.Series], requested: List[str], method: str,
+) -> pd.DataFrame:
+    scores = pd.DataFrame(index=frame.index)
+    for field in requested:
+        values = data[field]
+        scores[field] = _robust_scores(values, method) if values.count() >= 2 else np.nan
+    return scores
+
+
 @mcp.tool()
 def outliers_detect(
     symbol: str,
@@ -908,13 +918,17 @@ def outliers_detect(
         if "range" in requested:
             if not {"high", "low"}.issubset(frame.columns):
                 return {"error": "Fetched bars do not contain high and low fields."}
-            data["range"] = (pd.to_numeric(frame["high"], errors="coerce") - pd.to_numeric(frame["low"], errors="coerce")).abs()
-        score_frame = pd.DataFrame(index=frame.index)
-        for field in requested:
-            try:
-                score_frame[field] = _robust_scores(data[field], method)
-            except ValueError as exc:
-                return {"error": str(exc)}
+            data["range"] = observed_bar_range(frame)
+        try:
+            score_frame = _outlier_field_scores(frame, data, requested, method)
+        except ValueError as exc:
+            return build_error_payload(str(exc), code="invalid_parameter", operation="outliers_detect")
+        field_samples = {field: int(score_frame[field].count()) for field in requested}
+        if not any(field_samples.values()):
+            return build_error_payload(
+                "At least two usable observations are needed to compare bars.",
+                code="insufficient_data", operation="outliers_detect",
+            )
         max_scores = score_frame.max(axis=1, skipna=True)
         flag_mask = max_scores >= cutoff
         total = int(flag_mask.sum())
@@ -1002,7 +1016,8 @@ def outliers_detect(
             "method": method,
             "threshold": cutoff,
             "score_meaning": score_meaning,
-            "fields_analyzed": requested,
+            "fields_analyzed": [field for field in requested if field_samples[field]],
+            "scored_observations": field_samples,
             "samples": int(len(frame)),
             "outliers_total": total,
             "items": rows,

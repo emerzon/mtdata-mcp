@@ -61,6 +61,17 @@ def test_temporal_observations_ignore_flags_and_choose_one_volume_unit_after_fil
     assert result["overall"]["avg_volume"] == 10
 
 
+def test_temporal_range_excludes_inverted_or_inconsistent_extremes_independently():
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(6) * 60, "close": 100, "open": 100,
+        "high": [101, 90, 97, True, np.inf, 102], "low": [99, 110, 90, 0, 99, 98],
+    })
+    result = _analyze(frame, group_by="hour", detail="full")
+    for stats in (result["overall"], result["groups"][0]):
+        assert stats["avg_range"] == stats["avg_range_pct"] == 3
+        assert stats["return_observations"] == 5
+
+
 @pytest.mark.parametrize("detail", ["full", "standard", "compact", "summary"])
 @pytest.mark.parametrize("group_by", ["hour", "all"])
 def test_temporal_best_uses_unrounded_means_even_on_an_empty_page(detail, group_by):
