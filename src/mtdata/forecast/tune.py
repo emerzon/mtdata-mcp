@@ -701,6 +701,21 @@ def _crossover_for_method(
     return child
 
 
+def _inherit_method_params(
+    method: Any, a: Dict[str, Any], b: Dict[str, Any], spaces: Dict[str, Any],
+    rng: random.Random, *, crossover: bool,
+) -> Dict[str, Any]:
+    """Even identically named parameters can have different domains across methods."""
+    parents = [parent for parent in (a, b) if parent.get("method", method) == method]
+    if crossover and len(parents) == 2:
+        return _crossover_for_method(a, b, spaces, rng)
+    parent = parents[0] if parents else {}
+    return {
+        key: parent[key] if key in parent else _sample_param(spec or {}, rng)
+        for key, spec in spaces.items()
+    }
+
+
 def optuna_search_forecast_params(  # noqa: C901
     *,
     symbol: str,
@@ -1181,7 +1196,9 @@ def genetic_search_forecast_params(  # noqa: C901
                 method_scoped=method_scoped,
                 method_name=str(child_method) if child_method else None,
             )
-            child.update(_crossover_for_method(a, b, pspaces, rng) if rng.random() < crossover_rate else {})
+            child.update(_inherit_method_params(
+                child_method, a, b, pspaces, rng, crossover=rng.random() < crossover_rate,
+            ))
             # Mutation for parameters of chosen method
             for k, spec in pspaces.items():
                 if rng.random() < mutation_rate:
@@ -1350,7 +1367,7 @@ def genetic_search_optimize_hints(  # noqa: C901
     else:
         # Ensure comprehensive space has required keys
         if '_method_spaces' not in search_space:
-            search_space['_method_spaces'] = default_search_space(methods=methods)
+            search_space = {**search_space, '_method_spaces': default_search_space(methods=methods)}
 
     # Extract genetic gene specs
     tf_choices = search_space.get('timeframe', {}).get(
@@ -1380,10 +1397,7 @@ def genetic_search_optimize_hints(  # noqa: C901
         }
         meth = child['method']
         params_space = method_spaces.get(str(meth), {})
-        for param_name in params_space.keys():
-            av = a.get(param_name)
-            bv = b.get(param_name)
-            child[param_name] = av if rng.random() < 0.5 else bv
+        child.update(_inherit_method_params(meth, a, b, params_space, rng, crossover=True))
         return child
 
     # Helper: mutate an individual
@@ -1398,6 +1412,10 @@ def genetic_search_optimize_hints(  # noqa: C901
         # Mutate parameters
         meth = mutant['method']
         params_space = method_spaces.get(str(meth), {})
+        if meth != individual['method']:
+            mutant = {"method": meth, "timeframe": mutant["timeframe"]}
+            for name, spec in params_space.items():
+                mutant[name] = _sample_param(spec or {}, rng)
         for param_name, param_spec in params_space.items():
             if rng.random() < mutation_rate:
                 mutant[param_name] = _mutate_value(mutant.get(param_name), param_spec or {}, rng)
@@ -1406,9 +1424,7 @@ def genetic_search_optimize_hints(  # noqa: C901
     def _evaluate(individual: Dict[str, Any]) -> Tuple[float, Dict[str, Any]]:
         nonlocal evaluations_attempted
         evaluations_attempted += 1
-        tf = str(individual.get('timeframe', 'H1'))
-        method = str(individual.get('method', 'theta'))
-        params = {k: v for k, v in individual.items() if k not in ('timeframe', 'method')}
+        tf, method, params = _extract_params(individual, search_space)
 
         # Run backtest with this config
         score, res = _eval_candidate(

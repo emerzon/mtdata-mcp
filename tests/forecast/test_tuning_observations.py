@@ -51,3 +51,33 @@ def test_trading_fitness_requires_verifiable_samples(monkeypatch, invalid):
 def test_single_trading_metric_does_not_require_unrelated_composite_fields(monkeypatch):
     method = {"metrics": {"calmar_ratio": 1.5, "trades_observed": 30}}
     assert _score(monkeypatch, method, "calmar_ratio")[0] == 1.5
+
+
+@pytest.mark.parametrize("hints", [True, False])
+@pytest.mark.parametrize("crossover, mutation", [(0., 0.), (1., 0.), (1., 1.)])
+def test_genetic_offspring_stay_within_their_method_space(monkeypatch, hints, crossover, mutation):
+    candidates = []
+
+    def evaluate(**kwargs):
+        candidates.append(kwargs["candidate_params"])
+        return 0.2, {}
+
+    monkeypatch.setattr(tune, "_eval_candidate", evaluate)
+    spaces = {
+        method: {key: {"type": "categorical", "choices": [value]} for key in ("window", method)}
+        for method, value in (("alpha", 10), ("beta", 99))
+    }
+    options = dict(symbol="S", methods=list(spaces), horizon=2, steps=4, spacing=2, population=10,
+                   generations=6, seed=8, crossover_rate=crossover, mutation_rate=mutation, metric="avg_rmse")
+    if hints:
+        options["fitness_metric"] = options.pop("metric")
+        tune.genetic_search_optimize_hints(
+            **options, timeframes=["H1"], search_space={"_method_spaces": spaces},
+        )
+    else:
+        tune.genetic_search_forecast_params(**options, timeframe="H1", method=None, search_space=spaces)
+    assert {row["method"] for row in candidates} == set(spaces)
+    for row in candidates:
+        method = row["method"]
+        value = 10 if method == "alpha" else 99
+        assert row == {"method": method, "window": value, method: value}
