@@ -1218,12 +1218,9 @@ def _trade_account_clock_fields(
 
 
 def _trade_account_equity_balance_delta(info: Any) -> Optional[float]:
-    try:
-        balance = float(info.balance)
-        equity = float(info.equity)
-    except Exception:
-        return None
-    if not math.isfinite(balance) or not math.isfinite(equity):
+    balance = safety.account_number(info, "balance")
+    equity = safety.account_number(info, "equity")
+    if balance is None or equity is None or not math.isfinite(equity - balance):
         return None
     return round(equity - balance, 2)
 
@@ -1289,20 +1286,8 @@ def trade_account_info(
         login = preflight.get("login")
         if login is None:
             login = getattr(info, "login", None)
-        margin_level: Optional[float] = getattr(info, "margin_level", None)
-        margin_level_note: Optional[str] = None
-        try:
-            margin_val = validation._safe_float_attr(info, "margin")
-            ml_val = validation._safe_float_attr(info, "margin_level")
-            if margin_val <= 0.0 and ml_val <= 0.0:
-                margin_level = None
-                margin_level_note = "N/A (no open margin/positions)"
-            elif not math.isfinite(ml_val):
-                margin_level = None
-            else:
-                margin_level = round(float(ml_val), 2)
-        except Exception:
-            pass
+        margin = safety.account_number(info, "margin")
+        profit = safety.account_number(info, "profit")
 
         retrieved_dt = datetime.now(timezone.utc).replace(microsecond=0)
         retrieved_at = format_datetime_utc(retrieved_dt)
@@ -1317,18 +1302,18 @@ def trade_account_info(
             ),
             "login": login,
             "account_context_id": account_context_id(login, preflight.get("server")),
-            "balance": info.balance,
-            "equity": info.equity,
-            "profit": info.profit,
-            "floating_pnl": info.profit,
+            "balance": safety.account_number(info, "balance"),
+            "equity": safety.account_number(info, "equity"),
+            "profit": profit,
+            "floating_pnl": profit,
             "pnl_basis": "floating_open_positions",
             "equity_balance_delta": _trade_account_equity_balance_delta(info),
-            "margin": info.margin,
-            "margin_free": info.margin_free,
-            "margin_level": margin_level,
+            "margin": margin if margin is not None and margin >= 0 else None,
+            "margin_free": safety.account_number(info, "margin_free"),
+            "margin_level": margin_stress["margin_level_pct"],
             "units": {"margin_level": "percent (100 = 100%)"},
-            "currency": info.currency,
-            "leverage": info.leverage,
+            "currency": getattr(info, "currency", None),
+            "leverage": safety.account_number(info, "leverage"),
             "trade_allowed": actionable_trade_allowed,
             "trade_allowed_basis": trade_allowed_basis,
             "broker_trade_allowed": broker_trade_allowed,
@@ -1336,7 +1321,7 @@ def trade_account_info(
             "new_exposure_allowed": actionable_trade_allowed,
             "account_risk_status": margin_stress.get("status"),
             "account_risk_reasons": margin_stress.get("reasons"),
-            "trade_expert": info.trade_expert,
+            "trade_expert": coerce_optional_bool(getattr(info, "trade_expert", None)),
             "server": preflight.get("server"),
             "company": preflight.get("company"),
             "account_type": preflight.get("account_type"),
@@ -1362,8 +1347,8 @@ def trade_account_info(
             payload.pop("login", None)
         if payload.get("account_context_id") is None:
             payload.pop("account_context_id", None)
-        if margin_level_note:
-            payload["margin_level_note"] = margin_level_note
+        if margin == 0:
+            payload["margin_level_note"] = "N/A (no open margin/positions)"
         if is_standard_weekend_closure(retrieved_dt):
             payload["session_note"] = (
                 "FX/metals/equities are typically closed; "

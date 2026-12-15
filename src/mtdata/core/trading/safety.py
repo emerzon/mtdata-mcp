@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import math
+from decimal import Decimal
+from numbers import Real
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -104,36 +106,46 @@ def assess_new_exposure_allowed(
         resolved_execution_ready = execution_ready_fallback
     actionable = bool(
         broker_trade_allowed is True
-        and margin_status != "critical"
+        and margin_status in ("healthy", "stressed", "elevated")
         and resolved_execution_ready is True
     )
     return actionable, list(TRADE_ALLOWED_BASIS), resolved_execution_ready
 
 
+def account_number(account: Any, key: str) -> Optional[float]:
+    """Read an observed account field, excluding flags and adapter placeholders."""
+    value = account.get(key) if isinstance(account, dict) else getattr(account, key, None)
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal, str)):
+        return None
+    return coerce_finite_float(value)
+
+
 def assess_margin_stress(account: Any) -> Dict[str, Any]:
     """Classify account margin pressure using conservative broker-agnostic bands."""
-    getter = account.get if isinstance(account, dict) else lambda key, default=None: getattr(account, key, default)
+    equity = account_number(account, "equity")
+    margin = account_number(account, "margin")
+    margin_free = account_number(account, "margin_free")
+    margin_level = account_number(account, "margin_level")
+    if margin is not None and margin < 0:
+        margin = None
+    if margin == 0 or (margin_level is not None and margin_level <= 0):
+        margin_level = None
 
-    def _number(key: str) -> Optional[float]:
-        try:
-            value = float(getter(key, None))
-        except (TypeError, ValueError):
+    def _percent(value: Optional[float]) -> Optional[float]:
+        if value is None or equity is None or equity <= 0:
             return None
-        return value if math.isfinite(value) else None
+        return coerce_finite_float(value / equity * 100.0)
 
-    equity = _number("equity")
-    margin = _number("margin")
-    margin_free = _number("margin_free")
-    margin_level = _number("margin_level")
-    utilization = (margin / equity * 100.0) if equity and equity > 0 and margin is not None else None
-    free_ratio = (margin_free / equity * 100.0) if equity and equity > 0 and margin_free is not None else None
+    utilization = _percent(margin)
+    free_ratio = _percent(margin_free)
 
     reasons: List[str] = []
     if equity is not None and equity <= 0:
         status = "critical"
         reasons.append("equity_at_or_below_zero")
-    elif margin is not None and margin <= 0:
-        status = "healthy"
+    elif margin_free is not None and margin_free <= 0:
+        status = "critical"
+        reasons.append("no_free_margin")
     elif (
         (margin_level is not None and 0 < margin_level <= 120.0)
         or (utilization is not None and utilization >= 90.0)
@@ -146,6 +158,9 @@ def assess_margin_stress(account: Any) -> Dict[str, Any]:
             reasons.append("margin_utilization_at_or_above_90_pct")
         if free_ratio is not None and free_ratio <= 10.0:
             reasons.append("free_margin_at_or_below_10_pct_of_equity")
+    elif utilization is None or free_ratio is None:
+        status = "unknown"
+        reasons.append("incomplete_margin_data")
     elif (
         (margin_level is not None and 0 < margin_level <= 150.0)
         or (utilization is not None and utilization >= 75.0)
@@ -158,11 +173,9 @@ def assess_margin_stress(account: Any) -> Dict[str, Any]:
             reasons.append("margin_utilization_at_or_above_75_pct")
         if free_ratio is not None and free_ratio <= 25.0:
             reasons.append("free_margin_at_or_below_25_pct_of_equity")
-    elif any(value is not None for value in (margin_level, utilization, free_ratio)):
-        status = "healthy"
     else:
-        status = "unknown"
-    margin_level_applicable = not (margin is not None and margin <= 0)
+        status = "healthy"
+    margin_level_applicable = margin != 0
     return {
         "status": status,
         "margin_level_pct": (
