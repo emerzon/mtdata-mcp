@@ -53,3 +53,17 @@ def test_nonfinite_percentile_fails_before_market_access():
         result = diagnostics.volatility_term_structure.__wrapped__("TEST", percentiles="50,nan")
     gateway.assert_not_called()
     assert result["error_code"] == "invalid_parameter"
+
+
+@pytest.mark.parametrize("factor", [None, True, 0, -1, np.inf, np.nan])
+def test_invalid_annualization_cannot_relabel_per_bar_volatility(factor):
+    frame = pd.DataFrame({"time": 1704067200 + np.arange(101) * 3600, "close": np.linspace(100, 120, 101)})
+    with (
+        patch.object(diagnostics, "create_mt5_gateway"),
+        patch.object(diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None)),
+        patch.object(diagnostics, "annualization_context", return_value=(factor, "invalid")) as context,
+    ):
+        tool = diagnostics.volatility_term_structure.__wrapped__
+        assert tool("TEST", horizons="5")["error_code"] == "invalid_annualization"
+        assert tool("TEST", horizons="5", annualize=False)["unit"] == "per_bar_decimal_volatility"
+        context.assert_called_once()

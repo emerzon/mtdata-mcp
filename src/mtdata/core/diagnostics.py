@@ -1168,9 +1168,15 @@ def volatility_term_structure(
             if annualize
             else (float("nan"), "not_annualized")
         )
+        if annualize:
+            bpy = finite_real(bpy)
+            if bpy is None or bpy <= 0:
+                return build_error_payload(
+                    "Annualized volatility requires a positive finite number of bars per year.",
+                    code="invalid_annualization", operation="volatility_term_structure",
+                    remediation="Use annualize=false for per-bar volatility.",
+                )
         factor = math.sqrt(bpy) if annualize else 1.0
-        if not math.isfinite(factor) or factor <= 0.0:
-            factor = 1.0
         rows: List[Dict[str, Any]] = []
         low_sample_horizons: List[int] = []
         unavailable_horizons: List[int] = []
