@@ -68,3 +68,14 @@ def test_stale_suffixed_price_is_not_evidence_of_a_new_filter_result():
     added = api.apply_denoise(frame, spec)
     assert api.effective_denoise_base_col(frame, spec, added_columns=added) == "close"
     assert api.effective_denoise_base_col(frame, spec) == "close"
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_failed_second_column_does_not_publish_first_result(keep):
+    frame = pd.DataFrame({"open": [1., 3., 9.], "close": [np.nan, np.nan, np.nan]})
+    original = frame.copy()
+    with pytest.raises(DenoiseExecutionError, match="close"):
+        api.apply_denoise(frame, {"method": "ema", "columns": ["open", "close"], "keep_original": keep})
+    pd.testing.assert_frame_equal(frame, original)
+    assert frame.attrs["denoise_last_application"] == {"added_columns": [], "overwrote_columns": []}
+    assert any("close" in message for message in api.consume_denoise_warnings(frame))

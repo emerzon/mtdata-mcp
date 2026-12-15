@@ -617,17 +617,20 @@ def apply_denoise(
     causality = _normalize_denoise_causality(method, causality)
 
     _validate_denoise_columns(df, cols, suffix, keep_original)
+    # Replace entire columns on a shallow copy. A later failure must not
+    # expose a mixture of filtered and raw columns to the caller.
+    staged = df.copy(deep=False)
+    added: List[str] = []
+    overwritten: List[str] = []
     for col in cols:
         try:
             y = _run_denoise_handler(df[col], handler, params, causality)
         except DenoiseParameterError:
             raise
         except Exception as ex:
-            _append_denoise_warning(
-                df,
-                f"Denoise method '{method}' failed on column '{col}': {ex}",
-            )
-            continue
+            reason = f"Denoise method '{method}' failed on column '{col}': {ex}"
+            _append_denoise_warning(df, reason)
+            raise DenoiseExecutionError(reason) from ex
         for warning_text in y.attrs.get("denoise_warnings", []):
             _append_denoise_warning(df, warning_text)
         # Detect silent fallback: filter returned input unchanged
@@ -665,25 +668,21 @@ def apply_denoise(
             pass
         if keep_original:
             new_col = f"{col}{suffix}"
-            df[new_col] = y
-            added_cols.append(new_col)
+            staged[new_col] = y
+            added.append(new_col)
         else:
-            df[col] = y
-            overwritten_cols.append(str(col))
-    if cols and not added_cols and not overwritten_cols:
-        warnings_out = df.attrs.get("denoise_warnings")
-        reason = (
-            str(warnings_out[-1])
-            if isinstance(warnings_out, list) and warnings_out
-            else f"Denoise method '{method}' did not produce any output."
-        )
-        raise DenoiseExecutionError(reason)
+            staged[col] = y
+            overwritten.append(col)
     repaired_count = _repair_denoised_ohlc_geometry(
-        df,
-        added_columns=added_cols,
-        overwritten_columns=overwritten_cols,
+        staged,
+        added_columns=added,
+        overwritten_columns=overwritten,
         suffix=suffix,
     )
+    for column in added or overwritten:
+        df[column] = staged[column]
+    added_cols.extend(added)
+    overwritten_cols.extend(overwritten)
     if repaired_count:
         df.attrs["denoise_last_application"]["ohlc_geometry_repaired"] = repaired_count
         _append_denoise_warning(
