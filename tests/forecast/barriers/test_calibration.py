@@ -1,5 +1,9 @@
 import math
 
+import numpy as np
+import pytest
+
+from mtdata.forecast.barrier_calibration import gbm_inputs
 from mtdata.forecast.barriers_probabilities import forecast_barrier_hit_probabilities
 
 from ._helpers import _BarrierTestBase
@@ -19,3 +23,20 @@ class TestAnnualOverrides(_BarrierTestBase):
         self.assertAlmostEqual(result["sim_meta"]["sigma"][0], 0.5 / math.sqrt(8760))
         # Continuous monitoring crosses more frequently than close-only sampling.
         self.assertLess(result["prob_no_hit"], 0.4)
+
+
+def test_estimators_distinguish_recent_shock_from_normal_noise():
+    returns = np.array([-0.001, 0, 0.001] * 60 + [0.09])
+    prices = np.exp(np.cumsum(np.r_[0, returns]))
+
+    def estimate(**params):
+        return gbm_inputs("mc_gbm", params, prices, "BTCUSD", "M5")
+
+    robust = estimate(volatility_mode="robust", drift_mode="shrunk")
+    recent = estimate(volatility_mode="ewma", drift_mode="ewma")
+    assert robust["sigma"] < returns.std() < recent["sigma"]
+    assert robust["mu"] == pytest.approx(returns.mean() / 4)
+    assert 0 < estimate(drift_mode="adaptive")["mu"] < returns.mean() < recent["mu"]
+    assert estimate(drift_mode="zero")["mu"] == 0
+    with pytest.raises(ValueError, match="manual"):
+        estimate(drift_mode="zero", mu=0.5)

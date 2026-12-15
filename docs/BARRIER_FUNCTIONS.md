@@ -551,6 +551,15 @@ For `mc_gbm`, `mc_gbm_bb` and `closed_form`, `mu` is annual **log** drift and
 --sigma 0.5` models zero log drift and 50% annual volatility. The GBM optimizer
 accepts these in `params`. The bridge uses the same per-bar volatility as the paths.
 
+For either GBM simulation method use `params` such as
+`{"drift_mode":"shrunk","drift_shrinkage":0.75,"volatility_mode":"ewma","ewma_lambda":0.97}`.
+Both modes default to `historical`. Drift supports `zero`, `shrunk` (remove
+the specified fraction), `adaptive` (weight the mean by squared signal divided
+by squared signal plus estimated variance of the mean), `ewma` (recent returns
+weigh more), or `manual` with `mu`. Volatility supports `ewma`, `robust`
+(scaled median absolute deviation), `garch` (one-step GARCH volatility held
+constant over the horizon, requires `arch`), or `manual` with `sigma`.
+
 ### Grid Search (`forecast_barrier_optimize`)
 
 Searches combinations of TP/SL to maximize an objective function.

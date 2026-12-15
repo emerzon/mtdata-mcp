@@ -607,6 +607,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 )
         if 'model_summary' in sim:
             out['model_summary'] = str(sim['model_summary'])
+        if calibration:
+            out["calibration"] = {"per_bar": calibration, "returns": len(prices) - 1}
         # Expose simulation model metadata (e.g. HMM fitted vs requested states)
         _meta_keys = ('fitted_n_states', 'requested_n_states', 'model_type')
         sim_meta = {k: sim[k] for k in _meta_keys if k in sim}

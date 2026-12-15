@@ -1830,6 +1830,7 @@ def _apply_barrier_prob_detail(
         *_BARRIER_LIVE_QUOTE_FRESHNESS_KEYS,
         "tp_price",
         "sl_price",
+        "calibration",
         "prob_tp_first",
         "prob_sl_first",
         "prob_no_hit",
