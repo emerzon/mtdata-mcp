@@ -266,7 +266,7 @@ def _rates(
         return fetch_history_frame(
             symbol,
             timeframe,
-            int(count),
+            count,
             start=start,
             end=end,
             include_incomplete=False,

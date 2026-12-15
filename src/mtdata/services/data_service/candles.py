@@ -2263,7 +2263,9 @@ def fetch_history_frame(  # noqa: C901
         raise RuntimeError(f"Invalid timeframe: {timeframe}")
     if as_of and (start or end):
         raise RuntimeError("as_of cannot be combined with start/end.")
-    requested_count = max(1, int(count))
+    requested_count = exact_integer(count)
+    if requested_count <= 0:
+        raise ValueError("History count must be a positive integer.")
     if as_of:
         parsed_as_of = _parse_start_datetime(as_of)
         if parsed_as_of is None:

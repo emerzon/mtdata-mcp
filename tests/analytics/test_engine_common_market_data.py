@@ -54,6 +54,13 @@ def _rate(epoch: float, close: float) -> dict[str, float]:
     }
 
 
+@pytest.mark.parametrize("count", [True, 0, -1, 2.7, "1.1", float("inf")])
+def test_analytical_count_must_be_exact_before_broker_lookup(count):
+    gateway = SimpleNamespace(symbols_get=lambda: pytest.fail("Unexpected broker lookup"))
+    with pytest.raises(ValueError, match="integer"):
+        _rates(gateway, "EURUSD", "H1", count)
+
+
 class _AnalysisGateway:
     COPY_TICKS_ALL = 0
     TICK_FLAG_BID = 2
