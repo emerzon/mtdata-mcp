@@ -582,6 +582,12 @@ def _send_order_with_fill_mode_retry(
     for fill_mode in fill_modes:
         attempt_request = dict(last_request)
         attempt_request["type_filling"] = int(fill_mode)
+        if attempts and price_refresh is not None:
+            try:
+                if price_refresh(attempt_request) is not True:
+                    return last_result, last_error, attempts, last_request
+            except Exception:
+                return last_result, last_error, attempts, last_request
         while True:
             request_to_send = dict(attempt_request)
             result = mt5.order_send(request_to_send)
@@ -1593,38 +1599,38 @@ def _place_market_order(  # noqa: C901
             if live_protection_error is not None:
                 return live_protection_error
 
-            send_tick = mt5.symbol_info_tick(symbol)
-            if send_tick is None:
-                return {"error": f"Failed to get fresh price for {symbol}"}
-            tick_freshness_error = validation._validate_tick_freshness(
-                send_tick,
-                symbol=symbol,
-                max_age_seconds=_TRADE_TICK_MAX_AGE_SECONDS,
-            )
-            if tick_freshness_error is not None:
-                return tick_freshness_error
-            price = send_tick.ask if side == "BUY" else send_tick.bid
-            live_protection_error = validation._validate_live_protection_levels(
-                symbol_info=symbol_info,
-                tick=send_tick,
-                side=side,
-                stop_loss=norm_sl,
-                take_profit=norm_tp,
-            )
-            if live_protection_error is not None:
-                return live_protection_error
-            guardrail_block = _evaluate_live_trade_guardrails(
-                mt5,
-                symbol=symbol,
-                volume=volume_validated,
-                stop_loss=norm_sl,
-                deviation=deviation_validated,
-                side=side,
-                entry_price=price,
-                symbol_info=symbol_info,
-            )
-            if guardrail_block is not None:
-                return guardrail_block
+            def _checked_send_price() -> tuple[Optional[float], Optional[Dict[str, Any]]]:
+                tick = mt5.symbol_info_tick(symbol)
+                if tick is None:
+                    return None, {"error": f"Failed to get fresh price for {symbol}"}
+                error = validation._validate_tick_freshness(
+                    tick, symbol=symbol, max_age_seconds=_TRADE_TICK_MAX_AGE_SECONDS,
+                )
+                if error is not None:
+                    return None, error
+                bid, ask = tick_value(tick, "bid"), tick_value(tick, "ask")
+                spread = compute_spread_metrics(bid, ask)
+                if spread["spread_valid"] is not True:
+                    return None, {
+                        "error": f"Market order requires a positive two-sided quote for {symbol}.",
+                        "error_code": "invalid_market_quote",
+                        "spread_quality": spread["spread_quality"],
+                    }
+                price = float(ask if side == "BUY" else bid)
+                error = validation._validate_live_protection_levels(
+                    symbol_info=symbol_info, tick=tick, side=side, stop_loss=norm_sl, take_profit=norm_tp,
+                )
+                if error is not None:
+                    return None, error
+                block = _evaluate_live_trade_guardrails(
+                    mt5, symbol=symbol, volume=volume_validated, stop_loss=norm_sl,
+                    deviation=deviation_validated, side=side, entry_price=price, symbol_info=symbol_info,
+                )
+                return price, block
+
+            price, send_block = _checked_send_price()
+            if send_block is not None:
+                return send_block
             request_comment, comment_sanitization, comment_truncation = _build_order_comment_payload(
                 comment,
                 default="mtdata order",
@@ -1647,27 +1653,9 @@ def _place_market_order(  # noqa: C901
                 request["tp"] = float(norm_tp)
 
             def _refresh_market_order_price(attempt_request: Dict[str, Any]) -> bool:
-                refreshed_tick = mt5.symbol_info_tick(symbol)
-                if refreshed_tick is None:
-                    return False
-                freshness_error = validation._validate_tick_freshness(
-                    refreshed_tick,
-                    symbol=symbol,
-                    max_age_seconds=_TRADE_TICK_MAX_AGE_SECONDS,
-                )
-                if freshness_error is not None:
-                    logger.warning(
-                        "Refreshed tick for %s is stale; aborting price retry: %s",
-                        symbol,
-                        freshness_error.get("error"),
-                    )
-                    return False
-                refreshed_price = refreshed_tick.ask if side == "BUY" else refreshed_tick.bid
-                try:
-                    refreshed_price = float(refreshed_price)
-                except Exception:
-                    return False
-                if not math.isfinite(refreshed_price) or refreshed_price <= 0.0:
+                nonlocal send_block
+                refreshed_price, send_block = _checked_send_price()
+                if send_block is not None:
                     return False
                 attempt_request["price"] = refreshed_price
                 return True
@@ -1685,6 +1673,8 @@ def _place_market_order(  # noqa: C901
                 price_refresh=_refresh_market_order_price,
             )
             if send_error is not None:
+                if send_block is not None:
+                    return {**send_block, "fill_mode_attempts": send_error.get("fill_mode_attempts", [])}
                 return send_error
             result = send_outcome["result"]
             fill_mode_attempts = send_outcome["fill_mode_attempts"]

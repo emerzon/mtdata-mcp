@@ -1,3 +1,4 @@
+from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -123,3 +124,43 @@ def test_requote_budget_is_not_reset_by_switching_fill_modes(monkeypatch):
     sent = [call.args[0] for call in broker.order_send.call_args_list]
     assert [request["price"] for request in sent] == [101., 102., 103.]
     assert {request["type_filling"] for request in sent} == {0}
+
+
+@pytest.mark.parametrize("bid,ask", [(True, 101.), (101., 101.), (102., 101.), (0., 100.)])
+def test_market_send_requires_a_valid_final_quote(monkeypatch, bid, ask):
+    broker = _market_broker(monkeypatch, [(100., 101.), (bid, ask)])
+    result = orders._place_market_order("EURUSD", .1, "BUY", gateway=broker)
+    assert result["error_code"] == "invalid_market_quote"
+    broker.order_send.assert_not_called()
+
+
+def _market_broker(monkeypatch, quotes):
+    broker = _broker(retcode=10020, comment="Price changed")
+    broker.ORDER_TYPE_BUY = 0
+    broker.symbol_info_tick.side_effect = [SimpleNamespace(bid=bid, ask=ask, time=time()) for bid, ask in quotes]
+    monkeypatch.setattr(orders, "_prepare_order_gateway", lambda _: (broker, None))
+    monkeypatch.setattr(orders, "_prepare_order_symbol_context", lambda *a, **kw: ({
+        "symbol_info": SimpleNamespace(point=.01, digits=2), "volume": .1,
+    }, None))
+    monkeypatch.setattr(orders, "_evaluate_live_trade_guardrails", Mock(return_value=None))
+    return broker
+
+
+@pytest.mark.parametrize("retcode", [10020, 10030])
+def test_retry_revalidates_stop_side_before_resubmission(monkeypatch, retcode):
+    broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.), (94., 95.)])
+    broker.order_send.return_value.retcode = retcode
+    result = orders._place_market_order("EURUSD", .1, "BUY", stop_loss=95., gateway=broker)
+    assert "stop_loss" in result["error"]
+    assert result["fill_mode_attempts"][0]["retcode"] == retcode
+    broker.order_send.assert_called_once()
+
+
+def test_requote_rechecks_guardrails_at_new_price(monkeypatch):
+    broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.), (103., 104.)])
+    guard = orders._evaluate_live_trade_guardrails
+    guard.side_effect = [None, {"error": "risk limit exceeded"}]
+    result = orders._place_market_order("EURUSD", .1, "BUY", gateway=broker)
+    assert result["error"] == "risk limit exceeded"
+    assert [call.kwargs["entry_price"] for call in guard.call_args_list] == [101., 104.]
+    broker.order_send.assert_called_once()
