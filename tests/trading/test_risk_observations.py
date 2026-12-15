@@ -7,7 +7,9 @@ from mtdata.core.trading.use_cases.risk import run_trade_risk_analyze
 
 
 def _analyze(*, positions=(), orders=(), equity=1000., symbol=None, metadata=True, limits=None, **kwargs):
-    info = SimpleNamespace(trade_contract_size=1., trade_tick_size=1., trade_tick_value=1., **(limits or {}))
+    info = SimpleNamespace(**{
+        "trade_contract_size": 1., "trade_tick_size": 1., "trade_tick_value": 1., **(limits or {}),
+    })
     gateway = SimpleNamespace(
         ensure_connection=lambda: None,
         account_info=lambda: SimpleNamespace(equity=equity, currency="USD"),
@@ -91,3 +93,16 @@ def test_sizing_needs_consistent_broker_volume_limits(override):
     )
     assert result["position_sizing_error"]["code"] == "invalid_volume_configuration"
     assert result["sizing_eligible"] is False
+
+
+@pytest.mark.parametrize("contract_size", [None, "bad", True, -1., 0., float("inf")])
+def test_contract_units_are_not_invented_when_tick_economics_are_available(contract_size):
+    result = _analyze(
+        positions=[_position()], orders=[_position(ticket=8, type=2)],
+        limits={"trade_contract_size": contract_size},
+    )
+    for row in (result["positions"][0], result["pending_orders"][0]):
+        assert row["contract_size"] is row["contract_price_product"] is None
+        assert row["notional_value"] == 100.
+        assert row["risk_currency"] == 10.
+    assert result["portfolio_risk"]["total_risk_currency"] == 20.

@@ -101,6 +101,16 @@ def _build_position_sizing_error(
     return error
 
 
+def _contract_observations(symbol_info: Any, volume: float, price: float) -> Dict[str, Optional[float]]:
+    """Contract units are independent of account-currency tick sensitivity."""
+    size = positive_quote_value(getattr(symbol_info, "trade_contract_size", None))
+    product = volume * size * price if size is not None and price > 0 else None
+    return {
+        "contract_size": size,
+        "contract_price_product": _round_optional_number(product, 2),
+    }
+
+
 def _observed_stop(value: Any) -> Optional[float]:
     """MT5 represents an unset stop by zero, not a malformed or negative price."""
     if value is None or (not isinstance(value, bool) and float(value) == 0.0):
@@ -1252,7 +1262,6 @@ def run_trade_risk_analyze(  # noqa: C901
                     if volume is None:
                         raise ValueError("Position volume must be positive and finite.")
 
-                    contract_size = float(sym_info.trade_contract_size)
                     tick_value = validation._safe_float_attr(
                         sym_info, "trade_tick_value"
                     )
@@ -1278,10 +1287,6 @@ def run_trade_risk_analyze(  # noqa: C901
                     tick_value_valid = (
                         math.isfinite(risk_tick_value) and risk_tick_value > 0
                     )
-                    if not math.isfinite(contract_size) or contract_size <= 0:
-                        contract_size = 1.0
-
-                    contract_price_product = abs(volume) * contract_size * mark_price
                     notional_value = _linearized_account_currency_notional(
                         volume=volume,
                         price=mark_price,
@@ -1388,7 +1393,7 @@ def run_trade_risk_analyze(  # noqa: C901
                             "type": side or "UNKNOWN",
                             "volume": volume,
                             "volume_unit": "broker_lot",
-                            "contract_size": round(contract_size, 6),
+                            **_contract_observations(sym_info, volume, mark_price),
                             "lot_definition": (
                                 "1 broker lot equals contract_size contract units."
                             ),
@@ -1408,9 +1413,6 @@ def run_trade_risk_analyze(  # noqa: C901
                             ),
                             "notional_value": _round_optional_number(
                                 notional_value, 2
-                            ),
-                            "contract_price_product": round(
-                                contract_price_product, 2
                             ),
                             "reward_currency": _round_optional_number(
                                 reward_currency, 2
@@ -1530,7 +1532,6 @@ def run_trade_risk_analyze(  # noqa: C901
                         if volume is None:
                             raise ValueError("Pending volume must be positive and finite.")
 
-                        contract_size = float(sym_info.trade_contract_size)
                         tick_value = validation._safe_float_attr(sym_info, "trade_tick_value")
                         tick_value_profit = validation._safe_float_attr(
                             sym_info, "trade_tick_value_profit"
@@ -1550,10 +1551,6 @@ def run_trade_risk_analyze(  # noqa: C901
                         if not math.isfinite(tick_size) or tick_size <= 0:
                             tick_size = 0.0
                         tick_value_valid = math.isfinite(risk_tick_value) and risk_tick_value > 0
-                        if not math.isfinite(contract_size) or contract_size <= 0:
-                            contract_size = 1.0
-
-                        contract_price_product = abs(volume) * contract_size * entry_price
                         notional_value = _linearized_account_currency_notional(
                             volume=volume,
                             price=entry_price,
@@ -1645,7 +1642,7 @@ def run_trade_risk_analyze(  # noqa: C901
                                 "type": direction_label,
                                 "volume": volume,
                                 "volume_unit": "broker_lot",
-                                "contract_size": round(contract_size, 6),
+                                **_contract_observations(sym_info, volume, entry_price),
                                 "lot_definition": (
                                     "1 broker lot equals contract_size contract units."
                                 ),
@@ -1671,9 +1668,6 @@ def run_trade_risk_analyze(  # noqa: C901
                                 "risk_status": risk_status,
                                 "notional_value": _round_optional_number(
                                     notional_value, 2
-                                ),
-                                "contract_price_product": round(
-                                    contract_price_product, 2
                                 ),
                                 "reward_currency": _round_optional_number(reward_currency, 2),
                                 "risk_tick_value": _round_optional_number(
@@ -2295,7 +2289,7 @@ def run_trade_risk_analyze(  # noqa: C901
                 if sym_info is None:
                     return {"error": f"Symbol {request.symbol} not found"}
 
-                contract_size = float(sym_info.trade_contract_size)
+                contract_size = positive_quote_value(getattr(sym_info, "trade_contract_size", None))
                 tick_value = validation._safe_float_attr(sym_info, "trade_tick_value")
                 tick_value_profit = validation._safe_float_attr(
                     sym_info, "trade_tick_value_profit"
@@ -2343,9 +2337,6 @@ def run_trade_risk_analyze(  # noqa: C901
                         details={"symbol": request.symbol},
                     )
                     return result
-                if not math.isfinite(contract_size) or contract_size <= 0:
-                    contract_size = 1.0
-
                 direction_norm, direction_error, direction_source = (
                     _resolve_trade_risk_direction(
                         direction=request.direction,
@@ -3726,11 +3717,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             )
             continue
 
-        contract_size = validation._safe_float_attr(
-            symbol_info, "trade_contract_size", 1.0
-        )
-        if not math.isfinite(contract_size) or contract_size <= 0.0:
-            contract_size = 1.0
         mark_price = validation._safe_float_attr(position, "price_current", 0.0)
         valuation_basis = "position_current_price"
         if mark_price <= 0.0:
@@ -3769,7 +3755,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             )
             continue
         signed_notional = side_sign * account_notional
-        contract_price_product = abs(volume) * contract_size * mark_price
 
         position_exposures.append(
             {
@@ -3779,11 +3764,8 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 "volume": float(volume),
                 "mark_price": round(float(mark_price), 6),
                 "valuation_basis": valuation_basis,
-                "contract_size": round(float(contract_size), 6),
+                **_contract_observations(symbol_info, volume, mark_price),
                 "signed_notional": round(float(signed_notional), 2),
-                "contract_price_product": round(
-                    float(contract_price_product), 2
-                ),
                 "notional_model": "tick_value_linear_sensitivity",
                 "unrealized_profit": round(
                     validation._safe_float_attr(position, "profit", 0.0), 2
