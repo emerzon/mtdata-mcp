@@ -517,8 +517,13 @@ def _fetch_series(
         if df.empty or "time" not in df or "close" not in df:
             time.sleep(pause)
             continue
-        df = df.sort_values("time")
-        df = df[pd.to_numeric(df["time"], errors="coerce") <= anchor.timestamp()]
+        # Resolve revisions before checking completion or limiting history:
+        # dropping just one duplicate could leave the forming candle in the fit.
+        df["time"] = pd.to_numeric(df["time"], errors="coerce")
+        valid = np.isfinite(df["time"]) & (df["time"] <= anchor.timestamp())
+        if start_dt is not None:
+            valid &= df["time"] >= start_dt.timestamp()
+        df = df.loc[valid].drop_duplicates("time", keep="last").sort_values("time")
         timeframe_name = str(timeframe_key or "").strip().upper()
         if not timeframe_name:
             timeframe_name = next(
@@ -547,10 +552,9 @@ def _fetch_series(
         if start_dt is None and len(df) > count:
             df = df.tail(count)
         series = pd.Series(
-            df["close"].to_numpy(dtype=float),
+            pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float),
             index=pd.to_datetime(df["time"], unit="s"),
         )
-        series = series[~series.index.duplicated(keep="last")]
         series.attrs["include_incomplete"] = bool(include_incomplete)
         series.attrs["forming_candle_skipped"] = bool(forming_trimmed)
         series.attrs["forming_candle_included"] = bool(last_is_forming)
