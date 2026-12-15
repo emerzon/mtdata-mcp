@@ -98,6 +98,32 @@ def test_concentration_depends_on_relative_exposure_when_gross_sum_overflows(por
     assert result["summary"]["concentration_hhi"] == pytest.approx(0.5)
 
 
+def test_unrepresentable_stress_is_not_an_infinite_loss_or_a_partial_minimum(portfolio, monkeypatch):
+    portfolio.order_calc_profit.side_effect = [1e304, -1e304]
+    bars = pd.DataFrame({"time": np.arange(120), "close": np.full(120, 0.01)})
+    bars.loc[0, "close"] = 1.0
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
+    with np.errstate(over="raise", invalid="raise"):
+        result = portfolio_risk.decompose_portfolio_risk(
+            PortfolioRiskDecomposeRequest(method="bootstrap_historical", horizon_bars=[1, 5]), portfolio,
+        )
+    assert result["success"]
+    assert result["risk"][0]["worst_simulated_pnl"] == pytest.approx(-9.9e307)
+    assert result["stresses"]["two_times_worst_simulated_loss"][0]["pnl"] is None
+    assert result["stresses"]["two_times_worst_simulated_loss_worst_across_horizons"] is None
+    assert any("stress" in warning for warning in result["warnings"])
+
+
+def test_unrepresentable_scenario_returns_a_structured_pricing_failure(portfolio, monkeypatch):
+    bars = pd.DataFrame({"time": np.arange(120), "close": np.tile([1e-300, 1e300], 60)})
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
+    with np.errstate(over="raise", invalid="raise"):
+        result = portfolio_risk.decompose_portfolio_risk(
+            PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
+        )
+    assert result["error_code"] == "portfolio_pricing_incomplete"
+
+
 def test_large_proposal_does_not_erase_original_risk(portfolio):
     portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": 1e-18}]
     request = PortfolioRiskDecomposeRequest(horizon_bars=[1], confidence=[.95], simulations=500)

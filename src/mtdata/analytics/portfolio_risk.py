@@ -680,7 +680,7 @@ def decompose_portfolio_risk(  # noqa: C901
             horizon_bars=request.horizon_bars,
         )
     risk_rows = []
-    scenario_details: Dict[int, np.ndarray] = {}
+    worst_by_horizon: Dict[int, float] = {}
     standardized_values = standardized.to_numpy(dtype=float)
     sensitivity_vec = np.asarray(
         [sensitivities[column] for column in standardized.columns],
@@ -705,16 +705,17 @@ def decompose_portfolio_risk(  # noqa: C901
             starts,
             horizon,
         )
-        scenario_returns = scenario_returns * current_vol.to_numpy(dtype=float)
-        scenario_simple_returns = np.expm1(scenario_returns)
-        component_pnl = scenario_simple_returns * sensitivity_vec
-        pnl = component_pnl.sum(axis=1)
-        base_pnl = (scenario_simple_returns * base_sensitivity_vec).sum(axis=1)
+        with np.errstate(over="ignore", invalid="ignore"):
+            scenario_returns = scenario_returns * current_vol.to_numpy(dtype=float)
+            scenario_simple_returns = np.expm1(scenario_returns)
+            component_pnl = scenario_simple_returns * sensitivity_vec
+            pnl = component_pnl.sum(axis=1)
+            base_pnl = (scenario_simple_returns * base_sensitivity_vec).sum(axis=1)
         if not np.isfinite(pnl).all() or not np.isfinite(base_pnl).all():
             return _portfolio_error(
                 "Non-finite simulated portfolio P&L.", "portfolio_pricing_incomplete", horizon_bars=horizon,
             )
-        scenario_details[horizon] = pnl
+        worst_by_horizon[horizon] = float(np.min(pnl))
         for confidence in request.confidence:
             cutoff, after_es, tail_weights = empirical_loss_tail(pnl, confidence)
             # CVaR is a nonnegative loss. When the tail is profitable, the
@@ -766,7 +767,7 @@ def decompose_portfolio_risk(  # noqa: C901
                     else {}
                 ),
                 "component_cvar": component_rows,
-                "worst_simulated_pnl": float(np.min(pnl)),
+                "worst_simulated_pnl": worst_by_horizon[horizon],
             })
     exposure_abs = np.abs(sensitivity_vec)
     scale = exposure_abs.max()
@@ -778,7 +779,11 @@ def decompose_portfolio_risk(  # noqa: C901
         # Correlation is undefined for a constant series, including its own
         # diagonal. Preserve the symbol but expose the missing estimate as null.
         correlation = correlation.astype(object).where(np.isfinite(correlation), None)
-    worst_historical = (np.expm1(returns) * sensitivity_vec).sum(axis=1)
+    with np.errstate(over="ignore", invalid="ignore"):
+        historical_pnl = (np.expm1(returns.to_numpy()) * sensitivity_vec).sum(axis=1)
+    # A missing scenario can change the minimum, so a partial minimum is not
+    # a worst-case estimate.
+    worst_historical = float(historical_pnl.min()) if np.isfinite(historical_pnl).all() else None
     perfect_correlation = []
     for horizon in request.horizon_bars:
         if request.method == "filtered_historical":
@@ -786,16 +791,14 @@ def decompose_portfolio_risk(  # noqa: C901
         else:
             historical_windows = _bootstrap_window_sums(standardized_values, window_starts[horizon], horizon)
             horizon_vol = pd.Series(historical_windows.std(axis=0, ddof=1), index=returns.columns)
-        horizon_vol = horizon_vol.reindex(standardized.columns).fillna(0.0)
-        signed_loading = float(
-            np.dot(sensitivity_vec, horizon_vol.to_numpy(dtype=float))
-        )
-        shock_direction = -1.0 if signed_loading >= 0.0 else 1.0
+        with np.errstate(over="ignore", invalid="ignore"):
+            signed_loading = finite_real(np.dot(sensitivity_vec, horizon_vol.to_numpy(dtype=float)))
+        shock_direction = None if signed_loading is None else (-1.0 if signed_loading >= 0.0 else 1.0)
         perfect_correlation.append({
             "horizon_bars": int(horizon),
             "shock_sigma": 1.0,
             "common_factor_direction": shock_direction,
-            "pnl": float(-abs(signed_loading)),
+            "pnl": -abs(signed_loading) if signed_loading is not None else None,
             "marginal_volatility": {
                 str(symbol): float(value)
                 for symbol, value in horizon_vol.items()
@@ -808,21 +811,19 @@ def decompose_portfolio_risk(  # noqa: C901
                 f"{horizon} {request.timeframe} "
                 f"bar{'s' if horizon != 1 else ''}"
             ),
-            "pnl": float(np.min(values) * 2.0),
+            "pnl": finite_real(worst * 2.0),
             "basis": "2 * worst_simulated_pnl",
         }
-        for horizon, values in sorted(scenario_details.items())
+        for horizon, worst in sorted(worst_by_horizon.items())
     ]
-    worst_two_times_loss = min(
-        two_times_worst_simulated_loss,
-        key=lambda row: float(row["pnl"]),
-        default=None,
-    )
+    worst_two_times_loss = None
+    if all(row["pnl"] is not None for row in two_times_worst_simulated_loss):
+        worst_two_times_loss = min(two_times_worst_simulated_loss, key=lambda row: row["pnl"])
     stresses = {
         "two_times_worst_simulated_loss": two_times_worst_simulated_loss,
         "two_times_worst_simulated_loss_worst_across_horizons": worst_two_times_loss,
         "perfect_positive_correlation_1sigma": perfect_correlation,
-        "worst_historical_bar_pnl": float(worst_historical.min()),
+        "worst_historical_bar_pnl": worst_historical,
     }
     proposed_context = None
     if proposed_validated is not None:
@@ -872,6 +873,8 @@ def decompose_portfolio_risk(  # noqa: C901
     modeled_symbols = [str(column) for column in standardized.columns]
     omitted_symbols = sorted(set(requested_symbols) - set(modeled_symbols))
     warnings_out: List[str] = []
+    if worst_historical is None or worst_two_times_loss is None or any(row["pnl"] is None for row in perfect_correlation):
+        warnings_out.append("Some stress estimates exceeded the supported numeric range and are unavailable.")
     for mark in model_context.get("mark_freshness") or []:
         if not isinstance(mark, dict):
             continue
