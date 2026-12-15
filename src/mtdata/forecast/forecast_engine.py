@@ -67,6 +67,7 @@ from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
 from .forecast_validation import (
     attach_denoise_causality_disclosure,
     finite_forecast_array,
+    forecast_interval_paths,
     forecast_method_resolution_error,
     format_invalid_method_error,
 )
@@ -1811,17 +1812,6 @@ def _forecast_session_projection_metadata(
     }
 
 
-def _validated_interval_paths(
-    bounds: Any, horizon: int,
-) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-    """Keep only complete, ordered lower and upper paths in the same units."""
-    paths = finite_forecast_array(bounds, (2, horizon))
-    if paths is None:
-        return None
-    lower, upper = paths
-    return (lower, upper) if np.all(lower <= upper) else None
-
-
 def _attach_reconstructed_price_interval(
     result: Dict[str, Any],
     reconstructed_price_ci: Optional[Tuple[np.ndarray, np.ndarray]],
@@ -2478,7 +2468,7 @@ def forecast_engine(  # noqa: C901
                 "error": f"Method '{method}' must return exactly {horizon} finite forecast values.",
                 "error_code": "invalid_forecast_path",
             }
-        ci_values = _validated_interval_paths(ci_values, horizon)
+        ci_values = forecast_interval_paths(ci_values, forecast_values)
         metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
         if isinstance(features, dict) and features:
             attestation_error = _feature_consumption_attestation_error(
@@ -2532,7 +2522,7 @@ def forecast_engine(  # noqa: C901
                     price_anchor_history,
                     target_info,
                 )
-                reconstructed_price_ci = _validated_interval_paths(reconstructed_price_ci, horizon)
+                reconstructed_price_ci = forecast_interval_paths(reconstructed_price_ci, reconstructed_prices)
                 if reconstructed_price_ci is None and quantity_l == "price":
                     # A transformed-target interval is not a price interval.
                     ci_values = None

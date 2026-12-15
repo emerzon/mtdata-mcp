@@ -33,6 +33,8 @@ def test_incomplete_or_nonfinite_method_result_is_not_published(monkeypatch, pat
     ([100], [102]), ([100, 101], [102]), ([100, 101], [102, np.nan]),
     ([100, 110], [102, 103]), ([True, 101], [102, 103]),
     (np.array([False, True]), np.array([102, 103])),
+    (np.ma.array([100, 101], mask=[True, False]), [102, 103]),
+    ([102, 101], [103, 103]), ([99, 100], [101, 101]),
 ])
 def test_bad_model_intervals_degrade_to_point_only(monkeypatch, bounds):
     result = _generate(monkeypatch, [101, 102], bounds)
@@ -59,6 +61,13 @@ def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monk
     assert result["ci_status"] == "available"
     assert result["lower_return"] == [-0.1, -0.2]
     assert "lower_price" not in result
+
+
+def test_return_band_missing_the_point_cannot_be_repaired_by_price_reconstruction(monkeypatch):
+    result = _generate(monkeypatch, [0.01, 0.02], ([0.015, 0], [0.03, 0.04]), quantity="return")
+    assert result["forecast_return"] == [0.01, 0.02]
+    assert result["ci_status"] == "unavailable"
+    assert "lower_price" not in result and "lower_return" not in result
 
 
 @pytest.mark.parametrize("bad", [True, np.bool_(False), 1 + 2j, float("inf"), float("nan")])

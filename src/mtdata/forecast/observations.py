@@ -6,7 +6,7 @@ from typing import Any
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.quote import positive_quote_value
 from ..utils.time import parse_iso_utc
-from .forecast_validation import finite_forecast_array, matches_forecast_horizon
+from .forecast_validation import forecast_interval_paths, matches_forecast_horizon
 
 
 def forecast_timestamp(value: Any) -> datetime | None:
@@ -137,8 +137,8 @@ def forecast_price_interval(payload: dict[str, Any], prices: list[float]) -> tup
         for lower, upper in sources:
             if not prices or not isinstance(lower, list) or not isinstance(upper, list):
                 raise ValueError("incomplete forecast price intervals")
-            bounds = finite_forecast_array((lower, upper), (2, len(prices)))
-            if bounds is None or not ((bounds[0] <= prices) & (prices <= bounds[1])).all():
+            bounds = forecast_interval_paths((lower, upper), prices)
+            if bounds is None:
                 raise ValueError("invalid or misaligned forecast price intervals")
             if reference is not None and not (bounds == reference).all():
                 raise ValueError("conflicting forecast price intervals")

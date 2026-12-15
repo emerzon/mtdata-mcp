@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from ..utils.coercion import coerce_finite_float, exact_integer
+from ..utils.coercion import coerce_finite_float, exact_integer, finite_real
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
 _ZERO_PHASE_DENOISE_WARNING = (
@@ -73,17 +73,27 @@ def attach_denoise_causality_disclosure(
 def finite_forecast_array(values: Any, shape: tuple[int, ...]) -> Optional[np.ndarray]:
     """Check the original observations before NumPy can turn flags into numbers."""
     try:
-        if np.ma.is_masked(values):
-            return None
-        raw = np.asarray(values, dtype=object)
-        if raw.shape != shape or any(
-            isinstance(value, (bool, np.bool_, complex, np.complexfloating)) for value in raw.flat
+        if np.ma.is_masked(values) or (
+            isinstance(values, (list, tuple)) and any(np.ma.is_masked(row) for row in values)
         ):
             return None
-        path = raw.astype(float)
+        raw = np.asarray(values, dtype=object)
+        if raw.shape != shape:
+            return None
+        path = np.fromiter((finite_real(value) for value in raw.flat), dtype=float).reshape(shape)
     except (ValueError, TypeError, OverflowError):
         return None
     return path if np.isfinite(path).all() else None
+
+
+def forecast_interval_paths(bounds: Any, points: Any) -> Optional[np.ndarray]:
+    """Require one finite band containing each validated point in the same units."""
+    if bounds is None or not len(points):
+        return None
+    paths = finite_forecast_array(bounds, (2, len(points)))
+    if paths is None or not ((paths[0] <= points) & (points <= paths[1])).all():
+        return None
+    return paths
 
 
 def matches_forecast_horizon(payload: Dict[str, Any], horizon: int) -> bool:
