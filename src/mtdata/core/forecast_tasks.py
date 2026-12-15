@@ -1069,7 +1069,11 @@ def forecast_task_cancel(request: ForecastTaskCancelRequest) -> Dict[str, Any]:
 
 @mcp.tool()
 def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str, Any]:
-    """Preview or cancel matching non-terminal forecast training tasks."""
+    """Preview or cancel matching non-terminal forecast training tasks.
+
+    ``cancel_requested`` counts accepted requests. ``cancelled`` counts tasks
+    confirmed cancelled, excluding workers still stopping or already finished.
+    """
     def _execute() -> Dict[str, Any]:
         status_value = str(request.status_filter or "all").strip().lower()
         if status_value not in {"all", "pending", "running"}:
@@ -1102,48 +1106,25 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
             }
             for task in tasks
         ]
-        cancelled = []
+        results = []
+        terminal = {"completed", "failed", "cancelled"}
         if not request.dry_run:
             for task in tasks:
-                result = tm.cancel(task.task_id)
-                if result.get("cancel_requested"):
-                    cancelled.append(result)
+                results.append(tm.cancel(task.task_id))
             wait_deadline = time.monotonic() + 2.0
-            latest_tasks: Dict[str, Any] = {}
-            for result in cancelled:
-                remaining = max(0.0, wait_deadline - time.monotonic())
-                latest = tm.wait_for_status(
-                    str(result.get("task_id")),
-                    timeout_seconds=remaining,
-                    poll_interval=0.05,
-                )
-                if latest is None:
-                    continue
-                task_id = str(latest.task_id)
-                latest_tasks[task_id] = latest
-                result["status"] = latest.status
-                result["terminal"] = latest.status in {
-                    "completed",
-                    "failed",
-                    "cancelled",
-                }
-            matches = [
-                {
-                    **match,
-                    "status": latest_tasks[str(match["task_id"])].status,
-                    "cancel_requested": bool(
-                        getattr(
-                            latest_tasks[str(match["task_id"])],
-                            "cancel_requested",
-                            False,
-                        )
-                    ),
-                }
-                if str(match["task_id"]) in latest_tasks
-                else match
-                for match in matches
-            ]
-        cancelled_ids = {str(result.get("task_id")) for result in cancelled}
+            for match, result in zip(matches, results, strict=True):
+                if result.get("cancel_requested") and result.get("status") not in terminal:
+                    latest = tm.wait_for_status(
+                        match["task_id"],
+                        timeout_seconds=max(0.0, wait_deadline - time.monotonic()),
+                        poll_interval=0.05,
+                    )
+                    result["status"] = latest.status if latest is not None else "not_found"
+                result["terminal"] = result.get("status") in terminal
+                match["cancel_requested"] = bool(result.get("cancel_requested"))
+                if result["terminal"] or result.get("status") in {"pending", "running", "not_found"}:
+                    match["status"] = result["status"]
+        cancelled_ids = {item["task_id"] for item in results if item.get("status") == "cancelled"}
         matched_by_status = {
             candidate: sum(task.status == candidate for task in tasks)
             for candidate in ("pending", "running")
@@ -1163,21 +1144,32 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
             "data_scope": request.data_scope,
             "since_minutes": request.since_minutes,
             "matched": len(matches),
-            "cancelled": len(cancelled),
+            "cancel_requested": sum(bool(item.get("cancel_requested")) for item in results),
+            "cancelled": len(cancelled_ids),
             "matched_by_status": matched_by_status,
             "cancelled_by_status": cancelled_by_status,
             "tasks": matches,
-            "results": cancelled,
+            "results": results,
         }
         if not request.dry_run:
-            incomplete = [
-                result
-                for result in cancelled
-                if result.get("status") not in {"completed", "failed", "cancelled"}
+            refused = [
+                item["task_id"] for item in results
+                if not item["terminal"] and (not item.get("cancel_requested") or item.get("status") == "not_found")
             ]
-            out["cancellation_complete"] = not incomplete
-            out["active_remaining"] = len(incomplete)
-            if incomplete:
+            out["cancellation_complete"] = all(item["terminal"] for item in results)
+            out["active_remaining"] = sum(
+                not item["terminal"] and item.get("status") != "not_found" for item in results
+            )
+            if refused:
+                out.update(build_error_payload(
+                    "Cancellation could not be confirmed for all matching tasks.",
+                    code="forecast_task_cancel_failed",
+                    operation="forecast_task_cancel_all",
+                    details={"unconfirmed_task_ids": refused},
+                    remediation="Check forecast_task_status for each unconfirmed task.",
+                ))
+                out["partial_failure"] = len(refused) < len(results)
+            elif out["active_remaining"]:
                 out["remediation"] = (
                     "Cancellation is still finishing for active_remaining tasks; "
                     "use forecast_task_wait or forecast_task_status before restarting work."
