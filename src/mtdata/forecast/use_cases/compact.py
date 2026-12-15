@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone
+from decimal import Decimal
 from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -687,15 +688,16 @@ def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
     horizon_delta = horizon_forecast - last_price
     digits = _forecast_price_digits(payload)
     delta_digits = digits if digits is not None else 6
-    first_delta_pct = _finite_float(first_delta / last_price * 100.0)
-    horizon_delta_pct = _finite_float(horizon_delta / last_price * 100.0)
+    # Decimal price boundaries are inclusive: 10 -> 10.005 is exactly 0.05%.
+    anchor = Decimal(str(last_price))
+    first_delta_pct = finite_real((Decimal(str(first_forecast)) - anchor) * 100 / anchor)
+    horizon_delta_pct = finite_real((Decimal(str(horizon_forecast)) - anchor) * 100 / anchor)
     if first_delta_pct is None or horizon_delta_pct is None:
         return None
-    threshold_pct = _finite_float(payload.get("direction_threshold_pct"))
-    if isinstance(payload.get("direction_threshold_pct"), bool):
+    threshold_pct = finite_real(payload.get("direction_threshold_pct", _FORECAST_DIRECTION_MIN_THRESHOLD_PCT))
+    if threshold_pct is None or threshold_pct < 0:
         return None
-    if threshold_pct is None or threshold_pct < _FORECAST_DIRECTION_MIN_THRESHOLD_PCT:
-        threshold_pct = _FORECAST_DIRECTION_MIN_THRESHOLD_PCT
+    threshold_pct = max(threshold_pct, _FORECAST_DIRECTION_MIN_THRESHOLD_PCT)
     if abs(horizon_delta_pct) <= threshold_pct:
         direction = "neutral"
     elif horizon_delta > 0:
@@ -715,6 +717,10 @@ def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
     }
     out["first_step_delta_pct"] = float(round(first_delta_pct, 4))
     out["horizon_delta_pct"] = float(round(horizon_delta_pct, 4))
+    if (abs(out["horizon_delta_pct"]) > out["direction_threshold_pct"]) != (direction != "neutral"):
+        # Point-only consumers compare the two published percentages again.
+        out["horizon_delta_pct"] = horizon_delta_pct
+        out["direction_threshold_pct"] = threshold_pct
     return out
 
 
@@ -833,8 +839,12 @@ def _forecast_path_flatness(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
     if any(value is None for value in finite_prices):
         return None
     price_values = [float(value) for value in finite_prices if value is not None]
-    path_range = max(price_values) - min(price_values)
     digits = _forecast_price_digits(payload)
+    high, low = max(price_values), min(price_values)
+    if digits is not None:
+        high = _round_forecast_number(high, digits=digits)
+        low = _round_forecast_number(low, digits=digits)
+    path_range = high - low
     threshold = 0.0 if digits is None else 10.0 ** (-max(0, digits))
     tolerance = threshold * 1e-9
     if path_range > threshold + tolerance:
@@ -1348,7 +1358,6 @@ def _apply_forecast_generate_detail(  # noqa: C901
             f"Expected one consistent {payload['quantity']} forecast for all {request.horizon} steps.",
             code="invalid_forecast_path", operation="forecast_generate",
         )
-    payload = _round_forecast_generate_payload(payload)
     payload = _normalize_forecast_time_fields(payload)
     volatility_rows = []
     if payload.get("quantity") == "volatility" and "forecast_volatility" not in payload:
@@ -1364,6 +1373,7 @@ def _apply_forecast_generate_detail(  # noqa: C901
         payload["horizon"] = request.horizon
         payload["forecast_summary_mode"] = "scalar_volatility_estimate"
     payload = _annotate_forecast_generate_quality(payload)
+    payload = _round_forecast_generate_payload(payload)
     ci_status = str(payload.get("ci_status") or "").strip().lower()
     ci_summary = _forecast_compact_ci(payload, include_intervals=False)
     if not ci_status and isinstance(ci_summary, dict):

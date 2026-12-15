@@ -314,6 +314,7 @@ def test_direction_cannot_be_confirmed_by_truncated_or_inverted_intervals(lower,
     {"forecast_price": [101, 0, 103]}, {"last_price": True}, {"last_price": 1e-310},
     {"forecast_time": [1, 1, 3]}, {"forecast_epoch": [3, 2, 1]}, {"forecast_time": ["invalid"] * 3},
     {"horizon": 4}, {"direction_threshold_pct": False}, {"truncated": True},
+    {"direction_threshold_pct": np.inf}, {"direction_threshold_pct": -1}, {"direction_threshold_pct": "bad"},
 ])
 def test_unverified_forecast_path_cannot_retain_actionable_metadata(override):
     result = _annotate_forecast_generate_quality({
@@ -324,6 +325,25 @@ def test_unverified_forecast_path_cannot_retain_actionable_metadata(override):
     })
     assert "forecast_vs_last_price" not in result
     assert result["signal_status"] == "not_actionable"
+
+
+@pytest.mark.parametrize("last,point,digits,expected", [
+    (10, 10.005, 3, "neutral"), (10, 9.995, 3, "neutral"),
+    (100, 100.05001, 2, "bullish"), (100, 99.94999, 2, "bearish"),
+    (100.049, 100.051, 1, "neutral"),
+])
+def test_direction_uses_raw_prices_at_an_inclusive_effect_threshold(last, point, digits, expected):
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    result = _apply_forecast_generate_detail({
+        "forecast_time": [1], "last_price": last, "forecast_price": [point], "digits": digits,
+        "ci_status": "available", "lower_price": [point - 0.001], "upper_price": [point + 0.001],
+    }, ForecastGenerateRequest(symbol="TEST", horizon=1, detail="full"))
+    context = result["forecast_vs_last_price"]
+    assert context["direction"] == expected
+    assert context["direction_actionable"] == (expected != "neutral")
+    assert (abs(context["horizon_delta_pct"]) > context["direction_threshold_pct"]) == (expected != "neutral")
 
 
 def test_band_that_misses_an_earlier_point_does_not_confirm_direction():

@@ -1941,7 +1941,7 @@ def _format_forecast_output(
         "price_basis": (
             symbol_candle_price_basis_for(symbol) if last_price is not None else None
         ),
-        "direction_threshold_pct": float(round(direction_threshold_pct, 6)),
+        "direction_threshold_pct": float(direction_threshold_pct),
         "direction_threshold_basis": direction_threshold_basis,
         "calendar_treatment": describe_forecast_calendar_treatment(
             symbol,
