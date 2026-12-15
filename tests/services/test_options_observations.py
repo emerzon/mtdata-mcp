@@ -107,3 +107,15 @@ def test_option_normalizers_keep_invalid_observations_out_of_quote_quality(monke
         assert row["bid"] is None
         assert row["implied_volatility"] is None
         json.dumps(row, allow_nan=False)
+
+
+def test_moneyness_filters_include_decimal_endpoints_without_rounding_outsiders_in():
+    strikes = [0.899999999, 0.9, 1.1, 1.100000001]
+    available, page, _ = options._select_option_page(
+        [{"strike": strike, "side": "call"} for strike in strikes],
+        option_type="call", underlying_price=1, min_moneyness_pct=-10, max_moneyness_pct=10,
+        limit=1, offset=1, sort_by="moneyness_pct",
+    )
+    assert [row["strike"] for row in available] == [0.9, 1.1]
+    assert page[0]["strike"] == 1.1
+    assert page[0]["moneyness_pct"] == 10

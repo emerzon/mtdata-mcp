@@ -8,6 +8,7 @@ import logging
 import re
 import threading as _threading
 import time as _time
+from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -1422,14 +1423,13 @@ def _tradier_option_side(row: Dict[str, Any]) -> str:
 
 
 def _option_moneyness_pct(strike: Any, underlying_price: Any) -> Optional[float]:
-    try:
-        spot = float(underlying_price)
-        strike_value = float(strike)
-    except (TypeError, ValueError):
+    spot = _positive_price(underlying_price)
+    strike_value = _positive_price(strike)
+    if spot is None or strike_value is None:
         return None
-    if not (spot == spot and spot > 0 and strike_value == strike_value):
-        return None
-    return (strike_value / spot - 1.0) * 100.0
+    # Compare inclusive boundaries in quoted decimal units without rounding to display precision.
+    base = Decimal(str(spot))
+    return _finite_option_quote((Decimal(str(strike_value)) - base) * 100 / base)
 
 
 def _annotate_option_moneyness(
@@ -1438,8 +1438,10 @@ def _annotate_option_moneyness(
 ) -> None:
     for item in items:
         moneyness = _option_moneyness_pct(item.get("strike"), underlying_price)
-        if moneyness is not None:
-            item["moneyness_pct"] = round(float(moneyness), 6)
+        if moneyness is None:
+            item.pop("moneyness_pct", None)
+        else:
+            item["moneyness_pct"] = moneyness
 
 
 def _filter_option_contracts(
@@ -1455,16 +1457,14 @@ def _filter_option_contracts(
     """Apply strike, moneyness, and quote-usability filters before pagination."""
     out: List[Dict[str, Any]] = []
     for item in items:
-        strike = item.get("strike")
-        try:
-            strike_value = float(strike)
-        except (TypeError, ValueError):
+        strike_value = _positive_price(item.get("strike"))
+        if strike_value is None:
             continue
         if min_strike is not None and strike_value < float(min_strike):
             continue
         if max_strike is not None and strike_value > float(max_strike):
             continue
-        moneyness = item.get("moneyness_pct")
+        moneyness = _finite_option_quote(item.get("moneyness_pct"))
         if min_moneyness_pct is not None or max_moneyness_pct is not None:
             if moneyness is None:
                 continue
@@ -1858,6 +1858,9 @@ def _select_option_page(
         underlying_price=underlying_price,
         sort_by=sort_by,
     )
+    for item in selected:
+        if "moneyness_pct" in item:
+            item["moneyness_pct"] = round(item["moneyness_pct"], 6)
     return available, selected, extra_filters
 
 
