@@ -204,10 +204,12 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
             continue
         declared = names if isinstance(names, (list, tuple, set)) else ()
         for func_name in declared:
-            name = str(func_name or "").strip().lower()
+            if not isinstance(func_name, str):
+                continue
+            name = func_name.strip().lower()
             if not name or name in seen:
                 continue
-            func = getattr(pta, func_name, None)
+            func = getattr(pta, func_name.strip(), None)
             if not callable(func):
                 continue
             try:

@@ -642,6 +642,29 @@ def _describe_indicator_params(
     return rows
 
 
+def _indicator_catalog(*, detailed: bool) -> List[Dict[str, Any]]:
+    """Use the same named records and parameter counts for listing and lookup."""
+    items = []
+    for row in _list_ta_indicators(detailed=detailed):
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            continue
+        category = row.get("category")
+        params = row.get("params")
+        items.append({
+            **row,
+            "name": name.strip(),
+            "category": category.strip() if isinstance(category, str) else "",
+            "description": row.get("description") if isinstance(row.get("description"), str) else "",
+            "params": [
+                {**param, "name": param["name"].strip()}
+                for param in params if isinstance(param, dict)
+                and isinstance(param.get("name"), str) and param["name"].strip()
+            ] if isinstance(params, list) else [],
+        })
+    return items
+
+
 def _normalize_indicator_list_limit(limit: Any) -> tuple[Optional[int], Optional[str]]:
     if limit is None:
         return None, None
@@ -671,19 +694,18 @@ def indicators_list(  # noqa: C901
         try:
             detail_mode = normalize_output_detail(detail, default="compact")
             detailed = detail_mode == "full"
-            items = _list_ta_indicators(detailed=detailed)
-            search_active = False
-            if search_term:
-                q = search_term.strip().lower()
+            items = _indicator_catalog(detailed=detailed)
+            q = str(search_term or "").strip().lower()
+            search_active = bool(q)
+            if search_active:
                 ranked = []
                 for it in items:
                     rank = _indicator_search_rank(it, q)
                     if rank is not None:
                         ranked.append((rank, it))
                 items = [it for _rank, it in sorted(ranked, key=lambda pair: pair[0])]
-                search_active = True
-            if category:
-                cat_q = category.strip().lower()
+            cat_q = str(category or "").strip().lower()
+            if cat_q:
                 items = [it for it in items if (it.get('category') or '').lower() == cat_q]
             style_q = str(trading_style or "").strip().lower()
             if style_q and style_q not in _TRADING_STYLES:
@@ -698,7 +720,7 @@ def indicators_list(  # noqa: C901
                         or "unknown"
                     )
                     style_basis_counts[basis] = style_basis_counts.get(basis, 0) + 1
-            if not search_active and category is None and not style_q:
+            if not search_active and not cat_q and not style_q:
                 items.sort(key=_default_indicator_sort_key)
             elif not search_active:
                 items.sort(key=lambda x: (x.get('category') or '', x.get('name') or ''))
@@ -816,10 +838,7 @@ def indicators_list(  # noqa: C901
                 limit=limit_value,
             )
             if more_available > 0:
-                result["search_hint"] = (
-                    "Use search_term to match indicator names, "
-                    "categories, or docs."
-                )
+                result["search_hint"] = "Use search_term to match indicator names or categories."
             return result
         except Exception as exc:
             return {"error": f"Error listing indicators: {exc}"}
@@ -851,12 +870,12 @@ def indicators_describe(
     def _run() -> Dict[str, Any]:
         try:
             detail_mode = normalize_output_detail(detail, default="compact")
-            items = _list_ta_indicators(detailed=True)
+            items = _indicator_catalog(detailed=True)
             target = next(
                 (
                     it
                     for it in items
-                    if it.get("name", "").lower() == str(name).lower()
+                    if it["name"].lower() == str(name).strip().lower()
                 ),
                 None,
             )

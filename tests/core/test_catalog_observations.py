@@ -31,6 +31,22 @@ def test_indicator_page_preserves_exact_large_offsets(monkeypatch):
 
 
 @pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+def test_indicator_discovery_counts_only_named_records_and_parameters(monkeypatch, detail):
+    rows = [
+        None, {}, {"name": 3}, {"name": "  "}, {"name": "z", "category": 42, "params": True},
+        {"name": " rsi ", "category": " momentum ", "params": [False, {}, {"name": " length ", "default": 14}]},
+    ]
+    monkeypatch.setattr(indicators, "_list_ta_indicators", lambda **kwargs: rows)
+    page = unwrap(indicators.indicators_list)(search_term="  ", detail=detail)
+    assert page["pagination"]["total"] == 2
+    assert [(row["name"], row["params_count"]) for row in page["data"]] == [("rsi", 1), ("z", 0)]
+    match = unwrap(indicators.indicators_list)(category="momentum", detail=detail)
+    assert match["pagination"]["total"] == 1
+    described = unwrap(indicators.indicators_describe)(" RSI ", detail=detail)["indicator"]
+    assert described["params"] == [{"name": "length", "default": 14}]
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 def test_denoise_pages_require_declared_causality_and_availability(monkeypatch, detail):
     rows = [
         None, {}, {"method": "  ", "available": True},

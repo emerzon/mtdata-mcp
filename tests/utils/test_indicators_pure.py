@@ -650,10 +650,7 @@ Values above 70 often indicate overbought conditions.
             "more_available",
             "truncated",
         } & out.keys()
-        assert out["search_hint"] == (
-            "Use search_term to match indicator names, "
-            "categories, or docs."
-        )
+        assert out["search_hint"] == "Use search_term to match indicator names or categories."
         assert "show_all_hint" not in out
 
         standard = raw_list(category="momentum", limit=25, detail="standard")
