@@ -214,7 +214,12 @@ class StatsForecastMethod(ForecastMethod):
         exog_future=None,
         **kwargs,
     ) -> ForecastResult:
-        from ..common import _extract_forecast_values, _resolve_trained_forecast_frames
+        from ..common import (
+            _forecast_prediction_column,
+            _resolve_trained_forecast_frames,
+            edge_pad_to_length,
+        )
+        from ..forecast_validation import forecast_interval_paths
 
         p = dict(params or {})
         _, _, Xf_df = _resolve_trained_forecast_frames(
@@ -248,24 +253,21 @@ class StatsForecastMethod(ForecastMethod):
             Yf = Yf.reset_index()
         if 'unique_id' in Yf.columns:
             Yf = Yf[Yf['unique_id'] == 'ts']
-        f_vals = _extract_forecast_values(Yf, horizon, f"StatsForecast {self.name}")
+        point_column = _forecast_prediction_column(Yf, f"StatsForecast {self.name}")
+        f_vals = edge_pad_to_length(Yf[point_column].to_numpy(), horizon)
 
         ci_values = None
         metadata: Dict[str, Any] = {}
         if level:
             from ..common import build_ci_diagnostics as _build_ci_diagnostics
-            from ..common import edge_pad_to_length as _edge_pad_to_length
             lev_val = level[0]
-            lo_col = hi_col = None
-            for c in Yf.columns:
-                if str(c).endswith(f'-lo-{lev_val}'):
-                    lo_col = c
-                elif str(c).endswith(f'-hi-{lev_val}'):
-                    hi_col = c
-            if lo_col and hi_col:
-                lo_vals = _edge_pad_to_length(Yf[lo_col].values, int(horizon))
-                hi_vals = _edge_pad_to_length(Yf[hi_col].values, int(horizon))
-                ci_values = (lo_vals.astype(float), hi_vals.astype(float))
+            lo_col = f"{point_column}-lo-{lev_val}"
+            hi_col = f"{point_column}-hi-{lev_val}"
+            if lo_col in Yf and hi_col in Yf:
+                bounds = forecast_interval_paths((Yf[lo_col].to_numpy(), Yf[hi_col].to_numpy()), f_vals)
+                if bounds is not None:
+                    ci_values = (bounds[0], bounds[1])
+            if ci_values is not None:
                 metadata = _build_ci_diagnostics(
                     provider=self.name, requested=True, available=True,
                     status="available", alpha=float(alpha_val), level=lev_val,
@@ -273,7 +275,7 @@ class StatsForecastMethod(ForecastMethod):
             else:
                 interval_columns = [str(col) for col in Yf.columns]
                 warning_text = (
-                    f"StatsForecast {self.name} did not return matching interval "
+                    f"StatsForecast {self.name} did not return valid matching interval "
                     f"columns for level {lev_val}; returning point forecast only."
                 )
                 logger.warning("%s Columns=%s", warning_text, interval_columns)

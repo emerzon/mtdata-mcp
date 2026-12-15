@@ -190,10 +190,15 @@ def _extract_forecast_values(
     *,
     allow_actual_fallback: bool = False,
 ) -> "np.ndarray":
-    """Extract forecast values from prediction DataFrame.
-    
-    Common logic for finding prediction columns and extracting values.
-    """
+    """Extract forecast values from a provider's prediction frame."""
+    column = _forecast_prediction_column(Yf, method_name, allow_actual_fallback=allow_actual_fallback)
+    return edge_pad_to_length(Yf[column].to_numpy(), fh)
+
+
+def _forecast_prediction_column(
+    Yf: Any, method_name: str, *, allow_actual_fallback: bool = False,
+) -> Any:
+    """Resolve the point column so native bounds can be matched to that same model."""
     pred_col = None
     column_detection_error: Optional[Exception] = None
     try:
@@ -266,7 +271,7 @@ def _extract_forecast_values(
             raise error from column_detection_error
         raise error
     
-    return edge_pad_to_length(Yf[pred_col].to_numpy(), fh)
+    return pred_col
 
 
 def _as_2d_exog_array(
