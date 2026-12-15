@@ -44,6 +44,17 @@ def test_zero_scale_still_detects_real_spikes_with_partial_bar_data():
     assert volume["open"] is None and volume["close"] is None
 
 
+@pytest.mark.parametrize("method", ["zscore", "mad", "iqr"])
+@pytest.mark.parametrize("exponent", [-1060, 1019])
+def test_outlier_scores_are_unit_invariant_for_extreme_finite_samples(method, exponent):
+    values = pd.Series([-30.0, -4, np.nan, -1, 0, 1, 2, 25, 30])
+    with np.errstate(over="raise", invalid="raise"):
+        actual = diagnostics._robust_scores(np.ldexp(values, exponent), method)
+    expected = diagnostics._robust_scores(values, method)
+    np.testing.assert_allclose(actual, expected, atol=1e-14)
+    assert np.isfinite(actual.dropna()).all() and actual.isna().sum() == 1
+
+
 @pytest.mark.parametrize("method", ["mad", "iqr"])
 def test_zero_scale_spikes_do_not_borrow_the_requested_threshold(method):
     result = _detect([100] * 21, method, fields="return,volume")

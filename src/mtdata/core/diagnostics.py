@@ -811,24 +811,34 @@ def seasonality_detect(
 
 def _robust_scores(values: pd.Series, method: str) -> pd.Series:
     numeric = observed_real(values).astype(float)
+    method_value = str(method or "mad").strip().lower()
+    if method_value not in {"mad", "iqr", "zscore"}:
+        raise ValueError("method must be one of: mad, iqr, zscore.")
+    observed = numeric.dropna()
+    if observed.empty:
+        return numeric
+    if method_value == "zscore":
+        centered = centered_observations(observed.to_numpy())
+        scale = float(centered.std(ddof=0))
+        scores = np.abs(centered) / scale if scale else centered
+        return pd.Series(scores, index=observed.index, name=values.name).reindex(values.index)
+
+    # Leave headroom for interpolating quantiles and subtracting opposite
+    # extremes without scaling the central sample down to a single outlier.
+    exponent = math.frexp(float(observed.abs().max()))[1]
+    shift = min(0, 1020 - exponent) if exponent > 0 else -exponent
+    numeric = np.ldexp(numeric, shift)
 
     def _zero_scale_scores(center: float) -> pd.Series:
         deviations = (numeric - center).abs()
         return deviations.mask(deviations > 0.0, np.inf)
 
-    method_value = str(method or "mad").strip().lower()
-    if method_value == "zscore":
-        scale = float(numeric.std(ddof=0))
-        center = float(numeric.mean())
-        return (numeric - center).abs() / scale if scale > 0 else _zero_scale_scores(center)
     if method_value == "iqr":
         q1, q3 = numeric.quantile([0.25, 0.75])
         iqr = float(q3 - q1)
         center = float(numeric.median())
         scale = iqr / 1.3489795003921634
         return (numeric - center).abs() / scale if scale > 0 else _zero_scale_scores(center)
-    if method_value != "mad":
-        raise ValueError("method must be one of: mad, iqr, zscore.")
     center = float(numeric.median())
     mad = float((numeric - center).abs().median())
     return 0.67448975 * (numeric - center).abs() / mad if mad > 0 else _zero_scale_scores(center)
