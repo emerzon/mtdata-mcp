@@ -218,6 +218,45 @@ def test_queued_market_order_cannot_auto_close_a_candidate_ticket(monkeypatch):
     broker.order_send.assert_called_once()
 
 
+def _protection_recovery(close, **changes):
+    return run_trade_place(
+        TradePlaceRequest(
+            symbol="EURUSD", volume=.1, order_type="BUY", stop_loss=95., take_profit=110., dry_run=False, magic=7,
+        ),
+        normalize_order_type_input=validation._normalize_order_type_input,
+        normalize_pending_expiration=lambda value: (value, False),
+        prevalidate_trade_place_market_input=lambda symbol, volume: None,
+        place_market_order=lambda **_: {
+            "retcode": 10010, "execution_status": "partial", "filled_volume": .04,
+            "order": 23, "deal": 41, "position_ticket_candidates": [23, 41],
+            "position_ticket": 92, "position_ticket_resolution": {"matched": True},
+            "sl_tp_result": {"status": "failed", "requested": {"sl": 95.}}, **changes,
+        },
+        place_pending_order=Mock(), close_positions=close, safe_int_ticket=validation._safe_int_ticket,
+        idempotency_store=None,
+    )
+
+
+@pytest.mark.parametrize("changes", [
+    {"position_ticket": None}, {"position_ticket_resolution": {"matched": False}},
+    {"filled_volume": None}, {"filled_volume": True}, {"filled_volume": .2}, {"filled_volume": 0.},
+    {"ambiguous": True}, {"execution_status": "unverified"},
+])
+def test_recovery_skips_unverified_fills_and_unmatched_ticket_candidates(changes):
+    close = Mock()
+    assert not _protection_recovery(close, **changes)["success"]
+    close.assert_not_called()
+
+
+def test_recovery_restricts_close_to_actual_fill_and_position_scope():
+    close = Mock(return_value={"success": True})
+    assert _protection_recovery(close)["protection_status"] == "auto_closed_after_sl_tp_fail"
+    args = close.call_args.kwargs
+    assert (args["ticket"], args["volume"], args["symbol"], args["side"], args["magic"]) == (
+        92, .04, "EURUSD", "BUY", 7,
+    )
+
+
 @pytest.mark.parametrize("retcode", [10012, "10012", None, 10009.5])
 def test_ambiguous_close_and_place_replies_require_reconciliation(retcode):
     close_broker = _broker(retcode=retcode, comment="Timeout")

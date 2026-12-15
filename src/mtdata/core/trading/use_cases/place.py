@@ -45,6 +45,42 @@ from mtdata.shared.execution_logging import (
     log_operation_start,
 )
 from mtdata.utils.mt5 import mt5_adapter
+from mtdata.utils.quote import positive_quote_value
+
+
+def _recover_unprotected_fill(
+    result: Dict[str, Any], request: TradePlaceRequest, *, symbol: str, side: str,
+    close_positions: Any, safe_int_ticket: Any,
+) -> Dict[str, Any]:
+    """Never promote a failed position lookup or a broker order/deal ID to a close target."""
+    resolution = result.get("position_ticket_resolution")
+    ticket = safe_int_ticket(result.get("position_ticket"))
+    legacy = not any(
+        key in result for key in ("position_ticket_resolution", "order", "deal", "execution_status", "filled_volume")
+    )
+    if legacy and "position_ticket" not in result:
+        # Older adapters supplied only an ordered list of position tickets.
+        candidates = result.get("position_ticket_candidates")
+        if isinstance(candidates, (tuple, list)) and candidates:
+            ticket = safe_int_ticket(candidates[0])
+    if ticket is None or (not legacy and (
+        not isinstance(resolution, dict) or resolution.get("matched") is not True
+    )):
+        return {"error": "Auto-close skipped: position_ticket unavailable."}
+    if result.get("execution_status", "complete") not in {"complete", "partial"}:
+        return {"error": "Auto-close skipped: execution unverified."}
+    volume = positive_quote_value(result.get("filled_volume", request.volume if legacy else None))
+    if volume is None or volume > request.volume + 1e-12 or result.get("ambiguous") is True:
+        return {"error": "Auto-close skipped: filled volume unverified."}
+    scope = {} if legacy else {
+        "symbol": symbol, "side": side,
+        "magic": request.magic if request.magic is not None else resolution.get("magic_filter"),
+    }
+    return close_positions(
+        ticket=ticket, volume=volume, **scope,
+        comment="AUTO-CLOSE: TP/SL protection unresolved",
+        deviation=request.deviation, require_live_quote=False,
+    )
 
 
 def run_trade_place(  # noqa: C901
@@ -1018,7 +1054,7 @@ def run_trade_place(  # noqa: C901
             )
             if isinstance(result, dict):
                 sl_tp_requested, sl_tp_status = _sl_tp_result_details(result)
-                if result.get("execution_status") == "queued" or sl_tp_status == "pending_fill":
+                if result.get("execution_status") in {"queued", "unverified"} or sl_tp_status == "pending_fill":
                     # An order ticket is not evidence of an open position to close.
                     result["success"] = False
                     return _finish(result, order_type=order_type_norm, pending=False)
@@ -1027,24 +1063,10 @@ def run_trade_place(  # noqa: C901
                 if sl_tp_requested and (sl_tp_failed or sl_tp_unverified):
                     warnings_out = _coerce_warning_list(result.get("warnings"))
                     pos_ticket = result.get("position_ticket")
-                    candidate_tickets = [
-                        ticket
-                        for ticket in list(result.get("position_ticket_candidates") or [])
-                        if ticket is not None
-                    ]
                     if sl_tp_failed and pos_ticket is not None:
                         critical = (
                             "CRITICAL: Order executed without applied TP/SL protection. "
                             f"Run trade_modify --ticket {pos_ticket} now, or close the position."
-                        )
-                    elif sl_tp_failed and candidate_tickets:
-                        candidate_list = ", ".join(str(v) for v in candidate_tickets)
-                        critical = (
-                            "CRITICAL: Order executed without applied TP/SL protection. "
-                            f"Try trade_modify --ticket {candidate_tickets[0]} now "
-                            f"(candidate tickets: {candidate_list}). "
-                            "If that fails, run trade_get_open to confirm the live position ticket, "
-                            "or close the position."
                         )
                     elif sl_tp_failed:
                         critical = (
@@ -1062,29 +1084,10 @@ def run_trade_place(  # noqa: C901
                         warnings_out.append(critical)
                     if warnings_out:
                         result["warnings"] = warnings_out
-                    close_ticket = safe_int_ticket(pos_ticket)
-                    if close_ticket is None:
-                        for candidate_ticket in candidate_tickets:
-                            close_ticket = safe_int_ticket(candidate_ticket)
-                            if close_ticket is not None:
-                                break
-                    if close_ticket is None:
-                        auto_close_result: Dict[str, Any] = {
-                            "error": "Auto-close skipped: position_ticket unavailable."
-                        }
-                    else:
-                        auto_close_result = close_positions(
-                            ticket=close_ticket,
-                            volume=(
-                                validation.coerce_finite_float(
-                                    result.get("filled_volume")
-                                )
-                                or float(request.volume)
-                            ),
-                            comment="AUTO-CLOSE: TP/SL protection unresolved",
-                            deviation=request.deviation,
-                            require_live_quote=False,
-                        )
+                    auto_close_result = _recover_unprotected_fill(
+                        result, request, symbol=symbol_norm, side=order_type_norm,
+                        close_positions=close_positions, safe_int_ticket=safe_int_ticket,
+                    )
                     result["auto_close_on_sl_tp_fail"] = True
                     result["auto_close_result"] = auto_close_result
 
