@@ -8,7 +8,7 @@ import time
 import warnings
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..utils.coercion import coerce_finite_float
+from ..utils.coercion import coerce_finite_float, exact_integer
 from ..utils.security import redact_url_credentials
 from .backtest import _backtest_units
 from .backtest import forecast_backtest as _forecast_backtest
@@ -72,7 +72,15 @@ def _suppress_noisy_forecast_tune_loggers() -> None:
 
 
 def _finite_metric(metrics: Dict[str, Any], key: str) -> Optional[float]:
-    return coerce_finite_float(metrics.get(key))
+    raw = metrics.get(key)
+    value = None if isinstance(raw, bool) else coerce_finite_float(raw)
+    if value is None:
+        return None
+    if key in {"avg_directional_accuracy", "win_rate"} and not 0 <= value <= 1:
+        return None
+    if key in {"avg_rmse", "avg_mae", "max_drawdown", "avg_win_loss_ratio"} and value < 0:
+        return None
+    return value
 
 
 def _extract_method_backtest_metrics(
@@ -91,14 +99,22 @@ def _extract_method_backtest_metrics(
         if key == "metrics" or isinstance(value, (dict, list, tuple, set)):
             continue
         merged.setdefault(str(key), value)
+    for key in TRADING_TUNING_METRICS | {"avg_directional_accuracy", "avg_rmse", "avg_mae"}:
+        if key in merged:
+            merged[key] = _finite_metric(merged, key)
     return merged
 
 
 def _trading_sample_metadata(metrics: Dict[str, Any]) -> Dict[str, Any]:
-    trades_observed = _finite_metric(metrics, "trades_observed")
+    try:
+        trades_count = exact_integer(metrics.get("trades_observed"))
+    except ValueError:
+        trades_count = 0
     reliability = str(metrics.get("metrics_reliability") or "").strip().lower()
-    trades_count = int(trades_observed) if trades_observed is not None else 0
-    if not reliability:
+    if trades_count <= 0 or metrics.get("metrics_available", True) is not True:
+        trades_count = max(0, trades_count)
+        reliability = "unavailable"
+    elif not reliability:
         reliability = (
             "standard"
             if trades_count >= MIN_ANNUALIZED_TUNING_TRADES
@@ -132,12 +148,14 @@ def _trading_sample_metadata(metrics: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _has_trading_fitness_metrics(metrics: Dict[str, Any]) -> bool:
+def _has_trading_fitness_metrics(metrics: Dict[str, Any], metric: str = "composite") -> bool:
     sample = _trading_sample_metadata(metrics)
     sample_is_reliable = (
         sample["trades_observed"] >= MIN_ANNUALIZED_TUNING_TRADES
-        and sample["metrics_reliability"] not in {"low", "empty", "unavailable"}
+        and sample["metrics_reliability"] in {"standard", "medium", "high"}
     )
+    if metric != "composite":
+        return sample_is_reliable
     return sample_is_reliable and any(
         _finite_metric(metrics, key) is not None
         for key in (
@@ -157,7 +175,7 @@ def _forecast_accuracy_fitness(metrics: Dict[str, Any]) -> float:
 
     components: List[float] = []
     if directional is not None:
-        components.append(max(0.0, min(1.0, directional)))
+        components.append(directional)
     if error is not None and error >= 0.0:
         components.append(1.0 / (1.0 + error))
     return float(sum(components) / len(components)) if components else 0.0
@@ -523,11 +541,11 @@ def _eval_candidate(
         result['error_code'] = 'incomplete_anchor_coverage'
         return math.inf, result
     metrics = _extract_method_backtest_metrics(res, sel_method)
-    if str(metric) in TRADING_TUNING_METRICS and not _has_trading_fitness_metrics(metrics):
+    if str(metric) in TRADING_TUNING_METRICS and not _has_trading_fitness_metrics(metrics, str(metric)):
         result = {"_sel_method": sel_method, **(res or {})}
         sample = _trading_sample_metadata(metrics)
         result["tuning_error"] = (
-            f"Trading metric '{metric}' requires at least "
+            f"Trading metric '{metric}' requires a reliable sample of at least "
             f"{sample['minimum_trades_for_comparable_fitness']} observed trades; "
             f"got {sample['trades_observed']}."
         )
@@ -538,7 +556,7 @@ def _eval_candidate(
     if score is None:
         result = {'_sel_method': sel_method, **(res or {})}
         result['tuning_error'] = (
-            f"Requested metric '{metric}' is missing or non-finite for method "
+            f"Requested metric '{metric}' is missing, non-finite or outside its domain for method "
             f"'{sel_method}'."
         )
         result['metric_requested'] = str(metric)
