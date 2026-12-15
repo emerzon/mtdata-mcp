@@ -293,17 +293,38 @@ def _snapshot_quote_as_of(sections: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _latest_direction(forecast: Any) -> Optional[str]:
-    if not isinstance(forecast, dict):
+def _latest_direction(forecast: Any, *, horizon: Optional[int] = None) -> Optional[str]:
+    if _section_failed(forecast):
+        return None
+    from ..forecast.forecast_validation import forecast_history_blocked
+
+    if forecast_history_blocked(forecast) or forecast.get("truncated"):
         return None
     values = forecast.get("forecast") or forecast.get("values") or forecast.get("predictions")
-    if not isinstance(values, list) or len(values) < 2:
+    if not isinstance(values, list) or not values:
         return None
-    try:
-        first = float(values[0])
-        last = float(values[-1])
-    except Exception:
+    if horizon is not None and len(values) != horizon:
         return None
+    if forecast.get("horizon") is not None and _coerce_float(forecast["horizon"]) != len(values):
+        return None
+    prices = []
+    for item in values:
+        value = item.get("price", item.get("value")) if isinstance(item, dict) else item
+        price = _coerce_float(value)
+        if isinstance(value, bool) or price is None or price <= 0:
+            return None
+        prices.append(price)
+    # Respect forecast_generate's horizon-end decision, including suppression.
+    context = forecast.get("forecast_vs_last_price")
+    if isinstance(context, dict):
+        if context.get("direction") == "neutral":
+            return "flat"
+        if context.get("direction_actionable") is not True:
+            return None
+        return {"bullish": "up", "bearish": "down"}.get(context.get("direction"))
+    if len(prices) < 2 or forecast.get("signal_status") == "not_actionable":
+        return None
+    first, last = prices[0], prices[-1]
     if last > first:
         return "up"
     if last < first:
@@ -393,6 +414,8 @@ def _snapshot_summary(
     symbol: str,
     sections: Dict[str, Any],
     failed_sections: Optional[list[str]] = None,
+    *,
+    horizon: Optional[int] = None,
 ) -> str:
     parts = [f"{symbol} snapshot"]
     quote = sections.get("quote")
@@ -427,7 +450,7 @@ def _snapshot_summary(
         if warning:
             parts.append(f"WARNING: {str(warning).rstrip('.')}")
     forecast = sections.get("forecast")
-    direction = _latest_direction(forecast)
+    direction = _latest_direction(forecast, horizon=horizon)
     if direction:
         parts.append(f"forecast={direction}")
     if failed_sections:
@@ -865,6 +888,8 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
                 "uncertainty",
                 "ci_status",
                 "forecast_mode",
+                "forecast_vs_last_price",
+                "signal_status",
                 "trust_level",
                 "trust_blockers",
                 "calendar_treatment",
@@ -1122,6 +1147,7 @@ def market_snapshot(
                 resolved_symbol,
                 usable_sections,
                 health.get("failed_sections"),
+                horizon=int(forecast_steps) if "forecast" in selected else None,
             )
         else:
             payload["sections_embedded"] = list(selected)

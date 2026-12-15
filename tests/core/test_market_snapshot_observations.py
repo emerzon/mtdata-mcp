@@ -43,3 +43,23 @@ def test_snapshot_validates_entire_request_before_broker_access(monkeypatch, sec
     monkeypatch.setattr(snapshot, "_preflight_snapshot_symbol", lambda *_: pytest.fail("unexpected preflight"))
     result = snapshot.market_snapshot.__wrapped__(symbol="TEST", sections=sections, horizon=horizon)
     assert result["error_code"] == code
+
+
+def test_snapshot_uses_confirmed_horizon_direction_even_when_path_slopes_down(monkeypatch):
+    context = {"direction": "bullish", "direction_actionable": True, "direction_basis": "horizon_end"}
+    forecast = {"forecast": [{"value": 105}, {"value": 103}], "forecast_vs_last_price": context}
+    result = _compose(monkeypatch, {"forecast": forecast}, horizon=2)
+    assert "forecast=up" in result["summary"]
+    assert result["snapshot"]["forecast"]["forecast_vs_last_price"] == context
+
+
+@pytest.mark.parametrize("overrides", [
+    {"forecast": [100, float("nan"), 102]}, {"forecast": [100, 101]},
+    {"forecast": [100, True, 101]}, {"forecast": [100, 101, 0]},
+    {"data_window": {"last_observation_stale": True}},
+    {"forecast_vs_last_price": {"direction_actionable": False, "point_estimate_direction": "bullish"}},
+])
+def test_snapshot_does_not_infer_direction_from_blocked_or_invalid_path(monkeypatch, overrides):
+    forecast = {"forecast": [100, 101, 102], **overrides}
+    result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
+    assert "forecast=" not in result["summary"]
