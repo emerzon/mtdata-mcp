@@ -57,6 +57,8 @@ def validate_and_clean_ohlcv_frame(
     finite_mask = np.isfinite(clean[numeric_cols].to_numpy(dtype=float)).all(axis=1)
     removed_nonfinite = int((~finite_mask).sum())
     if removed_nonfinite:
+        rejected = clean.loc[~finite_mask, epoch_col]
+        clean.attrs["invalid_candle_epochs"] = tuple(rejected[np.isfinite(rejected)].astype(float))
         warnings.append(
             f"Removed {removed_nonfinite} candle row(s) with non-finite time/OHLC values."
         )
@@ -74,6 +76,9 @@ def validate_and_clean_ohlcv_frame(
     )
     removed_range = int((~range_mask).sum())
     if removed_range:
+        clean.attrs["invalid_candle_epochs"] = (
+            *clean.attrs.get("invalid_candle_epochs", ()), *clean.loc[~range_mask, epoch_col].astype(float),
+        )
         warnings.append(
             f"Removed {removed_range} candle row(s) with inconsistent OHLC ranges."
         )

@@ -2396,6 +2396,18 @@ def fetch_history_frame(  # noqa: C901
         df = df.iloc[-requested_count:]
     df = df.reset_index(drop=True)
 
+    # Retain evidence of rejected bars within the requested observation window.
+    # A normal gap in trading hours is not evidence of a dropped observation.
+    if df.attrs.get("invalid_candle_epochs") and len(df):
+        lower = float(df["time"].iloc[0])
+        upper = min(parsed_end.timestamp(), time.time()) if parsed_end else time.time()
+        if start and not resolved_end and len(df) == requested_count:
+            upper = float(df["time"].iloc[-1]) if include_incomplete else bar_close_epoch(df["time"].iloc[-1], timeframe)
+        df.attrs["invalid_candle_epochs"] = tuple(
+            epoch for epoch in df.attrs["invalid_candle_epochs"]
+            if lower < epoch <= upper and (include_incomplete or bar_close_epoch(epoch, timeframe) <= upper)
+        )
+
     spacing = _history_spacing_quality(df, timeframe=timeframe)
     if spacing is not None and not spacing["spacing_matches_timeframe"]:
         raise RuntimeError(

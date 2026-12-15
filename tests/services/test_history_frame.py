@@ -151,8 +151,19 @@ def test_bad_last_revision_cannot_restore_superseded_history(monkeypatch, bad_cl
     _install_ready_provider(monkeypatch, rates)
     frame = candles.fetch_history_frame("BTCUSD", "H1", 10, include_incomplete=True)
     assert base + 4 * 3600 not in frame["time"].tolist()
+    assert frame.attrs["invalid_candle_epochs"] == (base + 4 * 3600,)
     assert frame.attrs["history_quality"]["quality_rows_removed"] == 2
     assert len(frame) == 9
+
+
+def test_history_excludes_rejected_candles_outside_completed_window(monkeypatch):
+    base = pd.Timestamp("2024-01-01T00:00:00Z").timestamp()
+    rates = [_rate(base + i * 3600, 100 + i) for i in range(15)]
+    for index in (0, 9, 12, 13):
+        rates[index]["high"] = float("nan")
+    _install_ready_provider(monkeypatch, rates)
+    frame = candles.fetch_history_frame("BTCUSD", "H1", 8, as_of="2024-01-01T13:30:00Z")
+    assert frame.attrs["invalid_candle_epochs"] == (base + 9 * 3600, base + 12 * 3600)
 
 
 def test_fetch_history_frame_cleans_malformed_and_out_of_order_rows(monkeypatch):
