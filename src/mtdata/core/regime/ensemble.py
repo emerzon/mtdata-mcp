@@ -7,7 +7,7 @@ import numpy as np
 
 from .payload import _consolidate_payload
 from .smoothing import (
-    _canonicalize_regime_labels,
+    _canonicalize_fitted_states,
     _confirm_state_changes_causally,
 )
 from .summarize import (
@@ -349,16 +349,12 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         ensemble_state, min_regime_bars_val
     )
     valid_state = smoothed_state[valid_ensemble_mask]
-    valid_probs = ensemble_probs[valid_ensemble_mask]
-    valid_state, valid_probs, canon_meta = _canonicalize_regime_labels(
+    valid_state, ensemble_probs, canon_meta = _canonicalize_fitted_states(
         valid_state,
-        valid_probs,
+        ensemble_probs,
         x[valid_ensemble_mask],
     )
-    ensemble_state = np.full(ref_len, -1, dtype=int)
-    ensemble_probs = np.zeros((ref_len, n_states_ens))
     ensemble_state[valid_ensemble_mask] = valid_state
-    ensemble_probs[valid_ensemble_mask] = valid_probs
     smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
 
     # One available method can supply a state, but not cross-method agreement.
@@ -431,6 +427,7 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
             "voting": voting,
             "mean_agreement": mean_agreement,
             "alignment_mode": "return_quantile_centroids",
+            "centroid_index_by_state": canon_meta["native_order"],
             "shared_state_centroids": [
                 float(value) for value in target_centroids.tolist()
             ],

@@ -146,3 +146,14 @@ def test_mean_agreement_uses_only_overlapping_votes():
     result = _aggregate({"state": [0, 0, 1, 1]}, {"state": [-1, 0, 1, 0]})
     assert result["ensemble_health"]["agreement_bars"] == 3
     assert result["ensemble_info"]["mean_agreement"] == 0.8333
+
+
+def test_ensemble_preserves_dissent_when_confirmation_eliminates_a_state():
+    result = _aggregate(
+        {"state": [1, 1, 0, 1], "state_probabilities": [[0.1, 0.9]] * 2 + [[0.8, 0.2], [0.1, 0.9]]},
+        minimum=2, values=(1, 1, -1, 1),
+    )
+    assert result["series"]["state"] == [0, 0, 0, 0]
+    assert result["ensemble_info"]["centroid_index_by_state"] == [1, 0]
+    assert result["series"]["state_probabilities"][2] == [0.2, 0.8]
+    assert result["current_regime"]["regime_confidence"] == 0.725

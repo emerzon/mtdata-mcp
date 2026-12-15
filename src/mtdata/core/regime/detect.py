@@ -32,7 +32,7 @@ from .payload import (
     _summary_only_payload,
 )
 from .smoothing import (
-    _canonicalize_regime_labels,
+    _canonicalize_fitted_states,
     _confirm_state_changes_causally,
     _hard_state_probability_matrix,
     _normalize_state_probability_matrix,
@@ -1149,7 +1149,7 @@ def _detect_ms_ar(  # noqa: C901
         state, smoothing_meta = _confirm_state_changes_causally(
             np.asarray(raw_state, dtype=int), min_regime_bars_val
         )
-        state, probs, canon_meta = _canonicalize_regime_labels(
+        state, probs, canon_meta = _canonicalize_fitted_states(
             state,
             probs,
             x_model,
@@ -1418,28 +1418,21 @@ def _detect_hmm_or_gmm(  # noqa: C901
     state, smoothing_meta = _confirm_state_changes_causally(
         np.asarray(raw_state, dtype=int), min_regime_bars_val
     )
-    state, _, canon_meta = _canonicalize_regime_labels(
+    state, gamma_for_payload, canon_meta = _canonicalize_fitted_states(
         state,
-        None,
+        gamma_matrix,
         x,
     )
     smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
-    gamma_for_payload = gamma_matrix
     label_mapping = {
         int(old): int(new)
         for old, new in canon_meta.get("mapping", {}).items()
     }
     if label_mapping:
-        native_order = sorted(
-            range(len(mu)),
-            key=lambda old: label_mapping.get(old, len(label_mapping) + old),
-        )
+        native_order = canon_meta["native_order"]
         mu = mu[native_order]
         sigma = sigma[native_order]
         w = w[native_order]
-        # Retain posterior mass for fitted components that never won a bar.
-        # The same permutation must apply to parameters and probabilities.
-        gamma_for_payload = gamma_matrix[:, native_order]
     regime_params: Dict[str, Any] = {
         "mu": [float(v) for v in mu.tolist()],
         "sigma": [float(v) for v in sigma.tolist()],
@@ -1726,7 +1719,7 @@ def _detect_clustering(  # noqa: C901
     labels, smoothing_meta = _confirm_state_changes_causally(
         np.asarray(labels, dtype=int), min_regime_bars_val
     )
-    labels, valid_probs, canon_meta = _canonicalize_regime_labels(
+    labels, valid_probs, canon_meta = _canonicalize_fitted_states(
         labels,
         valid_probs,
         x[valid_mask],
@@ -2588,7 +2581,7 @@ def _detect_wavelet(  # noqa: C901
     labels, smoothing_meta = _confirm_state_changes_causally(
         np.asarray(labels, dtype=int), min_regime_bars_val
     )
-    labels, probs_valid, canon_meta = _canonicalize_regime_labels(
+    labels, probs_valid, canon_meta = _canonicalize_fitted_states(
         labels,
         probs_valid,
         x[valid_start:],

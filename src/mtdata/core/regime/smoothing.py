@@ -231,6 +231,24 @@ def _canonicalize_regime_labels(
     return new_state, new_probs, {"relabeled": True, "mapping": mapping_str}
 
 
+def _canonicalize_fitted_states(
+    state: np.ndarray,
+    probabilities: Optional[np.ndarray],
+    series: np.ndarray,
+) -> Tuple[np.ndarray, Optional[np.ndarray], Dict[str, Any]]:
+    """Relabel decoded states without conditioning on which components won a bar."""
+    labels, _, meta = _canonicalize_regime_labels(state, None, series)
+    if probabilities is None:
+        return labels, None, meta
+    mapping = {int(old): new for old, new in meta["mapping"].items()}
+    order = sorted(
+        range(probabilities.shape[1]),
+        key=lambda old: mapping.get(old, len(mapping) + old),
+    )
+    meta["native_order"] = order
+    return labels, probabilities[:, order] if mapping else probabilities, meta
+
+
 __all__ = [
     "_count_state_transitions",
     "_state_runs",
