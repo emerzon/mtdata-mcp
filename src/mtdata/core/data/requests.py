@@ -29,6 +29,7 @@ from ...shared.schema import (
     reject_removed_field,
 )
 from ...utils.coercion import coerce_finite_float, parse_mt5_uint64, split_top_level_csv
+from ...utils.time import MAX_TRADING_MINUTES_BACK
 
 _INDICATOR_FORMAT_HELP = (
     "Prefer compact CLI specs like 'rsi(14),macd(12,26,9)' "
@@ -549,20 +550,40 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
         return reject_removed_field(values, field_name="output_mode", replacement="detail")
 
 
-class WaitEventWindow(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+WAIT_EVENT_MAX_TICKS = 100_000
+
+
+class _WaitInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    @field_validator(
+        "value", "level", "lower", "upper", "threshold_value", "distance", "tolerance", "confirm_ticks",
+        "max_wait_seconds", "poll_interval_seconds", "buffer_seconds", mode="before", check_fields=False,
+    )
+    @classmethod
+    def _reject_boolean_number(cls, value: Any, info: ValidationInfo) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(f"{info.field_name} cannot be a boolean.")
+        return value
+
+
+class WaitEventWindow(_WaitInput):
 
     kind: Literal["minutes", "ticks"] = "minutes"
-    value: float = Field(5.0, gt=0.0)
+    value: float = Field(5.0, gt=0.0, description="Whole ticks or minutes (minimum one millisecond).")
 
     @field_validator("value")
     @classmethod
-    def _validate_value(cls, value: float) -> float:
-        return _validate_positive_float(value, "window.value")
+    def _validate_value(cls, value: float, info: ValidationInfo) -> float:
+        if info.data.get("kind") == "ticks":
+            if not value.is_integer() or value > WAIT_EVENT_MAX_TICKS:
+                raise ValueError(f"Tick windows require a whole number of ticks up to {WAIT_EVENT_MAX_TICKS}.")
+        elif value < 1 / 60_000 or value > MAX_TRADING_MINUTES_BACK:
+            raise ValueError("Minute windows must be between one millisecond and 20 years.")
+        return value
 
 
-class _WaitAccountEventBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class _WaitAccountEventBase(_WaitInput):
 
     symbol: Optional[str] = None
     order_ticket: Optional[int] = None
@@ -579,8 +600,7 @@ class _WaitAccountEventBase(BaseModel):
         return parse_mt5_uint64(value, name=name, allow_zero=name == "magic")
 
 
-class CandleCloseEventSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class CandleCloseEventSpec(_WaitInput):
 
     type: Literal["candle_close"] = "candle_close"
     timeframe: Optional[TimeframeLiteral] = None
@@ -620,8 +640,7 @@ class SlHitEventSpec(_WaitAccountEventBase):
     type: Literal["sl_hit"] = "sl_hit"
 
 
-class _WaitMarketStatEventBase(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class _WaitMarketStatEventBase(_WaitInput):
 
     symbol: Optional[str] = None
     window: WaitEventWindow = Field(default_factory=WaitEventWindow)
@@ -668,8 +687,7 @@ class RangeExpansionEventSpec(_WaitMarketStatEventBase):
     price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
 
 
-class PriceTouchLevelEventSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PriceTouchLevelEventSpec(_WaitInput):
 
     type: Literal["price_touch_level"] = "price_touch_level"
     symbol: Optional[str] = None
@@ -684,8 +702,7 @@ class PriceTouchLevelEventSpec(BaseModel):
         return _validate_non_negative_default_zero(value, "tolerance")
 
 
-class PriceBreakLevelEventSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PriceBreakLevelEventSpec(_WaitInput):
 
     type: Literal["price_break_level"] = "price_break_level"
     symbol: Optional[str] = None
@@ -693,7 +710,7 @@ class PriceBreakLevelEventSpec(BaseModel):
     price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
     direction: Literal["up", "down", "either"] = "either"
     tolerance: float = Field(0.0, ge=0.0)
-    confirm_ticks: int = Field(1, ge=1)
+    confirm_ticks: int = Field(1, ge=1, lt=WAIT_EVENT_MAX_TICKS)
 
     @field_validator("tolerance")
     @classmethod
@@ -701,8 +718,7 @@ class PriceBreakLevelEventSpec(BaseModel):
         return _validate_non_negative_default_zero(value, "tolerance")
 
 
-class PriceEnterZoneEventSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PriceEnterZoneEventSpec(_WaitInput):
 
     type: Literal["price_enter_zone"] = "price_enter_zone"
     symbol: Optional[str] = None

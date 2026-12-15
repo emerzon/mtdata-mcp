@@ -14,7 +14,7 @@ from typing import (
     Optional,
 )
 
-from mtdata.core.data.requests import WaitEventWindow
+from mtdata.core.data.requests import WAIT_EVENT_MAX_TICKS, WaitEventWindow
 from mtdata.utils.coercion import coerce_finite_float as _finite_number
 from mtdata.utils.coercion import parse_mt5_uint64
 from mtdata.utils.mt5 import _to_server_query_dt
@@ -29,7 +29,7 @@ _MARKET_ESTIMATED_SECONDS_PER_TICK = 2.0
 
 _MARKET_BUFFER_EXTRA_TICKS = 32
 
-_MARKET_TICK_RETENTION_MAX_TICKS = 100_000
+_MARKET_TICK_RETENTION_MAX_TICKS = WAIT_EVENT_MAX_TICKS
 _MAX_TICK_SECONDS = datetime.max.replace(tzinfo=timezone.utc, microsecond=0).timestamp()
 
 def _build_market_state(

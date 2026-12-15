@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.use_cases import run_wait_event
 from mtdata.core.data.wait_events import account, loop, market, ticks
+from mtdata.core.data.wait_events.compile import _compile_request
 
 
 @pytest.mark.parametrize("fields", [
@@ -241,3 +242,24 @@ def test_wait_account_filters_match_exact_broker_identifiers_only(key):
         with pytest.raises(ValidationError):
             WaitEventRequest(max_wait_seconds=1, watch_for=[event], **{key: bad})
         assert ticks._row_int({key: bad}, key) is None
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "price_enter_zone", "lower": float("nan"), "upper": 4},
+    {"type": "price_touch_level", "level": float("inf")},
+    {"type": "price_break_level", "level": 4, "confirm_ticks": True},
+    {"type": "volume_spike", "threshold_value": True},
+    {"type": "volume_spike", "threshold_value": 2, "window": {"kind": "ticks", "value": 1.5}},
+    {"type": "volume_spike", "threshold_value": 2, "window": {"kind": "minutes", "value": 1e-9}},
+])
+def test_impossible_or_ambiguous_watch_specs_fail_validation(event):
+    with pytest.raises(ValidationError):
+        WaitEventRequest(watch_for=[event], max_wait_seconds=1)
+
+
+def test_tick_drought_cannot_be_measured_over_a_fixed_count_of_ticks():
+    request = WaitEventRequest(symbol="TEST", max_wait_seconds=1, watch_for=[{
+        "type": "tick_count_drought", "window": {"kind": "ticks", "value": 5},
+        "baseline_window": {"kind": "ticks", "value": 10},
+    }])
+    assert "requires a minutes window" in _compile_request(request, started_at_utc=datetime.now(timezone.utc))["error"]

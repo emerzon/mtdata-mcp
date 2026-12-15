@@ -12,6 +12,7 @@ from typing import (
 )
 
 from mtdata.core.data.requests import (
+    WAIT_EVENT_MAX_TICKS,
     CandleCloseEventSpec,
     OrderCancelledEventSpec,
     OrderCreatedEventSpec,
@@ -158,9 +159,9 @@ def _compile_watch_event(spec: Any, *, request: WaitEventRequest) -> Dict[str, A
             request=request,
             required_tick_count=_required_tick_count_for_price_change(spec),
         )
-    if isinstance(spec, (VolumeSpikeEventSpec, TickCountSpikeEventSpec)):
+    if isinstance(spec, (VolumeSpikeEventSpec, TickCountSpikeEventSpec, TickCountDroughtEventSpec)):
         extra = {
-            "source": "tick_count" if isinstance(spec, TickCountSpikeEventSpec) else str(spec.source),
+            "source": str(spec.source) if isinstance(spec, VolumeSpikeEventSpec) else "tick_count",
         }
         compiled = _compile_window_metric_event(
             spec,
@@ -180,7 +181,7 @@ def _compile_watch_event(spec: Any, *, request: WaitEventRequest) -> Dict[str, A
                 )
             }
         return compiled
-    if isinstance(spec, (SpreadSpikeEventSpec, TickCountDroughtEventSpec, RangeExpansionEventSpec)):
+    if isinstance(spec, (SpreadSpikeEventSpec, RangeExpansionEventSpec)):
         extra: Dict[str, Any] = {}
         if hasattr(spec, "price_source"):
             extra["price_source"] = str(spec.price_source)
@@ -225,6 +226,8 @@ def _compile_window_metric_event(
     event_type = str(spec.type)
     if not symbol:
         return {"error": f"{event_type} events require symbol at the event or request level."}
+    if required_tick_count > WAIT_EVENT_MAX_TICKS:
+        return {"error": f"{event_type} windows exceed the {WAIT_EVENT_MAX_TICKS}-tick retention limit."}
     if (
         spec.threshold_mode in {"ratio_to_baseline", "zscore"}
         and str(spec.baseline_window.kind) != str(spec.window.kind)
