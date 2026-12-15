@@ -5,7 +5,6 @@ import math
 import threading
 import time as _stdlib_time
 from datetime import datetime, timedelta, timezone
-from numbers import Real
 from typing import Any, Callable, Dict, List, Optional, TypedDict, Union
 
 from ...bootstrap.settings import mt5_config, trade_guardrails_config
@@ -27,6 +26,7 @@ from .safety import (
     _estimate_order_risk_currency,
     _guardrail_snapshot,
     _resolve_existing_symbol_net,
+    account_number,
     assess_margin_stress,
     assess_new_exposure_allowed,
     evaluate_trade_guardrails,
@@ -682,25 +682,8 @@ def _assess_order_account_state(
             block,
         )
 
-    numeric_margin_fields = {
-        field: getattr(account_info, field, None)
-        for field in ("equity", "margin", "margin_free", "margin_level")
-    }
-    has_concrete_margin_data = any(
-        isinstance(value, Real) and not isinstance(value, bool)
-        for value in numeric_margin_fields.values()
-    )
-    margin_stress = (
-        assess_margin_stress(account_info)
-        if has_concrete_margin_data
-        else {"status": "unknown", "reasons": []}
-    )
-    margin_free = (
-        validation._safe_float_attr(account_info, "margin_free", None)
-        if isinstance(numeric_margin_fields["margin_free"], Real)
-        and not isinstance(numeric_margin_fields["margin_free"], bool)
-        else None
-    )
+    margin_stress = assess_margin_stress(account_info)
+    margin_free = account_number(account_info, "margin_free")
     broker_trade_allowed = coerce_optional_bool(
         getattr(account_info, "trade_allowed", None)
     )
@@ -718,20 +701,29 @@ def _assess_order_account_state(
                 preflight = None
     if not isinstance(preflight, dict):
         preflight = {}
+    # A legacy gateway may supply only execution_ready. An explicitly unknown
+    # strict flag cannot be overridden by the less restrictive flag.
+    ready = preflight.get("execution_ready_strict", preflight.get("execution_ready"))
+    if preflight.get("execution_blockers") or preflight.get("execution_ready") is False:
+        ready = False
     actionable_trade_allowed, trade_allowed_basis, _ = assess_new_exposure_allowed(
         broker_trade_allowed=broker_trade_allowed,
         margin_status=margin_stress.get("status"),
-        execution_ready_strict=preflight.get("execution_ready_strict"),
-        execution_ready_fallback=preflight.get("execution_ready"),
+        execution_ready_strict=ready,
     )
     blockers: List[str] = []
     if broker_trade_allowed is False:
         blockers.append("account_trading_disabled")
+    elif broker_trade_allowed is None:
+        blockers.append("account_trading_unverified")
+    elif ready is not True:
+        blockers.append("execution_not_ready")
     if margin_free is not None and margin_free <= 0:
         blockers.append("no_free_margin")
     if margin_stress.get("status") == "critical":
         blockers.append("critical_margin_stress")
-    blockers = list(dict.fromkeys(blockers))
+    elif margin_stress.get("status") == "unknown":
+        blockers.append("margin_state_unverified")
 
     account_state: Dict[str, Any] = {
         "margin_free": margin_free,
@@ -763,6 +755,9 @@ def _assess_order_account_state(
     }
     if preflight:
         block["preflight"] = preflight
+        guidance = common._build_trade_preflight_guidance(preflight)
+        if guidance:
+            block.update(hint=guidance[0], next_steps=guidance)
     return account_info, account_state, block
 
 
@@ -773,22 +768,11 @@ def _prepare_order_symbol_context(
     volume: float,
     defer_margin_block: bool = False,
 ) -> tuple[Optional[_OrderSymbolContext], Optional[Dict[str, Any]]]:
-    preflight = mt5.build_trade_preflight()
-    if not preflight.get("execution_ready_strict", preflight.get("execution_ready", True)):
-        guidance = common._build_trade_preflight_guidance(preflight)
-        return None, {
-            "error": "Trading not ready in MT5 terminal/account preflight.",
-            "preflight": preflight,
-            "hint": guidance[0] if guidance else None,
-            "next_steps": guidance,
-        }
-
-    account_info, _account_state, account_state_block = _assess_order_account_state(
-        mt5,
-        preflight=preflight,
-    )
-    if account_state_block is not None and not defer_margin_block:
-        return None, account_state_block
+    account_info, _account_state, account_state_block = _assess_order_account_state(mt5)
+    if account_state_block is not None:
+        blockers = set(account_state_block["blockers"])
+        if not defer_margin_block or blockers - {"no_free_margin", "critical_margin_stress"}:
+            return None, account_state_block
 
     symbol_info = mt5.symbol_info(symbol)
     if symbol_info is None:

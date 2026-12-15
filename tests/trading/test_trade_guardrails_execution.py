@@ -54,11 +54,17 @@ def mock_mt5():
     mt5.TRADE_RETCODE_DONE = 10009
     mt5.retcode_name = lambda retcode: {10009: "TRADE_RETCODE_DONE"}.get(retcode, str(retcode))
     mt5.account_info = lambda: SimpleNamespace(
+        trade_allowed=True,
+        trade_expert=True,
         equity=10000.0,
         balance=10000.0,
+        margin=1000.0,
         margin_free=9000.0,
         profit=0.0,
         margin_level=500.0,
+    )
+    mt5.terminal_info = lambda: SimpleNamespace(
+        trade_allowed=True, tradeapi_disabled=False, connected=True,
     )
     mt5.positions_get = lambda *args, **kwargs: []
     mt5.symbol_info = lambda symbol: SimpleNamespace(

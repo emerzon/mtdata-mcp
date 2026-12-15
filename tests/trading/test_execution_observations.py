@@ -47,6 +47,28 @@ def test_strict_preflight_requires_verified_binary_permissions(section, field, i
     assert "could not be verified" in result["execution_blockers"][0]
 
 
+@pytest.mark.parametrize("preflight,changes,reason", [
+    ({}, {}, "execution_not_ready"),
+    ({"execution_ready_strict": "false"}, {}, "execution_not_ready"),
+    ({"execution_ready_strict": None, "execution_ready": True}, {}, "execution_not_ready"),
+    ({"execution_ready_strict": True, "execution_blockers": ["offline"]}, {}, "execution_not_ready"),
+    ({"execution_ready_strict": True}, {"trade_allowed": 2}, "account_trading_unverified"),
+    ({"execution_ready_strict": True}, {"margin_free": True}, "margin_state_unverified"),
+    ({"execution_ready_strict": True}, {"margin": None}, "margin_state_unverified"),
+])
+def test_order_preflight_blocks_unverified_readiness_before_symbol_lookup(preflight, changes, reason):
+    account = SimpleNamespace(**{"trade_allowed": True, "equity": 100., "margin": 0., "margin_free": 100., **changes})
+    broker = SimpleNamespace(
+        account_info=Mock(return_value=account), build_trade_preflight=Mock(return_value=preflight),
+        symbol_info=Mock(),
+    )
+    context, error = orders._prepare_order_symbol_context(broker, symbol="EURUSD", volume=.1, defer_margin_block=True)
+    assert context is None and reason in error["blockers"]
+    broker.build_trade_preflight.assert_called_once_with(account_info=account)
+    broker.account_info.assert_called_once()
+    broker.symbol_info.assert_not_called()
+
+
 @pytest.mark.parametrize("code,message", [
     (10012, "Timeout"), (10012, "Invalid comment"), (10016, "Invalid stops"),
     (10013, "Invalid volume"), (10013, "Invalid price; comment accepted"),
