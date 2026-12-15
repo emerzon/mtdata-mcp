@@ -120,3 +120,14 @@ def test_catalog_and_execution_agree_when_a_backend_is_unavailable(monkeypatch, 
         assert not np.allclose(denoise_series(values, name), values)
     with pytest.raises(RuntimeError, match="requires"):
         denoise_series(values, name, causality="zero_phase")
+
+
+@pytest.mark.parametrize("spec", [
+    {"method": "kalman", "r": 2, "measurement_var": 1},
+    {"method": "kalman", "q": 2, "params": {"process_var": 1}},
+    {"method": "rls", "params": {"lambda": 0.95, "lam": 0.99}},
+    {"method": "vmd", "K": 2, "k": 3, "causality": "zero_phase"},
+])
+def test_conflicting_filter_aliases_are_not_order_dependent(spec):
+    with pytest.raises(DenoiseParameterError, match="only one"):
+        normalize_denoise_spec(spec)

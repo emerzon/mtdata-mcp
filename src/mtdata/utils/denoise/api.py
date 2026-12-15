@@ -725,11 +725,6 @@ def _normalize_denoise_param_aliases(
     aliases = {"kalman": {"q": "process_var", "r": "measurement_var"},
                "kalman_robust": {"q": "process_var", "r": "measurement_var"},
                "vmd": {"K": "k"}, "rls": {"lam": "lambda_"}}.get(method, {})
-    for alias, canonical in aliases.items():
-        if alias in out:
-            out[canonical] = out.pop(alias)
-    if "lambda" not in out:
-        return out
     target = {
         "hp": "lamb",
         "l1_trend": "lamb",
@@ -737,8 +732,14 @@ def _normalize_denoise_param_aliases(
         "tv": "weight",
         "rls": "lambda_",
     }.get(method)
-    if target is not None:
-        out[target] = out.pop("lambda")
+    if target:
+        aliases["lambda"] = target
+    for alias, canonical in aliases.items():
+        if alias not in out:
+            continue
+        if canonical in out:
+            raise DenoiseParameterError(method, canonical, values, f"specify only one of {canonical} and {alias}")
+        out[canonical] = out.pop(alias)
     return out
 
 
@@ -800,12 +801,12 @@ def normalize_denoise_spec(spec: Any, default_when: str = 'pre_ti') -> Optional[
                 method,
                 str(out.get("causality") or "causal"),
             )
-        params = _normalize_denoise_param_aliases(method, top_level_params)
         supplied_params = out.get('params')
         if supplied_params is not None and not isinstance(supplied_params, dict):
             raise DenoiseParameterError(method, 'params', supplied_params, 'a parameter object')
-        if isinstance(supplied_params, dict):
-            params.update(_normalize_denoise_param_aliases(method, supplied_params))
+        # Preserve same-key nested overrides, then resolve aliases once so
+        # conflicting spellings cannot silently replace each other.
+        params = {**top_level_params, **(supplied_params or {})}
         out['method'] = method
         out['params'] = _validated_denoise_params(method, params)
         if 'columns' in out:
