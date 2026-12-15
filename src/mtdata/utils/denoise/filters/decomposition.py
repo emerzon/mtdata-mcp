@@ -21,7 +21,7 @@ try:
 except Exception:
     _VMD = None  # type: ignore
 
-from ..base import _series_like, register_filter
+from ..base import DenoiseExecutionError, _series_like, register_filter
 
 _SSA_DEFAULT_MAX_WINDOW = 256
 
@@ -134,6 +134,20 @@ def _denoise_ssa_series(
     return _series_like(s, y)
 
 
+def _observed_modes(raw: Any, length: int, method: str, *, count: Optional[int] = None) -> np.ndarray:
+    """Require a real, sample-aligned matrix before selecting or summing modes."""
+    modes = np.asarray(raw)
+    if modes.ndim == 1:
+        modes = modes[None, :]
+    if modes.ndim != 2 or not modes.size or modes.dtype.kind not in "fiu" or not np.isfinite(modes).all():
+        raise DenoiseExecutionError(f"{method} did not return finite real modes.")
+    if count is not None and modes.shape == (length, count) and length != count:
+        modes = modes.T
+    if modes.shape[1] != length or (count is not None and modes.shape[0] != count):
+        raise DenoiseExecutionError(f"{method} returned incompatible mode dimensions {modes.shape}.")
+    return modes.astype(float, copy=False)
+
+
 def _vmd_denoise(  # noqa: C901
     x: np.ndarray,
     alpha: float,
@@ -149,16 +163,11 @@ def _vmd_denoise(  # noqa: C901
     if _VMD is None:
         return x
     k_val = max(1, int(k))
-    u, _, omega = _VMD(x, float(alpha), float(tau), k_val, int(dc), int(init), float(tol))
-    if u is None:
-        return x
-    modes = np.atleast_2d(u)
-    if modes.shape[0] == len(x) and modes.shape[1] != len(x):
-        modes = modes.T
-        if omega is not None:
-            omega_arr = np.atleast_2d(omega)
-            if omega_arr.shape[0] == len(x) and omega_arr.shape[1] != len(x):
-                omega = omega_arr.T
+    # vmdpy discards the last sample of odd-length inputs. Extend the
+    # boundary before decomposition, then discard only that extension.
+    working = np.pad(x, (0, 1), mode="edge") if len(x) % 2 else x
+    u, _, omega = _VMD(working, float(alpha), float(tau), k_val, int(dc), int(init), float(tol))
+    modes = _observed_modes(u, len(working), "VMD", count=k_val)[:, :len(x)]
     idx_all = list(range(modes.shape[0]))
     keep_modes = _coerce_mode_indices(keep_modes)
     drop_modes = _coerce_mode_indices(drop_modes)
@@ -211,14 +220,7 @@ def _vmd_denoise(  # noqa: C901
         idx_sel = [i for i in idx_all if i not in drop_set]
     if not idx_sel:
         idx_sel = idx_all
-    y = np.asarray(modes[idx_sel].sum(axis=0), dtype=float).reshape(-1)
-    if y.size != len(x):
-        alt = np.asarray(modes[idx_sel].sum(axis=1), dtype=float).reshape(-1)
-        if alt.size == len(x):
-            y = alt
-    if y.size != len(x):
-        return x
-    return y
+    return modes[idx_sel].sum(axis=0)
 
 
 @register_filter('vmd')
@@ -296,7 +298,7 @@ def _denoise_emd_family_series(
         if random_state is not None:
             ensemble.noise_seed(int(random_state))
         imfs = getattr(ensemble, method)(xnp, max_imf=k)
-    imfs = np.atleast_2d(imfs)
+    imfs = _observed_modes(imfs, len(xnp), method)
     resid = xnp - imfs.sum(axis=0)
     k_all = list(range(imfs.shape[0]))
     keep_imfs = _coerce_mode_indices(params.get('keep_imfs'))
