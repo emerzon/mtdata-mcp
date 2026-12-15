@@ -5,8 +5,9 @@ from unittest.mock import Mock
 import pytest
 
 from mtdata.core.trading import comments, common, execution, orders, validation
+from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
 from mtdata.core.trading.requests import TradeCloseRequest
-from mtdata.core.trading.use_cases.close import _run_trade_close_once
+from mtdata.core.trading.use_cases.close import _run_trade_close_once, run_trade_close
 
 
 @pytest.mark.parametrize("code", [10009.1, "10009.000000000000000001", float("inf"), True, None])
@@ -164,3 +165,28 @@ def test_requote_rechecks_guardrails_at_new_price(monkeypatch):
     assert result["error"] == "risk limit exceeded"
     assert [call.kwargs["entry_price"] for call in guard.call_args_list] == [101., 104.]
     broker.order_send.assert_called_once()
+
+
+@pytest.mark.parametrize("child", [
+    {"ambiguous": True, "error": "timeout"},
+    {"success": False, "execution_status": "queued"},
+    {"success": False, "execution_status": "partial", "filled_volume": .01},
+])
+def test_all_exposure_retains_unfinished_sends_across_replay(tmp_path, child):
+    request = TradeCloseRequest(
+        magic=3, target="all_exposure", dry_run=False, confirm_close_all=True, idempotency_key="bulk",
+    )
+    close = Mock(return_value={"success": False, "closed_count": 0, "results": [child]})
+    cancel = Mock(return_value={"cancelled_count": 0})
+
+    def invoke():
+        return run_trade_close(
+            request, close_positions=close, cancel_pending=cancel,
+            idempotency_store=SQLiteIdempotencyStore(tmp_path / "outcomes.db"),
+        )
+
+    first = invoke()
+    assert first["success"] is False and first["order_sent"] is True
+    assert invoke()["duplicate"] is True
+    close.assert_called_once()
+    cancel.assert_called_once()

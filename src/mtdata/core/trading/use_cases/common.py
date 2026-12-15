@@ -407,6 +407,27 @@ def _shape_trade_place_preview(
     return out
 
 
+def _has_submission_evidence(result: Any) -> bool:
+    """Look through bulk close legs even when no child reported completion."""
+    if not isinstance(result, dict) or result.get("dry_run") or result.get("no_action"):
+        return False
+    if (
+        result.get("order_sent") is True
+        or result.get("ambiguous") is True
+        or result.get("error_code") == "order_send_ambiguous"
+        or result.get("execution_status") in ("queued", "partial", "complete")
+        or result.get("retcode") is not None
+    ):
+        return True
+    rows = result.get("results")
+    if isinstance(rows, list) and any(_has_submission_evidence(row) for row in rows):
+        return True
+    return any(
+        _has_submission_evidence(result.get(key))
+        for key in ("closed_positions", "cancelled_pending_orders")
+    )
+
+
 def _attach_trade_attempt_markers(
     result: Dict[str, Any],
     *,
@@ -421,14 +442,14 @@ def _attach_trade_attempt_markers(
         out.setdefault("order_sent", False)
         return out
     if out.get("order_sent") is None:
-        if out.get("no_action") is True or out.get("success") is False:
-            sent = False
-        elif out.get("ambiguous") is True:
+        if _has_submission_evidence(out):
             sent = True
+        elif out.get("no_action") is True or out.get("success") is False:
+            sent = False
         else:
             sent = out.get("success") is True or any(
                 out.get(key) is not None
-                for key in ("retcode", "deal", "order", "position_ticket")
+                for key in ("deal", "order", "position_ticket")
             )
         out["order_sent"] = bool(sent)
     out.setdefault("would_send_order", bool(out.get("order_sent")))
@@ -671,9 +692,7 @@ def _should_persist_idempotency_outcome(result: Any) -> bool:
         return False
     if result.get("duplicate"):
         return True
-    if result.get("ambiguous") or result.get("error_code") == "order_send_ambiguous":
-        return True
-    if result.get("order_sent") is True:
+    if _has_submission_evidence(result):
         return True
     if infer_result_success(result):
         return True
@@ -693,11 +712,7 @@ def _should_persist_idempotency_outcome(result: Any) -> bool:
         for nested in nested_results:
             if not isinstance(nested, dict):
                 continue
-            if (
-                nested.get("ambiguous") is True
-                or nested.get("error_code") == "order_send_ambiguous"
-                or infer_result_success(nested)
-            ):
+            if infer_result_success(nested):
                 return True
     for key in (
         "deal",
