@@ -243,22 +243,36 @@ _DENOISE_METHOD_CAUSALITY_SUPPORT = {
 }
 
 
-def _as_column_selection(cols: Any) -> Any:
+def _as_column_selection(cols: Any, *, method: str = "filter") -> Any:
     """Return a known alias string or a list of concrete column names."""
     if cols is None:
         return list(_DENOISE_BASE_DEFAULTS["columns"])
     if isinstance(cols, str):
-        key = cols.strip().lower()
-        if key in _COLUMN_ALIASES:
-            return key
-        parts = [part.strip() for part in cols.replace(",", " ").split() if part.strip()]
-        return parts if parts else list(_DENOISE_BASE_DEFAULTS["columns"])
-    if isinstance(cols, (list, tuple, set)):
-        values = [str(part).strip() for part in cols if str(part).strip()]
-        if len(values) == 1 and values[0].lower() in _COLUMN_ALIASES:
-            return values[0].lower()
-        return values if values else list(_DENOISE_BASE_DEFAULTS["columns"])
-    return list(_DENOISE_BASE_DEFAULTS["columns"])
+        values = cols.replace(",", " ").split()
+    elif isinstance(cols, (list, tuple, set)) and all(isinstance(part, str) for part in cols):
+        values = [part.strip() for part in cols]
+    else:
+        values = []
+    if not values or not all(values):
+        raise DenoiseParameterError(method, "columns", cols, "one or more nonempty column names")
+    if len(values) == 1 and values[0].lower() in _COLUMN_ALIASES:
+        return values[0].lower()
+    return values
+
+
+def _normalize_pipeline(method: str, spec: Dict[str, Any]) -> None:
+    when = str(spec["when"]).strip().lower()
+    if when not in {"pre_ti", "post_ti"}:
+        raise DenoiseParameterError(method, "when", spec["when"], "pre_ti or post_ti")
+    spec["when"] = when
+    keep = spec["keep_original"]
+    if not isinstance(keep, bool):
+        if not isinstance(keep, str) or keep.strip().lower() not in {"true", "false"}:
+            raise DenoiseParameterError(method, "keep_original", keep, "true or false")
+        spec["keep_original"] = keep.strip().lower() == "true"
+    if not isinstance(spec["suffix"], str) or not spec["suffix"].strip():
+        raise DenoiseParameterError(method, "suffix", spec["suffix"], "a nonempty suffix")
+    spec["columns"] = _as_column_selection(spec["columns"], method=method)
 
 
 def _resolve_dataframe_column(df: pd.DataFrame, name: str) -> Optional[str]:
@@ -809,8 +823,7 @@ def normalize_denoise_spec(spec: Any, default_when: str = 'pre_ti') -> Optional[
         params = {**top_level_params, **(supplied_params or {})}
         out['method'] = method
         out['params'] = _validated_denoise_params(method, params)
-        if 'columns' in out:
-            out['columns'] = _as_column_selection(out.get('columns'))
+        _normalize_pipeline(method, out)
         return out
     # String method name
     try:

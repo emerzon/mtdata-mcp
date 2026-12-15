@@ -131,3 +131,20 @@ def test_catalog_and_execution_agree_when_a_backend_is_unavailable(monkeypatch, 
 def test_conflicting_filter_aliases_are_not_order_dependent(spec):
     with pytest.raises(DenoiseParameterError, match="only one"):
         normalize_denoise_spec(spec)
+
+
+@pytest.mark.parametrize("setting", [
+    {"when": "typo"}, {"columns": []}, {"columns": ", "}, {"columns": ["open", ""]},
+    {"columns": False}, {"suffix": " "}, {"keep_original": "nope"}, {"keep_original": 2},
+])
+def test_malformed_pipeline_settings_cannot_fall_back_to_another_target(setting):
+    with pytest.raises(DenoiseParameterError):
+        normalize_denoise_spec({"method": "ema", **setting})
+
+
+def test_string_false_overwrites_the_intended_column_only():
+    frame = pd.DataFrame({"open": [1., 3., 2.], "close": [10., 9., 11.]})
+    added = apply_denoise(frame, {"method": "ema", "columns": "open", "keep_original": "false", "alpha": 0.5})
+    assert added == []
+    assert frame.open.tolist() == [1., 2., 2.]
+    assert frame.close.tolist() == [10., 9., 11.]
