@@ -327,9 +327,9 @@ def rank_relative_strength(  # noqa: C901
         if request.universe == "visible" and not visible and not explicit:
             continue
         selected.append(name)
-    candidate_symbols = [
+    candidate_symbols = list(dict.fromkeys(
         symbol for symbol in selected if symbol != benchmark_symbol
-    ][:request.max_symbols]
+    ))[:request.max_symbols]
     requested_candidates = {available_names[key] for key in explicit & available_names.keys() if key != benchmark_key}
     omitted_explicit = sorted(requested_candidates - set(candidate_symbols))
     if omitted_explicit:

@@ -101,6 +101,16 @@ def test_broker_suffix_and_external_factor_do_not_consume_a_candidate_slot():
     assert {row["symbol"] for row in result["rankings"]} == {"GBPUSD.pro", "USDJPY.pro"}
 
 
+def test_repeated_catalog_rows_do_not_consume_candidate_slots():
+    gateway = HistoricalGateway()
+    catalog = gateway.symbols_get()
+    gateway.symbols_get = lambda: [catalog[0], *catalog]
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,GBPUSD", as_of="2025-01-15T12:00:00Z", max_symbols=2, detail="full",
+    ), gateway)
+    assert {row["symbol"] for row in result["rankings"]} == {"EURUSD", "GBPUSD"}
+
+
 def test_rank_stability_replays_each_past_fit_without_the_latest_shock():
     gateway = HistoricalGateway()
     frame = gateway.frames["EURUSD"]
