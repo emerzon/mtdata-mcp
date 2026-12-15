@@ -73,7 +73,7 @@ def test_cleanup_reports_each_failed_removal_and_preserves_successful_ones(monke
     store = Mock(ttl_seconds=86400)
     store.list_models.return_value = [SimpleNamespace(model_id=name, method="m") for name in ("c", "a", "b")]
     store.describe_model.return_value = {"expired": True}
-    store.delete.side_effect = [False, OSError("busy"), True]
+    store.delete.side_effect = [False, RuntimeError("lock unavailable"), True]
     monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
     result = unwrap(tasks.forecast_models_cleanup)(tasks.ForecastModelsCleanupRequest(dry_run=False))
     assert result["error_code"] == "forecast_models_cleanup_incomplete"
@@ -81,3 +81,22 @@ def test_cleanup_reports_each_failed_removal_and_preserves_successful_ones(monke
     assert result["details"]["not_deleted"] == ["a", "b"]
     assert result["deleted"] == 1
     assert [row["deleted"] for row in result["models"]] == [False, False, True]
+
+
+@pytest.mark.parametrize("days, unknown", [
+    (0, {}), (0, {"idle_seconds": float("inf")}), (0, {"idle_seconds": False}),
+    (0, {"idle_seconds": "bad"}), (None, {"expired": "false"}), (None, OSError("busy")),
+])
+def test_cleanup_requires_observed_age_or_expiration(monkeypatch, days, unknown):
+    store = Mock(ttl_seconds=86400)
+    store.list_models.return_value = [SimpleNamespace(model_id=name, method="m") for name in ("a", "b")]
+    store.describe_model.side_effect = [unknown, {"idle_seconds": 0, "expired": True}]
+    store.delete.return_value = True
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    result = unwrap(tasks.forecast_models_cleanup)(
+        tasks.ForecastModelsCleanupRequest(dry_run=False, older_than_days=days)
+    )
+    assert result["success"] is False
+    assert result["unverified_examples"] == ["a"]
+    assert result["matched"] == result["deleted"] == 1
+    assert store.delete.call_args.args[0] == "b"

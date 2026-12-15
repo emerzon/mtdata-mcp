@@ -275,6 +275,7 @@ class ForecastModelsCleanupRequest(BaseModel):
     older_than_days: Optional[float] = Field(
         None,
         ge=0.0,
+        allow_inf_nan=False,
         description="Delete models idle for at least this many days. Omit to use the store TTL.",
     )
     method: Optional[str] = Field(None, description="Optional method filter.")
@@ -1641,7 +1642,8 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
     """Preview or delete stale stored forecast models.
 
     Candidate output is deterministically paged with ``limit`` and ``offset``;
-    a non-dry-run cleanup deletes exactly the IDs returned by the same page.
+    a non-dry-run cleanup targets only the IDs returned by that page.
+    Unverified ages are skipped and reported separately.
     """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(request.detail)
@@ -1654,15 +1656,26 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
             ]
         generated_at = time.time()
         matches = []
+        unverified = []
         for handle in handles:
-            info = store.describe_model(handle)
-            if request.older_than_days is None:
-                matched = bool(info.get("expired"))
-                reason = "expired_by_ttl"
-            else:
-                idle_seconds = float(info.get("idle_seconds") or 0.0)
-                matched = idle_seconds >= float(request.older_than_days) * 86400.0
-                reason = "idle_age"
+            try:
+                info = store.describe_model(handle, include_size=detail_mode == "full")
+                if not isinstance(info, dict):
+                    raise ValueError("Missing model description")
+                if request.older_than_days is None:
+                    matched = info.get("expired")
+                    if not isinstance(matched, bool):
+                        raise ValueError("Unknown TTL status")
+                    reason = "expired_by_ttl"
+                else:
+                    idle = info.get("idle_seconds")
+                    if isinstance(idle, bool) or not 0 <= float(idle) < math.inf:
+                        raise ValueError("Invalid model idle age")
+                    matched = float(idle) >= request.older_than_days * 86400.0
+                    reason = "idle_age"
+            except (OSError, RuntimeError, TypeError, ValueError, OverflowError):
+                unverified.append(handle.model_id)
+                continue
             if not matched:
                 continue
             row: Dict[str, Any] = {
@@ -1695,7 +1708,7 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
                 model_id = row["model_id"]
                 try:
                     row["deleted"] = bool(store.delete(model_id))
-                except OSError:
+                except (OSError, RuntimeError):
                     logger.warning("Model cleanup failed for %s", model_id, exc_info=True)
                     row["deleted"] = False
                 if row["deleted"]:
@@ -1724,14 +1737,22 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
             ),
             "generated_at": format_epoch_utc(generated_at),
         }
-        if failed:
+        if unverified:
+            result["unverified_count"] = len(unverified)
+            result["unverified_examples"] = sorted(unverified)[:10]
+        if failed or unverified:
+            issues = []
+            if unverified:
+                issues.append(f"Could not verify cleanup eligibility for {len(unverified)} models.")
+            if failed:
+                issues.append(f"Could not delete {len(failed)} of {len(preview)} selected models.")
             result.update(build_error_payload(
-                f"Could not delete {len(failed)} of {len(preview)} selected models.",
+                " ".join(issues),
                 code="forecast_models_cleanup_incomplete",
                 operation="forecast_models_cleanup",
                 details={"not_deleted": failed},
             ))
-            result["partial_failure"] = deleted > 0
+            result["partial_failure"] = bool(preview) if request.dry_run else deleted > 0
         return result
 
     return run_logged_operation(
