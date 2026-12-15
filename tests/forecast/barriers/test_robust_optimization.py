@@ -23,6 +23,19 @@ def test_losing_stress_is_not_dropped():
 
 
 class TestRobustGrid(_BarrierTestBase):
+    def test_stress_uses_calibrated_drift_and_keeps_low_resolution_scenarios(self):
+        self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(500) * 0.002)}))
+        result = forecast_barrier_optimize(
+            "BTCUSD", horizon=6, as_of="2025-01-01", viable_only=False, min_prob_win=0.5,
+            params={"seed": 32, "n_sims": 100, "tp_steps": 2, "sl_steps": 2,
+                    "drift_mode": "shrunk", "drift_shrinkage": 0.5,
+                    "statistical_robustness": True, "target_ci_width": 0.2},
+        )
+        stress = result["statistical_robustness"]["drift_stress"]
+        self.assertAlmostEqual(stress["baseline_drift_per_bar"], 0.001)
+        assert stress["scenarios"][0]["multiplier"] == 0
+        assert stress["scenarios"][0]["prob_no_hit"] == 1
+
     def test_robust_profile_runs_window_and_holdout_checks(self):
         self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(500) * 0.002)}))
         result = forecast_barrier_optimize(

@@ -3366,13 +3366,13 @@ def forecast_barrier_optimize(  # noqa: C901
             count_invalid: bool = True,
             training: Optional[np.ndarray] = None,
             scenario_seed: Optional[int] = None,
-            realized: bool = False,
+            fixed_outcome: bool = False,
         ) -> List[Dict[str, Any]]:
             nonlocal invalid_barrier_candidates
             rows, invalid_count = _evaluate_barrier_bucket(
                 bucket,
                 eval_paths,
-                context=eval_context.without_probability_filters() if realized else eval_context,
+                context=eval_context.without_probability_filters() if fixed_outcome else eval_context,
                 bridge_inputs=_BarrierBridgeInputs(
                     enabled=eval_bb_enabled,
                     sigma=float(eval_bb_sigma),
@@ -3383,7 +3383,7 @@ def forecast_barrier_optimize(  # noqa: C901
                 count_invalid=count_invalid,
             )
             invalid_barrier_candidates += invalid_count
-            if robust and rows and not realized:
+            if robust and rows and not fixed_outcome:
                 train = prices if training is None else training
                 if len(rows) > 4096:
                     raise ValueError("Use at most 4096 candidates for robust ranking.")
@@ -4406,11 +4406,12 @@ def forecast_barrier_optimize(  # noqa: C901
                     float(np.mean(historical_returns))
                     if historical_returns.size else 0.0
                 )
+                stress_drift = base_gbm.get("mu", historical_drift)
                 steps = np.arange(1, paths.shape[1] + 1, dtype=float)
                 drift_scenarios: List[Dict[str, Any]] = []
                 for multiplier in drift_multipliers_val:
                     adjustment = np.exp(
-                        (float(multiplier) - 1.0) * historical_drift * steps
+                        (float(multiplier) - 1.0) * stress_drift * steps
                     )
                     stressed_paths = paths * adjustment[None, :]
                     stressed_log_paths = None
@@ -4419,7 +4420,7 @@ def forecast_barrier_optimize(  # noqa: C901
                             [
                                 np.full(
                                     (stressed_paths.shape[0], 1),
-                                    np.log(max(last_price, 1e-12)),
+                                    np.log(max(simulation_reference_price, 1e-12)),
                                 ),
                                 np.log(np.clip(stressed_paths, 1e-12, None)),
                             ],
@@ -4434,18 +4435,19 @@ def forecast_barrier_optimize(  # noqa: C901
                         bb_uniform_tp,
                         bb_uniform_sl,
                         count_invalid=False,
+                        fixed_outcome=True,
                     )
                     if stressed_rows:
                         stressed_row = stressed_rows[0]
                         drift_scenarios.append({
                             "multiplier": float(multiplier),
-                            "drift_per_bar": float(historical_drift * multiplier),
+                            "drift_per_bar": float(stress_drift * multiplier),
                             "ev": stressed_row.get('ev'),
                             "edge": stressed_row.get('edge'),
                             "prob_tp_first": stressed_row.get('prob_tp_first'),
                             "prob_sl_first": stressed_row.get('prob_sl_first'),
                             "prob_no_hit": stressed_row.get('prob_no_hit'),
-                            "objective_value": stressed_row.get(objective_val),
+                            "objective_value": stressed_row.get("ev" if robust else objective_val),
                         })
                 if drift_scenarios:
                     finite_evs = [
@@ -4455,6 +4457,8 @@ def forecast_barrier_optimize(  # noqa: C901
                     ]
                     statistical_analysis['drift_stress'] = {
                         "historical_drift_per_bar": historical_drift,
+                        "baseline_drift_per_bar": stress_drift,
+                        "objective": "ev" if robust else objective_val,
                         "scenarios": drift_scenarios,
                         "worst_ev": min(finite_evs) if finite_evs else None,
                         "best_ev": max(finite_evs) if finite_evs else None,
@@ -4537,7 +4541,7 @@ def forecast_barrier_optimize(  # noqa: C901
                             None,
                             None,
                             count_invalid=False,
-                            realized=True,
+                            fixed_outcome=True,
                         )
                         if not actual_rows:
                             continue
