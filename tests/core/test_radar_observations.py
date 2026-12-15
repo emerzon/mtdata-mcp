@@ -3,6 +3,17 @@ import pytest
 from mtdata.core.radar import MarketRadarRequest, run_market_radar
 
 
+@pytest.mark.parametrize("blocker", [
+    {"quote_timestamp_in_future": True}, {"send_path_tick_fresh": False},
+    {"spread_valid": False}, {"spread_quality": "locked"},
+])
+def test_radar_honors_explicit_blockers_on_otherwise_ready_rows(blocker):
+    row = {"symbol": "ABC", "quote_usable_for_live_trading": True, **blocker}
+    result = run_market_radar(MarketRadarRequest(symbols="ABC"), call_section=lambda *_: {"data": [row]})
+    assert result["unsafe_quote_rows"] == 1
+    assert result["rows"][0]["quote_usable_for_live_trading"] is False
+
+
 def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names():
     from mtdata.core.web_api_radar import get_radar_response
 

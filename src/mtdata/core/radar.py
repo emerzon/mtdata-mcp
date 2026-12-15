@@ -192,6 +192,10 @@ def compact_radar_row(row: Any) -> Optional[Dict[str, Any]]:
     not_live = (
         usable is not True
         or row.get("quote_stale") is True
+        or row.get("quote_timestamp_in_future") is True
+        or row.get("send_path_tick_fresh") is False
+        or row.get("spread_valid") is False
+        or row.get("spread_quality") not in (None, "two_sided")
         or row.get("quote_not_live_ready") is True
         or (isinstance(blockers, list) and bool(blockers))
     )
