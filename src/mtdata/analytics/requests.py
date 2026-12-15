@@ -511,10 +511,12 @@ class MarketRelativeStrengthRequest(BaseModel):
     def _historical_cutoff(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
             return None
+        from ..services.data_service.query import bar_completion_cutoff
+
         parsed = _parse_end_datetime(value)
         if parsed is None:
             raise ValueError("as_of must be a valid date or datetime")
-        parsed = parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+        parsed = bar_completion_cutoff(value, parsed)
         if parsed > datetime.now(timezone.utc):
             raise ValueError("as_of must not be in the future")
         return parsed.isoformat().replace("+00:00", "Z")

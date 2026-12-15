@@ -79,6 +79,17 @@ def test_cutoff_normalizes_utc_offset():
     assert request.as_of == "2025-01-15T12:00:00Z"
 
 
+@pytest.mark.parametrize(("cutoff", "expected_close"), [
+    ("2025-01-14", "2025-01-15T00:00:00Z"),
+    ("2025-01-14T23:59:59.999999Z", "2025-01-14T23:00:00Z"),
+])
+def test_historical_strength_distinguishes_calendar_close_from_precise_instant(cutoff, expected_close):
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,GBPUSD,USDJPY", as_of=cutoff, detail="full",
+    ), HistoricalGateway())
+    assert result["data_window"]["endpoint_alignment"]["latest_bar_close"] == expected_close
+
+
 def test_broker_suffix_and_external_factor_do_not_consume_a_candidate_slot():
     gateway = HistoricalGateway()
     gateway.frames = {f"{name}.pro": frame for name, frame in gateway.frames.items()}
