@@ -1,6 +1,6 @@
 from inspect import unwrap
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -100,3 +100,32 @@ def test_cleanup_requires_observed_age_or_expiration(monkeypatch, days, unknown)
     assert result["unverified_examples"] == ["a"]
     assert result["matched"] == result["deleted"] == 1
     assert store.delete.call_args.args[0] == "b"
+
+
+@pytest.mark.parametrize("update", ["renew", "replace"])
+def test_cleanup_does_not_delete_model_changed_after_selection(monkeypatch, tmp_path, update):
+    from mtdata.forecast.model_store import ModelStore
+
+    store = ModelStore(root=str(tmp_path), ttl_seconds=1)
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    with patch("mtdata.forecast.model_store.time.time", return_value=1000):
+        handle = store.save("m", "s", "p", b"old")
+        store.save("m", "s", "stale", b"stale")
+    describe = store.describe_model
+
+    def concurrent_update(selected, **kwargs):
+        info = describe(selected, **kwargs)
+        if selected.model_id != handle.model_id:
+            return info
+        if update == "renew":
+            assert store.mark_used(selected.model_id)
+        else:
+            store.save("m", "s", "p", b"new")
+        return info
+
+    monkeypatch.setattr(store, "describe_model", concurrent_update)
+    result = unwrap(tasks.forecast_models_cleanup)(tasks.ForecastModelsCleanupRequest(dry_run=False))
+    assert result["details"]["not_deleted"] == [handle.model_id]
+    assert result["deleted"] == 1
+    assert [h.model_id for h in store.list_models(include_expired=True)] == [handle.model_id]
+    assert store.load_bytes(handle.model_id) == (b"old" if update == "renew" else b"new")

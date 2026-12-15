@@ -395,14 +395,25 @@ class ModelStore:
                             handles.append(handle)
             return handles
 
-    def delete(self, model_id: str) -> bool:
-        """Delete a model by *model_id*. Returns ``True`` if it existed."""
+    def delete(
+        self, model_id: str, *, expected_usage: Optional[tuple[float, float]] = None,
+    ) -> bool:
+        """Delete a model, optionally only if creation and usage clocks still match."""
         try:
             model_dir = self._model_dir_from_id(model_id)
         except ValueError:
             return False
         with self._model_dir_lock(model_dir, blocking=True):
             with self._lock:
+                if expected_usage is not None:
+                    meta = self._read_raw_meta(model_dir)
+                    if not meta or meta.get("model_id") != model_id:
+                        return False
+                    try:
+                        if self._usage_times(meta) != expected_usage:
+                            return False
+                    except ValueError:
+                        return False
                 return self._remove_dir(model_dir)
 
     def describe_model(self, handle: TrainedModelHandle, *, include_size: bool = True) -> Dict[str, Any]:

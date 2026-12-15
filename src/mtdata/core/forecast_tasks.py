@@ -1657,6 +1657,7 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
         generated_at = time.time()
         matches = []
         unverified = []
+        usage_at_selection = {}
         for handle in handles:
             try:
                 info = store.describe_model(handle, include_size=detail_mode == "full")
@@ -1678,6 +1679,7 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
                 continue
             if not matched:
                 continue
+            usage_at_selection[handle.model_id] = (info.get("created_at"), info.get("last_used"))
             row: Dict[str, Any] = {
                 "model_id": handle.model_id,
                 "method": handle.method,
@@ -1707,7 +1709,7 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
             for row in preview:
                 model_id = row["model_id"]
                 try:
-                    row["deleted"] = bool(store.delete(model_id))
+                    row["deleted"] = bool(store.delete(model_id, expected_usage=usage_at_selection[model_id]))
                 except (OSError, RuntimeError):
                     logger.warning("Model cleanup failed for %s", model_id, exc_info=True)
                     row["deleted"] = False
