@@ -304,10 +304,12 @@ def positive_quote_value(value: Any) -> Optional[float]:
 
 
 def tick_epoch(tick: Any) -> Optional[float]:
+    """Read a positive MT5 timestamp representable as a UTC datetime."""
     time_msc = positive_quote_value(tick_value(tick, "time_msc"))
-    if time_msc is not None:
+    if time_msc is not None and 1 <= time_msc < 253_402_300_800_000:
         return time_msc / 1000.0
-    return positive_quote_value(tick_value(tick, "time"))
+    seconds = positive_quote_value(tick_value(tick, "time"))
+    return seconds if seconds is not None and seconds < 253_402_300_800 else None
 
 
 def canonical_quote_midpoint(bid: Any, ask: Any) -> Optional[float]:

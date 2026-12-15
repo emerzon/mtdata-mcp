@@ -147,6 +147,8 @@ class _IndexedTick:
         (_IndexedTick(), 100.25),
         (MagicMock(time=100.0), 100.0),
         ({"time": float("nan"), "time_msc": None}, None),
+        ({"time": 253_402_300_800}, None),
+        ({"time": 100, "time_msc": 1e30}, 100.0),
     ],
 )
 def test_tick_epoch_normalizes_supported_tick_shapes(tick, expected) -> None:

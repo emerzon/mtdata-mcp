@@ -1,7 +1,6 @@
 """Symbol list/describe MCP tools and catalog helpers."""
 
 import logging
-import math
 import time
 from typing import (
     Annotated,
@@ -252,6 +251,7 @@ _SYMBOL_DESCRIBE_SUMMARY_DIRECT_FIELDS: tuple[str, ...] = (
     "currency_base_warning",
     "currency_profit",
     "time",
+    "quote_status",
     "freshness",
     "freshness_state",
     "freshness_reason",
@@ -1091,7 +1091,6 @@ def symbols_describe(  # noqa: C901
                 time_formatter = _format_time_second_explicit_local
 
             symbol_data = {}
-            quote_timestamp_available: Optional[bool] = None
             available_attrs = set(dir(symbol_info))
             for attr in _SYMBOL_DESCRIBE_FIELDS:
                 if attr not in available_attrs:
@@ -1108,63 +1107,9 @@ def symbols_describe(  # noqa: C901
                     continue
                 if isinstance(value, str):
                     value = _clean_broker_text(value)
-                if attr == "time":
-                    try:
-                        # Gateway symbol metadata is already normalized to UTC.
-                        utc_epoch = float(value)
-                        if not math.isfinite(utc_epoch) or utc_epoch <= 0.0:
-                            quote_timestamp_available = False
-                            symbol_data.update(
-                                {
-                                    "quote_status": "unavailable",
-                                    "data_stale": True,
-                                    "freshness": "unavailable, no quote timestamp",
-                                    "warning": (
-                                        "MT5 has not initialized quote data for this symbol."
-                                    ),
-                                }
-                            )
-                            continue
-                        quote_timestamp_available = True
-                        symbol_data["quote_status"] = "available"
-                        if contract.shape_detail == "full":
-                            symbol_data["time_epoch"] = utc_epoch
-                        symbol_data["time"] = time_formatter(utc_epoch)
-                        symbol_data.update(
-                            {
-                                key: value
-                                for key, value in _quote_staleness_fields(
-                                    utc_epoch,
-                                    symbol=(
-                                        _nonempty_symbol_string(
-                                            getattr(symbol_info, "name", None)
-                                        )
-                                        or symbol
-                                    ),
-                                ).items()
-                                if key
-                                in {
-                                    "data_age_seconds",
-                                    "data_age",
-                                    "data_stale",
-                                    "freshness",
-                                    "stale_after_seconds",
-                                    "market_status",
-                                    "market_status_reason",
-                                    "market_status_source",
-                                    "note",
-                                    "warning",
-                                }
-                            }
-                        )
-                    except Exception:
-                        if contract.shape_detail == "full":
-                            symbol_data["time_epoch"] = value
-                        symbol_data["time"] = str(value)
-                else:
-                    if attr in _SYMBOL_DESCRIBE_PRICE_FIELDS:
-                        value = _market_scan_float(value)
-                    symbol_data[attr] = value
+                if attr in _SYMBOL_DESCRIBE_PRICE_FIELDS:
+                    value = _market_scan_float(value)
+                symbol_data[attr] = value
 
                 if attr == "filling_mode":
                     labels = symbol_filling_modes(value)
@@ -1196,15 +1141,12 @@ def symbols_describe(  # noqa: C901
                     if label:
                         symbol_data[f"{attr}_label"] = label
 
-            if quote_timestamp_available is False:
-                symbol_data.setdefault("quote_status", "unavailable")
-                symbol_data.setdefault("data_stale", True)
-                symbol_data.setdefault("freshness", "unavailable, no quote timestamp")
-                symbol_data.setdefault(
-                    "warning",
-                    "MT5 has not initialized quote data for this symbol.",
-                )
+            # Both gateway timestamps are already UTC. An invalid metadata clock
+            # cannot support a cached price change, even if a new tick arrives.
+            metadata_epoch = tick_epoch({"time": symbol_data.pop("time", None)})
+            if "time" in available_attrs and metadata_epoch is None:
                 symbol_data.pop("price_change", None)
+                symbol_data.pop("price_change_pct", None)
 
             # ``symbol_info.time`` is a cached terminal metadata field and can
             # disagree with the executable tick stream. Reconcile the quote in
@@ -1228,41 +1170,30 @@ def symbols_describe(  # noqa: C901
             else:
                 symbol_data["digits"] = digits
             refreshed_price = refreshed_price_field = None
-            if resolved_tick_epoch is not None:
-                quote_timestamp_available = True
-                for key in (
-                    "data_age_seconds",
-                    "data_age",
-                    "data_stale",
-                    "freshness",
-                    "freshness_state",
-                    "freshness_reason",
-                    "usable_for_live_trading",
-                    "usable_for_live_trading_basis",
-                    "stale_after_seconds",
-                    "market_status",
-                    "market_status_reason",
-                    "market_status_source",
-                    "note",
-                    "warning",
-                    "timestamp_ahead_of_wall_clock",
-                    "timestamp_in_future",
-                    "timestamp_skew_seconds",
-                    "timestamp_skew_tolerance_seconds",
-                    "timestamp_warning",
-                ):
-                    symbol_data.pop(key, None)
-                symbol_data["quote_status"] = "available"
+            quote_epoch = resolved_tick_epoch or metadata_epoch
+            if quote_epoch is not None:
                 if contract.shape_detail == "full":
-                    symbol_data["time_epoch"] = resolved_tick_epoch
-                symbol_data["time"] = time_formatter(resolved_tick_epoch)
+                    symbol_data["time_epoch"] = quote_epoch
+                symbol_data["time"] = time_formatter(quote_epoch)
                 symbol_data.update(
                     _quote_staleness_fields(
-                        resolved_tick_epoch,
+                        quote_epoch,
                         symbol=resolved_symbol,
                         symbol_info=symbol_info,
                     )
                 )
+            if resolved_tick_epoch is None:
+                symbol_data["quote_status"] = "unavailable"
+                symbol_data["usable_for_live_trading"] = False
+                symbol_data["usable_for_live_trading_basis"] = "timestamped_tick_required"
+                if metadata_epoch is not None:
+                    symbol_data["quote_source"] = "mt5.symbol_info"
+                else:
+                    symbol_data["data_stale"] = True
+                    symbol_data["freshness"] = "unavailable, no quote timestamp"
+                    symbol_data["warning"] = "MT5 has not initialized quote data for this symbol."
+            else:
+                symbol_data["quote_status"] = "available"
                 symbol_data.update(quote_source)
                 point = _market_scan_float(getattr(symbol_info, "point", None))
                 tick_size = _market_scan_float(
@@ -1315,11 +1246,7 @@ def symbols_describe(  # noqa: C901
                     point=point,
                 )
 
-            price_change_value = (
-                _market_scan_float(symbol_data.get("price_change"))
-                if quote_timestamp_available is not False
-                else None
-            )
+            price_change_value = _market_scan_float(symbol_data.get("price_change"))
             previous_close = positive_quote_value(symbol_data.get("session_close"))
             if refreshed_price is not None and previous_close is not None:
                 symbol_data["price_change_pct"] = _market_scan_round(
@@ -1360,7 +1287,7 @@ def symbols_describe(  # noqa: C901
                     "start": "previous_trading_day_close",
                     "end": "broker_symbol_snapshot",
                 }
-            elif quote_timestamp_available is not False:
+            elif metadata_epoch is not None or "time" not in available_attrs:
                 session_open = positive_quote_value(symbol_data.get("session_open"))
                 session_close = previous_close
                 if session_open is not None and session_close is not None:

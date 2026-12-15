@@ -146,3 +146,21 @@ def test_unknown_price_precision_cannot_round_quotes_or_candles_to_integers(digi
     bar = {"time": 1700000000, "open": 1.21, "close": 1.22222}
     row, error = scan._project_market_scan_completed_bars(info, "H1", bar, {"close": 1.23})
     assert not error and scan._display_scan_row(row)["close"] == bar["close"]
+
+
+@pytest.mark.parametrize("invalid", [None, True, "invalid", 1e30, float("nan"), 0])
+def test_invalid_metadata_clock_never_supplies_quote_or_change(invalid):
+    info = _symbol("GBPUSD", time=invalid, price_change=1.5, price_change_pct=2.5, session_close=1.0)
+    details = _describe(info)
+    assert details["quote_status"] == "unavailable" and details["usable_for_live_trading"] is False
+    assert not {"time_epoch", "time", "price_change_pct"}.intersection(details)
+    recovered = _describe(info, tick={"time": 1700000000, "bid": 1.02, "ask": 1.03})
+    assert recovered["time_epoch"] == 1700000000 and recovered["price_change_pct"] == 2
+
+
+@pytest.mark.parametrize("detail", ["compact", "summary", "standard", "full"])
+def test_fresh_symbol_metadata_does_not_establish_a_tradable_quote(detail):
+    info = _symbol("GBPUSD", time=catalog.time.time())
+    details = _describe(info, detail=detail)
+    assert details["time"] and details["quote_source"] == "mt5.symbol_info"
+    assert details["quote_status"] == "unavailable" and details["usable_for_live_trading"] is False
