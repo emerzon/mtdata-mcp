@@ -33,6 +33,7 @@ from .enrichment import (
     _round_value,
     _volume_window_mean,
     directional_regime_verdict,
+    observed_confidence,
     volume_confirmation_verdict,
     volume_provenance,
 )
@@ -861,11 +862,8 @@ def _extract_candlestick_rows(
 
 
 def _row_meets_min_strength(row: Dict[str, Any], threshold: float) -> bool:
-    try:
-        confidence = float(row.get("confidence"))
-    except Exception:
-        return False
-    return np.isfinite(confidence) and confidence >= float(threshold)
+    confidence = observed_confidence(row.get("confidence"))
+    return confidence is not None and confidence >= float(threshold)
 
 
 def _filter_rows_by_min_strength(rows: Any, threshold: float) -> List[Dict[str, Any]]:

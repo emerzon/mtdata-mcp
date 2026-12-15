@@ -27,6 +27,7 @@ from ..patterns.common import (
 )
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
 from ..patterns.elliott import detect_elliott_waves as _detect_elliott_waves
+from ..patterns.enrichment import observed_confidence
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
 from ..patterns.fractal import detect_fractal_patterns as _detect_fractal_patterns
 from ..patterns.fractal import (
@@ -817,6 +818,9 @@ def _format_elliott_patterns(  # noqa: C901 - response contract is intentionally
 
     for p in pats:
         try:
+            confidence = observed_confidence(p.confidence)
+            if confidence is None:
+                continue
             start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
             details = {k: _round_value(v) for k, v in (p.details or {}).items()}
             wave_type = str(p.wave_type or "")
@@ -837,7 +841,7 @@ def _format_elliott_patterns(  # noqa: C901 - response contract is intentionally
             row: Dict[str, Any] = {
                 "wave_type": wave_type,
                 "status": status,
-                "confidence": float(max(0.0, min(1.0, p.confidence))),
+                "confidence": confidence,
                 "start_index": int(p.start_index),
                 "end_index": int(p.end_index),
                 "start_date": start_date,
@@ -978,6 +982,9 @@ def _format_fractal_patterns(
 
     for p in pats:
         try:
+            confidence = observed_confidence(p.confidence)
+            if confidence is None:
+                continue
             start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
             details = {k: _round_value(v) for k, v in (p.details or {}).items()}
             bias = str(details.get("bias") or p.direction or "").strip().lower()
@@ -986,7 +993,7 @@ def _format_fractal_patterns(
             row: Dict[str, Any] = {
                 "name": p.name,
                 "status": p.status,
-                "confidence": float(max(0.0, min(1.0, p.confidence))),
+                "confidence": confidence,
                 "start_index": int(p.start_index),
                 "end_index": int(p.end_index),
                 "start_date": start_date,
@@ -1115,6 +1122,9 @@ def _format_harmonic_patterns(
         recent_bars = max(3, min(20, round(n_bars * 0.05)))
     for p in pats:
         try:
+            confidence = observed_confidence(p.confidence)
+            if confidence is None:
+                continue
             start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
             details = {k: _round_value(v) for k, v in (p.details or {}).items()}
             bias = str(details.get("bias") or p.bias or "").strip().lower()
@@ -1141,7 +1151,7 @@ def _format_harmonic_patterns(
             row: Dict[str, Any] = {
                 "name": p.name,
                 "status": p.status,
-                "confidence": float(max(0.0, min(1.0, p.confidence))),
+                "confidence": confidence,
                 "start_index": int(p.start_index),
                 "end_index": int(p.end_index),
                 "start_date": start_date,
@@ -1274,11 +1284,14 @@ def _format_classic_native_patterns(df: pd.DataFrame, cfg: _ClassicCfg) -> List[
     n_bars = len(df)
     for p in pats:
         try:
+            confidence = observed_confidence(p.confidence)
+            if confidence is None:
+                continue
             start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
             d = {
                 "name": p.name,
                 "status": p.status,
-                "confidence": float(max(0.0, min(1.0, p.confidence))),
+                "confidence": confidence,
                 "start_index": int(p.start_index),
                 "end_index": int(p.end_index),
                 "start_date": start_date,
@@ -1493,6 +1506,8 @@ def _run_classic_engine_stock_pattern(
             continue
         if not isinstance(res, dict):
             continue
+        if "confidence" in res and observed_confidence(res["confidence"]) is None:
+            continue
 
         start_ts = res.get("start")
         end_ts = res.get("end")
@@ -1525,6 +1540,9 @@ def _run_classic_engine_stock_pattern(
         if isinstance(details, dict):
             details = dict(details)
             details.setdefault("bias", stock_pattern_bias.get(fn_name, "neutral"))
+            details["confidence_source"] = (
+                "detector" if "confidence" in res else "touches" if res.get("touches") is not None else "default"
+            )
         status = _infer_stock_pattern_status(res)
         if status == "detected":
             # Williams-style right confirmation: a structure whose end is

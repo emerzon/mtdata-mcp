@@ -1,13 +1,16 @@
 from dataclasses import replace
 from itertools import permutations
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
+from mtdata.core import patterns
 from mtdata.core.patterns import _patterns_detect_deps
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.core.patterns_use_cases import run_patterns_detect
+from mtdata.patterns.enrichment import _apply_confidence_delta
 from mtdata.patterns.ensemble import merge_classic_ensemble
 
 
@@ -232,3 +235,19 @@ def test_incomplete_series_preserve_bar_alignment_across_modes(all_modes, mode, 
     assert series["series_close"] == [None, 2., 3.]
     times = series["series_epoch" if clock == "epoch" else "series_time"]
     assert len(times) == 3 and times[1] is None and times[0] < times[2]
+
+
+@pytest.mark.parametrize("bad", [None, float("nan"), float("inf"), -.1, 1.01, True, "bad"])
+def test_invalid_fit_cannot_turn_into_a_perfect_match_or_gain_confirmation(monkeypatch, bad):
+    def triangle(score):
+        return SimpleNamespace(
+            confidence=score, start_time=10, end_time=30, name="Triangle",
+            status="completed", start_index=0, end_index=2, details={},
+        )
+
+    monkeypatch.setattr(patterns, "_detect_classic_patterns", lambda *_: [triangle(bad), triangle(0)])
+    rows = patterns._format_classic_native_patterns(pd.DataFrame({"close": [1, 2, 3]}), None)
+    assert [row["confidence"] for row in rows] == [0]
+    rejected = {"confidence": bad, "strength": 1.}
+    assert _apply_confidence_delta(rejected, .1) == 0
+    assert patterns._summarize_pattern_bias([{"bias": "bullish", **rejected}, {"bias": "bearish"}]) is None

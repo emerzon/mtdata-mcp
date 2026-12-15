@@ -16,6 +16,7 @@ from ..patterns.enrichment import (
     _row_confidence_weight,
     _volume_window_mean,
     directional_regime_verdict,
+    observed_confidence,
     volume_confirmation_verdict,
     volume_provenance,
 )
@@ -87,11 +88,9 @@ def _pattern_series(
     return series
 
 
-def _round_confidence(value: Any) -> Any:
-    conf = _safe_float(value)
-    if conf is None or not np.isfinite(conf):
-        return value
-    return float(np.round(float(max(0.0, min(1.0, conf))), 3))
+def _round_confidence(value: Any) -> Optional[float]:
+    conf = observed_confidence(value)
+    return None if conf is None else float(np.round(conf, 3))
 
 
 def _empty_patterns_note(
@@ -438,6 +437,8 @@ def _summarize_pattern_bias(rows: List[Dict[str, Any]]) -> Optional[Dict[str, An
         if bias is None:
             continue
         weight = _row_confidence_weight(row)
+        if weight is None:
+            continue
         label = _pattern_label(row)
         if bias == "bullish":
             bullish_count += 1
@@ -2238,7 +2239,7 @@ def _enrich_elliott_patterns(
     return [
         row
         for row in out
-        if _row_confidence_weight(row) >= min(1.0, float(min_confidence))
+        if (score := _row_confidence_weight(row)) is not None and score >= min(1.0, float(min_confidence))
     ]
 
 

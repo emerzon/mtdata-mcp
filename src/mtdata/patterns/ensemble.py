@@ -5,8 +5,9 @@ import sys
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ..utils.coercion import coerce_finite_float, exact_integer
+from ..utils.coercion import exact_integer
 from .common import interval_containment_ratio, interval_overlap_ratio
+from .enrichment import observed_confidence
 
 _Detection = tuple[str, dict[str, Any]]
 
@@ -31,12 +32,8 @@ def classic_observation(row: Any) -> dict[str, Any] | None:
         end = exact_integer(row.get("end_index"))
     except ValueError:
         return None
-    confidence = coerce_finite_float(row.get("confidence"))
-    if (
-        not 0 <= start <= end <= sys.maxsize
-        or isinstance(row.get("confidence"), bool)
-        or confidence is None or not 0 <= confidence <= 1
-    ):
+    confidence = observed_confidence(row.get("confidence"))
+    if not 0 <= start <= end <= sys.maxsize or confidence is None:
         return None
     return {**row, "start_index": start, "end_index": end, "confidence": confidence}
 

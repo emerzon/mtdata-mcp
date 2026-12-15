@@ -162,19 +162,24 @@ def _volume_window_mean(
     return float(np.mean(window))
 
 
-def _row_confidence_weight(row: Dict[str, Any]) -> float:
-    confidence = safe_float(row.get("confidence"))
-    if confidence is None:
-        confidence = safe_float(row.get("strength"))
-    if confidence is None or not np.isfinite(confidence):
-        confidence = 0.5
-    return float(max(0.0, min(1.0, confidence)))
+def observed_confidence(value: Any) -> Optional[float]:
+    """Return a measured unit score, keeping zero distinct from absent evidence."""
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    score = safe_float(value)
+    return score if score is not None and 0 <= score <= 1 else None
+
+
+def _row_confidence_weight(row: Dict[str, Any]) -> Optional[float]:
+    return observed_confidence(row.get("confidence", row.get("strength")))
 
 
 def _apply_confidence_delta(row: Dict[str, Any], delta: float) -> float:
     if not np.isfinite(delta) or abs(float(delta)) <= 1e-12:
         return 0.0
     confidence = _row_confidence_weight(row)
+    if confidence is None:
+        return 0.0
     cap = 0.95 if str(row.get("status", "")).lower() == "forming" else 1.0
     applied = float(max(0.0, min(cap, confidence + float(delta)))) - confidence
     row["confidence"] = float(max(0.0, min(cap, confidence + float(delta))))
