@@ -241,6 +241,22 @@ def test_custom_forecast_keeps_signed_target_and_units_after_report_adaptation()
     assert extract_report_forecast_values(adapted) == [-0.2, 0]
 
 
+@pytest.mark.parametrize("override", [
+    {"horizon": 1}, {"horizon": 2.5}, {"forecast": []}, {"forecast_time": [1, 3]},
+    {"volatility_per_bar": False}, {"volatility_per_bar": 0.1}, {"volatility_horizon": -0.1},
+    {"forecast_price": [1, 2]}, {"quantity": "return"},
+    {"forecast": [{"volatility_per_bar": 0}, {"volatility_per_bar": 0}]},
+])
+def test_scalar_volatility_reconciles_horizon_clocks_and_repeated_estimates(override):
+    payload = {
+        "quantity": "volatility", "forecast_summary_mode": "scalar_volatility_estimate",
+        "horizon": 2, "volatility_per_bar": 0, "forecast_time": [1, 2],
+        "forecast": [{"horizon_steps": 2, "volatility_per_bar": 0, "start_time": 1, "end_time": 2}],
+    }
+    assert extract_report_forecast_values(payload) == [0]
+    assert extract_report_forecast_values({**payload, **override}) == []
+
+
 def _advanced_intervals(monkeypatch, params, forecast=None):
     sections = {"backtest": {"best_method": {"method": "theta"}}, "forecast": forecast}
     monkeypatch.setattr(advanced, "template_basic", lambda *args: {"sections": sections})

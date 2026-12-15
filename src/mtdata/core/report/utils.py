@@ -21,7 +21,7 @@ from ...forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.market_units import forex_pip_size
 from ...utils.barriers import get_tick_size as _get_tick_size
-from ...utils.coercion import exact_integer
+from ...utils.coercion import exact_integer, finite_real
 from ...utils.mt5 import get_symbol_info_cached
 from ...utils.quote import compute_spread_metrics
 from ...utils.time import format_datetime_utc
@@ -249,6 +249,49 @@ _REPORT_FORECAST_FIELDS = (
 )
 
 
+_VOLATILITY_ESTIMATES = (
+    "volatility_per_bar", "volatility_annualized", "volatility_horizon", "volatility_horizon_annualized",
+)
+
+
+def _scalar_forecast_volatility(payload: Dict[str, Any]) -> List[float]:
+    """Validate a single estimate over a horizon, not a one-step forecast path."""
+    if payload.get("quantity") not in (None, "volatility"):
+        return []
+    row = {}
+    if "forecast" in payload:
+        rows = payload["forecast"]
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            return []
+        row = rows[0]
+        if not any(key in row for key in _VOLATILITY_ESTIMATES):
+            return []
+    try:
+        steps = exact_integer(payload.get("horizon", row.get("horizon_steps", 1)))
+        if steps < 1 or exact_integer(row.get("horizon_steps", steps)) != steps:
+            return []
+    except ValueError:
+        return []
+    if not aligned_forecast_steps(payload, steps):
+        return []
+    clock = payload.get("forecast_epoch", payload.get("forecast_time"))
+    if "start_time" in row or "end_time" in row:
+        start = _parse_report_timestamp(row.get("start_time"))
+        end = _parse_report_timestamp(row.get("end_time"))
+        if start is None or end is None or end < start or (start == end) != (steps == 1):
+            return []
+        if clock and (start != _parse_report_timestamp(clock[0]) or end != _parse_report_timestamp(clock[-1])):
+            return []
+    observed = []
+    for key in _VOLATILITY_ESTIMATES:
+        values = [finite_real(source[key]) for source in (row, payload) if key in source]
+        if values:
+            if any(value is None or value < 0 or value != values[0] for value in values):
+                return []
+            observed.append(values[0])
+    return observed[:1]
+
+
 def extract_report_forecast_values(payload: Any) -> List[float]:
     """Read one complete series without shifting steps around missing values."""
     if not isinstance(payload, dict) or payload.get("success", True) is not True or payload.get("error"):
@@ -267,10 +310,10 @@ def extract_report_forecast_values(payload: Any) -> List[float]:
         "forecast_series", "forecast", "values", "predictions",
     )
     if payload.get("forecast_summary_mode") == "scalar_volatility_estimate":
-        rows = payload.get("forecast")
-        if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
-            payload = {**payload, **rows[0]}
-    elif any(key in payload for key in series_keys):
+        if any(key in payload for key in series_keys if key != "forecast"):
+            return []
+        return _scalar_forecast_volatility(payload)
+    if any(key in payload for key in series_keys):
         # Older one-step reports stored a single numeric point directly.
         normalized = dict(payload)
         for key in series_keys:
@@ -279,12 +322,8 @@ def extract_report_forecast_values(payload: Any) -> List[float]:
         if quantity == "price":
             return forecast_price_path(normalized)
         return forecast_observation_path(normalized, quantity=str(quantity))
-    if payload.get("quantity") in (None, "volatility"):
-        for name in ("volatility_per_bar", "volatility_annualized", "volatility_horizon",
-                     "volatility_horizon_annualized"):
-            if payload.get(name) is not None:
-                value = _report_number(payload[name])
-                return [value] if value is not None and value >= 0 else []
+    if any(key in payload for key in _VOLATILITY_ESTIMATES):
+        return _scalar_forecast_volatility(payload)
     summary = payload.get("forecast_summary")
     if not isinstance(summary, dict):
         return []
