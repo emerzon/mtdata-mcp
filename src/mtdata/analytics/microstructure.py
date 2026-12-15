@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, List
 
 import numpy as np
@@ -11,6 +12,7 @@ import pandas as pd
 from mtdata.analytics.requests import MarketMicrostructureRequest
 
 from ..shared.market_units import forex_points_per_pip
+from ..utils.coercion import finite_real
 from ..utils.freshness import (
     closed_session_context,
     standard_weekend_window,
@@ -23,7 +25,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ..utils.statistics import sample_median
+from ..utils.statistics import decimal_weighted_mean, sample_median
 from ..utils.tick_flags import mt5_trade_event_mask
 from ..utils.time import format_datetime_utc, format_epoch_utc
 from ..utils.utils import (
@@ -54,6 +56,24 @@ def _classify_trade_sides(
     sides.loc[unresolved] = tick_sides.loc[unresolved]
     return sides
 
+
+
+def _volume_impact(signed: pd.Series, returns: pd.Series) -> Dict[str, Any]:
+    """Estimate the through-origin slope and mean impact in actual volume units."""
+    valid = signed.notna() & signed.ne(0) & returns.notna()
+    count = int(valid.sum())
+    result = {"volume_impact_observations": count}
+    if count < 20:
+        return result
+    cross = squares = absolute = Decimal(0)
+    for volume, change in zip(signed[valid], returns[valid], strict=True):
+        x, y = Decimal(str(volume)), Decimal(str(change))
+        cross += x * y
+        squares += x * x
+        absolute += abs(y / x)
+    result["broker_tick_signed_volume_impact_slope"] = finite_real(cross / squares)
+    result["broker_tick_abs_return_per_real_volume"] = finite_real(absolute / count)
+    return result
 
 
 def _microstructure_latest_quote(
@@ -356,22 +376,18 @@ def analyze_microstructure(  # noqa: C901
         summary["trade_count"] = trade_count
         summary["trade_count_imbalance"] = float(trades["side"].sum() / max(1, trade_count))
         if tier == "trade_volume":
-            weights = trades["volume_real"].where(trades["volume_real"] > 0, np.nan)
-            signed = weights * trades["side"]
-            total = float(weights.sum())
-            summary["signed_volume_imbalance"] = float(signed.sum() / total) if total > 0 else None
-            summary["vwap"] = float((trades["last"] * weights).sum() / total) if total > 0 else None
+            sized = trades.loc[trades["volume_real"] > 0]
+            weights = sized["volume_real"]
+            summary["signed_volume_imbalance"] = float(decimal_weighted_mean(sized["side"], weights))
+            summary["vwap"] = float(decimal_weighted_mean(sized["last"], weights))
+            # An unsized trade still supplies the preceding price for the next return.
             returns = _log_price_returns(trades["last"])
-            dv = signed.fillna(0.0)
-            valid = np.isfinite(returns) & np.isfinite(dv) & (dv != 0)
-            observations = int(valid.sum())
-            summary["volume_impact_observations"] = observations
-            if observations >= 20:
-                applicability["volume_impact_metrics"] = True
-                x = dv[valid].to_numpy(dtype=float)
-                y = returns[valid].to_numpy(dtype=float)
-                summary["broker_tick_signed_volume_impact_slope"] = float(np.dot(x, y) / np.dot(x, x)) if np.dot(x, x) > 0 else None
-                summary["broker_tick_abs_return_per_real_volume"] = float(np.nanmean(np.abs(y) / np.maximum(np.abs(x), 1e-12)))
+            impact = _volume_impact(weights * sized["side"], returns.loc[sized.index])
+            summary.update(impact)
+            applicability["volume_impact_metrics"] = (
+                impact.get("broker_tick_signed_volume_impact_slope") is not None
+                and impact.get("broker_tick_abs_return_per_real_volume") is not None
+            )
     p95 = summary["spread"].get("p95")
     ranked_event_windows = sorted(
         windows,
@@ -399,10 +415,12 @@ def analyze_microstructure(  # noqa: C901
         )
     if tier != "trade_volume":
         warnings.append("Real trade volume is insufficient; volume-impact metrics were omitted.")
-    elif not applicability["volume_impact_metrics"]:
+    elif summary["volume_impact_observations"] < 20:
         warnings.append(
             "Volume-impact metrics require at least 20 trade returns with nonzero signed real volume."
         )
+    elif not applicability["volume_impact_metrics"]:
+        warnings.append("Some volume-impact estimates exceeded the numeric reporting range.")
     if truncated:
         warnings.append(
             "max_ticks truncated the requested window; every metric covers only "
