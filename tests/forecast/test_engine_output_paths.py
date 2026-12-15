@@ -106,6 +106,16 @@ def test_chronos_requires_the_requested_target_and_aligned_multivariate_observat
         _extract_chronos2_predict_df_output(frame, primary_target="close", quantile_levels=[0.5], horizon=2)
 
 
+@pytest.mark.parametrize("values", [
+    [True, 2], [[1, 2], [3, 4]], [[[1, 2]]], [1 + 0j, 2], np.ma.array([[1, 2]], mask=[[False, True]]),
+])
+def test_timesfm_cannot_discard_extra_series_or_coerce_flags(values):
+    from mtdata.forecast.methods.pretrained import _timesfm3_point_forecast
+
+    with pytest.raises(ValueError):
+        _timesfm3_point_forecast({"forecast": values}, 2)
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])

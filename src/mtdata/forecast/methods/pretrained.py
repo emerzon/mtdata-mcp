@@ -1118,6 +1118,12 @@ def _timesfm3_quantile_map(
     return fq
 
 
+def _timesfm_points(values: Any, horizon: int) -> np.ndarray:
+    if np.shape(values) not in ((horizon,), (1, horizon)):
+        raise ValueError(f"Expected one TimesFM forecast of length {horizon}, received shape {np.shape(values)}")
+    return adjust_forecast_length(values, horizon)
+
+
 def _timesfm3_point_forecast(output: Any, horizon: int) -> Optional[np.ndarray]:
     forecast_arr = getattr(output, "forecast", None)
     if forecast_arr is None and isinstance(output, dict):
@@ -1126,12 +1132,7 @@ def _timesfm3_point_forecast(output: Any, horizon: int) -> Optional[np.ndarray]:
         forecast_arr = output[0]
     if forecast_arr is None:
         return None
-    arr = np.asarray(forecast_arr, dtype=float)
-    if arr.ndim == 2:
-        arr = arr[0]
-    if arr.ndim != 1:
-        arr = np.ravel(arr)
-    return adjust_forecast_length(arr, int(horizon))
+    return _timesfm_points(forecast_arr, horizon)
 
 
 def _timesfm3_model_config_kwargs(params: Dict[str, Any], device_name: str) -> Dict[str, Any]:
@@ -1354,10 +1355,7 @@ class TimesFMMethod(PretrainedMethod):
 
             pf, qf = _call_forecast(_mdl, np.asarray(context, dtype=float), int(horizon))
             if pf is not None:
-                arr = np.asarray(pf, dtype=float)
-                arr = arr[0] if arr.ndim == 2 else arr
-                vals_arr = np.asarray(arr, dtype=float)
-                f_vals = adjust_forecast_length(vals_arr, horizon)
+                f_vals = _timesfm_points(pf, horizon)
             if quantiles and qf is not None:
                 if isinstance(qf, dict):
                     for q in list(quantiles or []):
