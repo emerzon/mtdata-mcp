@@ -30,6 +30,7 @@ from ..shared.schema import (
     normalize_optional_symbol,
     validate_as_of_time_window,
 )
+from ..utils.coercion import exact_integer
 from ..utils.time import format_epoch_utc
 from ._mcp_instance import mcp
 
@@ -526,6 +527,10 @@ def _model_store_state_payload(
     try:
         store = _get_model_store()
         info = store.describe_model(handle)
+        file_count = exact_integer(info.get("file_count"))
+        expired = info.get("expired")
+        if file_count < 0 or (file_count > 0 and not isinstance(expired, bool)):
+            raise ValueError("Model store did not confirm artifact count and expiration state.")
     except FileNotFoundError:
         out = {"model_store_status": "missing"}
         if detail == "full":
@@ -544,9 +549,7 @@ def _model_store_state_payload(
             out["model_store_error"] = str(exc)
         return out
 
-    file_count = int(info.get("file_count") or 0)
-    expired = bool(info.get("expired")) if info.get("expired") is not None else False
-    if file_count <= 0:
+    if file_count == 0:
         status = "missing"
     elif expired:
         status = "expired"
@@ -779,10 +782,17 @@ def _task_status_payload(
                 "A forecast_generate request with the same method, parameters, and "
                 "training-window identity can reuse this model."
             )
-        else:
+        elif store_status == "missing":
             payload["message"] = (
                 f"Training completed, but the stored model is no longer present "
                 f"(model_store_status={store_status}); retrain to reuse."
+            )
+        elif store_status == "expired":
+            payload["message"] = "Training completed, but the stored model has expired. Retrain to reuse."
+        else:
+            payload["message"] = (
+                "Training completed, but model availability could not be verified. "
+                "Check forecast_task_status again before reusing this model."
             )
         if detail == "full":
             payload["result"] = _serialize_model_handle(task.result, detail="full")

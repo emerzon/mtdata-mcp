@@ -176,3 +176,18 @@ def test_background_training_preserves_immediate_terminal_outcome(manager, monke
 def test_existing_running_training_is_not_reported_as_newly_queued(manager):
     assert "Existing training task running" in _train(manager, "running")["message"]
     assert _train(manager, None)["error_code"] == "forecast_task_not_found"
+
+
+@pytest.mark.parametrize("info", [
+    OSError("store offline"), {}, {"file_count": True, "expired": False},
+    {"file_count": 1.5, "expired": False}, {"file_count": 2, "expired": "false"}, {"file_count": 2},
+])
+def test_unverified_store_state_does_not_imply_deletion_or_reuse(manager, monkeypatch, info):
+    store = Mock()
+    store.describe_model.side_effect = [info, {"file_count": 2, "expired": True}]
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    unknown = _train(manager, "completed")
+    assert unknown["success"] and unknown["model_store_status"] == "unknown"
+    assert not unknown["model_reusable"] and "could not be verified" in unknown["message"]
+    expired = _train(manager, "completed")
+    assert expired["model_store_status"] == "expired" and "has expired" in expired["message"]
