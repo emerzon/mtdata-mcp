@@ -630,6 +630,11 @@ def run_patterns_detect(  # noqa: C901
                 **fetch_kwargs,
             )
 
+    def _elliott_rows(frame: Any, config: Any) -> List[Dict[str, Any]]:
+        # A shared config can see both denoised and raw frames in one scan.
+        config._external_denoise_applied = bool(frame.attrs.get("pattern_denoise_applied"))
+        return deps.format_elliott_patterns(frame, config)
+
     if mode_value == "candlestick":
         config_value = request.config if isinstance(request.config, dict) else {}
         config_error = unknown_mapping_keys_error(
@@ -1015,7 +1020,6 @@ def run_patterns_detect(  # noqa: C901
         except ValueError as exc:
             return {"error": f"Invalid Elliott config: {exc}"}
         cfg.top_k = max(int(cfg.top_k), int(request.top_k))
-        cfg._external_denoise_applied = False
         elliott_user_cfg = request.config if isinstance(request.config, dict) else {}
         if "recent_bars" not in elliott_user_cfg:
             cfg.recent_bars = max(3, min(20, round(int(request.lookback) * 0.05)))
@@ -1035,11 +1039,7 @@ def run_patterns_detect(  # noqa: C901
             )
             if err:
                 return err
-            cfg._external_denoise_applied = bool(
-                getattr(df, "attrs", {}).get("pattern_denoise_applied")
-            )
-
-            out_list = deps.format_elliott_patterns(df, cfg)
+            out_list = _elliott_rows(df, cfg)
             resp = deps.build_pattern_response(
                 request.symbol,
                 tf_norm,
@@ -1081,16 +1081,20 @@ def run_patterns_detect(  # noqa: C901
                 cfg.max_pattern_age_bars = age_bars
             if "max_pattern_span_bars" not in elliott_user_cfg:
                 cfg.max_pattern_span_bars = span_bars
-            df, err = _fetch_pattern_frame(
-                tf,
-                request.lookback,
-                fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
-            )
-            if err:
-                failed_timeframes[tf] = str(err.get("error", "Unknown error"))
+            try:
+                df, err = _fetch_pattern_frame(
+                    tf,
+                    request.lookback,
+                    fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
+                )
+                if err or df is None:
+                    failed_timeframes[tf] = str((err or {}).get("error", "No candle data"))
+                    continue
+                tf_patterns = _elliott_rows(df, cfg)
+            except Exception as exc:
+                failed_timeframes[tf] = str(exc) or type(exc).__name__
                 continue
 
-            tf_patterns = deps.format_elliott_patterns(df, cfg)
             filtered = (
                 tf_patterns
                 if request.include_completed
@@ -1183,8 +1187,9 @@ def run_patterns_detect(  # noqa: C901
 
         if not findings:
             return {
-                "error": (
-                    f"Failed to fetch sufficient bars for {request.symbol} across all timeframes"
+                **build_error_payload(
+                    f"Elliott scan failed for {request.symbol} across all timeframes.",
+                    code="patterns_all_timeframes_failed", operation="patterns_detect",
                 ),
                 "failed_timeframes": failed_timeframes,
             }
@@ -1352,7 +1357,6 @@ def run_patterns_detect(  # noqa: C901
                 tf: f"Invalid Elliott config: {exc}" for tf in timeframes
             }
         elliott_cfg.top_k = max(int(elliott_cfg.top_k), int(request.top_k))
-        elliott_cfg._external_denoise_applied = False
 
         classic_config_errors = deps.validate_classic_config_errors(classic_cfg)
         classic_config_error_msg: Optional[str] = None
@@ -1514,7 +1518,7 @@ def run_patterns_detect(  # noqa: C901
             # ── Elliott ──
             if tf not in section_errors.get("elliott", {}):
                 try:
-                    elliott_rows = deps.format_elliott_patterns(df, elliott_cfg)
+                    elliott_rows = _elliott_rows(df, elliott_cfg)
                     adaptation = df.attrs.get("elliott_adaptation")
                     if isinstance(adaptation, dict):
                         elliott_adaptations[tf] = dict(adaptation)

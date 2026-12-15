@@ -194,3 +194,26 @@ def test_bad_candlestick_namespace_cannot_fall_back_to_defaults(all_modes):
     result = run_patterns_detect(_all(timeframe="H1", config={"candlestick": {"typo": 1}}), all_modes)
     assert set(result["errors"]) == {"candlestick"}
     all_modes.detect_candlestick_patterns.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["all", "elliott"])
+def test_elliott_denoise_decision_uses_each_frame_and_isolates_failures(all_modes, mode):
+    raw, _ = all_modes.fetch_pattern_data.return_value
+    smoothed = raw.copy()
+    smoothed.attrs["pattern_denoise_applied"] = True
+    count = 5 if mode == "all" else 3
+    all_modes.fetch_pattern_data.side_effect = [(smoothed, None), RuntimeError("offline")] + [(raw, None)] * (count - 2)
+    flags = []
+
+    def detect(frame, config):
+        flags.append(config._external_denoise_applied)
+        if len(flags) == 2:
+            raise RuntimeError("wave fit failed")
+        return [{"wave_type": "Impulse", "status": "forming", "confidence": .8}]
+
+    all_modes.format_elliott_patterns.side_effect = detect
+    output = run_patterns_detect(PatternsDetectRequest(mode=mode, symbol="TEST", detail="full"), all_modes)
+    assert flags == [True] + [False] * (count - 2)
+    errors = output["errors"]["elliott"] if mode == "all" else output["failed_timeframes"]
+    assert set(errors.values()) == {"offline", "wave fit failed"}
+    assert output.get("elliott", output)["n_patterns"] == count - 2
