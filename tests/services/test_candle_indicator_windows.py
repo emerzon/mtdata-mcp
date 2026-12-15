@@ -105,3 +105,22 @@ def test_post_filter_retry_failure_keeps_original_target_and_its_metadata():
     assert all("close_dn" in row for row in result["data"])
     assert result["denoise"]["history_context"]["history_bars_fetched"] == 10
     assert any("retry post-filter failed" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize("stage", ["pre_ti", "post_ti"])
+@pytest.mark.parametrize("bounds", [
+    {"start": "2024-01-01T06:00:00Z"},
+    {"end": "2024-01-01T11:30:00Z"},
+    {"start": "2024-01-01T06:00:00Z", "end": "2024-01-01T11:00:00Z"},
+])
+def test_historical_filter_keeps_warmup_but_cannot_read_past_the_last_requested_bar(stage, bounds):
+    rates = _history(20)
+    rates["close"][11:] = rates["high"][11:] = 1e7
+    result, _ = _fetch(
+        rates, limit=5, **bounds,
+        denoise={"method": "sma", "when": stage, "window": 3, "causality": "zero_phase"},
+    )
+    assert result["success"], result
+    assert [row["time"] for row in result["data"]] == list(rates["time"][6:11])
+    assert result["data"][0]["close_dn"] == pytest.approx(rates["close"][5:8].mean())
+    assert result["data"][-1]["close_dn"] == pytest.approx(rates["close"][9:11].mean())

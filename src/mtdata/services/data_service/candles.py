@@ -1964,6 +1964,10 @@ def _prepare_candle_window(
     price_point: Optional[float],
     timeframe: str,
     completion_epoch: Optional[float],
+    start: Optional[str],
+    end: Optional[str],
+    limit: int,
+    range_selection: Optional[str],
 ) -> Tuple[pd.DataFrame, List[str], int, int]:
     """Resolve revisions and bar completion before any stateful transform."""
     df = _build_rates_df(rates, use_client_tz, format_time=False)
@@ -1976,7 +1980,18 @@ def _prepare_candle_window(
         df, trimmed = _drop_incomplete_tail_df(df, timeframe, current_time_epoch=completion_epoch)
         if trimmed:
             df = df.copy()
-    return df, notices, original_count - clean_count, clean_count - len(df)
+    unfinished = clean_count - len(df)
+    if start or end:
+        # Keep left-hand warmup, but never let a zero-phase filter use
+        # a bar outside the right edge of the requested historical window.
+        target = _trim_df_to_target(
+            df, start, end, limit, copy_rows=False, timeframe=timeframe, range_selection=range_selection,
+        )
+        if target.empty:
+            df = df.iloc[:0]
+        elif target.index[-1] != df.index[-1]:
+            df = df.loc[:target.index[-1]].copy()
+    return df, notices, original_count - clean_count, unfinished
 
 
 def _rebuild_candle_indicator_window(
@@ -2629,6 +2644,10 @@ def fetch_candles(  # noqa: C901
             price_point=price_point,
             timeframe=timeframe,
             completion_epoch=None if include_incomplete else completion_reference_epoch,
+            start=start_datetime if denoise or ti_spec else None,
+            end=end_datetime if denoise or ti_spec else None,
+            limit=candles,
+            range_selection=range_selection,
         )
         try:
             df, ohlcv_warnings, quality_rows_removed, extra_trimmed = _prepare_candle_window(
