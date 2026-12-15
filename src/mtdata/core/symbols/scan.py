@@ -1604,7 +1604,10 @@ def _build_market_scan_signal_row(
     close_values: List[float] = []
     for bar in rates:
         close_value = _market_scan_float(bar["close"])
-        if close_value is not None:
+        if close_value is None:
+            # Restart after an unobserved close; neither indicator may bridge it.
+            close_values.clear()
+        else:
             close_values.append(close_value)
 
     digits = max(0, int(getattr(symbol, "digits", 0) or 0))

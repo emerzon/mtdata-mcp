@@ -4,6 +4,7 @@ from mtdata.core.symbols import scan
 from tests.utils.test_symbols_market_scan_coverage import (
     _get_market_scan,
     _get_symbols_top_markets,
+    _make_bars,
     _make_symbol,
 )
 
@@ -23,6 +24,19 @@ def test_scan_resolves_revisions_before_choosing_latest_completed_bars(monkeypat
     monkeypatch.setattr(scan, "_mt5_copy_rates_from", lambda *_: bars)
     result = scan._market_scan_completed_rates("EURUSD", timeframe="H1", mt5_timeframe=1, count=2)
     assert [bar["close"] for bar in result] == [10, 12]
+
+
+@pytest.mark.parametrize("tail, expected", [([104, 105], None), ([103, 104, 105], 103.25)])
+def test_scan_indicators_restart_after_missing_close(monkeypatch, tail, expected):
+    bars = _make_bars([107, 98, 99, 99, float("nan"), 101, *tail])
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", lambda *a, **kw: bars)
+    row, error = scan._build_market_scan_signal_row(
+        _make_symbol("EURUSD", digits=2), timeframe="H1", mt5_timeframe=1, lookback=10, rsi_length=3,
+        sma_period=4, include_rsi=True, include_sma=True,
+    )
+    assert error is None
+    assert row["rsi"] == (None if expected is None else 100)
+    assert row["sma_value"] == expected
 
 
 @pytest.mark.parametrize("allow_partial", [False, True])
