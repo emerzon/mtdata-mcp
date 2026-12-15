@@ -77,6 +77,20 @@ def _lead_lag_roles(lag: int, left: str, right: str) -> Dict[str, Optional[str]]
     return {"leader": None, "follower": None}
 
 
+def _strongest_lag(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Rank unrounded estimates and prefer greater overlap on numerical ties."""
+    peak = max(abs(row["correlation"]) for row in rows)
+    tied = [row for row in rows if peak - abs(row["correlation"]) <= 1e-12]
+    selected = dict(max(tied, key=lambda row: row["samples"]))
+    if len(tied) > 1:
+        selected["tied_lags"] = [row["lag"] for row in tied]
+    return selected
+
+
+def _display_lag(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {**row, "correlation": round(row["correlation"], 6)}
+
+
 def _correlation_value(left: np.ndarray, right: np.ndarray, method: str) -> float:
     if left.size < 2 or right.size < 2:
         return float("nan")
@@ -308,7 +322,7 @@ def cross_correlation(  # noqa: C901
             rows.append(
                 {
                     "lag": int(lag),
-                    "correlation": round(float(value), 6),
+                    "correlation": float(value),
                     "samples": int(lag_left.size),
                 }
             )
@@ -318,7 +332,7 @@ def cross_correlation(  # noqa: C901
                 code="insufficient_overlap",
                 meta=meta,
             )
-        best = max(rows, key=lambda row: abs(float(row["correlation"])))
+        best = _strongest_lag(rows)
         selected_left, selected_right = _lagged_pair_values(
             left_values,
             right_values,
@@ -337,10 +351,10 @@ def cross_correlation(  # noqa: C901
             seed=int(seed),
             confidence=per_lag_confidence,
         )
-        best_item = dict(best)
+        best_item = _display_lag(best)
         inference_supported = transform_value in {"log_return", "pct", "diff"}
         best_item.update(_lead_lag_roles(int(best["lag"]), symbol_list[0], symbol_list[1]))
-        best_boundary_hit = abs(int(best["lag"])) == int(max_lag)
+        best_boundary_hit = max_lag > 0 and abs(int(best["lag"])) == int(max_lag)
         best_item["lag_search_boundary_hit"] = best_boundary_hit
         if inference_supported:
             best_item.update(
@@ -363,14 +377,12 @@ def cross_correlation(  # noqa: C901
                 best_item["selection"] = "lag_search_boundary"
         else:
             best_item["inference_valid"] = False
-        zero_lag = next((dict(row) for row in rows if int(row["lag"]) == 0), None)
+        zero_lag = next((_display_lag(row) for row in rows if int(row["lag"]) == 0), None)
         nonzero_rows = [row for row in rows if int(row["lag"]) != 0]
         best_nonzero = None
         if nonzero_rows:
-            best_nonzero_row = max(
-                nonzero_rows, key=lambda row: abs(float(row["correlation"]))
-            )
-            best_nonzero = dict(best_nonzero_row)
+            best_nonzero_row = _strongest_lag(nonzero_rows)
+            best_nonzero = _display_lag(best_nonzero_row)
             nonzero_boundary_hit = (
                 abs(int(best_nonzero_row["lag"])) == int(max_lag)
             )
@@ -426,6 +438,11 @@ def cross_correlation(  # noqa: C901
                 best_nonzero["inference_valid"] = False
                 best_nonzero["leader"] = None
                 best_nonzero["follower"] = None
+        for selected in (best_item, best_nonzero):
+            if selected and selected.get("tied_lags"):
+                selected.update(
+                    leader=None, follower=None, inference_valid=False, selection="tied_lags",
+                )
         out: Dict[str, Any] = {
             "success": True,
             "symbols": symbol_list,
@@ -490,7 +507,7 @@ def cross_correlation(  # noqa: C901
         if warnings_out:
             out["warnings"] = warnings_out
         if detail_mode == "full":
-            out["items"] = rows
+            out["items"] = [_display_lag(row) for row in rows]
             out["count"] = len(rows)
         return out
 

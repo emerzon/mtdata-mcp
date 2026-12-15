@@ -24,3 +24,37 @@ def test_cross_correlation_requires_overlap_for_the_entire_search(count, overlap
     else:
         assert result["error_code"] == "insufficient_overlap"
         assert "testing every lag" in result["error"]
+
+
+def _correlate(values, max_lag):
+    index = pd.date_range("2024-01-01", periods=len(values), freq="h")
+    series = pd.Series(values, index=index)
+    with patch.object(cross, "_causal_connection_error", return_value=None), patch.object(
+        cross, "_fetch_series_for_window", return_value=(series, None),
+    ):
+        return cross.cross_correlation.__wrapped__(
+            "EURUSD,GBPUSD", transform="level", max_lag=max_lag,
+            min_overlap=20, bootstrap_samples=20, detail="full",
+        )
+
+
+def test_unrounded_correlations_select_the_true_peak():
+    values = np.arange(100) + np.random.default_rng(5).normal(0, 0.005, 100)
+    result = _correlate(values, 3)
+    assert all(row["correlation"] == 1 for row in result["items"])
+    assert result["best"]["lag"] == 0
+    assert "tied_lags" not in result["best"]
+
+
+def test_equal_lags_do_not_invent_a_leader():
+    result = _correlate(np.arange(100), 2)
+    assert result["best"]["lag"] == 0
+    assert result["best"]["tied_lags"] == [-2, -1, 0, 1, 2]
+    assert result["best_nonzero"]["selection"] == "tied_lags"
+    assert result["best_nonzero"]["leader"] is None
+
+
+def test_zero_lag_only_is_not_a_failed_boundary_search():
+    result = _correlate(np.arange(100), 0)
+    assert result["best"]["lag_search_boundary_hit"] is False
+    assert not any("boundary" in warning for warning in result["warnings"])
