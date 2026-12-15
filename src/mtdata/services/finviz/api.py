@@ -24,6 +24,7 @@ from .dates import (
     align_to_next_monday_if_weekend,
     finviz_earnings_period_window,
     normalize_finviz_dates_in_rows,
+    parse_finviz_date_only_token,
     parse_finviz_earnings_date,
     resolve_date_range,
 )
@@ -1371,7 +1372,8 @@ def get_economic_calendar(
 
         events.sort(
             key=lambda event: (
-                str(event.get("date", "")),
+                _calendar_market_sort_key(event["date"])
+                if event.get("date") else datetime.datetime.max.replace(tzinfo=datetime.timezone.utc),
                 str(event.get("calendarId", event.get("calendar_id", ""))),
                 str(event.get("event", "")),
             )
@@ -1538,6 +1540,23 @@ def get_dividends_calendar_api(
         return _finviz_error_payload(e, endpoint="calendar_dividends")
 
 
+def _calendar_market_sort_key(raw: Any) -> datetime.datetime:
+    """Use the provider's calendar day for date tokens and UTC for ordering."""
+    ny = ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
+    day = parse_finviz_date_only_token(raw)
+    if day is not None:
+        local = datetime.datetime.combine(day, datetime.time.min, tzinfo=ny)
+    elif isinstance(raw, datetime.datetime):
+        local = raw
+    elif isinstance(raw, str):
+        local = datetime.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    else:
+        raise ValueError("Missing provider date")
+    if local.tzinfo is None:
+        local = local.replace(tzinfo=ny)
+    return local.astimezone(datetime.timezone.utc)
+
+
 def _filter_calendar_events_by_date(
     events: List[Dict[str, Any]],
     *,
@@ -1547,6 +1566,7 @@ def _filter_calendar_events_by_date(
     """Filter events to the inclusive [date_from, date_to] date range."""
     df = datetime.date.fromisoformat(date_from)
     dt = datetime.date.fromisoformat(date_to)
+    ny = ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
 
     filtered: List[Dict[str, Any]] = []
     for event in events:
@@ -1554,21 +1574,8 @@ def _filter_calendar_events_by_date(
         if not raw:
             continue
         try:
-            if isinstance(raw, str):
-                s = raw.strip()
-                if s.endswith("Z"):
-                    s = s[:-1] + "+00:00"
-                if "T" in s:
-                    d = datetime.datetime.fromisoformat(s).date()
-                else:
-                    d = datetime.date.fromisoformat(s)
-            elif isinstance(raw, datetime.datetime):
-                d = raw.date()
-            elif isinstance(raw, datetime.date):
-                d = raw
-            else:
-                continue
-        except ValueError:
+            d = _calendar_market_sort_key(raw).astimezone(ny).date()
+        except (ValueError, OverflowError):
             continue
 
         if df <= d <= dt:

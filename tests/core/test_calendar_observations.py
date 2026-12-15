@@ -1,4 +1,5 @@
 from mtdata.core.finviz.calendar import run_finviz_calendar
+from mtdata.services.finviz.api import get_economic_calendar
 
 
 def test_economic_filters_apply_to_the_full_period_before_local_paging(monkeypatch):
@@ -19,3 +20,20 @@ def test_economic_filters_apply_to_the_full_period_before_local_paging(monkeypat
     assert beyond["items"] == []
     assert "Page 2" in beyond["message"]
     assert "hint" not in beyond
+
+
+def test_economic_date_filter_and_order_use_new_york_day_and_absolute_instant(monkeypatch):
+    events = [
+        {"event": "Prior evening", "date": "2026-01-05T01:30:00Z"},
+        {"event": "Evening", "date": "2026-01-06T01:30:00Z"},
+        {"event": "Later", "date": "2026-01-05 21:00"},
+        {"event": "Date token", "date": "2026-01-05T00:00:00Z"},
+        {"calendarId": 8, "event": "Conflict", "date": "2026-01-05 12:00"},
+        {"calendarId": 8, "event": "Conflict", "date": "2026-01-05 13:00"},
+    ]
+    monkeypatch.setattr(
+        "mtdata.services.finviz.api._fetch_finviz_economic_calendar_items", lambda **kwargs: events,
+    )
+    result = get_economic_calendar(date_from="2026-01-05", date_to="2026-01-05")
+    assert [row["event"] for row in result["items"]] == ["Date token", "Evening", "Later", "Conflict"]
+    assert result["items"][-1]["date"] is None
