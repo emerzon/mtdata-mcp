@@ -24,3 +24,12 @@ def test_exact_score_tie_uses_unrounded_distance():
     result = _rank((98.99999, 4), (101, 4))
     assert result["levels"][0]["price"] == 101
     assert result["levels"][0]["distance_pct"] == 1
+
+
+def test_coverage_distinguishes_capped_results_from_missing_levels():
+    levels = [(99, 4), (101, 3)]
+    result = _rank(*levels)
+    assert result["level_coverage"]["above"] == 0
+    assert "max_levels" in result["coverage_note"]
+    assert "coverage_note" not in _rank(*levels, side="support")
+    assert "No confluence levels above" in _rank(levels[0])["coverage_note"]

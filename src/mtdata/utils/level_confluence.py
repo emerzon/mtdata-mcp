@@ -733,12 +733,19 @@ def build_level_confluence_payload(
             "No confluence clusters qualified inside the scan filters. "
             "Try wider tolerance_pct/tolerance_points, wider max_distance_pct, or min_source_families=1."
         )
-    elif side_counts["above"] == 0 or side_counts["below"] == 0:
-        missing_side = "above" if side_counts["above"] == 0 else "below"
-        out["coverage_note"] = (
-            f"No confluence levels {missing_side} the reference price qualified "
-            "inside the current scan filters."
-        )
+    elif wanted_role is None:
+        qualified_roles = {cluster["role"] for cluster in formatted}
+        missing = [role for role in ("above", "below") if role not in qualified_roles]
+        if missing:
+            out["coverage_note"] = (
+                f"No confluence levels {' or '.join(missing)} the reference price qualified "
+                "inside the current scan filters."
+            )
+        elif not (side_counts["above"] and side_counts["below"]):
+            out["coverage_note"] = (
+                "Levels qualified on both sides of the reference price. "
+                "Increase max_levels to see more of them."
+            )
     if detail_value == "full":
         out["candidates"] = [_compact_source(record) for record in records]
         out["source_payload_meta"] = {
