@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import (
@@ -762,13 +763,6 @@ def run_patterns_detect(  # noqa: C901
         if "max_pattern_span_bars" not in user_cfg:
             _, span_bars = _timeframe_aware_age_limits(tf_single, request.lookback)
             cfg.max_pattern_span_bars = span_bars
-        df, err = _fetch_pattern_frame(
-            tf_single,
-            request.lookback,
-            fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["classic"],
-        )
-        if err:
-            return err
         engines, invalid_engines = deps.select_classic_engines(
             request.engine or "native", request.ensemble
         )
@@ -780,6 +774,32 @@ def run_patterns_detect(  # noqa: C901
                 )
             }
 
+        run_ensemble = bool(request.ensemble) or len(engines) > 1
+        requested_weights = user_cfg.get("ensemble_weights")
+        if request.ensemble_weights is not None:
+            if requested_weights is not None:
+                return build_error_payload(
+                    "Supply ensemble_weights either directly or in config, not both.",
+                    code="incompatible_parameters", operation="patterns_detect",
+                )
+            requested_weights = request.ensemble_weights
+        if requested_weights is not None and not run_ensemble:
+            return build_error_payload(
+                "ensemble_weights requires ensemble=true or multiple engines.",
+                code="incompatible_parameters", operation="patterns_detect",
+                remediation="Set ensemble=true or pass multiple engines before supplying weights.",
+            )
+        if weight_error := validate_ensemble_weights(engines, requested_weights):
+            return weight_error
+        weight_map = deps.resolve_engine_weights(engines, requested_weights)
+        engines = [engine for engine in engines if weight_map[engine] > 0]
+        df, err = _fetch_pattern_frame(
+            tf_single,
+            request.lookback,
+            fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["classic"],
+        )
+        if err:
+            return err
         per_engine: Dict[str, List[Dict[str, Any]]] = {}
         engine_errors: Dict[str, str] = {}
         for eng in engines:
@@ -788,76 +808,22 @@ def run_patterns_detect(  # noqa: C901
             )
             if eng_err:
                 engine_errors[eng] = eng_err
-            per_engine[eng] = patt_rows
-
-        non_empty = {
-            engine_name: rows for engine_name, rows in per_engine.items() if rows
-        }
-        if not non_empty:
-            if engine_errors and len(engine_errors) == len(engines):
-                return {
-                    "error": "No classic engines produced results",
-                    "engines_run": engines,
-                    "engine_errors": engine_errors,
-                }
-            resp = deps.build_pattern_response(
-                request.symbol,
-                tf_single,
-                request.lookback,
-                mode_value,
-                [],
-                request.include_completed,
-                request.include_series,
-                request.series_time,
-                df,
-                detail=detail_value,
-                top_k=request.top_k,
-            )
-            resp["engine"] = (
-                "ensemble"
-                if (bool(request.ensemble) or len(engines) > 1)
-                else engines[0]
-            )
-            resp["engines_run"] = engines
-            resp["engine_findings"] = deps.summarize_engine_findings(
-                per_engine, engines, request.include_completed
-            )
-            if engine_errors:
-                resp["engine_errors"] = engine_errors
-            return resp
-
-        requested_weights = (
-            request.ensemble_weights
-            if isinstance(request.ensemble_weights, dict)
-            else (
-                (request.config or {}).get("ensemble_weights")
-                if isinstance(request.config, dict)
-                else None
-            )
-        )
-        run_ensemble = bool(request.ensemble) or len(non_empty) > 1
-        if requested_weights is not None and not run_ensemble:
+            else:
+                per_engine[eng] = patt_rows
+        if not per_engine:
             return {
-                "success": False,
-                "error": "ensemble_weights requires ensemble=true or multiple engines.",
-                "error_code": "incompatible_parameters",
-                "parameter": "ensemble_weights",
-                "remediation": "Set ensemble=true or pass multiple engines before supplying weights.",
+                **build_error_payload(
+                    "No classic engines produced results",
+                    code="pattern_engines_failed", operation="patterns_detect",
+                ),
+                "engines_run": engines, "engine_errors": engine_errors,
             }
-        if run_ensemble:
-            weight_error = validate_ensemble_weights(engines, requested_weights)
-            if weight_error is not None:
-                return weight_error
-            weight_map = deps.resolve_engine_weights(
-                engines,
-                requested_weights,
-            )
-            out_list = deps.merge_classic_ensemble(non_empty, weight_map)
-        else:
-            only_engine = next(iter(non_empty.keys()))
-            out_list = list(non_empty.get(only_engine, []))
-
-        out_list = deps.enrich_classic_patterns(out_list, df, cfg)
+        out_list = (
+            deps.merge_classic_ensemble(per_engine, weight_map)
+            if run_ensemble else list(per_engine[engines[0]])
+        )
+        if out_list:
+            out_list = deps.enrich_classic_patterns(out_list, df, cfg)
         resp = deps.build_pattern_response(
             request.symbol,
             tf_single,
@@ -871,16 +837,16 @@ def run_patterns_detect(  # noqa: C901
             detail=detail_value,
             top_k=request.top_k,
         )
-        resp["engine"] = "ensemble" if run_ensemble else next(iter(non_empty.keys()))
+        resp["engine"] = "ensemble" if run_ensemble else engines[0]
         resp["engines_run"] = engines
         resp["engine_findings"] = deps.summarize_engine_findings(
-            per_engine, engines, request.include_completed
+            per_engine, list(per_engine), request.include_completed
         )
         if run_ensemble:
             resp["ensemble_weights"] = weight_map
             resp["ensemble_breakdown"] = _classic_ensemble_breakdown(
                 per_engine,
-                engines,
+                list(per_engine),
                 weight_map,
                 request.include_completed,
             )

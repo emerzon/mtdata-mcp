@@ -2516,24 +2516,33 @@ def validate_ensemble_weights(
         }
     unknown: List[str] = []
     invalid: List[Dict[str, Any]] = []
+    seen: set[str] = set()
     for key, value in ensemble_weights.items():
         engine_key = _normalize_engine_name(key)
         if engine_key not in engines:
             unknown.append(str(key))
             continue
+        if engine_key in seen:
+            invalid.append({"engine": str(key), "reason": "duplicate_engine"})
+            continue
+        seen.add(engine_key)
         try:
+            if isinstance(value, (bool, np.bool_)):
+                raise ValueError
             weight = float(value)
-        except (TypeError, ValueError):
-            invalid.append({"engine": str(key), "value": value, "reason": "not_numeric"})
+        except (TypeError, ValueError, OverflowError):
+            invalid.append({"engine": str(key), "reason": "not_numeric"})
             continue
         if not np.isfinite(weight) or weight < 0:
             invalid.append(
                 {
                     "engine": str(key),
-                    "value": value,
+                    "value": str(value),
                     "reason": "must_be_finite_and_nonnegative",
                 }
             )
+    if not invalid and not unknown and not any(_resolve_engine_weights(engines, ensemble_weights).values()):
+        invalid.append({"reason": "no_positive_weight"})
     if not unknown and not invalid:
         return None
     return {
@@ -2550,8 +2559,8 @@ def validate_ensemble_weights(
             "weight_range": "[0, +inf)",
         },
         "remediation": (
-            "Use engine names from engines_run with finite weights >= 0. "
-            "Zero excludes an engine."
+            "Use each selected engine once with a finite weight >= 0. "
+            "Zero excludes an engine. Keep at least one positive weight."
         ),
     }
 
@@ -2590,6 +2599,8 @@ def _merge_classic_ensemble(
     groups: List[Dict[str, Any]] = []
     groups_by_name: Dict[str, List[Dict[str, Any]]] = {}
     for engine, patterns in engine_patterns.items():
+        if weights.get(engine, 1.0) == 0:
+            continue
         for pattern in patterns:
             try:
                 name_norm = str(pattern.get("name", "")).strip().lower()

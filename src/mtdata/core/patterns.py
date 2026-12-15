@@ -2012,8 +2012,9 @@ def patterns_detect(
         For classic mode, merge detections from multiple engines into consensus results.
 
     ensemble_weights : dict, optional
-        Per-engine weights used for consensus confidence, e.g.
-        {"native": 1.0, "stock_pattern": 0.8}
+        Nonnegative per-engine weights for consensus confidence, e.g.
+        {"native": 1.0, "stock_pattern": 0.8}. Omitted weights default to 1.
+        Zero excludes an engine; keep at least one positive weight.
     
     include_series : bool, optional (default=False)
         Include the price series data in the response
