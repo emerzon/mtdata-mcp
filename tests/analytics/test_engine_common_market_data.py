@@ -7,7 +7,27 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from mtdata.analytics.engine_common import _log_close_returns, _rates, _tick_frame
+from mtdata.analytics.engine_common import (
+    _bootstrap_mean_ci,
+    _log_close_returns,
+    _percentiles,
+    _rates,
+    _tick_frame,
+)
+
+
+def test_execution_statistics_interpolate_across_extreme_signed_observations():
+    stats = _percentiles([-1.6e308, 1.6e308])
+    assert stats["mean"] == stats["median"] == 0
+    assert stats["p90"] == pytest.approx(1.28e308)
+    assert stats["p95"] == pytest.approx(1.44e308)
+    assert stats["p99"] == pytest.approx(1.568e308)
+
+
+def test_broker_statistics_retain_representable_results_when_sums_overflow():
+    sample = [1.6e308] * 6
+    assert set(_percentiles(sample).values()) == {1.6e308}
+    assert _bootstrap_mean_ci(sample, 20) == [1.6e308, 1.6e308]
 
 
 def test_adjacent_log_returns_preserve_small_moves_and_clock_gaps():

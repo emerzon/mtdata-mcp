@@ -11,6 +11,7 @@ import pandas as pd
 
 from ..services.data_service import fetch_history_frame, fetch_tick_frame
 from ..utils.ohlcv import observed_real, paired_returns
+from ..utils.statistics import sample_mean, sample_median
 from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc
 from ..utils.utils import (
     _parse_end_datetime,
@@ -124,17 +125,35 @@ def _finite(series: pd.Series) -> pd.Series:
 
 
 
+def _linear_quantiles(observed: np.ndarray, probabilities: Sequence[float]) -> List[float]:
+    """Interpolate finite samples without subtracting opposite extreme values."""
+    ordered = np.sort(observed)
+    result = []
+    for probability in probabilities:
+        position = probability * (len(ordered) - 1)
+        left, right = float(ordered[int(position)]), float(ordered[math.ceil(position)])
+        weight = position - int(position)
+        if left < 0 < right:
+            result.append((1 - weight) * left + weight * right)
+        elif weight < 0.5:
+            result.append(left + weight * (right - left))
+        else:
+            result.append(right - (1 - weight) * (right - left))
+    return result
+
+
 def _percentiles(values: Iterable[float]) -> Dict[str, Optional[float]]:
     arr = np.asarray(list(values), dtype=float)
     arr = arr[np.isfinite(arr)]
     if not len(arr):
         return {key: None for key in ("mean", "median", "p90", "p95", "p99", "max")}
+    p90, p95, p99 = _linear_quantiles(arr, (0.90, 0.95, 0.99))
     return {
-        "mean": float(np.mean(arr)),
-        "median": float(np.median(arr)),
-        "p90": float(np.quantile(arr, 0.90)),
-        "p95": float(np.quantile(arr, 0.95)),
-        "p99": float(np.quantile(arr, 0.99)),
+        "mean": sample_mean(arr),
+        "median": sample_median(arr),
+        "p90": p90,
+        "p95": p95,
+        "p99": p99,
         "max": float(np.max(arr)),
     }
 
@@ -157,7 +176,9 @@ def _circular_block_bootstrap_means(
     for _ in range(int(samples)):
         starts = rng.integers(0, len(arr), size=math.ceil(len(arr) / block))
         draw = np.concatenate([arr[(start + np.arange(block)) % len(arr)] for start in starts])[: len(arr)]
-        means.append(float(np.mean(draw)))
+        with np.errstate(over="ignore", invalid="ignore"):
+            average = float(np.mean(draw))
+        means.append(average if math.isfinite(average) else sample_mean(draw))
     return np.asarray(means, dtype=float)
 
 
@@ -165,7 +186,7 @@ def _bootstrap_mean_ci(values: Sequence[float], samples: int, seed: int = 42) ->
     means = _circular_block_bootstrap_means(values, samples, seed)
     if means is None:
         return None
-    return [float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))]
+    return _linear_quantiles(means, (0.025, 0.975))
 
 
 def _log_price_returns(prices: pd.Series) -> pd.Series:
@@ -192,10 +213,15 @@ def _round_execution_stat(value: Any, *, significant_digits: int = 6) -> Any:
     if value is None:
         return None
     numeric = float(value)
-    if not math.isfinite(numeric) or numeric == 0.0:
+    if not math.isfinite(numeric):
+        return None
+    if numeric == 0.0:
         return numeric
     decimals = significant_digits - int(math.floor(math.log10(abs(numeric)))) - 1
-    return round(numeric, decimals)
+    try:
+        return round(numeric, decimals)
+    except OverflowError:
+        return numeric
 
 
 

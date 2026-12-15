@@ -23,6 +23,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
+from ..utils.statistics import sample_median
 from ..utils.tick_flags import mt5_trade_event_mask
 from ..utils.time import format_datetime_utc, format_epoch_utc
 from ..utils.utils import (
@@ -314,7 +315,7 @@ def analyze_microstructure(  # noqa: C901
             "ticks": int(len(part)),
             "mid_return_observations": int(bucket_mid_returns.notna().sum()),
             "ticks_per_second": len(part) * 1000 / span_ms if span_ms else None,
-            "spread_median": float(psq["spread"].median()) if len(psq) else None,
+            "spread_median": sample_median(psq["spread"].to_numpy()) if len(psq) else None,
             "spread_p95": float(psq["spread"].quantile(0.95)) if len(psq) else None,
             "mid_log_return_std_per_quote_update": (
                 float(np.nanstd(bucket_mid_returns)) if len(pq) > 2 else None
@@ -491,7 +492,7 @@ def analyze_microstructure(  # noqa: C901
         recent_mask = spread_q["epoch"] >= raw_update_epoch - 300.0
         recent_spreads = spread_series.loc[recent_mask].dropna()
         recent_median = (
-            float(recent_spreads.median()) if len(recent_spreads) else None
+            sample_median(recent_spreads.to_numpy()) if len(recent_spreads) else None
         )
         window_median = spread_stats.get("median")
         latest_to_window_ratio = (
