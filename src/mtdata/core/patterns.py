@@ -82,6 +82,7 @@ from .patterns_support import (
     _normalize_engine_name,
     _parse_engine_list,
     _parse_native_scale_factors,
+    _pattern_series,
     _resolve_engine_weights,
     _round_value,
     _summarize_engine_findings,
@@ -761,26 +762,7 @@ def _build_pattern_response(  # noqa: C901
     
     # Include series data if requested
     if include_series:
-        def _finite_or_none(values: Any) -> List[Any]:
-            out: List[Any] = []
-            for value in __to_float_np(values).tolist():
-                try:
-                    number = float(value)
-                except (TypeError, ValueError):
-                    out.append(None)
-                    continue
-                out.append(number if np.isfinite(number) else None)
-            return out
-
-        resp["series_close"] = _finite_or_none(df.get("close"))
-        if "time" in df.columns:
-            if str(series_time).lower() == "epoch":
-                resp["series_epoch"] = _finite_or_none(df.get("time"))
-            else:
-                resp["series_time"] = [
-                    None if epoch is None else _format_time_minimal(epoch)
-                    for epoch in _finite_or_none(df.get("time"))
-                ]
+        resp.update(_pattern_series(df, series_time))
 
     detail_value = str(detail).lower().strip()
     if detail_value in ("compact", "summary"):

@@ -217,3 +217,18 @@ def test_elliott_denoise_decision_uses_each_frame_and_isolates_failures(all_mode
     errors = output["errors"]["elliott"] if mode == "all" else output["failed_timeframes"]
     assert set(errors.values()) == {"offline", "wave fit failed"}
     assert output.get("elliott", output)["n_patterns"] == count - 2
+
+
+@pytest.mark.parametrize("mode", ["all", "elliott", "classic"])
+@pytest.mark.parametrize("clock", ["string", "epoch"])
+def test_incomplete_series_preserve_bar_alignment_across_modes(all_modes, mode, clock):
+    frame, _ = all_modes.fetch_pattern_data.return_value
+    frame["time"] = [60, float("nan"), 180]
+    frame["close"] = [float("inf"), 2., 3.]
+    output = run_patterns_detect(PatternsDetectRequest(
+        mode=mode, symbol="TEST", detail="full", include_series=True, series_time=clock,
+    ), all_modes)
+    series = output if mode == "classic" else output["series_by_timeframe"]["H1"]
+    assert series["series_close"] == [None, 2., 3.]
+    times = series["series_epoch" if clock == "epoch" else "series_time"]
+    assert len(times) == 3 and times[1] is None and times[0] < times[2]

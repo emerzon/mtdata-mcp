@@ -20,6 +20,7 @@ from .patterns_support import (
     _empty_patterns_note,
     _filter_non_actionable_elliott_warnings,
     _highlights_all_mode_payload,
+    _pattern_series,
     score_all_mode_patterns,
     validate_ensemble_weights,
 )
@@ -1168,22 +1169,9 @@ def run_patterns_detect(  # noqa: C901
                 combined_patterns.append(merged)
 
             if request.include_series:
-                series_payload: Dict[str, Any] = {
-                    "series_close": [
-                        float(v) for v in deps.to_float_np(df.get("close")).tolist()
-                    ]
-                }
-                if "time" in df.columns:
-                    if str(request.series_time).lower() == "epoch":
-                        series_payload["series_epoch"] = [
-                            float(v) for v in deps.to_float_np(df.get("time")).tolist()
-                        ]
-                    else:
-                        series_payload["series_time"] = [
-                            deps.format_time_minimal(float(v))
-                            for v in deps.to_float_np(df.get("time")).tolist()
-                        ]
-                series_by_timeframe[tf] = series_payload
+                series_by_timeframe[tf] = _pattern_series(
+                    df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,
+                )
 
         if not findings:
             return {
@@ -1462,29 +1450,9 @@ def run_patterns_detect(  # noqa: C901
                 continue
 
             if request.include_series:
-                series_payload: Dict[str, Any] = {
-                    "series_close": [
-                        None
-                        if not math.isfinite(float(v))
-                        else float(v)
-                        for v in deps.to_float_np(df.get("close")).tolist()
-                    ]
-                }
-                if "time" in df.columns:
-                    if str(request.series_time).lower() == "epoch":
-                        series_payload["series_epoch"] = [
-                            None
-                            if not math.isfinite(float(v))
-                            else float(v)
-                            for v in deps.to_float_np(df.get("time")).tolist()
-                        ]
-                    else:
-                        series_payload["series_time"] = [
-                            deps.format_time_minimal(float(v))
-                            for v in deps.to_float_np(df.get("time")).tolist()
-                            if math.isfinite(float(v))
-                        ]
-                series_by_timeframe[tf] = series_payload
+                series_by_timeframe[tf] = _pattern_series(
+                    df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,
+                )
 
             # ── Classic (native engine) ──
             n_bars = len(df)

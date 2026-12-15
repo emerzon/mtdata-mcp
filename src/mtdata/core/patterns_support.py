@@ -63,6 +63,30 @@ _DIRECTIONAL_BIAS_MIN_CONFIDENCE = 0.3
 
 
 
+def _pattern_series(
+    frame: pd.DataFrame,
+    series_time: str,
+    *,
+    to_float_np: Any = __to_float_np,
+    format_time: Any = _format_time_minimal,
+) -> Dict[str, Any]:
+    """Keep one slot per bar so detector indices address both series."""
+    def _values(column: str) -> List[Optional[float]]:
+        return [_safe_float(value) for value in to_float_np(frame.get(column)).tolist()]
+
+    series: Dict[str, Any] = {"series_close": _values("close")}
+    if "time" in frame.columns:
+        epoch_mode = str(series_time).lower() == "epoch"
+        times = []
+        for epoch in _values("time"):
+            try:
+                times.append(epoch if epoch_mode or epoch is None else format_time(epoch))
+            except (OverflowError, OSError, ValueError):
+                times.append(None)
+        series["series_epoch" if epoch_mode else "series_time"] = times
+    return series
+
+
 def _round_confidence(value: Any) -> Any:
     conf = _safe_float(value)
     if conf is None or not np.isfinite(conf):
