@@ -68,12 +68,13 @@ def forecast_price_path(payload: Any, *, horizon: int | None = None) -> list[flo
     return forecast_observation_path(payload, quantity="price", horizon=horizon)
 
 
-_PATH_FIELDS = {
+FORECAST_PATH_FIELDS = {
     "price": ("forecast_price", "price"),
     "return": ("forecast_return", "return"),
     "custom": ("forecast_target", "target"),
     "volatility": ("forecast_volatility", "volatility"),
 }
+FORECAST_ROW_KEYS = ("forecast", "forecast_series", "series", "values", "predictions")
 
 
 def forecast_observation_path(payload: dict[str, Any], *, quantity: str, horizon: int | None = None) -> list[float]:
@@ -81,11 +82,11 @@ def forecast_observation_path(payload: dict[str, Any], *, quantity: str, horizon
     if (
         payload.get("error") or payload.get("success", True) is not True
         or payload.get("status") in ("partial", "failed", "error", "omitted")
-        or payload.get("truncated") or quantity not in _PATH_FIELDS
+        or payload.get("truncated") or quantity not in FORECAST_PATH_FIELDS
     ):
         return []
-    primary, field = _PATH_FIELDS[quantity]
-    keys = (primary, "forecast", "forecast_series", "values", "predictions")
+    primary, field = FORECAST_PATH_FIELDS[quantity]
+    keys = (primary, *FORECAST_ROW_KEYS)
     copies = [payload[key] for key in keys if key in payload]
     if not copies or not all(isinstance(rows, list) and rows for rows in copies):
         return []
@@ -129,7 +130,7 @@ def forecast_observation_bounds(
     payload: dict[str, Any], points: list[float], *, quantity: str,
 ) -> tuple[list[float], list[float]] | None:
     """Reconcile named and generic intervals without mixing target and price units."""
-    _, field = _PATH_FIELDS[quantity]
+    _, field = FORECAST_PATH_FIELDS[quantity]
     pairs = [(f"lower_{field}", f"upper_{field}")]
     if payload.get("quantity", "price") in (None, quantity):
         pairs.append(("lower", "upper"))
@@ -138,7 +139,7 @@ def forecast_observation_bounds(
         sources = []
         if low in payload or high in payload:
             sources.append((payload.get(low), payload.get(high)))
-        for key in ("forecast", "forecast_series", "series", "predictions", "values"):
+        for key in FORECAST_ROW_KEYS:
             rows = payload.get(key)
             if not isinstance(rows, list) or not any(isinstance(r, dict) and (low in r or high in r) for r in rows):
                 continue

@@ -12,6 +12,8 @@ from mtdata.forecast.forecast_validation import (
     matches_forecast_horizon,
 )
 from mtdata.forecast.observations import (
+    FORECAST_PATH_FIELDS,
+    FORECAST_ROW_KEYS,
     aligned_forecast_steps,
     forecast_observation_bounds,
     forecast_observation_path,
@@ -20,6 +22,7 @@ from mtdata.forecast.observations import (
 )
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
+from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.utils.coercion import coerce_finite_float as _finite_float
 from mtdata.utils.coercion import finite_real, round_finite
@@ -316,7 +319,7 @@ def _verify_forecast_intervals(payload: Dict[str, Any]) -> None:
     if any(key in payload for key in ("forecast_price", "forecast_return", "forecast_target", "forecast")):
         for key in bounds_to_remove:
             payload.pop(key, None)
-        for key in ("forecast", "forecast_series", "series", "predictions", "values"):
+        for key in FORECAST_ROW_KEYS:
             rows = payload.get(key)
             if isinstance(rows, list) and any(isinstance(row, dict) for row in rows):
                 payload[key] = [
@@ -670,8 +673,15 @@ def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
         or not aligned_forecast_steps(payload, len(prices), payload.get("forecast"))
     ):
         return None
-    path = [positive_quote_value(value) for value in prices]
-    if None in path:
+    if payload.get("quantity") == "return":
+        if not forecast_observation_path(payload, quantity="return", horizon=len(prices)):
+            return None
+        path = [positive_quote_value(value) for value in prices]
+    elif payload.get("quantity") in (None, "price"):
+        path = forecast_observation_path(payload, quantity="price")
+    else:
+        return None
+    if not path or None in path:
         return None
     first_forecast, horizon_forecast = path[0], path[-1]
     first_delta = first_forecast - last_price
@@ -1065,33 +1075,57 @@ def _forecast_generate_data_window(payload: Dict[str, Any]) -> Optional[Dict[str
     return out
 
 
-def _forecast_generate_compact_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    times = payload.get("forecast_time")
-    if not isinstance(times, list):
-        return []
+def _prepare_forecast_path(payload: Dict[str, Any], horizon: int) -> bool:
+    """Reconcile input copies once, before rebuilding rows at display precision."""
+    quantity = str(payload.get("quantity") or "price")
+    if quantity == "volatility" or not any(
+        key in payload for key in (*FORECAST_ROW_KEYS, "forecast_price", "forecast_target", "forecast_return")
+    ):
+        return True
+    points = _forecast_display_points(payload, quantity)
+    if len(points) != horizon:
+        return False
+    primary, _ = FORECAST_PATH_FIELDS[quantity]
+    payload[primary] = points
+    payload.setdefault("horizon", horizon)
+    for key in FORECAST_ROW_KEYS:
+        rows = payload.pop(key, None)
+        if not rows or not isinstance(rows[0], dict):
+            continue
+        if quantity == "return":
+            for price_key in ("price", "forecast_price"):
+                if any(price_key in row for row in rows):
+                    prices = [positive_quote_value(row.get(price_key)) for row in rows]
+                    if None in prices or payload.setdefault("forecast_price", prices) != prices:
+                        return False
+        for source, target in (
+            ("time", "forecast_time"), ("time_epoch", "forecast_epoch"),
+            ("bar_state", "forecast_bar_states"), ("market_status", "forecast_market_status"),
+        ):
+            if any(source in row for row in rows):
+                payload.setdefault(target, [row.get(source) for row in rows])
+        for field in _FORECAST_PARALLEL_SERIES_KEYS:
+            if field.startswith(("lower", "upper")) and any(field in row for row in rows):
+                payload.setdefault(field, [row.get(field) for row in rows])
+    if quantity == "return" and "forecast_price" in payload:
+        prices = payload["forecast_price"]
+        if not isinstance(prices, list) or len(prices) != horizon or any(positive_quote_value(p) is None for p in prices):
+            return False
+    return True
 
-    forecast_values = None
-    forecast_key = ""
+
+def _forecast_generate_compact_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     quantity = str(payload.get("quantity") or "").strip().lower()
-    candidate_keys = (
-        ("forecast_return", "forecast_price", "forecast")
-        if quantity == "return"
-        else ("forecast_target", "forecast_price", "forecast_return", "forecast")
-    )
-    for key in candidate_keys:
-        value = payload.get(key)
-        if isinstance(value, list):
-            forecast_values = value
-            forecast_key = key
-            break
-    if not isinstance(forecast_values, list):
+    times = payload.get("forecast_time", payload.get("forecast_epoch"))
+    forecast_values = _forecast_display_points(payload, quantity or "price")
+    if not forecast_values or (times is None and not quantity):
         return []
 
     bounds = _forecast_display_bands(payload)
-    if quantity == "return" and forecast_key == "forecast_return":
+    if quantity == "return":
         lower_field = "lower_return"
         upper_field = "upper_return"
-    elif quantity == "price" and forecast_key == "forecast_price":
+    elif quantity == "price":
         lower_field = "lower_price"
         upper_field = "upper_price"
     else:
@@ -1100,19 +1134,21 @@ def _forecast_generate_compact_rows(payload: Dict[str, Any]) -> List[Dict[str, A
     market_status = payload.get("forecast_market_status")
     bar_states = payload.get("forecast_bar_states")
 
-    count = min(len(times), len(forecast_values))
     price_values = payload.get("forecast_price")
     rows: List[Dict[str, Any]] = []
-    for idx in range(count):
-        row: Dict[str, Any] = {"time": _format_forecast_time_utc(times[idx])}
+    for idx, point in enumerate(forecast_values):
+        row: Dict[str, Any] = {"time": _format_forecast_time_utc(times[idx])} if times else {"step": idx + 1}
         if isinstance(bar_states, list) and idx < len(bar_states):
             row["bar_state"] = bar_states[idx]
-        if quantity == "return" and forecast_key == "forecast_return":
-            row["return"] = forecast_values[idx]
-            if isinstance(price_values, list) and idx < len(price_values):
+        if quantity == "return":
+            row["return"] = point
+            if isinstance(price_values, list) and len(price_values) == len(forecast_values):
                 row["price"] = price_values[idx]
+                if bounds is not None and "lower_price" in payload and "upper_price" in payload:
+                    row["lower_price"] = payload["lower_price"][idx]
+                    row["upper_price"] = payload["upper_price"][idx]
         else:
-            row["value"] = forecast_values[idx]
+            row["value"] = point
         if isinstance(market_status, list) and idx < len(market_status):
             row["market_status"] = market_status[idx]
         if bounds is not None:
@@ -1345,6 +1381,11 @@ def _apply_forecast_generate_detail(  # noqa: C901
         if isinstance(payload.get("forecast_price"), list):
             payload["quantity_note"] += " Price is the reconstructed price path."
     _verify_forecast_intervals(payload)
+    if not _prepare_forecast_path(payload, request.horizon):
+        return build_error_payload(
+            f"Expected one consistent {payload['quantity']} forecast for all {request.horizon} steps.",
+            code="invalid_forecast_path", operation="forecast_generate",
+        )
     payload = _round_forecast_generate_payload(payload)
     payload = _normalize_forecast_time_fields(payload)
     if str(payload.get("quantity") or request.quantity or "").strip().lower() == "volatility":
@@ -1404,7 +1445,7 @@ def _apply_forecast_generate_detail(  # noqa: C901
         return attach_collection_contract(
             out,
             collection_kind="time_series",
-            series=_forecast_generate_series_rows(payload) or row_series,
+            series=_forecast_generate_series_rows(payload, forecast_rows) or row_series,
             include_contract_meta=True,
         )
 
@@ -1678,28 +1719,21 @@ def _forecast_training_period(payload: Dict[str, Any]) -> Optional[Dict[str, Any
     return out or None
 
 
-def _forecast_generate_series_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    times = payload.get("forecast_time")
-    prices = payload.get("forecast_price")
-    if not isinstance(times, list) or not isinstance(prices, list):
+def _forecast_generate_series_rows(
+    payload: Dict[str, Any], rows: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Project the same observations under the full series field names."""
+    quantity = str(payload.get("quantity") or "price")
+    if quantity not in FORECAST_PATH_FIELDS:
         return []
-
-    optional_series = {
-        "forecast_return": payload.get("forecast_return"),
-        "lower_price": payload.get("lower_price"),
-        "upper_price": payload.get("upper_price"),
+    primary, field = FORECAST_PATH_FIELDS[quantity]
+    names = {
+        "price": "forecast_price", "return": "forecast_return", "value": primary,
+        "lower": f"lower_{field}", "upper": f"upper_{field}",
     }
-    rows: List[Dict[str, Any]] = []
-    for idx, time_value in enumerate(times):
-        row: Dict[str, Any] = {
-            "time": time_value,
-            "forecast_price": prices[idx] if idx < len(prices) else None,
-        }
-        for key, values in optional_series.items():
-            if isinstance(values, list) and idx < len(values):
-                row[key] = values[idx]
-        rows.append(row)
-    return rows
+    if rows is None:
+        rows = _forecast_generate_compact_rows(payload)
+    return [{names.get(k, k): v for k, v in row.items()} for row in rows]
 
 
 def _conformal_summary(conformal: Any) -> Optional[Dict[str, Any]]:

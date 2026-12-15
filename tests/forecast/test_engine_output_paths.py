@@ -179,6 +179,48 @@ def test_forecast_projection_preserves_distinct_target_instants(times):
     assert forecast_price_path(output) == [100, 101]
 
 
+@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
+@pytest.mark.parametrize("override", [
+    {"forecast_time": [1]}, {"forecast_epoch": [2, 3]}, {"forecast_price": [101]},
+    {"forecast_price": [True, 103]}, {"forecast_price": [0, 103]}, {"horizon": 1},
+    {"series": [{"forecast_price": 101}, {"forecast_price": 102.99999}]},
+    {"forecast": [{"value": 101}, {"value": 104}]}, {"quantity": "return"},
+])
+def test_no_detail_can_hide_disputed_or_missing_forecast_steps(override, detail):
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    payload = {"forecast_time": [1, 2], "forecast_price": [101, 103], "digits": 2, **override}
+    result = _apply_forecast_generate_detail(payload, ForecastGenerateRequest(symbol="TEST", horizon=2, detail=detail))
+    assert result["error_code"] == "invalid_forecast_path"
+    assert "forecast" not in result and "series" not in result and "forecast_endpoints" not in result
+
+
+@pytest.mark.parametrize("quantity,field", [("return", "return"), ("custom", "target")])
+def test_full_series_reconciles_with_canonical_rows_in_target_units(quantity, field):
+    from mtdata.forecast.observations import (
+        forecast_observation_bounds,
+        forecast_observation_path,
+    )
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    payload = {
+        "quantity": quantity, "forecast_time": [1, 2], f"forecast_{field}": [-0.1, 0.2],
+        f"lower_{field}": [-0.2, 0.1], f"upper_{field}": [0, 0.3], "ci_status": "available",
+    }
+    if quantity == "return":
+        payload.update(forecast_price=[90, 110], lower_price=[80, 100], upper_price=[100, 120])
+    result = _apply_forecast_generate_detail(payload, ForecastGenerateRequest(symbol="TEST", horizon=2, detail="full"))
+    assert result["series"][0][f"forecast_{field}"] == -0.1
+    assert result["series"][1][f"lower_{field}"] == 0.1
+    points = forecast_observation_path(result, quantity=quantity)
+    assert points == [-0.1, 0.2]
+    assert forecast_observation_bounds(result, points, quantity=quantity) == ([-0.2, 0.1], [0, 0.3])
+    if quantity == "return":
+        assert result["forecast"][1]["lower_price"] == result["series"][1]["lower_price"] == 100
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])

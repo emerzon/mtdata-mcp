@@ -753,7 +753,7 @@ def test_forecast_generate_compact_preserves_history_reliability(monkeypatch):
             symbol="EURUSD",
             timeframe="H1",
             method="theta",
-            horizon=12,
+            horizon=1,
         )
     )
 
@@ -896,6 +896,7 @@ def test_forecast_generate_compact_omits_training_period(monkeypatch):
             symbol="EURUSD",
             timeframe="H1",
             method="theta",
+            horizon=1,
         )
     )
     assert "training_period" not in out
@@ -909,6 +910,7 @@ def test_forecast_generate_compact_omits_training_period(monkeypatch):
             symbol="EURUSD",
             timeframe="H1",
             method="theta",
+            horizon=1,
             detail="standard",
         )
     )
