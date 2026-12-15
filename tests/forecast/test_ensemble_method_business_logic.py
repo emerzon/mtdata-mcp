@@ -88,7 +88,10 @@ def test_ensemble_rejects_component_dispatch_exceptions(components):
         )
 
 
-@pytest.mark.parametrize("invalid", (None, [1.0], [1.0, np.nan]))
+@pytest.mark.parametrize("invalid", (
+    None, [1.0], [1.0, np.nan], [1, True], [1, 2, 3], [[1], [2]],
+    np.ma.array([1, 2], mask=[True, False]), np.array([1, 2j]),
+))
 def test_ensemble_rejects_invalid_component_forecasts(components, invalid):
     components({"naive": _future_index, "bad": lambda s, h, p: invalid})
     with pytest.raises(ValueError, match="bad:"):
@@ -97,6 +100,15 @@ def test_ensemble_rejects_invalid_component_forecasts(components, invalid):
             horizon=2,
             seasonality=1,
             params={"methods": ["naive", "bad"]},
+        )
+
+
+@pytest.mark.parametrize("invalid", [[1, 2, 3], [True, 2], [[1, 2]]])
+def test_invalid_cv_path_cannot_train_weights_even_if_final_forecast_is_valid(components, invalid):
+    components({"naive": _future_index, "bad": lambda s, h, p: invalid if len(s) < 40 else [1, 2]})
+    with pytest.raises(ValueError, match="valid CV forecasts for: bad"):
+        EnsembleMethod().forecast(
+            pd.Series(range(40)), 2, 1, {"methods": ["naive", "bad"], "mode": "rmse_weighted"},
         )
 
 

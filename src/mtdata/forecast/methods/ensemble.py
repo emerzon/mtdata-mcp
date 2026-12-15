@@ -17,6 +17,7 @@ from ..forecast_registry import (
     ForecastRegistry,
     get_available_forecast_methods,
 )
+from ..forecast_validation import finite_forecast_array
 from ..interface import ForecastMethod, ForecastResult
 
 ComponentDispatchFn = Callable[
@@ -83,45 +84,24 @@ def _prepare_ensemble_cv_default(
                 seasonality,
                 params_map.get(method_name, {}),
             )
-            if fc is None:
+            fc_arr = finite_forecast_array(fc, (horizon_i,))
+            if fc_arr is None:
                 _append_failure(
                     failure_sink,
                     stage="cv",
                     method_name=method_name,
                     anchor_index=idx,
                     error_detail=error_detail
-                    or {"error": "Component forecast unavailable", "error_type": "forecast_unavailable"},
+                    or {"error": "Expected one finite real point per step", "error_type": "invalid_forecast"},
                 )
                 row_forecasts.append(nan_forecast)
                 continue
-            try:
-                fc_arr = np.asarray(fc, dtype=float).reshape(-1)
-            except Exception as ex:
-                _append_failure(
-                    failure_sink,
-                    stage="cv",
-                    method_name=method_name,
-                    anchor_index=idx,
-                    error_detail={"error": str(ex), "error_type": type(ex).__name__},
-                )
-                row_forecasts.append(nan_forecast)
-                continue
-            if fc_arr.size < horizon_i or not np.all(np.isfinite(fc_arr[:horizon_i])):
-                _append_failure(
-                    failure_sink,
-                    stage="cv",
-                    method_name=method_name,
-                    anchor_index=idx,
-                    error_detail={"error": "Forecast output was too short or non-finite", "error_type": "invalid_forecast"},
-                )
-                row_forecasts.append(nan_forecast)
-                continue
-            row_forecasts.append(fc_arr[:horizon_i])
+            row_forecasts.append(fc_arr)
             any_valid = True
         if not any_valid:
             continue
-        target_slice = np.asarray(series.iloc[idx: idx + horizon_i], dtype=float).reshape(-1)
-        if target_slice.size < horizon_i or not np.all(np.isfinite(target_slice)):
+        target_slice = finite_forecast_array(series.iloc[idx: idx + horizon_i], (horizon_i,))
+        if target_slice is None:
             continue
         for step_idx in range(horizon_i):
             rows.append([float(forecast[step_idx]) for forecast in row_forecasts])
@@ -299,7 +279,6 @@ class EnsembleMethod(ForecastMethod):
                 ensemble_intercept = float(beta[0])
                 coeffs = beta[1:]
 
-        component_methods: List[str] = []
         component_forecasts: List[np.ndarray] = []
         component_params_applied: Dict[str, Dict[str, Any]] = {}
         for method_name in base_methods:
@@ -311,35 +290,17 @@ class EnsembleMethod(ForecastMethod):
                 seasonality,
                 method_params,
             )
-            if fc is None:
+            fc_arr = finite_forecast_array(fc, (horizon,))
+            if fc_arr is None:
                 _append_failure(
                     component_failures,
                     stage="component",
                     method_name=method_name,
                     error_detail=error_detail
-                    or {"error": "Component forecast unavailable", "error_type": "forecast_unavailable"},
+                    or {"error": "Expected one finite real point per step", "error_type": "invalid_forecast"},
                 )
                 continue
-            try:
-                fc_arr = np.asarray(fc, dtype=float).reshape(-1)
-            except Exception as ex:
-                _append_failure(
-                    component_failures,
-                    stage="component",
-                    method_name=method_name,
-                    error_detail={"error": str(ex), "error_type": type(ex).__name__},
-                )
-                continue
-            if fc_arr.size < int(horizon) or not np.all(np.isfinite(fc_arr[: int(horizon)])):
-                _append_failure(
-                    component_failures,
-                    stage="component",
-                    method_name=method_name,
-                    error_detail={"error": "Forecast output was too short or non-finite", "error_type": "invalid_forecast"},
-                )
-                continue
-            component_methods.append(method_name)
-            component_forecasts.append(fc_arr[: int(horizon)])
+            component_forecasts.append(fc_arr)
             if method_params:
                 component_params_applied[method_name] = method_params
 
