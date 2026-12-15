@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from mtdata.core.trading import comments, common, execution, orders, validation
+from mtdata.core.trading import comments, common, execution, orders, safety, validation
 from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
 from mtdata.core.trading.requests import TradeCloseRequest
 from mtdata.core.trading.use_cases.close import _run_trade_close_once, run_trade_close
@@ -24,6 +24,12 @@ def test_broker_response_classification_agrees_with_acceptance(code, expected):
     broker = SimpleNamespace()
     assert validation._retcode_is_accepted(broker, code)
     assert validation._trade_execution_status(broker, code) == expected
+
+
+@pytest.mark.parametrize("code", [2.5, "2.000000000000000000001", float("inf"), True])
+def test_invalid_pending_order_codes_do_not_establish_guardrail_direction(code):
+    assert safety._resolve_pending_order_side(SimpleNamespace(type=code)) is None
+    assert validation._pending_order_side(code) is None
 
 
 @pytest.mark.parametrize("code,message", [

@@ -381,10 +381,8 @@ def _resolve_position_side(position: Any, mt5: Any = None) -> Optional[str]:
         _safe_int_attr(mt5, "ORDER_TYPE_SELL", 1),
     )
     try:
-        position_type = int(raw_type)
-        if not isinstance(raw_type, str) and raw_type != position_type:
-            return None
-    except Exception:
+        position_type = exact_integer(raw_type)
+    except ValueError:
         return None
     if position_type == int(position_type_buy):
         return "BUY"
@@ -396,8 +394,8 @@ def _resolve_position_side(position: Any, mt5: Any = None) -> Optional[str]:
 def _pending_order_side(order_type: Any, mt5: Any = None) -> Optional[str]:
     """Resolve a pending MT5 order type to ``BUY`` or ``SELL``."""
     try:
-        type_value = int(order_type)
-    except (TypeError, ValueError):
+        type_value = exact_integer(order_type)
+    except ValueError:
         return None
     buy_types = {
         _safe_int_attr(mt5, "ORDER_TYPE_BUY_LIMIT", 2),

@@ -830,10 +830,7 @@ def _pending_order_volume(order: Any) -> Optional[float]:
 
 
 def _resolve_pending_order_side(order: Any, mt5: Any = None) -> Optional[str]:
-    order_type = _safe_float_attr(order, "type")
-    if order_type is None:
-        return None
-    return validation._pending_order_side(order_type, mt5)
+    return validation._pending_order_side(getattr(order, "type", None), mt5)
 
 
 def _sum_existing_exposure_lots(
