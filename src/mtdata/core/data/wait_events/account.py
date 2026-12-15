@@ -189,10 +189,7 @@ def _update_order_filled_snapshot_state(
         "target_volume_by_order_ticket",
         {},
     )
-    last_row_by_order_ticket = deals_state.setdefault(
-        "last_row_by_order_ticket",
-        {},
-    )
+    last_row_by_order_ticket: Dict[int, Any] = {}
     volume_step_by_symbol: Dict[str, Optional[float]] = {}
     if not deals_state.get("baseline_orders_seeded"):
         baseline_orders = snapshot.get("baseline", {}).get("orders", [])
@@ -347,53 +344,27 @@ def _evaluate_order_filled_event(
     filled_volume_by_order_ticket = fill_state.get("filled_volume_by_order_ticket") or {}
     target_volume_by_order_ticket = fill_state.get("target_volume_by_order_ticket") or {}
     last_row_by_order_ticket = fill_state.get("last_row_by_order_ticket") or {}
-    candidate_order_tickets: List[int] = []
-    seen_tickets: set[int] = set()
     for row in snapshot.get("history_deals", []):
         if not _is_deal_entry_in(row, gateway=gateway) or _order_fill_volume(row) is None:
             continue
         if not _matches_account_filters(row, spec, gateway=gateway):
             continue
         order_ticket = _account_order_ticket(row)
-        # If MT5 does not expose a durable order identifier for this fill, keep the
-        # historical immediate-match fallback instead of inventing partial-fill semantics.
-        if order_ticket is None:
-            return _format_order_filled_match(
-                row,
-                gateway=gateway,
-                filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-                target_volume_by_order_ticket=target_volume_by_order_ticket,
-            )
         target_volume = _finite_number(target_volume_by_order_ticket.get(order_ticket))
-        # Known target volume means "order_filled" now represents the cumulative fill
-        # reaching the full requested size, so earlier partials must not match yet.
-        if target_volume is None or target_volume <= 0.0:
-            return _format_order_filled_match(
-                row,
-                gateway=gateway,
-                filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-                target_volume_by_order_ticket=target_volume_by_order_ticket,
-            )
-        if order_ticket not in seen_tickets:
-            seen_tickets.add(order_ticket)
-            candidate_order_tickets.append(order_ticket)
-    for order_ticket in candidate_order_tickets:
-        target_volume = _finite_number(target_volume_by_order_ticket.get(order_ticket))
-        filled_volume = _finite_number(filled_volume_by_order_ticket.get(order_ticket))
-        if (
-            target_volume is None
-            or filled_volume is None
-            or filled_volume + 1e-12 < target_volume
-        ):
-            continue
-        matched_row = last_row_by_order_ticket.get(order_ticket)
-        if matched_row is not None:
-            return _format_order_filled_match(
-                matched_row,
-                gateway=gateway,
-                filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-                target_volume_by_order_ticket=target_volume_by_order_ticket,
-            )
+        if target_volume is not None and target_volume > 0.0:
+            # Only the completing deal can satisfy the filter. Looking up the
+            # last deal *after* matching a partial can return another position.
+            if last_row_by_order_ticket.get(order_ticket) is not row:
+                continue
+            filled_volume = _finite_number(filled_volume_by_order_ticket.get(order_ticket))
+            if filled_volume is None or filled_volume + 1e-12 < target_volume:
+                continue
+        return _format_order_filled_match(
+            row,
+            gateway=gateway,
+            filled_volume_by_order_ticket=filled_volume_by_order_ticket,
+            target_volume_by_order_ticket=target_volume_by_order_ticket,
+        )
     return None
 
 def _format_order_filled_match(

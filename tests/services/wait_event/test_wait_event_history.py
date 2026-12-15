@@ -126,3 +126,19 @@ def test_order_completion_cannot_replay_a_placement(setup, existing):
     )
     assert result["type"] == "order_cancelled"
     assert result["observed"]["time_utc"] == "1970-01-01T00:01:41Z"
+
+
+def test_interleaved_orders_match_the_first_completion_and_filter_the_completing_deal():
+    snapshot = {
+        "baseline": {"orders": [{"ticket": order, "volume_initial": 1} for order in (7, 8)]},
+        "history_deals": [
+            {"ticket": 1, "order": 7, "position_id": 41, "entry": 0, "volume": 0.5},
+            {"ticket": 2, "order": 8, "position_id": 42, "entry": 0, "volume": 1},
+            {"ticket": 3, "order": 7, "position_id": 43, "entry": 0, "volume": 0.5},
+        ],
+    }
+    account._update_order_filled_snapshot_state(snapshot=snapshot, history_state={}, gateway=GATEWAY)
+    spec = {"type": "order_filled"}
+    assert account._evaluate_order_filled_event(spec, snapshot, gateway=GATEWAY)["observed"]["ticket"] == 2
+    spec["position_ticket"] = 41
+    assert account._evaluate_order_filled_event(spec, snapshot, gateway=GATEWAY) is None
