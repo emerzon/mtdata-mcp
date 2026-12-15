@@ -1140,6 +1140,10 @@ def volatility_term_structure(
             factor = 1.0
         rows: List[Dict[str, Any]] = []
         low_sample_horizons: List[int] = []
+        # The first price supplies a baseline, not a return. A missing return
+        # also breaks the run: partial windows cannot be pooled across a gap.
+        gaps = np.flatnonzero(np.r_[True, returns.isna().to_numpy(), True])
+        run_lengths = np.diff(gaps) - 1
         for horizon in horizon_values:
             realized = returns.pow(2).rolling(window=int(horizon), min_periods=int(horizon)).mean().pow(0.5) * factor
             distribution = realized.dropna()
@@ -1147,8 +1151,7 @@ def volatility_term_structure(
                 continue
             current = float(distribution.iloc[-1])
             samples = int(len(distribution))
-            bars_used = int(len(returns.dropna())) + 1
-            effective_samples = int(bars_used // int(horizon)) if int(horizon) > 0 else 0
+            effective_samples = int((run_lengths // horizon).sum())
             sufficient = effective_samples >= 20
             if sufficient:
                 percentile_rank: Optional[float] = float(
@@ -1223,7 +1226,7 @@ def volatility_term_structure(
             },
             "cone_methodology": (
                 "percentiles of overlapping rolling realized-volatility windows; "
-                "sufficiency uses effective independent samples (bars/horizon), "
+                "sufficiency counts non-overlapping complete return windows, "
                 "not the overlapping window count; overlapping windows understate "
                 "dispersion; this is not an options implied-volatility term structure"
             ),
@@ -1236,7 +1239,7 @@ def volatility_term_structure(
         if low_sample_horizons:
             out["warnings"] = [
                 "Percentile ranks and cones were suppressed for horizons with "
-                "fewer than 20 effective independent samples (bars/horizon)."
+                "fewer than 20 non-overlapping complete return windows."
             ]
             out["low_sample_horizons"] = low_sample_horizons
         if annualize:
