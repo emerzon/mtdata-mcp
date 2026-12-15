@@ -28,7 +28,7 @@ from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5_adapter,
 )
-from ...utils.mt5_enums import decode_mt5_enum_label
+from ...utils.mt5_enums import deal_entry_action, decode_mt5_enum_label
 from ...utils.time import (
     _format_time_minimal,
     _format_time_minimal_local,
@@ -226,9 +226,9 @@ def _is_exit_deal_row(row: Dict[str, Any]) -> bool:
     position_action = str(row.get("position_action") or "").strip().lower()
     if position_action.startswith(("close_", "close_by_", "reverse_")):
         return True
-    entry_text = str(row.get("entry") or "").strip().lower()
-    if entry_text and "out" in entry_text:
-        return True
+    entry = row.get("entry_label") if row.get("entry_label") is not None else row.get("entry")
+    if entry is not None:
+        return deal_entry_action(entry) in {"close", "close_by", "reverse"}
     return bool(str(row.get("exit_trigger") or "").strip())
 
 
@@ -248,11 +248,7 @@ def _trade_journal_is_reversal(row: Dict[str, Any]) -> bool:
     position_action = str(row.get("position_action") or "").strip().lower()
     if position_action.startswith("reverse_"):
         return True
-    entry_text = str(
-        row.get("entry_label") or row.get("entry") or ""
-    ).strip().lower()
-    normalized_entry = entry_text.replace("_", " ")
-    return "inout" in normalized_entry or "in out" in normalized_entry
+    return validation._trade_history_action(row, history_kind="deals") == "reverse"
 
 
 def _trade_journal_realized_side(row: Dict[str, Any]) -> str:
@@ -294,8 +290,7 @@ def _is_entry_deal_row(row: Dict[str, Any]) -> bool:
     position_action = str(row.get("position_action") or "").strip().lower()
     if position_action.startswith("open_"):
         return True
-    entry_text = str(row.get("entry") or "").strip().lower()
-    return bool(entry_text and "in" in entry_text and "out" not in entry_text)
+    return validation._trade_history_action(row, history_kind="deals") == "open"
 
 
 def _allocate_trade_journal_entry_costs(

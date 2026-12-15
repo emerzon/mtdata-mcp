@@ -53,6 +53,24 @@ def test_malformed_enum_cannot_inherit_valid_label_or_break_history_page(bad):
     assert "deal_effect" not in result["items"][1]
 
 
+def test_history_filters_match_exact_deal_actions_and_fill_types():
+    rows = [
+        {"ticket": 1, "entry": 0, "type": 0},
+        {"ticket": 2, "entry": "DEAL_ENTRY_OUT_BY", "type": "DEAL_TYPE_SELL"},
+        {"ticket": 3, "entry": "timeout", "type": "Sell", "comment": "[sl 99]"},
+        {"ticket": 4, "entry": "Out", "type": "Sell Canceled"},
+        {"ticket": 5, "entry": "invest", "type": "Buyback"},
+    ]
+    assert [row["deal_ticket"] for row in _history(rows, side="long")["items"]] == [2, 1]
+    assert [row["deal_ticket"] for row in _history(rows, side="sell")["items"]] == [3, 2]
+    assert _history(rows, detail="full")["items"][1]["deal_type"] == "Sell Canceled"
+    for row in _history(rows)["items"][:3]:
+        assert "position_side" not in row
+        assert "exit_trigger" not in row
+    assert not account._is_exit_deal_row(rows[2])
+    assert not account._is_entry_deal_row(rows[4])
+
+
 @pytest.mark.parametrize("field, selector", [
     ("position_id", "position_ticket"), ("order", "order_ticket"), ("magic", "magic"),
 ])

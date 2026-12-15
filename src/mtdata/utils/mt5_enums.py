@@ -30,6 +30,35 @@ def mt5_enum_code(value: Any) -> Optional[int]:
     return code if -(2**31) <= code < 2**32 else None
 
 
+def _enum_token(value: Any) -> str:
+    return "_".join(value.upper().replace("_", " ").replace("-", " ").split()) if isinstance(value, str) else ""
+
+
+def deal_entry_action(value: Any) -> Optional[str]:
+    """Interpret only complete MT5 deal entry codes or labels."""
+    code = mt5_enum_code(value)
+    if code is not None:
+        return {0: "open", 1: "close", 2: "reverse", 3: "close_by"}.get(code)
+    token = _enum_token(value).removeprefix("DEAL_ENTRY_")
+    return {
+        "IN": "open", "OUT": "close", "INOUT": "reverse", "IN_OUT": "reverse", "OUT_BY": "close_by",
+    }.get(token)
+
+
+def trade_direction(value: Any, *, orders: bool = False) -> Optional[str]:
+    """Cancelled deals and unrecognized type suffixes are not executed fills."""
+    code = mt5_enum_code(value)
+    if code is not None:
+        if 0 <= code <= (7 if orders else 1):
+            return "SELL" if code % 2 else "BUY"
+        return None
+    token = _enum_token(value).removeprefix("ORDER_TYPE_" if orders else "DEAL_TYPE_")
+    side, _, suffix = token.partition("_")
+    if side in ("BUY", "SELL") and (not suffix or (orders and suffix in ("LIMIT", "STOP", "STOP_LIMIT"))):
+        return side
+    return None
+
+
 def _prettify_constant_name(name: str, prefix: str) -> str:
     raw = str(name)
     if raw.startswith(prefix):

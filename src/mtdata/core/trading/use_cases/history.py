@@ -30,7 +30,7 @@ from mtdata.utils.continuation import (
 )
 from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from mtdata.utils.mt5 import MT5ConnectionError
-from mtdata.utils.mt5_enums import mt5_enum_code
+from mtdata.utils.mt5_enums import deal_entry_action, mt5_enum_code, trade_direction
 from mtdata.utils.time import _format_datetime_second_explicit
 from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
 
@@ -666,8 +666,7 @@ def run_trade_history(  # noqa: C901
                 reason: Any,
                 entry: Any,
             ) -> tuple[Optional[str], Optional[float], Optional[str]]:
-                entry_txt = str(entry or "").strip().lower()
-                if entry_txt and "out" not in entry_txt:
+                if entry is not None and deal_entry_action(entry) not in {"close", "close_by", "reverse"}:
                     return None, None, None
                 reason_trigger = _reason_to_exit_trigger(reason)
                 if reason_trigger:
@@ -839,17 +838,8 @@ def run_trade_history(  # noqa: C901
                     ]
                 if "type" not in df_in.columns:
                     return df_in.iloc[0:0]
-                type_text = (
-                    df_in["type"]
-                    .astype(str)
-                    .str.upper()
-                    .str.replace(r"[^A-Z0-9]+", "_", regex=True)
-                    .str.strip("_")
-                )
-                mask = type_text.eq(side_value) | type_text.str.startswith(
-                    f"{side_value}_"
-                )
-                return df_in.loc[mask]
+                directions = df_in["type"].map(lambda value: trade_direction(value, orders=history_kind == "orders"))
+                return df_in.loc[directions.eq(side_value)]
 
             if kind == "deals":
                 try:

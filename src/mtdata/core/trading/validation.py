@@ -12,6 +12,7 @@ from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
 from ...utils.coercion import coerce_finite_float, coerce_scalar, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_LIVE_SECONDS
+from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import (
     positive_quote_value,
     tick_age_error,
@@ -193,18 +194,7 @@ def _trade_history_action(
         ),
         None,
     )
-    entry_text = str(raw_entry or "").strip().lower().replace("_", " ")
-    if not entry_text:
-        return None
-    if "inout" in entry_text or "in out" in entry_text:
-        return "reverse"
-    if "out by" in entry_text:
-        return "close_by"
-    if "out" in entry_text:
-        return "close"
-    if "in" in entry_text:
-        return "open"
-    return None
+    return deal_entry_action(raw_entry)
 
 
 def _trade_history_position_side(
@@ -224,12 +214,12 @@ def _trade_history_position_side(
         ),
         None,
     )
-    type_text = str(raw_type or "").strip().lower().replace("_", " ")
-    if not type_text:
+    side = trade_direction(raw_type)
+    if action is None:
         return None
-    if "buy" in type_text:
+    if side == "BUY":
         return "short" if action in {"close", "close_by"} else "long"
-    if "sell" in type_text:
+    if side == "SELL":
         return "long" if action in {"close", "close_by"} else "short"
     return None
 

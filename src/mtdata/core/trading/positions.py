@@ -17,6 +17,7 @@ from ...utils.mt5 import (
     account_currency_from_gateway,
     describe_mt5_time_normalization,
 )
+from ...utils.mt5_enums import trade_direction
 from ...utils.quote import resolve_quote_tick, tick_epoch
 from ...utils.time import format_datetime_utc, format_epoch_utc
 from ...utils.utils import _normalize_limit
@@ -940,8 +941,9 @@ def _compact_trade_history_row(
         if action is not None:
             compact["deal_effect"] = action
         raw_deal_type = _first_present(compact, "type_label", "type")
-        if raw_deal_type is not None:
-            compact["fill_side"] = str(raw_deal_type).strip().lower()
+        direction = trade_direction(raw_deal_type)
+        if direction is not None:
+            compact["fill_side"] = direction.lower()
         position_side = validation._trade_history_position_side(
             compact,
             action=action,
@@ -1007,6 +1009,9 @@ def _full_trade_history_row(
             full["fill_time_msc"] = rounded["time_msc"]
         if rounded.get("exit_trigger_source") is not None:
             full["exit_trigger_source"] = rounded["exit_trigger_source"]
+        deal_type = _first_present(rounded, "type_label", "type")
+        if not full.get("fill_side") and deal_type is not None:
+            full["deal_type"] = deal_type
         consumed = {
             "ticket", "deal_ticket", "deal", "order", "order_ticket",
             "position_ticket", "position_id", "position_by_id", "time", "time_msc",
