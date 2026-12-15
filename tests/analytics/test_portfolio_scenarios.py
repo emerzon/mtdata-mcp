@@ -45,3 +45,25 @@ def test_bad_pricing_response_cannot_result_in_zero_risk(portfolio):
     portfolio.order_calc_profit.return_value = np.nan
     result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
     assert result["error_code"] == "portfolio_pricing_incomplete"
+
+
+@pytest.mark.parametrize("method", ["filtered_historical", "bootstrap_historical"])
+def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, method):
+    def risk(horizons):
+        out = portfolio_risk.decompose_portfolio_risk(
+            PortfolioRiskDecomposeRequest(
+                method=method, lookback=200, horizon_bars=horizons, simulations=500, seed=12,
+            ), portfolio,
+        )
+        return [row for row in out["risk"] if row["horizon_bars"] == 5]
+
+    alone = risk([5])
+    assert len(alone) == 2
+    assert alone == risk([1, 5, 50])
+
+
+def test_constant_prices_do_not_produce_success_with_no_filtered_scenarios(portfolio, monkeypatch):
+    bars = pd.DataFrame({"time": np.arange(200), "close": np.ones(200)})
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    assert result["error_code"] == "insufficient_data"

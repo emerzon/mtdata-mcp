@@ -573,7 +573,9 @@ def decompose_portfolio_risk(  # noqa: C901
     series = {}
     history_failures: List[Dict[str, Any]] = []
     for symbol in sensitivities:
-        bars = _rates(gateway, symbol, request.timeframe, request.lookback + max(request.horizon_bars) + 5)
+        # Warm up the filter on a fixed history. Adding another holding period
+        # must not change the EWMA state for an existing one.
+        bars = _rates(gateway, symbol, request.timeframe, request.lookback + 55)
         if len(bars) >= 100:
             values = _log_close_returns(bars, name=symbol).dropna()
             series[symbol] = values
@@ -631,7 +633,13 @@ def decompose_portfolio_risk(  # noqa: C901
             if proposed_sensitivity is None
             else "insufficient_return_history"
         )
-    rng = np.random.default_rng(request.seed)
+    if len(standardized) <= max(request.horizon_bars) or not np.isfinite(current_vol).all():
+        return _portfolio_error(
+            "Insufficient usable return windows for all requested horizons.",
+            "insufficient_data",
+            calibration_observations=len(standardized),
+            horizon_bars=request.horizon_bars,
+        )
     risk_rows = []
     scenario_details: Dict[int, np.ndarray] = {}
     standardized_values = standardized.to_numpy(dtype=float)
@@ -645,8 +653,7 @@ def decompose_portfolio_risk(  # noqa: C901
         base_sensitivity_vec[proposed_idx] -= proposed_sensitivity[1]
     for horizon in request.horizon_bars:
         max_start = len(standardized) - horizon
-        if max_start < 1:
-            continue
+        rng = np.random.default_rng([request.seed, horizon - 1])
         starts = rng.integers(0, max_start + 1, size=request.simulations)
         scenario_returns = _bootstrap_window_sums(
             standardized_values,
@@ -658,6 +665,10 @@ def decompose_portfolio_risk(  # noqa: C901
         component_pnl = scenario_simple_returns * sensitivity_vec
         pnl = component_pnl.sum(axis=1)
         base_pnl = (scenario_simple_returns * base_sensitivity_vec).sum(axis=1)
+        if not np.isfinite(pnl).all() or not np.isfinite(base_pnl).all():
+            return _portfolio_error(
+                "Non-finite simulated portfolio P&L.", "portfolio_pricing_incomplete", horizon_bars=horizon,
+            )
         scenario_details[horizon] = pnl
         for confidence in request.confidence:
             cutoff, after_es, tail_weights = empirical_loss_tail(pnl, confidence)
