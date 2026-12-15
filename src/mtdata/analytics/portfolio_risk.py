@@ -769,7 +769,10 @@ def decompose_portfolio_risk(  # noqa: C901
                 "worst_simulated_pnl": float(np.min(pnl)),
             })
     exposure_abs = np.abs(sensitivity_vec)
-    weights = exposure_abs / exposure_abs.sum() if exposure_abs.sum() else exposure_abs
+    scale = exposure_abs.max()
+    weights = exposure_abs / scale if scale else exposure_abs
+    if scale:
+        weights /= weights.sum()
     correlation = returns.corr()
     worst_historical = (np.expm1(returns) * sensitivity_vec).sum(axis=1)
     perfect_correlation = []

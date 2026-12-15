@@ -88,6 +88,16 @@ def test_large_symmetric_sell_sensitivity_is_finite_and_negative(portfolio):
     assert value == pytest.approx(-1e308)
 
 
+def test_concentration_depends_on_relative_exposure_when_gross_sum_overflows(portfolio):
+    portfolio.positions_get = lambda: [{"symbol": symbol, "type": 0, "volume": 1} for symbol in ("A", "B")]
+    portfolio.order_calc_profit.side_effect = [1e304, -1e304, 1e304, -1e304]
+    with np.errstate(over="raise"):
+        result = portfolio_risk.decompose_portfolio_risk(
+            PortfolioRiskDecomposeRequest(method="bootstrap_historical", horizon_bars=[1]), portfolio,
+        )
+    assert result["summary"]["concentration_hhi"] == pytest.approx(0.5)
+
+
 def test_large_proposal_does_not_erase_original_risk(portfolio):
     portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": 1e-18}]
     request = PortfolioRiskDecomposeRequest(horizon_bars=[1], confidence=[.95], simulations=500)
