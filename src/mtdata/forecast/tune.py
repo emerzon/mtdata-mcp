@@ -1343,7 +1343,7 @@ def genetic_search_optimize_hints(  # noqa: C901
     fitness_score_direction = (
         "higher_is_better" if metric_mode == "max" else "lower_is_better"
     )
-    start_time = time.time()
+    start_time = time.monotonic()
     rng = random.Random(int(seed))
     evaluations_attempted = 0
     timed_out = False
@@ -1522,7 +1522,7 @@ def genetic_search_optimize_hints(  # noqa: C901
         # Check timeout
         if (
             max_search_time_seconds
-            and (time.time() - start_time) >= max_search_time_seconds
+            and (time.monotonic() - start_time) >= max_search_time_seconds
         ):
             timed_out = True
             break
@@ -1558,7 +1558,7 @@ def genetic_search_optimize_hints(  # noqa: C901
             # Check timeout
             if (
                 max_search_time_seconds
-                and (time.time() - start_time) >= max_search_time_seconds
+                and (time.monotonic() - start_time) >= max_search_time_seconds
             ):
                 timed_out = True
                 break
@@ -1603,7 +1603,7 @@ def genetic_search_optimize_hints(  # noqa: C901
     # Extract top-N candidates
     finite_pop = sorted(leaders.values(), key=lambda item: item[1])
     if not finite_pop:
-        elapsed = time.time() - start_time
+        elapsed = time.monotonic() - start_time
         return {
             'success': False,
             'error': (
@@ -1731,7 +1731,7 @@ def genetic_search_optimize_hints(  # noqa: C901
 
         top_configs.append(hint)
 
-    elapsed = time.time() - start_time
+    elapsed = time.monotonic() - start_time
     result: Dict[str, Any] = {
         'success': True,
         'hints': top_configs,

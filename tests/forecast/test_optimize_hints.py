@@ -680,7 +680,7 @@ def test_genetic_search_timeout_retains_completed_candidate(monkeypatch):
         }
     }
     clock = iter([0.0, 0.2, 1.2, 1.3])
-    monkeypatch.setattr("mtdata.forecast.tune.time.time", lambda: next(clock))
+    monkeypatch.setattr("mtdata.forecast.tune.time.monotonic", lambda: next(clock))
 
     with patch(
         "mtdata.forecast.tune._eval_candidate",
@@ -711,7 +711,7 @@ def test_genetic_search_timeout_retains_completed_candidate(monkeypatch):
 
 def test_genetic_search_timeout_without_finite_candidate_is_distinct(monkeypatch):
     clock = iter([0.0, 0.2, 1.2, 1.3])
-    monkeypatch.setattr("mtdata.forecast.tune.time.time", lambda: next(clock))
+    monkeypatch.setattr("mtdata.forecast.tune.time.monotonic", lambda: next(clock))
 
     with patch(
         "mtdata.forecast.tune._eval_candidate",
