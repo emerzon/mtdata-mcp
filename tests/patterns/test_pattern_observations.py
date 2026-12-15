@@ -172,3 +172,25 @@ def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_c
     ), all_modes)
     assert set(output["errors"]) == {"harmonic", "elliott"}
     all_modes.run_classic_engine.assert_called_once()
+
+
+def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_modes):
+    output = run_patterns_detect(_all(timeframe="W1", config={
+        "classic": {"native_multiscale": True, "max_pattern_age_bars": 31},
+        "elliott": {"recent_bars": 7, "max_pattern_span_bars": 43},
+        "use_volume_confirmation": True, "candlestick": {"use_volume_confirmation": False},
+    }), all_modes)
+    assert not output["failed_count"]
+    classic, options = all_modes.run_classic_engine.call_args.args[-2:]
+    elliott = all_modes.format_elliott_patterns.call_args.args[1]
+    assert options["native_multiscale"] and classic.use_volume_confirmation
+    assert classic.max_pattern_age_bars == 31 and elliott.max_pattern_age_bars is not None
+    assert elliott.max_pattern_span_bars == 43 and classic.max_pattern_span_bars < 43
+    assert elliott.recent_bars == 7
+    assert all_modes.detect_candlestick_patterns.call_args.kwargs["config"] == {"use_volume_confirmation": False}
+
+
+def test_bad_candlestick_namespace_cannot_fall_back_to_defaults(all_modes):
+    result = run_patterns_detect(_all(timeframe="H1", config={"candlestick": {"typo": 1}}), all_modes)
+    assert set(result["errors"]) == {"candlestick"}
+    all_modes.detect_candlestick_patterns.assert_not_called()

@@ -152,7 +152,7 @@ def _section_config(
     section: str,
     *,
     extra_keys: Optional[set[str]] = None,
-    sibling_cfgs: Optional[List[Any]] = None,
+    detector: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Split a mode='all' config dict into per-detector settings.
 
@@ -164,13 +164,11 @@ def _section_config(
         return None
     namespaced = config.get(section)
     extra = extra_keys or set()
-    siblings = list(sibling_cfgs or [])
     shared: Dict[str, Any] = {}
     for key, value in config.items():
         if key in _ALL_MODE_SECTION_KEYS:
             continue
-        owners = [cfg for cfg in siblings if hasattr(cfg, key)]
-        if key in extra or owners:
+        if key in extra or (detector is not None and hasattr(detector, key)):
             shared[key] = value
     if isinstance(namespaced, dict):
         return {**shared, **namespaced}
@@ -421,7 +419,7 @@ def _all_mode_invalid_config_keys(
     if not isinstance(config, dict):
         return []
 
-    known_keys = set(_CLASSIC_CONFIG_EXTRA_KEYS) | set(_FRACTAL_CONFIG_EXTRA_KEYS)
+    known_keys = _CLASSIC_CONFIG_EXTRA_KEYS | _FRACTAL_CONFIG_EXTRA_KEYS | _CANDLESTICK_CONFIG_KEYS
     for cfg in (classic_cfg, elliott_cfg, fractal_cfg, harmonic_cfg):
         try:
             known_keys.update(vars(cfg).keys())
@@ -1284,42 +1282,23 @@ def run_patterns_detect(  # noqa: C901
         # _timeframe_aware_age_limits(), unless the user provided overrides.
         fractal_cfg.max_age_bars = max(100, request.lookback // 3)
 
-        classic_invalid: List[str] = []
-        elliott_invalid: List[str] = []
-        fractal_invalid: List[str] = []
-        harmonic_invalid: List[str] = []
-        if isinstance(request.config, dict):
-            sibling_cfgs = [classic_cfg, elliott_cfg, fractal_cfg, harmonic_cfg]
-            classic_invalid = deps.apply_config_to_obj(
-                classic_cfg,
-                _section_config(
-                    request.config,
-                    "classic",
-                    extra_keys=_CLASSIC_CONFIG_EXTRA_KEYS,
-                    sibling_cfgs=sibling_cfgs,
-                ),
-            )
-            elliott_invalid = deps.apply_config_to_obj(
-                elliott_cfg,
-                _section_config(
-                    request.config, "elliott", sibling_cfgs=sibling_cfgs
-                ),
-            )
-            fractal_invalid = deps.apply_config_to_obj(
-                fractal_cfg,
-                _section_config(
-                    request.config,
-                    "fractal",
-                    extra_keys=_FRACTAL_CONFIG_EXTRA_KEYS,
-                    sibling_cfgs=sibling_cfgs,
-                ),
-            )
-            harmonic_invalid = deps.apply_config_to_obj(
-                harmonic_cfg,
-                _section_config(
-                    request.config, "harmonic", sibling_cfgs=sibling_cfgs
-                ),
-            )
+        classic_options = _section_config(
+            request.config, "classic", extra_keys=_CLASSIC_CONFIG_EXTRA_KEYS, detector=classic_cfg,
+        ) or {}
+        elliott_options = _section_config(request.config, "elliott", detector=elliott_cfg) or {}
+        fractal_options = _section_config(
+            request.config, "fractal", extra_keys=_FRACTAL_CONFIG_EXTRA_KEYS, detector=fractal_cfg,
+        ) or {}
+        harmonic_options = _section_config(request.config, "harmonic", detector=harmonic_cfg)
+        candle_options = _section_config(request.config, "candlestick", extra_keys=_CANDLESTICK_CONFIG_KEYS)
+        candle_error = unknown_mapping_keys_error(
+            candle_options or {}, _CANDLESTICK_CONFIG_KEYS,
+            subject="candlestick config", error_code="unknown_config_key",
+        )
+        if not isinstance((request.config or {}).get("candlestick", {}), dict):
+            section_errors["candlestick"] = {tf: "Invalid candlestick config." for tf in timeframes}
+        elif candle_error:
+            section_errors["candlestick"] = {tf: candle_error["error"] for tf in timeframes}
 
         all_unapplied_keys = _all_mode_invalid_config_keys(
             request.config,
@@ -1327,10 +1306,10 @@ def run_patterns_detect(  # noqa: C901
             elliott_cfg=elliott_cfg,
             fractal_cfg=fractal_cfg,
             harmonic_cfg=harmonic_cfg,
-            classic_invalid=classic_invalid,
-            elliott_invalid=elliott_invalid,
-            fractal_invalid=fractal_invalid,
-            harmonic_invalid=harmonic_invalid,
+            classic_invalid=deps.apply_config_to_obj(classic_cfg, classic_options),
+            elliott_invalid=deps.apply_config_to_obj(elliott_cfg, elliott_options),
+            fractal_invalid=deps.apply_config_to_obj(fractal_cfg, fractal_options),
+            harmonic_invalid=deps.apply_config_to_obj(harmonic_cfg, harmonic_options),
         )
         if all_unapplied_keys:
             # Every detector that could have owned the key must report it.
@@ -1398,7 +1377,7 @@ def run_patterns_detect(  # noqa: C901
 
         # Elliott waves are multi-bar structures. Resolve omitted recency from
         # the analysis window consistently with single-mode detection.
-        if not (isinstance(request.config, dict) and "recent_bars" in request.config):
+        if "recent_bars" not in elliott_options:
             elliott_cfg.recent_bars = max(
                 3, min(20, round(int(request.lookback) * 0.05))
             )
@@ -1410,48 +1389,35 @@ def run_patterns_detect(  # noqa: C901
             tf_limit = _all_mode_fetch_limit(tf, request.lookback)
 
             # Apply timeframe-aware age/span defaults (only when user didn't set them)
-            user_cfg = request.config if isinstance(request.config, dict) else {}
-
-            def _user_set(
-                key: str, *sections: str, cfg: Dict[str, Any] = user_cfg
-            ) -> bool:
-                if key in cfg:
-                    return True
-                for section in sections:
-                    nested = cfg.get(section)
-                    if isinstance(nested, dict) and key in nested:
-                        return True
-                return False
-
-            if not _user_set("max_pattern_age_bars", "classic", "elliott"):
-                age_bars, _ = _timeframe_aware_age_limits(tf, tf_limit)
-                classic_cfg.max_pattern_age_bars = age_bars
-                elliott_cfg.max_pattern_age_bars = age_bars
-            if not _user_set("max_pattern_span_bars", "classic", "elliott"):
-                _, span_bars = _timeframe_aware_age_limits(tf, tf_limit)
-                classic_cfg.max_pattern_span_bars = span_bars
-                elliott_cfg.max_pattern_span_bars = span_bars
-            if not _user_set("max_age_bars", "fractal"):
-                fractal_age, _ = _timeframe_aware_age_limits(tf, tf_limit)
-                fractal_cfg.max_age_bars = fractal_age
+            age_bars, span_bars = _timeframe_aware_age_limits(tf, tf_limit)
+            for detector, options in ((classic_cfg, classic_options), (elliott_cfg, elliott_options)):
+                if "max_pattern_age_bars" not in options:
+                    detector.max_pattern_age_bars = age_bars
+                if "max_pattern_span_bars" not in options:
+                    detector.max_pattern_span_bars = span_bars
+            if "max_age_bars" not in fractal_options:
+                fractal_cfg.max_age_bars = age_bars
 
             # ── Candlestick ──
-            try:
-                candle_result = deps.detect_candlestick_patterns(
-                    symbol=request.symbol,
-                    timeframe=tf,
-                    limit=tf_limit,
-                    min_strength=request.min_strength,
-                    min_gap=request.min_gap,
-                    robust_only=request.robust_only,
-                    whitelist=request.whitelist,
-                    top_k=effective_top_k,
-                    last_n_bars=request.last_n_bars,
-                    config=request.config if isinstance(request.config, dict) else None,
-                    start=request.start,
-                    end=request.end,
-                    denoise=request.denoise,
-                )
+            if tf not in section_errors.get("candlestick", {}):
+                try:
+                    candle_result = deps.detect_candlestick_patterns(
+                        symbol=request.symbol,
+                        timeframe=tf,
+                        limit=tf_limit,
+                        min_strength=request.min_strength,
+                        min_gap=request.min_gap,
+                        robust_only=request.robust_only,
+                        whitelist=request.whitelist,
+                        top_k=effective_top_k,
+                        last_n_bars=request.last_n_bars,
+                        config=candle_options,
+                        start=request.start,
+                        end=request.end,
+                        denoise=request.denoise,
+                    )
+                except Exception as exc:
+                    candle_result = {"error": str(exc) or type(exc).__name__}
                 if (
                     isinstance(candle_result, dict) and not candle_result.get("error")
                     and candle_result.get("success") is not False and isinstance(candle_result.get("data"), list)
@@ -1472,8 +1438,6 @@ def run_patterns_detect(  # noqa: C901
                 else:
                     message = candle_result.get("error") if isinstance(candle_result, dict) else None
                     section_errors.setdefault("candlestick", {})[tf] = str(message or "Candlestick scan failed.")
-            except Exception as exc:
-                section_errors.setdefault("candlestick", {})[tf] = str(exc)
 
             # ── Shared data fetch for classic + harmonic + elliott + fractal ──
             try:
@@ -1525,7 +1489,7 @@ def run_patterns_detect(  # noqa: C901
             elif tf not in section_errors.get("classic", {}):
                 try:
                     patt_rows, eng_err = deps.run_classic_engine(
-                        "native", request.symbol, df, classic_cfg, request.config
+                        "native", request.symbol, df, classic_cfg, classic_options or None
                     )
                     if eng_err:
                         section_errors.setdefault("classic", {})[tf] = eng_err
