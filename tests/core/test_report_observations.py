@@ -55,6 +55,14 @@ def test_malformed_coverage_is_not_legacy_missing_coverage(invalid):
     assert _complete_backtest_ranking(results)[1] == ["bad"]
 
 
+def test_report_ranks_exact_decimal_coverage_by_observed_count():
+    first = {"success": True, "avg_rmse": 0.1, "successful_tests": "3.0"}
+    second = {**first, "successful_tests": 2}
+    rows = {"second": second, "first": first}
+    assert pick_best_forecast_method({"results": rows})[0] == "first"
+    assert _complete_backtest_ranking(rows)[0][0]["successful_tests"] == 3
+
+
 @pytest.mark.parametrize("rmse", [None, -0.01, float("inf"), float("-inf"), "nan", False, "broken"])
 def test_invalid_rmse_never_ranks_even_as_the_only_candidate(rmse):
     results = {"bad": {"success": True, "avg_rmse": rmse}}

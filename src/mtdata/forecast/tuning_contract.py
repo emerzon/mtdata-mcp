@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
+
+from ..utils.coercion import exact_integer
 
 TuningMetricLiteral = Literal[
     "avg_rmse",
@@ -56,6 +58,31 @@ TRADING_TUNING_METRICS = frozenset(
     }
 )
 MIN_ANNUALIZED_TUNING_TRADES = 30
+
+
+def has_complete_forecast_backtest_coverage(result: Any) -> bool:
+    """Allow legacy omissions, but never select partial or malformed anchor evidence."""
+    if not isinstance(result, dict) or result.get("success", True) is not True or result.get("error"):
+        return False
+    status = str(result.get("status") or "").strip().lower()
+    if status in {"partial", "failed", "error", "cancelled", "canceled", "omitted"}:
+        return False
+    if result.get("complete_success", True) is not True:
+        return False
+    try:
+        counts = {
+            key: exact_integer(result[key])
+            for key in ("successful_tests", "num_tests", "failed_tests") if key in result
+        }
+    except ValueError:
+        return False
+    return (
+        counts.get("failed_tests", 0) == 0
+        and counts.get("successful_tests", 1) > 0
+        and counts.get("num_tests", 1) > 0
+        and ("num_tests" not in counts or "successful_tests" not in counts
+             or counts["num_tests"] == counts["successful_tests"])
+    )
 
 
 def resolve_tuning_mode(metric: str, mode: str = "auto") -> Literal["min", "max"]:

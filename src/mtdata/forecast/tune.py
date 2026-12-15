@@ -15,6 +15,7 @@ from .backtest import forecast_backtest as _forecast_backtest
 from .tuning_contract import (
     MIN_ANNUALIZED_TUNING_TRADES,
     TRADING_TUNING_METRICS,
+    has_complete_forecast_backtest_coverage,
     resolve_optimize_hints_mode,
     resolve_tuning_mode,
 )
@@ -72,37 +73,6 @@ def _suppress_noisy_forecast_tune_loggers() -> None:
 
 def _finite_metric(metrics: Dict[str, Any], key: str) -> Optional[float]:
     return coerce_finite_float(metrics.get(key))
-
-
-def _has_complete_anchor_coverage(result: Any) -> bool:
-    """Reject partial candidate metrics under the current backtest contract."""
-    if not isinstance(result, dict) or result.get("success") is False:
-        return False
-
-    status = str(result.get("status") or "").strip().lower()
-    if status in {"partial", "failed"}:
-        return False
-    if "complete_success" in result and result.get("complete_success") is not True:
-        return False
-
-    failed_tests = coerce_finite_float(result.get("failed_tests"))
-    if failed_tests is not None and failed_tests != 0.0:
-        return False
-
-    successful_tests = coerce_finite_float(result.get("successful_tests"))
-    num_tests = coerce_finite_float(result.get("num_tests"))
-    if successful_tests is not None and num_tests is not None:
-        if (
-            successful_tests < 0.0
-            or num_tests <= 0.0
-            or successful_tests != num_tests
-        ):
-            return False
-
-    # No public common-anchor score exists yet, so ad-hoc fields cannot bypass
-    # the complete-coverage checks above. Legacy payloads without coverage
-    # diagnostics retain their prior behavior.
-    return True
 
 
 def _extract_method_backtest_metrics(
@@ -540,10 +510,11 @@ def _eval_candidate(
         detail="full",
     )
     # Pull method aggregate
-    r = res.get('results', {}).get(sel_method) if isinstance(res, dict) else None
-    if not isinstance(r, dict) or not r.get('success'):
+    results = res.get("results") if isinstance(res, dict) else None
+    r = results.get(sel_method) if isinstance(results, dict) else None
+    if not isinstance(r, dict) or r.get("success") is not True:
         return math.inf, res
-    if not _has_complete_anchor_coverage(r):
+    if not all(has_complete_forecast_backtest_coverage(row) for row in (res, r)):
         result = {'_sel_method': sel_method, **(res or {})}
         result['tuning_error'] = (
             f"Candidate method '{sel_method}' has incomplete anchor coverage; "

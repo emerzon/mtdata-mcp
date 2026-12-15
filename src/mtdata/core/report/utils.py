@@ -9,9 +9,11 @@ from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_direction_blocked,
 )
+from ...forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.market_units import forex_pip_size
 from ...utils.barriers import get_tick_size as _get_tick_size
+from ...utils.coercion import exact_integer
 from ...utils.mt5 import get_symbol_info_cached
 from ...utils.quote import compute_spread_metrics
 from ...utils.time import format_datetime_utc, parse_iso_utc
@@ -599,7 +601,7 @@ def report_backtest_metrics(result: Any) -> Optional[Dict[str, Any]]:
         "avg_rmse": rmse,
         "avg_mae": mae if mae is not None and mae >= 0 else None,
         "avg_directional_accuracy": accuracy if accuracy is not None and 0 <= accuracy <= 1 else None,
-        "successful_tests": result.get("successful_tests"),
+        "successful_tests": exact_integer(result["successful_tests"]) if "successful_tests" in result else None,
     }
 
 
@@ -623,7 +625,7 @@ def pick_best_forecast_method(
         da = metrics["avg_directional_accuracy"]
         if min_da is not None and (da is None or da < min_da):
             continue
-        entries.append((method, metrics["avg_rmse"], da, int(metrics["successful_tests"] or 0)))
+        entries.append((method, metrics["avg_rmse"], da, metrics["successful_tests"] or 0))
     if not entries:
         return None
     limit = min(row[1] for row in entries) * (1.0 + tol)
@@ -632,48 +634,6 @@ def pick_best_forecast_method(
         key=lambda row: (-row[2] if row[2] is not None else math.inf, row[1], -row[3]),
     )
     return chosen[0], results[chosen[0]]
-
-
-def has_complete_forecast_backtest_coverage(result: Any) -> bool:
-    """Return whether a method result is safe for cross-method selection.
-
-    Current backtests publish ``status``, ``complete_success``, and anchor-test
-    counts.  Older payloads may omit one or more of those fields, so negative
-    evidence always wins while a legacy payload with no coverage evidence keeps
-    its historical behavior.  There is no public common-anchor score contract
-    yet; ad-hoc fields must not make a partial aggregate selectable.
-    """
-    if not isinstance(result, dict) or result.get("success", True) is not True or result.get("error"):
-        return False
-
-    status = str(result.get("status") or "").strip().lower()
-    if status in {"partial", "failed", "error", "cancelled", "canceled", "omitted"}:
-        return False
-
-    if "complete_success" in result and result.get("complete_success") is not True:
-        return False
-
-    counts = {}
-    for key in ("successful_tests", "num_tests", "failed_tests"):
-        if key not in result:
-            continue
-        value = result[key]
-        if isinstance(value, bool):
-            return False
-        try:
-            count = int(value)
-        except (TypeError, ValueError, OverflowError):
-            return False
-        if not isinstance(value, str) and count != value:
-            return False
-        counts[key] = count
-    return (
-        counts.get("failed_tests", 0) == 0
-        and counts.get("successful_tests", 1) > 0
-        and counts.get("num_tests", 1) > 0
-        and ("num_tests" not in counts or "successful_tests" not in counts
-             or counts["num_tests"] == counts["successful_tests"])
-    )
 
 
 def normalize_report_methods(value: Any) -> List[str]:
