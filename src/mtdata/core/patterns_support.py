@@ -1,13 +1,10 @@
 import importlib
-import math
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from ..patterns.common import interval_containment_ratio as _interval_containment_ratio
-from ..patterns.common import interval_overlap_ratio as _interval_overlap_ratio
 from ..patterns.enrichment import (
     _apply_confidence_delta,
     _config_bool,
@@ -22,7 +19,7 @@ from ..patterns.enrichment import (
     volume_confirmation_verdict,
     volume_provenance,
 )
-from ..patterns.ensemble import normalized_weights
+from ..patterns.ensemble import merge_classic_ensemble
 from ..utils.coercion import safe_float as _safe_float
 from ..utils.time import _format_time_minimal
 from ..utils.utils import to_float_np as __to_float_np
@@ -2587,120 +2584,7 @@ def _resolve_engine_weights(
     return out
 
 
-# Engines often bracket the same structure differently (peaks only vs peaks plus
-# breakout). Merge those only when one span sits almost entirely inside the other,
-# so genuinely sequential same-name patterns stay separate.
-_ENSEMBLE_CONTAINMENT_THRESHOLD = 0.9
-
-
-def _merge_classic_ensemble(
-    engine_patterns: Dict[str, List[Dict[str, Any]]],
-    weights: Dict[str, float],
-    overlap_threshold: float = 0.5,
-) -> List[Dict[str, Any]]:
-    groups: List[Dict[str, Any]] = []
-    groups_by_name: Dict[str, List[Dict[str, Any]]] = {}
-    for engine, patterns in engine_patterns.items():
-        if weights.get(engine, 1.0) == 0:
-            continue
-        for pattern in patterns:
-            try:
-                name_norm = str(pattern.get("name", "")).strip().lower()
-                start_idx = int(pattern.get("start_index", 0))
-                end_idx = int(pattern.get("end_index", start_idx))
-            except Exception:
-                continue
-            target: Optional[Dict[str, Any]] = None
-            same_name_groups = groups_by_name.setdefault(name_norm, [])
-            for group in same_name_groups:
-                # Compare against each member's own span rather than the group's
-                # growing hull. A hull that expands on every merge enlarges the
-                # union and shrinks the ratio, so whether a later detection
-                # merged depended on engine iteration order.
-                if any(
-                    _interval_overlap_ratio(start_idx, end_idx, span_start, span_end)
-                    >= float(overlap_threshold)
-                    or _interval_containment_ratio(
-                        start_idx, end_idx, span_start, span_end
-                    )
-                    >= _ENSEMBLE_CONTAINMENT_THRESHOLD
-                    for span_start, span_end in group["spans"]
-                ):
-                    target = group
-                    break
-            if target is None:
-                target = {
-                    "name_norm": name_norm,
-                    "start_index": start_idx,
-                    "end_index": end_idx,
-                    "spans": [],
-                    "items": [],
-                }
-                groups.append(target)
-                same_name_groups.append(target)
-            target["start_index"] = min(int(target["start_index"]), start_idx)
-            target["end_index"] = max(int(target["end_index"]), end_idx)
-            target["spans"].append((start_idx, end_idx))
-            target["items"].append((engine, pattern))
-
-    merged: List[Dict[str, Any]] = []
-    for group in groups:
-        items: List[Tuple[str, Dict[str, Any]]] = group.get("items", [])
-        if not items:
-            continue
-        by_engine: Dict[str, Dict[str, Any]] = {}
-        for engine, pattern in items:
-            prev = by_engine.get(engine)
-            if prev is None or float(pattern.get("confidence", 0.0)) > float(
-                prev.get("confidence", 0.0)
-            ):
-                by_engine[engine] = pattern
-        engines = list(by_engine.keys())
-        effective = normalized_weights(engines, weights)
-        conf = math.fsum(
-            float(by_engine[engine].get("confidence", 0.0)) * effective[engine]
-            for engine in engines
-        )
-        anchor_engine = max(
-            engines, key=lambda engine: float(by_engine[engine].get("confidence", 0.0))
-        )
-        anchor = dict(by_engine[anchor_engine])
-        statuses = [
-            str(by_engine[engine].get("status", "detected")).lower()
-            for engine in engines
-        ]
-        if any(status in {"completed", "confirmed"} for status in statuses):
-            anchor["status"] = "completed"
-        elif any(status in {"forming", "developing", "fallback"} for status in statuses):
-            anchor["status"] = "forming"
-        else:
-            anchor["status"] = "detected"
-        anchor["confidence"] = float(max(0.0, min(1.0, conf)))
-        anchor["support_count"] = int(len(engines))
-        anchor["source_engines"] = engines
-        details = anchor.get("details")
-        if not isinstance(details, dict):
-            details = {}
-        details = dict(details)
-        details["engine_confidences"] = {
-            engine: float(
-                max(0.0, min(1.0, float(by_engine[engine].get("confidence", 0.0))))
-            )
-            for engine in engines
-        }
-        details["consensus_support"] = int(len(engines))
-        anchor["details"] = details
-        merged.append(anchor)
-
-    merged.sort(
-        key=lambda pattern: (
-            int(pattern.get("support_count", 1)),
-            float(pattern.get("confidence", 0.0)),
-            int(pattern.get("end_index", -1)),
-        ),
-        reverse=True,
-    )
-    return merged
+_merge_classic_ensemble = merge_classic_ensemble
 
 
 def _format_pattern_dates(

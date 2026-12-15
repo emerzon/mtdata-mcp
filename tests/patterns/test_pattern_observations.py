@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import permutations
 from unittest.mock import Mock
 
 import pandas as pd
@@ -7,6 +8,7 @@ import pytest
 from mtdata.core.patterns import _patterns_detect_deps
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.core.patterns_use_cases import run_patterns_detect
+from mtdata.patterns.ensemble import merge_classic_ensemble
 
 
 @pytest.mark.parametrize("name", ["lookback", "top_k", "min_gap", "last_n_bars"])
@@ -80,3 +82,28 @@ def test_ensemble_consensus_is_invariant_to_extreme_weight_scaling(detectors, we
     assert [item["effective_weight"] for item in breakdown] == [.5, .5]
     if weight > 1:
         assert breakdown[0]["contribution_score"] is None
+
+
+def test_late_bridge_merges_both_components_with_one_vote_per_engine():
+    def triangle(start, score):
+        return {"name": "Triangle", "start_index": start, "end_index": start + 9, "confidence": score}
+
+    rows = {"left": [triangle(0, .8), triangle(0, .2)], "right": [triangle(6, .8)], "bridge": [triangle(3, .5)]}
+    results = [merge_classic_ensemble(dict(order), {}) for order in permutations(rows.items())]
+    assert all(result == results[0] for result in results)
+    pattern, = results[0]
+    assert pattern["confidence"] == pytest.approx(.7)
+    assert pattern["support_count"] == 3 and pattern["end_index"] == 15
+    assert len(merge_classic_ensemble(rows, {"bridge": 0})) == 2
+
+
+@pytest.mark.parametrize("invalid", [
+    {"confidence": float("nan")}, {"confidence": True}, {"confidence": -1}, {"confidence": 1.01},
+    {"confidence": "bad"}, {"start_index": 2.5}, {"end_index": -1}, {"end_index": None},
+])
+def test_malformed_detection_cannot_promote_or_outvote_a_valid_pattern(invalid):
+    good = {"name": "Triangle", "start_index": 2, "end_index": 9, "confidence": .6, "status": "forming"}
+    bad = {**good, "status": "completed", **invalid}
+    result, = merge_classic_ensemble({"first": [bad], "second": [good]}, {})
+    assert result["source_engines"] == ["second"]
+    assert result["confidence"] == .6 and result["status"] == "forming"
