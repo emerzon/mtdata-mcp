@@ -60,7 +60,8 @@ def decode_continuation_cursor(
         if isinstance(expected_versions, int)
         else {int(value) for value in expected_versions}
     )
-    if not isinstance(payload, dict) or payload.get("v") not in versions:
+    version = payload.get("v") if isinstance(payload, dict) else None
+    if type(version) is not int or version not in versions:
         raise ValueError(unsupported_version_message)
     return payload
 

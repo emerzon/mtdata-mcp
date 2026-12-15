@@ -77,3 +77,9 @@ def test_continuation_cursor_decoder_accepts_legacy_uncompressed_tokens() -> Non
 def test_continuation_cursor_rejects_invalid_or_oversized_tokens(cursor: str) -> None:
     with pytest.raises(ValueError, match="invalid cursor"):
         _decode(cursor)
+
+
+@pytest.mark.parametrize("version", [True, 1.0, "1", [], {}])
+def test_cursor_version_requires_a_json_integer(version) -> None:
+    with pytest.raises(ValueError, match="unsupported cursor"):
+        _decode(encode_continuation_cursor({"v": version}))
