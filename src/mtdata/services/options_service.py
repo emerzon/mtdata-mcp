@@ -1362,15 +1362,20 @@ def _extract_tradier_option_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]
     return []
 
 
-def _parse_tradier_epoch(value: Any) -> int:
-    if value in (None, ""):
+def _parse_tradier_epoch(value: Any) -> int | float:
+    """Normalize provider ISO, epoch-second and epoch-millisecond quote clocks."""
+    if value in (None, "") or isinstance(value, bool):
         return 0
-    if isinstance(value, (int, float)):
-        return _to_numeric(value, int, 0, field_name="lastTradeDate")
-    text = str(value).strip()
+    epoch = _finite_option_quote(value)
     try:
-        return int(parse_iso_utc(text).timestamp())
-    except Exception:
+        if epoch is None:
+            epoch = parse_iso_utc(str(value).strip()).timestamp()
+        elif 1e12 <= epoch < 1e13:
+            epoch /= 1000
+        if not 0 < epoch < 1e11:
+            return 0
+        return int(epoch) if epoch.is_integer() else epoch
+    except (TypeError, ValueError, OSError, OverflowError):
         return 0
 
 
@@ -2225,12 +2230,7 @@ def _get_yahoo_options_chain(
                 continue
             bid = _to_numeric(row.get("bid"), float, float("nan"), field_name="bid")
             ask = _to_numeric(row.get("ask"), float, float("nan"), field_name="ask")
-            last_trade_epoch = _to_numeric(
-                row.get("lastTradeDate"),
-                int,
-                0,
-                field_name="lastTradeDate",
-            )
+            last_trade_epoch = _parse_tradier_epoch(row.get("lastTradeDate"))
             entry: Dict[str, Any] = {
                 "side": side,
                 "contract": row.get("contractSymbol"),
