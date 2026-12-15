@@ -136,6 +136,11 @@ def _portfolio_error(error: str, error_code: str, **extra: Any) -> Dict[str, Any
     return {"success": False, "error": error, "error_code": error_code, **extra}
 
 
+def _equity_percent(value: float, equity: float) -> Optional[float]:
+    """Only publish percentages representable in the response."""
+    return finite_real(float(value) / equity * 100.0)
+
+
 def _portfolio_model_context_for_detail(
     context: Dict[str, Any],
     detail: str,
@@ -415,12 +420,8 @@ def decompose_portfolio_risk(  # noqa: C901
             account = account_info()
     except Exception:
         account = None
-    try:
-        equity_value = float(getattr(account, "equity", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        equity_value = 0.0
-    if not math.isfinite(equity_value) or equity_value <= 0.0:
-        equity_value = 0.0
+    equity = finite_real(getattr(account, "equity", None))
+    equity_value = equity or 0.0
     position_rows = gateway.positions_get()
     if position_rows is None:
         return snapshot_unavailable_error(
@@ -539,9 +540,9 @@ def decompose_portfolio_risk(  # noqa: C901
         )
         summary: Dict[str, Any] = {"positions": 0}
         account_context: Dict[str, Any] = {}
-        if equity_value > 0.0:
-            account_context["equity"] = round(equity_value, 2)
-            summary["equity"] = round(equity_value, 2)
+        if equity is not None:
+            account_context["equity"] = equity
+            summary["equity"] = equity
         currency = str(getattr(account, "currency", "") or "").strip()
         if currency:
             account_context["currency"] = currency
@@ -730,7 +731,7 @@ def decompose_portfolio_risk(  # noqa: C901
                     "symbol": symbol,
                     "value": float(value),
                     **(
-                        {"pct_of_equity": float(value) / equity_value * 100.0}
+                        {"pct_of_equity": _equity_percent(value, equity_value)}
                         if equity_value > 0.0
                         else {}
                     ),
@@ -750,12 +751,8 @@ def decompose_portfolio_risk(  # noqa: C901
                 "cvar": after_es,
                 **(
                     {
-                        "var_pct_of_equity": var_value / equity_value * 100.0,
-                        "cvar_pct_of_equity": (
-                            after_es / equity_value * 100.0
-                            if after_es is not None
-                            else None
-                        ),
+                        "var_pct_of_equity": _equity_percent(var_value, equity_value),
+                        "cvar_pct_of_equity": _equity_percent(after_es, equity_value),
                     }
                     if equity_value > 0.0
                     else {}
@@ -862,7 +859,7 @@ def decompose_portfolio_risk(  # noqa: C901
         key: value
         for key, value in {
             "currency": getattr(account, "currency", None),
-            "equity": getattr(account, "equity", None),
+            "equity": equity,
         }.items()
         if value is not None
     }

@@ -109,6 +109,25 @@ def test_profitable_tail_does_not_allocate_negative_cvar(portfolio, monkeypatch)
         assert sum(item["value"] for item in row["component_cvar"]) == 0
 
 
+@pytest.mark.parametrize("equity", [True, np.nan, np.inf, "unknown", 0, -2, 1e-320])
+@pytest.mark.parametrize("empty", [False, True])
+def test_equity_and_risk_percentages_require_observed_account_values(portfolio, equity, empty):
+    portfolio.account_info = lambda: SimpleNamespace(equity=equity, currency="USD")
+    if empty:
+        portfolio.positions_get = lambda: []
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    assert result["success"] is True
+    assert result["currency"] == "USD"
+    if equity in (0, -2, 1e-320):
+        assert result["equity"] == equity
+    else:
+        assert "equity" not in result
+    for row in result["risk"]:
+        assert row.get("var_pct_of_equity") is None
+        assert row.get("cvar_pct_of_equity") is None
+        assert row["component_cvar"][0].get("pct_of_equity") is None
+
+
 @pytest.mark.parametrize("method", ["filtered_historical", "bootstrap_historical"])
 def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, method):
     def risk(horizons):
