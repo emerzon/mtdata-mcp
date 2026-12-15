@@ -409,6 +409,40 @@ def test_return_basis_can_exclude_overnight_gap() -> None:
     assert bar_open["session_gap_policy"] == "excluded_from_same_bar_open_to_close_returns"
 
 
+def test_historical_temporal_window_uses_only_unique_bars_closed_by_end():
+    base = 1704067200
+    rates = _make_rates_from_epochs([base + 3600 * i for i in (2, 0, 1, 3, 1)])
+    rates["close"] = [500, 100, 900, 800, 110]
+    with patch(_P + "_fetch_rates", return_value=(rates, None)), patch(
+        _P + "_symbol_ready_guard", new=_guard_stub
+    ), patch(_P + "ensure_mt5_connection_or_raise", new=lambda: None), patch(
+        _P + "get_symbol_info_cached", new=_info_stub
+    ):
+        result = _raw_temporal_analyze(
+            symbol="EURUSD", timeframe="H1", group_by="hour", timezone="UTC",
+            end="2024-01-01T03:30:00+01:00", min_bars=0, detail="full",
+        )
+    assert result["bars"] == 2
+    assert result["overall"]["avg_return_pct"] == 10
+    assert result["forming_candle_status"] == "skipped"
+    assert result["as_of"] == "2024-01-01T02:30:00Z"
+
+
+def test_temporal_calendar_end_includes_the_final_completed_hour():
+    rates = _make_rates_from_epochs([1704067200 + 3600 * i for i in range(25)])
+    with patch(_P + "_fetch_rates", return_value=(rates, None)), patch(
+        _P + "_symbol_ready_guard", new=_guard_stub
+    ), patch(_P + "ensure_mt5_connection_or_raise", new=lambda: None), patch(
+        _P + "get_symbol_info_cached", new=_info_stub
+    ):
+        result = _raw_temporal_analyze(
+            symbol="EURUSD", timeframe="H1", group_by="hour", timezone="UTC",
+            end="2024-01-01", min_bars=0, detail="full",
+        )
+    assert result["bars"] == 24
+    assert result["groups"][-1]["group"] == 23
+
+
 def test_temporal_observations_exclude_undefined_returns_without_bridging_invalid_bars():
     rates = _make_rates_from_epochs([1704067200 + 300 * i for i in range(6)])
     rates["close"] = [100, 0, 100, np.inf, 100, 110]

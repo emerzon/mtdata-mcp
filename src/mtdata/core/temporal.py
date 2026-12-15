@@ -17,6 +17,7 @@ from ..services.data_service.candles import (
     _drop_incomplete_tail_df,
     _parse_candle_calendar_bound,
 )
+from ..services.data_service.query import _is_calendar_query_bound
 from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import (
@@ -52,6 +53,7 @@ from ..utils.time import (
     _broker_calendar_timezone,
     _format_datetime_minute_explicit,
     _resolve_client_tz,
+    as_utc,
     format_epoch_utc,
     timezone_label,
 )
@@ -1059,12 +1061,21 @@ def _standard_temporal_payload(
     return out
 
 
+def _temporal_end(value: str, timeframe: str) -> datetime:
+    resolved = _parse_candle_calendar_bound(
+        value, timeframe=timeframe, end_bound=True,
+    ) or _parse_end_datetime(value)
+    if resolved is None:
+        raise ValueError("Invalid end date format.")
+    return resolved
+
+
 def _fetch_rates(
     symbol: str,
     timeframe: str,
     limit: int,
     start: Optional[str],
-    end: Optional[str],
+    end: Optional[str | datetime],
     gateway: Any = None,
 ) -> Tuple[Optional[Any], Optional[str]]:
     mt5_gateway = gateway or create_mt5_gateway(
@@ -1082,16 +1093,12 @@ def _fetch_rates(
                 timeframe=timeframe,
                 end_bound=False,
             ) or _parse_start_datetime(start)
-            end_dt = _parse_candle_calendar_bound(
-                end,
-                timeframe=timeframe,
-                end_bound=True,
-            ) or _parse_end_datetime(end)
+            end_dt = _temporal_end(end, timeframe) if isinstance(end, str) else end
         except ValueError as exc:
             return None, str(exc)
         if not start_dt or not end_dt:
             return None, "Invalid start/end date format."
-        if start_dt > end_dt:
+        if as_utc(start_dt) > as_utc(end_dt):
             return None, "start must be before end."
         rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
         return rates, None
@@ -1116,11 +1123,7 @@ def _fetch_rates(
 
     if end:
         try:
-            end_dt = _parse_candle_calendar_bound(
-                end,
-                timeframe=timeframe,
-                end_bound=True,
-            ) or _parse_end_datetime(end)
+            end_dt = _temporal_end(end, timeframe) if isinstance(end, str) else end
         except ValueError as exc:
             return None, str(exc)
         if not end_dt:
@@ -1427,6 +1430,10 @@ def temporal_analyze(  # noqa: C901
                     "timezone": tz_name,
                 }
 
+            try:
+                resolved_end = _temporal_end(end, timeframe) if end else None
+            except ValueError as exc:
+                return _error_response(str(exc), stage="validate", context=context)
             with _symbol_ready_guard(resolved_symbol, info_before=info_before) as (err, _info):
                 if err:
                     return _error_response(err, stage="symbol", context=context)
@@ -1436,7 +1443,7 @@ def temporal_analyze(  # noqa: C901
                     timeframe,
                     effective_lookback,
                     start,
-                    end,
+                    resolved_end,
                     gateway=mt5_gateway,
                 )
                 if fetch_err:
@@ -1459,9 +1466,22 @@ def temporal_analyze(  # noqa: C901
             except Exception:
                 return _error_response("Failed to normalize bar times.", stage="process", context=context)
 
+            # Evaluate completion against the requested instant, not against
+            # today's clock when the final historical candle is already known.
+            cutoff = datetime.now(dt_timezone.utc)
+            if resolved_end is not None:
+                bound = as_utc(resolved_end)
+                if bound.microsecond == 999999 and _is_calendar_query_bound(end):
+                    bound += timedelta(microseconds=1)
+                cutoff = min(cutoff, bound)
+            cutoff_epoch = cutoff.timestamp()
+            df = df.loc[np.isfinite(df["__epoch"]) & (df["__epoch"] <= cutoff_epoch)]
+            df = df.sort_values("__epoch", kind="stable").drop_duplicates("__epoch", keep="last")
             forming_trimmed = False
             if timeframe in TIMEFRAME_SECONDS:
-                df, forming_trimmed = _drop_incomplete_tail_df(df, timeframe)
+                df, forming_trimmed = _drop_incomplete_tail_df(
+                    df, timeframe, current_time_epoch=cutoff_epoch,
+                )
 
             if len(df) < 2:
                 return _error_response(
@@ -1976,7 +1996,7 @@ def temporal_analyze(  # noqa: C901
                         "Sparse temporal groups below min_bars were excluded from "
                         "grouped results and overall statistics."
                     )
-            now_epoch = datetime.now(dt_timezone.utc).timestamp()
+            now_epoch = cutoff_epoch
             as_of = format_epoch_utc(now_epoch)
             if as_of:
                 payload["as_of"] = as_of
