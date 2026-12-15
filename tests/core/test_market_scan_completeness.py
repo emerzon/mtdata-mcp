@@ -126,6 +126,26 @@ def test_only_confirmed_trade_modes_enter_scans(monkeypatch, scan_prices, invali
     assert result["success"] and result["ranking_complete"] is False
 
 
+@pytest.mark.parametrize("visibility", [None, "false", 2, False])
+def test_unverified_visibility_and_activation_errors_are_local(monkeypatch, scan_prices, visibility):
+    monkeypatch.setattr(scan.mt5, "symbols_get", lambda: [
+        _make_symbol("AAA", visible=visibility), _make_symbol("BBB"),
+    ])
+    activations = []
+
+    def fail(name, **kwargs):
+        activations.append(name)
+        raise RuntimeError("selection failed")
+
+    monkeypatch.setattr(scan, "_symbol_ready_guard", fail)
+    result = _get_market_scan()(symbols="AAA,BBB")
+    assert result["success"] and result["failed_symbols"][0]["symbol"] == "AAA"
+    top = _get_symbols_top_markets()(universe="all", rank_by="all")
+    assert top["success"] and set(top["evaluation_failures"]) == {"volume", "spread", "price_change"}
+    assert {row["symbol"] for row in top["data"]} == {"BBB"}
+    assert activations == (["AAA", "AAA"] if visibility is False else [])
+
+
 @pytest.mark.parametrize("usable", [False, None])
 def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (

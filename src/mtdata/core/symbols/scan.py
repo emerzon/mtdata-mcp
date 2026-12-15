@@ -340,6 +340,25 @@ def _market_scan_points_per_pip(symbol: Any, *, point: float, digits: int) -> Op
         digits=digits,
     )
 
+def _visit_scan_symbol(symbol: Any, evaluate: Callable[[Any], None]) -> Optional[str]:
+    """Activate only confirmed hidden symbols whose visibility can be restored."""
+    visible = market_watch_visibility(symbol)
+    if visible is None:
+        return "Market Watch visibility is unknown."
+    if visible:
+        evaluate(symbol)
+        return None
+    try:
+        with _symbol_ready_guard(symbol.name, info_before=symbol) as (error, _):
+            if error:
+                return error
+            evaluate(symbol)
+    except Exception as exc:
+        logger.exception("Failed to scan hidden symbol %s", symbol.name)
+        return f"Hidden symbol scan failed ({type(exc).__name__})."
+    return None
+
+
 def _read_scan_row(
     build: Callable[..., tuple[Optional[Dict[str, Any]], Optional[str]]],
     symbol: Any,
@@ -2287,26 +2306,14 @@ def symbols_top_markets(  # noqa: C901
                     break
                 scanned_symbol_count += 1
                 symbol_name = str(getattr(symbol, "name", "") or "")
-                is_hidden = not bool(getattr(symbol, "visible", False))
-                if universe_value == "all" and is_hidden:
-                    with _symbol_ready_guard(symbol_name, info_before=symbol) as (err, _):
-                        if err:
-                            if rank_kind in {"all", "spread"}:
-                                _record_issue("spread", symbol_name, err)
-                            if rank_kind in {"all", "volume"}:
-                                _record_issue("volume", symbol_name, err)
-                            if rank_kind in {
-                                "all",
-                                "price_change",
-                                "abs_price_change",
-                                "live_price_change",
-                                "abs_live_price_change",
-                            }:
-                                _record_issue("price_change", symbol_name, err)
-                            continue
-                        _collect_for_symbol(symbol)
-                    continue
-                _collect_for_symbol(symbol)
+                err = _visit_scan_symbol(symbol, _collect_for_symbol)
+                if err:
+                    if rank_kind in {"all", "spread"}:
+                        _record_issue("spread", symbol_name, err)
+                    if rank_kind in {"all", "volume"}:
+                        _record_issue("volume", symbol_name, err)
+                    if rank_kind not in {"spread", "volume"}:
+                        _record_issue("price_change", symbol_name, err)
 
             scan_finished_epoch = time.time()
             scan_completed = scanned_symbol_count == ranking_universe_size
@@ -3416,15 +3423,9 @@ def market_scan(  # noqa: C901
 
             for symbol_obj in selected_symbols:
                 symbol_name = str(getattr(symbol_obj, "name", "") or "")
-                is_hidden = not bool(getattr(symbol_obj, "visible", False))
-                if is_hidden:
-                    with _symbol_ready_guard(symbol_name, info_before=symbol_obj) as (err, _):
-                        if err:
-                            _record_issue(symbol_name, err)
-                            continue
-                        _evaluate_symbol(symbol_obj)
-                    continue
-                _evaluate_symbol(symbol_obj)
+                err = _visit_scan_symbol(symbol_obj, _evaluate_symbol)
+                if err:
+                    _record_issue(symbol_name, err)
 
             effective_rank_order = _market_scan_effective_rank_order(
                 rank_by_value,
