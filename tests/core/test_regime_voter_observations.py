@@ -157,3 +157,23 @@ def test_ensemble_preserves_dissent_when_confirmation_eliminates_a_state():
     assert result["ensemble_info"]["centroid_index_by_state"] == [1, 0]
     assert result["series"]["state_probabilities"][2] == [0.2, 0.8]
     assert result["current_regime"]["regime_confidence"] == 0.725
+
+
+@pytest.mark.parametrize("voting", ["soft", "hard"])
+def test_tied_vote_keeps_evidence_but_no_current_state_in_either_order(voting):
+    first = {"state": [0, 0, 1, 1]}
+    second = {"state": [0, 0, 1, 0]}
+    for voters in ((first, second), (second, first)):
+        result = _aggregate(*voters, voting=voting)
+        assert result["series"]["state"] == [0, 0, 1, -1]
+        assert result["series"]["state_probabilities"][-1] == [0.5, 0.5]
+        assert result["ensemble_health"]["tied_bars"] == 1
+        assert result["ensemble_health"]["latest_vote_tied"] is True
+        assert "current_regime" not in result
+
+
+def test_soft_ties_are_not_broken_by_the_order_of_posterior_columns():
+    result = _aggregate({"state": [0, 0, 1, 1], "state_probabilities": [[0.5, 0.5]] * 4})
+    assert result["series"]["state"] == [-1] * 4
+    assert result["regimes"] == []
+    assert result["ensemble_health"]["tied_bars"] == 4

@@ -1,6 +1,5 @@
 """Ensemble aggregation and comparison support for regime voting."""
 
-from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -294,56 +293,23 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
     if not prob_arrays:
         return {"error": "No sub-methods produced usable state data."}
 
-    # Aggregate
-    if voting == "hard":
-        # Majority vote over methods that have a valid state for the bar.
-        ensemble_state = np.full(ref_len, -1, dtype=int)
-        ensemble_probs = np.zeros((ref_len, n_states_ens))
-        for t_idx in range(ref_len):
-            votes = [
-                int(state_arr[t_idx])
-                for state_arr, valid_mask in zip(
-                    state_arrays, prob_valid_masks
-                )
-                if bool(valid_mask[t_idx])
-                and 0 <= int(state_arr[t_idx]) < n_states_ens
-            ]
-            if not votes:
-                continue
-            counts = Counter(votes)
-            majority, _count = counts.most_common(1)[0]
-            ensemble_state[t_idx] = int(majority)
-            for state_id, count in counts.items():
-                ensemble_probs[t_idx, int(state_id)] = float(count) / float(
-                    len(votes)
-                )
-    else:
-        # Soft voting: average probabilities across valid methods per bar.
-        ensemble_probs = np.zeros((ref_len, n_states_ens))
-        valid_counts = np.zeros(ref_len, dtype=float)
-        for pr, valid_mask in zip(prob_arrays, prob_valid_masks):
-            rows = valid_mask & (np.sum(pr, axis=1) > 0)
-            if not np.any(rows):
-                continue
-            ensemble_probs[rows] += pr[rows]
-            valid_counts[rows] += 1.0
-        valid_rows = valid_counts > 0
-        if np.any(valid_rows):
-            ensemble_probs[valid_rows] = (
-                ensemble_probs[valid_rows] / valid_counts[valid_rows, None]
-            )
-        ensemble_state = np.full(ref_len, -1, dtype=int)
-        ensemble_state[valid_rows] = np.argmax(
-            ensemble_probs[valid_rows],
-            axis=1,
-        ).astype(int)
+    # Invalid rows carry zero probability mass. Count only participating
+    # methods in the denominator for both hard and soft votes.
+    vote_counts = np.zeros((ref_len, n_states_ens))
+    for states, valid in zip(state_arrays, prob_valid_masks):
+        vote_counts[valid, states[valid]] += 1
+    valid_counts = vote_counts.sum(axis=1)
+    totals = vote_counts if voting == "hard" else np.sum(prob_arrays, axis=0)
+    ensemble_probs = totals / np.maximum(valid_counts[:, None], 1)
 
-    # Smooth and canonicalize
-    valid_ensemble_mask = (ensemble_state >= 0) & (
-        np.sum(ensemble_probs, axis=1) > 0
-    )
-    if not np.any(valid_ensemble_mask):
-        return {"error": "No valid ensemble state rows after voting."}
+    # A tie is evidence of disagreement, not evidence for whichever voter
+    # or probability column happened to be listed first.
+    peaks = ensemble_probs.max(axis=1, keepdims=True)
+    leaders = np.isclose(ensemble_probs, peaks, rtol=0, atol=1e-14)
+    tied = (valid_counts > 0) & (leaders.sum(axis=1) > 1)
+    valid_ensemble_mask = (valid_counts > 0) & ~tied
+    ensemble_state = np.full(ref_len, -1, dtype=int)
+    ensemble_state[valid_ensemble_mask] = ensemble_probs[valid_ensemble_mask].argmax(axis=1)
 
     smoothed_state, smoothing_meta = _confirm_state_changes_causally(
         ensemble_state, min_regime_bars_val
@@ -358,19 +324,11 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
     smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
 
     # One available method can supply a state, but not cross-method agreement.
-    agreement = []
-    for t_idx in range(ref_len):
-        votes = [
-            int(state_arr[t_idx])
-            for state_arr, valid_mask in zip(state_arrays, prob_valid_masks)
-            if bool(valid_mask[t_idx])
-            and 0 <= int(state_arr[t_idx]) < n_states_ens
-        ]
-        if len(votes) >= 2:
-            agreement.append(max(Counter(votes).values()) / len(votes))
+    overlapping = valid_counts >= 2
+    agreement = vote_counts[overlapping].max(axis=1) / valid_counts[overlapping]
 
     # Compute regime parameters (mean, vol) for each ensemble state
-    mean_agreement = round(float(np.mean(agreement)), 4) if agreement else None
+    mean_agreement = round(float(np.mean(agreement)), 4) if agreement.size else None
     ensemble_regime_params = {
         "mean_return": [],
         "volatility": [],
@@ -399,10 +357,12 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         "requested_voters": list(requested_methods),
         "used_voters": list(method_names),
         "agreement_bars": len(agreement),
-        "latest_voter_count": sum(int(mask[-1]) for mask in prob_valid_masks),
+        "latest_voter_count": int(valid_counts[-1]),
+        "tied_bars": int(tied.sum()),
+        "latest_vote_tied": bool(tied[-1]),
         "excluded_voters": excluded_methods,
         "voter_errors": voter_errors,
-        "degraded": bool(excluded_methods or sub_errors or not agreement),
+        "degraded": bool(excluded_methods or sub_errors or not agreement.size or not valid_ensemble_mask[-1]),
         "aggregation_source": aggregation_source,
     }
 
@@ -459,7 +419,9 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         },
         source="ensemble_return_centroid_agreement",
     )
-    if not agreement:
+    if tied.any():
+        _append_warnings(payload, [f"No unique ensemble winner on {int(tied.sum())} tied bars; states withheld."])
+    if not agreement.size:
         payload["reliability"]["confidence_note"] = (
             "Agreement unavailable: no bar had at least two valid voters."
         )
