@@ -35,6 +35,45 @@ def test_bucket_edges_use_same_decimal_grid_as_bucket_index() -> None:
     assert buckets[10]["high"] == 0.22
 
 
+def test_bucket_membership_never_moves_an_observation_up_across_an_edge():
+    result = compute_volume_profile(
+        [{"last": 10}, {"last": 10.9999999999}, {"last": 11}],
+        VolumeProfileConfig(price_source="last", bucket_size=1),
+    )
+    assert [bucket["tick_count"] for bucket in result["buckets"]] == [2, 1]
+
+
+def test_point_multiple_is_rounded_up_on_the_decimal_grid():
+    result = compute_volume_profile(
+        [{"last": 1.0}, {"last": 1.3}],
+        VolumeProfileConfig(price_source="last", price_point=0.01, bucket_count=10),
+    )
+    assert result["bucket_size"] == 0.03
+
+
+def test_smallest_width_is_capped_before_building_the_grid():
+    for options in ({"bucket_size": 5e-324}, {"price_point": 5e-324}):
+        result = compute_volume_profile(
+            [{"last": 1}, {"last": 2}],
+            VolumeProfileConfig(price_source="last", max_buckets=12, **options),
+        )
+        assert result["diagnostics"]["bucket_count"] <= 12
+        assert sum(bucket["tick_count"] for bucket in result["buckets"]) == 2
+        json.dumps(result, allow_nan=False)
+
+
+def test_unrepresentable_edges_do_not_escape_as_infinite_or_zero_width_buckets():
+    for price, width in ((1e308, 1e308), (1, 1e-50)):
+        result = compute_volume_profile([{"mid": price}], VolumeProfileConfig(bucket_size=width))
+        assert result["code"] == "volume_profile_invalid_bucket_size"
+
+
+def test_flat_microprice_has_a_local_default_bucket_width():
+    result = compute_volume_profile([{"mid": 1e-12}])
+    assert result["val"]["price"] <= 1e-12 < result["vah"]["price"]
+    assert result["bucket_size"] < 1e-15
+
+
 def test_compute_volume_profile_uses_mid_and_tick_count_fallback():
     rows = [
         {"bid": 1.09995, "ask": 1.10005, "real_volume": 0, "tick_volume": 0},

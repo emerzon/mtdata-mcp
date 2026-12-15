@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from decimal import ROUND_FLOOR, Decimal, localcontext
+from decimal import ROUND_CEILING, Decimal, localcontext
 from typing import (
     Any,
     Dict,
@@ -34,6 +34,7 @@ _VOLUME_SOURCES = frozenset(get_args(VolumeProfileVolumeSourceLiteral))
 # Space for the full exponent range of finite float weights, their sum and
 # multiplication by a decimal value-area fraction without dropping tiny bins.
 _VOLUME_PRECISION = 680
+MAX_PROFILE_BUCKETS = 2_000
 
 
 @dataclass
@@ -95,6 +96,8 @@ def validate_volume_profile_config(cfg: VolumeProfileConfig) -> list[str]:
             count = 0
         if count <= 0:
             errors.append(f"{name} must be a positive integer, got {value!r}")
+        elif name == "max_buckets" and count > MAX_PROFILE_BUCKETS:
+            errors.append(f"max_buckets must be at most {MAX_PROFILE_BUCKETS}")
     if cfg.reference_price is not None and _finite_positive(cfg.reference_price) is None:
         errors.append("reference_price must be finite and > 0 when provided")
     value_area_fraction = _finite_positive(cfg.value_area_fraction)
@@ -167,14 +170,15 @@ def compute_volume_profile(
         # origin, widen automatic bins, or force coarsening of sparse grids.
         price_values = [price for price, weight in zip(price_values, weights) if weight > 0]
         weights = [weight for weight in weights if weight > 0]
-    bucket_size = _resolve_bucket_size(price_values, cfg)
-    if bucket_size <= 0.0 or not math.isfinite(bucket_size):
+    requested_bucket_size = _resolve_bucket_size(price_values, cfg)
+    bucket_size = _cap_bucket_count(price_values, requested_bucket_size, cfg.max_buckets)
+    if not math.isfinite(bucket_size) or bucket_size <= 0.0:
         return {
             "error": "Could not resolve a positive bucket size.",
             "code": "volume_profile_invalid_bucket_size",
         }
 
-    requested_bucket_size = bucket_size
+    buckets_capped = bucket_size != requested_bucket_size
     explicit_width = (
         cfg.bucket_size is not None
         or (
@@ -183,13 +187,14 @@ def compute_volume_profile(
         )
     )
     buckets_by_index = _bucket_prices(price_values, weights, bucket_size)
-    bucket_size, buckets_by_index, buckets_capped = _cap_bucket_count(
-        price_values,
-        weights,
-        bucket_size,
-        buckets_by_index,
-        cfg,
-    )
+    if any(
+        not math.isfinite(bucket["high"]) or bucket["low"] >= bucket["high"]
+        for bucket in buckets_by_index.values()
+    ):
+        return {
+            "error": "Bucket edges cannot be represented at this price scale.",
+            "code": "volume_profile_invalid_bucket_size",
+        }
     if not buckets_by_index:
         return {
             "error": "No volume-profile buckets could be built.",
@@ -200,10 +205,10 @@ def compute_volume_profile(
         total_volume = sum(bucket["volume"] for bucket in buckets_by_index.values())
         if not math.isfinite(float(total_volume)):
             return {"error": "Total volume exceeds the supported numeric range.", "code": "volume_profile_overflow"}
-        buckets = _bucket_rows(buckets_by_index, bucket_size, total_volume)
+        buckets = _bucket_rows(buckets_by_index, total_volume)
         poc_bucket = _select_poc_bucket(buckets, price_values, weights, cfg.reference_price)
         value_area = _compute_value_area(
-            buckets, poc_bucket["index"], cfg.value_area_fraction, total_volume,
+            buckets, poc_bucket["index"], cfg.value_area_fraction, total_volume, bucket_size,
         )
     for bucket in buckets:
         bucket["volume"] = float(bucket["volume"])
@@ -443,20 +448,35 @@ def _resolve_bucket_size(prices: Sequence[float], cfg: VolumeProfileConfig) -> f
 
     min_price = min(prices)
     max_price = max(prices)
-    observed_range = max_price - min_price
-    if observed_range <= 0.0:
+    if max_price == min_price:
         if price_point is not None:
             return price_point
-        magnitude = max(abs(min_price), 1.0)
-        return magnitude * 1e-6
+        return max(math.ulp(min_price), min_price * 1e-6)
 
     requested_count = int(cfg.bucket_count or min(max(int(cfg.max_buckets), 1), 100))
     target_count = max(1, min(requested_count, int(cfg.max_buckets)))
-    raw_size = observed_range / float(target_count)
-    if price_point is not None:
-        point_multiple = max(1, int(math.ceil(raw_size / price_point)))
-        return point_multiple * price_point
-    return raw_size
+    with localcontext() as ctx:
+        ctx.prec = _VOLUME_PRECISION
+        span = Decimal(str(max_price)) - Decimal(str(min_price))
+        if price_point is not None:
+            point = Decimal(str(price_point))
+            multiple = (span / (point * target_count)).to_integral_value(rounding=ROUND_CEILING)
+            return float(multiple * point)
+        return max(float(span / target_count), math.ulp(max_price))
+
+
+def _cap_bucket_count(prices: Sequence[float], width: float, limit: int) -> float:
+    """Bound the entire sparse grid using only its endpoints before allocating bins."""
+    low, high = Decimal(str(min(prices))), Decimal(str(max(prices)))
+    with localcontext() as ctx:
+        ctx.prec = _VOLUME_PRECISION
+        while math.isfinite(width) and width > 0:
+            size = Decimal(str(width))
+            count = int(high // size - low // size) + 1
+            if count <= limit:
+                break
+            width = float(size * ((count + limit - 1) // limit))
+    return width
 
 
 def _bucket_prices(
@@ -464,77 +484,29 @@ def _bucket_prices(
     weights: Sequence[float],
     bucket_size: float,
 ) -> Dict[int, Dict[str, Any]]:
-    with localcontext() as ctx:
-        ctx.prec = 28
-        size_decimal = Decimal(str(bucket_size))
-        anchor_decimal = (
-            Decimal(str(min(prices))) / size_decimal
-        ).to_integral_value(rounding=ROUND_FLOOR) * size_decimal
-    anchor = float(anchor_decimal)
     buckets: Dict[int, Dict[str, Any]] = {}
-    volumes: dict[int, list[float]] = {}
-    for price, weight in zip(prices, weights):
-        if weight <= 0.0:
-            continue
-        index = _bucket_index(price, anchor, bucket_size)
-        low_decimal = anchor_decimal + (Decimal(index) * size_decimal)
-        high_decimal = low_decimal + size_decimal
-        bucket = buckets.setdefault(
-            index,
-            {
-                "index": float(index),
-                "low": float(low_decimal),
-                "high": float(high_decimal),
-                "ticks": 0.0,
-            },
-        )
-        volumes.setdefault(index, []).append(weight)
-        bucket["ticks"] += 1.0
     with localcontext() as ctx:
         ctx.prec = _VOLUME_PRECISION
-        for index, items in volumes.items():
-            buckets[index]["volume"] = sum(Decimal(str(weight)) for weight in items)
-    return buckets
-
-
-def _cap_bucket_count(
-    prices: Sequence[float],
-    weights: Sequence[float],
-    bucket_size: float,
-    buckets: Dict[int, Dict[str, Any]],
-    cfg: VolumeProfileConfig,
-) -> Tuple[float, Dict[int, Dict[str, Any]], bool]:
-    max_buckets = max(1, int(cfg.max_buckets))
-    capped_size = float(bucket_size)
-    capped_buckets = buckets
-    capped = False
-    def _grid_bucket_count(values: Dict[int, Dict[str, Any]]) -> int:
-        if not values:
-            return 0
-        return max(values) - min(values) + 1
-
-    while _grid_bucket_count(capped_buckets) > max_buckets:
-        capped = True
-        factor = int(
-            math.ceil(_grid_bucket_count(capped_buckets) / float(max_buckets))
-        )
-        capped_size *= max(2, factor)
-        capped_buckets = _bucket_prices(prices, weights, capped_size)
-    return capped_size, capped_buckets, capped
-
-
-def _bucket_index(price: float, anchor: float, bucket_size: float) -> int:
-    with localcontext() as ctx:
-        ctx.prec = 28
-        offset = Decimal(str(price)) - Decimal(str(anchor))
         size = Decimal(str(bucket_size))
-        epsilon = size * Decimal("1e-9")
-        return int(((offset + epsilon) / size).to_integral_value(rounding=ROUND_FLOOR))
+        origin = Decimal(str(min(prices))) // size
+        for price, weight in zip(prices, weights, strict=True):
+            if weight <= 0.0:
+                continue
+            absolute_index = Decimal(str(price)) // size
+            index = int(absolute_index - origin)
+            if index not in buckets:
+                low = absolute_index * size
+                buckets[index] = {
+                    "index": index, "low": float(low), "high": float(low + size),
+                    "center": float(low + size / 2), "ticks": 0, "volume": Decimal(0),
+                }
+            buckets[index]["volume"] += Decimal(str(weight))
+            buckets[index]["ticks"] += 1
+    return buckets
 
 
 def _bucket_rows(
     buckets_by_index: Dict[int, Dict[str, Any]],
-    bucket_size: float,
     total_volume: Decimal,
 ) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
@@ -542,7 +514,7 @@ def _bucket_rows(
         bucket = buckets_by_index[index]
         low = float(bucket["low"])
         high = float(bucket["high"])
-        center = low + (bucket_size / 2.0)
+        center = bucket["center"]
         volume = bucket["volume"]
         rows.append(
             {
@@ -592,26 +564,23 @@ def _compute_value_area(
     poc_index: int,
     value_area_fraction: float,
     total_volume: Decimal,
+    bucket_width: float,
 ) -> Dict[str, Any]:
     by_index = {int(bucket["index"]): bucket for bucket in buckets}
     populated = dict(by_index)
     min_index = min(by_index)
     max_index = max(by_index)
     reference_index, reference_bucket = next(iter(by_index.items()))
-    bucket_width = float(reference_bucket["price_high"]) - float(
-        reference_bucket["price_low"]
-    )
     for index in range(min_index, max_index + 1):
         if index in by_index:
             continue
-        low = float(reference_bucket["price_low"]) + (
-            (index - reference_index) * bucket_width
-        )
+        width = Decimal(str(bucket_width))
+        low = Decimal(str(reference_bucket["price_low"])) + (index - reference_index) * width
         by_index[index] = {
             "index": index,
-            "price_low": low,
-            "price_high": low + bucket_width,
-            "price": low + (bucket_width / 2.0),
+            "price_low": float(low),
+            "price_high": float(low + width),
+            "price": float(low + width / 2),
             "volume": Decimal(0),
             "volume_share": 0.0,
             "tick_count": 0,

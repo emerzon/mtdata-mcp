@@ -32,6 +32,7 @@ from ..utils.utils import (
     validate_historical_range,
 )
 from ..utils.volume_profile import (
+    MAX_PROFILE_BUCKETS,
     VolumeProfileConfig,
     VolumeProfilePriceSourceLiteral,
     VolumeProfileVolumeSourceLiteral,
@@ -53,7 +54,7 @@ _MAX_TICK_WINDOW_DAYS = 90
 _MAX_TICKS = 200_000
 _MAX_M1_BARS = 100_000
 _MAX_LOOKBACK = 20_000
-_MAX_BUCKETS = 2_000
+_MAX_BUCKETS = MAX_PROFILE_BUCKETS
 _DEFAULT_PROFILE_LIMIT = 200
 _MIN_TICK_PRICE_COVERAGE_RATIO = 0.5
 _TICK_WINDOW_TOLERANCE_SECONDS = 1.0
