@@ -65,6 +65,7 @@ from .common import (
 from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
 from .forecast_validation import (
     attach_denoise_causality_disclosure,
+    finite_forecast_array,
     forecast_method_resolution_error,
     format_invalid_method_error,
 )
@@ -1813,13 +1814,8 @@ def _validated_interval_paths(
     bounds: Any, horizon: int,
 ) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """Keep only complete, ordered lower and upper paths in the same units."""
-    if bounds is None:
-        return None
-    try:
-        paths = np.asarray(bounds, dtype=float)
-    except (ValueError, TypeError, OverflowError):
-        return None
-    if paths.shape != (2, horizon) or not np.isfinite(paths).all():
+    paths = finite_forecast_array(bounds, (2, horizon))
+    if paths is None:
         return None
     lower, upper = paths
     return (lower, upper) if np.all(lower <= upper) else None
@@ -2474,8 +2470,8 @@ def forecast_engine(  # noqa: C901
         if forecast_values is None:
             return {"error": f"Method '{method}' returned no forecast values"}
 
-        forecast_values = np.asarray(forecast_values, dtype=float)
-        if forecast_values.shape != (horizon,) or not np.isfinite(forecast_values).all():
+        forecast_values = finite_forecast_array(forecast_values, (horizon,))
+        if forecast_values is None:
             return {
                 "error": f"Method '{method}' must return exactly {horizon} finite forecast values.",
                 "error_code": "invalid_forecast_path",

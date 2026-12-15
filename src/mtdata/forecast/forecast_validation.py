@@ -5,6 +5,8 @@ Forecast validation utilities and error handling.
 import difflib
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
+
 from ..utils.coercion import coerce_finite_float, exact_integer
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
@@ -66,6 +68,22 @@ def attach_denoise_causality_disclosure(
     if _ZERO_PHASE_DENOISE_WARNING not in warnings:
         warnings.append(_ZERO_PHASE_DENOISE_WARNING)
     payload["warnings"] = warnings
+
+
+def finite_forecast_array(values: Any, shape: tuple[int, ...]) -> Optional[np.ndarray]:
+    """Check the original observations before NumPy can turn flags into numbers."""
+    try:
+        if np.ma.is_masked(values):
+            return None
+        raw = np.asarray(values, dtype=object)
+        if raw.shape != shape or any(
+            isinstance(value, (bool, np.bool_, complex, np.complexfloating)) for value in raw.flat
+        ):
+            return None
+        path = raw.astype(float)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return path if np.isfinite(path).all() else None
 
 
 def matches_forecast_horizon(payload: Dict[str, Any], horizon: int) -> bool:
@@ -141,6 +159,8 @@ def terminal_price_interval(
         return None
     terminal = None
     for lo, hi in zip(lower, upper):
+        if isinstance(lo, (bool, np.bool_)) or isinstance(hi, (bool, np.bool_)):
+            return None
         low, high = coerce_finite_float(lo), coerce_finite_float(hi)
         if low is None or high is None or low > high:
             return None

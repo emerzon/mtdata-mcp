@@ -20,7 +20,10 @@ def _generate(monkeypatch, path, bounds=None, **kwargs):
     )
 
 
-@pytest.mark.parametrize("path", [[1], [1, np.inf], [[1], [2]]])
+@pytest.mark.parametrize("path", [
+    [1], [1, np.inf], [[1], [2]], [True, 102], [np.bool_(False), 102],
+    ["bad", 102], np.array([101 + 2j, 102]), np.ma.array([101, 102], mask=[False, True]),
+])
 def test_incomplete_or_nonfinite_method_result_is_not_published(monkeypatch, path):
     result = _generate(monkeypatch, path)
     assert result["error_code"] == "invalid_forecast_path"
@@ -28,7 +31,8 @@ def test_incomplete_or_nonfinite_method_result_is_not_published(monkeypatch, pat
 
 @pytest.mark.parametrize("bounds", [
     ([100], [102]), ([100, 101], [102]), ([100, 101], [102, np.nan]),
-    ([100, 110], [102, 103]),
+    ([100, 110], [102, 103]), ([True, 101], [102, 103]),
+    (np.array([False, True]), np.array([102, 103])),
 ])
 def test_bad_model_intervals_degrade_to_point_only(monkeypatch, bounds):
     result = _generate(monkeypatch, [101, 102], bounds)
@@ -57,7 +61,9 @@ def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monk
     assert "lower_price" not in result
 
 
-@pytest.mark.parametrize("lower, upper", [([102], [104]), ([99, 105], [101, 104])])
+@pytest.mark.parametrize("lower, upper", [
+    ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
+])
 def test_direction_cannot_be_confirmed_by_truncated_or_inverted_intervals(lower, upper):
     result = _annotate_forecast_generate_quality({
         "last_price": 100, "forecast_price": [101, 103], "ci_status": "available",
