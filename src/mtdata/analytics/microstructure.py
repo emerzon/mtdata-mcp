@@ -345,7 +345,7 @@ def analyze_microstructure(  # noqa: C901
     applicability = {
         "quote_metrics": bool(len(q) >= 20),
         "trade_direction_metrics": tier in {"trade_ticks", "trade_volume"},
-        "volume_impact_metrics": tier == "trade_volume",
+        "volume_impact_metrics": False,
     }
     if trade_count:
         trades = df.loc[trade_mask].copy()
@@ -362,12 +362,14 @@ def analyze_microstructure(  # noqa: C901
             returns = np.log(trades["last"]).diff()
             dv = signed.fillna(0.0)
             valid = np.isfinite(returns) & np.isfinite(dv) & (dv != 0)
-            if int(valid.sum()) >= 20:
+            observations = int(valid.sum())
+            summary["volume_impact_observations"] = observations
+            if observations >= 20:
+                applicability["volume_impact_metrics"] = True
                 x = dv[valid].to_numpy(dtype=float)
                 y = returns[valid].to_numpy(dtype=float)
                 summary["broker_tick_signed_volume_impact_slope"] = float(np.dot(x, y) / np.dot(x, x)) if np.dot(x, x) > 0 else None
                 summary["broker_tick_abs_return_per_real_volume"] = float(np.nanmean(np.abs(y) / np.maximum(np.abs(x), 1e-12)))
-                summary["volume_impact_observations"] = int(valid.sum())
     p95 = summary["spread"].get("p95")
     ranked_event_windows = sorted(
         windows,
@@ -395,6 +397,10 @@ def analyze_microstructure(  # noqa: C901
         )
     if tier != "trade_volume":
         warnings.append("Real trade volume is insufficient; volume-impact metrics were omitted.")
+    elif not applicability["volume_impact_metrics"]:
+        warnings.append(
+            "Volume-impact metrics require at least 20 trade returns with nonzero signed real volume."
+        )
     if truncated:
         warnings.append(
             "max_ticks truncated the requested window; every metric covers only "

@@ -33,6 +33,16 @@ def test_subsecond_bucket_rates_match_observed_tick_duration():
     assert pd.Timestamp(window["end"]) - pd.Timestamp(window["start"]) == pd.Timedelta(milliseconds=20)
 
 
+@pytest.mark.parametrize("ticks, available", [(20, False), (21, True)])
+def test_impact_requires_twenty_signed_returns_not_twenty_ticks(ticks, available):
+    result = _analyze(range(ticks), trade=True)
+    summary = result["summary"]
+    assert summary["feed_tier"] == "trade_volume"
+    assert summary["volume_impact_observations"] == ticks - 1
+    assert result["method_applicability"]["volume_impact_metrics"] is available
+    assert ("broker_tick_signed_volume_impact_slope" in summary) is available
+
+
 @pytest.mark.parametrize("detail", ["full", "compact"])
 def test_simultaneous_updates_do_not_imply_an_observed_rate(detail):
     result = _analyze([100] * 20, detail=detail)
