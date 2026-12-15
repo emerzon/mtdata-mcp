@@ -8,7 +8,7 @@ from mtdata.core.trading import account
 from mtdata.core.trading.requests import TradeHistoryRequest, TradeJournalAnalyzeRequest
 from mtdata.core.trading.use_cases.common import _trade_rows_to_dataframe
 from mtdata.core.trading.use_cases.query import _filter_trade_query_magic
-from mtdata.utils import mt5
+from mtdata.utils import mt5, mt5_enums
 
 
 def test_history_converts_broker_seconds_and_milliseconds_exactly_once(monkeypatch):
@@ -40,6 +40,17 @@ def _history(rows, **request):
             SimpleNamespace(**{"symbol": "TEST", "time": 1_704_110_400, **row}) for row in rows
         ]
         return account._run_trade_history_request(TradeHistoryRequest(minutes_back=120, **request))
+
+
+@pytest.mark.parametrize("bad", [True, 1.2, "1.00000000000000001", float("inf"), 2**65])
+def test_malformed_enum_cannot_inherit_valid_label_or_break_history_page(bad):
+    broker = SimpleNamespace(DEAL_ENTRY_OUT=1)
+    assert mt5_enums.decode_mt5_enum_label(broker, bad, prefix="DEAL_ENTRY_") is None
+    assert mt5_enums.decode_mt5_bitmask_labels(broker, bad, prefix="DEAL_ENTRY_") == []
+    rows = [{"ticket": 1, "entry": bad}, {"ticket": 2, "entry": "Out", "profit": 7.}]
+    result = _history(rows)
+    assert result["items"][0]["deal_effect"] == "close"
+    assert "deal_effect" not in result["items"][1]
 
 
 @pytest.mark.parametrize("field, selector", [

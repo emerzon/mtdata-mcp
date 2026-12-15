@@ -3,6 +3,8 @@ from __future__ import annotations
 import weakref
 from typing import Any, Dict, List, Optional
 
+from .coercion import exact_integer
+
 _ABBREVIATIONS = {"SL", "TP", "SO", "IOC", "FOK", "BOC", "GTC", "EA", "DMA"}
 # Keyed weakly by module so a recycled id() can never serve stale constants
 # from a previous (already collected) module instance.
@@ -19,14 +21,13 @@ _CANONICAL_ENUM_NAMES: Dict[str, Dict[int, str]] = {
 }
 
 
-def _safe_int(value: Any) -> Optional[int]:
+def mt5_enum_code(value: Any) -> Optional[int]:
+    """MT5 enumerations and flag sets fit in a signed or unsigned 32-bit field."""
     try:
-        if isinstance(value, bool) or value is None:
-            return None
-        num = int(value)
-    except Exception:
+        code = exact_integer(value)
+    except ValueError:
         return None
-    return num
+    return code if -(2**31) <= code < 2**32 else None
 
 
 def _prettify_constant_name(name: str, prefix: str) -> str:
@@ -75,7 +76,7 @@ def _constants_by_prefix(mt5_module: Any, prefix: str) -> Dict[int, str]:
                 value = getattr(source, attr)
             except Exception:
                 continue
-            if isinstance(value, int):
+            if isinstance(value, int) and not isinstance(value, bool):
                 out[int(value)] = str(attr)
     if per_module is not None:
         per_module[prefix] = out
@@ -83,7 +84,7 @@ def _constants_by_prefix(mt5_module: Any, prefix: str) -> Dict[int, str]:
 
 
 def decode_mt5_enum_label(mt5_module: Any, value: Any, *, prefix: str) -> Optional[str]:
-    code = _safe_int(value)
+    code = mt5_enum_code(value)
     if code is None:
         return None
     canonical = (_CANONICAL_ENUM_NAMES.get(prefix) or {}).get(code)
@@ -97,8 +98,8 @@ def decode_mt5_enum_label(mt5_module: Any, value: Any, *, prefix: str) -> Option
 
 
 def decode_mt5_bitmask_labels(mt5_module: Any, value: Any, *, prefix: str) -> List[str]:
-    code = _safe_int(value)
-    if code is None:
+    code = mt5_enum_code(value)
+    if code is None or code < 0:
         return []
     mapping = _constants_by_prefix(mt5_module, prefix)
     if not mapping:

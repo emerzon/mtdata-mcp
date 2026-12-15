@@ -30,6 +30,7 @@ from mtdata.utils.continuation import (
 )
 from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from mtdata.utils.mt5 import MT5ConnectionError
+from mtdata.utils.mt5_enums import mt5_enum_code
 from mtdata.utils.time import _format_datetime_second_explicit
 from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
 
@@ -640,9 +641,9 @@ def run_trade_history(  # noqa: C901
                 if col not in df.columns:
                     return
                 raw = df[col]
-                numeric = pd.to_numeric(raw, errors="coerce")
+                numeric = pd.Series([mt5_enum_code(value) for value in raw], index=raw.index, dtype="Int64")
                 if numeric.notna().any():
-                    df[f"{col}_code"] = numeric.astype("Int64")
+                    df[f"{col}_code"] = numeric
                 labels = raw.apply(
                     lambda v: decode_mt5_enum_label(gateway, v, prefix=prefix)
                 )
