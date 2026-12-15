@@ -78,6 +78,7 @@ def test_bad_volume_cannot_choose_the_source_or_count_as_a_spike(bad):
         result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="volume", detail="full")
     assert result["volume_source"] == "tick_volume"
     assert [row["volume"] for row in result["items"]] == [100]
+    assert result["items"][0]["close"] == 100
 
 
 def test_inverted_ranges_cannot_create_spikes_or_certify_a_clean_sample():

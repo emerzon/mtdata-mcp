@@ -841,6 +841,16 @@ def _outlier_price_precision(gateway: Any, symbol: str) -> Optional[int]:
         return None
 
 
+def _outlier_prices(frame: pd.DataFrame, index: Any, precision: Optional[int]) -> Dict[str, Optional[float]]:
+    # Read each column separately: iterrows coerces a whole bar to a common
+    # dtype, so a malformed unrelated field could invalidate good prices.
+    prices = {}
+    for name in ("open", "high", "low", "close"):
+        number = finite_real(frame.at[index, name]) if name in frame else None
+        prices[name] = round(number, precision) if number is not None and precision is not None else number
+    return prices
+
+
 def _outlier_field_scores(
     frame: pd.DataFrame, data: Dict[str, pd.Series], requested: List[str], method: str,
 ) -> pd.DataFrame:
@@ -939,23 +949,11 @@ def outliers_detect(
         max_scores = score_frame.max(axis=1, skipna=True)
         flag_mask = max_scores >= cutoff
         total = int(flag_mask.sum())
-        flagged = frame.loc[flag_mask].copy()
-        flagged["_score"] = max_scores.loc[flagged.index]
-        flagged = flagged.sort_values("_score", ascending=False, kind="stable").head(row_limit)
+        flagged = max_scores.loc[flag_mask].sort_values(ascending=False, kind="stable").head(row_limit)
         rows: List[Dict[str, Any]] = []
         full = normalize_output_verbosity_detail(detail, default="compact") == "full"
 
-        def _price(value: Any) -> Optional[float]:
-            number = finite_real(value)
-            if number is None:
-                return None
-            return (
-                round(number, price_precision)
-                if price_precision is not None
-                else number
-            )
-
-        for index, bar in flagged.iterrows():
+        for index, raw_score in flagged.items():
             raw_field_scores = {
                 field: float(score_frame.at[index, field])
                 for field in requested
@@ -965,10 +963,9 @@ def outliers_detect(
                 for field, score in raw_field_scores.items()
                 if not math.isnan(score)
             }
-            raw_score = float(bar["_score"])
             item: Dict[str, Any] = {
                 "time": format_datetime_utc(
-                    datetime.fromtimestamp(float(bar["time"]), tz=timezone.utc),
+                    datetime.fromtimestamp(float(frame.at[index, "time"]), tz=timezone.utc),
                     timespec="auto",
                 ),
                 "score": round(raw_score, 4) if math.isfinite(raw_score) else None,
@@ -985,15 +982,8 @@ def outliers_detect(
             if bool(session_gap_mask.get(index, False)):
                 item["session_gap"] = True
             if full:
-                item.update(
-                    {
-                        "field_scores": field_scores,
-                        "open": _price(bar.get("open")),
-                        "high": _price(bar.get("high")),
-                        "low": _price(bar.get("low")),
-                        "close": _price(bar.get("close")),
-                    }
-                )
+                item["field_scores"] = field_scores
+                item.update(_outlier_prices(frame, index, price_precision))
                 if volume_col is not None:
                     item["volume"] = finite_real(data["volume"].at[index])
             rows.append(item)
