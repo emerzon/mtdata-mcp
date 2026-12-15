@@ -74,8 +74,9 @@ def test_reverse_calendar_page_resumes_at_first_retained_open(timeframe):
     # subtraction from the row. End filtering uses the actual calendar close.
     first_open = "2026-05-04T00:00:00+03:00"
     cursor = _next_candle_cursor(request, {"time": first_open}, offset=2)
-    selection, boundary, offset = _decode_candle_cursor(cursor, request)
+    selection, boundary, offset, bounds = _decode_candle_cursor(cursor, request)
 
+    assert bounds.start == "2026-01-01"
     assert selection == "last_n"
     assert boundary == "2026-05-03T21:00:00.000000Z"
     assert offset == 2
@@ -137,6 +138,89 @@ def test_legacy_reverse_candle_cursor_retains_direction_when_selection_is_omitte
     assert result["data"][0]["time"] == "2025-01-01T01:00:00Z"
     assert result["pagination"]["continuation_direction"] == "reverse"
     assert result["pagination"]["offset"] == 2
+
+
+@pytest.mark.parametrize("selection", ["first_n", "last_n"])
+def test_relative_candle_continuation_uses_original_range_and_clock(selection):
+    bounds = dict(symbol="TEST", timeframe="H1", start="1 hour ago", end="2025-01-02T00:00:00Z")
+    cursor = encode_continuation_cursor({
+        **bounds, "v": 2, "selection": selection, "offset": 2,
+        "resume_start" if selection == "first_n" else "resume_end": "2025-01-01T23:30:00.000000Z",
+        "frozen_start": "2025-01-01T23:00:00.000000Z", "frozen_end": "2025-01-02T00:00:00.000000Z",
+        "snapshot": "2025-01-02T00:00:00.000000Z",
+    })
+    calls = []
+    run_data_fetch_candles(
+        DataFetchCandlesRequest(**bounds, cursor=cursor),
+        gateway=SimpleNamespace(ensure_connection=lambda: None),
+        fetch_candles_impl=lambda **kw: calls.append(kw) or {"success": True},
+    )
+    assert calls[0]["snapshot"] == datetime(2025, 1, 2, tzinfo=timezone.utc)
+    assert calls[0]["range_selection"] == selection
+    assert calls[0]["start"] == (
+        "2025-01-01T23:30:00.000000Z" if selection == "first_n" else "2025-01-01T23:00:00.000000Z"
+    )
+    assert calls[0]["end"] == (
+        "2025-01-02T00:00:00.000000Z" if selection == "first_n" else "2025-01-01T23:30:00.000000Z"
+    )
+
+
+@pytest.mark.parametrize("end", [None, "now", "today"])
+def test_forward_candle_pages_reuse_the_first_window_clock(end):
+    calls = []
+
+    def provider(**kwargs):
+        calls.append(kwargs)
+        return {
+            "success": True, "data": [{"time": f"2025-01-01T0{i}:00:00Z"} for i in range(3)],
+            "meta": {"diagnostics": {"query": {"mode": "range"}}},
+        }
+
+    request = DataFetchCandlesRequest(symbol="TEST", start="2025-01-01", end=end, limit=2)
+    gateway = SimpleNamespace(ensure_connection=lambda: None)
+    first = run_data_fetch_candles(request, gateway=gateway, fetch_candles_impl=provider)
+    run_data_fetch_candles(
+        request.model_copy(update={"cursor": first["pagination"]["next_cursor"]}),
+        gateway=gateway, fetch_candles_impl=provider,
+    )
+    assert calls[0]["snapshot"] == calls[1]["snapshot"]
+    assert calls[0]["end"] == calls[1]["end"]
+    if end == "today":
+        assert calls[0]["end"] == calls[0]["snapshot"].date().isoformat()
+    elif end == "now":
+        assert datetime.fromisoformat(calls[0]["end"]) == calls[0]["snapshot"]
+
+
+def test_frozen_natural_period_uses_the_broker_date_not_the_utc_date(monkeypatch):
+    from mtdata.services.data_service import query
+
+    monkeypatch.setattr(query, "_broker_calendar_timezone", lambda *_: timezone(timedelta(hours=3)))
+    snapshot = datetime(2025, 1, 31, 22, tzinfo=timezone.utc)
+    assert query.freeze_candle_bound("last month", timeframe="MN1", end=False, snapshot=snapshot) == "2025-01-01"
+    assert query.freeze_candle_bound("last month", timeframe="MN1", end=True, snapshot=snapshot) == "2025-01-31"
+    assert query.freeze_candle_bound("last month", timeframe="H1", end=True, snapshot=snapshot) == "2024-12-31"
+    assert query.freeze_candle_bound("1 hour ago", timeframe="H1", end=False, snapshot=snapshot) == (
+        "2025-01-31T21:00:00.000000Z"
+    )
+
+
+@pytest.mark.parametrize("change", [
+    {"snapshot": "now"}, {"snapshot": "2025-01-01T00:00:00.000000Z"},
+    {"frozen_start": "yesterday"}, {"frozen_end": None}, {"frozen_end": "2025-01-03"},
+    {"frozen_start": "2025-01-01T00:00:00.000000Z"},
+])
+def test_invalid_frozen_candle_range_rejected_before_connection(change):
+    bounds = dict(symbol="TEST", timeframe="H1", start="2025-01-01", end="2025-01-02")
+    payload = dict(
+        v=2, **bounds, selection="first_n", resume_start="2025-01-01T01:00:00.000001Z", offset=2,
+        frozen_start=bounds["start"], frozen_end=bounds["end"], snapshot="2025-01-03T00:00:00.000000Z",
+    )
+    result = run_data_fetch_candles(
+        DataFetchCandlesRequest(**bounds, cursor=encode_continuation_cursor({**payload, **change})),
+        gateway=SimpleNamespace(ensure_connection=lambda: pytest.fail("unexpected connection")),
+        fetch_candles_impl=lambda **_: pytest.fail("unexpected provider call"),
+    )
+    assert result["error_code"] == "data_fetch_candles_invalid_cursor"
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -13,6 +14,11 @@ from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...services.data_service.errors import attach_empty_range_weekend_context
+from ...services.data_service.query import (
+    _is_calendar_query_bound,
+    _is_iso_date_only,
+    freeze_candle_bound,
+)
 from ...utils.continuation import (
     decode_continuation_cursor,
     encode_continuation_cursor,
@@ -233,6 +239,22 @@ def run_wait_event(
     return attach_mt5_source(payload, gateway=gateway, include_errors=True)
 
 
+@dataclass(frozen=True)
+class _CandleBounds:
+    start: Optional[str]
+    end: Optional[str]
+    snapshot: datetime
+
+    @classmethod
+    def freeze(cls, request: DataFetchCandlesRequest) -> "_CandleBounds":
+        snapshot = datetime.now(timezone.utc)
+        return cls(
+            freeze_candle_bound(request.start, timeframe=request.timeframe, end=False, snapshot=snapshot),
+            freeze_candle_bound(request.end, timeframe=request.timeframe, end=True, snapshot=snapshot),
+            snapshot,
+        )
+
+
 def _run_data_fetch_candles_impl(
     *,
     request: DataFetchCandlesRequest,
@@ -240,12 +262,6 @@ def _run_data_fetch_candles_impl(
     fetch_candles_impl: Any,
     effective_limit: Optional[int] = None,
 ) -> Dict[str, Any]:
-    range_error = _historical_range_error(
-        request,
-        operation="data_fetch_candles",
-    )
-    if range_error is not None:
-        return range_error
     selection = str(request.selection or ("first_n" if request.start else "last_n"))
     if (
         request.start in (None, "")
@@ -262,8 +278,8 @@ def _run_data_fetch_candles_impl(
                 "the beginning of a bounded window."
             ),
         )
-    fetch_start = request.start
-    fetch_end = request.end
+    bounds = None
+    resume_boundary = None
     page_offset = 0
     if request.cursor:
         if not request.start and not request.end:
@@ -277,12 +293,8 @@ def _run_data_fetch_candles_impl(
                 ),
             )
         try:
-            selection, resume_boundary, page_offset = _decode_candle_cursor(request.cursor, request)
+            selection, resume_boundary, page_offset, bounds = _decode_candle_cursor(request.cursor, request)
             request = request.model_copy(update={"selection": selection})
-            if selection == "first_n":
-                fetch_start = resume_boundary
-            else:
-                fetch_end = resume_boundary
         except ValueError as exc:
             return build_error_payload(
                 str(exc),
@@ -293,6 +305,16 @@ def _run_data_fetch_candles_impl(
                     "symbol, timeframe, start, end, or selection."
                 ),
             )
+    range_request = request if bounds is None else request.model_copy(
+        update={"start": bounds.start, "end": bounds.end}
+    )
+    range_error = _historical_range_error(range_request, operation="data_fetch_candles")
+    if range_error is not None:
+        return range_error
+    if bounds is None:
+        bounds = _CandleBounds.freeze(request)
+    fetch_start = resume_boundary if resume_boundary and selection == "first_n" else bounds.start
+    fetch_end = resume_boundary if resume_boundary and selection == "last_n" else bounds.end
     connection_error = _ensure_gateway_connection(gateway)
     if connection_error is not None:
         return connection_error
@@ -302,6 +324,7 @@ def _run_data_fetch_candles_impl(
         limit=effective_limit if effective_limit is not None else request.limit,
         start=fetch_start,
         end=fetch_end,
+        **({"snapshot": bounds.snapshot} if fetch_start or fetch_end else {}),
         range_selection=request.selection,
         ohlcv=request.ohlcv,
         indicators=request.indicators,
@@ -328,12 +351,15 @@ def _run_data_fetch_candles_impl(
         applied_limit = (
             effective_limit if effective_limit is not None else request.limit
         )
-        if request.cursor:
+        if request.cursor or (fetch_start, fetch_end) != (request.start, request.end):
             query_applied = result.get("query_applied")
             if isinstance(query_applied, dict):
-                query_applied["start"] = request.start
-                query_applied["end"] = request.end
-                query_applied["cursor_applied"] = True
+                if request.start or request.cursor:
+                    query_applied["start"] = request.start
+                if request.end or request.cursor:
+                    query_applied["end"] = request.end
+                if request.cursor:
+                    query_applied["cursor_applied"] = True
         if bool(getattr(request, "explain_indicators", False)):
             _attach_indicator_explanations(result)
         _apply_range_limit_cap(
@@ -344,11 +370,12 @@ def _run_data_fetch_candles_impl(
             end=request.end,
             request=request,
             page_offset=page_offset,
+            bounds=bounds,
         )
         query_applied = result.get("query_applied")
         if not isinstance(query_applied, dict):
             query_applied = {}
-        _disclose_in_progress_end_clamp(query_applied, request.end)
+        _disclose_in_progress_end_clamp(query_applied, bounds.end, now=bounds.snapshot)
         if query_applied:
             result["query_applied"] = query_applied
         _reconcile_returned_window_completeness(result)
@@ -1156,6 +1183,7 @@ def _apply_range_limit_cap(  # noqa: C901
     start: Optional[str],
     end: Optional[str],
     request: DataFetchCandlesRequest,
+    bounds: _CandleBounds,
     page_offset: int = 0,
 ) -> None:
     data = result.get("data")
@@ -1184,7 +1212,6 @@ def _apply_range_limit_cap(  # noqa: C901
     query_applied["selection"] = "first_n" if start_anchored else "last_n"
     query_applied["order"] = "ascending"
     query_applied["limit_source"] = "user" if limit_explicit else "default"
-    _disclose_in_progress_end_clamp(query_applied, end)
     try:
         limit_value = max(1, int(limit))
     except Exception:
@@ -1307,6 +1334,7 @@ def _apply_range_limit_cap(  # noqa: C901
             request,
             retained[-1] if start_anchored else retained[0],
             offset=page_offset + len(retained),
+            bounds=bounds,
         )
         if next_cursor is not None:
             result["pagination"]["next_cursor"] = next_cursor
@@ -1342,14 +1370,18 @@ def _encode_candle_cursor(
     *,
     resume_boundary: str,
     offset: int,
+    bounds: _CandleBounds,
 ) -> str:
     selection = request.selection or ("first_n" if request.start else "last_n")
     cursor_payload = {
-        "v": 1,
+        "v": 2,
         "symbol": request.symbol,
         "timeframe": request.timeframe,
         "start": request.start,
         "end": request.end,
+        "frozen_start": bounds.start,
+        "frozen_end": bounds.end,
+        "snapshot": format_datetime_utc(bounds.snapshot, timespec="microseconds"),
         "selection": selection,
         "resume_start" if selection == "first_n" else "resume_end": resume_boundary,
         "offset": int(offset),
@@ -1372,12 +1404,12 @@ def _cursor_instant(value: Any, field: str) -> datetime:
 def _decode_candle_cursor(
     cursor: str,
     request: DataFetchCandlesRequest,
-) -> tuple[str, str, int]:
+) -> tuple[str, str, int, Optional[_CandleBounds]]:
     decoded = decode_continuation_cursor(
         cursor,
         invalid_message="cursor is not a valid candle continuation token",
         unsupported_version_message="cursor uses an unsupported candle continuation version",
-        expected_versions=1,
+        expected_versions={1, 2},
     )
     for key, expected in (
         ("symbol", request.symbol),
@@ -1395,11 +1427,31 @@ def _decode_candle_cursor(
     if ("resume_end" if selection == "first_n" else "resume_start") in decoded:
         raise ValueError("cursor has contradictory candle resume boundaries")
     resume_boundary = decoded.get("resume_start" if selection == "first_n" else "resume_end")
-    _cursor_instant(resume_boundary, "candle resume boundary")
+    resume = _cursor_instant(resume_boundary, "candle resume boundary")
     offset = decoded.get("offset")
     if type(offset) is not int or offset <= 0:
         raise ValueError("cursor has an invalid candle page offset")
-    return selection, resume_boundary, offset
+    if decoded["v"] == 1:
+        return selection, resume_boundary, offset, None
+    snapshot = _cursor_instant(decoded.get("snapshot"), "candle snapshot")
+    if snapshot > datetime.now(timezone.utc) or resume > snapshot:
+        raise ValueError("cursor has an invalid candle snapshot clock")
+    for key, raw in (("frozen_start", request.start), ("frozen_end", request.end)):
+        value = decoded.get(key)
+        if not raw and value is None:
+            continue
+        if not raw or not isinstance(value, str):
+            raise ValueError(f"cursor has an invalid {key}")
+        if _is_calendar_query_bound(raw):
+            if not _is_iso_date_only(value) or (_is_iso_date_only(raw) and raw != value):
+                raise ValueError(f"cursor has an invalid {key}")
+            datetime.strptime(value, "%Y-%m-%d")
+        else:
+            instant = _cursor_instant(value, key)
+            if (key == "frozen_start" and instant > resume) or (key == "frozen_end" and instant < resume):
+                raise ValueError("cursor resume boundary is outside the frozen candle range")
+    bounds = _CandleBounds(decoded.get("frozen_start"), decoded.get("frozen_end"), snapshot)
+    return selection, resume_boundary, offset, bounds
 
 
 def _next_candle_cursor(
@@ -1407,6 +1459,7 @@ def _next_candle_cursor(
     last_row: Any,
     *,
     offset: int,
+    bounds: Optional[_CandleBounds] = None,
 ) -> Optional[str]:
     if not isinstance(last_row, dict):
         return None
@@ -1434,6 +1487,7 @@ def _next_candle_cursor(
         request,
         resume_boundary=resume_boundary,
         offset=offset,
+        bounds=bounds or _CandleBounds.freeze(request),
     )
 
 

@@ -15,6 +15,7 @@ from ...utils.time import (
     _localize_broker_calendar_time,
     as_utc,
     format_datetime_utc,
+    parse_relative_time,
 )
 from ...utils.utils import (
     _calendar_period_bounds,
@@ -40,6 +41,30 @@ def _is_iso_date_only(value: Optional[str]) -> bool:
 
 def _is_calendar_query_bound(value: Optional[str]) -> bool:
     return _is_iso_date_only(value) or _is_calendar_period_expression(value)
+
+
+def freeze_candle_bound(
+    value: Optional[str], *, timeframe: str, end: bool, snapshot: datetime,
+) -> Optional[str]:
+    """Resolve moving bounds once, preserving calendar overlap and close policies."""
+    if not value or _is_iso_date_only(value):
+        return value
+    if _is_calendar_period_expression(value):
+        zone = _broker_calendar_timezone(snapshot) if timeframe in CALENDAR_TIMEFRAMES else dt_timezone.utc
+        if zone is None:
+            # Keep the original label for the service's missing-zone error.
+            return value
+        period = _calendar_period_bounds(value, now=snapshot, calendar_timezone=zone)
+        return period[int(end)].date().isoformat()
+    text = value.strip().casefold()
+    parsed = snapshot if text == "now" else None
+    if parsed is None and "month" not in text:
+        # parse_relative_time treats a month as 30 days. Keep dateparser's
+        # calendar-month interpretation for those expressions.
+        parsed = parse_relative_time(value, now=snapshot)
+    if parsed is None:
+        parsed = _parse_start_datetime(value)
+    return format_datetime_utc(parsed, timespec="microseconds") if parsed is not None else value
 
 
 def bar_completion_cutoff(value: Optional[str], resolved_end: datetime) -> datetime:

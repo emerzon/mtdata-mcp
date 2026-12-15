@@ -663,6 +663,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
     range_selection: Optional[str] = None,
     symbol_info: Any = None,
     gateway: Any = None,
+    snapshot: Optional[datetime] = None,
 ):
     """Fetch MT5 rates with optional warmup, retry, and end-bar sanity checks."""
 
@@ -737,6 +738,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
         )
         if from_date_error or to_date_error:
             return None, from_date_error or to_date_error
+        if snapshot is not None:
+            to_date = min(to_date, snapshot)
         if from_date > to_date:
             return None, "start must be before or equal to end."
         if from_date < _MT5_HISTORY_QUERY_MIN:
@@ -807,6 +810,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                                 filtered, timeframe, candles,
                                 start_datetime, end_datetime,
                                 include_incomplete=include_incomplete,
+                                snapshot=snapshot,
                             ),
                             "provider_end": _format_time_minimal(expected_end_ts),
                             "provider_end_bounded": True,
@@ -869,7 +873,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
         future_error = _future_start_error(start_datetime, from_date, seconds_per_bar)
         if future_error:
             return None, future_error
-        now_utc = datetime.now(dt_timezone.utc)
+        now_utc = snapshot or datetime.now(dt_timezone.utc)
         scan_start = max(from_date, _MT5_HISTORY_QUERY_MIN)
         overlap_periods = int(
             timeframe in {"W1", "MN1"}
@@ -931,6 +935,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                                 filtered, timeframe, candles,
                                 start_datetime, end_datetime,
                                 include_incomplete=include_incomplete,
+                                snapshot=snapshot,
                             ),
                             "provider_end": _format_time_minimal(expected_end_ts),
                             "provider_end_bounded": True,
@@ -991,6 +996,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
         )
         if to_date_error:
             return None, to_date_error
+        if snapshot is not None:
+            to_date = min(to_date, snapshot)
         if to_date < _MT5_HISTORY_QUERY_MIN:
             return None, (
                 f"end datetime {end_datetime} is before MT5's supported history "
@@ -1014,6 +1021,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                     "provider_bounded": _trailing_range_has_more(
                         normalized or [], timeframe, candles, None, end_datetime,
                         include_incomplete=include_incomplete,
+                        snapshot=snapshot,
                     ),
                     "provider_row_budget": requested_rows,
                     "provider_end": _format_time_minimal(expected_end_ts),
@@ -1401,6 +1409,7 @@ def _trailing_range_has_more(
     end: Optional[str],
     *,
     include_incomplete: bool,
+    snapshot: Optional[datetime] = None,
 ) -> bool:
     """Count eligible lookahead rows before one-sided ranges trim to limit."""
     if not rates:
@@ -1412,9 +1421,10 @@ def _trailing_range_has_more(
         copy_rows=False, timeframe=timeframe, range_selection="last_n",
     )
     if not include_incomplete:
+        clock = _resolve_live_bar_reference_epoch(None, timeframe)
         eligible, _ = _drop_incomplete_tail_df(
             eligible, timeframe,
-            current_time_epoch=_resolve_live_bar_reference_epoch(None, timeframe),
+            current_time_epoch=min(clock, snapshot.timestamp()) if snapshot is not None else clock,
         )
     return len(eligible) > candles
 
@@ -2493,6 +2503,7 @@ def fetch_candles(  # noqa: C901
     include_incomplete: bool = False,
     allow_stale: bool = False,
     range_selection: Optional[str] = None,
+    snapshot: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Return historical candles as tabular data."""
     warmup_bars = 0
@@ -2615,6 +2626,7 @@ def fetch_candles(  # noqa: C901
                 sanity_check=not bool(allow_stale) and not historical_bounds_requested,
                 diagnostics=rate_fetch_diagnostics,
                 range_selection=range_selection,
+                snapshot=snapshot,
                 symbol_info=_info or _info_before,
             )
             freshness_diagnostics = rate_fetch_diagnostics.get("freshness")
@@ -2642,6 +2654,8 @@ def fetch_candles(  # noqa: C901
             )
         raw_bars_fetched = int(len(rates))
         live_bar_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)
+        if snapshot is not None:
+            live_bar_reference_epoch = min(live_bar_reference_epoch, snapshot.timestamp())
         # Requested bounds only clip the returned window. Bar completion is a
         # live fact and must never be advanced by a future range end.
         completion_reference_epoch = live_bar_reference_epoch
@@ -2811,6 +2825,7 @@ def fetch_candles(  # noqa: C901
                             retry=True,
                             sanity_check=not bool(allow_stale) and not historical_bounds_requested,
                             range_selection=range_selection,
+                            snapshot=snapshot,
                             symbol_info=retry_info or _info_before,
                         )
                     retry_applied = not rates_retry_error and rates_retry is not None and len(rates_retry) > 0
