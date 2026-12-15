@@ -17,7 +17,7 @@ import re
 import time
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
@@ -32,6 +32,7 @@ from ..shared.schema import (
 )
 from ..utils.coercion import exact_integer
 from ..utils.time import format_epoch_utc
+from ..utils.utils import validate_historical_range
 from ._mcp_instance import mcp
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,8 @@ def _attach_model_reuse_fields(
 class ForecastTrainRequest(BaseModel):
     """Request to start an explicit training job."""
 
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_min_length=1)
+
     symbol: str
     timeframe: TimeframeLiteral = "H1"
     method: str = Field(..., description="Forecast method name (e.g. nhits, tft, mlf_rf).")
@@ -188,9 +191,32 @@ class ForecastTrainRequest(BaseModel):
         ),
     )
 
+    @field_validator("horizon", "lookback", mode="before")
+    @classmethod
+    def _whole_bars(cls, value: Any) -> Optional[int]:
+        return None if value is None else exact_integer(value)
+
+    @field_validator("params")
+    @classmethod
+    def _validate_seasonality(cls, params: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if params is not None and params.get("seasonality") is not None:
+            seasonality = exact_integer(params["seasonality"])
+            if seasonality < 0:
+                raise ValueError("seasonality must be a nonnegative integer.")
+            return {**params, "seasonality": seasonality}
+        return params
+
     @model_validator(mode="after")
     def _validate_time_window(self) -> "ForecastTrainRequest":
         validate_as_of_time_window(self.as_of, self.start, self.end)
+        issue = validate_historical_range(self.start, self.end)
+        if issue:
+            raise ValueError(issue["error"])
+        if self.as_of is not None:
+            from ..forecast.common import future_as_of_error
+
+            if error := future_as_of_error(self.as_of):
+                raise ValueError(error)
         return self
 
     def training_window(self) -> Dict[str, Any]:

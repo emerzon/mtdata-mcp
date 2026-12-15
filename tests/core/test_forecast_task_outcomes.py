@@ -158,6 +158,29 @@ def _train(manager, status):
         return unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="mlf_rf"))
 
 
+@pytest.mark.parametrize("changes", [
+    {"horizon": True}, {"lookback": "10.0000000000000001"}, {"lookback": False},
+    {"params": {"seasonality": 2.5}}, {"params": {"seasonality": True}}, {"params": {"seasonality": -1}},
+    {"symbol": " "}, {"method": " "}, {"as_of": " "}, {"start": "bad"}, {"as_of": "invalid"},
+    {"as_of": "2099-01-01"}, {"start": "2024-04-01", "end": "2024-03-01"}, {"lookbak": 50},
+])
+def test_training_rejects_ambiguous_windows_and_controls(changes):
+    with pytest.raises(ValueError):
+        tasks.ForecastTrainRequest(**{"symbol": "TEST", "method": "mlf_rf", **changes})
+
+
+def test_training_normalizes_whole_bars_and_preserves_broker_spelling():
+    assert tasks.ForecastTrainRequest(symbol="X", method="mlf_rf", params={"seasonality": 0}).params == {
+        "seasonality": 0,
+    }
+    request = tasks.ForecastTrainRequest(
+        symbol=" EURUSD.m ", method=" mlf_rf ", lookback="150.0", params={"seasonality": "24.0"},
+    )
+    assert (request.symbol, request.method, request.lookback, request.params) == (
+        "EURUSD.m", "mlf_rf", 150, {"seasonality": 24},
+    )
+
+
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
 def test_background_training_preserves_immediate_terminal_outcome(manager, monkeypatch, status):
     store = Mock()
