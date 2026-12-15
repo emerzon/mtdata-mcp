@@ -42,6 +42,26 @@ def _enum_token(value: Any) -> str:
     return "_".join(value.upper().replace("_", " ").replace("-", " ").split()) if isinstance(value, str) else ""
 
 
+def symbol_trade_mode_name(gateway: Any, value: Any) -> Optional[str]:
+    """Resolve an exact SYMBOL_TRADE_MODE code or label, including close-only."""
+    prefix = "SYMBOL_TRADE_MODE_"
+    names = ("DISABLED", "LONGONLY", "SHORTONLY", "CLOSEONLY", "FULL")
+    code = mt5_enum_code(value)
+    if code is None:
+        token = _enum_token(value).removeprefix(prefix).replace("_ONLY", "ONLY")
+        return token if token in names else None
+    # Some adapters omit these constants. Use the standard MT5 enumeration
+    # only for missing entries, never over an explicit broker mapping.
+    fallback = None
+    for standard, name in enumerate(names):
+        declared = mt5_enum_code(getattr(gateway, prefix + name, None))
+        if declared == code:
+            return name
+        if declared is None and standard == code:
+            fallback = name
+    return fallback
+
+
 def deal_entry_action(value: Any) -> Optional[str]:
     """Interpret only complete MT5 deal entry codes or labels."""
     code = mt5_enum_code(value)

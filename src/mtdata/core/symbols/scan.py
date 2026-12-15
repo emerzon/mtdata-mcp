@@ -78,6 +78,7 @@ from ...utils.mt5 import (
     mt5,
     symbol_price_digits_optional,
 )
+from ...utils.mt5_enums import symbol_trade_mode_name
 from ...utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -107,10 +108,8 @@ _TOP_MARKETS_DEFAULT_SCAN_BUDGET_SECONDS = 30.0
 _MARKET_SCAN_MAX_CANDIDATES = _TOP_MARKETS_MAX_CANDIDATES
 
 def _market_scan_is_tradable(symbol: Any) -> bool:
-    disabled_trade_mode = getattr(mt5, "SYMBOL_TRADE_MODE_DISABLED", None)
-    if disabled_trade_mode is None:
-        return True
-    return getattr(symbol, "trade_mode", None) != disabled_trade_mode
+    mode = symbol_trade_mode_name(mt5, getattr(symbol, "trade_mode", None))
+    return mode is not None and mode != "DISABLED"
 
 def _market_scan_base_row(symbol: Any) -> Dict[str, Any]:
     return {

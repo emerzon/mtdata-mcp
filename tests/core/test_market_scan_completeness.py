@@ -112,6 +112,20 @@ def test_disabled_exact_symbol_does_not_redirect_to_a_tradable_alias(monkeypatch
     assert _get_market_scan()(symbols="aaa")["error_code"] == "ineligible_symbols"
 
 
+@pytest.mark.parametrize("invalid", [None, True, "0", "disabled", "not full", 1.5, -1, 5])
+def test_only_confirmed_trade_modes_enter_scans(monkeypatch, scan_prices, invalid):
+    monkeypatch.setattr(scan.mt5, "SYMBOL_TRADE_MODE_DISABLED", None, raising=False)
+    monkeypatch.setattr(scan.mt5, "symbols_get", lambda: [
+        _make_symbol("AAA", trade_mode=invalid), _make_symbol("BBB", trade_mode="close only"),
+    ])
+    top = _get_symbols_top_markets()(universe="visible", rank_by="tick_volume")
+    assert top["tradable_symbol_count"] == 1
+    assert [row["symbol"] for row in top["data"]] == ["BBB"]
+    result = _get_market_scan()(symbols="AAA,BBB")
+    assert result["ineligible_symbols"] == ["AAA"]
+    assert result["success"] and result["ranking_complete"] is False
+
+
 @pytest.mark.parametrize("usable", [False, None])
 def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (

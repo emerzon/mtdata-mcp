@@ -32,7 +32,6 @@ from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
 from ..utils.coercion import (
     UNPARSED_BOOL,
     coerce_optional_bool,
-    exact_integer,
     parse_bool_like,
 )
 from ..utils.freshness import closed_session_context
@@ -43,7 +42,7 @@ from ..utils.mt5 import (
     ensure_mt5_connection_or_raise,
     resolve_broker_symbol_name,
 )
-from ..utils.mt5_enums import decode_mt5_enum_label
+from ..utils.mt5_enums import decode_mt5_enum_label, symbol_trade_mode_name
 from ..utils.quote import (
     enforce_quote_execution_readiness,
     resolve_quote_tick,
@@ -636,16 +635,8 @@ def _symbol_trade_mode_status(gateway: Any, trade_mode: Any) -> Dict[str, Any]:
         "SHORTONLY": ("short_only", True, True),
         "FULL": ("tradable", True, True),
     }
-    prefix = "SYMBOL_TRADE_MODE_"
-    label = None
-    try:
-        code = exact_integer(trade_mode)
-    except ValueError:
-        name = trade_mode.strip().upper().removeprefix(prefix) if isinstance(trade_mode, str) else ""
-        name = name.replace(" ONLY", "ONLY").replace("_ONLY", "ONLY")
-    else:
-        label = decode_mt5_enum_label(gateway, code, prefix=prefix)
-        name = next((key for key in modes if getattr(gateway, prefix + key, None) == code), "")
+    name = symbol_trade_mode_name(gateway, trade_mode)
+    label = decode_mt5_enum_label(gateway, trade_mode, prefix="SYMBOL_TRADE_MODE_")
     status, can_open, is_tradable = modes.get(name, ("unknown", None, None))
 
     return {

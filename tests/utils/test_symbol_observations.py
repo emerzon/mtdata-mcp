@@ -85,8 +85,8 @@ def test_case_insensitive_exact_match_preserves_distinct_broker_spellings():
 
 def test_market_watch_requires_confirmed_visibility_across_catalog_groups_and_scans():
     symbols = [
-        _symbol("EURUSD", visible=1), _symbol("GBPUSD", visible="false"),
-        _symbol("USDJPY", visible=2), _symbol("USDCHF", visible=None),
+        _symbol("EURUSD", visible=1, trade_mode=4), _symbol("GBPUSD", visible="false", trade_mode=4),
+        _symbol("USDJPY", visible=2, trade_mode=4), _symbol("USDCHF", visible=None, trade_mode=4),
     ]
     assert _list(symbols)["count"] == 1
     groups = _list(symbols, list_mode="groups", universe="all")
