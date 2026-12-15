@@ -204,3 +204,18 @@ def test_requested_talib_backend_is_required_and_reported(monkeypatch):
     assert result["error_code"] == "invalid_indicator_parameter"
     assert "TA-Lib is unavailable" in result["error"]
     read.assert_not_called()
+
+
+@pytest.mark.parametrize("denoise", [
+    None, {"method": "none"}, {"method": "ema", "when": "post_ti"},
+    {"method": "sma", "columns": "open"}, {"method": "sma", "keep_original": False},
+])
+def test_preexisting_suffixed_close_cannot_supply_an_indicator(denoise):
+    frame = pd.DataFrame.from_records(_history(12))
+    frame["close_dn"] = 5000.
+    applications = []
+    candles._apply_stage_denoise(frame, [], denoise, applications, when="pre_ti")
+    expected = frame.close.rolling(3).mean()
+    columns = candles._apply_indicator_stage(frame, [], "sma(3)", denoise)
+    np.testing.assert_allclose(frame[columns[0]], expected, equal_nan=True)
+    assert frame.close_dn.eq(5000).all()

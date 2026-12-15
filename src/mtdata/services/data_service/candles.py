@@ -1864,14 +1864,17 @@ def _apply_indicator_stage(
     if not ti_spec:
         return ti_cols
 
-    # A pre-TI denoise now preserves canonical broker OHLC by default. Feed
-    # indicators the suffixed denoised series without allowing the indicator
-    # implementation to mistake the raw columns for its intended inputs.
-    suffix = str((denoise or {}).get("suffix") or "_dn")
+    # A suffix alone is not evidence that this stage created a column.
+    # The pre-TI application records its outputs only after a successful run.
+    spec = _normalize_denoise_spec(denoise, default_when="pre_ti")
+    application = df.attrs.get("denoise_last_application") or {}
+    pre_ti = spec and spec["method"] != "none" and spec["when"] == "pre_ti"
+    added = set(application.get("added_columns", ())) if pre_ti else set()
+    suffix = str((spec or {}).get("suffix") or "_dn")
     denoised_sources = {
         column: df[f"{column}{suffix}"].copy()
         for column in ("open", "high", "low", "close", "volume", "tick_volume")
-        if column in df.columns and f"{column}{suffix}" in df.columns
+        if column in df.columns and f"{column}{suffix}" in added
     }
     original_sources = {
         column: df[column].copy() for column in denoised_sources
@@ -1915,15 +1918,6 @@ def _apply_indicator_stage(
             df.rename(columns=rename_map, inplace=True)
         ti_cols = renamed_columns
     _extend_unique_headers(headers, ti_cols)
-
-    if denoise and ti_cols:
-        dn_base = _normalize_denoise_spec(denoise, default_when='post_ti')
-        if dn_base and bool(dn_base.get('apply_to_ti') or dn_base.get('ti')):
-            dn_ti = dict(dn_base)
-            dn_ti['columns'] = list(ti_cols)
-            dn_ti.setdefault('when', 'post_ti')
-            dn_ti.setdefault('keep_original', False)
-            apply_denoise_util(df, dn_ti)
 
     return ti_cols
 

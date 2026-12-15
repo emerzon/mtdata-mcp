@@ -244,6 +244,7 @@ class TestFetchCandlesAdvanced(unittest.TestCase):
         df = pd.DataFrame(
             {"close": [1.0, 2.0, 3.0], "close_dn": [10.0, 20.0, 30.0]}
         )
+        df.attrs["denoise_last_application"] = {"added_columns": ["close_dn"]}
         observed = {}
 
         def apply_indicator(frame, _spec):
@@ -275,6 +276,7 @@ class TestFetchCandlesAdvanced(unittest.TestCase):
                 "close_dn": [10.0, 20.0, 30.0],
             }
         )
+        df.attrs["denoise_last_application"] = {"added_columns": ["close_dn"]}
 
         def apply_indicator(frame, _spec):
             frame["rsi_14"] = frame["close"] * 2
