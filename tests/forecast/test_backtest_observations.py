@@ -88,3 +88,14 @@ def test_fixed_lookback_does_not_shrink_on_early_rolling_anchors():
     method = result["results"]["naive"]
     assert method["status"] == "partial"
     assert method["details"][0]["error_code"] == "insufficient_lookback"
+
+
+def test_short_path_is_diagnostic_only_and_cannot_rank_or_trade():
+    result = _replay([120.0])
+    method = result["results"]["naive"]
+    assert result["partial_methods"] == ["naive"]
+    assert not result["complete_success"]
+    assert method["avg_rmse"] > 0
+    assert not method["metrics_available"]
+    assert method["metrics_reason"] == "incomplete_forecast_path"
+    assert method["directional_opportunities"] == 0

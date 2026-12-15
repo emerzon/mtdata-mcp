@@ -3523,8 +3523,37 @@ def forecast_backtest(  # noqa: C901
                                 }
                             )
                             continue
-                    mae = float(np.mean(np.abs(fcv[:m] - act[:m])))
-                    rmse = float(np.sqrt(np.mean((fcv[:m] - act[:m])**2)))
+                    errors = fcv[:m] - act[:m]
+                    absolute_sum = float(np.sum(np.abs(errors)))
+                    squared_sum = float(np.sum(errors ** 2))
+                    detail_row = {
+                        "anchor": anchor_time,
+                        "success": True,
+                        "mae": absolute_sum / m,
+                        "rmse": math.sqrt(squared_sum / m),
+                        "_absolute_error_sum": absolute_sum,
+                        "_squared_error_sum": squared_sum,
+                        "_error_count": m,
+                        "_feature_usage": feature_usage,
+                        "training_bars_used": anchor_training_bars,
+                    }
+                    if include_paths:
+                        detail_row["forecast"] = fcv[:m].tolist()
+                        detail_row["actual"] = act[:m].tolist()
+                        detail_row["actual_timestamps"] = [
+                            _format_backtest_bar_time(float(value), exact_seconds=True)
+                            for value in ts[:m]
+                        ]
+                    else:
+                        detail_row["horizon_used"] = m
+                        detail_row["forecast_end"] = float(fcv[m - 1])
+                        detail_row["actual_end"] = float(act[m - 1])
+                    if m < int(horizon):
+                        # The observed prefix contributes point errors, but its
+                        # endpoint is not a forecast of the requested horizon.
+                        detail_row["horizon_used"] = m
+                        per_anchor.append(detail_row)
+                        continue
                     entry_idx = int(idx + 1)
                     entry_price = (
                         float(opens[entry_idx])
@@ -3682,18 +3711,7 @@ def forecast_backtest(  # noqa: C901
                     elif direction == 0:
                         gross_return = 0.0
                         net_return = 0.0
-                    detail_row = {
-                        "anchor": anchor_time,
-                        "success": True,
-                        "mae": mae,
-                        "rmse": rmse,
-                        "_absolute_error_sum": float(
-                            np.sum(np.abs(fcv[:m] - act[:m]))
-                        ),
-                        "_squared_error_sum": float(
-                            np.sum((fcv[:m] - act[:m]) ** 2)
-                        ),
-                        "_error_count": int(m),
+                    detail_row.update({
                         "directional_accuracy": da,
                         "directional_calls_made": directional_calls_made,
                         "directional_opportunities": directional_opportunities,
@@ -3714,10 +3732,7 @@ def forecast_backtest(  # noqa: C901
                         "position": position,
                         "trade_return_gross": gross_return,
                         "trade_return": net_return,
-                        "training_bars_used": anchor_training_bars,
-                    }
-                    if feature_usage is not None:
-                        detail_row["_feature_usage"] = feature_usage
+                    })
                     if include_paths and isinstance(r.get("params_used"), dict):
                         detail_row["params_used"] = deepcopy(r["params_used"])
                     for key in (
@@ -3732,20 +3747,6 @@ def forecast_backtest(  # noqa: C901
                         detail_row["directional_accuracy_status"] = "no_directional_calls"
                     if include_paths:
                         detail_row["strategy_intent"] = strategy_eval.intent.model_dump(exclude_none=True)
-                    if include_paths:
-                        detail_row["forecast"] = [float(v) for v in fcv[:m].tolist()]
-                        detail_row["actual"] = [float(v) for v in act[:m].tolist()]
-                        detail_row["actual_timestamps"] = [
-                            _format_backtest_bar_time(
-                                float(value),
-                                exact_seconds=True,
-                            )
-                            for value in ts[:m]
-                        ]
-                    else:
-                        detail_row["horizon_used"] = int(m)
-                        detail_row["forecast_end"] = float(fcv[m - 1]) if m > 0 else None
-                        detail_row["actual_end"] = float(act[m - 1]) if m > 0 else None
                     per_anchor.append(detail_row)
             # Aggregate
             ok = [x for x in per_anchor if x.get('success')]
@@ -3753,6 +3754,8 @@ def forecast_backtest(  # noqa: C901
                 num_tests = len(per_anchor)
                 successful_tests = len(ok)
                 failed_tests = num_tests - successful_tests
+                short_paths = sum(x.get("horizon_used", horizon) < horizon for x in ok)
+                complete = not failed_tests and not short_paths
                 absolute_error_sum = float(
                     sum(float(x.get('_absolute_error_sum', 0.0)) for x in ok)
                 )
@@ -3762,8 +3765,8 @@ def forecast_backtest(  # noqa: C901
                 error_count = int(sum(int(x.get('_error_count', 0)) for x in ok))
                 agg = {
                     "success": True,
-                    "complete_success": failed_tests == 0,
-                    "status": "complete" if failed_tests == 0 else "partial",
+                    "complete_success": complete,
+                    "status": "complete" if complete else "partial",
                     "avg_mae": float(
                         absolute_error_sum / error_count
                     ) if error_count > 0 else float('nan'),
@@ -3788,6 +3791,11 @@ def forecast_backtest(  # noqa: C901
                         f"{failed_tests} of {num_tests} anchor tests failed; aggregate "
                         f"metrics use only the {successful_tests} successful tests."
                     ]
+                if short_paths:
+                    agg.setdefault("warnings", []).append(
+                        f"{short_paths} forecast paths ended before the requested horizon. "
+                        "Their available points contribute only to MAE and RMSE."
+                    )
                 for detail_row in per_anchor:
                     detail_row.pop('_absolute_error_sum', None)
                     detail_row.pop('_squared_error_sum', None)
@@ -3861,7 +3869,10 @@ def forecast_backtest(  # noqa: C901
                         slippage_bps=float(slippage_bps),
                         spread_bps=spread_bps_value,
                         commission_bps_per_side=commission_bps_value,
-                        unavailable_reason="no_non_flat_trades",
+                        unavailable_reason=(
+                            "incomplete_forecast_path" if short_paths == successful_tests
+                            else "no_non_flat_trades"
+                        ),
                     )
                 else:
                     _attach_metrics_status(

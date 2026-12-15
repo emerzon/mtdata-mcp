@@ -183,6 +183,11 @@ models price improvement without crediting a gap that occurred before entry;
 the gross trade return is zero before configured costs. The same rule applies
 to long and short positions and to price and cumulative-return targets.
 
+If a model returns fewer steps than requested, its available points still
+contribute to MAE and RMSE. The shortened forecast cannot trigger a trade or
+a directional score, and the method is marked `partial` and excluded from
+ranking and tuning.
+
 Every detail level includes `analysis_time_window`. It records requested
 `start`/`end` cutoffs, the effective source-history bounds, first and last
 anchors, and the first/last evaluated target bar in UTC. These timestamps use
