@@ -2,7 +2,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.utils.denoise.api import denoise_series, normalize_denoise_spec
+from mtdata.utils.denoise.api import (
+    apply_denoise,
+    denoise_series,
+    get_denoise_methods_data,
+    normalize_denoise_spec,
+)
 from mtdata.utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 from mtdata.utils.denoise.filters import decomposition
 
@@ -93,3 +98,16 @@ def test_ssa_energy_and_rank_are_invariant_to_observation_scale(components, expo
     with np.errstate(over="raise", invalid="raise"):
         actual = decomposition._ssa_denoise(np.ldexp(values, exponent), 12, components)
     np.testing.assert_allclose(np.ldexp(actual, -exponent), reference)
+
+
+def test_series_and_frame_use_the_advertised_ssa_defaults():
+    frame = pd.DataFrame({"close": np.random.default_rng(19).normal(size=90)})
+    methods = {row["method"]: row for row in get_denoise_methods_data()["methods"]}
+    params = {p["name"]: p["default"] for p in methods["ssa"]["params"]}
+    expected = denoise_series(frame.close, "ssa", params, "zero_phase")
+    actual = denoise_series(frame.close, "ssa", causality="zero_phase")
+    apply_denoise(frame, {"method": "ssa", "causality": "zero_phase"})
+    np.testing.assert_allclose(actual, expected)
+    np.testing.assert_allclose(frame.close_dn, expected)
+    period = next(p for p in methods["stl"]["params"] if p["name"] == "period")
+    assert period["required"] and period["minimum"] == 2

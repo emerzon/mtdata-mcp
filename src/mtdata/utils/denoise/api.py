@@ -765,8 +765,11 @@ def _default_denoise_causality(method: str) -> str:
 def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
     if not isinstance(params, dict):
         raise DenoiseParameterError(method, "params", params, "a parameter object")
-    normalized = _normalize_denoise_param_aliases(method, params)
     allowed = _DENOISE_METHOD_DEFAULT_PARAMS.get(method, {})
+    normalized = deepcopy(allowed)
+    normalized.update(_normalize_denoise_param_aliases(method, params))
+    if params.get("keep_imfs") is not None and "drop_imfs" not in params:
+        normalized["drop_imfs"] = None
     unknown = sorted(set(normalized) - set(allowed))
     if unknown:
         raise DenoiseParameterError(method, ", ".join(unknown), {key: normalized[key] for key in unknown},
@@ -810,15 +813,12 @@ def normalize_denoise_spec(spec: Any, default_when: str = 'pre_ti') -> Optional[
                 method,
                 str(out.get("causality") or "causal"),
             )
-        params = deepcopy(_DENOISE_METHOD_DEFAULT_PARAMS.get(method, {}))
-        params.update(_normalize_denoise_param_aliases(method, top_level_params))
+        params = _normalize_denoise_param_aliases(method, top_level_params)
         supplied_params = out.get('params')
         if supplied_params is not None and not isinstance(supplied_params, dict):
             raise DenoiseParameterError(method, 'params', supplied_params, 'a parameter object')
         if isinstance(supplied_params, dict):
             params.update(_normalize_denoise_param_aliases(method, supplied_params))
-        if params.get("keep_imfs") is not None and "drop_imfs" not in top_level_params and "drop_imfs" not in (supplied_params or {}):
-            params["drop_imfs"] = None
         out['method'] = method
         out['params'] = _validated_denoise_params(method, params)
         if 'columns' in out:
@@ -831,7 +831,7 @@ def normalize_denoise_spec(spec: Any, default_when: str = 'pre_ti') -> Optional[
         return None
     if method == '' or method == 'none':
         return None
-    params = deepcopy(_DENOISE_METHOD_DEFAULT_PARAMS.get(method, {}))
+    params = _validated_denoise_params(method, {})
     out = dict(base)
     out.update({"method": method, "params": params})
     out["causality"] = _default_denoise_causality(method)
@@ -853,7 +853,7 @@ def get_denoise_methods_data() -> Dict[str, Any]:
             return "array"
         return "any"
 
-    def _param_defs(defaults: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _param_defs(method: str, defaults: Dict[str, Any]) -> List[Dict[str, Any]]:
         definitions: List[Dict[str, Any]] = []
         for name, default in defaults.items():
             definition = {
@@ -861,6 +861,10 @@ def get_denoise_methods_data() -> Dict[str, Any]:
                 "type": _param_type(default),
                 "default": deepcopy(default),
             }
+            if method == "stl" and name == "period":
+                definition.update(type="integer", required=True, minimum=2)
+            if method == "ssa" and name == "components":
+                definition.update(type="integer_or_fraction", accepted_types=["integer", "number"])
             if isinstance(default, str) and default.strip().lower() == "auto":
                 definition["type"] = (
                     "integer_or_auto" if name == "max_imfs" else "number_or_auto"
@@ -915,7 +919,7 @@ def get_denoise_methods_data() -> Dict[str, Any]:
                 method_name.replace("_", " ").capitalize(),
             ),
             "requires": requires,
-            "params": _param_defs(default_params),
+            "params": _param_defs(method_name, default_params),
             "supports": {"causality": _supported_denoise_causality(method_name)},
             "supports_causal": "causal" in _supported_denoise_causality(method_name),
             "requires_causality_opt_in": "causal" not in supported_causality,
