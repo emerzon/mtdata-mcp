@@ -54,6 +54,9 @@ TradePrice = Annotated[Union[int, float], BeforeValidator(_reject_numeric_flag)]
 TradeAmount = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
 TradeDeviation = Annotated[int, BeforeValidator(_reject_numeric_flag)]
 TradeCount = Annotated[int, BeforeValidator(exact_integer)]
+# Keep bounds on the numeric schema inside the pre-validator and optional union.
+TradeHistoryMinutes = Annotated[int, Field(ge=1, le=MAX_TRADING_MINUTES_BACK), BeforeValidator(exact_integer)]
+TradeVolume = Annotated[float, Field(gt=0.0, allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
 
 
 class FixedFractionSizing(BaseModel):
@@ -161,8 +164,7 @@ class TradePlaceRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     symbol: str = Field(min_length=1)
-    volume: TradeAmount = Field(
-        gt=0.0,
+    volume: TradeVolume = Field(
         description="Order size in lots (e.g. 0.01), not traded/tick volume.",
     )
     order_type: OrderTypeLiteral = Field(
@@ -343,9 +345,8 @@ class TradeCloseRequest(_SideNormalizedRequest):
         ),
     )
     magic: Optional[MT5Magic] = Field(default=None, description=MAGIC_NUMBER_DESCRIPTION)
-    volume: Optional[TradeAmount] = Field(
+    volume: Optional[TradeVolume] = Field(
         default=None,
-        gt=0.0,
         description="Partial close volume in lots. Requires ticket.",
     )
     dry_run: StrictTradeBool = Field(
@@ -455,10 +456,8 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     position_ticket: Optional[MT5Ticket] = None
     deal_ticket: Optional[MT5Ticket] = None
     order_ticket: Optional[MT5Ticket] = None
-    minutes_back: Optional[TradeCount] = Field(
+    minutes_back: Optional[TradeHistoryMinutes] = Field(
         default=None,
-        ge=1,
-        le=MAX_TRADING_MINUTES_BACK,
         description=(
             "History lookback in minutes. Defaults to 10080 minutes (7 days) "
             "when start, end, and minutes_back are omitted. Maximum is "
@@ -522,10 +521,8 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
     )
     position_ticket: Optional[MT5Ticket] = None
     deal_ticket: Optional[MT5Ticket] = None
-    minutes_back: Optional[TradeCount] = Field(
+    minutes_back: Optional[TradeHistoryMinutes] = Field(
         default=None,
-        ge=1,
-        le=MAX_TRADING_MINUTES_BACK,
         description=(
             "Journal history lookback in minutes. Defaults to 10080 minutes "
             "(7 days) when start, end, and minutes_back are omitted. Maximum is "

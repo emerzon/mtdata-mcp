@@ -4,12 +4,14 @@ import inspect
 from typing import Literal
 
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core._mcp_tools import _request_model_signature_fields
 from mtdata.core.radar import MarketRadarRequest
 from mtdata.core.schema_attach import get_public_tool_schema
+from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
 
 
 class DocumentedRequest(BaseModel):
@@ -55,3 +57,20 @@ def test_market_radar_public_schema_preserves_rank_order_documentation():
     assert rank_order["description"] == MarketRadarRequest.model_fields["rank_order"].description
     assert rank_order["default"] == "auto"
     assert rank_order["enum"] == ["auto", "asc", "desc", "ascending", "descending"]
+
+
+@pytest.mark.parametrize(("tool", "field", "accepted", "rejected"), [
+    ("forecast_models_cleanup", "older_than_days", [0, 0.25], [-1]),
+    ("forecast_task_cancel_all", "since_minutes", [0, 0.25], [-1]),
+    ("forecast_task_wait", "timeout_seconds", [0, 86400], [-1, 86401]),
+    ("trade_close", "volume", [0.01], [0, -1]),
+    ("trade_history", "minutes_back", [1, MAX_TRADING_MINUTES_BACK], [0, MAX_TRADING_MINUTES_BACK + 1]),
+    ("trade_journal_analyze", "minutes_back", [1, MAX_TRADING_MINUTES_BACK], [0, MAX_TRADING_MINUTES_BACK + 1]),
+])
+def test_public_numeric_bounds_are_enforced_by_json_schema(tool, field, accepted, rejected):
+    bootstrap_tools()
+    validator = Draft202012Validator(get_public_tool_schema(tool)["properties"][field])
+    for value in accepted:
+        validator.validate(value)
+    for value in rejected:
+        assert not validator.is_valid(value)

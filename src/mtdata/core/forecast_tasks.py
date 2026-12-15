@@ -292,6 +292,9 @@ class ForecastTaskCancelRequest(BaseModel):
     task_id: str = Field(..., description="Task ID to cancel.")
 
 
+_TaskDuration = Annotated[float, Field(ge=0.0, allow_inf_nan=False), BeforeValidator(_duration)]
+
+
 class ForecastTaskCancelAllRequest(BaseModel):
     status_filter: Literal["all", "pending", "running"] = Field(
         "all",
@@ -299,17 +302,16 @@ class ForecastTaskCancelAllRequest(BaseModel):
     )
     method: Optional[str] = Field(None, description="Optional method filter.")
     data_scope: Optional[str] = Field(None, description="Optional data_scope filter such as EURUSD_H1.")
-    since_minutes: Optional[Annotated[float, BeforeValidator(_duration)]] = Field(
-        None, ge=0.0, allow_inf_nan=False, description="Only cancel tasks created within this many minutes.",
+    since_minutes: Optional[_TaskDuration] = Field(
+        None, description="Only cancel tasks created within this many minutes.",
     )
     dry_run: bool = Field(True, description="Preview matching tasks without cancelling them.")
 
 
 class ForecastTaskWaitRequest(BaseModel):
     task_id: str = Field(..., description="Task ID returned by forecast_train or forecast_generate async mode.")
-    timeout_seconds: Annotated[float, BeforeValidator(_duration)] = Field(
+    timeout_seconds: _TaskDuration = Field(
         30.0,
-        ge=0.0,
         le=86_400.0,
         description=(
             "Seconds to wait for a terminal task state. Default 30 is a short "
@@ -340,10 +342,8 @@ class ForecastModelsDeleteRequest(BaseModel):
 
 
 class ForecastModelsCleanupRequest(BaseModel):
-    older_than_days: Optional[Annotated[float, BeforeValidator(_duration)]] = Field(
+    older_than_days: Optional[_TaskDuration] = Field(
         None,
-        ge=0.0,
-        allow_inf_nan=False,
         description="Delete models idle for at least this many days. Omit to use the store TTL.",
     )
     method: Optional[str] = Field(None, description="Optional method filter.")
