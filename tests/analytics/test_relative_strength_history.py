@@ -259,6 +259,19 @@ def test_breadth_uses_representable_means_when_price_sums_overflow():
     assert row["above_sma50"] is True
 
 
+def test_one_remaining_candidate_is_a_comparison_not_a_tied_cross_section():
+    gateway = HistoricalGateway()
+    gateway.frames["USDJPY"]["tick_volume"] = 20
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,USDJPY", benchmark="GBPUSD", min_tick_volume=50,
+        as_of="2025-01-15T12:00:00Z", detail="full",
+    ), gateway)
+    assert result["status"] == "compared"
+    assert result["breadth"]["status"] == "not_applicable_pairwise"
+    assert result["rankings"][0]["symbol"] == "EURUSD"
+    assert result["rankings"][0]["temporal_rank_stability"] is None
+
+
 def test_stale_benchmark_prevents_pairwise_ranking():
     gateway = HistoricalGateway()
     gateway.frames["GBPUSD"] = gateway.frames["GBPUSD"].iloc[:215]

@@ -441,12 +441,7 @@ def rank_relative_strength(  # noqa: C901
             "benchmark": benchmark_symbol,
             "skipped": skipped,
         }
-    pairwise_mode = bool(
-        len(candidate_histories) == 1
-        and benchmark_symbol
-        and benchmark_symbol in histories
-    )
-    if len(candidate_histories) < 2 and not pairwise_mode:
+    if len(candidate_histories) < (1 if benchmark_symbol else 2):
         return {
             "error": "At least two available symbols with sufficient history are required.",
             "error_code": "insufficient_data",
@@ -662,6 +657,9 @@ def rank_relative_strength(  # noqa: C901
             }
         )
     row_by_symbol = {row["symbol"]: row for row in rows}
+    # Volume, spread and factor alignment can leave a single comparison
+    # even when the original basket contained several candidates.
+    pairwise_mode = bool(benchmark_symbol and len(row_by_symbol) == 1)
     standardized_universe = (
         not pairwise_mode and len(row_by_symbol) >= _MIN_UNIVERSE_FOR_STANDARDIZED_SCORE
     )
@@ -698,7 +696,7 @@ def rank_relative_strength(  # noqa: C901
         observed_ranks = [mapping[symbol] for mapping in offset_ranks.values() if symbol in mapping]
         row_by_symbol[symbol]["temporal_rank_stability"] = float(
             max(0.0, 1.0 - np.std(observed_ranks) / max(1.0, len(ranked) - 1))
-        ) if len(observed_ranks) > 1 else None
+        ) if len(ranked) > 1 and len(observed_ranks) > 1 else None
         if not pairwise_mode and not standardized_universe:
             row_by_symbol[symbol].pop("score", None)
     ordered = [row_by_symbol[symbol] for symbol in ranked.index]
