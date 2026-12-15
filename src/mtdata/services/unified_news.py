@@ -62,7 +62,6 @@ _DEFAULT_RECENT_EVENTS_SIZE = 5
 _CANDIDATE_MULTIPLIER = 5
 _DIRECT_SYMBOL_RECENCY_RESERVE = 5
 _MAX_SNAPSHOT_ROWS = 8
-_MIN_ECONOMIC_CANDIDATES = 24
 _MIN_SNAPSHOT_RELEVANCE = 1.0
 _YCNBC_GENERAL_CACHE_TTL_SECONDS = 180.0
 _NEWS_SOURCE_ORIGINS = {
@@ -1396,6 +1395,7 @@ def _apply_embedding_rerank(items: List[NewsItem], context: InstrumentContext) -
 
 def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
     deduped: List[NewsItem] = []
+    event_indices: Dict[str, int] = {}
 
     def _title_fingerprint(item: NewsItem) -> str:
         title = str(item.title or "").casefold().translate(
@@ -1405,8 +1405,8 @@ def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
         return title
 
     def _same_story(left: NewsItem, right: NewsItem) -> bool:
-        if "economic_event" in (left.kind, right.kind):
-            return left.kind == right.kind and left.dedupe_key() == right.dedupe_key()
+        if left.kind == "economic_event":
+            return False
         if left.dedupe_key() == right.dedupe_key():
             return True
         title = _title_fingerprint(left)
@@ -1417,10 +1417,16 @@ def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
         return abs((left.published_at - right.published_at).total_seconds()) <= 15 * 60
 
     for item in items:
-        duplicate_index = next(
-            (index for index, existing in enumerate(deduped) if _same_story(existing, item)),
-            None,
-        )
+        if item.kind == "economic_event":
+            key = item.dedupe_key()
+            duplicate_index = event_indices.get(key)
+            if duplicate_index is None:
+                event_indices[key] = len(deduped)
+        else:
+            duplicate_index = next(
+                (index for index, existing in enumerate(deduped) if _same_story(existing, item)),
+                None,
+            )
         if duplicate_index is None:
             deduped.append(item)
             continue
@@ -1831,9 +1837,9 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
 
     def fetch_calendar_candidates(self, limit: int) -> List[NewsItem]:
         """Return market-wide economic events without instrument filtering."""
-        return self._fetch_economic_candidates(
-            limit=max(limit, _MIN_ECONOMIC_CANDIDATES)
-        )
+        # The calendar is already fetched in full. Apply caps after exposure,
+        # time and impact selection rather than slicing the earliest releases.
+        return self._fetch_economic_candidates()
 
     def fetch_related_candidates(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
         items: List[NewsItem] = []
@@ -1845,7 +1851,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             items.extend(self._fetch_market_snapshots(get_forex_performance(), context, rows_key="pairs", market="forex"))
         elif context.asset_class in {"commodity", "index"}:
             items.extend(self._fetch_market_snapshots(get_futures_performance(), context, rows_key="futures", market="futures"))
-        items.extend(self._fetch_economic_candidates(limit=max(limit, _MIN_ECONOMIC_CANDIDATES)))
+        items.extend(self.fetch_calendar_candidates(limit))
         return items
 
     def _fetch_direct_equity_news(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
@@ -2036,7 +2042,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             )
         return out
 
-    def _fetch_economic_candidates(self, limit: int) -> List[NewsItem]:
+    def _fetch_economic_candidates(self, limit: Optional[int] = None) -> List[NewsItem]:
         try:
             result = get_economic_calendar(limit=limit, page=1)
             self._record_endpoint_error("upcoming_events", result)

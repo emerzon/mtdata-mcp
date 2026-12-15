@@ -87,3 +87,19 @@ def test_calendar_buckets_follow_the_provider_day_and_do_not_lose_zero_actuals(m
         assert upcoming[1].to_dict()["scheduled_at"] == "2026-08-20"
         assert [item.title for item in recent] == ["Exact (USD)", "Reported (USD)"]
         assert recent[1].summary == "Actual: 0"
+
+
+def test_relevant_release_after_provider_prefix_enters_impact_ranking(monkeypatch):
+    rows = [
+        {"date": "2099-04-01T09:00:00Z", "event": f"Survey {i}", "importance": 1, "ticker": "JPY"}
+        for i in range(105)
+    ]
+    rows.append({"date": "2099-04-02T14:00:00Z", "event": "CPI", "importance": 3, "ticker": "USD"})
+    monkeypatch.setattr(svc, "get_economic_calendar", lambda limit, page: {"success": True, "items": rows[:limit]})
+    monkeypatch.setattr(svc, "get_forex_performance", lambda: {"success": True, "pairs": []})
+    context = svc.InstrumentContext("EURUSD", "forex", "EUR", "USD", (), ())
+    source = svc.FinvizNewsSource()
+    general, _ = svc._split_calendar_events(source.fetch_calendar_candidates(100))
+    related, _ = svc._split_calendar_events(source.fetch_related_candidates(context, 100), context)
+    assert general[0].title == "CPI (USD)"
+    assert [item.title for item in related] == ["CPI (USD)"]
