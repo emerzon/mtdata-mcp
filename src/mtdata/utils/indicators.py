@@ -67,8 +67,10 @@ def _canonicalize_ta_period_kwargs(
     kwargs: Dict[str, Any],
 ) -> Dict[str, Any]:
     out = dict(kwargs)
-    canonical = "k" if _normalize_ta_indicator_name(indicator) == "stoch" else "length"
-    for key in _TA_LENGTH_ALIASES:
+    canonical = {"stoch": "k", "msw": "period"}.get(_normalize_ta_indicator_name(indicator), "length")
+    for key in (*_TA_LENGTH_ALIASES, "length"):
+        if key == canonical:
+            continue
         if key in out:
             if canonical in out:
                 raise ValueError(f"Indicator '{indicator}' specifies '{canonical}' more than once.")

@@ -38,3 +38,11 @@ def test_explicit_parameters_cannot_replace_candle_inputs_or_repeat_keys(spec):
     with pytest.raises(ValueError, match="does not accept parameter|more than once"):
         indicators._apply_ta_indicators(frame, f"sma(3),{spec}")
     assert list(frame.columns) == ["close"]
+
+
+@pytest.mark.parametrize("key", ["period", "window", "length", "timeperiod"])
+def test_msw_named_period_matches_the_backend_signature(key):
+    frame = pd.DataFrame({"close": 100 + np.sin(np.arange(100))})
+    expected = indicators.pta.msw(frame.close, period=8)
+    added = indicators._apply_ta_indicators(frame, f"msw({key}=8)")
+    pd.testing.assert_frame_equal(frame[added], expected)
