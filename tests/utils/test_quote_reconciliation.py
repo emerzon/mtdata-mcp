@@ -2,7 +2,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from mtdata.utils.quote import enforce_quote_execution_readiness, resolve_quote_tick
+from mtdata.utils.quote import (
+    compute_spread_metrics,
+    enforce_quote_execution_readiness,
+    quote_spread_bps,
+    resolve_quote_tick,
+)
+
+
+@pytest.mark.parametrize("bid", [True, 0, -1, float("inf"), 10**500])
+def test_spread_and_readiness_require_observed_positive_prices(bid):
+    result = enforce_quote_execution_readiness({"usable_for_live_trading": True}, bid=bid, ask=2)
+    assert not result["usable_for_live_trading"]
+    assert quote_spread_bps(bid, 2) is None
+    assert compute_spread_metrics(bid, 2)["mid"] is None
 
 
 @pytest.mark.parametrize("delta", [-1, 1])

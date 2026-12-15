@@ -1,4 +1,30 @@
+from inspect import unwrap
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from mtdata.core import market_depth
 from mtdata.core.market_depth import _compact_market_ticker_payload
+
+
+@pytest.mark.parametrize("invalid", [True, 0, -1, float("nan")])
+def test_ticker_requires_a_price_even_when_the_tick_has_a_clock(monkeypatch, invalid):
+    monkeypatch.setattr(market_depth, "ensure_mt5_connection_or_raise", lambda: None)
+    with patch.object(market_depth, "mt5") as mt5:
+        mt5.symbol_select.return_value = True
+        mt5.symbol_info.return_value = SimpleNamespace(digits=2, point=0.01)
+        tick = SimpleNamespace(bid=invalid, ask=0, last=invalid, time=1700000000)
+        mt5.symbol_info_tick.return_value = tick
+        ticker = unwrap(market_depth.market_ticker)
+        assert ticker("BTCUSD")["error_code"] == "market_ticker_quote_unavailable"
+        mt5.market_book_add.return_value = False
+        mt5.market_book_get.return_value = []
+        fallback = market_depth._market_depth_fetch_impl("BTCUSD")
+        assert fallback["capabilities"]["quote_available"] is False
+        assert fallback["usable_for_live_trading"] is False
+        tick.ask = 101
+        assert ticker("BTCUSD", price_field="bid")["error_code"] == "market_ticker_price_unavailable"
 
 
 def test_compact_ticker_keeps_absolute_spread_for_non_forex_quotes() -> None:

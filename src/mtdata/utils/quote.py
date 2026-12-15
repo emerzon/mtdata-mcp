@@ -290,22 +290,22 @@ def parse_book_level(level: Any) -> Optional[tuple[int, float, float, float]]:
     return int(kind), price, volume, volume_real
 
 
-def tick_epoch(tick: Any) -> Optional[float]:
-    def _number(value: Any) -> Optional[float]:
-        # Mock placeholders and arbitrary objects may implement ``__float__``;
-        # accepting them can turn a missing attribute into a plausible epoch.
-        if isinstance(value, bool) or not isinstance(value, (Real, str)):
-            return None
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        return number if math.isfinite(number) and number > 0.0 else None
+def positive_quote_value(value: Any) -> Optional[float]:
+    """Read a positive broker observation without treating flags or placeholders as prices."""
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal, str)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number > 0.0 else None
 
-    time_msc = _number(tick_value(tick, "time_msc"))
+
+def tick_epoch(tick: Any) -> Optional[float]:
+    time_msc = positive_quote_value(tick_value(tick, "time_msc"))
     if time_msc is not None:
         return time_msc / 1000.0
-    return _number(tick_value(tick, "time"))
+    return positive_quote_value(tick_value(tick, "time"))
 
 
 def canonical_quote_midpoint(bid: Any, ask: Any) -> Optional[float]:
@@ -336,16 +336,11 @@ def canonical_quote_spread(bid: Any, ask: Any) -> Optional[float]:
 
 def quote_spread_bps(bid: Any, ask: Any) -> Optional[float]:
     """Return two-sided quoted spread in basis points, or None if invalid."""
-    try:
-        bid_value = float(bid or 0.0)
-        ask_value = float(ask or 0.0)
-        mid = (bid_value + ask_value) / 2.0
-    except (TypeError, ValueError):
+    bid_value = positive_quote_value(bid)
+    ask_value = positive_quote_value(ask)
+    if bid_value is None or ask_value is None or ask_value <= bid_value:
         return None
-    if not all(math.isfinite(value) for value in (bid_value, ask_value, mid)):
-        return None
-    if bid_value <= 0.0 or ask_value <= bid_value or mid <= 0.0:
-        return None
+    mid = bid_value + (ask_value - bid_value) / 2
     return round((ask_value - bid_value) / mid * 10_000.0, 4)
 
 
@@ -358,28 +353,20 @@ def symbol_info_spread_bps(
     fallback_mid: Any = None,
 ) -> Optional[float]:
     """Convert MT5 spread-point metadata to basis points using quote or close mid."""
-    try:
-        spread_pts = float(spread_points or 0.0)
-        point_value = float(point or 0.0)
-        bid_value = float(bid or 0.0)
-        ask_value = float(ask or 0.0)
-    except (TypeError, ValueError):
+    spread_pts = positive_quote_value(spread_points)
+    point_value = positive_quote_value(point)
+    if spread_pts is None or point_value is None:
         return None
-    if not math.isfinite(spread_pts) or spread_pts <= 0.0:
+    bid_value = positive_quote_value(bid)
+    ask_value = positive_quote_value(ask)
+    if bid_value is not None and ask_value is not None and ask_value > bid_value:
+        mid = bid_value + (ask_value - bid_value) / 2
+    else:
+        mid = positive_quote_value(fallback_mid)
+    if mid is None:
         return None
-    if not math.isfinite(point_value) or point_value <= 0.0:
-        return None
-    mid = (bid_value + ask_value) / 2.0 if bid_value > 0.0 and ask_value > bid_value else 0.0
-    if mid <= 0.0:
-        try:
-            close = float(fallback_mid or 0.0)
-        except (TypeError, ValueError):
-            close = 0.0
-        if math.isfinite(close) and close > 0.0:
-            mid = close
-    if mid <= 0.0:
-        return None
-    return round(spread_pts * point_value / mid * 10_000.0, 4)
+    bps = spread_pts * point_value / mid * 10_000.0
+    return round(bps, 4) if math.isfinite(bps) else None
 
 
 def compute_spread_metrics(
@@ -394,15 +381,8 @@ def compute_spread_metrics(
 ) -> Dict[str, Any]:
     """Return unrounded spread measurements and a canonical quote-quality label."""
 
-    def _positive(value: Any) -> Optional[float]:
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return None
-        return number if math.isfinite(number) and number > 0.0 else None
-
-    bid_value = _positive(bid)
-    ask_value = _positive(ask)
+    bid_value = positive_quote_value(bid)
+    ask_value = positive_quote_value(ask)
     if bid_value is None or ask_value is None:
         quality = "one_sided"
     elif ask_value < bid_value:
@@ -430,10 +410,10 @@ def compute_spread_metrics(
     mid = canonical_quote_midpoint(bid_value, ask_value)
     if spread is None or mid is None:
         return out
-    point_value = _positive(point)
-    pip_points = _positive(points_per_pip)
-    tick_size_value = _positive(tick_size)
-    tick_money_value = _positive(tick_value_money)
+    point_value = positive_quote_value(point)
+    pip_points = positive_quote_value(points_per_pip)
+    tick_size_value = positive_quote_value(tick_size)
+    tick_money_value = positive_quote_value(tick_value_money)
     spread_points = spread / point_value if point_value is not None else None
     spread_pips = (
         spread_points / pip_points
@@ -513,14 +493,7 @@ def _latest_stream_ticks(
 
 
 def _quote_pair(tick: Any) -> tuple[Optional[float], Optional[float]]:
-    values = []
-    for field in ("bid", "ask"):
-        try:
-            value = float(tick_value(tick, field))
-        except (TypeError, ValueError):
-            value = float("nan")
-        values.append(value if math.isfinite(value) and value > 0.0 else None)
-    return values[0], values[1]
+    return positive_quote_value(tick_value(tick, "bid")), positive_quote_value(tick_value(tick, "ask"))
 
 
 def _quote_pair_quality(tick: Any) -> str:

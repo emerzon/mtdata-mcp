@@ -1,6 +1,5 @@
 
 import logging
-import math
 import time
 from typing import Any, Dict, Literal, Optional
 
@@ -53,6 +52,7 @@ from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
     parse_book_level,
+    positive_quote_value,
     resolve_quote_tick,
     tick_epoch,
     tick_value,
@@ -91,19 +91,15 @@ def _round_market_ticker_value(value: Any, *, digits: int) -> Any:
 
 
 def _market_ticker_age_seconds(value: Any) -> Optional[float]:
-    try:
-        numeric = float(value)
-    except Exception:
-        return None
-    if not math.isfinite(numeric):
+    numeric = _optional_finite_float(value)
+    if numeric is None:
         return None
     return round(max(0.0, numeric), 1)
 
 
 def _market_ticker_age_display(seconds: Any) -> Optional[str]:
-    try:
-        numeric = float(seconds)
-    except Exception:
+    numeric = _optional_finite_float(seconds)
+    if numeric is None:
         return None
     if numeric < 0.0:
         return f"{format_age_seconds(-numeric)} ahead of wall clock"
@@ -248,16 +244,6 @@ def _compact_market_ticker_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _positive_market_ticker_float(value: Any) -> Optional[float]:
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(number) or number <= 0.0:
-        return None
-    return number
-
-
 def _format_mt5_error_text(error: Any) -> str:
     if isinstance(error, tuple) and len(error) >= 2:
         code = error[0]
@@ -375,10 +361,8 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
 
             digits = symbol_price_digits(symbol_info)
             point = symbol_price_point(symbol_info) or 0.0
-            tick_size = float(getattr(symbol_info, "trade_tick_size", 0.0) or 0.0)
-            trade_tick_value = float(
-                getattr(symbol_info, "trade_tick_value", 0.0) or 0.0
-            )
+            tick_size = getattr(symbol_info, "trade_tick_size", None)
+            trade_tick_value = getattr(symbol_info, "trade_tick_value", None)
             price_currency = symbol_price_currency(symbol_info)
             spread_cost_currency = account_currency_from_gateway(mt5_gateway)
 
@@ -646,14 +630,17 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     "fallback_reason": fallback_reason,
                 },
                 "data": {
-                    "bid": _optional_finite_float(tick_value(tick, "bid")),
-                    "ask": _optional_finite_float(tick_value(tick, "ask")),
-                    "last": _positive_market_ticker_float(tick_value(tick, "last")),
+                    "bid": positive_quote_value(tick_value(tick, "bid")),
+                    "ask": positive_quote_value(tick_value(tick, "ask")),
+                    "last": positive_quote_value(tick_value(tick, "last")),
                     "volume": int(tick_value(tick, "volume")) if tick_value(tick, "volume") else None,
                     "note": "Full market depth not available, showing current bid/ask snapshot.",
                 },
                 "units": dict(_MARKET_DEPTH_TICK_UNITS),
             }
+            if all(out["data"][field] is None for field in ("bid", "ask", "last")):
+                out["capabilities"]["quote_available"] = False
+                out["data"]["note"] = "Neither market depth nor a usable quote price is available."
             if out["data"]["last"] is None:
                 out["data"]["last_unavailable"] = True
             if spread:
@@ -824,26 +811,19 @@ def market_ticker(  # noqa: C901
 
             digits = symbol_price_digits(symbol_info)
             point = symbol_price_point(symbol_info) or 0.0
-            tick_size = float(getattr(symbol_info, "trade_tick_size", 0.0) or 0.0)
-            tick_value_money = float(
-                getattr(symbol_info, "trade_tick_value", 0.0) or 0.0
-            )
+            tick_size = getattr(symbol_info, "trade_tick_size", None)
+            tick_value_money = getattr(symbol_info, "trade_tick_value", None)
             price_currency = symbol_price_currency(symbol_info)
             spread_cost_currency = account_currency_from_gateway(mt5_gateway)
-            contract_size = _positive_market_ticker_float(
+            contract_size = positive_quote_value(
                 getattr(symbol_info, "trade_contract_size", None)
             )
 
-            bid_raw = tick_value(tick, "bid")
-            ask_raw = tick_value(tick, "ask")
-            last_raw = tick_value(tick, "last")
-            bid = _optional_finite_float(bid_raw)
-            ask = _optional_finite_float(ask_raw)
-            last = _positive_market_ticker_float(last_raw)
+            bid = positive_quote_value(tick_value(tick, "bid"))
+            ask = positive_quote_value(tick_value(tick, "ask"))
+            last = positive_quote_value(tick_value(tick, "last"))
             tick_time = tick_epoch(tick)
-            if tick_time is None and not any(
-                value not in (None, 0.0) for value in (bid, ask, last)
-            ):
+            if bid is None and ask is None and last is None:
                 remediation, details = _market_ticker_live_symbol_recovery(
                     mt5_gateway,
                     resolved_symbol,
