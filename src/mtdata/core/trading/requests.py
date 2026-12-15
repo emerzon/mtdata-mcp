@@ -51,7 +51,7 @@ def _reject_numeric_flag(value: Any) -> Any:
 
 
 TradePrice = Annotated[Union[int, float], BeforeValidator(_reject_numeric_flag)]
-TradeAmount = Annotated[float, BeforeValidator(_reject_numeric_flag), Field(allow_inf_nan=False)]
+TradeAmount = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
 TradeDeviation = Annotated[int, BeforeValidator(_reject_numeric_flag)]
 
 
