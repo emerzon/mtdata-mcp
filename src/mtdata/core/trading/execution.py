@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...utils.freshness import QUOTE_LIVE_SECONDS
+from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import (
     compute_spread_metrics,
     positive_quote_value,
@@ -369,8 +370,12 @@ def _resolve_closed_deal_from_history(
 ) -> Optional[Any]:
     deal_ticket = validation._safe_int_ticket(getattr(result, "deal", None))
     order_ticket = validation._safe_int_ticket(getattr(result, "order", None))
-    position_ticket = validation._safe_int_ticket(getattr(position, "ticket", None))
-    if deal_ticket is None and order_ticket is None and position_ticket is None:
+    position_ids = {
+        validation._safe_int_ticket(getattr(position, field, None))
+        for field in ("ticket", "identifier", "position_id")
+    }
+    position_ids.discard(None)
+    if deal_ticket is None and order_ticket is None and not position_ids:
         return None
     try:
         rows = mt5.history_deals_get(
@@ -379,34 +384,41 @@ def _resolve_closed_deal_from_history(
         )
     except Exception:
         return None
-    if not rows:
+    if not isinstance(rows, (tuple, list)) or not rows:
         return None
 
-    exact_deal_matches: List[Any] = []
-    order_matches: List[Any] = []
-    position_matches: List[Any] = []
+    symbol = getattr(position, "symbol", None)
+    side = validation._resolve_position_side(position, mt5)
+    matches: List[Any] = []
     for row in rows:
         row_ticket = validation._safe_int_ticket(getattr(row, "ticket", None))
         row_order = validation._safe_int_ticket(getattr(row, "order", None))
-        row_position_candidates = {
-            validation._safe_int_ticket(getattr(row, "position_id", None)),
-            validation._safe_int_ticket(getattr(row, "position_by_id", None)),
-            validation._safe_int_ticket(getattr(row, "position", None)),
-        }
-        row_position_candidates.discard(None)
-        if deal_ticket is not None and row_ticket == deal_ticket:
-            exact_deal_matches.append(row)
+        row_position = validation._safe_int_ticket(getattr(row, "position_id", None))
+        if row_position is None:
+            row_position = validation._safe_int_ticket(getattr(row, "position", None))
+        if position_ids and row_position is not None and row_position not in position_ids:
             continue
-        if order_ticket is not None and row_order == order_ticket:
-            order_matches.append(row)
+        if symbol and getattr(row, "symbol", symbol) != symbol:
             continue
-        if position_ticket is not None and position_ticket in row_position_candidates:
-            position_matches.append(row)
-
-    for matches in (exact_deal_matches, order_matches, position_matches):
-        if matches:
-            return max(matches, key=_deal_history_selection_key)
-    return None
+        if hasattr(row, "entry") and deal_entry_action(row.entry) not in {"close", "close_by", "reverse"}:
+            continue
+        if hasattr(row, "type") and side and trade_direction(row.type) != ("SELL" if side == "BUY" else "BUY"):
+            continue
+        # A missing deal in a lagging history snapshot must not fall through to
+        # an earlier partial exit for the same order or position.
+        if deal_ticket is not None:
+            if row_ticket != deal_ticket or (order_ticket and row_order and row_order != order_ticket):
+                continue
+        elif order_ticket is not None:
+            if row_order != order_ticket:
+                continue
+        elif row_position not in position_ids:
+            continue
+        matches.append(row)
+    if deal_ticket is None and order_ticket is not None and len(matches) != 1:
+        # A single row's profit does not represent a multi-deal order.
+        return None
+    return max(matches, key=_deal_history_selection_key, default=None)
 
 
 def _count_done_results(mt5: Any, results: List[Dict[str, Any]]) -> int:
@@ -1544,14 +1556,20 @@ def _execute_single_close(  # noqa: C901
         duration_seconds = int(close_observed_at_utc.timestamp() - open_epoch_utc)
 
     realized_pnl = validation._safe_float_attr(result, "profit", None) if filled_volume else None
-    if realized_pnl is None and filled_volume:
+    # Position-only history can describe a previous close, never this send's P&L.
+    if realized_pnl is None and filled_volume and any(
+        validation._safe_int_ticket(getattr(result, field, None)) for field in ("deal", "order")
+    ):
         history_deal = _resolve_closed_deal_from_history(
             mt5,
             result=result,
             position=position,
             closed_at_utc=close_observed_at_utc,
         )
-        if history_deal is not None:
+        if history_deal is not None and (
+            not hasattr(history_deal, "volume")
+            or math.isclose(validation._safe_float_attr(history_deal, "volume"), filled_volume, abs_tol=1e-12)
+        ):
             realized_pnl = validation._safe_float_attr(history_deal, "profit", None)
 
     pnl_price_delta = None

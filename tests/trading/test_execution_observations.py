@@ -167,6 +167,35 @@ def test_close_excludes_invalid_execution_prices_and_profits(invalid):
     assert result["price"] is result["pnl"] is result["pnl_price_delta"] is None
 
 
+@pytest.mark.parametrize("changes", [
+    {"ticket": 40}, {"order": 22}, {"symbol": "USDJPY"}, {"entry": 0}, {"type": 0},
+    {"entry": "timeout"}, {"position_id": 8, "position_by_id": 7}, {"volume": .05},
+    {"profit": True}, {"profit": float("inf")},
+])
+def test_unrelated_or_incomplete_exit_cannot_supply_realized_profit(changes):
+    broker = _broker(profit=None)
+    broker.history_deals_get.return_value = [SimpleNamespace(**{
+        "ticket": 41, "order": 23, "symbol": "EURUSD", "position_id": 7, "entry": 1, "type": 1,
+        "profit": 15., "volume": .1, **changes,
+    })]
+    result = _close(broker)
+    assert result["success"] is True and result["pnl"] is None
+
+
+def test_profit_needs_current_execution_identity_and_unambiguous_quantity():
+    broker = _broker(profit=None, deal=0, order=0)
+    rows = [SimpleNamespace(ticket=41, order=23, position_id=7, entry="DEAL_ENTRY_OUT", profit=0., volume=.1)]
+    broker.history_deals_get.return_value = rows
+    assert _close(broker)["pnl"] is None
+    broker.history_deals_get.assert_not_called()
+    broker.order_send.return_value.order = 23
+    assert _close(broker)["pnl"] == 0.
+    rows.append(SimpleNamespace(ticket=42, order=23, position_id=7, entry=1, profit=4.5))
+    assert _close(broker)["pnl"] is None
+    broker.order_send.return_value.deal = 41
+    assert _close(broker)["pnl"] == 0.
+
+
 def test_queued_market_order_cannot_auto_close_a_candidate_ticket(monkeypatch):
     broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.)])
     broker.order_send.return_value.retcode = 10008
