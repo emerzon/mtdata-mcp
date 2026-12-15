@@ -62,26 +62,28 @@ def _align_states_to_return_centroids(
     ):
         raise ValueError("State probabilities cannot be aligned to ensemble centroids.")
 
-    probability_array = np.nan_to_num(
-        probability_array,
-        nan=0.0,
-        posinf=0.0,
-        neginf=0.0,
-    )
-    probability_array = np.clip(probability_array, 0.0, None)
-    row_sums = np.sum(probability_array, axis=1, keepdims=True)
-    positive_rows = row_sums[:, 0] > 0.0
-    probability_array[positive_rows] /= row_sums[positive_rows]
-
     source_count = int(probability_array.shape[1])
+    # A broken posterior cannot be converted into a confident vote by
+    # discarding its bad cells. Only correct ordinary floating-point drift.
+    probability_array = probability_array.copy()
+    in_bounds = np.all((probability_array >= 0) & (probability_array <= 1), axis=1)
+    probability_array[~in_bounds] = 0.0
+    totals = probability_array.sum(axis=1)
+    valid_mask = (
+        (state_array >= 0)
+        & (state_array < source_count)
+        & np.isfinite(series_array)
+        & np.isclose(totals, 1.0, rtol=1e-6, atol=1e-9)
+    )
+    probability_array[~valid_mask] = 0.0
+    probability_array[valid_mask] /= totals[valid_mask, None]
     fallback_bins = np.rint(
         np.linspace(0, centroids.size - 1, source_count)
     ).astype(int)
     state_map: Dict[int, int] = {}
-    finite_series = np.isfinite(series_array)
     for source_state in range(source_count):
         observations = series_array[
-            (state_array == source_state) & finite_series
+            (state_array == source_state) & valid_mask
         ]
         source_centroid = (
             float(np.mean(observations))
@@ -96,15 +98,9 @@ def _align_states_to_return_centroids(
     for source_state, target_state in state_map.items():
         aligned_probabilities[:, target_state] += probability_array[:, source_state]
 
-    valid_mask = (
-        (state_array >= 0)
-        & (state_array < source_count)
-        & positive_rows
-    )
     aligned_states = np.full(state_array.size, -1, dtype=int)
     for source_state, target_state in state_map.items():
         aligned_states[valid_mask & (state_array == source_state)] = target_state
-    aligned_probabilities[~valid_mask] = 0.0
     return aligned_states, aligned_probabilities, valid_mask, state_map
 
 
@@ -192,6 +188,9 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
     for sr_info in sub_results:
         sm_name = sr_info["method"]
         sr = sr_info["result"]
+        if not isinstance(sr, dict) or sr.get("success") is False or sr.get("error"):
+            sub_errors.append(f"{sm_name}: unsuccessful method result")
+            continue
         status = str(sr.get("status") or "").strip().lower()
         current_regime = sr.get("current_regime")
         if not isinstance(current_regime, dict):
@@ -215,54 +214,33 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
             )
             continue
         series = sr.get("series", {})
+        if not isinstance(series, dict):
+            sub_errors.append(f"{sm_name}: invalid series")
+            continue
 
         raw_state = series.get("state", sr.get("state", []))
         raw_probs = series.get(
-            "state_probabilities", sr.get("state_probabilities", [])
+            "state_probabilities", sr.get("state_probabilities")
         )
-        if raw_state is None:
-            sub_errors.append(
-                f"{sm_name}: state series did not match the ensemble window"
-            )
-            continue
         try:
-            state_len = len(raw_state)
-        except TypeError:
-            sub_errors.append(
-                f"{sm_name}: state series did not match the ensemble window"
-            )
+            states = np.asarray(raw_state, dtype=float)
+            if states.ndim != 1 or not np.all(np.isfinite(states) & (states == np.floor(states))):
+                raise ValueError("invalid state IDs")
+            state_len = len(states)
+            if state_len == 0 or not 0 <= ref_len - state_len <= _ENSEMBLE_LEADING_PAD_MAX:
+                raise ValueError("state series did not match the ensemble window")
+            if np.any((states < -1) | (states >= ref_len)):
+                raise ValueError("state IDs outside the ensemble window")
+            st = np.pad(states.astype(int), (ref_len - state_len, 0), constant_values=-1)
+            if raw_probs is not None:
+                pr = np.asarray(raw_probs, dtype=float)
+                if pr.ndim != 2 or pr.shape[0] != state_len or pr.shape[1] < 1:
+                    raise ValueError("state probabilities were not a usable matrix")
+                pr = np.pad(pr, ((ref_len - state_len, 0), (0, 0)))
+        except (TypeError, ValueError, OverflowError) as exc:
+            sub_errors.append(f"{sm_name}: {exc}")
             continue
-        if state_len != ref_len:
-            pad = ref_len - state_len
-            if 0 < state_len < ref_len and pad <= _ENSEMBLE_LEADING_PAD_MAX:
-                raw_state = [-1] * pad + list(raw_state)
-                if raw_probs is not None:
-                    try:
-                        probs_len = len(raw_probs)
-                    except TypeError:
-                        probs_len = -1
-                    if probs_len == state_len:
-                        try:
-                            width = len(raw_probs[0]) if raw_probs else 0
-                        except TypeError:
-                            width = 0
-                        zero = [0.0] * width
-                        raw_probs = [zero] * pad + list(raw_probs)
-            else:
-                sub_errors.append(
-                    f"{sm_name}: state series did not match the ensemble window"
-                )
-                continue
-
-        st = np.asarray(raw_state, dtype=int)
-        if raw_probs is not None and len(raw_probs) == ref_len:
-            pr = np.asarray(raw_probs, dtype=float)
-            if pr.ndim != 2 or pr.shape[1] < 1:
-                sub_errors.append(
-                    f"{sm_name}: state probabilities were not a usable matrix"
-                )
-                continue
-        else:
+        if raw_probs is None:
             reported_params = sr.get("regime_params", {})
             reported_count = 0
             if isinstance(reported_params, dict):
@@ -283,7 +261,6 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
                     pr[i, s] = 1.0
 
         source_count = int(pr.shape[1])
-        sub_method_state_counts[sm_name] = source_count
         try:
             st, pr, valid_mask, state_map = (
                 _align_states_to_return_centroids(
@@ -299,6 +276,7 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         if not np.any(valid_mask):
             sub_errors.append(f"{sm_name}: no valid aligned state rows")
             continue
+        sub_method_state_counts[sm_name] = source_count
         state_arrays.append(st)
         prob_arrays.append(pr)
         prob_valid_masks.append(valid_mask)

@@ -1,0 +1,48 @@
+import numpy as np
+import pytest
+
+from mtdata.core.regime.ensemble import (
+    _aggregate_precomputed_ensemble,
+    _align_states_to_return_centroids,
+)
+
+
+def _aggregate(*series, voting="soft", minimum=1):
+    methods = ["hmm", "gmm", "clustering"][:len(series)]
+    return _aggregate_precomputed_ensemble(
+        symbol="S", timeframe="H1", target="return", x=np.array([-1., -1., 1., 1.]),
+        t_fmt=["a", "b", "c", "d"],
+        sub_results=[
+            {"method": method, "result": {"success": True, "series": data}}
+            for method, data in zip(methods, series, strict=True)
+        ],
+        sub_errors=[], requested_methods=methods, voting=voting, n_states_ens=2,
+        n_states_source="n_states", ens_auto_n_states=False, ens_auto_metrics={},
+        state_count_warnings=[], min_regime_bars_val=minimum, output="full",
+        lookback=4, include_series=True, max_regimes=10, aggregation_source="test",
+    )
+
+
+@pytest.mark.parametrize("bad", [
+    [float("nan"), 0.9], [float("inf"), 1], [-0.2, 1.2], [0.1, 0.2], [0, 0],
+])
+def test_invalid_probabilities_neither_vote_nor_distort_state_mapping(bad):
+    states, probs, valid, mapping = _align_states_to_return_centroids(
+        np.array([0, 0, 1]), np.array([[1, 0], bad, [0, 0.9999999]]),
+        np.array([-1., 100., 1.]), np.array([-1., 1.]),
+    )
+    assert mapping == {0: 0, 1: 1}
+    assert states.tolist() == [0, -1, 1]
+    assert valid.tolist() == [True, False, True]
+    assert probs.tolist() == [[1, 0], [0, 0], [0, 1]]
+
+
+@pytest.mark.parametrize("broken", [
+    {"state": [1, 0, 0.5, 1]}, {"state": [1, 1, 0, 0], "state_probabilities": [[0, 1]]},
+    {"state": [1, 1, 0, 0], "state_probabilities": [[0, 1], [0], [1], [0]]}, None,
+])
+def test_malformed_voter_is_excluded_without_losing_valid_peers(broken):
+    result = _aggregate(broken, {"state": [0, 0, 1, 1]})
+    assert result["ensemble_health"]["used_voters"] == ["gmm"]
+    assert result["ensemble_health"]["excluded_voters"] == ["hmm"]
+    assert result["series"]["state"] == [0, 0, 1, 1]
