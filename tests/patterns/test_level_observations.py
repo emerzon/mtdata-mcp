@@ -40,3 +40,13 @@ def test_latest_completed_pivot_uses_chronology_and_last_revision(broker, tool):
             result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z")
         assert calculate.call_args.kwargs["close_price"] == 100
     assert result["success"] is True
+
+
+def test_historical_confluence_does_not_depend_on_live_quote_access(broker):
+    broker.tick.side_effect = RuntimeError("offline")
+    with patch.object(pivot, "_resolve_reference_quote") as resolve:
+        result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z")
+    broker.tick.assert_not_called()
+    resolve.assert_not_called()
+    assert result["reference_price_source"] == "historical_window_close"
+    assert "reference_quote_as_of" not in result

@@ -956,15 +956,13 @@ def confluence_levels(  # noqa: C901
                     return {"error": err}
                 system_now_dt = datetime.now(timezone.utc)
                 system_now_ts = system_now_dt.timestamp()
-                tick = mt5.symbol_info_tick(symbol)
-                tick, live_reference_price, reference_quote_context = (
-                    _resolve_reference_quote(
-                        gateway,
-                        symbol,
-                        tick,
-                        now_epoch=system_now_ts,
+                tick = None
+                live_reference_price = None
+                reference_quote_context: Dict[str, Any] = {}
+                if historical_cutoff is None:
+                    tick, live_reference_price, reference_quote_context = _resolve_reference_quote(
+                        gateway, symbol, mt5.symbol_info_tick(symbol), now_epoch=system_now_ts,
                     )
-                )
                 pivot_cutoff_dt = historical_cutoff or system_now_dt
                 rates = _mt5_copy_rates_from(symbol, mt5_tf, pivot_cutoff_dt, 5)
 
@@ -1022,9 +1020,7 @@ def confluence_levels(  # noqa: C901
                 decay_half_life_bars=None if decay_half_life_bars is None else int(decay_half_life_bars),
             )
 
-            reference_price = (
-                None if historical_cutoff is not None else live_reference_price
-            )
+            reference_price = live_reference_price
             reference_price_source = (
                 "historical_window_close"
                 if historical_cutoff is not None
