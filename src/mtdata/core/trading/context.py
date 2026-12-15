@@ -204,6 +204,30 @@ def _normalize_nested_quote_time(quote: Dict[str, Any], *, compact: bool) -> Dic
     return normalized
 
 
+_CLOSED_SESSION_STATES = frozenset({
+    "closed", "disabled", "weekend_closed", "holiday_closed", "session_closed", "lunch_break",
+})
+
+
+def _current_opening_permission(status: Dict[str, Any]) -> Optional[bool]:
+    """Broker mode is a prerequisite, not evidence of current permission."""
+    state = str(status.get("status") or "").strip().lower()
+    current = [
+        status[key] for key in ("can_open_new_positions", "tradable_now", "now_tradable")
+        if key in status
+    ]
+    mode = status.get("trade_mode_allows_opening", True)
+    if (
+        state in _CLOSED_SESSION_STATES or state in {"close_only", "quote_not_live_ready"}
+        or status.get("is_session_open") is False or status.get("is_tradable") is False
+        or mode is False or any(value is False for value in current)
+    ):
+        return False
+    if state == "unknown" or mode is not True or not current or any(value is not True for value in current):
+        return None
+    return True
+
+
 def _build_trade_ready(
     account: Any,
     quote: Any,
@@ -256,16 +280,20 @@ def _build_trade_ready(
         blockers.append("quote_freshness_unknown")
 
     trade_mode_allows_opening = None
-    if not isinstance(tradability, dict) or tradability.get("error") not in (None, ""):
+    if (
+        not isinstance(tradability, dict) or tradability.get("error") not in (None, "")
+        or tradability.get("success", True) is not True
+    ):
         blockers.append("market_status_unavailable")
     else:
         trade_mode_allows_opening = tradability.get(
             "trade_mode_allows_opening",
             tradability.get("can_open_new_positions"),
         )
-        if trade_mode_allows_opening is False:
+        permission = _current_opening_permission(tradability)
+        if permission is False:
             blockers.append("market_not_open_for_new_positions")
-        elif trade_mode_allows_opening is not True:
+        elif permission is None:
             blockers.append("market_opening_status_unknown")
 
     deduped_blockers = list(dict.fromkeys(blockers))
@@ -316,20 +344,18 @@ def _trade_session_tradability(symbol: str) -> Dict[str, Any]:
         )
     except Exception as exc:
         return {"error": f"Unable to fetch market status: {exc}"}
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or not result:
         return {"error": "Unable to fetch market status: invalid response."}
     if result.get("error"):
         return {"error": str(result.get("error"))}
-    status = result.get("status")
-    is_session_open = (
-        None
-        if status in (None, "")
-        else str(status) not in {"weekend_closed", "closed", "disabled"}
-    )
-    now_tradable = result.get("tradable_now")
-    if now_tradable is None:
-        can_open = result.get("can_open_new_positions")
-        now_tradable = bool(result.get("is_tradable")) and can_open is True
+    if result.get("success", True) is not True:
+        return {"error": "Unable to fetch market status."}
+    status = str(result.get("status") or "").strip().lower()
+    is_session_open = None
+    if status in _CLOSED_SESSION_STATES:
+        is_session_open = False
+    elif status in {"open", "probably_open"}:
+        is_session_open = True
     out = {
         key: result[key]
         for key in (
@@ -344,7 +370,7 @@ def _trade_session_tradability(symbol: str) -> Dict[str, Any]:
         if key in result
     }
     out["is_session_open"] = is_session_open
-    out["now_tradable"] = bool(now_tradable)
+    out["now_tradable"] = _current_opening_permission(out)
     return out
 
 

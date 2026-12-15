@@ -57,3 +57,31 @@ def test_full_session_preserves_returned_counts_alongside_book_totals(monkeypatc
     assert result["open_positions"]["count"] == len(result["open_positions"]["items"]) == 1
     assert result["open_positions"]["total_count"] == 15
     assert result["other_positions_count"] == 2
+
+
+@pytest.mark.parametrize("status, session_open, current", [
+    ({"status": "holiday_closed"}, False, False),
+    ({"status": "session_closed"}, False, False),
+    ({"status": "quote_not_live_ready", "tradable_now": False}, None, False),
+    ({"status": "probably_open", "tradable_now": False, "can_open_new_positions": True}, True, False),
+    ({"status": "open", "tradable_now": True, "can_open_new_positions": False}, True, False),
+    ({"status": "unknown"}, None, None),
+    ({"tradable_now": "false"}, None, None),
+    ({"status": "trade_mode_allows_opening"}, None, None),
+    ({"status": "probably_open", "tradable_now": True, "can_open_new_positions": True}, True, True),
+])
+def test_current_session_permission_is_independent_of_broker_mode(monkeypatch, status, session_open, current):
+    monkeypatch.setattr(context, "_check_symbol_market_status", lambda *a, **kw: {
+        "trade_mode_allows_opening": True, "is_tradable": True, **status,
+    })
+    market = context._trade_session_tradability("BTCUSD")
+    assert market["is_session_open"] is session_open
+    assert market["now_tradable"] is current
+    ready = context._build_trade_ready(
+        {"execution_ready": True, "margin_free": 1000., "equity": 1000., "margin": 0.},
+        {"usable_for_live_trading": True, "data_stale": False},
+        market,
+    )
+    assert ready["trade_mode_allows_opening"] is True
+    assert ready["execution_preconditions_allow_open"] is (current is True)
+    assert ready["readiness_status"] == {True: "ready", False: "blocked", None: "unknown"}[current]
