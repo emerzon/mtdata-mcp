@@ -38,7 +38,6 @@ from ..utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_public_symbol,
-    symbol_price_digits,
     symbol_price_digits_optional,
 )
 from ..utils.pivot_points import (
@@ -564,13 +563,10 @@ def pivot_compute_points(  # noqa: C901
             period_start = float(src["time"]) if _has_field(src, "time") else float("nan")
             period_end = bar_close_epoch(period_start, timeframe)
 
-            digits = symbol_price_digits(_info_before) if _info_before is not None else 0
+            digits = symbol_price_digits_optional(_info_before)
 
             def _round_context(v: float) -> float:
-                try:
-                    return round(float(v), max(int(digits) + 2, 8))
-                except Exception:
-                    return float(v)
+                return float(v) if digits is None else round(float(v), max(digits + 2, 8))
 
             rng = H - L
             price_increment = _positive_float_attr(
@@ -578,8 +574,8 @@ def pivot_compute_points(  # noqa: C901
                 "trade_tick_size",
                 "point",
             )
-            if price_increment is None and digits >= 0:
-                price_increment = 10.0 ** (-int(digits))
+            if price_increment is None and digits is not None:
+                price_increment = 10.0 ** (-digits)
 
             def _degenerate_levels_info(levels: Dict[str, float]) -> Dict[str, Any]:
                 values = [
@@ -972,7 +968,6 @@ def confluence_levels(  # noqa: C901
             if any(not math.isfinite(value) for value in (high, low, close)):
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
-            digits = symbol_price_digits(info_before) if info_before is not None else 0
             price_increment = _positive_float_attr(info_before, "point")
             digits_value = symbol_price_digits_optional(info_before)
             if price_increment is None and digits_value is not None:
@@ -984,7 +979,7 @@ def confluence_levels(  # noqa: C901
                 high_price=high,
                 low_price=low,
                 close_price=close,
-                digits=digits,
+                digits=digits_value,
                 methods=requested_methods,
             )
             for method_info in pivot_methods:

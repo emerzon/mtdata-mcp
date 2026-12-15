@@ -156,3 +156,25 @@ def test_auto_scan_without_retests_still_has_history_and_a_reference_price():
     assert result["levels"] == []
     assert result["current_price"] == 102
     assert result["timeframes_analyzed"] == ["M15", "H1", "H4", "D1"]
+
+
+@pytest.mark.parametrize("digits", [None, False, 2.5, -1, 16])
+def test_unknown_precision_does_not_create_integer_pivots_or_false_doji(broker, digits):
+    broker.info.digits = digits
+    broker.info.point = broker.info.trade_tick_size = None
+    broker.rates.return_value = [{**BAR, "low": 99.8, "high": 100.4, "open": 100.1, "close": 100.2}]
+    result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", method="demark")
+    assert result["pivot"] == pytest.approx((2 * 100.4 + 99.8 + 100.2) / 4)
+    assert result.get("levels_degenerate") is not True
+    combined = pivot.confluence_levels.__wrapped__(
+        "TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z", pivot_method="demark", detail="full",
+    )
+    assert "price_precision" not in combined
+    assert any(row["price"] == pytest.approx(result["pivot"]) for row in combined["candidates"])
+
+
+def test_zero_digit_symbols_still_round_pivots_to_whole_units(broker):
+    broker.info.digits = 0
+    broker.rates.return_value = [{**BAR, "close": 101}]
+    result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1")
+    assert result["pivot"] == 100

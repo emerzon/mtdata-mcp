@@ -27,8 +27,8 @@ def latest_completed_pivot_bar(rates: Iterable[Any], timeframe: str, cutoff: flo
     return selected
 
 
-def _round_price(value: float, digits: int) -> float:
-    if digits < 0:
+def _round_price(value: float, digits: Optional[int]) -> float:
+    if digits is None or digits < 0:
         return float(value)
     rounded = round_finite(value, digits, on_invalid="passthrough")
     return float(rounded) if isinstance(rounded, (int, float)) and not isinstance(rounded, bool) else float(value)
@@ -41,7 +41,7 @@ def compute_pivot_method_levels(
     high_price: float,
     low_price: float,
     close_price: float,
-    digits: int = 6,
+    digits: Optional[int] = 6,
 ) -> Optional[Dict[str, Any]]:
     """Compute one supported pivot method from a completed OHLC bar."""
     name = str(method_name).lower().strip()
@@ -108,7 +108,7 @@ def compute_pivot_method_levels(
         # MT5 price inputs are quantized to the symbol's point. Treat values
         # within half a point as a doji so binary floating-point residue does
         # not select a directional DeMark branch.
-        point_tolerance = 0.5 * 10.0 ** (-max(0, int(digits)))
+        point_tolerance = 0.5 * 10.0 ** (-digits) if digits is not None and digits >= 0 else 0.0
         if math.isclose(close, open_, rel_tol=0.0, abs_tol=point_tolerance):
             x_value = high + low + 2 * close
         elif close < open_:
@@ -124,10 +124,10 @@ def compute_pivot_method_levels(
     else:
         return None
 
-    levels = {key: _round_price(value, int(digits)) for key, value in levels_raw.items()}
+    levels = {key: _round_price(value, digits) for key, value in levels_raw.items()}
     return {
         "method": name,
-        "pivot": _round_price(pivot, int(digits)),
+        "pivot": _round_price(pivot, digits),
         "levels": levels,
         "level_set": list(levels.keys()),
         **(
@@ -146,7 +146,7 @@ def compute_pivot_methods(
     high_price: float,
     low_price: float,
     close_price: float,
-    digits: int = 6,
+    digits: Optional[int] = 6,
     methods: Optional[Iterable[str]] = None,
 ) -> list[Dict[str, Any]]:
     """Compute all requested supported pivot methods."""
@@ -158,7 +158,7 @@ def compute_pivot_methods(
             high_price=high_price,
             low_price=low_price,
             close_price=close_price,
-            digits=int(digits),
+            digits=digits,
         )
         if method_info:
             out.append(method_info)
