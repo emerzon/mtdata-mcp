@@ -205,8 +205,12 @@ def _evaluate_price_change(spec: Dict[str, Any], market_data: Any) -> Optional[D
         "observed": observed,
     }
 
+def _activity_ticks(market_data: Any) -> List[Dict[str, Any]]:
+    return [tick for tick in (market_data or {}).get("ticks", []) if not tick.get("quote_snapshot")]
+
+
 def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks = list((market_data or {}).get("ticks", []))
+    ticks = _activity_ticks(market_data)
     if not ticks:
         return None
 
@@ -281,7 +285,7 @@ def _evaluate_spread_spike(spec: Dict[str, Any], market_data: Any) -> Optional[D
     }
 
 def _evaluate_tick_count_drought(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks = list((market_data or {}).get("ticks", []))
+    ticks = _activity_ticks(market_data)
     current_volume = _current_volume_metric(spec, ticks, source="tick_count")
     if current_volume is None:
         return None

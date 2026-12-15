@@ -92,7 +92,8 @@ def _refresh_market_state(
         if retention_error is not None:
             return retention_error
         state["ticks"] = trimmed
-        state["last_epoch"] = _tick_instant(trimmed[-1]) if trimmed else last_epoch
+        if ticks_or_error:
+            state["last_epoch"] = max(last_epoch, _tick_instant(ticks_or_error[-1]))
     return market_state
 
 def _market_symbols(watch_for: List[Dict[str, Any]]) -> List[str]:
@@ -260,8 +261,14 @@ def _merge_market_ticks(
     if not existing:
         merged: List[Dict[str, Any]] = list(new_ticks)
     else:
-        out = list(existing)
-        seen = {tuple(item["key"]) for item in existing}
+        # Replace temporary book snapshots when the actual history arrives.
+        # Snapshots may carry the same trade flags and volume as an older fill.
+        history_end = _tick_instant(new_ticks[-1]) if new_ticks else -math.inf
+        out = [
+            tick for tick in existing
+            if not tick.get("quote_snapshot") or _tick_instant(tick) > history_end
+        ]
+        seen = {tuple(item["key"]) for item in out}
         for tick in new_ticks:
             key = tuple(tick["key"])
             if key not in seen:

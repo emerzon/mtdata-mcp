@@ -105,3 +105,27 @@ def test_stale_live_quote_cannot_extend_history():
     assert loop._executable_quote_tick_from_live_row(
         quote, observed_at_utc=datetime.fromtimestamp(500, timezone.utc), last_tick={"epoch": 99},
     ) is None
+
+
+def test_live_snapshot_does_not_skip_delayed_trades_or_repeat_volume():
+    initial = {"time": 100, "bid": 10, "ask": 11, "volume": 2, "flags": 24}
+    latest = {**initial, "time": 103, "bid": 12, "ask": 13, "volume": 100}
+    observed = datetime.fromtimestamp(103, timezone.utc)
+    state = {"TEST": {"last_epoch": 100, "ticks": ticks._normalize_tick_rows([initial])}}
+
+    class Gateway:
+        def symbol_info_tick(self, symbol):
+            return latest
+
+        def copy_ticks_range(self, symbol, start, end, flags):
+            assert start.timestamp() <= 100
+            return [initial, {**initial, "time": 101}, latest]
+
+    kwargs = dict(gateway=Gateway(), market_state=state, market_specs=[{"symbol": "TEST"}],
+                  observed_at_utc=observed)
+    loop._reconcile_market_state_quotes(**kwargs)
+    assert state["TEST"]["ticks"][-1]["ask"] == 13
+    assert [row["volume"] for row in market._activity_ticks(state["TEST"])] == [2]
+    ticks._refresh_market_state(**kwargs)
+    assert [row["volume"] for row in market._activity_ticks(state["TEST"])] == [2, 2, 100]
+    assert len(state["TEST"]["ticks"]) == 3

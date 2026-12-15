@@ -1319,7 +1319,10 @@ def _executable_quote_tick_from_live_row(
             }
         ]
     )
-    return normalized[0] if normalized else None
+    if not normalized:
+        return None
+    normalized[0]["quote_snapshot"] = True
+    return normalized[0]
 
 
 def _reconcile_market_state_quotes(
@@ -1370,7 +1373,7 @@ def _reconcile_market_state_quotes(
             continue
         ticks.append(spliced)
         state["ticks"] = ticks
-        state["last_epoch"] = float(spliced["epoch"])
+        # Only the history stream may advance the copy_ticks_range cursor.
 
 def _quote_payload_from_row(row: Any) -> Dict[str, Any]:
     if row is None:
