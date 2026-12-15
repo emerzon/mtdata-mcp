@@ -24,12 +24,7 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
-from ..utils.coercion import (
-    coerce_finite_float,
-    exact_integer,
-    finite_real,
-    round_finite,
-)
+from ..utils.coercion import exact_integer, finite_real, round_finite
 from ..utils.freshness import (
     COMPLETED_BAR_FRESHNESS_KEYS,
     completed_bar_freshness_fields,
@@ -607,11 +602,11 @@ def pivot_compute_points(  # noqa: C901
             if src is None:
                 return {"error": "No completed bars available to compute pivot points"}
 
-            H = float(src["high"]) if _has_field(src, "high") else float("nan")
-            L = float(src["low"]) if _has_field(src, "low") else float("nan")
-            C = float(src["close"]) if _has_field(src, "close") else float("nan")
+            H = finite_real(src["high"]) if _has_field(src, "high") else None
+            L = finite_real(src["low"]) if _has_field(src, "low") else None
+            C = finite_real(src["close"]) if _has_field(src, "close") else None
             O = src["open"] if _has_field(src, "open") else None
-            if any(not math.isfinite(v) for v in (H, L, C)):
+            if H is None or L is None or C is None:
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
             period_start = float(src["time"]) if _has_field(src, "time") else float("nan")
@@ -1026,11 +1021,11 @@ def confluence_levels(  # noqa: C901
             if source_bar is None:
                 return {"error": "No completed bars available to compute pivot points"}
 
-            high = float(source_bar["high"]) if _has_field(source_bar, "high") else float("nan")
-            low = float(source_bar["low"]) if _has_field(source_bar, "low") else float("nan")
-            close = float(source_bar["close"]) if _has_field(source_bar, "close") else float("nan")
+            high = finite_real(source_bar["high"]) if _has_field(source_bar, "high") else None
+            low = finite_real(source_bar["low"]) if _has_field(source_bar, "low") else None
+            close = finite_real(source_bar["close"]) if _has_field(source_bar, "close") else None
             open_ = source_bar["open"] if _has_field(source_bar, "open") else None
-            if any(not math.isfinite(value) for value in (high, low, close)):
+            if high is None or low is None or close is None:
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
             price_increment = _positive_float_attr(info_before, "point")
@@ -1074,7 +1069,7 @@ def confluence_levels(  # noqa: C901
             period_start = float(source_bar["time"])
             pivot_close_epoch = bar_close_epoch(period_start, pivot_tf)
             sr_close_epochs = _support_resistance_close_epochs(sr_payload)
-            sr_current = coerce_finite_float(sr_payload.get("current_price"))
+            sr_current = finite_real(sr_payload.get("current_price"))
             if live_reference_price is not None:
                 reference_price = live_reference_price
                 reference_price_source = "live_tick_mid"

@@ -6,7 +6,7 @@ import math
 from typing import Any, Dict, Iterable, Optional
 
 from ..shared.schema import _PIVOT_METHODS
-from .coercion import coerce_finite_float, round_finite
+from .coercion import finite_real, round_finite
 from .time import bar_close_epoch
 
 
@@ -16,7 +16,7 @@ def latest_completed_pivot_bar(rates: Iterable[Any], timeframe: str, cutoff: flo
     latest = 0.0
     for row in rates:
         try:
-            opened = coerce_finite_float(row["time"])
+            opened = finite_real(row["time"])
         except (KeyError, ValueError, TypeError, IndexError):
             continue
         if opened is None or not latest <= opened <= cutoff:
@@ -46,10 +46,10 @@ def compute_pivot_method_levels(
 ) -> Optional[Dict[str, Any]]:
     """Compute one supported pivot method from a completed OHLC bar."""
     name = str(method_name).lower().strip()
-    high = float(high_price)
-    low = float(low_price)
-    close = float(close_price)
-    if any(not math.isfinite(v) for v in (high, low, close)):
+    high = finite_real(high_price)
+    low = finite_real(low_price)
+    close = finite_real(close_price)
+    if high is None or low is None or close is None:
         raise ValueError("Pivot calculation requires high, low, and close prices")
     if not low <= close <= high:
         raise ValueError("Pivot calculation requires low <= close <= high")
@@ -101,7 +101,7 @@ def compute_pivot_method_levels(
             "S2": pivot - range_value,
         }
     elif name == "demark":
-        open_ = coerce_finite_float(open_price)
+        open_ = finite_real(open_price)
         if open_ is None:
             raise ValueError("DeMark pivot calculation requires a finite open price")
         if not low <= open_ <= high:
@@ -125,6 +125,8 @@ def compute_pivot_method_levels(
     else:
         return None
 
+    if not all(math.isfinite(value) for value in levels_raw.values()):
+        raise ValueError("Pivot calculation produced non-finite levels")
     display_digits = digits if round_levels else None
     levels = {key: _round_price(value, display_digits) for key, value in levels_raw.items()}
     return {

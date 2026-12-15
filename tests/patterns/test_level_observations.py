@@ -84,7 +84,7 @@ def test_confluence_reports_resolved_quote_milliseconds(broker):
     assert result["reference_price_as_of"] == result["reference_quote_as_of"] == "2024-01-01T12:00:00.345Z"
 
 
-@pytest.mark.parametrize("bad_close", [float("nan"), 0, None])
+@pytest.mark.parametrize("bad_close", [float("nan"), 0, None, True])
 def test_confluence_fallback_uses_pivot_close_time_even_with_newer_structure(broker, bad_close):
     sr = {"current_price": bad_close, "structure_as_of": "2024-01-01T14:00:00Z"}
     with patch.object(pivot, "compute_support_resistance_payload", return_value=sr):
@@ -126,6 +126,19 @@ def test_inconsistent_bar_ranges_cannot_generate_pivot_levels(broker, prices):
         pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z"),
     ):
         assert "low <= close <= high" in result["error"]
+        assert "levels" not in result
+
+
+@pytest.mark.parametrize("field", ["high", "low", "close", "open", "time"])
+def test_boolean_observations_never_supply_pivot_inputs(broker, field):
+    broker.rates.return_value = [{**BAR, "open": 1, "high": 1, "low": 1, "close": 1, field: True}]
+    for result in (
+        pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", method="demark"),
+        pivot.confluence_levels.__wrapped__(
+            "TEST", pivot_timeframe="H1", pivot_method="demark", end="2024-01-01T13:00Z",
+        ),
+    ):
+        assert result["error"]
         assert "levels" not in result
 
 
