@@ -183,6 +183,16 @@ def test_constant_prices_do_not_produce_success_with_no_filtered_scenarios(portf
     assert result["error_code"] == "insufficient_data"
 
 
+def test_constant_bootstrap_prices_withhold_undefined_correlations(portfolio, monkeypatch):
+    bars = pd.DataFrame({"time": np.arange(200), "close": np.ones(200)})
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(method="bootstrap_historical", detail="full"), portfolio,
+    )
+    assert result["correlation"] == {"EURUSD": {"EURUSD": None}}
+    assert all(row["cvar"] == 0 for row in result["risk"])
+
+
 def test_unresolvable_ewma_decay_cannot_raise_or_substitute_an_unfiltered_model(portfolio):
     result = portfolio_risk.decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(ewma_half_life=1e100), portfolio,

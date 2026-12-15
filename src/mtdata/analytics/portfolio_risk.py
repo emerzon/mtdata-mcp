@@ -773,7 +773,11 @@ def decompose_portfolio_risk(  # noqa: C901
     weights = exposure_abs / scale if scale else exposure_abs
     if scale:
         weights /= weights.sum()
-    correlation = returns.corr()
+    if request.detail == "full":
+        correlation = returns.corr()
+        # Correlation is undefined for a constant series, including its own
+        # diagonal. Preserve the symbol but expose the missing estimate as null.
+        correlation = correlation.astype(object).where(np.isfinite(correlation), None)
     worst_historical = (np.expm1(returns) * sensitivity_vec).sum(axis=1)
     perfect_correlation = []
     for horizon in request.horizon_bars:
