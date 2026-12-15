@@ -1238,7 +1238,8 @@ def detect_candlestick_patterns(  # noqa: C901
             return {"error": "last_n_bars must be a positive integer."}
         if last_n_val <= 0:
             return {"error": "last_n_bars must be >= 1."}
-    visible_limit = last_n_val if last_n_val is not None else int(limit)
+    # A recency filter may narrow the requested lookback, never expose warmup bars.
+    visible_limit = min(int(limit), last_n_val) if last_n_val is not None else int(limit)
     start_index = 0
     if len(df) > visible_limit:
         start_index = int(len(df) - visible_limit)

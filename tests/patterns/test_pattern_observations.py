@@ -154,6 +154,30 @@ def test_latest_candle_uses_full_frame_before_top_k(all_modes, detail, end, acti
     assert _latest_bar_has_pattern(result) is active
 
 
+def test_oversized_recency_filter_does_not_expose_warmup_candles(monkeypatch):
+    from mtdata.patterns.candlestick import detect_candlestick_patterns
+    from tests.patterns.test_patterns_candlestick import _install_fake_aggregate_backend
+
+    _install_fake_aggregate_backend(monkeypatch, catalog=["doji"], signals={"doji": [100., 100.]})
+    result = detect_candlestick_patterns(
+        symbol="TEST", timeframe="H1", limit=1, last_n_bars=2,
+        min_gap=0, min_strength=0, robust_only=False, whitelist="doji", top_k=2,
+    )
+    assert result["index_frame_bars"] == 2
+    assert [r["end_index"] for r in result["data"]] == [1]
+
+
+@pytest.mark.parametrize("observed, window", [(150, 3), (2, 2)])
+def test_candlestick_status_reports_actual_filter_window(all_modes, observed, window):
+    all_modes.detect_candlestick_patterns.return_value = {
+        "candles": observed, "requested_lookback": 150,
+        "data": [{"pattern": "Hammer", "direction": "bullish", "confidence": .9}],
+    }
+    request = PatternsDetectRequest(symbol="TEST", mode="candlestick", lookback=150, last_n_bars=3, detail="summary")
+    result = run_patterns_detect(request, all_modes)
+    assert result["status_window_bars"] == result["effective_window"]["pattern_filter_bars"] == window
+
+
 def test_all_mode_failed_detectors_cannot_supply_highlights(all_modes):
     stale = {"name": "Triangle", "status": "forming", "confidence": 1., "bias": "bullish"}
     all_modes.detect_candlestick_patterns.return_value = {"success": False, "data": [stale]}

@@ -851,8 +851,10 @@ def _compact_patterns_payload(  # noqa: C901
     data_quality = _pattern_data_quality_summary(payload.get("warnings"))
     if data_quality:
         compact["data_quality"] = data_quality
+    effective_window = compact.get("effective_window")
     window_bars = (
-        compact.get("lookback")
+        (effective_window.get("pattern_filter_bars") if isinstance(effective_window, dict) else None)
+        or compact.get("lookback")
         or compact.get("requested_lookback")
         or compact.get("applied_last_n_bars")
         or payload.get("candles")
