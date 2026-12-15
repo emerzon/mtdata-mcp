@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -30,12 +29,14 @@ def _stabilized_rmse_weights(rmse: np.ndarray) -> Optional[np.ndarray]:
     rmse_arr = np.asarray(rmse, dtype=float).reshape(-1)
     if rmse_arr.size == 0 or not np.all(np.isfinite(rmse_arr)):
         return None
-    rmse_safe = np.maximum(rmse_arr, 1e-8)
-    scale = float(np.median(rmse_safe))
-    if not math.isfinite(scale) or scale <= 0.0:
-        scale = float(np.mean(rmse_safe))
-    scale = max(scale, 1e-8)
-    log_weights = -0.5 * np.square(rmse_safe / scale)
+    ordered = np.sort(rmse_arr)
+    lo, hi = ordered[(len(ordered) - 1) // 2], ordered[len(ordered) // 2]
+    scale = lo + (hi - lo) / 2
+    if scale == 0:
+        perfect = rmse_arr == 0
+        return perfect / perfect.sum()
+    with np.errstate(over="ignore"):
+        log_weights = -0.5 * np.square(rmse_arr / scale)
     log_weights = log_weights - float(np.max(log_weights))
     weights = np.exp(log_weights)
     total = float(np.sum(weights))
@@ -232,39 +233,29 @@ class EnsembleMethod(ForecastMethod):
                     f"Ensemble mode '{mode}' requires at least {required_rows} "
                     f"cross-validation rows; received {X_cv.shape[0]}"
                 )
+            # Compare all members against the same outcomes. Otherwise one
+            # model can improve its apparent score by missing difficult bars.
+            complete_mask = np.all(np.isfinite(X_cv), axis=1)
+            X_clean = X_cv[complete_mask]
+            y_clean = y_cv[complete_mask]
+            cv_rows = len(y_clean)
+            ensemble_meta["cv_rows_used"] = cv_rows
+            if cv_rows < required_rows:
+                incomplete = [name for name, count in zip(base_methods, cv_valid_per_method) if count < len(y_cv)]
+                raise ValueError(
+                    f"Ensemble lacks sufficient valid CV forecasts for: {', '.join(incomplete)}; "
+                    f"requires at least {required_rows} complete cross-validation rows; received {cv_rows}"
+                )
             if mode == 'rmse_weighted':
-                errors = X_cv - y_cv[:, None]
-                rmse = np.full(len(base_methods), np.nan, dtype=float)
-                valid_rmse_columns = np.any(np.isfinite(errors), axis=0)
-                if np.any(valid_rmse_columns):
-                    with np.errstate(invalid='ignore'):
-                        rmse[valid_rmse_columns] = np.sqrt(
-                            np.nanmean(np.square(errors[:, valid_rmse_columns]), axis=0)
-                        )
-                valid_rmse_mask = np.isfinite(rmse) & (cv_valid_per_method >= 3)
-                if not np.all(valid_rmse_mask):
-                    invalid_methods = [
-                        method_name
-                        for method_name, valid in zip(base_methods, valid_rmse_mask)
-                        if not valid
-                    ]
-                    raise ValueError(
-                        "RMSE-weighted ensemble lacks sufficient valid CV forecasts "
-                        "for: " + ", ".join(invalid_methods)
-                    )
+                with np.errstate(over="ignore", invalid="ignore"):
+                    errors = np.abs(X_clean - y_clean[:, None])
+                    scales = np.max(errors, axis=0)
+                    relative = errors / np.where(scales == 0, 1, scales)
+                    rmse = scales * np.sqrt(np.mean(relative**2, axis=0))
                 weights_vec = _stabilized_rmse_weights(rmse)
                 if weights_vec is None:
                     raise ValueError("RMSE-weighted ensemble could not derive finite weights")
             else:
-                complete_mask = np.all(np.isfinite(X_cv), axis=1)
-                X_clean = X_cv[complete_mask]
-                y_clean = y_cv[complete_mask]
-                if X_clean.shape[0] < required_rows:
-                    raise ValueError(
-                        "Stacking requires at least "
-                        f"{required_rows} complete cross-validation rows; "
-                        f"received {X_clean.shape[0]}"
-                    )
                 X_aug = np.column_stack([np.ones(X_clean.shape[0]), X_clean])
                 beta, *_ = np.linalg.lstsq(X_aug, y_clean, rcond=None)
                 ensemble_intercept = float(beta[0])

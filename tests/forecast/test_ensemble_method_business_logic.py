@@ -124,6 +124,31 @@ def test_ensemble_rejects_invalid_component_forecasts(components, invalid):
         )
 
 
+def test_intermittent_component_is_compared_on_shared_validation_anchors(components):
+    components({
+        "naive": lambda s, *_: [1000 if len(s) == 37 else 1],
+        "theta": lambda s, *_: [np.nan if len(s) == 37 else 1],
+    })
+    result = EnsembleMethod().forecast(
+        pd.Series(np.zeros(40)), 1, 1, {"methods": ["naive", "theta"], "mode": "rmse_weighted"},
+    )
+    assert result.metadata["cv_valid_per_method"] == [6, 5]
+    assert result.metadata["cv_total_rows"] == 6
+    assert result.metadata["cv_points_used"] == result.metadata["cv_rows_used"] == 5
+    assert result.metadata["cv_rmse"] == [1.0, 1.0]
+    assert result.metadata["weights"] == [0.5, 0.5]
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200, 7e307])
+def test_rmse_weighting_is_independent_of_target_units(components, scale):
+    components({"naive": lambda *_: [scale], "theta": lambda *_: [2 * scale]})
+    result = EnsembleMethod().forecast(
+        pd.Series(np.zeros(40)), 1, 1, {"methods": ["naive", "theta"], "mode": "rmse_weighted"},
+    )
+    np.testing.assert_allclose(np.array(result.metadata["cv_rmse"]) / scale, [1, 2])
+    assert result.metadata["weights"][0] == pytest.approx(1 / (1 + np.exp(-2 / 3)))
+
+
 @pytest.mark.parametrize("invalid", [[1, 2, 3], [True, 2], [[1, 2]]])
 def test_invalid_cv_path_cannot_train_weights_even_if_final_forecast_is_valid(components, invalid):
     components({"naive": _future_index, "bad": lambda s, h, p: invalid if len(s) < 40 else [1, 2]})
