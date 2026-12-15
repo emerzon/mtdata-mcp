@@ -53,3 +53,31 @@ def test_pending_preview_cannot_match_wrong_symbol_in_either_lookup(broker):
     result = execution._resolve_close_dry_run_target(ticket=7, symbol="EURUSD.m", target="pending", gateway=broker)
     assert result["error_code"] == "ticket_not_found"
     broker.order_send.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", [execution._cancel_pending, execution._close_positions])
+@pytest.mark.parametrize("bad_ticket", [7, "007", None, True, 7.1, 2**64])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_ambiguous_or_invalid_bulk_tickets_block_entire_batch_before_send(broker, operation, bad_ticket, dry_run):
+    rows = [_target(), _target(ticket=bad_ticket)]
+    broker.positions_get.return_value = broker.orders_get.return_value = rows
+    result = operation(dry_run=dry_run, gateway=broker)
+    assert result["error_code"] == "invalid_target_tickets"
+    broker.order_send.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", [
+    execution._cancel_pending, execution._close_positions, execution._modify_position, execution._modify_pending_order,
+])
+def test_fractional_ticket_never_selects_an_existing_trade(broker, operation):
+    result = operation(ticket=7.1, gateway=broker)
+    assert "Invalid ticket" in result["error"]
+    broker.positions_get.assert_not_called()
+    broker.orders_get.assert_not_called()
+
+
+def test_duplicate_refresh_rows_cannot_authorize_a_close(broker):
+    broker.positions_get.side_effect = [[_target()], [_target(), _target(type=1)]]
+    result = execution._close_positions(gateway=broker)
+    assert result["closed_count"] == 0
+    broker.order_send.assert_not_called()

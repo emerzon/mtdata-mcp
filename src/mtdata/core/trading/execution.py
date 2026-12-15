@@ -447,7 +447,9 @@ def _modify_position(  # noqa: C901
 
     def _modify_position():  # noqa: C901
         try:
-            ticket_id = int(ticket)
+            ticket_id = validation._safe_int_ticket(ticket)
+            if ticket_id is None:
+                return {"error": f"Invalid ticket {ticket!r}"}
             position, resolved_ticket, ticket_resolution = _resolve_open_position(
                 mt5,
                 ticket_candidates=[ticket_id],
@@ -798,7 +800,9 @@ def _modify_pending_order(  # noqa: C901
 
     def _modify_pending_order():  # noqa: C901
         try:
-            ticket_id = int(ticket)
+            ticket_id = validation._safe_int_ticket(ticket)
+            if ticket_id is None:
+                return {"error": f"Invalid ticket {ticket!r}"}
             order, resolved_ticket, ticket_resolution = _resolve_pending_order(
                 mt5,
                 ticket_candidates=[ticket_id],
@@ -1871,6 +1875,21 @@ def _cancel_pending_dry_run_preview(
     )
 
 
+def _validate_target_tickets(rows: Any) -> Optional[Dict[str, Any]]:
+    """A bulk snapshot must identify each target exactly once before any write."""
+    seen: set[int] = set()
+    for row in rows:
+        ticket = validation._safe_int_ticket(getattr(row, "ticket", None))
+        if ticket is None or ticket in seen:
+            return {
+                "success": False,
+                "error": "The broker snapshot contains missing, invalid, or duplicate target tickets.",
+                "error_code": "invalid_target_tickets",
+            }
+        seen.add(ticket)
+    return None
+
+
 def _close_positions(  # noqa: C901
     ticket: Optional[Union[int, str]] = None,
     symbol: Optional[str] = None,
@@ -1926,7 +1945,9 @@ def _close_positions(  # noqa: C901
             resolved_ticket = None
             ticket_resolution = None
             if ticket is not None:
-                t_int = int(ticket)
+                t_int = validation._safe_int_ticket(ticket)
+                if t_int is None:
+                    return {"error": f"Invalid ticket {ticket!r}"}
                 requested_ticket = t_int
                 position, resolved_ticket, ticket_resolution = _resolve_open_position(
                     mt5,
@@ -2033,6 +2054,9 @@ def _close_positions(  # noqa: C901
             if not to_close:
                 return {"message": "No positions matched criteria"}
 
+            ticket_error = _validate_target_tickets(to_close)
+            if ticket_error:
+                return ticket_error
             to_close = _sort_close_positions(to_close, close_priority, mt5)
 
             deviation_validated, deviation_error = validation._validate_deviation(deviation)
@@ -2079,31 +2103,23 @@ def _close_positions(  # noqa: C901
                     )
                     # Disappearing position is not a transport failure
                     continue
-                expected_ticket = validation._safe_int_ticket(
-                    getattr(position, "ticket", None)
-                )
-                refreshed_position = next(
-                    (
-                        candidate
-                        for candidate in fresh_positions
-                        if validation._safe_int_ticket(
-                            getattr(candidate, "ticket", None)
-                        )
-                        == expected_ticket
-                    ),
-                    None,
-                )
-                if refreshed_position is None:
+                expected_ticket = validation._safe_int_ticket(position.ticket)
+                matches = [
+                    candidate for candidate in fresh_positions
+                    if validation._safe_int_ticket(getattr(candidate, "ticket", None)) == expected_ticket
+                ]
+                if len(matches) != 1:
                     results.append(
                         {
                             "ticket": getattr(position, "ticket", None),
                             "error": (
-                                "Exact position ticket was not returned during "
+                                "Exact position ticket was not uniquely returned during "
                                 "pre-close refresh; close was not sent."
                             ),
                         }
                     )
                     continue
+                refreshed_position = matches[0]
                 if (
                     not matches_scope(refreshed_position)
                     or getattr(refreshed_position, "symbol", None) != getattr(position, "symbol", None)
@@ -2498,7 +2514,9 @@ def _cancel_pending(  # noqa: C901
                 return symbol_error
             # 1. Fetch orders based on criteria
             if ticket is not None:
-                t_int = int(ticket)
+                t_int = validation._safe_int_ticket(ticket)
+                if t_int is None:
+                    return {"error": f"Invalid ticket {ticket!r}"}
                 requested_ticket = t_int
                 order, resolved_ticket, ticket_resolution = _resolve_pending_order(
                     mt5,
@@ -2599,6 +2617,9 @@ def _cancel_pending(  # noqa: C901
                         )
                     return {"message": "No pending orders matched criteria"}
 
+            ticket_error = _validate_target_tickets(orders)
+            if ticket_error:
+                return ticket_error
             if dry_run:
                 return _cancel_pending_dry_run_preview(
                     list(orders),
