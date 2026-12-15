@@ -20,6 +20,8 @@ def test_history_timestamp_format_defaults_to_iso_utc() -> None:
 @pytest.mark.parametrize("method,params", [
     ("sma", "window=3.5"), ("ema", '{"alpha":true}'), ("ema", "lenght=3"),
     ("kalman", '{"params":{"q":1,"process_var":2}}'), ("sma", "columns=close,window=-1"),
+    ("kalman", '{"q":1,"params":{"process_var":2}}'), ("sma", '{"params":{},"unkown":5}'),
+    ("sma", '{"params":{"window":2,"window":3}}'), ("sma", '{"when":"post_ti","when":"pre_ti"}'),
 ])
 def test_history_returns_filter_configuration_errors_before_connecting(method, params):
     with (
@@ -33,6 +35,21 @@ def test_history_returns_filter_configuration_errors_before_connecting(method, p
     assert response.json()["error_code"] == "denoise_params_invalid"
     connect.assert_not_called()
     fetch.assert_not_called()
+
+
+def test_history_merges_flat_and_nested_tuning_without_losing_pipeline_controls():
+    with (
+        patch.object(mt5_connection, "_ensure_connection", return_value=True),
+        patch.object(web_api, "_fetch_candles_impl", return_value={"data": [{"time": 1.0}]}) as fetch,
+    ):
+        web_api.get_history(
+            symbol="TEST", denoise_method=" KAMA ",
+            denoise_params='{"window":7,"fast":3,"params":{"window":9},"suffix":"_ma","when":"pre_ti"}',
+        )
+    spec = fetch.call_args.kwargs["denoise"]
+    assert spec["params"] == {"window": 9, "fast": 3, "slow": 30}
+    assert spec["suffix"] == "_ma"
+    assert spec["when"] == "pre_ti"
 
 
 def test_history_uses_start_end_ohlcv_and_preserves_canonical_compact_shape() -> None:

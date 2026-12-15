@@ -14,7 +14,7 @@ from ..forecast.exceptions import ForecastError
 from ..forecast.forecast_methods import get_forecast_methods_payload
 from ..shared.constants import DEFAULT_ROW_LIMIT
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
-from ..utils.denoise import DenoiseCausalityError
+from ..utils.denoise import DenoiseCausalityError, split_denoise_companion_params
 from ..utils.mt5 import MT5ConnectionError
 from ..utils.utils import parse_kv_or_json
 from ._mcp_tools import shape_public_tool_output
@@ -26,9 +26,6 @@ from .web_api_errors import http_error, raise_tool_error
 
 logger = logging.getLogger(__name__)
 _MAX_DENOISE_PARAMS_CHARS = 4096
-_HISTORY_DENOISE_CONTROL_KEYS = frozenset(
-    {"columns", "when", "causality", "keep_original"}
-)
 
 
 def _raise_history_fetch_error(exc: Exception) -> NoReturn:
@@ -155,6 +152,8 @@ def _apply_history_denoise_controls(
     spec_input: Dict[str, Any],
     controls: Dict[str, Any],
 ) -> None:
+    if "suffix" in controls:
+        spec_input["suffix"] = controls["suffix"]
     if "columns" in controls:
         spec_input["columns"] = _history_denoise_columns(controls["columns"])
     if "when" in controls:
@@ -418,7 +417,7 @@ def get_history_response(  # noqa: C901
     gateway: Any,
     mt5_config: Any,
 ) -> Dict[str, Any]:
-    denoise_method_val = denoise_method.strip() if isinstance(denoise_method, str) else None
+    denoise_method_val = denoise_method.strip().lower() if isinstance(denoise_method, str) else None
     denoise_params_val = denoise_params if isinstance(denoise_params, str) else None
 
     denoise_spec: Optional[Dict[str, Any]] = None
@@ -469,19 +468,9 @@ def get_history_response(  # noqa: C901
                     details={"max_chars": _MAX_DENOISE_PARAMS_CHARS},
                 )
             stripped_params = denoise_params_val.strip()
-            if stripped_params.startswith(("{", "[")):
-                try:
-                    decoded = json.loads(stripped_params)
-                except (TypeError, ValueError):
-                    decoded = None
-                if not isinstance(decoded, dict):
-                    raise http_error(
-                        400,
-                        "denoise_params must be a JSON object or key=value pairs.",
-                        code="denoise_params_invalid",
-                        operation="get_history",
-                    )
             try:
+                if stripped_params.startswith("["):
+                    raise ValueError("denoise_params must be a JSON object or key=value pairs.")
                 payload = parse_kv_or_json(stripped_params)
             except ValueError as exc:
                 raise http_error(
@@ -490,22 +479,17 @@ def get_history_response(  # noqa: C901
                     code="denoise_params_invalid",
                     operation="get_history",
                 ) from exc
-            if not payload and stripped_params != "{}":
+            if not payload and not stripped_params.startswith("{"):
                 raise http_error(
                     400,
                     "denoise_params must be a JSON object or key=value pairs.",
                     code="denoise_params_invalid",
                     operation="get_history",
                 )
-            if "params" in payload:
-                spec_input["params"] = _history_denoise_params_dict(payload.pop("params"))
-            else:
-                spec_input["params"] = {
-                    key: value
-                    for key, value in payload.items()
-                    if key not in _HISTORY_DENOISE_CONTROL_KEYS
-                }
-            _apply_history_denoise_controls(spec_input, payload)
+            nested = _history_denoise_params_dict(payload.pop("params", None))
+            controls, flat = split_denoise_companion_params(payload)
+            spec_input["params"] = {**flat, **nested}
+            _apply_history_denoise_controls(spec_input, controls)
         try:
             denoise_spec = normalize_denoise_spec(spec_input, default_when="pre_ti")
         except DenoiseCausalityError as exc:
