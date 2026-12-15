@@ -1065,7 +1065,9 @@ def lookup_trade_ticket_history(ticket: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(items, list) or not items:
             return None
         rows = [row for row in items if isinstance(row, dict)]
-        return rows[-1] if rows else None
+        if not rows:
+            return None
+        return rows[-1] if result.get("order") == "asc" else rows[0]
 
     def _time_label(row: Dict[str, Any], *keys: str) -> Optional[str]:
         for key in keys:
@@ -1085,10 +1087,14 @@ def lookup_trade_ticket_history(ticket: Any) -> Optional[Dict[str, Any]]:
     deal_row = _latest_row(deals)
     if deal_row is not None:
         symbol = str(deal_row.get("symbol") or "").strip()
-        type_label = str(deal_row.get("type") or "position").strip()
-        time_label = _time_label(deal_row, "time", "time_done", "time_setup")
+        type_label = str(deal_row.get("position_side") or deal_row.get("type") or "").strip()
+        time_label = _time_label(deal_row, "fill_time", "time", "time_done", "time_setup")
         reason_label = str(deal_row.get("reason") or "").strip()
-        message = f"Ticket {ticket_text} was a {type_label} position that has already been closed"
+        if _is_exit_deal_row(deal_row) and not _trade_journal_is_reversal(deal_row):
+            label = f"{type_label} position" if type_label else "position"
+            message = f"Ticket {ticket_text} was a {label} that has already been closed"
+        else:
+            message = f"Ticket {ticket_text} was not found among open positions. Latest recorded deal"
         if symbol:
             message += f" on {symbol}"
         if time_label:
@@ -1114,12 +1120,11 @@ def lookup_trade_ticket_history(ticket: Any) -> Optional[Dict[str, Any]]:
     order_row = _latest_row(orders)
     if order_row is not None:
         symbol = str(order_row.get("symbol") or "").strip()
-        type_label = str(order_row.get("type") or "order").strip()
+        type_label = str(order_row.get("order_type") or order_row.get("type") or "").strip()
         state_label = str(order_row.get("state") or "completed").strip()
-        time_label = _time_label(order_row, "time_done", "time_setup", "time")
-        message = (
-            f"Ticket {ticket_text} was a {type_label} order that was {state_label}"
-        )
+        time_label = _time_label(order_row, "done_time", "time_done", "placed_time", "time_setup", "time")
+        label = f"{type_label} order" if type_label else "order"
+        message = f"Ticket {ticket_text}: {label} was {state_label}"
         if symbol:
             message += f" on {symbol}"
         if time_label:
