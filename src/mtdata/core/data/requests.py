@@ -433,8 +433,9 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
         None,
         description=(
             "Opaque continuation cursor returned by a previous candle range "
-            "query. Reuse it with the same symbol, timeframe, start, end, and "
-            "selection values. first_n continues forward; last_n continues "
+            "query. Reuse it with the same symbol, timeframe, start, and end. "
+            "Omit selection to inherit the previous direction, or repeat it. "
+            "first_n continues forward; last_n continues "
             "backward. Each page remains in ascending time order."
         ),
     )

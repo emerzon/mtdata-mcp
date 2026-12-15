@@ -74,8 +74,9 @@ def test_reverse_calendar_page_resumes_at_first_retained_open(timeframe):
     # subtraction from the row. End filtering uses the actual calendar close.
     first_open = "2026-05-04T00:00:00+03:00"
     cursor = _next_candle_cursor(request, {"time": first_open}, offset=2)
-    boundary, offset = _decode_candle_cursor(cursor, request)
+    selection, boundary, offset = _decode_candle_cursor(cursor, request)
 
+    assert selection == "last_n"
     assert boundary == "2026-05-03T21:00:00.000000Z"
     assert offset == 2
 
@@ -100,6 +101,7 @@ def test_candle_cursor_rejects_changed_selection_before_fetch():
     {"offset": True}, {"offset": 1.5}, {"offset": "3"}, {"offset": 0},
     {"resume_start": "now"}, {"resume_start": "2025-02-29T00:00:00.000000Z"},
     {"resume_start": "2025-01-02"},
+    {"resume_end": "2025-01-02T00:00:00.000000Z"}, {"selection": ["first_n"]},
 ])
 def test_bad_candle_cursor_is_rejected_before_connection(change):
     bounds = dict(symbol="TEST", timeframe="H1", start="2025-01-01", end="2025-01-02")
@@ -111,6 +113,30 @@ def test_bad_candle_cursor_is_rejected_before_connection(change):
         fetch_candles_impl=lambda **kwargs: pytest.fail("unexpected provider call"),
     )
     assert result["error_code"] == "data_fetch_candles_invalid_cursor"
+
+
+def test_legacy_reverse_candle_cursor_retains_direction_when_selection_is_omitted():
+    bounds = dict(symbol="TEST", timeframe="H1", start="2025-01-01", end="2025-01-02")
+    cursor = encode_continuation_cursor(dict(
+        v=1, **bounds, selection="last_n", resume_end="2025-01-01T03:00:00.000000Z", offset=2,
+    ))
+
+    def fetch(**kwargs):
+        assert kwargs["range_selection"] == "last_n"
+        assert kwargs["end"] == "2025-01-01T03:00:00.000000Z"
+        return {
+            "success": True, "data": [{"time": f"2025-01-01T0{i}:00:00Z"} for i in range(3)],
+            "meta": {"diagnostics": {"query": {"mode": "range"}}},
+        }
+
+    result = run_data_fetch_candles(
+        DataFetchCandlesRequest(**bounds, limit=2, cursor=cursor),
+        gateway=SimpleNamespace(ensure_connection=lambda: None),
+        fetch_candles_impl=fetch,
+    )
+    assert result["data"][0]["time"] == "2025-01-01T01:00:00Z"
+    assert result["pagination"]["continuation_direction"] == "reverse"
+    assert result["pagination"]["offset"] == 2
 
 
 @pytest.fixture

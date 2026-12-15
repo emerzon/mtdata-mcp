@@ -277,7 +277,8 @@ def _run_data_fetch_candles_impl(
                 ),
             )
         try:
-            resume_boundary, page_offset = _decode_candle_cursor(request.cursor, request)
+            selection, resume_boundary, page_offset = _decode_candle_cursor(request.cursor, request)
+            request = request.model_copy(update={"selection": selection})
             if selection == "first_n":
                 fetch_start = resume_boundary
             else:
@@ -1371,7 +1372,7 @@ def _cursor_instant(value: Any, field: str) -> datetime:
 def _decode_candle_cursor(
     cursor: str,
     request: DataFetchCandlesRequest,
-) -> tuple[str, int]:
+) -> tuple[str, str, int]:
     decoded = decode_continuation_cursor(
         cursor,
         invalid_message="cursor is not a valid candle continuation token",
@@ -1386,15 +1387,19 @@ def _decode_candle_cursor(
     ):
         if decoded.get(key) != expected:
             raise ValueError(f"cursor does not match the request {key}")
-    selection = request.selection or ("first_n" if request.start else "last_n")
-    if decoded.get("selection") != selection:
+    selection = decoded.get("selection")
+    if selection not in ("first_n", "last_n") or (selection == "first_n" and not request.start):
+        raise ValueError("cursor has an invalid candle selection direction")
+    if request.selection is not None and request.selection != selection:
         raise ValueError("cursor does not match the request selection direction")
+    if ("resume_end" if selection == "first_n" else "resume_start") in decoded:
+        raise ValueError("cursor has contradictory candle resume boundaries")
     resume_boundary = decoded.get("resume_start" if selection == "first_n" else "resume_end")
     _cursor_instant(resume_boundary, "candle resume boundary")
     offset = decoded.get("offset")
     if type(offset) is not int or offset <= 0:
         raise ValueError("cursor has an invalid candle page offset")
-    return resume_boundary, offset
+    return selection, resume_boundary, offset
 
 
 def _next_candle_cursor(
