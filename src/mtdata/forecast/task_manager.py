@@ -1440,14 +1440,15 @@ class TaskManager:
         }
 
     def wait_for_status(self, task_id: str, timeout_seconds: float = 30.0, poll_interval: float = 0.25) -> Optional[TrainingTask]:
-        deadline = time.time() + max(0.0, float(timeout_seconds))
+        deadline = time.monotonic() + max(0.0, float(timeout_seconds))
         while True:
             task = self.get_status(task_id)
             if task is None:
                 return None
-            if task.status in _TERMINAL_STATUSES or time.time() >= deadline:
+            remaining = deadline - time.monotonic()
+            if task.status in _TERMINAL_STATUSES or remaining <= 0:
                 return task
-            time.sleep(max(0.05, float(poll_interval)))
+            time.sleep(min(remaining, max(0.05, float(poll_interval))))
 
     def cancel(self, task_id: str) -> Dict[str, Any]:
         task = self.get_status(task_id)
