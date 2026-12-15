@@ -44,6 +44,36 @@ def test_market_status_counts_permissions_before_compaction(monkeypatch, detail)
     assert result["failed_count"] == 1
 
 
+def test_status_retains_healthy_symbols_when_another_lookup_raises(monkeypatch):
+    def status(symbol, **kwargs):
+        if symbol == "bad":
+            raise RuntimeError("terminal read failed")
+        return {"symbol": symbol, "can_open_new_positions": True}
+
+    monkeypatch.setattr(market_status, "_check_symbol_market_status", status)
+    result = market_status._check_symbol_market_status_batch(
+        ["bad", "ok"], detail="compact", timezone_display="utc", gateway=object(),
+    )
+    assert result["partial_failure"] and result["can_open_count"] == 1
+    assert result["failed_items"][0]["symbol"] == "bad"
+
+
+@pytest.mark.parametrize("partial, allow", [(True, True), (True, False), (False, True)])
+def test_venue_outages_cannot_prove_global_closure(monkeypatch, partial, allow):
+    def status(venue, now):
+        if not partial or venue == "NYSE":
+            raise RuntimeError("calendar unavailable")
+        return {"venue": venue, "status": "closed", "reason": "weekend"}
+
+    monkeypatch.setattr(market_status, "_check_market_status", status)
+    monkeypatch.setattr(market_status, "_get_upcoming_holidays", lambda _: [])
+    result = unwrap(market_status.market_status)(region="us", allow_partial=allow)
+    assert result["success"] is (partial and allow)
+    assert result["partial_failure"] is partial
+    assert result["failed_count"] == (1 if partial else 2)
+    assert "global_status" not in result
+
+
 @pytest.mark.parametrize("detail", ["compact", "full"])
 @pytest.mark.parametrize("future_cached_quote", [False, True])
 def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, future_cached_quote):

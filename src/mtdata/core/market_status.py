@@ -1370,14 +1370,19 @@ def _check_symbol_market_status_batch(
     errors: List[Dict[str, Any]] = []
     can_open_count = cannot_open_count = 0
     for symbol in symbols:
-        result = _check_symbol_market_status(
-            symbol,
-            detail=detail,
-            timezone_display=timezone_display,
-            gateway=mt5_gateway,
-        )
-        if result.get("error"):
-            failure = {"symbol": symbol, "error": result.get("error")}
+        try:
+            result = _check_symbol_market_status(
+                symbol,
+                detail=detail,
+                timezone_display=timezone_display,
+                gateway=mt5_gateway,
+            )
+        except Exception as exc:
+            result = build_error_payload(
+                str(exc) or "Symbol lookup failed.", code="symbol_status_failed", operation="market_status",
+            )
+        if result.get("error") or result.get("success") is False:
+            failure = {"symbol": symbol, "error": result.get("error") or "Symbol lookup failed."}
             if result.get("error_code") not in (None, ""):
                 failure["error_code"] = result["error_code"]
             errors.append(failure)
@@ -1456,6 +1461,22 @@ def _check_symbol_market_status_batch(
     return payload
 
 
+def _venue_failure_fields(succeeded: int, failed: int, *, allow_partial: bool) -> Dict[str, Any]:
+    if not failed:
+        return {}
+    fields = {
+        "partial_failure": bool(succeeded), "failed_count": failed,
+        "succeeded_count": succeeded, "requested_count": succeeded + failed,
+    }
+    if not succeeded or not allow_partial:
+        fields.update(build_error_payload(
+            "Market status was incomplete." if succeeded else "Market status failed for all requested venues.",
+            code="market_status_partial_failure" if succeeded else "market_status_all_venues_failed",
+            operation="market_status",
+        ))
+    return fields
+
+
 def _market_status_symbol_mode_warnings(
     *,
     region: Any,
@@ -1502,9 +1523,8 @@ def market_status(  # noqa: C901
         concise view without per-market messages or upcoming holiday details;
         `full` preserves them.
     allow_partial : bool, optional
-        For comma-separated symbol batches, keep usable rows when some symbols
-        fail. Explicit lists default permissive. Set false to return
-        `success=false` unless every symbol succeeds.
+        For symbol or venue batches, keep usable rows when some lookups fail.
+        Set false to return `success=false` unless every lookup succeeds.
 
     Returns
     -------
@@ -1757,7 +1777,9 @@ def market_status(  # noqa: C901
                 reason_counts[reason] = reason_counts.get(reason, 0) + 1
 
         global_status = None
-        if results and status_counts["closed"] == len(results) and reason_counts.get("weekend") == len(results):
+        if errors:
+            summary_messages.append(f"{len(errors)} venue(s) unavailable")
+        elif results and status_counts["closed"] == len(results) and reason_counts.get("weekend") == len(results):
             global_status = "weekend"
 
         # Get upcoming holidays impacting these markets
@@ -1834,6 +1856,7 @@ def market_status(  # noqa: C901
             "upcoming_holidays": upcoming_holidays if upcoming_holidays else None,
             "errors": errors if errors else None,
         }
+        payload.update(_venue_failure_fields(len(results), len(errors), allow_partial=allow_partial))
         if reason_counts:
             payload["closed_reason_counts"] = reason_counts
         if global_status:
