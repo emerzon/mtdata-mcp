@@ -679,10 +679,11 @@ def seasonality_detect(
             rows.append(row)
         rows.sort(key=lambda row: (-float(row["score"]), int(row["period_bars"])))
         rows = rows[: int(top_n)]
+        observed_times = frame.loc[series.index, "time"]
         for row in rows:
             row["quality_statistic"] = row["score"] = round(row["score"], 6)
             row.update(_seasonality_period_context(
-                row["period_bars"], timeframe, observed_times=frame.get("time"),
+                row["period_bars"], timeframe, observed_times=observed_times,
             ))
         out: Dict[str, Any] = {
             "success": True,

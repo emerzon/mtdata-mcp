@@ -52,3 +52,18 @@ def test_seasonality_limit_only_truncates_ranked_candidates():
     assert first["items"] == ten["items"][:1]
     assert first["dominant_period_bars"] == ten["dominant_period_bars"]
     assert first["detection_status"] == ten["detection_status"]
+
+
+def test_seasonal_durations_exclude_the_baseline_close():
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(121) * 3600,
+        "close": 100 + np.sin(np.arange(121) * np.pi / 6),
+    })
+    frame.loc[0, "time"] -= 2 * 86400
+    with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
+        diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
+    ):
+        result = diagnostics.seasonality_detect.__wrapped__("TEST", target="close")
+    lag = result["items"][0]["period_duration_observed_range"]
+    assert lag["pairs"] == 120 - 12
+    assert lag["min_seconds"] == lag["max_seconds"] == 12 * 3600
