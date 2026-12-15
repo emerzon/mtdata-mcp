@@ -44,7 +44,7 @@ from .finviz.dates import (
     parse_finviz_datetime,
     parse_finviz_publication_date,
 )
-from .finviz.utils import finviz_percent_value
+from .finviz.utils import finviz_calendar_impact, finviz_percent_value
 from .news_embeddings import get_news_embedding_service
 from .news_service import get_mt5_news
 from .news_text import normalize_news_text
@@ -2037,12 +2037,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                 release = _safe_text(item.get("event")) or "Economic event"
                 raw_event_for = _safe_text(item.get("ticker"))
                 event_for = _normalize_event_for(raw_event_for)
-                raw_importance = item.get("importance")
-                impact = {
-                    1: "low",
-                    2: "medium",
-                    3: "high",
-                }.get(raw_importance if isinstance(raw_importance, int) else None, "")
+                impact = finviz_calendar_impact(item.get("importance")) or ""
                 scheduled_at = parse_finviz_datetime(item.get("date"), allow_fuzzy=True)
                 timestamp_precision = (
                     "date_only"

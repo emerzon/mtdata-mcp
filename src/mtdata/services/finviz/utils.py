@@ -1,6 +1,13 @@
 """Utility helpers for Finviz service."""
 import math
+import re
 from typing import Any, Dict, List, Optional
+
+
+def finviz_calendar_impact(value: Any) -> Optional[str]:
+    """Interpret only the three exact provider importance levels."""
+    match = re.fullmatch(r"([123])(?:\.0+)?", str(value).strip())
+    return {"1": "low", "2": "medium", "3": "high"}[match[1]] if match else None
 
 
 def to_float_or_none(value: Any) -> Optional[float]:

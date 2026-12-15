@@ -48,7 +48,11 @@ from mtdata.services.finviz.dates import (
     parse_finviz_date_only_token,
     parse_finviz_earnings_date,
 )
-from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
+from mtdata.services.finviz.utils import (
+    finviz_calendar_impact,
+    finviz_percent_value,
+    to_float_or_none,
+)
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import (
     normalize_output_detail,
@@ -223,11 +227,6 @@ _FINVIZ_CALENDAR_STANDARD_FIELDS = (
     "impact",
     "provider_conflicts",
 )
-_FINVIZ_CALENDAR_IMPORTANCE_LABELS = {
-    1: "low",
-    2: "medium",
-    3: "high",
-}
 
 
 def _normalize_finviz_earnings_rows(
@@ -507,20 +506,13 @@ def _normalize_finviz_earnings_calendar_time(item: Dict[str, Any]) -> Dict[str, 
     return normalized
 
 
-def _finviz_calendar_importance_label(value: Any) -> Optional[str]:
-    try:
-        importance = int(value)
-    except (TypeError, ValueError):
-        return None
-    return _FINVIZ_CALENDAR_IMPORTANCE_LABELS.get(importance)
-
-
 def _add_finviz_calendar_impact_label(item: Dict[str, Any]) -> Dict[str, Any]:
     normalized = dict(item)
-    if normalized.get("impact") in (None, ""):
-        impact = _finviz_calendar_importance_label(normalized.get("importance"))
-        if impact is not None:
-            normalized["impact"] = impact
+    impact = finviz_calendar_impact(normalized.get("importance"))
+    if impact is None and "importance" in normalized:
+        normalized["importance"] = None
+    if normalized.get("impact") in (None, "") and impact is not None:
+        normalized["impact"] = impact
     return normalized
 
 

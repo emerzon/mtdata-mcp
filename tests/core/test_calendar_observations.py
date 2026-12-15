@@ -7,6 +7,7 @@ from mtdata.core.finviz.calendar import (
     run_finviz_calendar,
 )
 from mtdata.services.finviz.api import get_economic_calendar
+from mtdata.services.unified_news import FinvizNewsSource
 
 
 def test_economic_filters_apply_to_the_full_period_before_local_paging(monkeypatch):
@@ -108,3 +109,23 @@ def test_upcoming_distinguishes_zero_actuals_from_missing_and_elapsed_events():
     rows.append({"event": "Upcoming", "date": "2099-01-05T16:00:00Z", "actual": "-"})
     upcoming = _normalize_finviz_calendar_payload({"items": rows}, **args)
     assert [item["event"] for item in upcoming["items"]] == ["Upcoming"]
+
+
+def test_calendar_and_news_require_exact_provider_importance_levels(monkeypatch):
+    items = [
+        {"event": f"Event {i}", "date": "2026-01-05T13:00:00Z", "importance": value}
+        for i, value in enumerate(["3", 3.0, 3.9, True, float("inf")])
+    ]
+    monkeypatch.setattr(
+        "mtdata.services.finviz.api._fetch_finviz_economic_calendar_items", lambda **kw: items,
+    )
+    filtered = run_finviz_calendar(start="2026-01-05", end="2026-01-05", impact="high")
+    assert [item["event"] for item in filtered["items"]] == ["Event 0", "Event 1"]
+    full = _normalize_finviz_calendar_payload({"items": items}, detail="full")
+    json.dumps(full, allow_nan=False)
+    monkeypatch.setattr("mtdata.services.unified_news.get_economic_calendar",
+                        lambda **kw: {"success": True, "items": items})
+    events = FinvizNewsSource().fetch_calendar_candidates(20)
+    expected = ["high", "high", None, None, None]
+    assert [item.get("impact") for item in full["items"]] == expected
+    assert [item.to_dict().get("impact") for item in events] == expected

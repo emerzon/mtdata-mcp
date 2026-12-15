@@ -34,6 +34,7 @@ from .utils import (
     apply_finvizfinance_timeout_patch,
     crypto_day_week_identical,
     crypto_price_display,
+    finviz_calendar_impact,
 )
 
 # Private alias keeps existing tests/call sites patchable.
@@ -1361,13 +1362,10 @@ def get_economic_calendar(
         )
 
         if impact_levels is not None:
-            impact_values = {
-                {"low": 1, "medium": 2, "high": 3}[level] for level in impact_levels
-            }
             events = [
                 e
                 for e in events
-                if _calendar_importance_value(e.get("importance")) in impact_values
+                if finviz_calendar_impact(e.get("importance")) in impact_levels
             ]
 
         events.sort(
@@ -1582,13 +1580,6 @@ def _filter_calendar_events_by_date(
             filtered.append(event)
 
     return filtered
-
-
-def _calendar_importance_value(value: Any) -> Optional[int]:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _fetch_finviz_economic_calendar_items(date_from: str, date_to: str) -> List[Dict[str, Any]]:
