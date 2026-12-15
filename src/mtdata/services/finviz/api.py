@@ -1304,14 +1304,13 @@ def _deduplicate_calendar_events(
 
 
 def get_economic_calendar(
-    limit: int = 100,
+    limit: Optional[int] = 100,
     page: int = 1,
     impact: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Get Finviz economic calendar (macro releases)."""
-    safe_limit, safe_page = _sanitize_pagination(limit, page)
+    """Get macro releases. Use limit=None for local filtering before paging."""
 
     impact_levels: Optional[list[str]] = None
     if impact is not None:
@@ -1379,6 +1378,10 @@ def get_economic_calendar(
         )
 
         total = len(events)
+        if limit is None:
+            safe_limit, safe_page = max(1, total), 1
+        else:
+            safe_limit, safe_page = _sanitize_pagination(limit, page)
         start_idx = (safe_page - 1) * safe_limit
         end_idx = start_idx + safe_limit
         items_list = events[start_idx:end_idx]

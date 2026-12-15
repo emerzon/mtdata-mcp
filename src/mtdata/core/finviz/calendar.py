@@ -1452,15 +1452,15 @@ def _normalize_finviz_calendar_payload(
         out["row_key"] = "items"
         if country_code_filter:
             out["country_filter"] = str(country_code_filter).upper()
-        if out["count"] == 0:
+        if out["count"] == 0 and filtered_total and source_is_unpaged:
+            out["message"] = f"Page {page} is beyond the {filtered_total} matching calendar rows."
+        elif out["count"] == 0:
             _apply_finviz_calendar_empty_hint(
                 out,
                 calendar_type=calendar_type,
                 upcoming_only=upcoming_only,
                 filtered_released_count=filtered_released_count,
             )
-    if country_code_filter:
-        out["country_filter"] = str(country_code_filter).upper()
     if upcoming_only:
         out["upcoming_only"] = True
         out["sort"] = "scheduled_time_ascending"
@@ -1609,7 +1609,7 @@ def run_finviz_calendar(
         payload = _normalize_finviz_calendar_payload(
             get_economic_calendar(
                 impact=impact,
-                limit=500,
+                limit=None,
                 page=1,
                 date_from=start_value,
                 date_to=end_value,
