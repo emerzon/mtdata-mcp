@@ -213,16 +213,49 @@ def template_advanced(
             'method': best_method,
         }
     elif best_method:
+        from ...forecast.requests import (
+            MAX_BACKTEST_STEPS,
+            ForecastConformalIntervalsRequest,
+        )
+        from ...forecast.use_cases.generate import required_calibration_points
         from ..forecast import forecast_conformal_intervals
-        conformal_spacing = max(int(horizon), int(p.get('conformal_spacing', 10)))
+
+        try:
+            controls = {
+                "ci_alpha": p.get("conformal_alpha", 0.1),
+                "spacing": p.get("conformal_spacing", 10),
+            }
+            if "conformal_steps" in p:
+                controls["steps"] = p["conformal_steps"]
+            if any(isinstance(value, bool) for value in controls.values()):
+                raise ValueError("Calibration settings must be numeric.")
+            spacing = controls["spacing"]
+            if isinstance(spacing, str):
+                spacing = int(spacing)
+            if not isinstance(spacing, (float, int)) or spacing <= 0 or not float(spacing).is_integer():
+                raise ValueError("conformal_spacing must be a positive integer.")
+            controls["spacing"] = max(horizon, spacing)
+            request = ForecastConformalIntervalsRequest(
+                symbol=symbol, timeframe=tf, method=best_method, horizon=horizon, **controls,
+            )
+            required = required_calibration_points(request.ci_alpha)
+            steps = request.steps if "conformal_steps" in p else max(request.steps, required)
+            if not required <= steps <= MAX_BACKTEST_STEPS:
+                raise ValueError(
+                    f"conformal_alpha={request.ci_alpha} requires at least {required} calibration "
+                    f"steps (maximum {MAX_BACKTEST_STEPS})."
+                )
+        except (ValueError, OverflowError) as exc:
+            base['sections']['forecast_conformal'] = {'error': str(exc), 'method': best_method}
+            return base
         conf = _get_raw_result(forecast_conformal_intervals,
             symbol=symbol,
             timeframe=tf,
             method=best_method,
             horizon=int(horizon),
-            steps=int(p.get('conformal_steps', 25)),
-            spacing=conformal_spacing,
-            ci_alpha=float(p.get('conformal_alpha', 0.1)),
+            steps=steps,
+            spacing=request.spacing,
+            ci_alpha=request.ci_alpha,
             denoise=denoise,
             detail='full',
         )

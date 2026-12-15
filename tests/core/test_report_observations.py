@@ -11,6 +11,7 @@ from mtdata.core.report.utils import (
     has_complete_forecast_backtest_coverage,
     pick_best_forecast_method,
 )
+from mtdata.core.report_templates import advanced
 from mtdata.core.report_templates.basic import (
     _complete_backtest_ranking,
     template_basic,
@@ -138,3 +139,36 @@ def test_report_uses_the_requested_return_quantity_and_preserves_scalar_volatili
         "forecast_summary_mode": "scalar_volatility_estimate", "horizon": 12,
         "forecast": [{"volatility_per_bar": 0.01, "horizon_steps": 12}],
     }) == [0.01]
+
+
+def _advanced_intervals(monkeypatch, params, forecast=None):
+    sections = {"backtest": {"best_method": {"method": "theta"}}, "forecast": forecast}
+    monkeypatch.setattr(advanced, "template_basic", lambda *args: {"sections": sections})
+    calls = []
+
+    def call(func, **kwargs):
+        calls.append(kwargs)
+        return {"error": "mocked calibration"}
+
+    monkeypatch.setattr(advanced, "_get_raw_result", call)
+    report = advanced.template_advanced("EURUSD", 2, None, {
+        "_report_execution_sections": ["forecast_conformal"], **params,
+    })
+    return report["sections"]["forecast_conformal"], calls
+
+
+@pytest.mark.parametrize(("options", "steps"), [({}, 50), ({"conformal_alpha": 0.01}, 99),
+                                               ({"conformal_steps": 30}, 30)])
+def test_advanced_calibration_budget_can_attain_requested_quantile(monkeypatch, options, steps):
+    _, calls = _advanced_intervals(monkeypatch, options)
+    assert calls[0]["steps"] == steps
+
+
+@pytest.mark.parametrize("options", [
+    {"conformal_steps": 25}, {"conformal_alpha": 0.001}, {"conformal_alpha": False},
+    {"conformal_spacing": 1.1}, {"conformal_alpha": 0.01, "conformal_steps": 98},
+])
+def test_impossible_calibration_is_a_section_error_before_backtesting(monkeypatch, options):
+    section, calls = _advanced_intervals(monkeypatch, options)
+    assert not calls
+    assert section["error"]

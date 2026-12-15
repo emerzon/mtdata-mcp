@@ -214,6 +214,11 @@ def _apply_conformal_intervals_detail(
 _MIN_CONFORMAL_CALIBRATION_POINTS = 30
 
 
+def required_calibration_points(alpha: float) -> int:
+    """Require enough residuals for ceil((n + 1) * (1 - alpha)) <= n."""
+    return max(_MIN_CONFORMAL_CALIBRATION_POINTS, math.ceil(1 / Fraction(str(alpha))) - 1)
+
+
 def _residual_rank(n: int, alpha: Fraction) -> int:
     """One-based order statistic, capped at the maximum for diagnostics."""
     return min(n, math.ceil((n + 1) * (1 - alpha)))
@@ -639,12 +644,7 @@ def run_forecast_conformal_intervals(
             declared_tests=res.get("num_tests"),
         )
         calibration_complete = calibration_anchor_tests_failed == 0
-        # ceil((n + 1) * (1 - alpha)) must not exceed n. A maximum
-        # substituted for an unattainable rank is only a diagnostic band.
-        required_points = max(
-            _MIN_CONFORMAL_CALIBRATION_POINTS,
-            math.ceil(1 / Fraction(str(request.ci_alpha))) - 1,
-        )
+        required_points = required_calibration_points(request.ci_alpha)
         import numpy as _np
 
         qerrs = [
