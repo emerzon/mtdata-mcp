@@ -18,8 +18,8 @@ from ...shared.constants import (
 )
 from ...shared.market_units import forex_points_per_pip
 from ...shared.schema import SimplifySpec
-from ...utils.coercion import coerce_finite_float as _finite_or_none
 from ...utils.coercion import exact_integer
+from ...utils.coercion import finite_real as _finite_or_none
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     _mt5_copy_ticks_range,
@@ -176,6 +176,11 @@ def _tick_spread_points(spread: Any, price_point: Optional[float]) -> Optional[f
 
 def _ticks_lookback_days() -> int:
     return max(1, int(TICKS_LOOKBACK_DAYS))
+
+
+def _tick_volume(value: Any) -> float:
+    volume = _finite_or_none(value)
+    return volume if volume is not None and volume >= 0 else float("nan")
 
 
 def _tick_spread_pct(spread: Any, mid: Any) -> Optional[float]:
@@ -1062,14 +1067,8 @@ def fetch_ticks(  # noqa: C901
                 quote_types.append("no_quote")
             else:
                 quote_types.append("bid_ask")
-            try:
-                volume_value = float(_tick_field_value(tick, "volume"))
-            except (TypeError, ValueError):
-                volume_value = float("nan")
-            try:
-                volume_real_value = float(_tick_field_value(tick, "volume_real"))
-            except (TypeError, ValueError):
-                volume_real_value = float("nan")
+            volume_value = _tick_volume(_tick_field_value(tick, "volume"))
+            volume_real_value = _tick_volume(_tick_field_value(tick, "volume_real"))
             volumes.append(volume_value)
             volumes_real.append(volume_real_value)
             trade_events.append(

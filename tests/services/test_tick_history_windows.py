@@ -134,3 +134,17 @@ def test_malformed_tick_flags_do_not_fabricate_quote_or_trade_updates(history, f
     assert result["data"][0]["flags_decoded"] == []
     assert result["trade_event_count"] == result["quote_update_count"] == 0
     assert result["data"][0]["spread_valid"] is True
+
+
+@pytest.mark.parametrize("volume", [True, -1, float("inf"), 1 + 0j, "missing"])
+def test_invalid_volume_cannot_promote_real_units_or_cancel_traded_volume(history, volume):
+    events = [
+        {"time": 1735689600, "flags": 24, "volume": 3, "volume_real": volume, "last": 1.1},
+        {"time": 1735689601, "flags": 24, "volume": volume, "volume_real": 0, "last": 1.2},
+    ]
+    result = history(lambda *args: events, limit=2, format="stats")
+    assert result["stats"]["volume"]["sum"] == 3
+    assert "volume_real" not in result["stats"]
+    rows = history(lambda *args: events, limit=2, format="rows")["data"]
+    assert rows[0]["volume_real"] is rows[1]["volume"] is None
+    assert rows[1]["volume_real"] == 0
