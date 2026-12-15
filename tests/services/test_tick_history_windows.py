@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.services.data_service import ticks
+from mtdata.utils.tick_flags import is_mt5_trade_event
 
 
 @pytest.fixture
@@ -123,3 +124,13 @@ def test_tick_mid_statistics_require_same_valid_spread_as_rows(history):
     stats = history(lambda *args: events, limit=3, format="stats")["stats"]
     assert stats["mid"]["count"] == stats["spread"]["count"] == 1
     assert stats["mid"]["mean"] == 1.000005
+
+
+@pytest.mark.parametrize("flags", [-1, 30.1, True, "30.000000000000001", 2**32 + 30, float("nan")])
+def test_malformed_tick_flags_do_not_fabricate_quote_or_trade_updates(history, flags):
+    events = [{"time": 1735689600, "bid": 1., "ask": 1.1, "last": 1.05, "volume": 50, "flags": flags}]
+    assert not is_mt5_trade_event(flags)
+    result = history(lambda *args: events, limit=1, format="full_rows")
+    assert result["data"][0]["flags_decoded"] == []
+    assert result["trade_event_count"] == result["quote_update_count"] == 0
+    assert result["data"][0]["spread_valid"] is True

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .coercion import exact_integer
+
 _DEFAULT_QUOTE_FLAG_VALUES = {
     "TICK_FLAG_BID": 2,
     "TICK_FLAG_ASK": 4,
@@ -39,9 +41,14 @@ def mt5_trade_event_mask(gateway: Any = None) -> int:
     return mask
 
 
-def is_mt5_trade_event(flags: Any, gateway: Any = None) -> bool:
+def tick_flag_bits(flags: Any) -> int:
+    """Read the MqlTick unsigned 32-bit mask; malformed fields prove no update."""
     try:
-        value = int(flags)
-    except (TypeError, ValueError):
-        return False
-    return bool(value & mt5_trade_event_mask(gateway))
+        value = exact_integer(flags)
+    except ValueError:
+        return 0
+    return value if 0 <= value < 2**32 else 0
+
+
+def is_mt5_trade_event(flags: Any, gateway: Any = None) -> bool:
+    return bool(tick_flag_bits(flags) & mt5_trade_event_mask(gateway))

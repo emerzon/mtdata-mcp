@@ -60,7 +60,12 @@ from ...utils.simplify import (
     _select_indices_for_timeseries,
     _simplify_dataframe_rows_ext,
 )
-from ...utils.tick_flags import _mt5_flag_value, bid_ask_flags, is_mt5_trade_event
+from ...utils.tick_flags import (
+    _mt5_flag_value,
+    bid_ask_flags,
+    mt5_trade_event_mask,
+    tick_flag_bits,
+)
 from ...utils.time import _resolve_client_tz, display_timezone_label, format_epoch_utc
 from ...utils.utils import (
     _format_numeric_rows_from_df,
@@ -328,7 +333,8 @@ def fetch_tick_frame(
     if truncated:
         frame = frame.tail(requested_limit).copy()
 
-    for column in ("bid", "ask", "last", "volume", "volume_real", "flags"):
+    frame["flags"] = frame["flags"].map(tick_flag_bits) if "flags" in frame else 0
+    for column in ("bid", "ask", "last", "volume", "volume_real"):
         if column not in frame:
             frame[column] = 0.0
         frame[column] = pd.to_numeric(frame[column], errors="coerce").replace(
@@ -639,10 +645,7 @@ def _tick_flag_definitions() -> tuple[tuple[int, str, str], ...]:
 
 
 def _decode_tick_flags(flag_value: int) -> List[str]:
-    try:
-        remaining = int(flag_value)
-    except (TypeError, ValueError):
-        return []
+    remaining = tick_flag_bits(flag_value)
     labels: List[str] = []
     for bit, label, _description in _tick_flag_definitions():
         if bit > 0 and remaining & bit:
@@ -1032,6 +1035,7 @@ def fetch_ticks(  # noqa: C901
         volumes: List[float] = []
         volumes_real: List[float] = []
         trade_events: List[bool] = []
+        trade_flag_mask = mt5_trade_event_mask(mt5)
         quote_types: List[str] = []
         for tick in ticks:
             tick_time = tick_epoch(tick)
@@ -1042,7 +1046,7 @@ def fetch_ticks(  # noqa: C901
             ask_value = positive_quote_value(_tick_field_value(tick, "ask"))
             bid = float("nan") if bid_value is None else bid_value
             ask = float("nan") if ask_value is None else ask_value
-            flag_value = int(_tick_field_value(tick, "flags") or 0)
+            flag_value = tick_flag_bits(_tick_field_value(tick, "flags"))
             bids.append(bid)
             asks.append(ask)
             last_value = positive_quote_value(_tick_field_value(tick, "last"))
@@ -1069,7 +1073,7 @@ def fetch_ticks(  # noqa: C901
             volumes.append(volume_value)
             volumes_real.append(volume_real_value)
             trade_events.append(
-                is_mt5_trade_event(flag_value, mt5)
+                bool(flag_value & trade_flag_mask)
                 and (
                     (last_value is not None and last_value > 0.0)
                     or (math.isfinite(volume_value) and volume_value > 0.0)
