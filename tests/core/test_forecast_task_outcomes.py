@@ -181,6 +181,30 @@ def test_training_normalizes_whole_bars_and_preserves_broker_spelling():
     )
 
 
+def test_training_checks_support_before_connecting_or_queuing(manager):
+    with patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise") as connect:
+        result = unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="naive"))
+    assert result["error_code"] == "forecast_training_unsupported"
+    assert "forecast_list_methods" in result["related_tools"]
+    connect.assert_not_called()
+    manager.submit_forecast_request.assert_not_called()
+
+
+def test_training_submits_the_canonical_catalog_method(manager):
+    task = _task("canonical")
+    task.method = "mlf_rf"
+    task.progress = None
+    manager.submit_forecast_request.return_value = ("canonical", True)
+    manager.get_status.return_value = task
+    with (
+        patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
+        patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
+    ):
+        result = unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="MLF-RF"))
+    assert result["requested_method"] == "MLF-RF"
+    assert manager.submit_forecast_request.call_args.kwargs["method_name"] == "mlf_rf"
+
+
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
 def test_background_training_preserves_immediate_terminal_outcome(manager, monkeypatch, status):
     store = Mock()

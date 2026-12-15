@@ -935,7 +935,10 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
     """Start training, optionally waiting for the stored model artifact."""
     def _execute() -> Dict[str, Any]:
         from ..forecast.capabilities import resolve_capability_request
-        from ..forecast.forecast_validation import forecast_method_resolution_error
+        from ..forecast.forecast_validation import (
+            find_forecast_method_row,
+            forecast_method_resolution_error,
+        )
         from ..utils.mt5 import ensure_mt5_connection_or_raise
 
         method_error = forecast_method_resolution_error(request.method)
@@ -953,27 +956,28 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
                 related_tools=["forecast_list_methods"],
             )
 
-        ensure_mt5_connection_or_raise()
-
+        catalog_row = find_forecast_method_row(request.method) or {}
+        resolved_method = str(catalog_row.get("method") or request.method)
+        training_params = request.params
+        registry = _get_registry()
         try:
-            registered_info = _get_registry().get_method_info(request.method)
+            registered_info = registry.get_method_info(resolved_method)
         except (ImportError, ValueError):
-            registered_info = {}
-        if registered_info.get("supports_training"):
-            resolved_method = request.method
-            training_params = request.params
-        else:
             _, resolved_method, resolved_params = resolve_capability_request(
                 library="native",
-                method=request.method,
+                method=resolved_method,
                 params=request.params,
             )
-            training_params = (
-                resolved_params
-                if request.params is not None or resolved_method != request.method
-                else None
+            training_params = resolved_params or request.params
+            registered_info = registry.get_method_info(resolved_method)
+        if registered_info.get("supports_training") is not True:
+            return build_error_payload(
+                f"Method '{resolved_method}' does not support separate training.",
+                code="forecast_training_unsupported", operation="forecast_train",
+                details={"method": resolved_method}, related_tools=["forecast_list_methods"],
             )
 
+        ensure_mt5_connection_or_raise()
         tm = _get_task_manager()
         task_id, submitted = tm.submit_forecast_request(
             symbol=request.symbol,
