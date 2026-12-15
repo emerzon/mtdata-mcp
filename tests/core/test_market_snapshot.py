@@ -626,6 +626,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
                 "ask": 1.1003,
                 "mid": 1.1002,
                 "spread_points": 2.0,
+                "time_epoch": 1700000000,
                 "freshness_state": "live",
                 "data_age_seconds": 4.0,
                 "usable_for_live_trading": True,
@@ -664,7 +665,9 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
-    result = _raw_market_snapshot(symbol="EURUSD", detail="compact")
+    with patch.object(snapshot_mod, "datetime") as clock:
+        clock.now.return_value = datetime.fromtimestamp(1700000004, timezone.utc)
+        result = _raw_market_snapshot(symbol="EURUSD", detail="compact")
 
     assert "sections" not in result
     assert result["sections_requested"] == ["quote", "status", "levels", "patterns"]
@@ -674,11 +677,15 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
         "ask": 1.1003,
         "mid": 1.1002,
         "spread_points": 2.0,
+        "spread_quality": "two_sided",
+        "freshness": "fresh, tick 4s ago",
         "freshness_state": "live",
         "data_age_seconds": 4.0,
         "execution": {
             "usable_for_live_trading": True,
-            "live_max_age_seconds": 30.0,
+            "live_max_age_seconds": 10,
+            "freshness_reason": "live_quote",
+            "usable_for_live_trading_basis": "quote_age_market_session_and_positive_spread",
             "status": "open",
             "status_source": "trade_mode_and_tick_freshness",
             "status_confidence": "heuristic",

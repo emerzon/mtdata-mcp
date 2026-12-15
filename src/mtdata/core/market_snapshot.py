@@ -17,12 +17,12 @@ from ..shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_
 from ..utils.coercion import coerce_finite_float as _coerce_float
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import resolve_public_symbol
-from ..utils.quote import enforce_quote_execution_readiness
+from ..utils.quote import enforce_quote_execution_readiness, tick_epoch
 from ..utils.symbol import (
     looks_like_invalid_symbol_error,
     symbol_suggestions_from_gateway,
 )
-from ..utils.time import format_datetime_utc, format_observation_utc
+from ..utils.time import format_datetime_utc, format_observation_utc, parse_iso_utc
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 from .tool_calling import call_tool_sync_structured
@@ -117,11 +117,12 @@ def _compact_quote(quote: Any, *, detail: str = "compact") -> Any:
     raw_time = normalized_quote.get("time")
     display_time = normalized_quote.pop("time_display", None)
     if isinstance(raw_time, (int, float)):
-        normalized_quote["time_epoch"] = raw_time
+        epoch = tick_epoch({"time": raw_time})
+        normalized_quote.setdefault("time_epoch", epoch)
         if display_time not in (None, ""):
             normalized_quote["time"] = display_time
         else:
-            normalized_quote["time"] = format_observation_utc(raw_time)
+            normalized_quote["time"] = format_observation_utc(epoch) if epoch is not None else None
     elif display_time not in (None, "") and raw_time in (None, ""):
         normalized_quote["time"] = display_time
     if str(detail or "compact").strip().lower() in {"standard", "full"}:
@@ -153,6 +154,8 @@ def _compact_quote(quote: Any, *, detail: str = "compact") -> Any:
         "data_age_seconds",
         "usable_for_live_trading",
         "usable_for_live_trading_basis",
+        "send_path_tick_fresh",
+        "send_path_freshness_error",
         "live_max_age_seconds",
         "market_status_reason",
         "time",
@@ -220,6 +223,19 @@ def _compact_levels_context(levels: Dict[str, Any]) -> Dict[str, Any]:
     return context
 
 
+def _snapshot_quote_epoch(quote: Dict[str, Any]) -> Optional[float]:
+    """Read the original observation clock even when the compact ticker omits time_epoch."""
+    if "time_epoch" in quote:
+        return tick_epoch({"time": quote["time_epoch"]})
+    text = quote.get("quote_as_of", quote.get("time"))
+    if not isinstance(text, str) or not text.endswith("Z") or "T" not in text:
+        return None
+    try:
+        return tick_epoch({"time": parse_iso_utc(text).timestamp()})
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
 def _revalidate_snapshot_quote(
     sections: Dict[str, Any],
     *,
@@ -229,10 +245,20 @@ def _revalidate_snapshot_quote(
     quote = sections.get("quote")
     if not isinstance(quote, dict) or _section_failed(quote):
         return None
-    quote_epoch = _coerce_float(quote.get("time_epoch"))
+    quote_epoch = _snapshot_quote_epoch(quote)
     if quote_epoch is None:
+        if quote.get("usable_for_live_trading") is True or "time_epoch" in quote or "quote_as_of" in quote:
+            for key in ("time_epoch", "quote_as_of", "data_age_seconds", "data_stale", "freshness"):
+                quote.pop(key, None)
+            quote.update(
+                usable_for_live_trading=False,
+                usable_for_live_trading_basis="timestamped_tick_required",
+                freshness_state="unknown",
+                freshness_reason="quote_timestamp_unavailable",
+            )
         return None
 
+    quote["quote_as_of"] = format_observation_utc(quote_epoch)
     was_usable = quote.get("usable_for_live_trading") is True
     prior_basis = quote.get("usable_for_live_trading_basis")
     freshness = build_tick_freshness_context(
@@ -254,6 +280,7 @@ def _revalidate_snapshot_quote(
         bid=quote.get("bid"),
         ask=quote.get("ask"),
         quote_source_conflict=quote.get("quote_source_conflict"),
+        point=quote.get("point"),
     )
     if quote.get("usable_for_live_trading") is True:
         return None
@@ -269,21 +296,6 @@ def _revalidate_snapshot_quote(
     }
     quote["snapshot_warning"] = warning
     return warning
-
-
-def _snapshot_quote_as_of(sections: Dict[str, Any]) -> Optional[str]:
-    quote = sections.get("quote")
-    if not isinstance(quote, dict):
-        return None
-    raw_epoch = quote.get("time_epoch")
-    if isinstance(raw_epoch, (int, float)):
-        return format_observation_utc(raw_epoch)
-    raw_time = quote.get("quote_as_of") or quote.get("time")
-    if isinstance(raw_time, str):
-        text = raw_time.strip()
-        if text.endswith("Z"):
-            return text
-    return None
 
 
 def _latest_direction(forecast: Any, *, horizon: Optional[int] = None) -> Optional[str]:
@@ -1023,7 +1035,6 @@ def market_snapshot(
             symbol=resolved_symbol,
             assembled_at_epoch=assembled_at_dt.timestamp(),
         )
-        quote_as_of = _snapshot_quote_as_of(usable_sections)
         payload: Dict[str, Any] = {
             "success": bool(health.get("success")),
             "symbol": resolved_symbol,
@@ -1034,11 +1045,10 @@ def market_snapshot(
             "sections_requested": list(selected),
             **{key: value for key, value in health.items() if key != "success"},
         }
-        if quote_as_of is not None:
-            payload["quote_as_of"] = quote_as_of
         quote_payload = usable_sections.get("quote")
         if isinstance(quote_payload, dict):
             for key in (
+                "quote_as_of",
                 "data_age_seconds",
                 "data_stale",
                 "usable_for_live_trading",

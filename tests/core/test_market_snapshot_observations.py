@@ -32,6 +32,38 @@ def test_ticker_status_and_snapshot_share_subsecond_quote_key(monkeypatch, detai
     assert ticker["quote_as_of"] == status["quote_as_of"] == result["quote_as_of"] == "2023-11-14T22:13:20.123Z"
 
 
+def test_compact_snapshot_revalidates_canonical_clock_instead_of_client_display(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    quote = {
+        "quote_as_of": "2023-11-14T22:13:20.125Z", "time": "2023-11-14T17:13:20-05:00",
+        "usable_for_live_trading": True, "data_age_seconds": 1, "bid": 1, "ask": 1.01,
+    }
+    monkeypatch.setattr(snapshot, "call_tool_sync_structured", lambda *a, **kw: quote)
+    with patch.object(snapshot, "datetime") as clock:
+        clock.now.return_value = datetime.fromtimestamp(1700000011.125, timezone.utc)
+        result = _raw_market_snapshot(symbol="EURUSD", sections="quote", detail="compact")
+    assert result["usable_for_live_trading"] is False
+    assert result["data_age_seconds"] == 11
+    assert result["warnings"][0]["code"] == "quote_expired_during_snapshot_assembly"
+    assert result["snapshot"]["execution"]["can_open_new_positions"] is False
+
+
+@pytest.mark.parametrize("clock", [
+    {}, {"time_epoch": True}, {"time_epoch": 1e30}, {"time_epoch": float("nan")},
+    {"time_epoch": 0}, {"quote_as_of": "invalidZ"},
+])
+def test_unusable_snapshot_clock_does_not_override_valid_sections(monkeypatch, clock):
+    result = _compose(monkeypatch, {
+        "quote": {"bid": 1, "ask": 1.01, "usable_for_live_trading": True, **clock},
+        "status": {"can_open_new_positions": True},
+    })
+    assert result["success"] and "quote_as_of" not in result
+    assert result["usable_for_live_trading"] is False
+    assert result["snapshot"]["execution"]["can_open_new_positions"] is False
+
+
 @pytest.mark.parametrize("missing", [None, [], {}, "no data"])
 def test_malformed_sections_do_not_report_success(monkeypatch, missing):
     result = _compose(monkeypatch, {"levels": missing})
