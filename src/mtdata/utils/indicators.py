@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple, get_args
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
+from .ohlcv import select_bar_volume
 
 try:
     import pandas_ta_classic as pta
@@ -444,22 +445,10 @@ def _resolve_indicator_volume_series(
     *,
     record_source: bool = True,
 ) -> Optional[pd.Series]:
-    for col_name in _VOLUME_SOURCE_COLUMNS:
-        if col_name not in df.columns:
-            continue
-        series = df[col_name]
-        try:
-            numeric = pd.to_numeric(series, errors="coerce")
-        except Exception:
-            numeric = series
-        try:
-            if bool((numeric.fillna(0) != 0).any()):
-                if record_source:
-                    df.attrs["indicator_volume_source"] = col_name
-                return series
-        except Exception:
-            pass
-    return None
+    source, volumes = select_bar_volume(df, _VOLUME_SOURCE_COLUMNS)
+    if record_source and source is not None:
+        df.attrs["indicator_volume_source"] = source
+    return volumes
 
 
 def _resolve_indicator_series_inputs(
