@@ -7,6 +7,15 @@ import pytest
 from mtdata.core import diagnostics
 
 
+@pytest.mark.parametrize("threshold", [np.nan, np.inf, -np.inf, 0])
+def test_invalid_threshold_cannot_report_a_clean_window(threshold):
+    with patch.object(diagnostics, "create_mt5_gateway") as gateway:
+        result = diagnostics.outliers_detect.__wrapped__("TEST", threshold=threshold)
+    gateway.assert_not_called()
+    assert result["error_code"] == "invalid_parameter"
+    assert "threshold" in result["error"]
+
+
 def _detect(close, method="mad", fields="return"):
     frame = pd.DataFrame({"time": 1704067200 + np.arange(len(close)) * 3600, "close": close})
     if "volume" in fields:

@@ -799,7 +799,7 @@ def outliers_detect(
     lookback: Annotated[int, Field(ge=20)] = 500,
     score_fields: str = "return,volume,range",
     method: Literal["mad", "iqr", "zscore"] = "mad",
-    threshold: Annotated[float, Field(gt=0.0)] = 3.5,
+    threshold: Annotated[float, Field(gt=0.0, allow_inf_nan=False)] = 3.5,
     limit: Annotated[int, Field(ge=1)] = 10,
     include_incomplete: bool = False,
     as_of: Optional[str] = None,
@@ -808,8 +808,11 @@ def outliers_detect(
     """Detect anomalous MT5 bars using MAD, IQR, or mean/std z-score scores."""
 
     def _run() -> Dict[str, Any]:
-        if int(lookback) < 20 or int(limit) < 1 or float(threshold) <= 0:
-            return {"error": "lookback >= 20, limit >= 1, and threshold > 0 are required."}
+        if int(lookback) < 20 or int(limit) < 1 or not 0 < float(threshold) < math.inf:
+            return build_error_payload(
+                "lookback >= 20, limit >= 1, and a finite threshold > 0 are required.",
+                code="invalid_parameter", operation="outliers_detect",
+            )
         requested = [
             part.strip().lower()
             for part in str(score_fields or "").split(",")
