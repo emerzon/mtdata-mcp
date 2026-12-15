@@ -37,7 +37,7 @@ def _round_price(value: float, digits: int) -> float:
 def compute_pivot_method_levels(
     method_name: str,
     *,
-    open_price: float,
+    open_price: Optional[float],
     high_price: float,
     low_price: float,
     close_price: float,
@@ -48,13 +48,10 @@ def compute_pivot_method_levels(
     high = float(high_price)
     low = float(low_price)
     close = float(close_price)
-    open_ = float(open_price)
     if any(not math.isfinite(v) for v in (high, low, close)):
         raise ValueError("Pivot calculation requires high, low, and close prices")
     if not low <= close <= high:
         raise ValueError("Pivot calculation requires low <= close <= high")
-    if name == "demark" and not math.isfinite(open_):
-        raise ValueError("DeMark pivot calculation requires a finite open price")
 
     range_value = high - low
     if name == "classic":
@@ -103,6 +100,11 @@ def compute_pivot_method_levels(
             "S2": pivot - range_value,
         }
     elif name == "demark":
+        open_ = coerce_finite_float(open_price)
+        if open_ is None:
+            raise ValueError("DeMark pivot calculation requires a finite open price")
+        if not low <= open_ <= high:
+            raise ValueError("DeMark pivot calculation requires low <= open <= high")
         # MT5 price inputs are quantized to the symbol's point. Treat values
         # within half a point as a doji so binary floating-point residue does
         # not select a directional DeMark branch.
@@ -140,7 +142,7 @@ def compute_pivot_method_levels(
 
 def compute_pivot_methods(
     *,
-    open_price: float,
+    open_price: Optional[float],
     high_price: float,
     low_price: float,
     close_price: float,

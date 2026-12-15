@@ -109,3 +109,20 @@ def test_inconsistent_bar_ranges_cannot_generate_pivot_levels(broker, prices):
     ):
         assert "low <= close <= high" in result["error"]
         assert "levels" not in result
+
+
+@pytest.mark.parametrize("update", [{}, {"open": "bad"}, {"open": 103}])
+def test_demark_requires_observed_open_but_classic_uses_only_hlc(broker, update):
+    bar = BAR.copy()
+    bar.pop("open")
+    broker.rates.return_value = [{**bar, **update}]
+    classic = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1")
+    assert classic["levels"]["PP"] == 100
+    for result in (
+        pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", method="demark"),
+        pivot.confluence_levels.__wrapped__(
+            "TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z", pivot_method="demark",
+        ),
+    ):
+        assert "DeMark" in result["error"]
+        assert "open" in result["error"]

@@ -557,7 +557,7 @@ def pivot_compute_points(  # noqa: C901
             H = float(src["high"]) if _has_field(src, "high") else float("nan")
             L = float(src["low"]) if _has_field(src, "low") else float("nan")
             C = float(src["close"]) if _has_field(src, "close") else float("nan")
-            O = float(src["open"]) if _has_field(src, "open") else C
+            O = src["open"] if _has_field(src, "open") else None
             if any(not math.isfinite(v) for v in (H, L, C)):
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
@@ -638,9 +638,11 @@ def pivot_compute_points(  # noqa: C901
             methods_out = []
             levels_by_method: Dict[str, Dict[str, float]] = {}
             pivot_values: Dict[str, float] = {}
-            for method_name in _PIVOT_METHODS:
-                if method_filter and method_name != method_filter:
-                    continue
+            detail_value = str(detail).strip().lower()
+            if detail_value not in {"standard", "full"}:
+                detail_value = "compact"
+            selected = method_filter or ("classic" if detail_value == "compact" else None)
+            for method_name in ([selected] if selected else _PIVOT_METHODS):
                 method_info = _compute_method(method_name)
                 if not method_info:
                     continue
@@ -740,12 +742,6 @@ def pivot_compute_points(  # noqa: C901
                     "calendar midnight."
                 )
 
-            detail_value = str(detail).strip().lower()
-            if detail_value in {"summary"}:
-                detail_value = "compact"
-            elif detail_value not in {"compact", "standard", "full"}:
-                detail_value = "compact"
-
             requested_cutoff = None if cutoff_raw in (None, "") else str(cutoff_raw)
             effective_cutoff = end_str
             payload: Dict[str, Any] = {
@@ -804,15 +800,7 @@ def pivot_compute_points(  # noqa: C901
                 else "retrieval_time"
             )
             if detail_value == "compact":
-                compact_method_name = method_filter or "classic"
-                selected_method = next(
-                    (
-                        info
-                        for info in methods_out
-                        if str(info.get("method")).strip().lower() == compact_method_name
-                    ),
-                    methods_out[0] if methods_out else None,
-                )
+                selected_method = methods_out[0] if methods_out else None
                 compact_levels = (
                     dict(selected_method.get("levels", {}))
                     if isinstance(selected_method, dict)
@@ -980,7 +968,7 @@ def confluence_levels(  # noqa: C901
             high = float(source_bar["high"]) if _has_field(source_bar, "high") else float("nan")
             low = float(source_bar["low"]) if _has_field(source_bar, "low") else float("nan")
             close = float(source_bar["close"]) if _has_field(source_bar, "close") else float("nan")
-            open_ = float(source_bar["open"]) if _has_field(source_bar, "open") else close
+            open_ = source_bar["open"] if _has_field(source_bar, "open") else None
             if any(not math.isfinite(value) for value in (high, low, close)):
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
