@@ -55,6 +55,18 @@ def test_strategy_and_search_counts_do_not_accept_flags(model, field):
         model(symbol="EURUSD", **{field: True})
 
 
+@pytest.mark.parametrize("model,field", [
+    (StrategyBacktestRequest, "commission_bps_per_side"), (StrategyBacktestRequest, "oversold"),
+    (ForecastTuneGeneticRequest, "mutation_rate"), (ForecastTuneGeneticRequest, "max_search_time_seconds"),
+    (ForecastTuneOptunaRequest, "timeout"), (ForecastOptimizeHintsRequest, "slippage_bps"),
+    (ForecastBacktestRequest, "spread_bps"), (ForecastBacktestRequest, "trade_threshold"),
+])
+def test_backtest_costs_and_search_parameters_require_finite_numbers(model, field):
+    for value in (True, float("inf"), "nan"):
+        with pytest.raises(ValidationError, match=field):
+            model(symbol="EURUSD", **{field: value})
+
+
 def test_contract_inventory_covers_all_declared_request_surfaces() -> None:
     inventory = list_contract_field_inventory()
     surfaces = {item.request_surface for item in inventory}

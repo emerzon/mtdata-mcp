@@ -129,6 +129,21 @@ class _PublicForecastRequest(BaseModel):
     def _exact_count(cls, value: Any) -> int | None:
         return None if value is None else exact_integer(value)
 
+    @field_validator(
+        "slippage_bps", "spread_bps", "commission_bps_per_side", "cost_bps",
+        "trade_threshold", "oversold", "overbought", "max_search_time_seconds",
+        "timeout", "crossover_rate", "mutation_rate", "min_ev", "min_edge", "min_kelly",
+        mode="before", check_fields=False,
+    )
+    @classmethod
+    def _finite_control(cls, value: Any) -> float | None:
+        if value is None:
+            return None
+        number = finite_real(value)
+        if number is None:
+            raise ValueError("Expected a finite real number.")
+        return number
+
     @field_validator("ci_alpha", mode="before", check_fields=False)
     @classmethod
     def _validate_ci_alpha(cls, value: Any) -> float:
