@@ -85,6 +85,28 @@ def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeyp
     assert failed["error_code"] == "market_scan_incomplete"
 
 
+@pytest.mark.parametrize("order, offset, limit, complete", [
+    ("desc", 1, 1, True), ("asc", 0, 1, True), ("desc", 0, 1, True),
+])
+def test_skipped_pages_and_signed_losers_do_not_imply_freshness_cuts(scan_prices, order, offset, limit, complete):
+    scan_prices.update(AAA=[100, 90], BBB=[100, 101], CCC=[100, 100])
+    result = _get_market_scan()(
+        symbols="AAA,BBB,CCC", rank_by="price_change", rank_order=order, offset=offset, limit=limit,
+    )
+    assert result["ranking_complete"] is complete
+
+
+def test_freshness_cut_is_compared_to_last_qualifying_mover(monkeypatch, scan_prices):
+    scan_prices["CCC"] = [100, 100]
+    monkeypatch.setattr(scan, "_build_market_scan_bar_row", lambda symbol, **kw: ({
+        "symbol": symbol.name, "bar_stale": symbol.name == "CCC",
+        "price_change_pct": {"AAA": 10, "BBB": 1, "CCC": 5}[symbol.name],
+    }, None))
+    result = _get_symbols_top_markets()(rank_by="price_change", universe="visible", limit=2)
+    assert [row["symbol"] for row in result["data"]] == ["AAA", "BBB"]
+    assert result["ranking_complete"] is False
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):

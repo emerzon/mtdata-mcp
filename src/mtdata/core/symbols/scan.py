@@ -1747,38 +1747,28 @@ def _market_scan_row_matches_filters(
         return False
     return True
 
-def _larger_abs_metric_cut_for_freshness(
+def _metric_cut_for_freshness(
     ranked_rows: List[Dict[str, Any]],
-    visible_rows: List[Dict[str, Any]],
+    end: int,
     metric_key: str,
+    *,
+    absolute: bool,
+    ascending: bool = False,
 ) -> bool:
-    """True when freshness-first sort dropped a larger-magnitude mover."""
-    if len(visible_rows) >= len(ranked_rows):
+    """Check if freshness precedence displaced a better metric beyond the page."""
+    if end <= 0 or end >= len(ranked_rows):
         return False
-    visible_symbols = {
-        str(row.get("symbol") or "")
-        for row in visible_rows
-        if isinstance(row, dict)
-    }
-    visible_mags = [
-        abs(value)
-        for row in visible_rows
-        if isinstance(row, dict)
-        for value in (_market_scan_float(row.get(metric_key)),)
-        if value is not None
-    ]
-    if not visible_mags:
-        return False
-    best_visible = max(visible_mags)
-    for row in ranked_rows:
-        if not isinstance(row, dict):
-            continue
-        if str(row.get("symbol") or "") in visible_symbols:
-            continue
-        omitted = _market_scan_float(row.get(metric_key))
-        if omitted is not None and abs(omitted) > best_visible:
-            return True
-    return False
+
+    def priority(row: Dict[str, Any]) -> float:
+        value = _market_scan_float(row.get(metric_key))
+        if value is None:
+            return -math.inf
+        if absolute:
+            value = abs(value)
+        return -value if ascending else value
+
+    cutoff = min(map(priority, ranked_rows[:end]))
+    return any(priority(row) > cutoff for row in ranked_rows[end:])
 
 
 def _market_scan_ranking_policy(rank_by: str, rank_order: str) -> List[str]:
@@ -2351,10 +2341,12 @@ def symbols_top_markets(  # noqa: C901
                 "price_change": len(price_change_rows),
                 "abs_price_change": len(abs_price_change_rows),
             }
-            freshness_cut_larger_mover = _larger_abs_metric_cut_for_freshness(
-                abs_price_change_rows,
-                abs_price_change_rows[:limit_value],
-                "price_change_pct",
+            freshness_cut_larger_mover = _metric_cut_for_freshness(
+                price_change_rows, limit_value, change_key, absolute=abs_rank,
+            ) or (
+                rank_kind == "all" and _metric_cut_for_freshness(
+                    abs_price_change_rows, limit_value, "price_change_pct", absolute=True,
+                )
             )
 
             spread_rows = _top_market_rows_with_data_context(
@@ -3423,10 +3415,12 @@ def market_scan(  # noqa: C901
                     if "live_price_change" in rank_by_value
                     else "price_change_pct"
                 )
-                freshness_cut_larger_mover = _larger_abs_metric_cut_for_freshness(
+                freshness_cut_larger_mover = _metric_cut_for_freshness(
                     matched_rows,
-                    limited_rows,
+                    offset_value + limit_value,
                     metric_key,
+                    absolute=rank_by_value.startswith("abs_"),
+                    ascending=effective_rank_order == "asc",
                 )
 
             limited_rows = [_display_scan_row(row) for row in limited_rows]
