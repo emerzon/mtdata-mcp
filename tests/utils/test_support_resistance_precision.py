@@ -52,3 +52,9 @@ def test_merge_and_proximity_keep_prices_that_share_display_precision_distinct(m
     assert close["value"] == far["value"] == 98
     assert close["proximity_rank"] == far["strength_rank"] == 1
     assert close["strength_rank"] == far["proximity_rank"] == 2
+
+
+def test_full_diagnostics_retain_each_level_despite_identical_display_labels(monkeypatch):
+    scan = _scan(monkeypatch, [(98.0000001, 3), (98.0000002, 1)], tolerance_fraction=0)
+    details = sr.full_support_resistance_payload(scan)["diagnostics"]["supports"]
+    assert {entry["value"] for entry in details.values()} == {98.0000001, 98.0000002}

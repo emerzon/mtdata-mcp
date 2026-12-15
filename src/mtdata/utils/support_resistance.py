@@ -3008,7 +3008,10 @@ def _support_resistance_level_diagnostics(levels: Any) -> Dict[str, Any]:
             }
         detail["type"] = level.get("type")
         detail["value"] = level.get("value")
-        diagnostics[_support_resistance_level_key(level, f"level_{index}")] = detail
+        key = _support_resistance_level_key(level, f"level_{index}")
+        if key in diagnostics:
+            key = f"{key}_level_{index}"
+        diagnostics[key] = detail
     return diagnostics
 
 
