@@ -426,10 +426,21 @@ class NewsItem:
         return " ".join(part for part in parts if part)
 
     def dedupe_key(self) -> str:
+        title = " ".join(self.title.casefold().split())
+        if self.kind == "economic_event":
+            occurrence = self.scheduled_at.astimezone(timezone.utc) if self.scheduled_at else None
+            if occurrence and self.timestamp_precision == "date_only":
+                schedule = occurrence.date().isoformat()
+            else:
+                schedule = occurrence.isoformat() if occurrence else ""
+            return repr((
+                self.kind, title, schedule, self.metadata.get("event_for"),
+                self.metadata.get("reference_date") or self.metadata.get("reference"),
+                self.metadata.get("calendar_id"),
+            ))
         if self.url:
             return self.url.strip().lower()
-        title = re.sub(r"\s+", " ", self.title.strip().lower())
-        return f"{self.provider}:{title}"
+        return f"{self.provider}:{self.published_at or self.publication_date or ''}:{title}"
 
     def event_time(self) -> Optional[datetime]:
         return self.scheduled_at if self.kind == "economic_event" else self.published_at
@@ -1373,16 +1384,19 @@ def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
         title = str(item.title or "").casefold().translate(
             str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
         )
-        title = re.sub(r"[^a-z0-9]+", " ", title).strip()
+        title = re.sub(r"[\W_]+", " ", title).strip()
         return title
 
     def _same_story(left: NewsItem, right: NewsItem) -> bool:
+        if "economic_event" in (left.kind, right.kind):
+            return left.kind == right.kind and left.dedupe_key() == right.dedupe_key()
         if left.dedupe_key() == right.dedupe_key():
             return True
-        if _title_fingerprint(left) != _title_fingerprint(right):
+        title = _title_fingerprint(left)
+        if not title or title != _title_fingerprint(right):
             return False
         if left.published_at is None or right.published_at is None:
-            return True
+            return left.publication_date == right.publication_date
         return abs((left.published_at - right.published_at).total_seconds()) <= 15 * 60
 
     for item in items:
@@ -2064,6 +2078,10 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                 }
                 if reference_date:
                     metadata["reference_date"] = reference_date
+                elif item.get("reference"):
+                    metadata["reference"] = item["reference"]
+                if item.get("calendarId") is not None:
+                    metadata["calendar_id"] = item["calendarId"]
                 out.append(
                     NewsItem(
                         title=f"{release}{f' ({event_for})' if event_for else ''}",

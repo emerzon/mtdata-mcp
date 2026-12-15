@@ -1,0 +1,32 @@
+from datetime import datetime, timedelta, timezone
+
+from mtdata.services import unified_news as svc
+
+
+def test_recurring_releases_do_not_collapse_into_one_story_or_a_headline(monkeypatch):
+    rows = [
+        {"date": "2026-08-01T12:30:00Z", "reference": "July"},
+        {"date": "2026-09-01T12:30:00Z", "reference": "August"},
+        {"date": "2026-09-01T08:30:00-04:00", "reference": "August"},
+        {"date": "2026-09-01T12:30:00Z", "reference": "July"},
+    ]
+    monkeypatch.setattr(svc, "get_economic_calendar", lambda **kwargs: {
+        "success": True, "items": [dict(row, event="CPI", ticker="USD") for row in rows],
+    })
+    candidates = svc.FinvizNewsSource().fetch_calendar_candidates(20)
+    headline = svc.NewsItem("CPI (USD)", "finviz", "Reuters")
+    retained = svc._dedupe_items([*candidates, headline])
+    assert len(retained) == 4
+    assert len({item.dedupe_key() for item in retained}) == 4
+    assert headline in retained
+
+
+def test_identically_titled_bulletins_require_compatible_publication_times():
+    start = datetime(2026, 8, 5, 15, tzinfo=timezone.utc)
+    rows = [
+        svc.NewsItem("Market update", "mt5", "wire", published_at=start + timedelta(minutes=minutes))
+        for minutes in (0, 5, 60)
+    ]
+    rows.extend(svc.NewsItem("Market update", "finviz", "wire", publication_date=day)
+                for day in ("2026-08-01", "2026-08-02"))
+    assert svc._dedupe_items(rows) == [rows[0], *rows[2:]]
