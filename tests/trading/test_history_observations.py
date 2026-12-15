@@ -145,6 +145,20 @@ def test_history_cursor_handles_nonfinite_and_missing_clocks(order, expected):
     assert cursor is None
 
 
+@pytest.mark.parametrize("other", [None, 2., True, "001", 0])
+def test_history_refuses_ambiguous_ticket_pages(other):
+    page = _history([{"ticket": 1}, {"ticket": other}], limit=1)
+    assert page["error_code"] == "trade_pagination_ambiguous_tickets"
+
+
+def test_history_cursor_preserves_adjacent_unsigned_tickets_above_int64():
+    tickets = [2**64 - 1, 2**64 - 2, 2**63 + 1]
+    rows = [{"ticket": ticket} for ticket in tickets]
+    first = _history(rows, limit=2)
+    last = _history(rows, limit=2, cursor=first["pagination"]["next_cursor"])
+    assert [row["deal_ticket"] for row in first["items"] + last["items"]] == tickets
+
+
 @pytest.mark.parametrize("invalid", [float("inf"), float("nan"), "bad", True])
 def test_history_withholds_partial_net_when_cost_observation_is_invalid(invalid):
     rows = [

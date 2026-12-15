@@ -15,7 +15,7 @@ from mtdata.core.trading.idempotency import (
     create_default_idempotency_store,
 )
 from mtdata.core.trading.requests import TradePlaceRequest
-from mtdata.shared.error_envelope import normalize_error_payload
+from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
 from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import resolve_output_contract
 from mtdata.utils.coercion import exact_integer, round_finite
@@ -962,6 +962,18 @@ def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(closed_positions, dict):
         out["closed_positions"] = _compact_close_preview_payload(closed_positions)
     return out
+
+
+def _trade_page_identity_error(frame: Any, *, operation: str) -> Optional[Dict[str, Any]]:
+    """A keyset page must have one exact, distinct broker ticket per row."""
+    tickets = {validation._safe_int_ticket(value) for value in frame.get("ticket", ())}
+    if None not in tickets and len(tickets) == len(frame):
+        return None
+    return build_error_payload(
+        "The broker returned missing, invalid or duplicate tickets; pagination is ambiguous.",
+        code="trade_pagination_ambiguous_tickets", operation=operation,
+        remediation="Refresh the broker snapshot or narrow the filters before paging again.",
+    )
 
 
 def _trade_cursor_key(issued: Any, milliseconds: Any, ticket: Any) -> tuple[int, float, int]:

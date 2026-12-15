@@ -14,6 +14,7 @@ from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
     _trade_cursor_key,
     _trade_event_seconds,
+    _trade_page_identity_error,
     _trade_rows_to_dataframe,
     logger,
 )
@@ -943,6 +944,9 @@ def run_trade_history(  # noqa: C901
                     "snapshot_start": _format_trade_history_snapshot_bound(from_dt),
                     "snapshot_end": _format_trade_history_snapshot_bound(to_dt),
                 }
+            if cursor_state is not None or (limit_value and total_count > limit_value):
+                if error := _trade_page_identity_error(df, operation="trade_history"):
+                    return error
             offset_value = (
                 int(cursor_state["position"])
                 if cursor_state is not None
@@ -974,10 +978,9 @@ def run_trade_history(  # noqa: C901
                 df = df.head(limit_value)
             last_key = None
             if len(df):
-                last_row = df.iloc[-1]
                 last_key = (
-                    float(last_row["__sort_milliseconds"]),
-                    int(last_row["__sort_ticket"]),
+                    float(df["__sort_milliseconds"].iloc[-1]),
+                    int(df["__sort_ticket"].iloc[-1]),
                 )
             df = df.drop(
                 columns=[

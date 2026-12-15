@@ -14,6 +14,7 @@ from mtdata.core.trading.use_cases.common import (
     _sort_close_positions,
     _trade_cursor_key,
     _trade_event_seconds,
+    _trade_page_identity_error,
     _trade_rows_to_dataframe,
     logger,
 )
@@ -388,6 +389,21 @@ def _append_trade_comment_metadata(
     out_df["comment_may_be_truncated"] = comment_truncation
 
 
+def _trade_query_tail(
+    frame: Any, time_utc: Any, state: Dict[str, Any], *, preserve_order: bool,
+) -> Any:
+    last_key = state["last_milliseconds"], state["last_ticket"]
+    if preserve_order:
+        for pos, ticket in enumerate(frame["ticket"]):
+            if validation._safe_int_ticket(ticket) == last_key[1]:
+                return frame.iloc[pos + 1:]
+        return frame.iloc[0:0]
+    return frame.loc[[
+        idx for idx in frame.index
+        if _trade_query_row_key(time_utc.at[idx], frame.at[idx, "ticket"]) < last_key
+    ]]
+
+
 def _apply_trade_query_limit(
     out_df: Any,
     *,
@@ -671,36 +687,16 @@ def _run_trade_query_impl(
         limit_value = normalize_limit(request.limit)
         if limit_value is not None:
             limit_value = min(int(limit_value), _TRADE_QUERY_MAX_LIMIT)
+        if cursor_state is not None or (limit_value and total_count > limit_value):
+            if error := _trade_page_identity_error(out_df, operation="trade_query"):
+                return error
         preserve_order = bool(priority)
-        aligned_time = time_utc.reindex(out_df.index) if total_count else time_utc
         if cursor_state is not None and not out_df.empty:
-            last_ms = float(cursor_state["last_milliseconds"])
-            last_ticket = int(cursor_state["last_ticket"])
-            keep_index = []
-            seen_priority_ticket = False
-            for idx in out_df.index:
-                row_ticket = (
-                    out_df.at[idx, "ticket"] if "ticket" in out_df.columns else 0
-                )
-                row_ms, row_ticket_key = _trade_query_row_key(
-                    aligned_time.loc[idx] if idx in aligned_time.index else None,
-                    row_ticket,
-                )
-                if preserve_order:
-                    if not seen_priority_ticket:
-                        if row_ticket_key == last_ticket:
-                            seen_priority_ticket = True
-                        continue
-                    keep_index.append(idx)
-                    continue
-                if (row_ms, row_ticket_key) < (last_ms, last_ticket):
-                    keep_index.append(idx)
-            out_df = out_df.loc[keep_index].copy()
-            aligned_time = aligned_time.reindex(out_df.index)
+            out_df = _trade_query_tail(out_df, time_utc, cursor_state, preserve_order=preserve_order)
         remaining_count = len(out_df)
         out_df = _apply_trade_query_limit(
             out_df,
-            time_utc=aligned_time,
+            time_utc=time_utc,
             limit=limit_value,
             normalize_limit=normalize_limit,
             preserve_order=preserve_order,
@@ -727,7 +723,7 @@ def _run_trade_query_impl(
                     if cursor_state is not None
                     else int(time.time())
                 )
-                boundary_time = aligned_time.at[out_df.index[-1 if preserve_order else 0]]
+                boundary_time = time_utc.at[out_df.index[-1 if preserve_order else 0]]
                 last_ms, last_ticket = _trade_query_row_key(
                     boundary_time,
                     boundary.get("ticket"),

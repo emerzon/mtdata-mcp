@@ -93,3 +93,12 @@ def test_trade_query_rejects_invalid_cursor_keys(changes):
     )
     cursor = encode_continuation_cursor({**payload, **changes})
     assert _query(rows, cursor=cursor)["error_code"] == "trade_query_invalid_cursor"
+
+
+@pytest.mark.parametrize("pending", [True, False])
+@pytest.mark.parametrize("other", [None, 2., True, "001", 0])
+def test_snapshot_cannot_page_past_an_unidentifiable_ticket(pending, other):
+    rows = [{"ticket": 1}, {"ticket": other}]
+    page = _query(rows, limit=1, pending=pending)
+    assert page["error_code"] == "trade_pagination_ambiguous_tickets"
+    assert "next_cursor" not in page
