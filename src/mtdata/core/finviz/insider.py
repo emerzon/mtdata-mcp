@@ -26,6 +26,7 @@ from mtdata.core.finviz.common import (
     _coerce_finviz_limit,
     _coerce_finviz_offset,
     _normalize_finviz_output_rows,
+    _parse_finviz_numeric_value,
     _require_equity_symbol,
     _run_logged_tool,
     _validate_finviz_detail,
@@ -163,13 +164,15 @@ def _insider_transaction_counts(rows: List[Any]) -> Dict[str, int]:
     }
 
 
-def _coerce_finviz_number(value: Any) -> float:
-    if value in (None, ""):
-        return 0.0
-    try:
-        return float(str(value).replace("$", "").replace(",", "").replace("%", "").strip())
-    except (TypeError, ValueError):
-        return 0.0
+def _insider_amount(value: Any, *, dollars: bool) -> Optional[float]:
+    if isinstance(value, str):
+        value = value.strip()
+        if dollars:
+            value = value.removeprefix("$").strip()
+        if "%" in value or ("," in value and not re.fullmatch(rf"[+-]?{_FINVIZ_AMOUNT}", value)):
+            return None
+    number = _parse_finviz_numeric_value(value)
+    return abs(number) if number is not None else None
 
 
 def _summarize_insider_activity_tickers(
@@ -191,18 +194,21 @@ def _summarize_insider_activity_tickers(
             {"symbol": symbol, "transactions": 0, "shares": 0.0, "value_usd": 0.0},
         )
         item["transactions"] += 1
-        item["shares"] += abs(_coerce_finviz_number(row.get("shares")))
-        item["value_usd"] += abs(_coerce_finviz_number(row.get("value_usd")))
+        for field in ("shares", "value_usd"):
+            amount = _insider_amount(row.get(field), dollars=field == "value_usd")
+            total = item[field] + amount if item[field] is not None and amount is not None else None
+            item[field] = total if total is not None and math.isfinite(total) else None
     ranked = sorted(
-        by_ticker.values(),
-        key=lambda item: (item["value_usd"], item["shares"], item["transactions"]),
+        (item for item in by_ticker.values() if item["value_usd"] is not None),
+        key=lambda item: (item["value_usd"], item["shares"] if item["shares"] is not None else -1,
+                          item["transactions"]),
         reverse=True,
     )
     return [
         {
             "symbol": item["symbol"],
             "transactions": int(item["transactions"]),
-            "shares": round(float(item["shares"]), 2),
+            "shares": round(item["shares"], 2) if item["shares"] is not None else None,
             "value_usd": round(float(item["value_usd"]), 2),
         }
         for item in ranked[:5]
@@ -452,7 +458,8 @@ def _compact_finviz_insider_activity_payload(
         ),
         "aggregation_note": (
             "Executed sales, proposed sales, and purchases are aggregated "
-            "separately; filing lifecycle records are not combined."
+            "separately for this page. Rankings require a USD value for every transaction "
+            "of that class and ticker; incomplete share totals are omitted."
         ),
     }
     out["hint"] = "Market-wide insider activity; use finviz_insider SYMBOL for one ticker."

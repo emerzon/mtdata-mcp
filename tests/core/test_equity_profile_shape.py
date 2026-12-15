@@ -1,7 +1,10 @@
 import pytest
 
 from mtdata.core.equity_profile import _compose_profile, _fetch_finviz_profile
-from mtdata.core.finviz.insider import _finviz_price_target_fields
+from mtdata.core.finviz.insider import (
+    _finviz_price_target_fields,
+    _summarize_insider_activity_tickers,
+)
 
 
 @pytest.mark.parametrize("extra", [None, "ratings", "peers", "description", "insider", "failed"])
@@ -75,3 +78,19 @@ def test_grouped_target_prices_and_price_cuts():
         "price_target_display": "$1,200.50 -> $600.25", "price_target_previous": 1200.50,
         "price_target_new": 600.25, "price_target_change_pct": -50,
     }
+
+
+@pytest.mark.parametrize("missing", [None, True, float("inf"), "NaN", "15%", "2,4", "-"])
+def test_insider_rankings_require_complete_dollars_and_keep_unobserved_shares_unknown(missing):
+    rows = [
+        {"symbol": symbol, "transaction": "Sale", "shares": shares, "value_usd": value}
+        for symbol, shares, value in [
+            ("A", 10, 10000), ("A", 1, missing), ("A", 10, 2500),
+            ("B", missing, "$1,000"), ("B", 1, -25), ("C", 0, 0),
+            ("D", 1, 1e308), ("D", 1, 1e308),
+        ]
+    ]
+    assert _summarize_insider_activity_tickers(rows, transaction_class="executed_sale") == [
+        {"symbol": "B", "transactions": 2, "shares": None, "value_usd": 1025},
+        {"symbol": "C", "transactions": 1, "shares": 0, "value_usd": 0},
+    ]
