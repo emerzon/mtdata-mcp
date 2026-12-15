@@ -420,63 +420,62 @@ def attach_candle_freshness_diagnostics(payload: Dict[str, Any], data: Any) -> D
         return dict(payload) if isinstance(payload, dict) else {}
 
 
+def _report_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def report_backtest_metrics(result: Any) -> Optional[Dict[str, Any]]:
+    """Share the same evidence requirements across ranking, selection and fallback."""
+    if not has_complete_forecast_backtest_coverage(result):
+        return None
+    rmse = _report_number(result.get("avg_rmse"))
+    if rmse is None or rmse < 0:
+        return None
+    mae = _report_number(result.get("avg_mae"))
+    accuracy = _report_number(result.get("avg_directional_accuracy"))
+    return {
+        "avg_rmse": rmse,
+        "avg_mae": mae if mae is not None and mae >= 0 else None,
+        "avg_directional_accuracy": accuracy if accuracy is not None and 0 <= accuracy <= 1 else None,
+        "successful_tests": result.get("successful_tests"),
+    }
+
+
 def pick_best_forecast_method(
     bt: Dict[str, Any],
     rmse_tolerance: float = 0.05,
     min_directional_accuracy: Optional[float] = None,
 ) -> Optional[Tuple[str, Dict[str, Any]]]:
-    try:
-        results = bt.get('results') if isinstance(bt, dict) else None
-        if not isinstance(results, dict) or not results:
-            return None
-        min_da: Optional[float] = None
-        if min_directional_accuracy is not None:
-            try:
-                candidate = float(min_directional_accuracy)
-            except Exception:
-                candidate = float("nan")
-            if math.isfinite(candidate):
-                min_da = max(0.0, min(1.0, candidate))
-        entries: List[Tuple[str, Dict[str, Any], float, Optional[float], int]] = []
-        for m, res in results.items():
-            if not isinstance(res, dict):
-                continue
-            if not res.get('success'):
-                continue
-            if not has_complete_forecast_backtest_coverage(res):
-                continue
-            try:
-                rmse = float(res.get('avg_rmse', float('inf')))
-            except Exception:
-                rmse = float('inf')
-            try:
-                da_val = res.get('avg_directional_accuracy')
-                da = float(da_val) if da_val is not None else float('nan')
-            except Exception:
-                da = float('nan')
-            ok = int(res.get('successful_tests', 0))
-            if not (rmse == rmse):
-                continue
-            entries.append((m, res, rmse, da if da == da else None, ok))
-        if min_da is not None:
-            entries = [e for e in entries if e[3] is not None and float(e[3]) >= float(min_da)]
-        if not entries:
-            return None
-        entries.sort(key=lambda x: x[2])
-        best_rmse = entries[0][2]
-        tol = max(0.0, float(rmse_tolerance))
-        limit = best_rmse * (1.0 + tol)
-        candidates = [e for e in entries if e[2] <= limit]
-        with_dir = [e for e in candidates if e[3] is not None]
-        if with_dir:
-            with_dir.sort(key=lambda x: (-(x[3] or 0.0), x[2], -x[4]))
-            chosen = with_dir[0]
-        else:
-            entries.sort(key=lambda x: (x[2], -x[4]))
-            chosen = entries[0]
-        return (chosen[0], chosen[1])
-    except Exception:
+    results = bt.get("results") if isinstance(bt, dict) else None
+    tol = _report_number(rmse_tolerance)
+    min_da = _report_number(min_directional_accuracy)
+    if not isinstance(results, dict) or tol is None or tol < 0:
         return None
+    if min_directional_accuracy is not None and (min_da is None or not 0 <= min_da <= 1):
+        return None
+    entries = []
+    for method, result in results.items():
+        metrics = report_backtest_metrics(result)
+        if metrics is None or result.get("success") is not True:
+            continue
+        da = metrics["avg_directional_accuracy"]
+        if min_da is not None and (da is None or da < min_da):
+            continue
+        entries.append((method, metrics["avg_rmse"], da, int(metrics["successful_tests"] or 0)))
+    if not entries:
+        return None
+    limit = min(row[1] for row in entries) * (1.0 + tol)
+    chosen = min(
+        (row for row in entries if row[1] <= limit),
+        key=lambda row: (-row[2] if row[2] is not None else math.inf, row[1], -row[3]),
+    )
+    return chosen[0], results[chosen[0]]
 
 
 def has_complete_forecast_backtest_coverage(result: Any) -> bool:

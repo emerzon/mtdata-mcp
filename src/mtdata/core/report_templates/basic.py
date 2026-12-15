@@ -17,11 +17,11 @@ from ..report.utils import (
     attach_multi_timeframes,
     emit_report_progress,
     extract_report_forecast_values,
-    has_complete_forecast_backtest_coverage,
     normalize_report_methods,
     now_utc_iso,
     parse_table_tail,
     pick_best_forecast_method,
+    report_backtest_metrics,
     report_runtime_error,
     report_runtime_expired,
     report_section_enabled,
@@ -169,32 +169,17 @@ def _complete_backtest_ranking(
     if not isinstance(results, dict):
         return ranking, excluded_incomplete
     for method, method_result in results.items():
-        if not isinstance(method_result, dict):
-            continue
-        if not has_complete_forecast_backtest_coverage(method_result):
+        metrics = report_backtest_metrics(method_result)
+        if metrics is None:
             excluded_incomplete.append(str(method))
             continue
-        ranking.append({
-            'method': method,
-            'avg_rmse': method_result.get('avg_rmse'),
-            'avg_mae': method_result.get('avg_mae'),
-            'avg_directional_accuracy': method_result.get(
-                'avg_directional_accuracy'
-            ),
-            'successful_tests': method_result.get('successful_tests'),
-        })
-
-    def _finite_sort_value(value: Any, fallback: float) -> float:
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            return fallback
-        return numeric if isfinite(numeric) else fallback
+        ranking.append({"method": method, **metrics})
 
     ranking.sort(
         key=lambda row: (
-            _finite_sort_value(row.get('avg_rmse'), 1e9),
-            -_finite_sort_value(row.get('avg_directional_accuracy'), 0.0),
+            row["avg_rmse"],
+            -row["avg_directional_accuracy"] if row["avg_directional_accuracy"] is not None else 1.0,
+            -int(row["successful_tests"] or 0),
         )
     )
     return ranking, excluded_incomplete
@@ -543,7 +528,7 @@ def template_basic(  # noqa: C901
         )
         if best is None and incomplete_backtest_methods and not ranking:
             sec_bt['selection_warning'] = (
-                "No method had complete anchor coverage; partial aggregates were "
+                "No method had complete anchor coverage and valid RMSE; unusable aggregates were "
                 "excluded from report selection."
             )
             sec_bt['selection_blocker'] = "incomplete_anchor_coverage"
@@ -568,22 +553,13 @@ def template_basic(  # noqa: C901
         for method_name, method_stats in stats_by_method.items():
             if method_stats.get('success') is not True:
                 continue
-            if not has_complete_forecast_backtest_coverage(method_stats):
+            metrics = report_backtest_metrics(method_stats)
+            if metrics is None:
                 continue
-            try:
-                method_rmse = float(method_stats.get('avg_rmse'))
-            except Exception:
+            method_da = metrics["avg_directional_accuracy"]
+            if min_dir_acc is not None and (method_da is None or method_da < min_dir_acc):
                 continue
-            if not isfinite(method_rmse):
-                continue
-            if min_dir_acc is not None:
-                try:
-                    method_da = float(method_stats.get('avg_directional_accuracy'))
-                except Exception:
-                    continue
-                if not isfinite(method_da) or method_da < float(min_dir_acc):
-                    continue
-            quality_candidates.append((method_name, method_rmse))
+            quality_candidates.append((method_name, metrics["avg_rmse"]))
         quality_best_rmse = min(
             (item[1] for item in quality_candidates),
             default=float('inf'),
@@ -679,12 +655,7 @@ def template_basic(  # noqa: C901
 
         best_method_payload: Dict[str, Any] = {
             'method': selected_method if selected_forecast is not None else best_name,
-            'stats': {
-                'avg_rmse': selected_stats.get('avg_rmse'),
-                'avg_mae': selected_stats.get('avg_mae'),
-                'avg_directional_accuracy': selected_stats.get('avg_directional_accuracy'),
-                'successful_tests': selected_stats.get('successful_tests'),
-            },
+            'stats': report_backtest_metrics(selected_stats) or {},
         }
         selection_basis: Dict[str, Any] = {
             'primary_metric': 'avg_rmse',
