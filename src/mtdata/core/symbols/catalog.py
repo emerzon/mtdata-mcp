@@ -539,8 +539,6 @@ def symbols_list(  # noqa: C901
                     source=source,
                 )
 
-            matched_symbols = []
-            search_universe: List[Any] = []
             with _symbol_visibility_snapshot_guard():
                 all_symbols = mt5_gateway.symbols_get()
             if all_symbols is None:
@@ -552,17 +550,20 @@ def symbols_list(  # noqa: C901
                 for symbol in all_symbols_list
                 if bool(getattr(symbol, "visible", False))
             )
+            # Suggestions, counts and matching must describe the same universe.
+            search_universe = [
+                symbol for symbol in all_symbols_list
+                if (effective_universe == "all" or getattr(symbol, "visible", False))
+                and _symbol_group_matches(symbol, group_filter)
+                and _symbol_currency_matches(symbol, currency_filter)
+                and (not category_filter or _symbol_category(symbol) == category_filter)
+            ]
             if normalized_search_term:
-                search_universe = all_symbols_list
                 matched_symbols = _match_symbols_for_search(
                     search_universe,
                     normalized_search_term,
                     search_mode_value,
                 )
-            else:
-                matched_symbols = all_symbols_list
-
-            if normalized_search_term:
                 matched_symbols = sorted(
                     matched_symbols,
                     key=lambda symbol: _symbol_search_sort_key(
@@ -573,21 +574,11 @@ def symbols_list(  # noqa: C901
                 )
             else:
                 matched_symbols = sorted(
-                    matched_symbols,
+                    search_universe,
                     key=_symbol_default_list_sort_key,
                 )
-            only_visible = effective_universe == "visible"
             symbol_list = []
             for symbol in matched_symbols:
-                if only_visible and not symbol.visible:
-                    continue
-                if not _symbol_group_matches(symbol, group_filter):
-                    continue
-                if not _symbol_currency_matches(symbol, currency_filter):
-                    continue
-                symbol_category = _symbol_category(symbol)
-                if category_filter and symbol_category != category_filter:
-                    continue
                 row = {
                     "symbol": _clean_broker_text(symbol.name),
                     "group": _clean_broker_text(_extract_group_path_util(symbol)),
@@ -605,7 +596,7 @@ def symbols_list(  # noqa: C901
                         currency_filter,
                     )
                 if category_filter:
-                    row["category"] = symbol_category
+                    row["category"] = category_filter
                 if normalized_search_term:
                     row["match_reason"] = _symbol_search_match_reason(
                         symbol,

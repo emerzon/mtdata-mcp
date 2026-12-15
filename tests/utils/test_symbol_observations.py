@@ -41,3 +41,26 @@ def test_symbol_changes_use_observed_prices_and_keep_the_submission_blocker(deta
     assert details["price_change_reference_price"] == 1.102
     assert details["send_path_tick_fresh"] is False
     assert details["usable_for_live_trading"] is False
+
+
+def _symbol(name, *, path="Forex\\Majors", visible=True, **metadata):
+    return SimpleNamespace(name=name, path=path, description=name, visible=visible, **metadata)
+
+
+def _list(symbols, **options):
+    with patch.object(catalog, "create_mt5_gateway") as create:
+        create.return_value.symbols_get.return_value = symbols
+        create.return_value.account_info.return_value = None
+        return unwrap(catalog.symbols_list)(**options)
+
+
+@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
+def test_symbol_suggestions_respect_the_entire_search_universe(detail):
+    result = _list([
+        _symbol("EURUSD.a", visible=False, currency_profit="USD"),
+        _symbol("EURUSD.b", path="Forex\\Other", currency_profit="USD"),
+        _symbol("EURUSD.c", currency_profit="EUR"),
+        _symbol("EURUSD.d", currency_profit="USD"),
+    ], search_term="EUR/USD", search_mode="exact", universe="visible", group="Majors", currency="USD", detail=detail)
+    assert result["universe_size"] == 1 and result["pagination"]["total"] == 0
+    assert [item["symbol"] for item in result["suggestions"]] == ["EURUSD.d"]
