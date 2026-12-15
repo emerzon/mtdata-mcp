@@ -4,6 +4,31 @@ import math
 import pytest
 
 from mtdata.forecast import tune
+from mtdata.forecast.optimize import composite_fitness_score
+from mtdata.forecast.requests import ForecastOptimizeHintsRequest
+
+
+@pytest.mark.parametrize("weights", [
+    {}, {"win_rate": 0}, {"unknown": 1}, {"win_rate": False}, {"win_rate": True},
+    {"avg_return": 2, "win_rate": -.1}, {"avg_return": math.inf}, {"avg_return": math.nan},
+])
+def test_bad_weights_rejected_before_starting_any_search(weights):
+    with pytest.raises(ValueError, match="fitness_weights"):
+        ForecastOptimizeHintsRequest(symbol="S", fitness_metric="composite", fitness_weights=weights)
+    with pytest.raises(ValueError, match="fitness_weights"):
+        tune.genetic_search_optimize_hints(symbol="S", fitness_metric="composite", fitness_weights=weights)
+
+
+def test_single_metric_cannot_ignore_composite_weights():
+    with pytest.raises(ValueError, match="fitness_metric='composite'"):
+        ForecastOptimizeHintsRequest(symbol="S", fitness_weights={"avg_rmse": 1})
+
+
+def test_weighted_inverse_rmse_respects_relative_weights_without_overflow():
+    metrics = {"avg_rmse": 1., "win_rate": .7}
+    assert composite_fitness_score(metrics, weights={"avg_rmse": 1}) == .5
+    for scale in (1e308, 1e-310):
+        assert composite_fitness_score(metrics, weights={"avg_rmse": scale, "win_rate": scale}) == pytest.approx(.6)
 
 
 def _score(monkeypatch, method, metric="avg_rmse", **envelope):

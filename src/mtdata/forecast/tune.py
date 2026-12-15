@@ -18,6 +18,7 @@ from .tuning_contract import (
     has_complete_forecast_backtest_coverage,
     resolve_optimize_hints_mode,
     resolve_tuning_mode,
+    validate_fitness_weights,
 )
 
 _NOISY_FORECAST_TUNE_LOGGERS = (
@@ -1340,6 +1341,10 @@ def genetic_search_optimize_hints(  # noqa: C901
 
     fitness_metric = str(fitness_metric or "").strip().lower()
     metric_mode = resolve_optimize_hints_mode(fitness_metric)
+    if fitness_weights is not None:
+        if fitness_metric != "composite":
+            raise ValueError("fitness_weights require fitness_metric='composite'")
+        fitness_weights = validate_fitness_weights(fitness_weights)
     fitness_score_direction = (
         "higher_is_better" if metric_mode == "max" else "lower_is_better"
     )

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+import math
+from typing import Annotated, Any, Literal
+
+from pydantic import BeforeValidator, Field
 
 from ..utils.coercion import exact_integer
 
@@ -58,6 +61,51 @@ TRADING_TUNING_METRICS = frozenset(
     }
 )
 MIN_ANNUALIZED_TUNING_TRADES = 30
+
+DEFAULT_FITNESS_WEIGHTS = {
+    "sharpe_ratio": 0.4,
+    "win_rate": 0.3,
+    "inverse_max_drawdown": 0.2,
+    "avg_return": 0.1,
+}
+FITNESS_COMPONENTS = {
+    "sharpe_ratio": "sharpe_ratio",
+    "win_rate": "win_rate",
+    "inverse_max_drawdown": "max_drawdown",
+    "avg_return": "avg_return_per_trade",
+    "avg_rmse": "avg_rmse",
+}
+
+
+def validate_fitness_weights(weights: Any) -> dict[str, float]:
+    """Validate before Pydantic can turn boolean weights into numbers."""
+    if not isinstance(weights, dict) or not weights:
+        raise ValueError("fitness_weights must be a nonempty metric-weight map.")
+    parsed = {}
+    for key, raw in weights.items():
+        if key not in FITNESS_COMPONENTS:
+            raise ValueError(f"Unsupported fitness_weights key {key!r}. Use: {', '.join(FITNESS_COMPONENTS)}.")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            value = math.nan
+        if isinstance(raw, bool) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"fitness_weights[{key!r}] must be a finite nonnegative number.")
+        parsed[key] = value
+    if not any(parsed.values()):
+        raise ValueError("fitness_weights must include a positive weight.")
+    return parsed
+
+
+FitnessWeights = Annotated[
+    dict[str, Annotated[float, Field(ge=0)]],
+    BeforeValidator(validate_fitness_weights),
+    Field(json_schema_extra={
+        "minProperties": 1,
+        "propertyNames": {"enum": list(FITNESS_COMPONENTS)},
+        "not": {"additionalProperties": {"const": 0}},
+    }),
+]
 
 
 def has_complete_forecast_backtest_coverage(result: Any) -> bool:

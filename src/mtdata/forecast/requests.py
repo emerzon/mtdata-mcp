@@ -29,7 +29,7 @@ from ..utils.barriers import (
 )
 from ..utils.utils import validate_historical_range
 from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS, BarrierProbMethodLiteral
-from .tuning_contract import TuningMetricLiteral, TuningModeLiteral
+from .tuning_contract import FitnessWeights, TuningMetricLiteral, TuningModeLiteral
 
 VOLATILITY_PROXY_VALUES = ("squared_return", "abs_return", "log_r2")
 VolatilityProxyLiteral = Literal["squared_return", "abs_return", "log_r2"]
@@ -907,7 +907,12 @@ class ForecastOptimizeHintsRequest(_RollingWindowForecastRequest):
             "for cheaper five-step searches."
         ),
     )
-    fitness_weights: Optional[Dict[str, float]] = None
+    fitness_weights: Optional[FitnessWeights] = Field(
+        None, description=(
+            "Nonnegative composite weights: sharpe_ratio, win_rate, inverse_max_drawdown, "
+            "avg_return, avg_rmse (inverse error). At least one must be positive."
+        ),
+    )
     slippage_bps: float = Field(
         0.0,
         ge=0.0,
@@ -946,6 +951,12 @@ class ForecastOptimizeHintsRequest(_RollingWindowForecastRequest):
     @property
     def timeframe(self) -> Optional[TimeframeLiteral]:
         return self.timeframes[0] if len(self.timeframes) == 1 else None
+
+    @model_validator(mode="after")
+    def _validate_composite_weights(self) -> "ForecastOptimizeHintsRequest":
+        if self.fitness_weights is not None and self.fitness_metric.strip().lower() != "composite":
+            raise ValueError("fitness_weights require fitness_metric='composite'")
+        return self
 
     @field_validator("timeframes")
     @classmethod

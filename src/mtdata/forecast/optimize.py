@@ -10,6 +10,8 @@ method parameters, and optional feature indicators.
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
+from .tuning_contract import DEFAULT_FITNESS_WEIGHTS, validate_fitness_weights
+
 
 def scale_metric_to_01(value: Optional[float], vmin: float = 0.0, vmax: float = 1.0) -> float:
     """Scale a metric to [0, 1] range for fitness aggregation.
@@ -83,24 +85,17 @@ def composite_fitness_score(
     if not isinstance(backtest_metrics, dict):
         return 0.0
 
-    # Default weights
-    default_weights = {
-        'sharpe_ratio': 0.4,
-        'win_rate': 0.3,
-        'inverse_max_drawdown': 0.2,
-        'avg_return': 0.1,
-    }
-
-    # Use custom weights if provided, else default
-    w = dict(weights or default_weights)
-
-    # Normalize weights to sum to 1.0
-    total = sum(v for v in w.values() if v > 0)
-    if total <= 0:
-        return 0.0
-    w = {k: v / total for k, v in w.items()}
+    w = DEFAULT_FITNESS_WEIGHTS if weights is None else validate_fitness_weights(weights)
+    # Normalize relative to the largest weight so finite weights cannot overflow.
+    largest = max(w.values())
+    total = math.fsum(v / largest for v in w.values())
+    w = {k: (v / largest) / total for k, v in w.items()}
 
     score = 0.0
+    if w.get("avg_rmse", 0) > 0:
+        rmse = backtest_metrics.get("avg_rmse")
+        if isinstance(rmse, (int, float)) and not isinstance(rmse, bool) and math.isfinite(rmse) and rmse >= 0:
+            score += w["avg_rmse"] / (1.0 + rmse)
 
     # Keep unbounded metrics bounded without hard caps. The scale controls how
     # quickly each component approaches its asymptote; values above the old

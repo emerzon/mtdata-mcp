@@ -5,6 +5,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, TypeAlias
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
+from .tuning_contract import FitnessWeights
 
 ContractOwner = Literal["data_preparation", "forecast_model", "strategy", "evaluation"]
 RequestSurface = Literal[
@@ -302,7 +303,7 @@ class BacktestEvaluationContract(BaseModel):
     commission_bps_per_side: Optional[float] = None
     detail: DetailLiteral = "compact"
     fitness_metric: Optional[str] = None
-    fitness_weights: Optional[Dict[str, float]] = None
+    fitness_weights: Optional[FitnessWeights] = None
 
     @model_validator(mode="after")
     def _validate_spacing(self) -> "BacktestEvaluationContract":
