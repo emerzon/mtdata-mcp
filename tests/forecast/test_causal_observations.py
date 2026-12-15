@@ -7,7 +7,7 @@ import pytest
 from statsmodels.tsa import stattools
 from statsmodels.tsa.vector_ar import vecm
 
-from mtdata.core.causal import cointegration, common
+from mtdata.core.causal import cointegration, common, discover
 
 
 def test_revised_bars_cannot_leak_forming_prices_into_a_historical_fit(monkeypatch):
@@ -141,3 +141,24 @@ def test_unusable_log_symbol_requires_partial_opt_in(coint_tool, johansen, monke
     assert partial["data_quality"]["omitted_symbols"] == ["BBB"]
     assert partial["data_quality"]["resolved_symbols"] == ["AAA", "CCC"]
     assert partial["data_quality"]["analysis_family"]["tests_available"] == 1
+
+
+@pytest.fixture
+def granger_tool(monkeypatch):
+    index = pd.date_range("2024-01-01", periods=100, freq="h")
+    prices = pd.Series(np.linspace(100, 105, 100), index=index)
+    monkeypatch.setattr(discover, "_causal_connection_error", lambda: None)
+    monkeypatch.setattr(discover, "_fetch_series_for_window", lambda *_a, **_k: (prices, None))
+    return unwrap(discover.causal_discover_signals)
+
+
+@pytest.mark.parametrize("bad_lag", [None, (1, -1), (1, 1.1), (np.inf, 0), (0, np.nan), (-1, 0)])
+def test_invalid_granger_lag_cannot_reduce_the_correction_factor(granger_tool, monkeypatch, bad_lag):
+    tests = {1: ({"ssr_ftest": (1, 0.02)}, None)}
+    if bad_lag:
+        tests[2] = ({"ssr_ftest": bad_lag}, None)
+    monkeypatch.setattr(stattools, "grangercausalitytests", lambda *_a, **_k: tests)
+    result = granger_tool("A,B", max_lag=2)
+    assert result["error_code"] == "no_tests_completed"
+    assert result["meta"]["stats"]["pairs_tested"] == 0
+    assert result["meta"]["stats"]["pairs_failed"] == 2

@@ -27,6 +27,7 @@ from mtdata.core.causal.common import (
     _expand_symbols_for_group,
     _expand_symbols_for_group_path,
     _fetch_series_for_window,
+    _finite_test_value,
     _format_alignment_detail_summary,
     _format_overlap_details,
     _format_sample_time,
@@ -103,6 +104,22 @@ def _compact_causal_pair_rows(
             }
         )
     return out
+
+
+def _best_granger_lag(tests: Any, max_lag: int) -> tuple[float, int]:
+    """Choose a lag only from a complete family of usable F-tests."""
+    candidates = []
+    for lag in range(1, max_lag + 1):
+        try:
+            stat, probability, *_ = tests[lag][0]["ssr_ftest"]
+        except (KeyError, TypeError, IndexError, ValueError) as exc:
+            raise ValueError(f"Missing Granger F-test for lag {lag}.") from exc
+        stat = _finite_test_value(stat)
+        probability = _finite_test_value(probability)
+        if stat is None or stat < 0 or probability is None or not 0 <= probability <= 1:
+            raise ValueError(f"Invalid Granger F-test statistic or probability for lag {lag}.")
+        candidates.append((probability, lag))
+    return min(candidates)
 
 
 @mcp.tool()
@@ -559,6 +576,7 @@ def causal_discover_signals(  # noqa: C901
                             maxlag=max_lag,
                             verbose=False,
                         )
+                    best_p_raw, best_lag = _best_granger_lag(tests, max_lag)
                 except Exception as ex:
                     if len(pair_failures) < 10:
                         pair_failures.append(
@@ -575,20 +593,7 @@ def causal_discover_signals(  # noqa: C901
                 tested_directions.append(
                     {"cause": str(cause), "effect": str(effect)}
                 )
-                best_lag = None
-                best_p_raw = None
-                tested_lags = 0
-                for lag, result in tests.items():
-                    stat, pvalue, *_ = result[0]["ssr_ftest"]
-                    if math.isnan(pvalue):
-                        continue
-                    tested_lags += 1
-                    if best_p_raw is None or pvalue < best_p_raw:
-                        best_p_raw = float(pvalue)
-                        best_lag = int(lag)
-                if best_p_raw is None or best_lag is None:
-                    continue
-                lag_correction_factor = max(1, int(tested_lags))
+                lag_correction_factor = int(max_lag)
                 best_p = float(min(1.0, best_p_raw * lag_correction_factor))
                 period_start = _format_sample_time(subset.index[0])
                 period_end = _format_sample_time(subset.index[-1])
