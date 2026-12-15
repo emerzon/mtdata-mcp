@@ -178,6 +178,18 @@ def test_candlestick_status_reports_actual_filter_window(all_modes, observed, wi
     assert result["status_window_bars"] == result["effective_window"]["pattern_filter_bars"] == window
 
 
+def test_candlestick_summary_preserves_conflict_outside_ranked_preview(all_modes):
+    all_modes.detect_candlestick_patterns.return_value = {"data": [
+        {"pattern": "Hammer", "direction": "bullish", "confidence": .9},
+        {"pattern": "Star", "direction": "bearish", "confidence": .7},
+    ]}
+    result = run_patterns_detect(
+        PatternsDetectRequest(symbol="TEST", mode="candlestick", top_k=1, detail="summary"), all_modes,
+    )
+    assert len(result["highlights"]) == 1
+    assert result["conflict"] == "both_bullish_and_bearish_patterns_present"
+
+
 def test_all_mode_failed_detectors_cannot_supply_highlights(all_modes):
     stale = {"name": "Triangle", "status": "forming", "confidence": 1., "bias": "bullish"}
     all_modes.detect_candlestick_patterns.return_value = {"success": False, "data": [stale]}

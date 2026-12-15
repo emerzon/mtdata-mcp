@@ -710,6 +710,8 @@ def run_patterns_detect(  # noqa: C901
                 "status_window_bars",
                 "pattern_confidence",
                 "bias",
+                "conflict",
+                "bias_suppressed_reason",
                 "review_recommended",
                 "suggested_review",
                 "applied_last_n_bars",
