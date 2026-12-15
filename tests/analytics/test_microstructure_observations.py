@@ -9,12 +9,13 @@ from mtdata.analytics import microstructure
 from mtdata.analytics.requests import MarketMicrostructureRequest
 
 
-def _analyze(offsets, *, detail="full", trade=False, sizes=None, point=0.01):
+def _analyze(offsets, *, detail="full", trade=False, sizes=None, point=0.01, quote=True):
     gateway = SimpleNamespace(
         COPY_TICKS_ALL=0,
         symbol_info=lambda _: SimpleNamespace(point=point, digits=2),
         copy_ticks_range=lambda *args: [
-            {"time_msc": 1704110400000 + offset, "time": 1704110400, "bid": 100 + i, "ask": 101 + i,
+            {"time_msc": 1704110400000 + offset, "time": 1704110400,
+             "bid": 100 + i if quote else 0, "ask": 101 + i if quote else 0,
              "last": 101 + i if trade else 0, "flags": 24 if trade else 6,
              "volume_real": sizes[i] if sizes is not None else int(trade)}
             for i, offset in enumerate(offsets)
@@ -40,6 +41,13 @@ def test_unusable_point_retains_absolute_spread_distribution(point):
     spread = _analyze(range(20), point=point, detail="compact")["summary"]["spread"]
     assert spread["unit"] == "absolute_price"
     assert spread["latest"] == spread["window_median"] == spread["recent_5m_median"] == 1
+
+
+def test_trade_only_stream_does_not_imply_balanced_quote_revisions():
+    result = _analyze(range(20), trade=True, quote=False)
+    assert not result["method_applicability"]["quote_metrics"]
+    assert result["summary"]["broker_quote_revision_imbalance"] is None
+    assert result["summary"]["trade_count"] == 20
 
 
 @pytest.mark.parametrize("ticks, available", [(20, False), (21, True)])

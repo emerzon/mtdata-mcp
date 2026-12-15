@@ -307,7 +307,10 @@ def analyze_microstructure(  # noqa: C901
         point=point,
         digits=digits,
     )
-    revision_pressure = float(np.nanmean((q["bid_revision"] + q["ask_revision"]) / 2.0)) if len(q) > 1 else 0.0
+    revision_pressure = (
+        float(((q["bid_revision"] + q["ask_revision"]) / 2.0).mean())
+        if len(q) > 1 else None
+    )
     elapsed_ms = millis - millis.iloc[0]
     duration = float(elapsed_ms.iloc[-1]) / 1000
     tick_rate = len(df) / duration if duration > 0 else None
