@@ -26,6 +26,7 @@ from mtdata.core.data.wait_events.ticks import (
     _row_value,
 )
 from mtdata.shared.market_units import snap_to_increment
+from mtdata.utils.coercion import exact_integer
 from mtdata.utils.mt5 import _to_server_query_dt
 
 _ACCOUNT_HISTORY_SEED_LOOKBACK_SECONDS = 5.0
@@ -526,7 +527,7 @@ def _is_deal_entry_in(row: Any, *, gateway: Any) -> bool:
     return _row_enum_matches(
         row,
         "entry",
-        text_patterns=("deal_entry_in", "entry_in", " in"),
+        text_patterns=("in",),
         numeric_constants=("DEAL_ENTRY_IN", "ENTRY_IN"),
         gateway=gateway,
     )
@@ -535,8 +536,11 @@ def _is_deal_entry_out(row: Any, *, gateway: Any) -> bool:
     return _row_enum_matches(
         row,
         "entry",
-        text_patterns=("deal_entry_out", "deal_entry_out_by", "entry_out", "entry_out_by", " out"),
-        numeric_constants=("DEAL_ENTRY_OUT", "DEAL_ENTRY_OUT_BY", "DEAL_ENTRY_INOUT", "ENTRY_OUT"),
+        text_patterns=("out", "out_by", "inout"),
+        numeric_constants=(
+            "DEAL_ENTRY_OUT", "DEAL_ENTRY_OUT_BY", "DEAL_ENTRY_INOUT",
+            "ENTRY_OUT", "ENTRY_OUT_BY", "ENTRY_INOUT",
+        ),
         gateway=gateway,
     )
 
@@ -588,70 +592,50 @@ def _row_enum_matches(
     gateway: Any,
 ) -> bool:
     value = _row_value(row, column)
-    text = str(value or "").strip().lower()
-    if text:
-        for pattern in text_patterns:
-            if pattern.strip() and pattern.strip() in text:
-                return True
+    if isinstance(value, str):
+        text = "_".join(value.strip().lower().split())
+        if text.upper() in numeric_constants or text in (pattern.replace(" ", "_") for pattern in text_patterns):
+            return True
     try:
-        numeric = int(value)
-    except Exception:
+        numeric = exact_integer(value)
+    except ValueError:
         return False
     for constant_name in numeric_constants:
         constant_value = getattr(gateway, constant_name, None)
         if constant_value is None:
             continue
         try:
-            if int(constant_value) == numeric:
+            if exact_integer(constant_value) == numeric:
                 return True
-        except Exception:
+        except ValueError:
             continue
     return False
 
 def _row_side(row: Any, *, gateway: Any) -> Optional[str]:
-    candidates = (
-        _row_value(row, "type"),
-        _row_value(row, "order_type"),
-        _row_value(row, "position_type"),
-    )
-    buy_values = {
-        int(value)
-        for value in (
-            getattr(gateway, "POSITION_TYPE_BUY", None),
-            getattr(gateway, "ORDER_TYPE_BUY", None),
-            getattr(gateway, "ORDER_TYPE_BUY_LIMIT", None),
-            getattr(gateway, "ORDER_TYPE_BUY_STOP", None),
-            getattr(gateway, "ORDER_TYPE_BUY_STOP_LIMIT", None),
-            getattr(gateway, "DEAL_TYPE_BUY", None),
-        )
-        if value is not None
-    }
-    sell_values = {
-        int(value)
-        for value in (
-            getattr(gateway, "POSITION_TYPE_SELL", None),
-            getattr(gateway, "ORDER_TYPE_SELL", None),
-            getattr(gateway, "ORDER_TYPE_SELL_LIMIT", None),
-            getattr(gateway, "ORDER_TYPE_SELL_STOP", None),
-            getattr(gateway, "ORDER_TYPE_SELL_STOP_LIMIT", None),
-            getattr(gateway, "DEAL_TYPE_SELL", None),
-        )
-        if value is not None
-    }
-    for value in candidates:
-        text = str(value or "").strip().lower()
-        if "buy" in text:
-            return "buy"
-        if "sell" in text:
-            return "sell"
-        try:
-            numeric = int(value)
-        except Exception:
+    # DEAL_TYPE_BALANCE, for example, shares its number with ORDER_TYPE_BUY_LIMIT.
+    for field in ("type", "order_type", "position_type"):
+        value = _row_value(row, field)
+        if value is None:
             continue
-        if numeric in buy_values or numeric in {0, 2, 4, 6}:
-            return "buy"
-        if numeric in sell_values or numeric in {1, 3, 5, 7}:
-            return "sell"
+        is_deal = field == "type" and _row_value(row, "entry") is not None
+        is_position = field == "position_type"
+        for side in ("buy", "sell"):
+            names = (side,) if is_deal or is_position else (
+                side, f"{side}_limit", f"{side}_stop", f"{side}_stop_limit",
+            )
+            prefix = "DEAL" if is_deal else "POSITION" if is_position else "ORDER"
+            constants = tuple(f"{prefix}_TYPE_{name.upper()}" for name in names)
+            if field == "type" and not is_deal:
+                constants += (f"POSITION_TYPE_{side.upper()}",)
+            if _row_enum_matches(row, field, text_patterns=names, numeric_constants=constants, gateway=gateway):
+                return side
+        try:
+            numeric = exact_integer(value)
+        except ValueError:
+            return None
+        if 0 <= numeric <= (1 if is_deal or is_position else 7):
+            return "sell" if numeric % 2 else "buy"
+        return None
     return None
 
 def _account_order_ticket(row: Any) -> Optional[int]:
