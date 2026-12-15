@@ -320,3 +320,21 @@ def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
             assert output["available_count"] == 5
             if mode in {"classic", "harmonic", "fractal"}:
                 assert output["summary"]["signal_bias"]["bearish_patterns"] == 1
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, detail):
+    all_modes.format_harmonic_patterns.return_value = [
+        {"name": name, "confidence": score, "end_index": end}
+        for name, score, end in [
+            ("Outside", .99, 3), ("Fractional", .99, 2.5), ("Bad", float("nan"), 2),
+            ("Close", .70001, 2), ("Best", .70002, 2),
+        ]
+    ]
+    request = _all(timeframe="H1", top_k=1).model_copy(update={"detail": detail})
+    output = run_patterns_detect(request, all_modes)
+    assert output["highlights"][0]["name"] == "Best"
+    if detail != "summary":
+        assert output["harmonic"]["patterns"][0]["name"] == "Best"
+    if detail == "full":
+        assert output["harmonic"]["patterns"][-1]["relevance"] is None

@@ -23,6 +23,7 @@ from ..patterns.enrichment import (
     volume_provenance,
 )
 from ..patterns.ensemble import merge_classic_ensemble
+from ..utils.coercion import exact_integer
 from ..utils.coercion import safe_float as _safe_float
 from ..utils.time import _format_time_minimal
 from ..utils.utils import to_float_np as __to_float_np
@@ -1171,28 +1172,21 @@ def _bar_age_recency(row: Dict[str, Any], limit: int) -> float:
     the global *limit* so that patterns from shorter TF windows are scored
     relative to their own data.
     """
-    if "end_index" not in row:
-        return 0.0
     try:
-        end_idx = int(row["end_index"])
-    except (TypeError, ValueError):
+        end_idx = exact_integer(row.get("end_index", row.get("bar_index")))
+        effective_limit = exact_integer(row.get("_data_length", limit))
+    except ValueError:
         return 0.0
-    effective_limit = int(row.get("_data_length", limit))
-    if effective_limit <= 0:
+    if not 0 <= end_idx < effective_limit:
         return 0.0
-    bars_ago = max(effective_limit - 1 - end_idx, 0)
+    bars_ago = effective_limit - 1 - end_idx
     half_life = max(effective_limit * 0.20, 1.0)
     return math.exp(-0.693 * bars_ago / half_life)
 
 
-def _compute_relevance(row: Dict[str, Any], limit: int) -> float:
-    conf = 0.0
-    try:
-        conf = float(row.get("confidence", 0))
-    except (TypeError, ValueError):
-        pass
-    rec = _bar_age_recency(row, limit)
-    return round(_W_CONFIDENCE * conf + _W_RECENCY * rec, 4)
+def _relevance_rank(row: Dict[str, Any]) -> float:
+    score = observed_confidence(row["relevance"]) if "relevance" in row else _row_confidence_weight(row)
+    return score if score is not None else -1.0
 
 
 def score_all_mode_patterns(
@@ -1202,9 +1196,12 @@ def score_all_mode_patterns(
     """Attach ``relevance`` and ``recency`` scores in-place, sort descending."""
     for row in patterns:
         rec = _bar_age_recency(row, limit)
+        conf = _row_confidence_weight(row)
+        if "confidence" in row:
+            row["confidence"] = conf
         row["recency"] = round(rec, 4)
-        row["relevance"] = _compute_relevance(row, limit)
-    patterns.sort(key=lambda r: r.get("relevance", 0), reverse=True)
+        row["relevance"] = _W_CONFIDENCE * conf + _W_RECENCY * rec if conf is not None else None
+    patterns.sort(key=_relevance_rank, reverse=True)
 
 
 # ── Candlestick per-timeframe summary ───────────────────────────────────
@@ -1404,11 +1401,7 @@ def _trim_section_rows(
     limit: int = 8,
 ) -> List[Dict[str, Any]]:
     """Keep top rows by relevance (falls back to confidence) and project *keys*."""
-    sorted_rows = sorted(
-        rows,
-        key=lambda r: (r.get("relevance") or _safe_float(r.get("confidence")) or 0.0),
-        reverse=True,
-    )
+    sorted_rows = sorted(rows, key=_relevance_rank, reverse=True)
     trimmed: List[Dict[str, Any]] = []
     for row in sorted_rows[:limit]:
         item = {k: row[k] for k in keys if row.get(k) not in (None, "")}
