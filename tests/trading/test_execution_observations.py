@@ -182,6 +182,26 @@ def test_transport_exception_after_invalid_fill_does_not_reuse_the_rejection():
     assert broker.order_send.call_count == 2
 
 
+@pytest.mark.parametrize("reply,expected", [
+    (10012, "unverified"), (10008, "unverified"), (10010, "unverified"), (None, "unverified"),
+    (10009.5, "unverified"), (10006, "failed"), ("10009", "applied"), (10025, "applied"),
+])
+def test_protection_writes_stop_on_uncertain_or_final_replies(monkeypatch, reply, expected):
+    broker = _broker(retcode=reply)
+    broker.TRADE_ACTION_SLTP = 6
+    broker.positions_get = Mock(return_value=[SimpleNamespace(ticket=7, sl=95., tp=0.)])
+    monkeypatch.setattr(orders, "_resolve_open_position", lambda *a, **kw: (SimpleNamespace(sl=0., tp=0.), 7, {}))
+    monkeypatch.setattr(orders._stdlib_time, "sleep", lambda _: None)
+    outcome = orders._attach_post_fill_protection(
+        broker, symbol="EURUSD", side="BUY", volume=.1, position_ticket_candidates=[7],
+        stop_loss=95., take_profit=None, symbol_info=SimpleNamespace(digits=2, point=.01),
+        comment="test", request_comment="test",
+    )
+    broker.order_send.assert_called_once()
+    assert outcome["sl_tp_result"]["status"] == expected
+    assert broker.positions_get.call_count == int(expected == "applied")
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_actions(dry_run):
     result = _run_trade_close_once(

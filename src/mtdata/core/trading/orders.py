@@ -374,40 +374,31 @@ def _attach_post_fill_protection(  # noqa: C901
                 modify_magic = validation._safe_int_magic(getattr(position_obj, "magic", None))
                 if modify_magic is not None:
                     modify_request["magic"] = modify_magic
-                modify_result = None
                 max_modify_attempts = 5
-                invalid_stops_code = validation._safe_int_attr(mt5, "TRADE_RETCODE_INVALID_STOPS", 10016)
+                retry_codes = {
+                    validation._safe_int_attr(mt5, "TRADE_RETCODE_REQUOTE", 10004),
+                    validation._safe_int_attr(mt5, "TRADE_RETCODE_PRICE_CHANGED", 10020),
+                }
+                no_change_code = validation._safe_int_attr(mt5, "TRADE_RETCODE_NO_CHANGES", 10025)
                 for modify_try in range(max_modify_attempts):
                     sl_tp_attempts = int(modify_try + 1)
-                    try:
-                        modify_result = mt5.order_send(modify_request)
-                        sl_tp_last_error = validation._safe_last_error(mt5)
-                    except Exception as ex:
-                        modify_result = None
-                        sl_tp_last_error = str(ex)
-                        sl_tp_error = f"Error setting TP/SL: {str(ex)}"
-                    if modify_result is None:
-                        if sl_tp_error is None:
-                            sl_tp_error = (
-                                "Ambiguous broker response while setting TP/SL; "
-                                "the request was not retried."
-                            )
+                    modify_result, sl_tp_last_error = send_order_once(mt5, modify_request)
+                    sl_tp_last_retcode = validation._safe_int_attr(modify_result, "retcode", None)
+                    sl_tp_last_comment = _order_result_value(modify_result, "comment")
+                    status = validation._trade_execution_status(mt5, sl_tp_last_retcode)
+                    if validation._ambiguous_trade_retcode(mt5, sl_tp_last_retcode) or status in {"queued", "partial"}:
+                        sl_tp_error = (
+                            "Broker did not confirm completion of the TP/SL update; "
+                            "the request was not retried."
+                        )
                         sl_tp_apply_status = "unverified"
                         break
-                    if modify_result is not None:
-                        sl_tp_last_retcode = getattr(modify_result, "retcode", None)
-                        sl_tp_last_comment = getattr(modify_result, "comment", None)
-                        # Only the current attempt's retcode may terminate the loop;
-                        # a None return from order_send must not let a prior attempt's
-                        # retcode (e.g. INVALID_STOPS) bail out this iteration.
-                        if sl_tp_last_retcode == mt5.TRADE_RETCODE_DONE:
-                            break
-                        if sl_tp_last_retcode == invalid_stops_code:
-                            break
+                    if sl_tp_last_retcode not in retry_codes:
+                        break
                     if modify_try + 1 < max_modify_attempts:
                         _stdlib_time.sleep(0.35)
 
-                if modify_result and getattr(modify_result, "retcode", None) == mt5.TRADE_RETCODE_DONE:
+                if status == "complete" or sl_tp_last_retcode == no_change_code:
                     # --- Phase 3: Verify SL/TP readback ---
                     positions_after = None
                     try:
