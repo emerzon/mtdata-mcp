@@ -204,18 +204,22 @@ def _compact_quote_units(units: Any) -> Optional[Dict[str, Any]]:
     return compact or None
 
 
+def _level_count(levels: Dict[str, Any], side: str) -> Optional[int]:
+    counts = levels.get("level_counts")
+    declared = _observed_count(counts.get(side)) if isinstance(counts, dict) else None
+    rows = levels.get(f"{side}s")
+    if isinstance(rows, list):
+        return max(len(rows), declared or 0)
+    return declared
+
+
 def _compact_levels_context(levels: Dict[str, Any]) -> Dict[str, Any]:
     context: Dict[str, Any] = {}
-    lookback_bars = levels.get("lookback_bars")
-    if lookback_bars in (None, "", [], {}):
-        lookback_bars = levels.get("lookback")
-    if lookback_bars in (None, "", [], {}):
-        lookback_bars = levels.get("limit")
-    if lookback_bars not in (None, "", [], {}):
-        try:
-            context["lookback_bars"] = int(lookback_bars)
-        except (TypeError, ValueError):
-            context["lookback_bars"] = lookback_bars
+    for key in ("lookback_bars", "lookback", "limit"):
+        lookback = _observed_count(levels.get(key), minimum=1)
+        if lookback is not None:
+            context["lookback_bars"] = lookback
+            break
     for key in (
         "structure_as_of",
         "scan_window",
@@ -741,26 +745,12 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         )
         out["nearest_support"] = support
         out["nearest_resistance"] = resistance
-        counts = levels.get("level_counts")
-        support_count = counts.get("support") if isinstance(counts, dict) else None
-        resistance_count = (
-            counts.get("resistance") if isinstance(counts, dict) else None
-        )
-        if support_count is None:
-            supports = levels.get("supports")
-            support_count = len(supports) if isinstance(supports, list) else 0
-        if resistance_count is None:
-            resistances = levels.get("resistances")
-            resistance_count = len(resistances) if isinstance(resistances, list) else 0
-        out["support_count"] = int(support_count)
-        out["resistance_count"] = int(resistance_count)
-        range_count = counts.get("range") if isinstance(counts, dict) else None
-        ranges = levels.get("ranges")
-        if range_count is None:
-            range_count = len(ranges) if isinstance(ranges, list) else 0
-        if int(range_count) > 0:
-            out["range_count"] = int(range_count)
-            containing = _containing_range(ranges, reference_price)
+        out["support_count"] = _level_count(levels, "support")
+        out["resistance_count"] = _level_count(levels, "resistance")
+        range_count = _level_count(levels, "range")
+        if range_count:
+            out["range_count"] = range_count
+            containing = _containing_range(levels.get("ranges"), reference_price)
             if containing is not None:
                 out["containing_range"] = containing
         score_basis = levels.get("score_basis")

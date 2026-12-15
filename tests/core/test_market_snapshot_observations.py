@@ -201,3 +201,26 @@ def test_snapshot_does_not_recreate_suppressed_window_bias_from_highlights(monke
     assert "latest_pattern_bias" not in result
     assert result["pattern_window_bars"] == 2
     assert result["latest_match_score"] == .5
+
+
+@pytest.mark.parametrize("invalid", [True, -2, float("inf"), "2.00000000000000001", "unknown", {}])
+def test_invalid_level_counts_cannot_break_an_independent_quote(monkeypatch, invalid):
+    levels = {
+        "lookback_bars": invalid, "level_counts": {"support": invalid, "range": invalid, "resistance": invalid},
+        "supports": [95], "ranges": [{"low": 99, "high": 101}],
+    }
+    result = _compose(monkeypatch, {"quote": {"mid": 100}, "levels": levels})["snapshot"]
+    assert result["mid"] == 100 and result["support_count"] == result["range_count"] == 1
+    assert result["resistance_count"] is None
+    assert result["containing_range"]["low"] == 99
+    assert "levels_context" not in result
+
+
+def test_level_counts_keep_reported_totals_and_observed_minima(monkeypatch):
+    levels = {
+        "level_counts": {"support": "4", "resistance": 0}, "supports": [95], "resistances": [110],
+        "lookback_bars": False, "lookback": "200.0",
+    }
+    result = _compose(monkeypatch, {"levels": levels})["snapshot"]
+    assert result["support_count"] == 4 and result["resistance_count"] == 1
+    assert result["levels_context"]["lookback_bars"] == 200
