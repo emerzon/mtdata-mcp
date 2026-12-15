@@ -24,6 +24,7 @@ from ..shared.symbols import (
 from ..utils.freshness import (
     format_age_seconds,
 )
+from ..utils.quote import tick_epoch
 from ..utils.sessions import market_session_label, session_definition_for_clock
 from ..utils.time import MAX_TRADING_MINUTES_BACK, format_epoch_utc
 from ..utils.utils import (
@@ -425,7 +426,11 @@ def analyze_execution_quality(  # noqa: C901
         "unbenchmarked": 0,
         "missing_markout": 0,
         "future_timestamp": 0,
+        "invalid_timestamp": 0,
+        "outside_window": 0,
     }
+    observed_epoch = datetime.now(timezone.utc).timestamp()
+    start_epoch, end_epoch = start.timestamp(), end.timestamp()
     eligible_deals = []
     for deal in deals:
         side = _deal_side(deal, gateway)
@@ -440,11 +445,22 @@ def analyze_execution_quality(  # noqa: C901
         if request.magic is not None and int(deal.get("magic") or 0) != int(request.magic):
             skipped["filter"] += 1
             continue
+        fill_epoch = tick_epoch(deal)
+        if fill_epoch is None:
+            skipped["invalid_timestamp"] += 1
+            continue
+        if fill_epoch > observed_epoch + 300.0:
+            skipped["future_timestamp"] += 1
+            continue
+        if not start_epoch <= fill_epoch <= end_epoch:
+            skipped["outside_window"] += 1
+            continue
+        deal["fill_epoch"] = fill_epoch
         eligible_deals.append(deal)
 
     eligible_deals.sort(
         key=lambda row: (
-            float(row.get("time_msc") or 0),
+            row["fill_epoch"],
             int(row.get("ticket") or 0),
         ),
         reverse=True,
@@ -459,17 +475,9 @@ def analyze_execution_quality(  # noqa: C901
     processed_candidates = 0
     tick_cache = _ExecutionTickCache(gateway)
     symbol_info_by_symbol: Dict[str, Any] = {}
-    observed_epoch = datetime.now(timezone.utc).timestamp()
-    future_tolerance_seconds = 300.0
     order_fill_totals: Dict[Any, Dict[str, float]] = {}
     order_completion_deals = 0
     for deal in eligible_deals:
-        fill_epoch = (
-            float(deal.get("time_msc") or 0) / 1000.0
-            or float(deal.get("time") or 0)
-        )
-        if fill_epoch > observed_epoch + future_tolerance_seconds:
-            continue
         order_ticket = int(deal.get("order") or 0)
         order = order_by_ticket.get(order_ticket)
         if not order:
@@ -494,10 +502,7 @@ def analyze_execution_quality(  # noqa: C901
         volume = float(deal.get("volume") or 0.0)
         symbol = str(deal.get("symbol") or "").strip()
         order = order_by_ticket.get(int(deal.get("order") or 0), {})
-        fill_epoch = float(deal.get("time_msc") or 0) / 1000.0 or float(deal.get("time") or 0)
-        if fill_epoch > observed_epoch + future_tolerance_seconds:
-            skipped["future_timestamp"] += 1
-            continue
+        fill_epoch = deal["fill_epoch"]
         time_setup_msc = float(order.get("time_setup_msc") or 0.0)
         if not time_setup_msc and order.get("time_setup"):
             time_setup_msc = float(order["time_setup"]) * 1000.0
@@ -589,7 +594,7 @@ def analyze_execution_quality(  # noqa: C901
         order_to_fill_duration_ms = (
             max(
                 0.0,
-                float(deal.get("time_msc") or fill_epoch * 1000.0)
+                round(fill_epoch * 1000.0)
                 - time_setup_msc,
             )
             if time_setup_msc
@@ -990,11 +995,9 @@ def analyze_execution_quality(  # noqa: C901
                 if len(sizes) == 1:
                     row["contract_size"] = sizes[0]
             breakdowns["by_symbol"].append(row)
-    sample_start = format_epoch_utc(fills[0]["fill_epoch"]) if fills else None
-    sample_end = format_epoch_utc(fills[-1]["fill_epoch"]) if fills else None
-    benchmark_attempts = max(
-        0, processed_candidates - skipped["future_timestamp"]
-    )
+    sample_start = format_epoch_utc(fills[0]["fill_epoch"], timespec="auto") if fills else None
+    sample_end = format_epoch_utc(fills[-1]["fill_epoch"], timespec="auto") if fills else None
+    benchmark_attempts = processed_candidates
     fallback_count = benchmark_sources["order_price_fallback"]
     warnings = []
     if fallback_count:
