@@ -93,3 +93,24 @@ def test_profit_filters_and_priority_only_use_observed_amounts(bad):
     assert result[-1]["profit"] is result[-1]["swap"] is None
     assert [item["ticket"] for item in _read(rows, pnl_filter="loss")] == [2]
     assert "message" in _read(rows, pnl_filter="profit")[0]
+
+
+@pytest.mark.parametrize("size", [None, True, float("inf"), -1.])
+def test_tick_based_position_exposure_needs_no_contract_size(size):
+    gateway = SimpleNamespace(symbol_info=Mock(return_value=SimpleNamespace(
+        trade_contract_size=size, trade_tick_size=.01, trade_tick_value=2., currency_profit="USD",
+    )))
+    payload = {"items": [{"volume": v, "price_current": 10., "symbol": "TEST"} for v in (.1, .2, True)]}
+    positions._attach_open_position_quote_context(payload, gateway, now_epoch=1001, account_currency="USD")
+    gateway.symbol_info.assert_called_once_with("TEST")
+    assert [row.get("notional_account") for row in payload["items"]] == [200., 400., None]
+    assert all("contract_units" not in row and "notional_quote" not in row for row in payload["items"])
+
+
+@pytest.mark.parametrize("mark", [True, None, float("inf"), 1e308])
+def test_missing_or_overflowing_mark_preserves_measured_contract_units(mark):
+    row = {"volume": .1, "price_current": mark, "symbol": "TEST"}
+    gateway = SimpleNamespace(symbol_info=lambda _: SimpleNamespace(trade_contract_size=100., currency_profit="USD"))
+    positions._attach_open_position_quote_context({"items": [row]}, gateway, now_epoch=1001, account_currency="USD")
+    assert row["contract_units"] == 10.
+    assert row.get("notional_account") is row.get("notional_quote") is None

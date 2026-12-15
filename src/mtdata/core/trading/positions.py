@@ -17,6 +17,7 @@ from ...utils.mt5 import (
     describe_mt5_time_normalization,
 )
 from ...utils.mt5_enums import trade_direction
+from ...utils.quote import positive_quote_value
 from ...utils.time import format_datetime_utc, format_epoch_utc
 from ...utils.utils import _normalize_limit
 from .._mcp_instance import mcp
@@ -70,6 +71,49 @@ def _apply_open_position_quote_freshness(
         item["quote_age_seconds"] = freshness["data_age_seconds"]
 
 
+def _attach_position_exposure(
+    item: Dict[str, Any], info: Any, account_currency: Optional[str],
+) -> None:
+    """Measure contract units and tick-based exposure independently."""
+    volume = positive_quote_value(item.get("volume"))
+    if volume is None:
+        return
+    size = positive_quote_value(getattr(info, "trade_contract_size", None))
+    units = positive_quote_value(volume * size) if size is not None else None
+    if units is not None:
+        item["contract_size"] = size
+        item["contract_units"] = round(units, 6)
+        item["lot_definition"] = f"1 broker lot = {size:g} contract units"
+        item["size_interpretation"] = (
+            f"{volume:g} broker lots × {size:g} units/lot = {item['contract_units']:g} contract units"
+        )
+    mark = positive_quote_value(item.get("price_current"))
+    if mark is None:
+        return
+    quote_currency = str(getattr(info, "currency_profit", "") or "").strip()
+    quote = positive_quote_value(units * mark) if units is not None else None
+    if quote is not None:
+        item["notional_quote"] = round(quote, 2)
+        item["notional_quote_currency"] = quote_currency or None
+    notional = None
+    model = None
+    if not account_currency:
+        item["notional_account_unavailable_reason"] = "account_currency_unavailable"
+    elif quote is not None and quote_currency.upper() == account_currency.upper():
+        notional = quote
+        model = "quote_currency_equals_account_currency"
+    else:
+        notional = _linearized_account_currency_notional(volume=volume, price=mark, symbol_info=info)
+        if notional is not None:
+            model = "tick_value_linear_sensitivity"
+        else:
+            item["notional_account_unavailable_reason"] = "broker_tick_economics_unavailable"
+    item["notional_account"] = round(notional, 2) if notional is not None else None
+    item["notional_account_currency"] = account_currency
+    item["notional_account_model"] = model
+    item["notional_account_available"] = notional is not None
+
+
 def _attach_open_position_quote_context(
     payload: Dict[str, Any],
     gateway: Any,
@@ -90,108 +134,27 @@ def _attach_open_position_quote_context(
         if isinstance(account_currency, str) and account_currency.strip()
         else account_currency_from_gateway(gateway)
     )
-    notional_fields_attached = False
+    economics: Dict[str, Any] = {}
     for item in items:
         if not isinstance(item, dict):
             continue
         symbol = str(item.get("symbol") or "").strip()
         if not symbol:
             continue
-        symbol_info_fn = getattr(gateway, "symbol_info", None)
-        if callable(symbol_info_fn):
+        if symbol not in economics:
             try:
-                symbol_info = symbol_info_fn(symbol)
+                economics[symbol] = gateway.symbol_info(symbol)
             except Exception:
-                symbol_info = None
-            contract_size = getattr(symbol_info, "trade_contract_size", None)
-            try:
-                contract_size_value = float(contract_size)
-                volume_value = float(item.get("volume"))
-                mark_value = float(item.get("price_current"))
-            except (TypeError, ValueError):
-                contract_size_value = volume_value = mark_value = 0.0
-            if (
-                math.isfinite(contract_size_value)
-                and math.isfinite(volume_value)
-                and contract_size_value > 0.0
-                and volume_value > 0.0
-            ):
-                item["contract_size"] = contract_size_value
-                item["contract_units"] = round(
-                    volume_value * contract_size_value,
-                    6,
-                )
-                item["lot_definition"] = (
-                    f"1 broker lot = {contract_size_value:g} contract units"
-                )
-                item["size_interpretation"] = (
-                    f"{volume_value:g} broker lots × {contract_size_value:g} "
-                    f"units/lot = {item['contract_units']:g} contract units"
-                )
-                if math.isfinite(mark_value) and mark_value > 0.0:
-                    notional_quote = (
-                        volume_value * contract_size_value * mark_value
-                    )
-                    notional_quote_currency = str(
-                        getattr(symbol_info, "currency_profit", "") or ""
-                    ).strip()
-                    notional_account = None
-                    notional_account_model = None
-                    unavailable_reason = None
-                    if not resolved_account_currency:
-                        unavailable_reason = "account_currency_unavailable"
-                    elif (
-                        notional_quote_currency
-                        and notional_quote_currency.upper()
-                        == str(resolved_account_currency).upper()
-                    ):
-                        notional_account = notional_quote
-                        notional_account_model = (
-                            "quote_currency_equals_account_currency"
-                        )
-                    else:
-                        notional_account = _linearized_account_currency_notional(
-                            volume=volume_value,
-                            price=mark_value,
-                            symbol_info=symbol_info,
-                        )
-                        if notional_account is None:
-                            unavailable_reason = (
-                                "broker_tick_economics_unavailable"
-                            )
-                        else:
-                            notional_account_model = (
-                                "tick_value_linear_sensitivity"
-                            )
-
-                    # Account-currency exposure comes first so the compact row's
-                    # primary notional is safe to compare with balance/equity.
-                    item["notional_account"] = (
-                        round(notional_account, 2)
-                        if notional_account is not None
-                        else None
-                    )
-                    item["notional_account_currency"] = resolved_account_currency
-                    item["notional_account_model"] = notional_account_model
-                    item["notional_account_available"] = (
-                        notional_account is not None
-                    )
-                    if unavailable_reason:
-                        item["notional_account_unavailable_reason"] = (
-                            unavailable_reason
-                        )
-                    item["notional_quote"] = round(notional_quote, 2)
-                    item["notional_quote_currency"] = (
-                        notional_quote_currency or None
-                    )
-                    notional_fields_attached = True
+                economics[symbol] = None
+        _attach_position_exposure(item, economics[symbol], resolved_account_currency)
         if symbol not in quotes:
             quotes[symbol] = resolve_trade_quote_context(gateway, symbol, now_epoch=now_epoch)
         freshness = quotes[symbol]
         # ``price_current`` is supplied by the broker's position snapshot.  The
         # tick fetched here is only a freshness check; it does not replace that
         # broker mark.  Do not label the unchanged value as bid or ask.
-        item["price_current_basis"] = "broker_price_current"
+        if positive_quote_value(item.get("price_current")) is not None:
+            item["price_current_basis"] = "broker_price_current"
         _apply_open_position_quote_freshness(item, freshness)
         if not freshness.get("quote_time"):
             continue
@@ -213,7 +176,7 @@ def _attach_open_position_quote_context(
         if stale_tickets:
             summary["stale_tickets"] = stale_tickets
         payload["quote_freshness_summary"] = summary
-    if notional_fields_attached:
+    if any(isinstance(item, dict) and "notional_account" in item for item in items):
         units = payload.setdefault("units", {})
         if isinstance(units, dict):
             units["notional_account"] = "account_currency"
