@@ -146,6 +146,11 @@ def compute_volume_profile(
             },
         }
 
+    if dropped_volume:
+        # Quote-only updates and unusable weights must not move the grid
+        # origin, widen automatic bins, or force coarsening of sparse grids.
+        price_values = [price for price, weight in zip(price_values, weights) if weight > 0]
+        weights = [weight for weight in weights if weight > 0]
     bucket_size = _resolve_bucket_size(price_values, cfg)
     if bucket_size <= 0.0 or not math.isfinite(bucket_size):
         return {
@@ -190,7 +195,7 @@ def compute_volume_profile(
     )
     diagnostics: Dict[str, Any] = {
         "input_rows": len(source_rows),
-        "valid_price_rows": len(price_values),
+        "valid_price_rows": len(prices),
         "dropped_price_rows": dropped_price,
         "dropped_volume_rows": dropped_volume,
         "bucket_count": bucket_count,

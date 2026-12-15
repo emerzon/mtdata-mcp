@@ -197,6 +197,19 @@ def test_compute_volume_profile_counts_snapshot_volume_only_on_trade_events():
     assert result["total_volume"] == 5.0
 
 
+def test_zero_weight_quotes_cannot_widen_or_shift_the_traded_profile():
+    trades = [{"last": price, "flags": 24, "volume": 3} for price in [100, 101, 102]]
+    quotes = [{"last": price, "flags": 6, "volume": 3} for price in [1, 3000]]
+    cfg = VolumeProfileConfig(price_source="last", bucket_count=10)
+    expected = compute_volume_profile(trades, cfg)
+    result = compute_volume_profile(trades + quotes, cfg)
+    assert result["diagnostics"]["valid_price_rows"] == 5
+    assert result["diagnostics"]["dropped_volume_rows"] == 2
+    assert result["bucket_size"] == expected["bucket_size"]
+    assert result["buckets"] == expected["buckets"]
+    assert result["levels"] == expected["levels"]
+
+
 def test_compute_volume_profile_caps_tiny_explicit_buckets():
     rows = [{"last": float(price), "tick_volume": 1} for price in range(100)]
 
