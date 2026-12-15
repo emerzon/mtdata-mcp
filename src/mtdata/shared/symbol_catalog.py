@@ -484,37 +484,35 @@ def _symbol_default_list_sort_key(symbol: Any) -> tuple[int, int, str, str]:
     category_rank = _SYMBOL_DEFAULT_CATEGORY_PRIORITY.get(_symbol_category(symbol), 9)
     return category_rank, 0, *_case_insensitive_sort_key(getattr(symbol, "name", ""))
 
-def _symbol_top_match(
+def _symbol_match_context(
     rows: List[Dict[str, Any]], search_term: str
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
+    """Resolve the leading exact or prefix matches before paging the results."""
     if not rows or not isinstance(rows[0], dict):
-        return None
+        return {}
     row = rows[0]
     reason = row.get("match_reason")
     if reason not in {"exact_name", "name_prefix"}:
-        return None
-    if reason == "name_prefix":
-        query = re.sub(r"[^A-Z]", "", str(search_term or "").upper())
+        return {}
+    query = re.sub(r"[^A-Z]", "", str(search_term or "").upper())
 
-        def _semantic_rank(candidate: Dict[str, Any]) -> int:
-            symbol_name = re.sub(
-                r"[^A-Z]", "", str(candidate.get("symbol") or "").upper()
-            )
-            if query in _FOREX_CURRENCY_CODES and len(symbol_name) >= 6:
-                return _FOREX_SEARCH_PAIR_PRIORITY.get(symbol_name[:6], 50)
-            metal_base = _METAL_SEARCH_ALIASES.get(query)
-            if metal_base and symbol_name.startswith(metal_base):
-                quote = symbol_name[len(metal_base) : len(metal_base) + 3]
-                return _METAL_QUOTE_PRIORITY.get(quote, 50)
-            return 0
+    def _semantic_rank(candidate: Dict[str, Any]) -> int:
+        symbol_name = re.sub(r"[^A-Z]", "", str(candidate.get("symbol") or "").upper())
+        if query in _FOREX_CURRENCY_CODES and len(symbol_name) >= 6:
+            return _FOREX_SEARCH_PAIR_PRIORITY.get(symbol_name[:6], 50)
+        metal_base = _METAL_SEARCH_ALIASES.get(query)
+        if metal_base and symbol_name.startswith(metal_base):
+            quote = symbol_name[len(metal_base) : len(metal_base) + 3]
+            return _METAL_QUOTE_PRIORITY.get(quote, 50)
+        return 0
 
-        first_rank = _semantic_rank(row)
-        if any(
-            candidate.get("match_reason") == reason
-            and _semantic_rank(candidate) == first_rank
-            for candidate in rows[1:]
-        ):
-            return None
+    first_rank = _semantic_rank(row)
+    candidates = list(dict.fromkeys(
+        candidate["symbol"] for candidate in rows
+        if candidate.get("match_reason") == reason and _semantic_rank(candidate) == first_rank
+    ))
+    if len(candidates) > 1:
+        return {"ambiguous_match": True, "match_candidates": candidates[:5]}
     out = {
         "symbol": row.get("symbol"),
         "match_reason": reason,
@@ -522,7 +520,7 @@ def _symbol_top_match(
     group = row.get("group")
     if group not in (None, ""):
         out["group"] = group
-    return out
+    return {"top_match": out}
 
 def _symbol_search_context(search_term: str, search_mode: str) -> Dict[str, Any]:
     context: Dict[str, Any] = {

@@ -41,11 +41,11 @@ from mtdata.shared.symbol_catalog import (
     _symbol_currency_matches,
     _symbol_default_list_sort_key,
     _symbol_group_matches,
+    _symbol_match_context,
     _symbol_search_context_for_request,
     _symbol_search_match_reason,
     _symbol_search_sort_key,
     _symbol_session_type,
-    _symbol_top_match,
     _symbols_empty_search_context,
 )
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
@@ -639,18 +639,7 @@ def symbols_list(  # noqa: C901
                 filters["currency"] = currency_filter
             if category_filter:
                 filters["category"] = category_filter
-            top_match = (
-                _symbol_top_match(symbol_list, normalized_search_term)
-                if normalized_search_term
-                else None
-            )
-            ambiguous_match = bool(
-                normalized_search_term
-                and not top_match
-                and len(symbol_list) > 1
-                and symbol_list[0].get("match_reason") == "name_prefix"
-                and symbol_list[1].get("match_reason") == "name_prefix"
-            )
+            match_context = _symbol_match_context(symbol_list, normalized_search_term) if normalized_search_term else {}
             if offset_value:
                 symbol_list = symbol_list[offset_value:]
             if limit_value:
@@ -707,13 +696,7 @@ def symbols_list(  # noqa: C901
                         search_mode_value,
                         raw_search_term=raw_search_term,
                     )
-                    if top_match:
-                        out["top_match"] = top_match
-                    elif ambiguous_match:
-                        out["ambiguous_match"] = True
-                        out["match_candidates"] = [
-                            row.get("symbol") for row in symbol_list[:5]
-                        ]
+                    out.update(match_context)
                     out["universe_size"] = len(search_universe)
                     if total_count == 0:
                         out.update(
@@ -795,13 +778,7 @@ def symbols_list(  # noqa: C901
                     search_mode_value,
                     raw_search_term=raw_search_term,
                 )
-                if top_match:
-                    result["top_match"] = top_match
-                elif ambiguous_match:
-                    result["ambiguous_match"] = True
-                    result["match_candidates"] = [
-                        row.get("symbol") for row in symbol_list[:5]
-                    ]
+                result.update(match_context)
                 result["universe_size"] = len(search_universe)
                 if total_count == 0:
                     result.update(

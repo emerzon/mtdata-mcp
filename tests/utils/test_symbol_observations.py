@@ -64,3 +64,20 @@ def test_symbol_suggestions_respect_the_entire_search_universe(detail):
     ], search_term="EUR/USD", search_mode="exact", universe="visible", group="Majors", currency="USD", detail=detail)
     assert result["universe_size"] == 1 and result["pagination"]["total"] == 0
     assert [item["symbol"] for item in result["suggestions"]] == ["EURUSD.d"]
+
+
+@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
+@pytest.mark.parametrize("offset", [0, 2, 99])
+def test_symbol_ambiguity_is_scoped_to_top_rank_not_current_page(detail, offset):
+    result = _list(
+        [_symbol("EURUSD.a"), _symbol("EURUSD.b"), _symbol("EURCHF")],
+        search_term="EUR", limit=1, offset=offset, detail=detail,
+    )
+    assert result["ambiguous_match"] and "top_match" not in result
+    assert result["match_candidates"] == ["EURUSD.a", "EURUSD.b"]
+    assert result["pagination"]["total"] == 3
+
+
+def test_case_insensitive_exact_match_preserves_distinct_broker_spellings():
+    result = _list([_symbol("ABC"), _symbol("abc")], search_term="Abc", search_mode="exact")
+    assert "top_match" not in result and result["match_candidates"] == ["ABC", "abc"]
