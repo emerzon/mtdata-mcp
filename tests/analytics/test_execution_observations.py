@@ -194,3 +194,27 @@ def test_flags_cannot_supply_execution_prices_or_shortfall():
     fill, = result["items"]
     assert fill["deal_ticket"] == 1
     assert "execution_shortfall_currency_estimate" not in fill
+
+
+def test_extreme_fees_keep_representable_net_statistics_and_withhold_overflows():
+    result = _analyze([_fill(i, commission=amount) for i, amount in enumerate(
+        [-1e308, -1e308, 1e308, 1e308, -3.0], start=1,
+    )])
+    assert result["summary"]["total_commission_fee_net"] == 3
+    assert result["summary"]["total_commission_fee_gross_cost"] is None
+    assert result["summary"]["commission_fee_gross_cost"]["mean"] == pytest.approx(4e307)
+    assert result["items"][0]["commission_fee_net_per_lot"] is None
+
+
+def test_unrepresentable_slippage_cannot_displace_a_matched_fill():
+    result = _analyze([_fill(1), _fill(2, price=1e308)], limit=1)
+    assert result["items"][0]["deal_ticket"] == 1
+    assert result["data_quality"]["skipped"]["unbenchmarked"] == 1
+    assert result["data_quality"]["benchmark"]["source_counts"]["order_price"] == 1
+
+
+def test_unrepresentable_markout_is_reported_as_missing():
+    result = _analyze([_fill(1, price=1e-308)], ticks=[{"time": START + 4, "bid": 99, "ask": 101}])
+    assert result["items"][0]["markout_bps"]["1"] is None
+    assert result["summary"]["markout_bps"]["1"]["observations"] == 0
+    assert result["data_quality"]["skipped"]["missing_markout"] == 1

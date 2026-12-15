@@ -59,7 +59,14 @@ def _execution_fee_total(values: Iterable[Any]) -> Optional[float]:
         if amount is None:
             return None
         amounts.append(amount)
-    return _round_execution_stat(math.fsum(amounts))
+    try:
+        total = math.fsum(amounts)
+    except OverflowError:
+        # Large offsetting rebates can still have a representable net total.
+        from fractions import Fraction
+
+        total = finite_real(sum(map(Fraction, amounts)))
+    return _round_execution_stat(total)
 
 
 def _metric_family_has_observations(value: Any) -> bool:
@@ -604,23 +611,28 @@ def analyze_execution_quality(  # noqa: C901
         if not benchmark_price or fill_price is None or fill_price <= 0:
             skipped["unbenchmarked"] += 1
             continue
-        benchmark_sources[str(benchmark_source)] += 1
         sign = 1.0 if side == "buy" else -1.0
         slippage_bps = (
             sign * (fill_price - benchmark_price) / benchmark_price * 10_000.0
         )
+        if not math.isfinite(slippage_bps):
+            skipped["unbenchmarked"] += 1
+            continue
+        benchmark_sources[str(benchmark_source)] += 1
         pending_arrival_shortfall_bps = (
-            sign * (fill_price - arrival_quote) / arrival_quote * 10_000.0
+            finite_real(sign * (fill_price - arrival_quote) / arrival_quote * 10_000.0)
             if not is_market_order and arrival_quote and arrival_quote > 0
             else None
         )
         markouts: Dict[str, Optional[float]] = {}
         for horizon in request.markout_seconds:
             candidates = ticks[(ticks["epoch"] >= fill_epoch + horizon) & (ticks["epoch"] <= fill_epoch + horizon + 5) & np.isfinite(ticks["mid"])]
+            markout = None
             if len(candidates):
-                markouts[str(horizon)] = float(sign * (float(candidates.iloc[0]["mid"]) - fill_price) / fill_price * 10_000.0)
-            else:
-                markouts[str(horizon)] = None
+                mid = float(candidates.iloc[0]["mid"])
+                markout = finite_real(sign * (mid - fill_price) / fill_price * 10_000.0)
+            markouts[str(horizon)] = markout
+            if markout is None:
                 skipped["missing_markout"] += 1
         initial_volume = finite_real(order.get("volume_initial"))
         order_to_fill_duration_ms = (
@@ -632,8 +644,8 @@ def analyze_execution_quality(  # noqa: C901
         fee = finite_real(deal.get("fee", 0.0))
         commission_fee_net_cash = commission_fee_gross_cost_cash = None
         if commission is not None and fee is not None:
-            commission_fee_net_cash = -(commission + fee)
-            commission_fee_gross_cost_cash = max(0.0, -commission) + max(0.0, -fee)
+            commission_fee_net_cash = finite_real(-(commission + fee))
+            commission_fee_gross_cost_cash = finite_real(max(0.0, -commission) + max(0.0, -fee))
         item = {
             "deal_ticket": deal.get("ticket"),
             "order_ticket": deal.get("order"),
@@ -682,10 +694,10 @@ def analyze_execution_quality(  # noqa: C901
                 commission_fee_gross_cost_cash
             ),
             "commission_fee_net_per_lot": (
-                commission_fee_net_cash / volume if commission_fee_net_cash is not None else None
+                finite_real(commission_fee_net_cash / volume) if commission_fee_net_cash is not None else None
             ),
             "commission_fee_gross_cost_per_lot": (
-                commission_fee_gross_cost_cash / volume if commission_fee_gross_cost_cash is not None else None
+                finite_real(commission_fee_gross_cost_cash / volume) if commission_fee_gross_cost_cash is not None else None
             ),
             "markout_bps": markouts,
             "fill_epoch": fill_epoch,
@@ -710,10 +722,10 @@ def analyze_execution_quality(  # noqa: C901
             item["notional"] = notional
             item["notional_model"] = "tick_value_linear_sensitivity"
         if notional is not None and commission_fee_net_cash is not None and commission_fee_gross_cost_cash is not None:
-            item["commission_fee_net_bps"] = (
+            item["commission_fee_net_bps"] = finite_real(
                 commission_fee_net_cash / notional * 10_000.0
             )
-            item["commission_fee_gross_cost_bps"] = (
+            item["commission_fee_gross_cost_bps"] = finite_real(
                 commission_fee_gross_cost_cash / notional * 10_000.0
             )
         session_calendar, symbol_path = _execution_session_calendar(
