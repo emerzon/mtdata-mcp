@@ -3,6 +3,41 @@ import pytest
 from mtdata.core.radar import MarketRadarRequest, run_market_radar
 
 
+def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names():
+    from mtdata.core.web_api_radar import get_radar_response
+
+    def caller(name, kwargs):
+        assert kwargs["symbols"] == "Abc,abc,ABC,Ab-C,X.y,X-Y"
+        return {
+            "success": True,
+            "data": [{"symbol": "ABC"}, {"symbol": "X.y"}, {"symbol": "abc"}],
+            "symbol_aliases": {"X-Y": "X.y"},
+            "ambiguous_symbols": {"Ab-C": ["ABC", "abc"]},
+            "failed_symbols": [{"symbol": "Abc", "reason": "No bars"}],
+            "meta": {"request": {"missing_symbols": []}},
+        }
+
+    result = get_radar_response(
+        symbols="Abc,abc,ABC,Ab-C,X.y,X-Y,abc", timeframe="H1", rank_by="watchlist", limit=6,
+        compose_impl=lambda request: run_market_radar(request, call_section=caller),
+    )
+    assert [row["symbol"] for row in result["rows"]] == ["abc", "ABC", "X.y"]
+    assert result["unavailable_symbols"] == ["Abc", "Ab-C"]
+    assert result["ambiguous_symbols"] == {"Ab-C": ["ABC", "abc"]}
+
+
+def test_radar_seed_keeps_case_distinct_leaders():
+    def caller(name, kwargs):
+        if name == "scan" and "EURUSD" in kwargs["symbols"]:
+            return {"success": True, "data": []}
+        if name == "scan":
+            assert kwargs["symbols"] == "abc,ABC"
+        return {"success": True, "data": [{"symbol": "abc"}, {"symbol": "ABC"}]}
+
+    result = run_market_radar(MarketRadarRequest(), call_section=caller)
+    assert [row["symbol"] for row in result["rows"]] == ["abc", "ABC"]
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_quote_exclusions_and_failed_evaluations_are_not_unknown_symbols(strict):
     scan = {

@@ -23,7 +23,7 @@ def get_radar_response(
     limit: int,
     compose_impl: Any = None,
 ) -> Dict[str, Any]:
-    requested = parse_radar_symbols(symbols)
+    requested = parse_radar_symbols(symbols, preserve_case=True)
     if symbols is not None and str(symbols).strip() and not requested:
         raise http_error(
             400,

@@ -144,18 +144,22 @@ class MarketRadarRequest(BaseModel):
         return self
 
 
-def parse_radar_symbols(value: Any, *, limit: Optional[int] = None) -> List[str]:
+def parse_radar_symbols(
+    value: Any, *, limit: Optional[int] = None, preserve_case: bool = False,
+) -> List[str]:
     if value is None:
         return []
     if isinstance(value, (list, tuple)):
         parts = [str(item) for item in value]
     else:
-        parts = str(value).replace(";", ",").split(",")
+        parts = str(value).replace(";", ",").replace("\n", ",").split(",")
     symbols: List[str] = []
     seen: set[str] = set()
     cap = None if limit is None else int(limit)
     for part in parts:
-        symbol = str(part or "").strip().upper()
+        symbol = str(part or "").strip()
+        if not preserve_case:
+            symbol = symbol.upper()
         if not symbol or symbol in seen:
             continue
         seen.add(symbol)
@@ -216,9 +220,9 @@ def _extract_ranked_symbols(payload: Any, *, limit: int) -> List[str]:
 
     def _take(value: Any) -> None:
         symbol = str(value or "").strip()
-        if not symbol or symbol.upper() in seen:
+        if not symbol or symbol in seen:
             return
-        seen.add(symbol.upper())
+        seen.add(symbol)
         symbols.append(symbol)
 
     if isinstance(payload, dict):
@@ -268,18 +272,17 @@ def assemble_radar_payload(
     allow_partial: bool = True,
 ) -> Dict[str, Any]:
     aliases = scan.get("symbol_aliases") if isinstance(scan, dict) else None
-    resolved = {
-        str(name).upper(): str(broker_name).upper()
-        for name, broker_name in (aliases.items() if isinstance(aliases, dict) else ())
-    }
-    keys = {name: resolved.get(name.upper(), name.upper()) for name in requested}
+    # Only the broker catalog can establish that two spellings are aliases.
+    # Case-folding the returned subset could silently replace an excluded row.
+    resolved = aliases if isinstance(aliases, dict) else {}
+    keys = {name: resolved.get(name, name) for name in requested}
     watchlist = dict.fromkeys(keys.values())
     by_symbol: Dict[str, Dict[str, Any]] = {}
     for row in _scan_rows(scan):
         compact = compact_radar_row(row)
         if compact is None:
             continue
-        key = compact["symbol"].upper()
+        key = compact["symbol"]
         if key in watchlist:
             by_symbol.setdefault(key, compact)
 
@@ -295,8 +298,7 @@ def assemble_radar_payload(
         )
         missing = [] if incomplete else absent
     else:
-        missing_set = {symbol.upper() for symbol in scan_missing}
-        missing = [name for name in absent if name.upper() in missing_set]
+        missing = [name for name in absent if name in scan_missing]
     assembled_at = format_datetime_utc(datetime.now(timezone.utc))
     payload: Dict[str, Any] = {
         "success": True,
@@ -310,6 +312,11 @@ def assemble_radar_payload(
         "rows": ordered,
     }
     if isinstance(scan, dict):
+        details = scan.get("details")
+        for key in ("ambiguous_symbols", "ineligible_symbols"):
+            issue = scan.get(key) or (details.get(key) if isinstance(details, dict) else None)
+            if issue:
+                payload[key] = issue
         if rank_by == "watchlist":
             payload["rank_order"] = "input"
             payload["ranking_policy"] = ["watchlist_order"]
@@ -423,7 +430,7 @@ def run_market_radar(
 ) -> Dict[str, Any]:
     caller = call_section or _default_call_section
     limit = min(int(request.limit), RADAR_MAX_SYMBOLS)
-    requested = parse_radar_symbols(request.symbols)
+    requested = parse_radar_symbols(request.symbols, preserve_case=True)
     if request.symbols is not None and len(requested) > RADAR_MAX_SYMBOLS:
         omitted = requested[RADAR_MAX_SYMBOLS:]
         return build_error_payload(
