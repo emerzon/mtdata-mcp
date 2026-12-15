@@ -1643,8 +1643,8 @@ def _normalize_tradier_options(
         vol = max(0, _to_numeric(row.get("volume"), int, 0, field_name="volume"))
         if oi < min_open_interest or vol < min_volume:
             continue
-        strike = _to_numeric(row.get("strike"), float, float("nan"), field_name="strike")
-        if not (strike == strike and strike > 0):
+        strike = _positive_price(row.get("strike"))
+        if strike is None:
             continue
         greeks = row.get("greeks") if isinstance(row.get("greeks"), dict) else {}
         implied_volatility = row.get("implied_volatility")
@@ -1658,8 +1658,8 @@ def _normalize_tradier_options(
             elif side == "put":
                 in_the_money = float(strike) > underlying
         currency = row.get("currency") or "USD"
-        bid = _to_numeric(row.get("bid"), float, float("nan"), field_name="bid")
-        ask = _to_numeric(row.get("ask"), float, float("nan"), field_name="ask")
+        bid = _finite_option_quote(row.get("bid"))
+        ask = _finite_option_quote(row.get("ask"))
         last_trade_epoch = _parse_tradier_epoch(
             row.get("trade_date") or row.get("last_trade_date")
         )
@@ -1667,24 +1667,14 @@ def _normalize_tradier_options(
             "side": side,
             "contract": row.get("symbol") or row.get("contractSymbol"),
             "strike": float(strike),
-            "last": _to_numeric(row.get("last"), float, float("nan"), field_name="last"),
+            "last": _finite_option_quote(row.get("last")),
             "bid": bid,
             "ask": ask,
-            "change": _to_numeric(row.get("change"), float, float("nan"), field_name="change"),
-            "percent_change": _to_numeric(
-                row.get("change_percentage"),
-                float,
-                float("nan"),
-                field_name="change_percentage",
-            ),
+            "change": _finite_option_quote(row.get("change")),
+            "percent_change": _finite_option_quote(row.get("change_percentage")),
             "volume": int(vol),
             "open_interest": int(oi),
-            "implied_volatility": _to_numeric(
-                implied_volatility,
-                float,
-                float("nan"),
-                field_name="implied_volatility",
-            ),
+            "implied_volatility": _finite_option_quote(implied_volatility),
             "in_the_money": in_the_money,
             "last_trade_epoch": last_trade_epoch,
             "currency": currency,
@@ -1713,8 +1703,8 @@ def _tradier_greeks_fields(greeks: Dict[str, Any]) -> Dict[str, Any]:
         raw = greeks.get(name)
         if raw in (None, ""):
             continue
-        value = _to_numeric(raw, float, float("nan"), field_name=name)
-        if value == value:
+        value = _finite_option_quote(raw)
+        if value is not None:
             out[name] = float(value)
     if not out:
         return {}
@@ -2253,34 +2243,24 @@ def _get_yahoo_options_chain(
             vol = max(0, _to_numeric(row.get("volume"), int, 0, field_name="volume"))
             if oi < min_open_interest or vol < min_volume:
                 continue
-            strike = _to_numeric(row.get("strike"), float, float("nan"), field_name="strike")
-            if not (strike == strike and strike > 0):
+            strike = _positive_price(row.get("strike"))
+            if strike is None:
                 continue
-            bid = _to_numeric(row.get("bid"), float, float("nan"), field_name="bid")
-            ask = _to_numeric(row.get("ask"), float, float("nan"), field_name="ask")
+            bid = _finite_option_quote(row.get("bid"))
+            ask = _finite_option_quote(row.get("ask"))
             last_trade_epoch = _parse_tradier_epoch(row.get("lastTradeDate"))
             entry: Dict[str, Any] = {
                 "side": side,
                 "contract": row.get("contractSymbol"),
                 "strike": float(strike),
-                "last": _to_numeric(row.get("lastPrice"), float, float("nan"), field_name="lastPrice"),
+                "last": _finite_option_quote(row.get("lastPrice")),
                 "bid": bid,
                 "ask": ask,
-                "change": _to_numeric(row.get("change"), float, float("nan"), field_name="change"),
-                "percent_change": _to_numeric(
-                    row.get("percentChange"),
-                    float,
-                    float("nan"),
-                    field_name="percentChange",
-                ),
+                "change": _finite_option_quote(row.get("change")),
+                "percent_change": _finite_option_quote(row.get("percentChange")),
                 "volume": int(vol),
                 "open_interest": int(oi),
-                "implied_volatility": _to_numeric(
-                    row.get("impliedVolatility"),
-                    float,
-                    float("nan"),
-                    field_name="impliedVolatility",
-                ),
+                "implied_volatility": _finite_option_quote(row.get("impliedVolatility")),
                 "in_the_money": row.get("inTheMoney") if isinstance(row.get("inTheMoney"), bool) else None,
                 "last_trade_epoch": last_trade_epoch,
                 "currency": row.get("currency"),

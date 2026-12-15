@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from mtdata.services import options_service as options
@@ -87,3 +89,21 @@ def test_missing_underlying_cannot_imply_moneyness(monkeypatch, spot):
         option_type="call", min_open_interest=0, min_volume=0, underlying_price=spot,
     )
     assert row["in_the_money"] is None
+
+
+def test_option_normalizers_keep_invalid_observations_out_of_quote_quality(monkeypatch):
+    rows = [
+        {"strike": float("inf")}, {"strike": True},
+        {"strike": 100, "bid": True, "ask": 2, "impliedVolatility": True, "greeks": {"delta": float("inf")}},
+    ]
+    yahoo = _yahoo_chain(monkeypatch, [{"calls": rows}])
+    tradier = options._normalize_tradier_options(
+        [dict(row, option_type="call") for row in rows],
+        option_type="call", min_open_interest=0, min_volume=0, underlying_price=99,
+    )
+    for contracts in (yahoo["options"], tradier):
+        row, = contracts
+        assert row["quote_quality"] == "unavailable"
+        assert row["bid"] is None
+        assert row["implied_volatility"] is None
+        json.dumps(row, allow_nan=False)
