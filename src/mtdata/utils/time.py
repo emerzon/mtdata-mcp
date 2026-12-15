@@ -217,6 +217,13 @@ def format_epoch_utc(value: Any, *, timespec: str = "seconds") -> Optional[str]:
         return None
 
 
+def format_observation_utc(epoch: float) -> Optional[str]:
+    """Preserve MT5 milliseconds in UTC join keys, leaving whole seconds compact."""
+    return format_epoch_utc(
+        epoch, timespec="seconds" if float(epoch).is_integer() else "milliseconds",
+    )
+
+
 def as_utc(value: datetime) -> datetime:
     """Convert a datetime to UTC, treating a naive value as already UTC."""
     if value.tzinfo is None:

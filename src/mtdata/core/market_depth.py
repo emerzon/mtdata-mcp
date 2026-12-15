@@ -67,6 +67,7 @@ from ..utils.time import (
     _resolve_client_tz,
     _use_client_tz,
     display_timezone_label,
+    format_observation_utc,
 )
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
@@ -966,11 +967,11 @@ def market_ticker(  # noqa: C901
                 out["spread_cost_currency"] = spread_cost_currency
             if tick_time is not None:
                 out["time_epoch"] = float(tick_time)
-                out["quote_as_of"] = _format_time_second_explicit(float(tick_time))
+                out["quote_as_of"] = format_observation_utc(tick_time)
                 if _use_ctz:
                     out["time"] = _format_time_second_explicit_local(float(tick_time))
                 else:
-                    out["time"] = _format_time_second_explicit(float(tick_time))
+                    out["time"] = out["quote_as_of"]
             age_seconds = None
             now_epoch = None
             if tick_time is not None:

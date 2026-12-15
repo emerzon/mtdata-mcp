@@ -562,8 +562,8 @@ def test_symbol_tick_snapshot_prefers_millisecond_timestamp() -> None:
         now_utc=now_utc,
     )
 
-    assert result["last_tick_time"] == "1970-01-01T00:16:40Z"
-    assert result["quote_as_of"] == "1970-01-01T00:16:40Z"
+    assert result["last_tick_time"] == "1970-01-01T00:16:40.750Z"
+    assert result["quote_as_of"] == "1970-01-01T00:16:40.750Z"
     assert result["data_age_seconds"] == 0.25
     assert result["last_tick_age_seconds"] == 0.25
     assert result["tick_freshness"] == "live"

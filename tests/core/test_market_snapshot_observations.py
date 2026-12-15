@@ -9,6 +9,29 @@ def _compose(monkeypatch, sections, **kwargs):
     return _raw_market_snapshot(symbol="TEST", sections=",".join(sections), **kwargs)
 
 
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_ticker_status_and_snapshot_share_subsecond_quote_key(monkeypatch, detail):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from mtdata.core import market_depth, market_status
+
+    tick = SimpleNamespace(bid=1.1, ask=1.2, time=1700000000, time_msc=1700000000123)
+    with patch.object(market_depth, "create_mt5_gateway") as create:
+        gateway = create.return_value
+        gateway.symbol_info_tick.return_value = tick
+        gateway.symbol_info.return_value = SimpleNamespace(visible=True, digits=5, point=1e-5)
+        ticker = market_depth.market_ticker.__wrapped__("EURUSD", detail=detail)
+    status = market_status._symbol_tick_snapshot(
+        "EURUSD", tick, now_utc=datetime.fromtimestamp(1700000001, timezone.utc),
+    )
+    ticker["time"] = "2023-11-14T17:13:20-05:00"
+    monkeypatch.setattr(snapshot, "call_tool_sync_structured", lambda *a, **kw: ticker)
+    result = _raw_market_snapshot(symbol="EURUSD", sections="quote", detail=detail)
+    assert ticker["quote_as_of"] == status["quote_as_of"] == result["quote_as_of"] == "2023-11-14T22:13:20.123Z"
+
+
 @pytest.mark.parametrize("missing", [None, [], {}, "no data"])
 def test_malformed_sections_do_not_report_success(monkeypatch, missing):
     result = _compose(monkeypatch, {"levels": missing})

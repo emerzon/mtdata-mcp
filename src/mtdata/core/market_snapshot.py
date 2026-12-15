@@ -22,7 +22,7 @@ from ..utils.symbol import (
     looks_like_invalid_symbol_error,
     symbol_suggestions_from_gateway,
 )
-from ..utils.time import format_datetime_utc
+from ..utils.time import format_datetime_utc, format_observation_utc
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 from .tool_calling import call_tool_sync_structured
@@ -121,9 +121,7 @@ def _compact_quote(quote: Any, *, detail: str = "compact") -> Any:
         if display_time not in (None, ""):
             normalized_quote["time"] = display_time
         else:
-            normalized_quote["time"] = format_datetime_utc(
-                datetime.fromtimestamp(float(raw_time), tz=timezone.utc)
-            )
+            normalized_quote["time"] = format_observation_utc(raw_time)
     elif display_time not in (None, "") and raw_time in (None, ""):
         normalized_quote["time"] = display_time
     if str(detail or "compact").strip().lower() in {"standard", "full"}:
@@ -159,6 +157,7 @@ def _compact_quote(quote: Any, *, detail: str = "compact") -> Any:
         "market_status_reason",
         "time",
         "time_epoch",
+        "quote_as_of",
         "data_stale",
         "source",
         "units",
@@ -272,20 +271,14 @@ def _revalidate_snapshot_quote(
     return warning
 
 
-def _utc_iso_text(epoch_seconds: float) -> str:
-    return format_datetime_utc(
-        datetime.fromtimestamp(float(epoch_seconds), tz=timezone.utc)
-    )
-
-
 def _snapshot_quote_as_of(sections: Dict[str, Any]) -> Optional[str]:
     quote = sections.get("quote")
     if not isinstance(quote, dict):
         return None
     raw_epoch = quote.get("time_epoch")
     if isinstance(raw_epoch, (int, float)):
-        return _utc_iso_text(float(raw_epoch))
-    raw_time = quote.get("time")
+        return format_observation_utc(raw_epoch)
+    raw_time = quote.get("quote_as_of") or quote.get("time")
     if isinstance(raw_time, str):
         text = raw_time.strip()
         if text.endswith("Z"):

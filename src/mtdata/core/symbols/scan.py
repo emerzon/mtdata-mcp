@@ -91,7 +91,7 @@ from ...utils.quote import (
 from ...utils.time import (
     _format_time_minimal,
     bar_close_epoch,
-    format_epoch_utc,
+    format_observation_utc,
 )
 from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
@@ -311,12 +311,6 @@ def _market_scan_bar_freshness_fields(
         if input_name in fields
     }
 
-def _scan_timestamp(epoch: float) -> Optional[str]:
-    return format_epoch_utc(
-        epoch, timespec="seconds" if float(epoch).is_integer() else "milliseconds",
-    )
-
-
 def _market_scan_quote_freshness_fields(
     tick_time: Optional[float],
     *,
@@ -326,7 +320,7 @@ def _market_scan_quote_freshness_fields(
     if tick_time is None:
         return {}
     return {
-        "tick_time": _scan_timestamp(tick_time),
+        "tick_time": format_observation_utc(tick_time),
         **_quote_staleness_fields(
             tick_time,
             symbol=symbol,
@@ -611,7 +605,7 @@ def _project_market_scan_completed_bars(
     previous_close = _scan_bar_price(previous_bar, "close")
     digits = symbol_price_digits_optional(symbol)
     bar_time = _market_scan_float(tick_value(latest_bar, "time"))
-    stamp = _scan_timestamp(bar_time) if bar_time is not None and bar_time >= 0 else None
+    stamp = format_observation_utc(bar_time) if bar_time is not None and bar_time >= 0 else None
     if not stamp:
         return None, "Completed bar is missing a valid timestamp."
     row = _market_scan_base_row(symbol)

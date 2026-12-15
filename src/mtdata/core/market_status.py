@@ -49,7 +49,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ..utils.time import format_datetime_utc, format_epoch_utc
+from ..utils.time import format_datetime_utc, format_epoch_utc, format_observation_utc
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 
@@ -670,9 +670,7 @@ def _symbol_tick_snapshot(
     quote_epoch = tick_epoch(tick)
     if quote_epoch is not None:
         try:
-            quote_as_of = format_datetime_utc(
-                datetime.fromtimestamp(quote_epoch, tz=timezone.utc)
-            )
+            quote_as_of = format_observation_utc(quote_epoch)
             out["quote_as_of"] = quote_as_of
             out["last_tick_time"] = quote_as_of
             freshness = build_tick_freshness_context(
