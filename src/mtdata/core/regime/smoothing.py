@@ -9,7 +9,8 @@ def _count_state_transitions(state: np.ndarray) -> int:
     """Count number of state transitions in array."""
     if state.size <= 1:
         return 0
-    return int(np.sum(state[1:] != state[:-1]))
+    paired = (state[1:] >= 0) & (state[:-1] >= 0)
+    return int(np.sum(paired & (state[1:] != state[:-1])))
 
 
 def _state_runs(state: np.ndarray) -> List[Dict[str, int]]:
@@ -73,6 +74,14 @@ def _confirm_state_changes_causally(
     emitted[0] = confirmed
     for idx in range(1, raw.size):
         observed = int(raw[idx])
+        if observed < 0:
+            # Missing evidence breaks a pending run and is not a fitted state.
+            emitted[idx] = observed
+            candidate = confirmed
+            candidate_count = 0
+            continue
+        if confirmed < 0:
+            confirmed = observed
         if observed == confirmed:
             candidate = confirmed
             candidate_count = 0

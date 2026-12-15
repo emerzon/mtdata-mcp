@@ -5,12 +5,13 @@ from mtdata.core.regime.ensemble import (
     _aggregate_precomputed_ensemble,
     _align_states_to_return_centroids,
 )
+from mtdata.core.regime.smoothing import _confirm_state_changes_causally
 
 
-def _aggregate(*series, voting="soft", minimum=1):
+def _aggregate(*series, voting="soft", minimum=1, values=(-1., -1., 1., 1.)):
     methods = ["hmm", "gmm", "clustering"][:len(series)]
     return _aggregate_precomputed_ensemble(
-        symbol="S", timeframe="H1", target="return", x=np.array([-1., -1., 1., 1.]),
+        symbol="S", timeframe="H1", target="return", x=np.array(values),
         t_fmt=["a", "b", "c", "d"],
         sub_results=[
             {"method": method, "result": {"success": True, "series": data}}
@@ -57,3 +58,15 @@ def test_only_leading_warmup_can_be_padded_when_voters_supply_times(clocks):
     assert result["ensemble_health"]["used_voters"] == ["gmm"]
     assert "timestamps" in result["ensemble_health"]["voter_errors"]["hmm"]
     assert result["series"]["state"] == [-1, 0, 1, 1]
+
+
+def test_unobserved_bars_break_pending_confirmation_and_are_not_transitions():
+    path, info = _confirm_state_changes_causally(np.array([-1, 0, 1, -1, 1, 1, -1]), 2)
+    assert path.tolist() == [-1, 0, 0, -1, 0, 1, -1]
+    assert info["transitions_after"] == 1
+    assert info["pending_bars"] == 0
+
+
+def test_ensemble_does_not_join_votes_across_an_unobserved_bar():
+    result = _aggregate({"state": [0, 1, -1, 1]}, minimum=2, values=(-1, 1, -1, 1))
+    assert result["series"]["state"] == [0, 0, -1, 0]

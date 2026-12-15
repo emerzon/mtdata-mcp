@@ -345,9 +345,10 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
     if not np.any(valid_ensemble_mask):
         return {"error": "No valid ensemble state rows after voting."}
 
-    valid_state, smoothing_meta = _confirm_state_changes_causally(
-        ensemble_state[valid_ensemble_mask], min_regime_bars_val
+    smoothed_state, smoothing_meta = _confirm_state_changes_causally(
+        ensemble_state, min_regime_bars_val
     )
+    valid_state = smoothed_state[valid_ensemble_mask]
     valid_probs = ensemble_probs[valid_ensemble_mask]
     valid_state, valid_probs, canon_meta = _canonicalize_regime_labels(
         valid_state,
