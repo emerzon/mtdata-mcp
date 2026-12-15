@@ -20,3 +20,18 @@ def test_related_tools_opt_in_covers_disabled_rows(monkeypatch, detail):
         assert "related_tools" not in hidden[key][0]
         assert shown[key][0]["related_tools"] == [related]
     assert shown["pagination"]["total"] == 1
+
+
+def test_exact_catalog_search_is_independent_of_schema_generation(monkeypatch):
+    def catalog(*, detail):
+        if detail == "full":
+            raise RuntimeError("schema provider unavailable")
+        return {"tools": [
+            {"name": "quote", "category": "market"},
+            {"name": "other", "category": "forecast", "description": "Uses a quote"},
+        ]}
+
+    monkeypatch.setattr(_mcp_tools, "registered_tool_catalog", catalog)
+    lookup = unwrap(tools_list)
+    assert [row["name"] for row in lookup(search=" QUOTE ")["tools"]] == ["quote"]
+    assert lookup(search="quote", category="forecast", detail="standard")["tools"] == []

@@ -647,6 +647,11 @@ def filter_tool_catalog_rows(
         if not isinstance(row, dict):
             continue
         row_category = str(row.get("category") or "").strip().lower()
+        if category_filter and row_category != category_filter:
+            continue
+        if not search_filter:
+            filtered.append(row)
+            continue
         searchable = {
             key: row.get(key)
             for key in (
@@ -660,9 +665,7 @@ def filter_tool_catalog_rows(
             if key in row
         }
         haystack = " ".join(_search_text(searchable)).lower()
-        if category_filter and row_category != category_filter:
-            continue
-        if search_filter and search_filter not in haystack:
+        if search_filter not in haystack:
             continue
         filtered.append(row)
     return filtered
@@ -699,53 +702,30 @@ def query_tool_catalog(
             "pagination": None,
         }
 
-    searchable_names: Optional[set[str]] = None
-    exact_names: set[str] = {
-        str(row.get("name") or "")
-        for row in tools
-        if isinstance(row, dict)
-        if search_filter and str(row.get("name") or "").strip().lower() == search_filter
-    }
-    if search_filter and detail_mode != "full":
-        search_catalog = registered_tool_catalog(detail="full")
-        searchable_rows = (
-            search_catalog.get("tools") if isinstance(search_catalog, dict) else []
+    # Names are present at every detail level. Exact lookups take precedence
+    # over schema mentions, even when the category excludes the named tool.
+    exact = [
+        row for row in tools
+        if search_filter and isinstance(row, dict)
+        and str(row.get("name") or "").strip().lower() == search_filter
+    ]
+    if exact or not search_filter:
+        filtered = filter_tool_catalog_rows(exact or tools, category=category_filter)
+    else:
+        search_catalog = catalog if detail_mode == "full" else registered_tool_catalog(detail="full")
+        matched = filter_tool_catalog_rows(
+            search_catalog.get("tools") if isinstance(search_catalog, dict) else [],
+            category=category_filter,
+            search=search_filter,
         )
-        if not isinstance(searchable_rows, list):
-            searchable_rows = []
-        if not exact_names:
-            exact_names = {
-                str(row.get("name") or "")
-                for row in searchable_rows
-                if isinstance(row, dict)
-                if str(row.get("name") or "").strip().lower() == search_filter
-            }
-        searchable_names = exact_names or {
-            str(row.get("name") or "")
-            for row in filter_tool_catalog_rows(
-                searchable_rows,
-                category=category_filter,
-                search=search_filter,
-            )
-            if isinstance(row, dict)
-        }
-
-    filtered: List[Dict[str, Any]] = []
-    for row in filter_tool_catalog_rows(
-        tools,
-        category=category_filter,
-        search=(
-            None
-            if searchable_names is not None or exact_names
-            else search_filter
-        ),
-    ):
-        name = str(row.get("name") or "")
-        if exact_names and name not in exact_names:
-            continue
-        if searchable_names is not None and name not in searchable_names:
-            continue
-        filtered.append(row)
+        if detail_mode == "full":
+            filtered = matched
+        else:
+            names = {row.get("name") for row in matched}
+            filtered = [
+                row for row in filter_tool_catalog_rows(tools, category=category_filter)
+                if row.get("name") in names
+            ]
 
     start = min(max(int(offset), 0), len(filtered))
     limit_value = max(int(limit), 0)
