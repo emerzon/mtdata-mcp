@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ...shared.market_units import price_delta_ticks
 from ...shared.schema import normalize_optional_symbol
 from ...utils.coercion import coerce_finite_float
+from ...utils.mt5_enums import account_trade_mode_name
 from . import validation
 from .sizing import _resolve_reward_tick_value, _resolve_risk_tick_value
 
@@ -377,8 +378,8 @@ def _account_is_demo(account_info: Any) -> bool:
         return False
 
     is_demo = getattr(account_info, "is_demo", None)
-    if isinstance(is_demo, bool):
-        return is_demo
+    if is_demo is not None:
+        return is_demo is True
 
     account_type = str(getattr(account_info, "account_type", "") or "").strip().lower()
     if account_type == "demo":
@@ -386,13 +387,7 @@ def _account_is_demo(account_info: Any) -> bool:
     if account_type:
         return False
 
-    trade_mode = getattr(account_info, "trade_mode", None)
-    if isinstance(trade_mode, str):
-        return trade_mode.strip().lower() == "demo"
-    try:
-        return int(trade_mode) == 0
-    except Exception:
-        return False
+    return account_trade_mode_name(getattr(account_info, "trade_mode", None)) == "demo"
 
 
 def _guardrails_ignored_for_demo(

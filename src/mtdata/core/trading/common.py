@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
+from ...utils.mt5_enums import account_trade_mode_name
 from ...utils.quote import (
     enforce_quote_execution_readiness,
     resolve_quote_tick,
@@ -214,15 +215,7 @@ def resolve_trade_period_context(
 
 
 def _trade_mode_text(mt5: Any, account_info: Any) -> Optional[str]:
-    trade_mode = getattr(account_info, "trade_mode", None)
-    if trade_mode is None:
-        return None
-    mapping = {
-        getattr(mt5, "ACCOUNT_TRADE_MODE_DEMO", 0): "demo",
-        getattr(mt5, "ACCOUNT_TRADE_MODE_CONTEST", 1): "contest",
-        getattr(mt5, "ACCOUNT_TRADE_MODE_REAL", 2): "real",
-    }
-    return mapping.get(trade_mode, str(trade_mode))
+    return account_trade_mode_name(getattr(account_info, "trade_mode", None), gateway=mt5)
 
 
 def _account_type_fields(trade_mode: Optional[str]) -> Dict[str, Any]:

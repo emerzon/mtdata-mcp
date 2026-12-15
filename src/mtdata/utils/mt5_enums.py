@@ -42,6 +42,21 @@ def _enum_token(value: Any) -> str:
     return "_".join(value.upper().replace("_", " ").replace("-", " ").split()) if isinstance(value, str) else ""
 
 
+def _trade_mode_code_name(
+    gateway: Any, code: int, prefix: str, names: tuple[str, ...],
+) -> Optional[str]:
+    # Some adapters omit these constants. Use the standard MT5 enumeration
+    # only for missing entries, never over an explicit broker mapping.
+    fallback = None
+    for standard, name in enumerate(names):
+        declared = mt5_enum_code(getattr(gateway, prefix + name.upper(), None))
+        if declared == code:
+            return name
+        if declared is None and standard == code:
+            fallback = name
+    return fallback
+
+
 def symbol_trade_mode_name(gateway: Any, value: Any) -> Optional[str]:
     """Resolve an exact SYMBOL_TRADE_MODE code or label, including close-only."""
     prefix = "SYMBOL_TRADE_MODE_"
@@ -50,16 +65,19 @@ def symbol_trade_mode_name(gateway: Any, value: Any) -> Optional[str]:
     if code is None:
         token = _enum_token(value).removeprefix(prefix).replace("_ONLY", "ONLY")
         return token if token in names else None
-    # Some adapters omit these constants. Use the standard MT5 enumeration
-    # only for missing entries, never over an explicit broker mapping.
-    fallback = None
-    for standard, name in enumerate(names):
-        declared = mt5_enum_code(getattr(gateway, prefix + name, None))
-        if declared == code:
-            return name
-        if declared is None and standard == code:
-            fallback = name
-    return fallback
+    return _trade_mode_code_name(gateway, code, prefix, names)
+
+
+def account_trade_mode_name(value: Any, *, gateway: Any = None) -> Optional[str]:
+    """Decode account modes separately from symbol trading permissions."""
+    names = ("demo", "contest", "real")
+    if isinstance(value, str):
+        label = value.strip().lower()
+        return label if label in names else None
+    code = mt5_enum_code(value)
+    if code is None:
+        return None
+    return _trade_mode_code_name(gateway, code, "ACCOUNT_TRADE_MODE_", names)
 
 
 def deal_entry_action(value: Any) -> Optional[str]:
