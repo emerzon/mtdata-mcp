@@ -208,7 +208,9 @@ class EnsembleMethod(ForecastMethod):
         cv_points = int(params.get('cv_points', max(6, len(base_methods) * 2)))
         min_train = int(params.get('min_train_size', max(30, horizon * 3)))
         expose_components = bool(params.get('expose_components', True))
-        weights_vec = _normalize_weights(params.get('weights'), len(base_methods))
+        weights_vec = _normalize_weights(params.get('weights'), len(base_methods), clip_negative=False)
+        if params.get("weights") is not None and mode != "average":
+            raise ValueError("Manual ensemble weights require mode=average")
         if params.get('weights') is not None and weights_vec is None:
             raise ValueError(
                 f"Ensemble weights must contain exactly {len(base_methods)} "

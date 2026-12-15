@@ -146,8 +146,8 @@ def test_ensemble_averages_registered_components_and_deduplicates_names(componen
     assert out.metadata["components"] == {"naive": [1.0, 2.0], "theta": [3.0, 4.0]}
 
 
-@pytest.mark.parametrize("weights", ([0.25], [0.2, 0.3, 0.5]))
-def test_ensemble_rejects_weight_count_mismatch(components, weights):
+@pytest.mark.parametrize("weights", ([0.25], [0.2, 0.3, 0.5], [True, 1], [-1, 2], "1,,2"))
+def test_ensemble_rejects_invalid_manual_weights(components, weights):
     components({"naive": _future_index, "theta": _future_index})
     with pytest.raises(ValueError, match="exactly 2"):
         EnsembleMethod().forecast(
@@ -155,6 +155,23 @@ def test_ensemble_rejects_weight_count_mismatch(components, weights):
             horizon=2,
             seasonality=1,
             params={"methods": ["naive", "theta"], "weights": weights},
+        )
+
+
+def test_ensemble_does_not_silently_replace_overflowing_weights_with_an_equal_average(components):
+    components({"naive": lambda *_: [1], "theta": lambda *_: [4]})
+    out = EnsembleMethod().forecast(
+        pd.Series([3, 4]), 1, 1, {"methods": ["naive", "theta"], "weights": [1.6e308, 8e307]},
+    )
+    assert out.metadata["weights"] == pytest.approx([2 / 3, 1 / 3])
+    assert out.forecast.tolist() == pytest.approx([2])
+
+
+def test_learned_ensemble_weights_cannot_silently_override_manual_ones(components):
+    components({"naive": _future_index, "theta": _future_index})
+    with pytest.raises(ValueError, match="mode=average"):
+        EnsembleMethod().forecast(
+            pd.Series(range(40)), 1, 1, {"methods": ["naive", "theta"], "mode": "stacking", "weights": [1, 2]},
         )
 
 

@@ -43,7 +43,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_forex_symbol,
 )
-from ..utils.coercion import exact_integer
+from ..utils.coercion import exact_integer, finite_real
 from ..utils.freshness import is_standard_weekend_closure, standard_weekend_window
 from ..utils.time import bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
@@ -160,27 +160,20 @@ def log_returns_from_prices(prices: np.ndarray, eps: float = 1e-12) -> np.ndarra
     return np.asarray(rets, dtype=float)
 
 
-def _normalize_weights(weights: Any, size: int) -> Optional[np.ndarray]:
-    if weights is None:
+def _normalize_weights(weights: Any, size: int, *, clip_negative: bool = True) -> Optional[np.ndarray]:
+    """Scale before summing; public ensemble controls reject negative weights."""
+    if isinstance(weights, str):
+        weights = weights.split(",")
+    if not isinstance(weights, (list, tuple)) or not weights or len(weights) != size:
         return None
-    vals: List[float] = []
-    if isinstance(weights, (list, tuple)):
-        vals = [float(v) for v in weights]
-    elif isinstance(weights, str):
-        parts = [p.strip() for p in weights.split(",") if p.strip()]
-        vals = [float(p) for p in parts]
-    else:
+    vals = [finite_real(value) for value in weights]
+    if None in vals or (not clip_negative and min(vals) < 0):
         return None
-    if len(vals) != size:
+    scale = max(vals)
+    if scale <= 0:
         return None
-    arr = np.asarray(vals, dtype=float)
-    if not np.all(np.isfinite(arr)):
-        return None
-    arr = np.clip(arr, a_min=0.0, a_max=None)
-    total = float(np.sum(arr))
-    if total <= 0:
-        return None
-    return arr / total
+    scaled = np.maximum(np.asarray(vals, dtype=float), 0.0) / scale
+    return scaled / math.fsum(scaled)
 
 
 def _extract_forecast_values(
