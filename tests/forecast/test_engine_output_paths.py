@@ -90,6 +90,22 @@ def test_provider_metadata_or_actuals_cannot_replace_missing_predictions(extra):
         _extract_forecast_values(pd.DataFrame({"y": [10, 11], **extra}), 2, allow_actual_fallback=True)
 
 
+@pytest.mark.parametrize("override", [
+    {"target_name": ["other", "other", "rsi", "rsi"]}, {"timestamp": [1, 1, 1, 2]},
+    {"timestamp": [1, 2, 2, 3]}, {"timestamp": [1, None, 1, 2]},
+    {"predictions": [True, 2, 3, 4]}, {"0.5": [1, 2, False, 4]},
+])
+def test_chronos_requires_the_requested_target_and_aligned_multivariate_observations(override):
+    from mtdata.forecast.methods.pretrained import _extract_chronos2_predict_df_output
+
+    frame = pd.DataFrame({
+        "target_name": ["close", "close", "rsi", "rsi"], "timestamp": [1, 2, 1, 2],
+        "predictions": [1, 2, 3, 4], "0.5": [1, 2, 3, 4], **override,
+    })
+    with pytest.raises((RuntimeError, ValueError)):
+        _extract_chronos2_predict_df_output(frame, primary_target="close", quantile_levels=[0.5], horizon=2)
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])

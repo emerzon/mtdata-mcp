@@ -417,26 +417,32 @@ def _extract_chronos2_predict_df_output(
     *,
     primary_target: str,
     quantile_levels: List[float],
+    horizon: Optional[int] = None,
 ) -> Tuple[np.ndarray, Dict[str, List[float]], Dict[str, Any]]:
-    if pred_df.empty or "target_name" not in pred_df.columns or "predictions" not in pred_df.columns:
+    if pred_df.empty or not {"target_name", "predictions", "timestamp"}.issubset(pred_df.columns):
         raise RuntimeError("chronos2 error: predict_df returned an unexpected dataframe")
 
     frame = pred_df.copy()
     frame["target_name"] = frame["target_name"].astype(str)
-    try:
-        frame = frame.sort_values(["target_name", "timestamp"])  # type: ignore[arg-type]
-    except Exception:
-        frame = frame.sort_values(["target_name"])
-
+    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
+    if frame["timestamp"].isna().any() or frame.duplicated(["target_name", "timestamp"]).any():
+        raise RuntimeError("chronos2 error: target timestamps must be valid and distinct")
+    frame = frame.sort_values(["target_name", "timestamp"])
     target_names = list(dict.fromkeys(frame["target_name"].tolist()))
-    primary = str(primary_target) if str(primary_target) in target_names else str(target_names[0])
+    primary = str(primary_target)
+    if primary not in target_names:
+        raise RuntimeError(f"chronos2 error: missing requested target {primary!r}")
+    clock = frame.loc[frame["target_name"] == primary, "timestamp"].tolist()
+    steps = len(clock) if horizon is None else horizon
     metadata: Dict[str, Any] = {}
     if len(target_names) > 1:
         metadata["multivariate_forecasts"] = {}
 
     def _extract_rows(target_name: str) -> Tuple[np.ndarray, Dict[str, List[float]]]:
         rows = frame[frame["target_name"] == str(target_name)]
-        fc = pd.to_numeric(rows["predictions"], errors="coerce").astype(float).to_numpy()
+        if rows["timestamp"].tolist() != clock:
+            raise RuntimeError("chronos2 error: multivariate target timestamps do not align")
+        fc = adjust_forecast_length(rows["predictions"].to_numpy(), steps)
         qd: Dict[str, List[float]] = {}
         for q in quantile_levels:
             key = f"{float(q):g}"
@@ -445,7 +451,7 @@ def _extract_chronos2_predict_df_output(
                 alt = f"{float(q):g}"
                 col_name = alt if alt in rows.columns else col_name
             if col_name in rows.columns:
-                qd[key] = pd.to_numeric(rows[col_name], errors="coerce").astype(float).tolist()
+                qd[key] = adjust_forecast_length(rows[col_name].to_numpy(), steps).tolist()
         return fc, qd
 
     f_vals, fq = _extract_rows(primary)
@@ -718,6 +724,7 @@ class ChronosBoltMethod(PretrainedMethod):
                     pred_df,
                     primary_target=history_base_col,
                     quantile_levels=[float(q) for q in q_levels],
+                    horizon=horizon,
                 )
                 metadata = {"quantiles": fq}
                 metadata.update(extra_meta)
