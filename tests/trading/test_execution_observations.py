@@ -157,6 +157,31 @@ def test_ambiguous_close_and_place_replies_require_reconciliation(retcode):
         assert result["ambiguous"] is True
 
 
+def test_transport_exception_during_send_retains_ambiguous_outcome(tmp_path):
+    broker = _broker()
+    broker.order_send.side_effect = [TimeoutError("response lost"), broker.order_send.return_value]
+    request = TradeCloseRequest(ticket=7, dry_run=False, idempotency_key="timeout")
+    kwargs = dict(
+        close_positions=lambda **kw: _close(broker), cancel_pending=Mock(),
+        idempotency_store=SQLiteIdempotencyStore(tmp_path / "outcomes.db"),
+    )
+    result = run_trade_close(request, **kwargs)
+    assert result["ambiguous"] is True and result["last_error"]["exception"] == "TimeoutError"
+    assert run_trade_close(request, **kwargs)["duplicate"] is True
+    broker.order_send.assert_called_once()
+
+
+def test_transport_exception_after_invalid_fill_does_not_reuse_the_rejection():
+    broker = _broker(retcode=10030)
+    broker.order_send.side_effect = [broker.order_send.return_value, ConnectionError()]
+    _, failure = orders._submit_order_request(
+        broker, {"type_filling": 0}, base_error="rejected", invalid_comment_error="invalid comment",
+    )
+    assert failure["ambiguous"] is True
+    assert failure["last_error"]["exception"] == "ConnectionError"
+    assert broker.order_send.call_count == 2
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_actions(dry_run):
     result = _run_trade_close_once(

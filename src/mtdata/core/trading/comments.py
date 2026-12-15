@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, Optional
 
 from . import validation
+from .gateway import send_order_once
 
 _MT5_COMMENT_MAX_LENGTH = 31
 _MT5_CLOSE_COMMENT_MAX_LENGTH = 24
@@ -211,8 +212,7 @@ def _invalid_comment_error_text(result: Any, last_error: Any = None) -> Optional
 
 
 def _send_order_with_comment_fallback(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Optional[Dict[str, Any]], Any]:
-    result = mt5.order_send(request)
-    last_error = validation._safe_last_error(mt5)
+    result, last_error = send_order_once(mt5, request)
     # Ambiguous send (timeout / COM failure): never resubmit with alternate comments.
     if result is None:
         return result, None, last_error
@@ -235,8 +235,7 @@ def _send_order_with_comment_fallback(mt5: Any, request: Dict[str, Any]) -> tupl
     attempted_strategies = []
     for strategy, alt_request in fallback_requests:
         attempted_strategies.append(strategy)
-        alt_result = mt5.order_send(alt_request)
-        alt_last_error = validation._safe_last_error(mt5)
+        alt_result, alt_last_error = send_order_once(mt5, alt_request)
         fallback_info = {
             "used": False,
             "attempted": True,

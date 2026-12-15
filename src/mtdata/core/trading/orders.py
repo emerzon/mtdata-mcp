@@ -19,7 +19,12 @@ from ...utils.freshness import QUOTE_LIVE_SECONDS
 from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, common, time, validation
-from .gateway import MT5TradingGateway, create_trading_gateway, trading_connection_error
+from .gateway import (
+    MT5TradingGateway,
+    create_trading_gateway,
+    send_order_once,
+    trading_connection_error,
+)
 from .positions import _resolve_open_position
 from .safety import (
     _account_uses_netting,
@@ -590,13 +595,12 @@ def _send_order_with_fill_mode_retry(
                 return last_result, last_error, attempts, last_request
         while True:
             request_to_send = dict(attempt_request)
-            result = mt5.order_send(request_to_send)
-            last_error = validation._safe_last_error(mt5)
+            result, last_error = send_order_once(mt5, request_to_send)
             attempt: Dict[str, Any] = {"type_filling": int(fill_mode)}
             if price_retry_count > 0:
                 attempt["price_retry"] = int(price_retry_count)
             if result is None:
-                attempt["error"] = "order_send returned None"
+                attempt["error"] = "No order_send response"
                 if last_error is not None:
                     attempt["last_error"] = last_error
                 attempts.append(attempt)

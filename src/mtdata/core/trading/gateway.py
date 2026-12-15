@@ -10,6 +10,16 @@ from ...utils.mt5 import (
     resolve_public_symbol,
 )
 from ..mt5_gateway import MT5Gateway, mt5_connection_error
+from .validation import _safe_last_error
+
+
+def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
+    """Preserve the ambiguous-send path if the adapter loses the reply."""
+    try:
+        result = mt5.order_send(request)
+    except Exception as exc:
+        return None, {"operation": "order_send", "exception": type(exc).__name__}
+    return result, _safe_last_error(mt5)
 
 
 class MT5TradingGateway(MT5Gateway):
