@@ -1776,14 +1776,21 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
         method = ql.LevenbergMarquardt()
         end_criteria = ql.EndCriteria(500, 100, 1e-8, 1e-8, 1e-8)
         model.calibrate(helpers, method, end_criteria)
+        errors = [float(h.calibrationError()) for h in helpers]
+        params = {
+            key: _option_observation(getattr(model, key)())
+            for key in ("kappa", "theta", "sigma", "rho", "v0")
+        }
     except Exception as ex:
         return {
+            "success": False,
             "error": f"QuantLib Heston calibration failed: {ex}",
+            "error_code": "heston_calibration_failed",
+            "usable_for_pricing": False,
             **chain_provenance,
         }
 
-    errors = [float(h.calibrationError()) for h in helpers]
-    rmse = float(np.sqrt(np.mean(np.square(errors)))) if errors else float("nan")
+    rmse = math.hypot(*(error / math.sqrt(len(errors)) for error in errors))
     spot_data_stale = chain.get("underlying_data_stale")
     spot_freshness = chain.get("underlying_freshness")
     selected_contracts_current_count = sum(
@@ -1855,25 +1862,26 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
             "Selected option contracts did not all pass timestamp, freshness, "
             "two-sided quote, and spot-skew checks."
         )
-    params = {
-        "kappa": float(model.kappa()),
-        "theta": float(model.theta()),
-        "sigma": float(model.sigma()),
-        "rho": float(model.rho()),
-        "v0": float(model.v0()),
-    }
-    feller_left = 2.0 * params["kappa"] * params["theta"]
-    feller_right = params["sigma"] ** 2
-    feller_satisfied = bool(feller_left >= feller_right)
-    rho_at_bound = bool(abs(params["rho"]) >= 0.98)
     quality_failures: List[str] = []
+    validated = _validate_heston_barrier_params(**{f"heston_{k}": v for k, v in params.items()})
+    feller_left = feller_right = feller_satisfied = None
+    if validated.get("error"):
+        quality_failures.append("invalid_heston_parameters")
+    else:
+        feller_left = _option_observation(2.0 * params["kappa"] * params["theta"])
+        feller_right = _option_observation(params["sigma"] * params["sigma"])
+        if feller_left is None or feller_right is None:
+            quality_failures.append("feller_terms_out_of_range")
+        else:
+            feller_satisfied = feller_left >= feller_right
+    rho_at_bound = params["rho"] is not None and abs(params["rho"]) >= 0.98
     if not np.isfinite(rmse) or rmse > 0.15:
         quality_failures.append("implied_vol_rmse_exceeds_0.15")
     if rho_at_bound:
         quality_failures.append("rho_at_calibration_bound")
-    if params["kappa"] <= 1e-4:
+    if params["kappa"] is not None and params["kappa"] <= 1e-4:
         quality_failures.append("kappa_near_zero")
-    if not feller_satisfied:
+    if feller_satisfied is False:
         warnings.append(
             "Calibrated parameters violate the Feller condition; variance can "
             "approach zero and simulation schemes require extra care."
@@ -1962,8 +1970,8 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
         "calibration_quality_failures": quality_failures,
         "pricing_usability_failures": pricing_usability_failures,
         "feller_satisfied": feller_satisfied,
-        "feller_left": float(feller_left),
-        "feller_right": float(feller_right),
+        "feller_left": feller_left,
+        "feller_right": feller_right,
         "rho_at_bound": rho_at_bound,
         "params": params,
         "pricing_assumptions": _heston_pricing_assumptions(

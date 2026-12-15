@@ -1,3 +1,4 @@
+import json
 import sys
 
 import pytest
@@ -66,3 +67,28 @@ def test_heston_rejects_provider_expiration_substitution(chain, backend):
     chain["expiration"] = "2027-01-15"
     assert _calibrate()["error_code"] == "chain_expiration_mismatch"
     assert not backend.HestonModelHelper.created
+
+
+@pytest.mark.parametrize("key, value", [
+    ("sigma", -1), ("theta", 0), ("v0", float("inf")), ("rho", float("nan")),
+    ("kappa", None), ("sigma", 1e200),
+])
+def test_unpriceable_parameters_cannot_pass_a_good_heston_fit(chain, backend, monkeypatch, key, value):
+    monkeypatch.setattr(backend.HestonModel, key, lambda self: value)
+    result = _calibrate()
+    assert result["calibration_error_rmse"] < 0.15
+    assert result["calibration_status"] == "rejected"
+    assert result["usable_for_pricing"] is False
+    assert result["feller_satisfied"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_heston_diagnostic_failure_restores_valuation_date(chain, backend, monkeypatch):
+    def fail(self):
+        raise ArithmeticError("invalid implied volatility")
+
+    monkeypatch.setattr(backend.HestonModelHelper, "calibrationError", fail)
+    before = backend.Settings.instance().evaluationDate
+    result = _calibrate()
+    assert result["error_code"] == "heston_calibration_failed"
+    assert backend.Settings.instance().evaluationDate == before
