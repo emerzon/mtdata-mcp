@@ -5,6 +5,17 @@ import pytest
 from mtdata.utils.quote import enforce_quote_execution_readiness, resolve_quote_tick
 
 
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_adjacent_quote_milliseconds_are_ordered_without_a_source_conflict(delta):
+    now = 1_700_000_100
+    cached = {"time_msc": (now - 1) * 1000, "bid": 100, "ask": 101}
+    stream = {"time_msc": cached["time_msc"] + delta, "bid": 102, "ask": 103}
+    gateway = SimpleNamespace(COPY_TICKS_ALL=0, copy_ticks_range=lambda *_: [stream])
+    selected, metadata = resolve_quote_tick(gateway, "BTCUSD", cached, now_epoch=now)
+    assert selected is (stream if delta > 0 else cached)
+    assert "quote_source_conflict" not in metadata
+
+
 @pytest.mark.parametrize("flags", [2, 4])
 @pytest.mark.parametrize("point", [0.00001, None])
 def test_one_sided_flag_does_not_hide_disagreement_on_both_sides(flags, point):

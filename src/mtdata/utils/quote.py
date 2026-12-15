@@ -704,9 +704,10 @@ def resolve_quote_tick(
         stream_epoch,
         now_epoch=now_epoch,
     )
-    same_epoch = raw_epoch is not None and (
-        abs(stream_epoch - raw_epoch) <= 0.001 or unnormalized_server_cache
-    )
+    # Adjacent MT5 milliseconds are distinct observations. A one-millisecond
+    # tolerance can select an older quote and report a fictitious conflict.
+    same_epoch = raw_epoch == stream_epoch or unnormalized_server_cache
+    newer_stream = raw_epoch is not None and stream_epoch > raw_epoch
     pairs_differ = _quote_pair(raw_tick) != _quote_pair(stream_tick)
     point = _symbol_point(gateway, symbol)
     one_sided_stream_update = _is_one_sided_quote_update(gateway, stream_tick)
@@ -738,8 +739,7 @@ def resolve_quote_tick(
     )
     reject_lower_quality_stream = (
         raw_tick is not None
-        and raw_epoch is not None
-        and stream_epoch > raw_epoch + 0.001
+        and newer_stream
         and raw_live_ready
         and raw_rank > stream_rank
     )
@@ -752,11 +752,7 @@ def resolve_quote_tick(
             and stream_not_ahead_of_observation
             and stream_live_ready
         )
-        or (
-            raw_epoch is not None
-            and stream_epoch > raw_epoch + 0.001
-            and not reject_lower_quality_stream
-        )
+        or (newer_stream and not reject_lower_quality_stream)
         or (
             not raw_execution_ready
             and stream_execution_ready
