@@ -67,6 +67,8 @@ export type HistoryResponse = {
   success?: boolean
   /** Display-normalized indicator columns present on each row. */
   indicator_columns?: string[]
+  indicator_input?: 'pre_ti_denoised_ohlcv' | 'raw_ohlcv'
+  indicator_column_suffix?: string
   /** Normalized indicator spec that produced those columns. */
   indicators_spec?: string
   forming_candle_status?: 'included' | 'skipped' | 'detected' | 'none'

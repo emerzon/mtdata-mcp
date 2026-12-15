@@ -3,7 +3,7 @@
  * Spec strings must match the data_fetch_candles / GET /history `indicators` DSL.
  */
 
-import type { ChartOverlay, DenoiseSpecUI, HistoryBar } from '../types'
+import type { ChartOverlay, DenoiseSpecUI, HistoryBar, HistoryResponse } from '../types'
 
 export const CHART_INDICATOR_IDS = ['ema20', 'ema50', 'rsi14', 'macd', 'volume'] as const
 export type ChartIndicatorId = (typeof CHART_INDICATOR_IDS)[number]
@@ -109,7 +109,8 @@ function presentColumnSet(columns: string[] | undefined, bars: HistoryBar[]): Se
 export function missingIndicatorMessages(
   selection: ChartIndicatorSelection,
   columns: string[] | undefined,
-  bars: HistoryBar[]
+  bars: HistoryBar[],
+  denoise?: IndicatorDenoiseContext
 ): string[] {
   if (!chartIndicatorsActive(selection) || !bars.length) return []
 
@@ -117,7 +118,7 @@ export function missingIndicatorMessages(
   const messages: string[] = []
   for (const column of expectedIndicatorColumns(selection)) {
     if (column === 'macd_h_12_26_9' || column === 'macd_s_12_26_9') continue
-    if (!present.has(column)) {
+    if (!present.has(column) && !resolveIndicatorColumn(bars, column, denoise).filtered) {
       messages.push(`Indicators: ${COLUMN_LABELS[column] ?? column} was requested but not returned.`)
     }
   }
@@ -144,6 +145,8 @@ export type IndicatorDenoiseContext = {
   status?: string
   added?: string[]
   overwritten?: string[]
+  indicatorInput?: HistoryResponse['indicator_input']
+  indicatorSuffix?: string
 }
 
 type ResolvedIndicatorColumn = {
@@ -170,13 +173,18 @@ function resolveIndicatorColumn(
   denoise: IndicatorDenoiseContext | undefined
 ): ResolvedIndicatorColumn {
   const status = String(denoise?.status || '').trim().toLowerCase()
-  if (!denoise || status !== 'applied' || !filterSelected(column, denoise)) return { column, filtered: false }
+  if (!denoise || status !== 'applied') return { column, filtered: false }
 
-  if (denoise?.spec?.keep_original === false) {
-    return { column, filtered: true }
+  // The chart's EMA, RSI and MACD all consume close. In pre_ti mode it
+  // is the source, rather than the indicator itself, that was selected.
+  const prefiltered = column !== 'close' && denoise.indicatorInput === 'pre_ti_denoised_ohlcv'
+  if (!filterSelected(prefiltered ? 'close' : column, denoise)) return { column, filtered: false }
+  if (denoise.spec?.keep_original === false) {
+    return { column, filtered: bars.some(bar => numericBarField(bar, column) !== undefined) }
   }
 
-  const suffixed = `${column}${denoise.spec?.suffix || '_dn'}`
+  const suffix = prefiltered ? denoise.indicatorSuffix : undefined
+  const suffixed = `${column}${suffix || denoise.spec?.suffix || '_dn'}`
   if (bars.some((bar) => numericBarField(bar, suffixed) !== undefined)) {
     return { column: suffixed, filtered: true }
   }

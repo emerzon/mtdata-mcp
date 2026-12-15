@@ -155,6 +155,34 @@ def test_history_forwards_indicators_and_keeps_compact_columns() -> None:
     assert [str(name).upper() for name in names] == ["EMA", "RSI"]
 
 
+def test_chart_history_retains_filter_status_and_prefiltered_indicator_identity():
+    payload = {
+        "success": True,
+        "data": [{"time": 1735689600.0, "close": 1.1, "close_ma": 1.2, "ema_20_ma": 1.15}],
+        "indicator_input": "pre_ti_denoised_ohlcv",
+        "indicator_column_suffix": "_ma",
+        "indicator_columns": ["ema_20_ma"],
+        "denoise_status": "applied",
+        "denoise": {"applications": [{
+            "method": "sma", "when": "pre_ti", "suffix": "_ma", "keep_original": True,
+            "added_columns": ["close_ma"], "causality": "causal",
+        }]},
+    }
+    with (
+        patch.object(mt5_connection, "_ensure_connection", return_value=True),
+        patch.object(web_api, "_fetch_candles_impl", return_value=payload),
+    ):
+        result = web_api.get_history(
+            symbol="TEST", indicators="EMA(20)", denoise_method="sma",
+            denoise_params='{"when":"pre_ti","suffix":"_ma"}',
+        )
+    assert result["denoise_status"] == "applied"
+    assert result["denoise_columns"] == ["close"]
+    assert result["indicator_column_suffix"] == "_ma"
+    assert result["indicator_input"] == "pre_ti_denoised_ohlcv"
+    assert result["data"][0]["ema_20_ma"] == 1.15
+
+
 def test_history_passes_include_spread() -> None:
     payload = {
         "success": True,

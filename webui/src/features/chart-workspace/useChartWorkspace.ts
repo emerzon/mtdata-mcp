@@ -445,6 +445,8 @@ export function useChartWorkspace() {
         || (histDataResponse?.denoise_applied === true ? 'applied' : undefined),
       added: histDataResponse?.denoise_columns,
       overwritten: histDataResponse?.denoise_overwrote_columns,
+      indicatorInput: histDataResponse?.indicator_input,
+      indicatorSuffix: histDataResponse?.indicator_column_suffix,
     }),
     [chartDenoise, histDataResponse]
   )
@@ -532,13 +534,15 @@ export function useChartWorkspace() {
       ...missingIndicatorMessages(
         chartIndicators,
         histDataResponse?.indicator_columns,
-        bars
+        bars,
+        denoiseContext
       ),
     ]
     return errors.filter((value): value is string => Boolean(value))
   }, [
     bars,
     chartIndicators,
+    denoiseContext,
     denoiseMetadataError,
     histDataResponse?.indicator_columns,
     historyError,

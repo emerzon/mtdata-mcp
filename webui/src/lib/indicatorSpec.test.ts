@@ -169,6 +169,22 @@ describe('buildIndicatorOverlays', () => {
     expect(rsi?.label).toBe('RSI 14 · filtered')
   })
 
+  it('resolves prefiltered EMA and MACD outputs using the reported input and suffix', () => {
+    const bars = [bar({ time: 1, ema_20_ma: 1.14, macd_12_26_9_ma: 0.1, macd_h_12_26_9_ma: -0.2 })]
+    const context = {
+      spec: { method: 'sma', columns: 'close', when: 'pre_ti' as const },
+      status: 'applied', added: ['close'],
+      indicatorInput: 'pre_ti_denoised_ohlcv' as const, indicatorSuffix: '_ma',
+    }
+    const selection = { ...DEFAULT_CHART_INDICATORS, ema20: true, macd: true, rsi14: true }
+    const overlays = buildIndicatorOverlays(bars, selection, context)
+    expect(overlays.map(series => series.label)).toEqual(['EMA 20 · filtered', 'MACD hist · filtered', 'MACD · filtered'])
+    const messages = missingIndicatorMessages(selection, Object.keys(bars[0]), bars, context)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toContain('RSI 14')
+    expect(buildIndicatorOverlays(bars, selection, { ...context, indicatorInput: 'raw_ohlcv' })).toEqual([])
+  })
+
   it('uses raw indicator values when the requested denoise was skipped', () => {
     const overlays = buildIndicatorOverlays(
       [bar({ time: 1, ema_20: 1.2, ema_20_dn: 9.9 })],
