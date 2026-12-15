@@ -73,3 +73,18 @@ def test_breakeven_trades_reduce_win_rate_without_becoming_kelly_losses():
     assert metrics["win_rate"] == 0.25
     assert metrics["kelly_fraction"] == pytest.approx(0.25)
     assert metrics["half_kelly_fraction"] == pytest.approx(0.125)
+
+
+def test_fixed_lookback_does_not_shrink_on_early_rolling_anchors():
+    frame = pd.DataFrame({"time": 1699999980 + np.arange(55) * 3600, "close": 100.0})
+    with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
+        "mtdata.forecast.backtest.forecast", return_value={"forecast_price": [102.0]},
+    ) as fit:
+        result = forecast_backtest(
+            symbol="EURUSD", horizon=1, methods=["naive"], steps=2, spacing=5, lookback=50,
+        )
+    assert fit.call_count == 1
+    assert len(fit.call_args.kwargs["prefetched_df"]) == 50
+    method = result["results"]["naive"]
+    assert method["status"] == "partial"
+    assert method["details"][0]["error_code"] == "insufficient_lookback"

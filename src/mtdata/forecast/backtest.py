@@ -3214,6 +3214,14 @@ def forecast_backtest(  # noqa: C901
                     exact_seconds=explicit_anchor_mode,
                 )
                 truth, ts = actual_windows[idx]
+                if model_lookback is not None and idx + 1 < model_lookback:
+                    per_anchor.append({
+                        "anchor": anchor_time,
+                        "success": False,
+                        "error_code": "insufficient_lookback",
+                        "error": f"Fixed lookback requires {model_lookback} training bars; only {idx + 1} available.",
+                    })
+                    continue
                 if not math.isfinite(closes[idx]) or not np.all(np.isfinite(truth)):
                     per_anchor.append({"anchor": anchor_time, "success": False, "error": "Non-finite actual values"})
                     continue
