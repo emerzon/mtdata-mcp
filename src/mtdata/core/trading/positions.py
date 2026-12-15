@@ -192,6 +192,7 @@ def _project_open_position_rows(payload: Dict[str, Any], *, request: Any) -> Non
         return
     compact_fields = (
         "ticket",
+        "position_identifier",
         "symbol",
         "time",
         "side",
@@ -1649,9 +1650,9 @@ def trade_get_open(
 ) -> Dict[str, Any]:
     """Get open positions. Compact output omits echoed request metadata by default.
 
-    Each row's `ticket` is the position ticket; it equals `position_ticket` in
-    `trade_history`, so join the two tools on
-    `trade_get_open.ticket == trade_history.position_ticket`.
+    Use `ticket` for the current open position. When available, join
+    `position_identifier` to `trade_history.position_ticket` for the position's
+    lifecycle. MT5 may change the current ticket during that lifecycle.
     Pages use `limit` (max 500) and `pagination.next_cursor` when more rows remain.
     """
     def _run() -> Dict[str, Any]:

@@ -468,10 +468,18 @@ def _build_trade_get_open_output(
     open_df["side"] = _query_trade_types(
         _pick_trade_series(open_df, pd_module, "type", "side"), gateway, pending=False,
     )
+    identity = {}
+    if "identifier" in open_df or "position_id" in open_df:
+        identifiers = _pick_trade_series(open_df, pd_module, "identifier", "position_id")
+        identity["position_identifier"] = pd_module.Series(
+            [validation._safe_int_ticket(value) for value in identifiers],
+            index=open_df.index, dtype=object,
+        )
     return pd_module.DataFrame(
         {
             "symbol": _pick_trade_series(open_df, pd_module, "symbol"),
             "ticket": _pick_trade_series(open_df, pd_module, "ticket"),
+            **identity,
             "time": time_txt,
             "side": _pick_trade_series(open_df, pd_module, "side"),
             "volume": _pick_trade_series(open_df, pd_module, "volume"),

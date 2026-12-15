@@ -37,6 +37,20 @@ def test_ticket_and_symbol_both_restrict_overbroad_broker_results(pending):
     assert "message" in _read(rows, pending=pending, ticket=55)[0]
 
 
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_open_positions_keep_lifecycle_identifier_separate_from_current_ticket(detail):
+    original = 2**64 - 2
+    payload = {"items": _read([
+        {"ticket": 10, "identifier": original},
+        {"ticket": 11, "identifier": str(original + 1)},
+        {"ticket": 12}, {"ticket": 13, "identifier": 123.0},
+    ], detail=detail)}
+    positions._project_open_position_rows(payload, request=TradeGetOpenRequest(detail=detail))
+    assert [(r["ticket"], r.get("position_identifier")) for r in payload["items"]] == [
+        (10, original), (11, original + 1), (12, None), (13, None),
+    ]
+
+
 @pytest.mark.parametrize("pending,valid", [(True, "ORDER_TYPE_BUY_STOP_LIMIT"), (False, "POSITION_TYPE_BUY")])
 def test_side_filters_reject_flags_and_unknown_type_suffixes(pending, valid):
     rows = [{"ticket": i, "type": value} for i, value in enumerate(
