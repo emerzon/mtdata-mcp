@@ -11,6 +11,7 @@ from typing import (
     Sequence,
 )
 
+from ..utils.coercion import coerce_optional_bool
 from .error_envelope import build_error_payload
 from .symbols import CRYPTO_QUOTE_CODES, CRYPTO_SYMBOL_HINTS, is_probably_forex_symbol
 from .symbols import FOREX_CURRENCY_CODES as _FOREX_CURRENCY_CODES
@@ -68,6 +69,11 @@ def symbol_shorthand_rank(symbol: Any, query: str) -> int:
     )
     tail = symbol_text[len(query_text) :] if symbol_text.startswith(query_text) else ""
     return 0 if tail in CRYPTO_QUOTE_CODES else 1
+
+
+def market_watch_visibility(symbol: Any) -> Optional[bool]:
+    """A missing or malformed broker flag is not evidence of visibility."""
+    return coerce_optional_bool(getattr(symbol, "visible", None))
 
 
 def _normalize_group_path_query(value: str) -> str:

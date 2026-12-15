@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mtdata.core.symbols import catalog
+from mtdata.core.symbols import catalog, scan
 from mtdata.utils import mt5
 
 
@@ -81,3 +81,18 @@ def test_symbol_ambiguity_is_scoped_to_top_rank_not_current_page(detail, offset)
 def test_case_insensitive_exact_match_preserves_distinct_broker_spellings():
     result = _list([_symbol("ABC"), _symbol("abc")], search_term="Abc", search_mode="exact")
     assert "top_match" not in result and result["match_candidates"] == ["ABC", "abc"]
+
+
+def test_market_watch_requires_confirmed_visibility_across_catalog_groups_and_scans():
+    symbols = [
+        _symbol("EURUSD", visible=1), _symbol("GBPUSD", visible="false"),
+        _symbol("USDJPY", visible=2), _symbol("USDCHF", visible=None),
+    ]
+    assert _list(symbols)["count"] == 1
+    groups = _list(symbols, list_mode="groups", universe="all")
+    assert groups["data"][0]["visible_count"] == 1 and groups["data"][0]["symbol_count"] == 4
+    all_rows = _list(symbols, universe="all", detail="full")["data"]
+    assert next(r for r in all_rows if r["symbol"] == "GBPUSD").get("in_marketwatch") is None
+    for group in (None, "Majors"):
+        selected, _, error = scan._select_market_scan_symbols(symbols, group=group, universe="visible")
+        assert not error and selected == symbols[:1]

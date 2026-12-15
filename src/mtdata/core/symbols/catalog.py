@@ -47,6 +47,7 @@ from mtdata.shared.symbol_catalog import (
     _symbol_search_sort_key,
     _symbol_session_type,
     _symbols_empty_search_context,
+    market_watch_visibility,
 )
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
 from mtdata.utils.coercion import exact_integer
@@ -548,12 +549,12 @@ def symbols_list(  # noqa: C901
             visible_count = sum(
                 1
                 for symbol in all_symbols_list
-                if bool(getattr(symbol, "visible", False))
+                if market_watch_visibility(symbol) is True
             )
             # Suggestions, counts and matching must describe the same universe.
             search_universe = [
                 symbol for symbol in all_symbols_list
-                if (effective_universe == "all" or getattr(symbol, "visible", False))
+                if (effective_universe == "all" or market_watch_visibility(symbol) is True)
                 and _symbol_group_matches(symbol, group_filter)
                 and _symbol_currency_matches(symbol, currency_filter)
                 and (not category_filter or _symbol_category(symbol) == category_filter)
@@ -583,7 +584,7 @@ def symbols_list(  # noqa: C901
                     "symbol": _clean_broker_text(symbol.name),
                     "group": _clean_broker_text(_extract_group_path_util(symbol)),
                     "description": _clean_broker_text(symbol.description),
-                    "in_marketwatch": bool(getattr(symbol, "visible", False)),
+                    "in_marketwatch": market_watch_visibility(symbol),
                     "session_type": _symbol_session_type(
                         name=symbol.name,
                         group=_extract_group_path_util(symbol),
@@ -875,7 +876,7 @@ def _list_symbol_groups(
         filtered_symbols = [
             symbol
             for symbol in list(all_symbols)
-            if (universe_value == "all" or bool(getattr(symbol, "visible", False)))
+            if (universe_value == "all" or market_watch_visibility(symbol) is True)
             and _symbol_group_matches(symbol, group_filter)
             and _symbol_currency_matches(symbol, currency_filter)
             and (not category_filter or _symbol_category(symbol) == category_filter)
@@ -893,7 +894,7 @@ def _list_symbol_groups(
                 }
             group_meta = groups[group_path]
             group_meta["symbol_count"] += 1
-            if bool(getattr(symbol, "visible", False)):
+            if market_watch_visibility(symbol) is True:
                 group_meta["visible_count"] += 1
             symbol_name = str(getattr(symbol, "name", "") or "").strip()
             if symbol_name and len(group_meta["sample_symbols"]) < 3:

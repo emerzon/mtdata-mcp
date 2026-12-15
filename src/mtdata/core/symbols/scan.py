@@ -33,6 +33,7 @@ from mtdata.shared.symbol_catalog import (
     _normalize_symbol_category_filter,
     _symbol_category,
     _symbol_suggestion_from_info,
+    market_watch_visibility,
 )
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
 
@@ -1543,7 +1544,7 @@ def _select_market_scan_symbols(
                     ).lower()
                     in resolved_group_set
                 )
-                and (universe == "all" or bool(getattr(symbol, "visible", False)))
+                and (universe == "all" or market_watch_visibility(symbol) is True)
             ],
             key=lambda symbol: _case_insensitive_sort_key(getattr(symbol, "name", "")),
         )
@@ -1557,7 +1558,7 @@ def _select_market_scan_symbols(
     selected = sorted(
         [
             symbol for symbol in tradable_symbols
-            if universe == "all" or bool(getattr(symbol, "visible", False))
+            if universe == "all" or market_watch_visibility(symbol) is True
         ],
         key=lambda symbol: _case_insensitive_sort_key(getattr(symbol, "name", "")),
     )
@@ -2396,7 +2397,7 @@ def symbols_top_markets(  # noqa: C901
                 "broker_symbol_count": len(all_symbols),
                 "tradable_symbol_count": len(tradable_symbols),
                 "visible_count": sum(
-                    1 for symbol in tradable_symbols if bool(getattr(symbol, "visible", False))
+                    1 for symbol in tradable_symbols if market_watch_visibility(symbol) is True
                 ),
                 "ranking_scope": (
                     "candidate_partition"
@@ -3188,7 +3189,7 @@ def market_scan(  # noqa: C901
             all_symbols = list(raw_symbols)
             broker_symbol_count = len(all_symbols)
             visible_symbol_count = sum(
-                bool(getattr(symbol, "visible", False)) for symbol in all_symbols
+                market_watch_visibility(symbol) is True for symbol in all_symbols
             )
 
             selected_symbols, selection_meta, selection_error = _select_market_scan_symbols(
