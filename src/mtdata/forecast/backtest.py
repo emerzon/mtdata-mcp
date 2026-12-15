@@ -1055,10 +1055,12 @@ def _compute_performance_metrics(
         and avg_win_return > 0
         and math.isfinite(avg_loss_magnitude)
         and avg_loss_magnitude > 0
-        and math.isfinite(win_rate)
     ):
         avg_win_loss_ratio = float(avg_win_return / avg_loss_magnitude)
-        kelly_fraction = float(win_rate - ((1.0 - win_rate) / avg_win_loss_ratio))
+        # Zero returns add no log growth at any stake. Condition the binary
+        # Kelly estimate on a win or loss, while win_rate counts every trade.
+        decisive = winning_trades + losing_trades
+        kelly_fraction = (winning_trades - losing_trades / avg_win_loss_ratio) / decisive
         half_kelly_fraction = float(kelly_fraction * 0.5)
     std_ret = float(np.std(arr, ddof=1)) if arr.size > 1 else 0.0
     enough_trades = int(arr.size) >= int(_MIN_ANNUALIZATION_TRADES)

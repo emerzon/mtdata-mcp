@@ -194,6 +194,9 @@ as though they covered the same sample.
 Consequently, `win_rate`, Sharpe, drawdown, and return metrics describe this
 specific take-profit-only heuristic. They are not directly comparable to a
 hold-to-horizon or dual-barrier strategy.
+`win_rate` counts all trades, including break-even trades. The two-outcome
+Kelly estimate uses only wins and losses, since a zero return leaves capital
+unchanged at any stake. It requires at least one win and one loss.
 
 Annualized metrics use the median number of bars in complete observed sessions
 for session-limited instruments. Full metric output includes `bars_per_year`
