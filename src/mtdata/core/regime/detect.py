@@ -1418,14 +1418,13 @@ def _detect_hmm_or_gmm(  # noqa: C901
     state, smoothing_meta = _confirm_state_changes_causally(
         np.asarray(raw_state, dtype=int), min_regime_bars_val
     )
-    state, gamma_for_payload, canon_meta = _canonicalize_regime_labels(
+    state, _, canon_meta = _canonicalize_regime_labels(
         state,
-        gamma_matrix,
+        None,
         x,
     )
     smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
-    if not isinstance(gamma_for_payload, np.ndarray):
-        gamma_for_payload = gamma_matrix
+    gamma_for_payload = gamma_matrix
     label_mapping = {
         int(old): int(new)
         for old, new in canon_meta.get("mapping", {}).items()
@@ -1438,6 +1437,9 @@ def _detect_hmm_or_gmm(  # noqa: C901
         mu = mu[native_order]
         sigma = sigma[native_order]
         w = w[native_order]
+        # Retain posterior mass for fitted components that never won a bar.
+        # The same permutation must apply to parameters and probabilities.
+        gamma_for_payload = gamma_matrix[:, native_order]
     regime_params: Dict[str, Any] = {
         "mu": [float(v) for v in mu.tolist()],
         "sigma": [float(v) for v in sigma.tolist()],

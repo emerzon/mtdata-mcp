@@ -123,3 +123,11 @@ def test_mixture_checks_weights_and_normalizes_small_drift(monkeypatch):
     result = _mixture(monkeypatch, probs)
     assert result["series"]["state"] == [0, 1]
     assert sum(result["series"]["state_probabilities"][0]) == pytest.approx(1.0, abs=1e-15)
+
+
+def test_unselected_components_keep_their_probability_mass_after_relabeling(monkeypatch):
+    result = _mixture(monkeypatch, [[0.4, 0.6], [0.3, 0.7]])
+    assert result["regime_params"]["mu"] == [1.0, -1.0]
+    assert result["series"]["state_probabilities"] == [[0.6, 0.4], [0.7, 0.3]]
+    assert result["current_regime"]["regime_confidence"] == 0.65
+    assert result["reliability"]["confidence"] < 0.1
