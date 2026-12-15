@@ -6,6 +6,7 @@ import math
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from mtdata.core.trading import validation
@@ -98,10 +99,12 @@ def _coerce_history_identifier(value: Any) -> Optional[int]:
         return int(text)
     except ValueError:
         try:
-            numeric = float(text)
-        except (TypeError, ValueError, OverflowError):
+            numeric = Decimal(text)
+        except InvalidOperation:
             return None
-        if not math.isfinite(numeric) or not numeric.is_integer():
+        if not numeric.is_finite() or not 0 <= numeric <= validation.MT5_UINT64_MAX:
+            return None
+        if numeric != numeric.to_integral_value():
             return None
         return int(numeric)
 
@@ -717,7 +720,7 @@ def run_trade_history(  # noqa: C901
                     if col not in df_in.columns:
                         continue
                     masks.append(
-                        pd.to_numeric(df_in[col], errors="coerce").eq(ticket_value)
+                        df_in[col].map(lambda value: _coerce_history_identifier(value) == ticket_value)
                     )
                 if not masks:
                     return df_in.iloc[0:0]
@@ -741,9 +744,7 @@ def run_trade_history(  # noqa: C901
                 if magic_column not in df_in.columns:
                     return df_in.iloc[0:0]
                 return df_in.loc[
-                    df_in[magic_column]
-                    .apply(_coerce_history_identifier)
-                    .eq(int(request.magic))
+                    df_in[magic_column].map(lambda value: _coerce_history_identifier(value) == request.magic)
                 ]
 
             def _is_non_informative_series(series: "pd.Series") -> bool:
@@ -999,9 +1000,7 @@ def run_trade_history(  # noqa: C901
             )
             if "ticket" in df.columns:
                 df["__sort_ticket"] = df["ticket"].apply(
-                    lambda value: int(value)
-                    if value not in (None, "")
-                    else 0
+                    lambda value: _coerce_history_identifier(value) or 0
                 )
             else:
                 df["__sort_ticket"] = 0

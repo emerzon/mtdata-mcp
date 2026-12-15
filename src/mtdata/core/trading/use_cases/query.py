@@ -204,7 +204,7 @@ def _filter_trade_query_magic(df: Any, request: Any) -> Any:
     magic_value = validation._safe_int_magic(magic)
     if magic_value is None:
         return df.iloc[0:0].copy()
-    mask = df["magic"].map(validation._safe_int_magic) == magic_value
+    mask = df["magic"].map(lambda value: validation._safe_int_magic(value) == magic_value)
     return df.loc[mask].copy()
 
 

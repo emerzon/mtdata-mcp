@@ -314,7 +314,13 @@ def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any) -> Any:
     row_dicts = [_trade_row_to_dict(row) for row in list(rows)]
     if not row_dicts:
         return pd_module.DataFrame()
-    return pd_module.DataFrame.from_records(row_dicts)
+    frame = pd_module.DataFrame.from_records(row_dicts)
+    # A missing identifier makes pandas infer float64, merging distinct uint64
+    # tickets above 2**53. Build identifier columns directly from broker values.
+    for key in ("ticket", "identifier", "position_id", "position_by_id", "order", "magic"):
+        if key in frame.columns:
+            frame[key] = pd_module.Series([row.get(key) for row in row_dicts], dtype=object)
+    return frame
 
 
 def _resolve_trade_place_preview_detail(request: TradePlaceRequest) -> str:

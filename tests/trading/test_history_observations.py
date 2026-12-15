@@ -1,8 +1,13 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pandas as pd
+import pytest
+
 from mtdata.core.trading import account
 from mtdata.core.trading.requests import TradeHistoryRequest
+from mtdata.core.trading.use_cases.common import _trade_rows_to_dataframe
+from mtdata.core.trading.use_cases.query import _filter_trade_query_magic
 from mtdata.utils import mt5
 
 
@@ -24,3 +29,38 @@ def test_history_converts_broker_seconds_and_milliseconds_exactly_once(monkeypat
     row = result["items"][0]
     assert row["fill_time"] == "2024-01-01T12:00:00Z"
     assert row["fill_time_msc"] == 1_704_110_400_123
+
+
+def _history(rows, **request):
+    with (
+        patch.object(account, "create_trading_gateway") as create,
+        patch.object(account, "_use_client_tz", return_value=False),
+    ):
+        create.return_value.history_deals_get.return_value = [
+            SimpleNamespace(symbol="TEST", time=1_704_110_400, **row) for row in rows
+        ]
+        return account._run_trade_history_request(TradeHistoryRequest(minutes_back=120, **request))
+
+
+@pytest.mark.parametrize("field, selector", [
+    ("position_id", "position_ticket"), ("order", "order_ticket"), ("magic", "magic"),
+])
+def test_missing_identifiers_do_not_merge_adjacent_uint64_values(field, selector):
+    target = 2**53 + 1
+    result = _history([
+        {"ticket": 1, field: target - 1},
+        {"ticket": 2, field: target},
+        {"ticket": 3},
+    ], **{selector: target})
+    assert [row["deal_ticket"] for row in result["items"]] == [2]
+    assert result["items"][0][selector] == target
+
+
+def test_open_and_pending_magic_filter_keeps_large_identifiers_exact():
+    target = 2**53 + 1
+    frame = _trade_rows_to_dataframe(
+        [{"ticket": 1, "magic": target - 1}, {"ticket": 2, "magic": target}, {"ticket": 3}],
+        pd_module=pd,
+    )
+    selected = _filter_trade_query_magic(frame, SimpleNamespace(magic=target))
+    assert selected["ticket"].tolist() == [2]
