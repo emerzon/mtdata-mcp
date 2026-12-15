@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from mtdata.utils import simplify as simp
 
@@ -90,6 +91,19 @@ def test_handle_resample_supports_bucket_seconds():
     assert result_df.iloc[0]["close"] == 3.0
     assert result_df.iloc[0]["volume"] == 15
     assert meta == {"mode": "resample", "bucket_seconds": 3600, "rows": 3}
+
+
+@pytest.mark.parametrize("spec", [{"bucket_seconds": 3600}, {"rule": "1h"}])
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_resample_preserves_chronological_ohlc_across_timestamp_units(spec, unit):
+    times = pd.date_range("2024-01-01", periods=5, freq="30min", tz="UTC").as_unit(unit)
+    for values in (times, times.asi8, times.astype(str)):
+        df = _sample_ohlc_df().drop(columns="__epoch").assign(time=values).iloc[::-1]
+        out, meta = simp._handle_resample_mode(df, list(df), spec)
+        assert meta["rows"] == 3
+        assert out["open"].tolist() == [1, 3, 5]
+        assert out["close"].tolist() == [3, 5, 6]
+        assert out["volume"].tolist() == [15, 15, 9]
 
 
 def test_simplify_dataframe_rows_resample_uses_shared_bucketed_aggregation():

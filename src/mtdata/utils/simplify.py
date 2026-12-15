@@ -14,6 +14,7 @@ from ..shared.constants import (
     SIMPLIFY_DEFAULT_MODE,
     SIMPLIFY_DEFAULT_POINTS_RATIO_FROM_LIMIT,
 )
+from .time import coerce_time_epoch_seconds
 
 try:
     from tsdownsample import MinMaxLTTBDownsampler
@@ -745,16 +746,14 @@ def _handle_resample_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, 
     if not rule and bucket_seconds is None:
         return df, {"error": "Missing rule for resample"}
     try:
-        if "__epoch" in df.columns:
-            time_index = pd.to_datetime(pd.to_numeric(df["__epoch"], errors="coerce"), unit="s", utc=True)
-        elif "time" in df.columns:
-            time_index = pd.to_datetime(df["time"], errors="coerce")
-        else:
+        time_col = "__epoch" if "__epoch" in df.columns else "time"
+        if time_col not in df.columns:
             return df, {"error": "Resample requires a time or __epoch column"}
 
         working = df.copy()
-        working["__time_index"] = time_index
-        working = working[working["__time_index"].notna()].copy()
+        seconds = coerce_time_epoch_seconds(df[time_col])
+        working["__time_index"] = pd.to_datetime(seconds, unit="s", utc=True, errors="coerce")
+        working = working.dropna(subset=["__time_index"]).sort_values("__time_index", kind="stable")
         if working.empty:
             return df, {"error": "Resample requires at least one valid timestamp"}
 
@@ -764,17 +763,8 @@ def _handle_resample_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, 
         if rule:
             grouped = working.groupby(pd.Grouper(key="__time_index", freq=str(rule)), sort=True)
         else:
-            if "__epoch" in working.columns:
-                base_seconds = pd.to_numeric(working["__epoch"], errors="coerce")
-            else:
-                base_seconds = working["__time_index"].astype("int64") / 1_000_000_000.0
-            base_seconds = pd.to_numeric(base_seconds, errors="coerce")
-            working = working[base_seconds.notna()].copy()
-            if working.empty:
-                return df, {"error": "Resample requires at least one valid timestamp"}
-            base_seconds = pd.to_numeric(base_seconds[base_seconds.notna()], errors="coerce")
-            origin = float(base_seconds.iloc[0])
-            bucket_keys = ((base_seconds - origin) // int(bucket_seconds)).astype(int)
+            times = working["__time_index"]
+            bucket_keys = (times - times.iloc[0]) // pd.Timedelta(seconds=bucket_seconds)
             grouped = working.groupby(bucket_keys, sort=True)
 
         for bucket, seg in grouped:
