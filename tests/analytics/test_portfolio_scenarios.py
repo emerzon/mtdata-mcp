@@ -85,3 +85,40 @@ def test_constant_prices_do_not_produce_success_with_no_filtered_scenarios(portf
     monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
     result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
     assert result["error_code"] == "insufficient_data"
+
+
+@pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("failure", ["read", "short", "invalid"])
+def test_portfolio_isolates_unusable_return_histories(portfolio, monkeypatch, partial, failure):
+    original = portfolio_risk._rates
+
+    def history(gateway, symbol, timeframe, count):
+        if symbol == "EURUSD":
+            return original(gateway, symbol, timeframe, count)
+        if failure == "read":
+            raise RuntimeError("broker history unavailable")
+        bars = original(gateway, symbol, timeframe, 100 if failure == "short" else 102).copy()
+        if failure == "invalid":
+            bars.iloc[50, bars.columns.get_loc("close")] = 0.0
+        return bars
+
+    monkeypatch.setattr(portfolio_risk, "_rates", history)
+    request = PortfolioRiskDecomposeRequest(
+        lookback=200, allow_partial=partial, proposed_trade={"symbol": "GBPUSD", "side": "buy", "volume": 1},
+    )
+    result = portfolio_risk.decompose_portfolio_risk(request, portfolio)
+    assert result["success"] is partial
+    if partial:
+        assert result["partial_failure"] is True
+        assert result["data_quality"]["symbols_modeled"] == ["EURUSD"]
+        assert result["data_quality"]["aligned_coverage"] == 1.0
+        assert result["proposed_trade"]["model_status"] == "unmodeled"
+        assert all("incremental_cvar" not in row for row in result["risk"])
+        failures = result["data_quality"]["history_failures"]
+    else:
+        assert result["error_code"] == "portfolio_pricing_incomplete"
+        failures = result["failures"]
+    assert failures[0]["symbol"] == "GBPUSD"
+    assert failures[0]["stage"] == "return_history"
+    if failure != "read":
+        assert failures[0]["returns_available"] == 99

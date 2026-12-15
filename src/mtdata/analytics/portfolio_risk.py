@@ -579,16 +579,26 @@ def decompose_portfolio_risk(  # noqa: C901
     for symbol in sensitivities:
         # Warm up the filter on a fixed history. Adding another holding period
         # must not change the EWMA state for an existing one.
-        bars = _rates(gateway, symbol, request.timeframe, request.lookback + 55)
-        if len(bars) >= 100:
-            values = _log_close_returns(bars, name=symbol).dropna()
+        try:
+            bars = _rates(gateway, symbol, request.timeframe, request.lookback + 55)
+        except (RuntimeError, ValueError, OSError) as exc:
+            history_failures.append({
+                "symbol": symbol,
+                "stage": "return_history",
+                "reason": f"completed history unavailable: {exc}",
+            })
+            continue
+        values = _log_close_returns(bars, name=symbol).dropna() if len(bars) else pd.Series(dtype=float)
+        if len(values) >= 100:
             series[symbol] = values
         else:
             history_failures.append({
                 "symbol": symbol,
                 "stage": "return_history",
                 "bars_available": int(len(bars)),
-                "bars_required": 100,
+                "bars_required": 101,
+                "returns_available": len(values),
+                "returns_required": 100,
                 "reason": "insufficient completed return history",
             })
     if history_failures and not request.allow_partial:
@@ -601,7 +611,7 @@ def decompose_portfolio_risk(  # noqa: C901
         return _portfolio_error(
             "No aligned return history was available.",
             "insufficient_data",
-            failures=history_failures,
+            failures=[*mark_omissions, *failures, *history_failures],
         )
     returns_available = pd.concat(series.values(), axis=1, join="inner").dropna()
     if len(returns_available) < 100:
@@ -868,6 +878,7 @@ def decompose_portfolio_risk(  # noqa: C901
     )
     return {
         "success": True,
+        **({"partial_failure": True} if mark_omissions or failures or history_failures else {}),
         "method": request.method,
         "scenario_generation": model_context.get("scenario_generation"),
         "timeframe": request.timeframe,
@@ -888,7 +899,7 @@ def decompose_portfolio_risk(  # noqa: C901
             "symbols_requested": requested_symbols,
             "symbols_modeled": modeled_symbols,
             "symbols_omitted": omitted_symbols,
-            "aligned_coverage": float(len(returns) / max(len(item) for item in series.values())),
+            "aligned_coverage": float(len(returns_available) / max(len(item) for item in series.values())),
             **(
                 {"proposed_trade_modeled": proposed_modeled}
                 if proposed_validated is not None

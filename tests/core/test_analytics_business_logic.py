@@ -3653,7 +3653,9 @@ def test_portfolio_risk_fails_closed_when_symbol_history_is_missing() -> None:
             "symbol": "GBPUSD",
             "stage": "return_history",
             "bars_available": 50,
-            "bars_required": 100,
+            "bars_required": 101,
+            "returns_available": 49,
+            "returns_required": 100,
             "reason": "insufficient completed return history",
         }
     ]
