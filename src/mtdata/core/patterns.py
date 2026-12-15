@@ -1375,7 +1375,7 @@ def _run_classic_engine_native(
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     _ = symbol
     cfg_map = config if isinstance(config, dict) else {}
-    if not bool(cfg_map.get("native_multiscale", False)):
+    if parse_bool_like(cfg_map.get("native_multiscale", False)) is not True:
         return _format_classic_native_patterns(df, cfg), None
 
     scales = _parse_native_scale_factors(config)
@@ -1387,7 +1387,7 @@ def _run_classic_engine_native(
     base_min_dist = int(max(2, getattr(cfg, "min_distance", 5)))
     base_prom = float(max(1e-6, getattr(cfg, "min_prominence_pct", 0.5)))
     for scale in scales:
-        key = f"native_scale_{scale:.2f}"
+        key = f"native_scale_{scale:.4f}"
         cfg_i = copy.deepcopy(cfg)
         try:
             cfg_i.min_distance = max(2, int(round(base_min_dist * float(scale))))
@@ -1470,14 +1470,9 @@ def _run_classic_engine_stock_pattern(
     if len(sp_df) != len(df) or sp_df.index.hasnans or not sp_df.index.is_unique or not sp_df.index.is_monotonic_increasing:
         return [], "Stock-pattern requires one ordered observation per candle."
 
-    bars_left = 6
-    bars_right = 6
     cfg_map = config if isinstance(config, dict) else {}
-    try:
-        bars_left = int(cfg_map.get("stock_bars_left", bars_left))
-        bars_right = int(cfg_map.get("stock_bars_right", bars_right))
-    except Exception:
-        pass
+    bars_left = exact_integer(cfg_map.get("stock_bars_left", 6))
+    bars_right = exact_integer(cfg_map.get("stock_bars_right", 6))
 
     pivots_cache: Dict[str, pd.DataFrame] = {}
 

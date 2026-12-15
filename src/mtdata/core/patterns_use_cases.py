@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from ..patterns.enrichment import ranked_pattern_rows
-from ..patterns.ensemble import classic_observation, normalized_weights
+from ..patterns.ensemble import (
+    classic_engine_config_error,
+    classic_observation,
+    normalized_weights,
+)
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
 from .patterns_requests import PatternsDetectRequest
@@ -748,6 +752,8 @@ def run_patterns_detect(  # noqa: C901
             return {"error": f"Invalid classic config: {config_errors[0]}"}
         # Apply timeframe-aware age/span defaults when user didn't set them
         user_cfg = request.config if isinstance(request.config, dict) else {}
+        if error := classic_engine_config_error(user_cfg):
+            return build_error_payload(error, code="invalid_parameter", operation="patterns_detect")
         if "max_pattern_age_bars" not in user_cfg:
             age_bars, _ = _timeframe_aware_age_limits(tf_single, request.lookback)
             cfg.max_pattern_age_bars = age_bars
@@ -1342,7 +1348,9 @@ def run_patterns_detect(  # noqa: C901
         elliott_cfg.top_k = max(int(elliott_cfg.top_k), int(request.top_k))
 
         classic_config_errors = deps.validate_classic_config_errors(classic_cfg)
-        classic_config_error_msg: Optional[str] = None
+        classic_config_error_msg = classic_engine_config_error(classic_options)
+        if "ensemble_weights" in classic_options:
+            classic_config_error_msg = "ensemble_weights applies only to mode='classic'."
         if classic_config_errors:
             classic_config_error_msg = (
                 f"Invalid classic config: {classic_config_errors[0]}"

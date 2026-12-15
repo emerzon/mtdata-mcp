@@ -5,11 +5,49 @@ import sys
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ..utils.coercion import exact_integer
+from ..utils.coercion import (
+    UNPARSED_BOOL,
+    coerce_finite_float,
+    exact_integer,
+    parse_bool_like,
+)
 from .common import interval_containment_ratio, interval_overlap_ratio
 from .enrichment import observed_confidence
 
 _Detection = tuple[str, dict[str, Any]]
+
+
+def classic_engine_config_error(config: Mapping[str, Any]) -> str | None:
+    """Check settings owned by engine adapters rather than ClassicDetectorConfig."""
+    if "native_multiscale" in config:
+        flag = config["native_multiscale"]
+        if parse_bool_like(flag) is UNPARSED_BOOL or (not isinstance(flag, str) and flag not in (0, 1)):
+            return "native_multiscale must be a boolean."
+    if "native_multiscale_overlap" in config:
+        overlap = observed_confidence(config["native_multiscale_overlap"])
+        if overlap is None or not .2 <= overlap <= .9:
+            return "native_multiscale_overlap must be between 0.2 and 0.9."
+    if "native_scales" in config and "native_scale_factors" in config:
+        return "Supply only one of native_scale_factors and native_scales."
+    for key in ("native_scales", "native_scale_factors"):
+        if key not in config:
+            continue
+        factors = config[key]
+        if isinstance(factors, str):
+            factors = factors.replace(";", ",").split(",")
+        if not isinstance(factors, (list, tuple)) or not factors or any(
+            isinstance(value, bool) or (coerce_finite_float(value) or 0.) <= 0 for value in factors
+        ):
+            return f"{key} must contain positive finite numbers."
+    for key in ("stock_bars_left", "stock_bars_right"):
+        if key in config:
+            try:
+                if exact_integer(config[key]) > 0:
+                    continue
+            except ValueError:
+                pass
+            return f"{key} must be a positive integer."
+    return None
 
 
 def normalized_weights(engines: Iterable[str], weights: Mapping[str, float]) -> dict[str, float]:

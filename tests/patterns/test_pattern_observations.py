@@ -397,3 +397,27 @@ def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypat
     frame.iloc[1, 0] = float("nan")
     rows, error = patterns._run_classic_engine_stock_pattern("TEST", frame, None, {})
     assert not rows and error
+
+
+@pytest.mark.parametrize("config", [
+    {"native_multiscale": 2}, {"native_multiscale_overlap": float("nan")},
+    {"native_scale_factors": [True, .8]}, {"native_scales": "1.0,bad"},
+    {"stock_bars_left": 1.5}, {"stock_bars_right": False},
+])
+def test_invalid_engine_adapter_config_fails_before_fetch(detectors, config):
+    output = run_patterns_detect(_classic(config=config), detectors)
+    assert output["error_code"] == "invalid_parameter"
+    detectors.fetch_pattern_data.assert_not_called()
+
+
+def test_native_multiscale_respects_string_false_and_keeps_distinct_scales(monkeypatch):
+    row = {"name": "Triangle", "start_index": 0, "end_index": 2, "confidence": .6}
+    detect = Mock(side_effect=lambda *_: [dict(row)])
+    monkeypatch.setattr(patterns, "_format_classic_native_patterns", detect)
+    cfg = patterns._ClassicCfg()
+    options = {"native_scale_factors": [1., 1.001], "native_multiscale": "false"}
+    patterns._run_classic_engine_native("TEST", pd.DataFrame(), cfg, options)
+    detect.assert_called_once()
+    options["native_multiscale"] = "true"
+    rows, _ = patterns._run_classic_engine_native("TEST", pd.DataFrame(), cfg, options)
+    assert rows[0]["details"]["native_scale_factors"] == [1., 1.001]
