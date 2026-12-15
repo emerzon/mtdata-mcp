@@ -247,6 +247,8 @@ def _format_boundary_closed_candle(
     close_price = _row_float(row, "close")
     if None in (open_price, high_price, low_price, close_price):
         return None
+    if not (low_price <= open_price <= high_price and low_price <= close_price <= high_price):
+        return None
 
     open_at_utc = _rate_open_datetime(row)
     if open_at_utc is None:
@@ -254,6 +256,12 @@ def _format_boundary_closed_candle(
     tick_volume = _row_float(row, "tick_volume")
     real_volume = _row_float(row, "real_volume")
     spread = _row_float(row, "spread")
+    if tick_volume is not None and (tick_volume < 0 or not tick_volume.is_integer()):
+        tick_volume = None
+    if real_volume is not None and real_volume < 0:
+        real_volume = None
+    if spread is not None and spread < 0:
+        spread = None
 
     payload: Dict[str, Any] = {
         "symbol": symbol,

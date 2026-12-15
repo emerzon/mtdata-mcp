@@ -312,3 +312,16 @@ def test_monthly_boundary_rejects_a_midmonth_partial_candle(monkeypatch):
     assert boundary._select_boundary_closed_candle_row(rows, **kwargs) is None
     rows.append({"time": datetime(2026, 2, 1, tzinfo=timezone.utc).timestamp()})
     assert boundary._select_boundary_closed_candle_row(rows, **kwargs) == rows[-1]
+
+
+def test_impossible_candle_shapes_are_not_published_and_optional_fields_are_independent():
+    kwargs = dict(symbol="T", timeframe="M1", close_at_utc=datetime.fromtimestamp(120, timezone.utc))
+    row = dict(time=60, open=100, close=104, high=102, low=98, tick_volume=8, real_volume=-20, spread=-1)
+    assert boundary._format_boundary_closed_candle(row, **kwargs) is None
+    row["close"] = 101
+    snapshot = boundary._format_boundary_closed_candle(row, **kwargs)
+    assert snapshot["volume_source"] == "tick_volume"
+    assert snapshot["volume"] == 8
+    assert "real_volume" not in snapshot and "spread_points" not in snapshot
+    row["tick_volume"] = 2.5
+    assert "volume" not in boundary._format_boundary_closed_candle(row, **kwargs)
