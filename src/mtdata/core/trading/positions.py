@@ -13,7 +13,6 @@ from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
-    _mt5_epoch_to_utc,
     account_currency_from_gateway,
     describe_mt5_time_normalization,
 )
@@ -1671,7 +1670,7 @@ def trade_get_open(
             use_client_tz=lambda: False,
             format_time_minimal=format_epoch_utc,
             format_time_minimal_local=format_epoch_utc,
-            mt5_epoch_to_utc=_mt5_epoch_to_utc,
+            mt5_epoch_to_utc=float,  # MT5Adapter already returned UTC.
             normalize_limit=_normalize_limit,
             comment_row_metadata=comments._comment_row_metadata,
         )
@@ -1737,7 +1736,7 @@ def trade_get_pending(
                 use_client_tz=lambda: False,
                 format_time_minimal=format_epoch_utc,
                 format_time_minimal_local=format_epoch_utc,
-                mt5_epoch_to_utc=_mt5_epoch_to_utc,
+                mt5_epoch_to_utc=float,  # MT5Adapter already returned UTC.
                 normalize_limit=_normalize_limit,
                 comment_row_metadata=comments._comment_row_metadata,
             ),

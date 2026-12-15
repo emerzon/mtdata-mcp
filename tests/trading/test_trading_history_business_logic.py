@@ -442,9 +442,10 @@ def test_trade_history_normalizes_open_position_server_time_to_utc() -> None:
         SimpleNamespace(ticket=42, symbol="EURUSD", time=server_epoch)
     ]
 
-    with patch(
-        "mtdata.core.trading.account._mt5_epoch_to_utc",
-        side_effect=lambda epoch, **_kwargs: float(epoch) - 3 * 3600,
+    with (
+        patch("mtdata.utils.mt5._timestamp_mode_for_object_rows", return_value="server_clock"),
+        patch("mtdata.utils.mt5._valid_cached_timestamp_mode", return_value="server_clock"),
+        patch("mtdata.utils.mt5._server_epoch_to_utc", side_effect=lambda epoch: float(epoch) - 3 * 3600),
     ):
         out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:

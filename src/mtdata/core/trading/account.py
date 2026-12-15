@@ -23,7 +23,6 @@ from ...utils.freshness import is_standard_weekend_closure
 from ...utils.journal_costs import EntryCostPool
 from ...utils.mt5 import (
     MT5ConnectionError,
-    _mt5_epoch_to_utc,
     account_currency_from_gateway,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
@@ -133,7 +132,8 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
         use_client_tz=_use_client_tz,
         format_time_minimal=_format_time_minimal,
         format_time_minimal_local=_format_time_minimal_local,
-        mt5_epoch_to_utc=_mt5_epoch_to_utc,
+        # The adapter normalizes both native and broker-clock history rows to UTC.
+        mt5_epoch_to_utc=float,
         parse_end_datetime=_parse_end_datetime,
         parse_start_datetime=_parse_start_datetime,
         normalize_limit=_normalize_limit,
@@ -182,14 +182,8 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
             open_positions = []
         older: List[Dict[str, Any]] = []
         for position in open_positions:
-            try:
-                opened_raw = float(getattr(position, "time", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                continue
-            if opened_raw <= 0:
-                continue
-            opened_epoch = _mt5_epoch_to_utc(opened_raw)
-            if opened_epoch <= 0 or opened_epoch >= cutoff:
+            opened_epoch = coerce_finite_float(getattr(position, "time", None))
+            if opened_epoch is None or opened_epoch <= 0 or opened_epoch >= cutoff:
                 continue
             if (
                 request.position_ticket is not None
