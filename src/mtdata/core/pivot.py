@@ -24,7 +24,12 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
-from ..utils.coercion import coerce_finite_float, round_finite
+from ..utils.coercion import (
+    coerce_finite_float,
+    exact_integer,
+    finite_real,
+    round_finite,
+)
 from ..utils.freshness import (
     COMPLETED_BAR_FRESHNESS_KEYS,
     completed_bar_freshness_fields,
@@ -83,7 +88,12 @@ from ..utils.utils import (
 )
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
-from .volume_profile import compute_volume_profile_payload
+from .volume_profile import (
+    _MAX_M1_BARS,
+    _MAX_TICK_WINDOW_DAYS,
+    _MAX_TICKS,
+    compute_volume_profile_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -368,6 +378,50 @@ def _resolve_support_resistance_timeframes(timeframe: Optional[str]) -> tuple[st
     if normalized not in TIMEFRAME_MAP:
         raise RuntimeError(invalid_timeframe_error(normalized, TIMEFRAME_MAP))
     return normalized, [normalized]
+
+
+def _level_controls(operation: str, **values: Any) -> tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Normalize shared level-tool controls before any broker or history access."""
+    ceilings = {
+        "lookback": 20_000,
+        "volume_profile_max_tick_window_days": _MAX_TICK_WINDOW_DAYS,
+        "volume_profile_max_ticks": _MAX_TICKS,
+        "volume_profile_max_m1_bars": _MAX_M1_BARS,
+    }
+    for name, raw in values.items():
+        if raw is None and name in {"decay_half_life_bars", "tolerance_points", "max_distance_pct"}:
+            continue
+        if name in {"tolerance_pct", "tolerance_points", "max_distance_pct"}:
+            number = finite_real(raw)
+            if number is not None and number >= 0:
+                values[name] = number
+                continue
+            requirement = "finite and non-negative"
+        else:
+            minimum = {"lookback": 3, "adx_period": 2}.get(name, 1)
+            maximum = ceilings.get(name)
+            try:
+                count = exact_integer(raw)
+            except ValueError:
+                count = None
+            if count is not None and name == "lookback" and count < 3:
+                return {}, build_error_payload(
+                    "Need at least 3 bars to compute support/resistance levels.",
+                    code="insufficient_data", operation=operation,
+                    details={"parameter": name, "received": count, "required_minimum": 3},
+                    remediation="Increase lookback to at least 3 bars.", example="--lookback 200",
+                )
+            if count is not None and count >= minimum and (maximum is None or count <= maximum):
+                values[name] = count
+                continue
+            requirement = f"an integer >= {minimum}"
+            if maximum is not None:
+                requirement += f" and <= {maximum}"
+        return {}, build_error_payload(
+            f"{name} must be {requirement}.", code="invalid_parameter", operation=operation,
+            details={"parameter": name},
+        )
+    return values, None
 
 
 def compute_support_resistance_payload(
@@ -927,10 +981,16 @@ def confluence_levels(  # noqa: C901
             tf_secs = TIMEFRAME_SECONDS.get(pivot_tf)
             if not tf_secs:
                 return {"error": unsupported_timeframe_seconds_error(pivot_tf)}
-            if tolerance_points is not None and float(tolerance_points) < 0.0:
-                return {"error": "tolerance_points must be non-negative"}
-            if float(tolerance_pct) < 0.0:
-                return {"error": "tolerance_pct must be non-negative"}
+            controls, error = _level_controls(
+                "confluence_levels", lookback=lookback, min_touches=min_touches, max_levels=max_levels,
+                reaction_bars=reaction_bars, adx_period=adx_period, decay_half_life_bars=decay_half_life_bars,
+                tolerance_pct=tolerance_pct, max_distance_pct=max_distance_pct, tolerance_points=tolerance_points,
+                min_source_families=min_source_families, volume_profile_max_ticks=volume_profile_max_ticks,
+                volume_profile_max_tick_window_days=volume_profile_max_tick_window_days,
+                volume_profile_max_m1_bars=volume_profile_max_m1_bars,
+            )
+            if error:
+                return error
             historical_cutoff = _parse_end_datetime(end) if end else None
             if end and historical_cutoff is None:
                 return {"error": "Invalid end time."}
@@ -996,17 +1056,17 @@ def confluence_levels(  # noqa: C901
                 fetch_history_impl=_fetch_history,
                 symbol=resolved_symbol,
                 timeframe=sr_tf,
-                limit=int(lookback),
+                limit=controls["lookback"],
                 start=start,
                 end=end,
-                tolerance_pct=float(tolerance_pct),
-                min_touches=int(min_touches),
-                max_levels=max(1, int(max_levels)),
-                max_distance_pct=None if max_distance_pct is None else float(max_distance_pct),
+                tolerance_pct=controls["tolerance_pct"],
+                min_touches=controls["min_touches"],
+                max_levels=controls["max_levels"],
+                max_distance_pct=controls["max_distance_pct"],
                 volume_weighting=str(volume_weighting),
-                reaction_bars=int(reaction_bars),
-                adx_period=int(adx_period),
-                decay_half_life_bars=None if decay_half_life_bars is None else int(decay_half_life_bars),
+                reaction_bars=controls["reaction_bars"],
+                adx_period=controls["adx_period"],
+                decay_half_life_bars=controls["decay_half_life_bars"],
                 reference_price=live_reference_price,
                 reference_price_source="live_tick_mid" if live_reference_price is not None else None,
             )
@@ -1042,11 +1102,11 @@ def confluence_levels(  # noqa: C901
             volume_profile_payload: Optional[Dict[str, Any]]
             vp_timeframe, derived_max_m1_bars = _confluence_volume_profile_window(
                 sr_tf,
-                int(lookback),
+                controls["lookback"],
             )
             effective_max_m1_bars = min(
                 int(derived_max_m1_bars),
-                int(volume_profile_max_m1_bars),
+                controls["volume_profile_max_m1_bars"],
             )
             if str(volume_profile_source).lower() == "off":
                 volume_profile_payload = None
@@ -1057,7 +1117,7 @@ def confluence_levels(  # noqa: C901
                     else {
                         "end": end,
                         "timeframe": vp_timeframe,
-                        "lookback": int(lookback),
+                        "lookback": controls["lookback"],
                     }
                 )
                 volume_profile_payload = compute_volume_profile_payload(
@@ -1071,8 +1131,8 @@ def confluence_levels(  # noqa: C901
                     max_buckets=120,
                     value_area_pct=70.0,
                     reference_price=float(reference_price),
-                    max_tick_window_days=int(volume_profile_max_tick_window_days),
-                    max_ticks=int(volume_profile_max_ticks),
+                    max_tick_window_days=controls["volume_profile_max_tick_window_days"],
+                    max_ticks=controls["volume_profile_max_ticks"],
                     max_m1_bars=effective_max_m1_bars,
                     detail="compact",
                 )
@@ -1084,13 +1144,13 @@ def confluence_levels(  # noqa: C901
                 pivot_methods=pivot_methods,
                 support_resistance_payload=sr_payload,
                 reference_price=float(reference_price),
-                tolerance_pct=float(tolerance_pct),
-                tolerance_points=tolerance_points,
+                tolerance_pct=controls["tolerance_pct"],
+                tolerance_points=controls["tolerance_points"],
                 price_increment=price_increment,
-                max_levels=int(max_levels),
+                max_levels=controls["max_levels"],
                 side=str(side),
-                max_distance_pct=None if max_distance_pct is None else float(max_distance_pct),
-                min_source_families=max(1, int(min_source_families)),
+                max_distance_pct=controls["max_distance_pct"],
+                min_source_families=controls["min_source_families"],
                 detail=detail_value,
                 volume_profile_payload=volume_profile_payload,
             )
@@ -1120,7 +1180,7 @@ def confluence_levels(  # noqa: C901
             payload["volume_profile_status"] = {
                 "enabled": str(volume_profile_source).lower() != "off",
                 "requested_source": str(volume_profile_source).lower(),
-                "max_m1_bars": int(volume_profile_max_m1_bars),
+                "max_m1_bars": controls["volume_profile_max_m1_bars"],
                 "effective_max_m1_bars": int(effective_max_m1_bars),
                 "status": (
                     "disabled"
@@ -1283,19 +1343,13 @@ def support_resistance_levels(  # noqa: C901
 
     def _run() -> Dict[str, Any]:
         try:
-            if int(lookback) < 3:
-                return build_error_payload(
-                    "Need at least 3 bars to compute support/resistance levels.",
-                    code="insufficient_data",
-                    operation="support_resistance_levels",
-                    details={
-                        "parameter": "lookback",
-                        "received": int(lookback),
-                        "required_minimum": 3,
-                    },
-                    remediation="Increase lookback to at least 3 bars.",
-                    example="--lookback 200",
-                )
+            controls, error = _level_controls(
+                "support_resistance_levels", lookback=lookback, min_touches=min_touches, max_levels=max_levels,
+                reaction_bars=reaction_bars, adx_period=adx_period, decay_half_life_bars=decay_half_life_bars,
+                tolerance_pct=tolerance_pct, max_distance_pct=max_distance_pct,
+            )
+            if error:
+                return error
             range_error = validate_historical_range(start, end)
             if range_error is not None:
                 return range_error
@@ -1328,23 +1382,18 @@ def support_resistance_levels(  # noqa: C901
                 ):
                     reference_price = tick_price
                     reference_price_source = "live_tick_mid"
+            limit = controls.pop("lookback")
             result = compute_support_resistance_payload(
                 fetch_history_impl=_fetch_history,
                 symbol=resolved_symbol,
                 timeframe=timeframe,
-                limit=int(lookback),
+                limit=limit,
                 start=start,
                 end=end,
-                tolerance_pct=float(tolerance_pct),
-                min_touches=int(min_touches),
-                max_levels=int(max_levels),
-                max_distance_pct=None if max_distance_pct is None else float(max_distance_pct),
                 volume_weighting=str(volume_weighting),
-                reaction_bars=int(reaction_bars),
-                adx_period=int(adx_period),
-                decay_half_life_bars=None if decay_half_life_bars is None else int(decay_half_life_bars),
                 reference_price=reference_price,
                 reference_price_source=reference_price_source,
+                **controls,
             )
             current_price_source = str(
                 result.get("current_price_source")
@@ -1396,7 +1445,7 @@ def support_resistance_levels(  # noqa: C901
                             ),
                         }
                     )
-            result["lookback_bars"] = int(lookback)
+            result["lookback_bars"] = limit
             if isinstance(result.get("warnings"), list):
                 result["warnings"] = _normalize_warning_list(result["warnings"])
             detail_value = str(detail).strip().lower()

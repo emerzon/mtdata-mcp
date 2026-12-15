@@ -229,3 +229,31 @@ def test_pivot_and_confluence_resolve_one_broker_identity_for_every_source(broke
     assert vp.call_args.kwargs["symbol"] == sr.call_args.kwargs["symbol"] == "EurUSD"
     for result in (points, levels):
         assert result["symbol"] == "EurUSD" and result["symbol_input"] == "EUR/USD"
+
+
+@pytest.mark.parametrize("name, value", [
+    ("lookback", 3.1), ("lookback", 20_001), ("min_touches", True), ("max_levels", 0),
+    ("reaction_bars", "1.1"), ("adx_period", 1), ("decay_half_life_bars", 0),
+    ("tolerance_pct", float("nan")), ("max_distance_pct", float("inf")), ("tolerance_pct", False),
+    ("tolerance_points", -1), ("min_source_families", 1.5), ("volume_profile_max_tick_window_days", 91),
+    ("volume_profile_max_ticks", 200_001), ("volume_profile_max_m1_bars", 1.5),
+])
+def test_level_controls_fail_before_opening_a_gateway(name, value):
+    tools = [pivot.confluence_levels]
+    if name not in {"min_source_families", "tolerance_points"} and not name.startswith("volume_profile_"):
+        tools.append(pivot.support_resistance_levels)
+    with patch.object(pivot, "create_mt5_gateway") as gateway:
+        for tool in tools:
+            result = tool.__wrapped__("TEST", **{name: value})
+            assert result["error_code"] == "invalid_parameter"
+            assert result["details"]["parameter"] == name
+        gateway.assert_not_called()
+
+
+@pytest.mark.parametrize("tool", [pivot.confluence_levels, pivot.support_resistance_levels])
+def test_integral_decimal_controls_reach_history_as_whole_counts(broker, tool):
+    with patch.object(pivot, "compute_support_resistance_payload", wraps=pivot.compute_support_resistance_payload) as sr:
+        result = tool.__wrapped__("TEST", lookback="3.0", min_touches="2e0", end="2024-01-03T00:00Z")
+    assert result["success"] is True
+    assert sr.call_args.kwargs["limit"] == 3
+    assert sr.call_args.kwargs["min_touches"] == 2

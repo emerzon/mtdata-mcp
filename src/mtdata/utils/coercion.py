@@ -222,6 +222,13 @@ def coerce_finite_float(value: Any) -> Optional[float]:
     return float(out)
 
 
+def finite_real(value: Any) -> Optional[float]:
+    """Read a finite real scalar or numeric string, excluding flags and arrays."""
+    if isinstance(value, bool) or not isinstance(value, (numbers.Real, Decimal, str)):
+        return None
+    return coerce_finite_float(value)
+
+
 def safe_float(value: Any, default: Optional[float] = None) -> Optional[float]:
     """Best-effort finite float coercion with an optional fallback."""
     out = coerce_finite_float(value)
