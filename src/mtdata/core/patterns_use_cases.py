@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from ..patterns.enrichment import ranked_pattern_rows
 from ..patterns.ensemble import classic_observation, normalized_weights
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
@@ -239,34 +240,21 @@ def _limit_pattern_payload_rows(payload: Any, *, top_k: Any) -> Any:
     if not isinstance(rows, list):
         rows = payload.get("patterns")
         rows_key = "patterns"
-    if not isinstance(rows, list) or len(rows) <= limit:
+    if not isinstance(rows, list):
         return payload
 
-    def _rank(item: tuple[int, Any]) -> tuple[float, float, int]:
-        idx, row = item
-        if not isinstance(row, dict):
-            return (0.0, 0.0, -idx)
-        try:
-            confidence = float(row.get("confidence") or 0.0)
-        except Exception:
-            confidence = 0.0
-        end_value = row.get("end_index", row.get("index", idx))
-        try:
-            end_index = float(end_value)
-        except Exception:
-            end_index = float(idx)
-        return (confidence, end_index, -idx)
-
-    limited = [row for _, row in sorted(enumerate(rows), key=_rank, reverse=True)[:limit]]
+    limited = ranked_pattern_rows(rows)[:limit]
     out = dict(payload)
     out[rows_key] = limited
+    if len(rows) <= limit:
+        return out
     for count_key in ("count", "n_patterns"):
         if count_key in out:
             out[count_key] = len(limited)
     out["available_count"] = len(rows)
     out["truncated"] = True
     out["top_k"] = limit
-    out["show_all_hint"] = "Increase top_k to return more detected patterns."
+    out["show_all_hint"] = "Increase top_k or use detail='full' for all detected patterns."
     return out
 
 
@@ -622,6 +610,18 @@ def run_patterns_detect(  # noqa: C901
         config._external_denoise_applied = bool(frame.attrs.get("pattern_denoise_applied"))
         return deps.format_elliott_patterns(frame, config)
 
+    def _project_rows(response: Dict[str, Any]) -> Dict[str, Any]:
+        # Run after summaries, which describe the entire visible window.
+        if detail_value != "standard":
+            return response
+        projected = _limit_pattern_payload_rows(response, top_k=request.top_k)
+        if isinstance(projected.get("findings"), list):
+            projected["findings"] = [
+                {key: value for key, value in finding.items() if key != "patterns"}
+                for finding in projected["findings"]
+            ]
+        return projected
+
     if mode_value == "candlestick":
         config_value = request.config if isinstance(request.config, dict) else {}
         config_error = unknown_mapping_keys_error(
@@ -680,8 +680,8 @@ def run_patterns_detect(  # noqa: C901
             if not isinstance(rows, list):
                 rows = []
             highlights = _build_highlights(
-                {"candlestick": {"patterns": rows}},
-                limit=min(max(1, int(request.top_k or 5)), 10),
+                {"candlestick": {"patterns": ranked_pattern_rows(rows)}},
+                limit=request.top_k, diversify=False,
             )
             compact_src = deps.compact_patterns_payload(
                 out if isinstance(out, dict) else {"data": out},
@@ -859,7 +859,7 @@ def run_patterns_detect(  # noqa: C901
         if engine_errors:
             resp["engine_errors"] = engine_errors
             resp["partial_failure"] = True
-        return resp
+        return _project_rows(resp)
 
     if mode_value == "fractal":
         tf_single = tf_norm or "H1"
@@ -961,7 +961,7 @@ def run_patterns_detect(  # noqa: C901
                 and (row.get("volume_profile_confluence") or {}).get("within_tolerance")
             )
         _attach_signal_bias_summary(resp, deps)
-        return resp
+        return _project_rows(resp)
 
     if mode_value == "harmonic":
         tf_single = tf_norm or "H1"
@@ -1000,7 +1000,7 @@ def run_patterns_detect(  # noqa: C901
         )
         _attach_recommended_min_bars(resp, mode_value, request.lookback)
         _attach_signal_bias_summary(resp, deps)
-        return resp
+        return _project_rows(resp)
 
     if mode_value == "elliott":
         cfg = deps.elliott_cfg_cls()
@@ -1049,7 +1049,7 @@ def run_patterns_detect(  # noqa: C901
                 top_k=request.top_k,
             )
             _attach_recommended_min_bars(resp, mode_value, request.lookback)
-            return resp
+            return _project_rows(resp)
 
         scanned_timeframes = deps.resolve_elliott_scan_timeframes(cfg)
         if not scanned_timeframes:
@@ -1246,7 +1246,7 @@ def run_patterns_detect(  # noqa: C901
                     }
                 }
             return compact_resp
-        return _dedupe_repeated_regime_context(resp)
+        return _dedupe_repeated_regime_context(_project_rows(resp))
 
     if mode_value == "all":
         timeframes = [tf_norm] if tf_norm else list(_ALL_MODE_TIMEFRAMES)

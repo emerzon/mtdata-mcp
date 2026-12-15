@@ -293,3 +293,30 @@ def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
     assert bias["strongest_bullish"]["pattern"] == "Best" and not bias["conflict"]
     compact = run_patterns_detect(request.model_copy(update={"detail": "compact"}), all_modes)
     assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
+
+
+@pytest.mark.parametrize("mode", ["candlestick", "classic", "elliott", "harmonic", "fractal"])
+def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
+    rows = [
+        {"name": name, "pattern": name, "wave_type": name, "status": "active" if mode == "fractal" else "forming",
+         "bias": "bullish" if score > .5 else "bearish", "confidence": score, "end_index": end, "start_index": 0}
+        for name, score, end in [
+            ("Low", .3, 2), ("First", .8, 1), ("Latest", .8, 2), ("Tie", .8, 1), ("Best", .80001, 0),
+        ]
+    ]
+    all_modes.detect_candlestick_patterns.return_value = {"data": rows, "count": len(rows)}
+    all_modes.run_classic_engine.return_value = (rows, None)
+    for detector in (all_modes.format_elliott_patterns, all_modes.format_harmonic_patterns, all_modes.format_fractal_patterns):
+        detector.return_value = rows
+    request = PatternsDetectRequest(symbol="TEST", mode=mode, timeframe="H1", top_k=3)
+    for detail in ("compact", "standard", "summary", "full"):
+        output = run_patterns_detect(request.model_copy(update={"detail": detail}), all_modes)
+        shown = output.get("data", output.get("patterns", output.get("top_patterns", output.get("highlights"))))
+        if detail == "full":
+            assert len(shown) == 5
+        else:
+            assert [row["name"] for row in shown] == ["Best", "Latest", "First"]
+        if detail == "standard":
+            assert output["available_count"] == 5
+            if mode in {"classic", "harmonic", "fractal"}:
+                assert output["summary"]["signal_bias"]["bearish_patterns"] == 1

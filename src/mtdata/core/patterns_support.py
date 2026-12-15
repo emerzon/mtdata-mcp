@@ -18,6 +18,7 @@ from ..patterns.enrichment import (
     _volume_window_mean,
     directional_regime_verdict,
     observed_confidence,
+    ranked_pattern_rows,
     volume_confirmation_verdict,
     volume_provenance,
 )
@@ -649,16 +650,6 @@ def _compact_patterns_payload(  # noqa: C901
     elif isinstance(payload.get("data"), list):
         rows = [row for row in payload.get("data", []) if isinstance(row, dict)]
 
-    indexed_rows: List[Tuple[int, Dict[str, Any]]] = []
-    for idx, row in enumerate(rows):
-        indexed_rows.append((idx, row))
-
-    def _sort_key(item: Tuple[int, Dict[str, Any]]) -> Tuple[float, float, int]:
-        idx, row = item
-        end_idx = _safe_float(row.get("end_index"))
-        conf = _safe_float(row.get("confidence")) or 0.0
-        return (conf, end_idx if end_idx is not None else float(idx), idx)
-
     try:
         preview_limit = max(1, int(preview_limit))
     except Exception:
@@ -666,10 +657,8 @@ def _compact_patterns_payload(  # noqa: C901
     # ``top_patterns`` is a score-ranked preview of the entire eligible
     # window.  Truncating by recency first made the public name misleading and
     # could hide perfect matches behind weaker, newer detections.
-    preview_rows = [
-        row
-        for _, row in sorted(indexed_rows, key=_sort_key, reverse=True)[:preview_limit]
-    ]
+    preview_rows = ranked_pattern_rows(rows)[:preview_limit]
+
     def _first_present(row: Dict[str, Any], *keys: str) -> Any:
         for key in keys:
             value = row.get(key)
@@ -723,11 +712,7 @@ def _compact_patterns_payload(  # noqa: C901
             result["price"] = raw_price
         return result
 
-    strongest_row: Optional[Dict[str, Any]] = None
-    if preview_rows:
-        strongest_row = max(
-            preview_rows, key=lambda row: _safe_float(row.get("confidence")) or 0.0
-        )
+    strongest_row = preview_rows[0] if preview_rows else None
 
     total = payload.get("n_patterns")
     if total in (None, ""):
@@ -764,7 +749,7 @@ def _compact_patterns_payload(  # noqa: C901
         ):
             value = strongest_row.get(key)
             if key == "confidence":
-                value = _round_confidence(value)
+                value = _round_confidence(_row_confidence_weight(strongest_row))
             if value not in (None, ""):
                 strongest_compact[
                     "match_score" if key == "confidence" else key
@@ -783,14 +768,7 @@ def _compact_patterns_payload(  # noqa: C901
             strongest_compact = None
 
     top_patterns: List[Dict[str, Any]] = []
-    for row in sorted(
-        preview_rows,
-        key=lambda r: (
-            _safe_float(r.get("confidence")) or 0.0,
-            _safe_float(r.get("end_index")) or float("-inf"),
-        ),
-        reverse=True,
-    )[:preview_limit]:
+    for row in preview_rows:
         item: Dict[str, Any] = {}
         label = _pattern_label(row)
         if label:
@@ -813,7 +791,7 @@ def _compact_patterns_payload(  # noqa: C901
         ):
             value = row.get(key)
             if key == "confidence":
-                value = _round_confidence(value)
+                value = _round_confidence(_row_confidence_weight(row))
             if value not in (None, ""):
                 item["match_score" if key == "confidence" else key] = value
         time_value = (
@@ -1299,6 +1277,8 @@ def _summarize_candlestick_by_tf(
 def _build_highlights(
     payload: Dict[str, Any],
     limit: int = 5,
+    *,
+    diversify: bool = True,
 ) -> List[Dict[str, Any]]:
     """Build a merged top-N list across all sections, ranked by weighted relevance.
 
@@ -1387,7 +1367,8 @@ def _build_highlights(
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["fractal"],
         })
 
-    candidates.sort(key=lambda r: r.get("_relevance", 0), reverse=True)
+    if diversify:
+        candidates.sort(key=lambda r: r.get("_relevance", 0), reverse=True)
 
     # Exact detections can reach this merged view through more than one upstream
     # path.  Remove them before applying the diversity cap so a duplicate cannot
@@ -1407,7 +1388,7 @@ def _build_highlights(
             continue
         seen_identities.add(identity)
         key = f"{c.get('section')}:{c.get('timeframe')}"
-        if seen[key] >= 2:
+        if diversify and seen[key] >= 2:
             continue
         seen[key] += 1
         item = {k: c[k] for k in _HIGHLIGHT_KEYS if c.get(k) is not None}

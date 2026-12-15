@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..utils.coercion import UNPARSED_BOOL, parse_bool_like, safe_float
+from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like, safe_float
 from ..utils.regime_heuristics import infer_market_regime
 
 
@@ -172,6 +172,19 @@ def observed_confidence(value: Any) -> Optional[float]:
 
 def _row_confidence_weight(row: Dict[str, Any]) -> Optional[float]:
     return observed_confidence(row.get("confidence", row.get("strength")))
+
+
+def ranked_pattern_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rank single-mode previews by fit, latest bar, then stable detector order."""
+    def rank(row: dict[str, Any]) -> tuple[float, int]:
+        score = _row_confidence_weight(row)
+        try:
+            end = exact_integer(row.get("end_index", row.get("bar_index", row.get("index"))))
+        except ValueError:
+            end = -1
+        return score if score is not None else -1., end
+
+    return sorted((row for row in rows if isinstance(row, dict)), key=rank, reverse=True)
 
 
 def _apply_confidence_delta(row: Dict[str, Any], delta: float) -> float:
