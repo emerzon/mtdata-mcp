@@ -1524,6 +1524,7 @@ def temporal_analyze(  # noqa: C901
                 )
 
             close = pd.to_numeric(df["close"], errors="coerce").astype(float)
+            close = close.where(np.isfinite(close))
             if return_basis_value == "bar_open":
                 if "open" not in df.columns:
                     return _error_response(
@@ -1540,13 +1541,14 @@ def temporal_analyze(  # noqa: C901
                 denominator = close.shift(1)
                 return_definition = "current close divided by previous available close"
                 session_gap_policy = "included_in_the_destination_bar_return"
+            denominator = denominator.where(np.isfinite(denominator) & denominator.ne(0))
             if return_mode_value == "log":
                 numerator_safe = close.where(close > 0)
                 denominator_safe = denominator.where(denominator > 0)
-                ret = np.log(numerator_safe / denominator_safe) * 100.0
+                ret = (np.log(numerator_safe) - np.log(denominator_safe)) * 100.0
             else:
                 ret = ((close / denominator) - 1.0) * 100.0
-            df["__return"] = ret
+            df["__return"] = ret.where(np.isfinite(ret))
             df["__session_gap"] = False
             if return_basis_value != "bar_open":
                 df["__session_gap"] = _session_gap_mask(

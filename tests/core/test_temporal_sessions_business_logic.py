@@ -409,6 +409,29 @@ def test_return_basis_can_exclude_overnight_gap() -> None:
     assert bar_open["session_gap_policy"] == "excluded_from_same_bar_open_to_close_returns"
 
 
+def test_temporal_observations_exclude_undefined_returns_without_bridging_invalid_bars():
+    rates = _make_rates_from_epochs([1704067200 + 300 * i for i in range(6)])
+    rates["close"] = [100, 0, 100, np.inf, 100, 110]
+    rates["open"] = [100, 100, 0, 100, np.inf, 100]
+    with patch(_P + "_fetch_rates", return_value=(rates, None)), patch(
+        _P + "_symbol_ready_guard", new=_guard_stub
+    ), patch(_P + "ensure_mt5_connection_or_raise", new=lambda: None), patch(
+        _P + "get_symbol_info_cached", new=_info_stub
+    ):
+        for basis, expected_count, expected_mean in (
+            ("previous_close", 2, -45), ("bar_open", 3, -30),
+        ):
+            result = _raw_temporal_analyze(
+                symbol="EURUSD", timeframe="M5", group_by="hour", timezone="UTC",
+                return_mode="pct", return_basis=basis, min_bars=0, detail="full",
+            )
+            for stats in (result["overall"], result["groups"][0]):
+                assert stats["bars"] == 6
+                assert stats["return_observations"] == expected_count
+                assert stats["avg_return_pct"] == expected_mean
+                assert stats["win_rate"] == round(1 / expected_count, 4)
+
+
 def test_temporal_analyze_excludes_weekend_gap_from_open_hour_bucket() -> None:
     friday = datetime(2026, 8, 14, 20, tzinfo=timezone.utc)
     sunday = datetime(2026, 8, 16, 21, tzinfo=timezone.utc)
