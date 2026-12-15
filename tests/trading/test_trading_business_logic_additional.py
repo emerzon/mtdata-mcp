@@ -303,6 +303,7 @@ def test_run_trade_close_passes_magic_filter_to_all_exposure_legs():
 
 def test_run_trade_close_passes_side_only_to_position_leg():
     request = TradeCloseRequest(
+        symbol="EURUSD",
         side="short",
         target="all_exposure",
         confirm_close_all=True,
@@ -320,6 +321,7 @@ def test_run_trade_close_passes_side_only_to_position_leg():
     assert result["success"] is True
     assert request.side == "SELL"
     assert close_positions.call_args.kwargs["side"] == "SELL"
+    assert cancel_pending.call_args.kwargs["symbol"] == "EURUSD"
     assert "side" not in cancel_pending.call_args.kwargs
 
 
