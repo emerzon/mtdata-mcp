@@ -88,7 +88,7 @@ class TestSearchProfileValidation(unittest.TestCase):
 
         with self.assertRaisesRegex(
             ValueError,
-            "Invalid search_profile 'small'. Valid profiles: fast, medium, long.",
+            "Invalid search_profile 'small'. Valid profiles: fast, medium, long, robust.",
         ):
             _resolve_barrier_search_profile_config(
                 {},

@@ -585,6 +585,11 @@ penalizes peaks relative to the four nearest tested pairs. `ev_lower_bound`
 uses baseline net EV minus 1.96 simulation standard errors, not a guarantee
 of future returns. Viable results require a positive selected score.
 
+Use `--search-profile robust` with a fixed GBM grid to combine `robust_ev`
+(in place of default `ev`), two seeds, drift checks, calibration windows,
+walk-forward checks and a 15% boundary probe. The default minimum resolution
+is 70%. Set `min_prob_resolve` and `max_prob_no_hit` together to adjust it.
+
 Searches combinations of TP/SL to maximize an objective function.
 
 With `method=ensemble`, every member simulator evaluates the same TP/SL grid.

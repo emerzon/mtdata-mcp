@@ -23,6 +23,16 @@ def test_losing_stress_is_not_dropped():
 
 
 class TestRobustGrid(_BarrierTestBase):
+    def test_robust_profile_runs_window_and_holdout_checks(self):
+        self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(500) * 0.002)}))
+        result = forecast_barrier_optimize(
+            "BTCUSD", search_profile="robust", viable_only=False, as_of="2025-01-01",
+            params={"tp_steps": 2, "sl_steps": 2, "seed": 42, "n_sims": 100, "target_ci_width": 0.2},
+        )
+        assert result["objective"] == "robust_ev"
+        assert result["stability"]["windows_tested"] == 3
+        assert result["statistical_robustness"]["walk_forward_oos"]["folds_completed"] > 0
+
     def test_holdout_loss_is_not_filtered_by_win_rate(self):
         prices = np.exp(np.arange(500) * 0.002)
         prices[-1] *= 0.97

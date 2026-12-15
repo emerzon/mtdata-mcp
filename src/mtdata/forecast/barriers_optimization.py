@@ -130,6 +130,10 @@ _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "vol_steps": 18,
         "refine": True,
     },
+    "robust": {
+        "n_sims": 2000, "n_trials": 36, "tp_steps": 6, "sl_steps": 6,
+        "ratio_steps": 6, "vol_steps": 6, "refine": False,
+    },
 }
 
 _BARRIER_OPTIMIZER_PARAM_KEYS = {
@@ -1554,7 +1558,7 @@ def forecast_barrier_optimize(  # noqa: C901
     max_prob_no_hit: Optional[float] = None,
     max_median_time: Optional[float] = None,
     fast_defaults: bool = False,
-    search_profile: Literal['fast', 'medium', 'long'] = 'medium',
+    search_profile: Literal['fast', 'medium', 'long', 'robust'] = 'medium',
     statistical_robustness: bool = False,
     target_ci_width: float = 0.05,
     n_seeds_stability: int = 3,
@@ -1654,9 +1658,19 @@ def forecast_barrier_optimize(  # noqa: C901
                 "success": False,
                 "error": str(exc),
                 "error_code": "invalid_argument",
-                "valid_values": {"search_profile": ["fast", "medium", "long"]},
-                "remediation": "Set search_profile to fast, medium, or long.",
+                "valid_values": {"search_profile": list(_BARRIER_SEARCH_PROFILE_DEFAULTS)},
+                "remediation": "Set search_profile to fast, medium, long or robust.",
             }
+
+        if search_profile_val == "robust":
+            params_dict = {
+                "statistical_robustness": True, "enable_drift_stress": True,
+                "enable_oos_validation": True, "max_prob_no_hit": 0.30, "min_prob_resolve": 0.70,
+                "n_seeds": 2, "boundary_expansion": 0.15, "enable_stability_analysis": True,
+                **params_dict,
+            }
+            if objective == "ev":
+                objective = "robust_ev"
 
         viable_only_val = _coerce_barrier_bool_flag(
             params_dict.get('viable_only', viable_only),

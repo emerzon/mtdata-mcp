@@ -123,7 +123,7 @@ class TestBarrierOptimizeGuardrails(_BarrierTestBase):
         self.assertEqual(result["error_code"], "invalid_argument")
         self.assertEqual(
             result["valid_values"]["search_profile"],
-            ["fast", "medium", "long"],
+            ["fast", "medium", "long", "robust"],
         )
         self.assertNotIn("traceback_summary", result)
 

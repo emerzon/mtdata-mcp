@@ -937,7 +937,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     min_kelly: Optional[FiniteFloat] = None
     grid_style: Literal["fixed", "volatility", "ratio", "preset"] = "fixed"
     preset: Optional[str] = None
-    search_profile: Literal["fast", "medium", "long"] = "medium"
+    search_profile: Literal["fast", "medium", "long", "robust"] = "medium"
     spread_bps: Optional[float] = Field(
         None,
         ge=0.0,
