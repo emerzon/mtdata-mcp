@@ -153,6 +153,20 @@ _REGIME_METHOD_PARAM_KEYS = {
     "wavelet": {"energy_window", "level", "n_states", "wavelet"},
 }
 _REGIME_ENSEMBLE_METHODS = {"clustering", "gmm", "hmm", "ms_ar", "wavelet"}
+_REGIME_INTEGER_PARAMS = (
+    "lookback", "min_regime_bars", "n_states", "order", "maxiter", "seed",
+    "p_order", "q_order", "window_bars", "window_size", "n_components",
+    "energy_window", "level", "jump", "min_size", "cp_confirm_bars",
+    "max_run_length", "min_cp_distance_bars", "threshold_calibration_bootstraps",
+    "threshold_calibration_max_windows", "threshold_calibration_step", "threshold_calibration_window",
+)
+
+
+def _regime_integer(value: Any) -> int:
+    parsed = int(value)
+    if isinstance(value, bool) or (not isinstance(value, str) and parsed != value):
+        raise ValueError("Expected an integer.")
+    return parsed
 
 
 def _regime_param_keys(method: str) -> set[str]:
@@ -491,19 +505,42 @@ def regime_detect(  # noqa: C901
     output = normalize_output_detail(detail)
     verbosity_output = normalize_output_verbosity_detail(detail)
     try:
-        lookback = None if lookback is None else int(lookback)
-    except (TypeError, ValueError):
+        lookback = None if lookback is None else _regime_integer(lookback)
+    except (TypeError, ValueError, OverflowError):
         return _finish({"error": "lookback must be an integer >= 1 when provided."})
     try:
         min_regime_bars = (
-            None if min_regime_bars is None else int(min_regime_bars)
+            None if min_regime_bars is None else _regime_integer(min_regime_bars)
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return _finish({"error": "min_regime_bars must be an integer >= 1 when provided."})
     if lookback is not None and lookback < 1:
         return _finish({"error": "lookback must be >= 1 when provided."})
     if min_regime_bars is not None and min_regime_bars < 1:
         return _finish({"error": "min_regime_bars must be >= 1 when provided."})
+    if params is not None and not isinstance(params, dict):
+        return _finish(build_error_payload(
+            "params must be a mapping.", code="cli_invalid_arguments", operation="regime_detect",
+        ))
+    p = dict(params or {})
+    for key in _REGIME_INTEGER_PARAMS:
+        if p.get(key) is None:
+            continue
+        try:
+            p[key] = _regime_integer(p[key])
+        except (TypeError, ValueError, OverflowError):
+            suffix = " >= 20" if key == "window_bars" else ""
+            return _finish(build_error_payload(
+                f"params.{key} must be an integer{suffix}.",
+                code="cli_invalid_arguments", operation="regime_detect",
+                details={"parameter": f"params.{key}"},
+            ))
+    if p.get("lookback") is not None and p["lookback"] < 1:
+        return _finish(build_error_payload(
+            "params.lookback must be >= 1.", code="cli_invalid_arguments", operation="regime_detect",
+        ))
+    if method != "rule_based" and p.get("lookback") is not None:
+        lookback = p["lookback"]
     explicit_threshold = (
         threshold is not None
         or (params or {}).get("threshold") is not None
@@ -554,7 +591,6 @@ def regime_detect(  # noqa: C901
         return _finish(connection_error)
     symbol, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
     try:
-        p = dict(params or {})
         parameter_error = unknown_mapping_keys_error(
             p,
             _regime_param_keys(method),
@@ -575,8 +611,8 @@ def regime_detect(  # noqa: C901
         )
         if fetch_limit is not None:
             try:
-                fetch_limit_value = int(fetch_limit)
-            except (TypeError, ValueError):
+                fetch_limit_value = _regime_integer(fetch_limit)
+            except (TypeError, ValueError, OverflowError):
                 return _finish(
                     _invalid_fetch_limit_error(
                         "fetch_limit must be an integer.",
@@ -628,7 +664,7 @@ def regime_detect(  # noqa: C901
             return _finish({"error": "min_regime_bars must be >= 1."})
 
         # Override lookback with effective value (will be used throughout function)
-        lookback = p.get("lookback", effective_lookback)
+        lookback = effective_lookback
         global_warnings.extend(
             _method_parameter_warnings(
                 method,
@@ -832,6 +868,12 @@ def regime_detect(  # noqa: C901
 
         # format times
         t_fmt = [_format_time_minimal(tt) for tt in t]
+        if p.get("n_states") is not None and p["n_states"] > x.size:
+            return _finish(build_error_payload(
+                "params.n_states exceeds the number of analysis observations.",
+                code="cli_invalid_arguments", operation="regime_detect",
+                details={"n_states": p["n_states"], "observations": int(x.size)},
+            ))
 
         if method not in {"ensemble", "all"}:
             return _finish(_run_regime_method(

@@ -1,11 +1,13 @@
+import inspect
 import json
 import sys
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from mtdata.core.regime import detect
+from mtdata.core.regime import api, detect
 from mtdata.core.regime.ensemble import (
     _aggregate_precomputed_ensemble,
     _align_states_to_return_centroids,
@@ -240,3 +242,26 @@ def test_absolute_garch_threshold_selects_two_tiers_without_auto_detection(monke
     assert result["params_used"]["n_states_auto"] is False
     assert result["params_used"]["volatility_thresholds"] == [0.015]
     assert result["series"]["state"] == [0] * 13 + [1] * 11
+
+
+@pytest.mark.parametrize("method, params", [
+    ("hmm", {"n_states": 2.7}), ("garch", {"q_order": True}),
+    ("rule_based", {"window_bars": 20.5}), ("ensemble", {"min_regime_bars": 1.5}),
+    ("ms_ar", {"order": float("inf")}), ("bocpd", {"lookback": -1}),
+])
+def test_regime_does_not_truncate_numeric_controls(monkeypatch, method, params):
+    monkeypatch.setattr(api, "mt5_connection_error", lambda *_: pytest.fail("unexpected connection"))
+    result = inspect.unwrap(api.regime_detect)("S", method=method, params=params)
+    assert result["error_code"] == "cli_invalid_arguments"
+    assert next(iter(params)) in result["error"]
+
+
+def test_nested_lookback_is_applied_to_explicit_ranges_before_validating_states(monkeypatch):
+    frame = pd.DataFrame({"time": np.arange(30), "close": np.arange(30) + 1.})
+    monkeypatch.setattr(api, "mt5_connection_error", lambda *_: None)
+    monkeypatch.setattr(api, "resolve_public_symbol", lambda symbol, **kw: (symbol, None))
+    monkeypatch.setattr(api, "_fetch_history", lambda *a, **kw: frame)
+    result = inspect.unwrap(api.regime_detect)(
+        "S", method="ensemble", end="2024-01-01", params={"lookback": "10", "n_states": 11},
+    )
+    assert result["details"] == {"n_states": 11, "observations": 10}
