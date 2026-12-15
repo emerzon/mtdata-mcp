@@ -335,7 +335,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
             "Accepts only true or false."
         ),
     )
-    symbol: Optional[str] = Field(default=None, pattern=r"\S")
+    symbol: Optional[str] = Field(default=None, min_length=1)
     side: Optional[Literal["BUY", "SELL"]] = Field(
         default=None,
         description=(

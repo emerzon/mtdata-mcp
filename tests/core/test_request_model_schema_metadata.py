@@ -74,3 +74,11 @@ def test_public_numeric_bounds_are_enforced_by_json_schema(tool, field, accepted
         validator.validate(value)
     for value in rejected:
         assert not validator.is_valid(value)
+
+
+def test_trade_close_schema_requires_a_nonblank_symbol_to_identify_a_scope():
+    bootstrap_tools()
+    validator = Draft202012Validator(get_public_tool_schema("trade_close"))
+    validator.validate({"symbol": "US 500.cash"})
+    for symbol in ("", " ", "\t "):
+        assert not validator.is_valid({"symbol": symbol})

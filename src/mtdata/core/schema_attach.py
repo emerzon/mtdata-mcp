@@ -527,6 +527,10 @@ def _patch_trade_modify_schema(schema: Dict[str, Any]) -> None:
 
 
 def _patch_trade_close_schema(schema: Dict[str, Any]) -> None:
+    params, _required = _schema_params(schema)
+    symbol = params.get("symbol")
+    if isinstance(symbol, dict):
+        symbol["pattern"] = _NONBLANK_PATTERN
     _append_schema_rules(
         schema,
         {
