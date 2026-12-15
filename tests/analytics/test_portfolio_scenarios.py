@@ -89,6 +89,14 @@ def test_hedged_position_order_does_not_change_residual_exposure(portfolio):
     assert risk([1e16, 1, -1e16]) == pytest.approx(risk([1e16, -1e16, 1]))
 
 
+@pytest.mark.parametrize("horizon", [1, 2, 5])
+def test_sampled_returns_are_independent_of_an_earlier_extreme_shock(horizon):
+    values = np.array([[1e20, -1e20], *([[0.01, -0.001]] * 8)])
+    starts = np.array([1, 4, 2, 4])
+    sampled = portfolio_risk._bootstrap_window_sums(values, starts, horizon)
+    np.testing.assert_allclose(sampled, values[starts] * horizon)
+
+
 @pytest.mark.parametrize("method", ["filtered_historical", "bootstrap_historical"])
 def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, method):
     def risk(horizons):

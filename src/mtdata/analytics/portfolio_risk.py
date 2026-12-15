@@ -247,13 +247,12 @@ def _bootstrap_window_sums(
 ) -> np.ndarray:
     """Return contiguous sampled window sums without per-sample slicing."""
     matrix = np.ascontiguousarray(values, dtype=float)
-    prefix = np.vstack(
-        (
-            np.zeros((1, matrix.shape[1]), dtype=float),
-            np.cumsum(matrix, axis=0),
-        )
-    )
-    return prefix[starts + int(horizon)] - prefix[starts]
+    if horizon == 1:
+        return matrix[starts]
+    # Prefix subtraction can erase small returns after a large earlier shock.
+    # The horizon is bounded at 50; sum each local view once before sampling.
+    windows = np.lib.stride_tricks.sliding_window_view(matrix, horizon, axis=0)
+    return windows.sum(axis=-1)[starts]
 
 
 def _contiguous_window_starts(intervals: pd.MultiIndex, horizon: int) -> np.ndarray:
@@ -776,8 +775,8 @@ def decompose_portfolio_risk(  # noqa: C901
         if request.method == "filtered_historical":
             horizon_vol = current_vol * math.sqrt(float(horizon))
         else:
-            ends = window_starts[horizon] + horizon - 1
-            horizon_vol = returns.rolling(int(horizon)).sum().iloc[ends].std(ddof=1)
+            historical_windows = _bootstrap_window_sums(standardized_values, window_starts[horizon], horizon)
+            horizon_vol = pd.Series(historical_windows.std(axis=0, ddof=1), index=returns.columns)
         horizon_vol = horizon_vol.reindex(standardized.columns).fillna(0.0)
         signed_loading = float(
             np.dot(sensitivity_vec, horizon_vol.to_numpy(dtype=float))
