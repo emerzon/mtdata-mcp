@@ -11,12 +11,14 @@ from mtdata.core.trading import validation
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
+    _sort_close_positions,
     _trade_event_seconds,
     _trade_rows_to_dataframe,
     logger,
 )
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
+from mtdata.utils.coercion import coerce_finite_float
 from mtdata.utils.continuation import (
     check_cursor_issued_at,
     decode_continuation_cursor,
@@ -221,15 +223,20 @@ def _filter_trade_query_magic(df: Any, request: Any) -> Any:
     return df.loc[mask].copy()
 
 
+def _observed_money(df: Any, field: str, pd_module: Any) -> Any:
+    return pd_module.Series(
+        [None if isinstance(value, bool) else coerce_finite_float(value)
+         for value in _pick_trade_series(df, pd_module, field)],
+        index=df.index, dtype=object,
+    )
+
+
 def _filter_trade_query_profit(df: Any, request: Any, pd_module: Any) -> Any:
     profit_only = bool(getattr(request, "profit_only", False))
     loss_only = bool(getattr(request, "loss_only", False))
     if not profit_only and not loss_only:
         return df
-    profit = pd_module.to_numeric(
-        _pick_trade_series(df, pd_module, "profit"),
-        errors="coerce",
-    ).fillna(0.0)
+    profit = _observed_money(df, "profit", pd_module)
     if profit_only:
         return df.loc[profit > 0.0].copy()
     return df.loc[profit < 0.0].copy()
@@ -255,25 +262,6 @@ def _filter_trade_query_side_and_type(df: Any, request: Any) -> Any:
         type_text = out[type_field].astype(str).str.upper()
         out = out.loc[type_text.eq(order_type)].copy()
     return out
-
-
-def _sort_trade_query_close_priority(df: Any, request: Any, pd_module: Any) -> Any:
-    priority = str(getattr(request, "close_priority", "") or "").strip().lower()
-    if priority not in {"loss_first", "profit_first", "largest_first"}:
-        return df
-    sort_field = "volume" if priority == "largest_first" else "profit"
-    values = pd_module.to_numeric(
-        _pick_trade_series(df, pd_module, sort_field),
-        errors="coerce",
-    ).fillna(0.0)
-    out = df.copy()
-    out["__trade_query_sort"] = values
-    out = out.sort_values(
-        "__trade_query_sort",
-        ascending=priority == "loss_first",
-        kind="stable",
-    )
-    return out.drop(columns=["__trade_query_sort"])
 
 
 def _trade_query_empty_filter_message(request: Any) -> Optional[str]:
@@ -440,14 +428,8 @@ def _build_trade_get_open_output(
             "sl": _pick_trade_series(open_df, pd_module, "sl"),
             "tp": _pick_trade_series(open_df, pd_module, "tp"),
             "price_current": _pick_trade_series(open_df, pd_module, "price_current"),
-            "swap": pd_module.to_numeric(
-                _pick_trade_series(open_df, pd_module, "swap"),
-                errors="coerce",
-            ).fillna(0.0),
-            "profit": pd_module.to_numeric(
-                _pick_trade_series(open_df, pd_module, "profit"),
-                errors="coerce",
-            ).fillna(0.0),
+            "swap": _observed_money(open_df, "swap", pd_module),
+            "profit": _observed_money(open_df, "profit", pd_module),
             "comment": _pick_trade_series(open_df, pd_module, "comment"),
             "magic": _pick_trade_series(open_df, pd_module, "magic"),
             "timezone": timezone_label,
@@ -644,7 +626,6 @@ def _run_trade_query_impl(
             return [{"message": no_ticket_message(request.ticket) if request.ticket else no_symbol_message(request.symbol)}]
         df = _filter_trade_query_magic(df, request)
         df = _filter_trade_query_profit(df, request, pd_module)
-        df = _sort_trade_query_close_priority(df, request, pd_module)
         if len(df) == 0:
             message = _trade_query_empty_filter_message(request)
             if message is not None:
@@ -668,6 +649,10 @@ def _run_trade_query_impl(
             timezone_label=timezone_label,
         )
         out_df = _filter_trade_query_side_and_type(out_df, request)
+        priority = getattr(request, "close_priority", None)
+        if priority:
+            ordered = _sort_close_positions(list(out_df.itertuples()), priority, gateway)
+            out_df = out_df.loc[[row.Index for row in ordered]]
         if len(out_df) == 0:
             message = _trade_query_empty_filter_message(request)
             if message is not None:
@@ -683,7 +668,7 @@ def _run_trade_query_impl(
         limit_value = normalize_limit(request.limit)
         if limit_value is not None:
             limit_value = min(int(limit_value), _TRADE_QUERY_MAX_LIMIT)
-        preserve_order = bool(getattr(request, "close_priority", None))
+        preserve_order = bool(priority)
         aligned_time = time_utc.reindex(out_df.index) if total_count else time_utc
         if cursor_state is not None and not out_df.empty:
             last_ms = float(cursor_state["last_milliseconds"])

@@ -259,6 +259,43 @@ def _linearized_account_currency_notional(
         return None
     exposure = float(volume) * float(price) * tick_value / tick_size
     return exposure if math.isfinite(exposure) else None
+
+
+def _sort_close_positions(
+    positions: List[Any], priority: Optional[str], mt5: Any = None,
+) -> List[Any]:
+    """Apply the same stable close priority to broker rows and query pages."""
+    if priority in {"loss_first", "profit_first"}:
+        def profit_rank(pos: Any) -> float:
+            profit = validation._safe_float_attr(pos, "profit", None)
+            if profit is None:
+                return math.inf
+            return profit if priority == "loss_first" else -profit
+
+        return sorted(positions, key=profit_rank)
+    if priority != "largest_first":
+        return list(positions)
+
+    economics: Dict[str, Any] = {}
+
+    def size_rank(pos: Any) -> tuple[float, float]:
+        symbol = str(getattr(pos, "symbol", "") or "").strip()
+        if symbol and symbol not in economics and mt5 is not None:
+            try:
+                economics[symbol] = mt5.symbol_info(symbol)
+            except Exception:
+                economics[symbol] = None
+        volume = validation._safe_float_attr(pos, "volume")
+        notional = _linearized_account_currency_notional(
+            volume=volume,
+            price=validation._safe_float_attr(pos, "price_current"),
+            symbol_info=economics.get(symbol),
+        )
+        return notional or 0., max(0., volume)
+
+    return sorted(positions, key=size_rank, reverse=True)
+
+
 _TRADE_PLACE_BASIC_KEYS = _TRADE_PLACE_PREVIEW_KEYS + (
     "no_action",
     "would_send_order",

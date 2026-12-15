@@ -56,3 +56,29 @@ def test_stream_recovery_cannot_override_missing_submission_tick():
     row = payload["items"][0]
     assert row["price_current"] == 1.02 and row["quote_source"] == "mt5.copy_ticks_range"
     assert row["send_path_tick_fresh"] is row["usable_for_live_trading"] is False
+
+
+def test_largest_first_pages_use_account_notional_before_lot_volume():
+    rows = [
+        {"ticket": 1, "volume": 2., "price_current": 1.1},
+        {"ticket": 2, "volume": .5, "price_current": 18000., "symbol": "INDEX.CFD"},
+        {"ticket": 3, "volume": 4., "price_current": 1.2, "symbol": "UNKNOWN"},
+    ]
+    economics = {
+        "EURUSD": SimpleNamespace(trade_tick_value=10., trade_tick_size=.0001),
+        "INDEX.CFD": SimpleNamespace(trade_tick_value=100., trade_tick_size=1.),
+    }
+    first = _read(rows, economics=economics, close_priority="largest_first", limit=1)
+    assert first["items"][0]["ticket"] == 2
+    tail = _read(rows, economics=economics, close_priority="largest_first", cursor=first["next_cursor"])
+    assert [item["ticket"] for item in tail["items"]] == [1, 3]
+
+
+@pytest.mark.parametrize("bad", [True, None, float("inf"), float("-inf"), "bad"])
+def test_profit_filters_and_priority_only_use_observed_amounts(bad):
+    rows = [{"ticket": 1, "profit": bad, "swap": bad}, {"ticket": 2, "profit": -.1}, {"ticket": 3, "profit": 0.}]
+    result = _read(rows, close_priority="profit_first")
+    assert [item["ticket"] for item in result] == [3, 2, 1]
+    assert result[-1]["profit"] is result[-1]["swap"] is None
+    assert [item["ticket"] for item in _read(rows, pnl_filter="loss")] == [2]
+    assert "message" in _read(rows, pnl_filter="profit")[0]
