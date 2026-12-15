@@ -19,6 +19,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_history_blocked,
+    terminal_price_interval,
 )
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
@@ -129,10 +130,11 @@ def _forecast_values(payload: Any) -> List[float]:
         values: List[float] = []
         for item in raw:
             if isinstance(item, dict):
-                item = item.get("value") or item.get("forecast_price")
+                item = item.get("value", item.get("forecast_price"))
             number = _as_float(item)
-            if number is not None:
-                values.append(number)
+            if number is None:
+                return []
+            values.append(number)
         if values:
             return values
     return []
@@ -228,9 +230,34 @@ def _forecast_block_reason(payload: Any, *, historical: bool, point_only: bool) 
     return None
 
 
+def _idea_price_interval(payload: Dict[str, Any], steps: int) -> Optional[tuple[float, float]]:
+    """Accept legacy metadata-only forecasts, but never fall back past bad bounds."""
+    bounds = None
+    if "lower_price" in payload or "upper_price" in payload:
+        bounds = terminal_price_interval(payload.get("lower_price"), payload.get("upper_price"), steps=steps)
+        if bounds is None:
+            raise ValueError("invalid or incomplete forecast price intervals")
+    rows = payload.get("forecast")
+    if isinstance(rows, list) and any(
+        isinstance(row, dict) and any(key in row for key in ("lower_price", "upper_price", "lower", "upper"))
+        for row in rows
+    ):
+        points = _forecast_points(payload)
+        row_bounds = terminal_price_interval(
+            [point.get("lower") for point in points],
+            [point.get("upper") for point in points],
+            steps=len(rows),
+        )
+        if row_bounds is None or (bounds is not None and bounds != row_bounds):
+            raise ValueError("invalid or conflicting forecast row intervals")
+        bounds = row_bounds
+    return bounds
+
+
 def _forecast_direction_vs_live_quote(
     payload: Any,
     quote: Dict[str, Any],
+    bounds: Optional[tuple[float, float]],
 ) -> tuple[Optional[str], str, Optional[Dict[str, Any]]]:
     """Compare a calibrated terminal forecast interval with the live spread."""
     if not isinstance(payload, dict) or quote.get("quote_not_live_ready") is True:
@@ -241,20 +268,9 @@ def _forecast_direction_vs_live_quote(
         and payload.get("calibration_sufficient") is not True
     ):
         return None, "calibrated forecast interval is unavailable", None
-    points = _forecast_points(payload)
-    terminal = points[-1] if points else {}
-    lower = _as_float(terminal.get("lower"))
-    upper = _as_float(terminal.get("upper"))
-    if lower is None:
-        lower_values = payload.get("lower_price")
-        if isinstance(lower_values, list) and lower_values:
-            lower = _as_float(lower_values[-1])
-    if upper is None:
-        upper_values = payload.get("upper_price")
-        if isinstance(upper_values, list) and upper_values:
-            upper = _as_float(upper_values[-1])
-    if lower is None or upper is None or lower > upper:
+    if bounds is None:
         return None, "calibrated forecast interval is unavailable", None
+    lower, upper = bounds
 
     bid = _as_float(quote.get("bid"))
     ask = _as_float(quote.get("ask"))
@@ -1285,6 +1301,15 @@ def run_trade_idea_compose(  # noqa: C901
     forecast_blocker = _forecast_block_reason(
         forecast_payload, historical=historical, point_only=point_only,
     )
+    bounds = None
+    if not forecast_blocker:
+        if not forecast_values:
+            forecast_blocker = "forecast values missing or non-finite"
+        else:
+            try:
+                bounds = _idea_price_interval(forecast_payload, len(forecast_values))
+            except ValueError as exc:
+                forecast_blocker = str(exc)
     if forecast_blocker:
         suggested_direction = None
         forecast_direction_basis = None
@@ -1294,7 +1319,7 @@ def run_trade_idea_compose(  # noqa: C901
             live_suggested_direction,
             live_direction_reason,
             live_direction_context,
-        ) = _forecast_direction_vs_live_quote(forecast_payload, quote)
+        ) = _forecast_direction_vs_live_quote(forecast_payload, quote, bounds)
         if live_direction_context is not None:
             suggested_direction = live_suggested_direction
             forecast_direction_reason = live_direction_reason
@@ -1311,10 +1336,7 @@ def run_trade_idea_compose(  # noqa: C901
             if request.template == "quick"
             else _gate("fail", "confluence was unavailable")
         ),
-        "forecast": (
-            _gate("fail", forecast_blocker) if forecast_blocker
-            else _gate("pass") if forecast_values else _gate("fail", "forecast values missing")
-        ),
+        "forecast": _gate("fail", forecast_blocker) if forecast_blocker else _gate("pass"),
         "barriers": _gate("skip", "direction not resolved yet"),
         "sl_tp": _gate("skip", "exits not resolved yet"),
         "sizing": _gate("skip"),

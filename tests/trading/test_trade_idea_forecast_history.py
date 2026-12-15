@@ -17,6 +17,12 @@ from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
     {"calibration_sufficient": False},
     {"conformal": {"calibration_complete": False}},
     {"conformal": {"interval_usage": "diagnostic_only"}},
+    {"lower_price": [108]},
+    {"upper_price": [float("nan")]},
+    {"forecast_price": [102, 105]},
+    {"forecast_price": [105, float("inf")]},
+    {"forecast": [{"value": 105, "lower": 103}]},
+    {"forecast": [{"value": 105, "lower": 95, "upper": 97}]},
 ])
 def test_live_quote_cannot_reactivate_a_blocked_forecast(flag):
     calls = []

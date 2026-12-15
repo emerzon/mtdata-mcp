@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from mtdata.forecast import forecast_engine as engine
+from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
 
 def _generate(monkeypatch, path, bounds=None, **kwargs):
@@ -54,3 +55,14 @@ def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monk
     assert result["ci_status"] == "available"
     assert result["lower_return"] == [-0.1, -0.2]
     assert "lower_price" not in result
+
+
+@pytest.mark.parametrize("lower, upper", [([102], [104]), ([99, 105], [101, 104])])
+def test_direction_cannot_be_confirmed_by_truncated_or_inverted_intervals(lower, upper):
+    result = _annotate_forecast_generate_quality({
+        "last_price": 100, "forecast_price": [101, 103], "ci_status": "available",
+        "lower_price": lower, "upper_price": upper,
+    })
+    context = result["forecast_vs_last_price"]
+    assert context["direction_actionable"] is False
+    assert context["direction_interval_basis"] == "not_comparable"

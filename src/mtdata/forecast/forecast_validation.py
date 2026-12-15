@@ -5,6 +5,7 @@ Forecast validation utilities and error handling.
 import difflib
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..utils.coercion import coerce_finite_float
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
 _ZERO_PHASE_DENOISE_WARNING = (
@@ -78,6 +79,23 @@ def forecast_history_blocked(payload: Dict[str, Any]) -> bool:
         or payload.get("data_stale") is True
         or (isinstance(window, dict) and window.get("last_observation_stale") is True)
     )
+
+
+def terminal_price_interval(
+    lower: Any, upper: Any, *, steps: int,
+) -> Optional[Tuple[float, float]]:
+    """Read paired price bounds without combining steps or skipping a missing endpoint."""
+    if not isinstance(lower, list) or not isinstance(upper, list):
+        return None
+    if not steps or len(lower) != steps or len(upper) != steps:
+        return None
+    terminal = None
+    for lo, hi in zip(lower, upper):
+        low, high = coerce_finite_float(lo), coerce_finite_float(hi)
+        if low is None or high is None or low > high:
+            return None
+        terminal = (low, high)
+    return terminal
 
 
 def forecast_calibration_blocked(payload: Dict[str, Any]) -> bool:

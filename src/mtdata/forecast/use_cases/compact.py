@@ -8,6 +8,7 @@ from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
 from mtdata.forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_history_blocked,
+    terminal_price_interval,
 )
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
@@ -723,9 +724,8 @@ def _annotate_forecast_direction_interval(
         return
 
     last_price = _finite_float(payload.get("last_price"))
-    horizon_low = _finite_float(lower_prices[-1])
-    horizon_high = _finite_float(upper_prices[-1])
-    if last_price is None or horizon_low is None or horizon_high is None:
+    bounds = terminal_price_interval(lower_prices, upper_prices, steps=len(payload["forecast_price"]))
+    if last_price is None or bounds is None:
         price_context["direction_interval_excludes_last_price"] = None
         price_context["direction_interval_basis"] = "not_comparable"
         price_context["direction_interpretation"] = (
@@ -734,6 +734,7 @@ def _annotate_forecast_direction_interval(
         _gate_forecast_direction(payload, price_context)
         return
 
+    horizon_low, horizon_high = bounds
     direction = str(price_context.get("direction") or "").strip().lower()
     excludes_last_price = (
         horizon_low > last_price
