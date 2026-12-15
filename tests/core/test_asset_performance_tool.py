@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from mtdata.core.asset_performance import asset_performance
+from mtdata.services.finviz.api import _drop_duplicate_day_week_performance
 from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
 
 
@@ -343,3 +344,19 @@ def test_explicit_percentage_fields_override_fraction_aliases_without_rescaling(
     ]
     assert result["items"][-1]["perf_week_pct"] == 0.8
     assert "perf_week_basis" not in result["items"][-1]
+
+
+def test_duplicate_week_detection_respects_units_and_independent_week_to_date():
+    rows = [{"Perf Day": 0.012, "Perf Week": "1.2%", "Perf WTD": "2%"}]
+    assert _drop_duplicate_day_week_performance(rows)
+    assert rows == [{"Perf Day": 0.012, "Perf WTD": "2%"}]
+
+
+@pytest.mark.parametrize("other", [
+    {"Perf Week": "0.5%"}, {"Perf Week": 0.01, "Perf Day": "0.01%"},
+    {"Perf Week": 0.0100000001, "Perf Day": 0.01},
+])
+def test_weekly_column_survives_partial_or_unequal_day_observations(other):
+    rows = [{"Perf Week": None, "Perf Day": None}, {"Perf Week": 0, "Perf Day": 0}, other]
+    assert not _drop_duplicate_day_week_performance(rows)
+    assert "Perf Week" in rows[-1]

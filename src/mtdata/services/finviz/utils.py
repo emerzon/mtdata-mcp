@@ -75,11 +75,13 @@ def crypto_day_week_identical(
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if day_key not in row or week_key not in row:
+        week = finviz_percent_value(row.get(week_key), decimals=None)
+        if week is None:
             continue
-        matched += 1
-        if not values_equivalent(row.get(day_key), row.get(week_key)):
+        day = finviz_percent_value(row.get(day_key), decimals=None)
+        if day is None or not math.isclose(day, week, rel_tol=1e-12):
             return False
+        matched += 1
     return matched > 0
 
 

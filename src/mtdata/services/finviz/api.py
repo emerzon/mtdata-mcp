@@ -319,11 +319,13 @@ def _finviz_http_get(url: str, *, headers: Dict[str, str], params: Dict[str, Any
 def _drop_duplicate_day_week_performance(rows: List[Dict[str, Any]]) -> bool:
     if not crypto_day_week_identical(rows):
         return False
+    duplicate_wtd = crypto_day_week_identical(rows, week_key="Perf WTD")
     for row in rows:
         if not isinstance(row, dict):
             continue
         row.pop("Perf Week", None)
-        row.pop("Perf WTD", None)
+        if duplicate_wtd:
+            row.pop("Perf WTD", None)
     return True
 
 
@@ -954,7 +956,7 @@ def get_forex_performance() -> Dict[str, Any]:
         if _drop_duplicate_day_week_performance(items_list):
             warnings_out.append(
                 "Finviz returned identical 'Perf Day' and 'Perf Week' values; "
-                "omitted weekly performance because only day-level performance is reliable."
+                "omitted the duplicate weekly column."
             )
         out = {
             "success": True,
@@ -1001,7 +1003,7 @@ def get_crypto_performance() -> Dict[str, Any]:
         if _drop_duplicate_day_week_performance(items_list):
             warnings_out.append(
                 "Finviz returned identical 'Perf Day' and 'Perf Week' values; "
-                "omitted weekly performance because only day-level performance is reliable."
+                "omitted the duplicate weekly column."
             )
 
         out = {
