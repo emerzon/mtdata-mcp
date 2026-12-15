@@ -493,8 +493,6 @@ def pivot_compute_points(  # noqa: C901
     """
     def _run() -> Dict[str, Any]:  # noqa: C901
         try:
-            mt5 = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
-            mt5.ensure_connection()
             method_filter = str(method).strip().lower() if method is not None else None
             if method_filter and method_filter not in _PIVOT_METHODS:
                 return {
@@ -525,7 +523,10 @@ def pivot_compute_points(  # noqa: C901
             if cutoff_raw and historical_cutoff is None:
                 return {"error": "Invalid end time.", "error_code": "invalid_datetime"}
 
-            with _symbol_ready_guard(symbol) as (err, _info_before):
+            gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
+            gateway.ensure_connection()
+            resolved_symbol, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
+            with _symbol_ready_guard(resolved_symbol) as (err, _info_before):
                 if err:
                     return {"error": err}
                 system_now_dt = datetime.now(timezone.utc)
@@ -538,10 +539,10 @@ def pivot_compute_points(  # noqa: C901
                 )
                 if comparable.timestamp() > system_now_ts:
                     pivot_cutoff_dt = system_now_dt
-                rates = _mt5_copy_rates_from(symbol, mt5_tf, pivot_cutoff_dt, 5)
+                rates = _mt5_copy_rates_from(resolved_symbol, mt5_tf, pivot_cutoff_dt, 5)
 
             if rates is None or len(rates) == 0:
-                return {"error": f"Failed to get rates for {symbol}: {mt5.last_error()}"}
+                return {"error": f"Failed to get rates for {resolved_symbol}: {gateway.last_error()}"}
 
             cutoff_ts = (
                 historical_cutoff.replace(tzinfo=timezone.utc).timestamp()
@@ -742,7 +743,7 @@ def pivot_compute_points(  # noqa: C901
             effective_cutoff = end_str
             payload: Dict[str, Any] = {
                 "success": True,
-                "symbol": symbol,
+                "symbol": resolved_symbol,
                 "timeframe": timeframe,
                 "period": {
                     "start": start_str,
@@ -772,6 +773,8 @@ def pivot_compute_points(  # noqa: C901
                 },
                 "levels": levels_table,
             }
+            if symbol_input is not None:
+                payload["symbol_input"] = symbol_input
             if str(timeframe).upper() == "D1":
                 broker_tz = mt5_config.get_server_tz()
                 if broker_tz is not None:
@@ -785,7 +788,7 @@ def pivot_compute_points(  # noqa: C901
             payload["timezone"] = timezone_label
             _attach_pivot_trust_metadata(
                 payload,
-                symbol=symbol,
+                symbol=resolved_symbol,
                 timeframe=timeframe,
                 last_bar_epoch=period_start,
                 now_epoch=cutoff_ts,
@@ -804,7 +807,7 @@ def pivot_compute_points(  # noqa: C901
                 )
                 compact_payload: Dict[str, Any] = {
                     "success": True,
-                    "symbol": symbol,
+                    "symbol": resolved_symbol,
                     "timeframe": timeframe,
                     "period": payload["period"],
                     "historical_cutoff": payload["historical_cutoff"],
@@ -821,6 +824,8 @@ def pivot_compute_points(  # noqa: C901
                     ),
                     "levels": compact_levels,
                 }
+                if symbol_input is not None:
+                    compact_payload["symbol_input"] = symbol_input
                 if isinstance(selected_method, dict) and selected_method.get(
                     "pivot_convention"
                 ):
@@ -832,7 +837,7 @@ def pivot_compute_points(  # noqa: C901
                 compact_payload["timezone"] = timezone_label
                 _attach_pivot_trust_metadata(
                     compact_payload,
-                    symbol=symbol,
+                    symbol=resolved_symbol,
                     timeframe=timeframe,
                     last_bar_epoch=period_start,
                     now_epoch=cutoff_ts,
@@ -907,9 +912,6 @@ def confluence_levels(  # noqa: C901
             range_error = validate_historical_range(start, end)
             if range_error is not None:
                 return range_error
-            gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
-            gateway.ensure_connection()
-
             pivot_tf = str(pivot_timeframe or "D1").strip().upper()
             sr_tf = str(sr_timeframe or "auto").strip()
             method_filter = str(pivot_method).strip().lower() if pivot_method is not None else None
@@ -934,7 +936,10 @@ def confluence_levels(  # noqa: C901
             if end and historical_cutoff is None:
                 return {"error": "Invalid end time."}
 
-            with _symbol_ready_guard(symbol) as (err, info_before):
+            gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
+            gateway.ensure_connection()
+            resolved_symbol, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
+            with _symbol_ready_guard(resolved_symbol) as (err, info_before):
                 if err:
                     return {"error": err}
                 system_now_dt = datetime.now(timezone.utc)
@@ -944,13 +949,13 @@ def confluence_levels(  # noqa: C901
                 reference_quote_context: Dict[str, Any] = {}
                 if historical_cutoff is None:
                     tick, live_reference_price, reference_quote_context = _resolve_reference_quote(
-                        gateway, symbol, mt5.symbol_info_tick(symbol), now_epoch=system_now_ts,
+                        gateway, resolved_symbol, mt5.symbol_info_tick(resolved_symbol), now_epoch=system_now_ts,
                     )
                 pivot_cutoff_dt = historical_cutoff or system_now_dt
-                rates = _mt5_copy_rates_from(symbol, mt5_tf, pivot_cutoff_dt, 5)
+                rates = _mt5_copy_rates_from(resolved_symbol, mt5_tf, pivot_cutoff_dt, 5)
 
             if rates is None or len(rates) == 0:
-                return {"error": f"Failed to get rates for {symbol}: {mt5.last_error()}"}
+                return {"error": f"Failed to get rates for {resolved_symbol}: {mt5.last_error()}"}
 
             pivot_cutoff_ts = (
                 historical_cutoff.replace(tzinfo=timezone.utc).timestamp()
@@ -989,7 +994,7 @@ def confluence_levels(  # noqa: C901
 
             sr_payload = compute_support_resistance_payload(
                 fetch_history_impl=_fetch_history,
-                symbol=symbol,
+                symbol=resolved_symbol,
                 timeframe=sr_tf,
                 limit=int(lookback),
                 start=start,
@@ -1056,7 +1061,7 @@ def confluence_levels(  # noqa: C901
                     }
                 )
                 volume_profile_payload = compute_volume_profile_payload(
-                    symbol=symbol,
+                    symbol=resolved_symbol,
                     **volume_window,
                     source=volume_profile_source,
                     price_source="mid",
@@ -1073,7 +1078,7 @@ def confluence_levels(  # noqa: C901
                 )
 
             payload = build_level_confluence_payload(
-                symbol=symbol,
+                symbol=resolved_symbol,
                 pivot_timeframe=pivot_tf,
                 sr_timeframe=str(sr_payload.get("timeframe") or sr_tf),
                 pivot_methods=pivot_methods,
@@ -1089,6 +1094,8 @@ def confluence_levels(  # noqa: C901
                 detail=detail_value,
                 volume_profile_payload=volume_profile_payload,
             )
+            if symbol_input is not None:
+                payload["symbol_input"] = symbol_input
             payload["reference_price_source"] = reference_price_source
             if historical_cutoff is None:
                 payload["reference_quote_usable_for_live_trading"] = bool(

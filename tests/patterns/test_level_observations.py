@@ -194,3 +194,21 @@ def test_display_rounding_cannot_create_or_remove_exact_pivot_confluence(broker)
         if count:
             assert result["levels"][0]["role"] == "above"
             assert result["levels"][0]["price"] == 100
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_pivot_and_confluence_resolve_one_broker_identity_for_every_source(broker, detail):
+    broker.gateway.symbols_get.return_value = [SimpleNamespace(name="EurUSD")]
+    args = {"end": "2024-01-01T13:00Z", "detail": detail}
+    points = pivot.pivot_compute_points.__wrapped__("EUR/USD", timeframe="H1", **args)
+    with (
+        patch.object(pivot, "compute_support_resistance_payload", wraps=pivot.compute_support_resistance_payload) as sr,
+        patch.object(pivot, "compute_volume_profile_payload", return_value={"success": False}) as vp,
+    ):
+        levels = pivot.confluence_levels.__wrapped__(
+            "EUR/USD", pivot_timeframe="H1", volume_profile_source="auto", **args,
+        )
+    assert [call.args[0] for call in broker.rates.call_args_list] == ["EurUSD", "EurUSD"]
+    assert vp.call_args.kwargs["symbol"] == sr.call_args.kwargs["symbol"] == "EurUSD"
+    for result in (points, levels):
+        assert result["symbol"] == "EurUSD" and result["symbol_input"] == "EUR/USD"
