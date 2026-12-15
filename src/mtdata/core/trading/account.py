@@ -273,14 +273,11 @@ def _trade_journal_realized_side(row: Dict[str, Any]) -> str:
 
 
 def _trade_journal_position_key(row: Dict[str, Any]) -> Optional[str]:
-    for key in ("position_ticket", "position_id", "position_by_id"):
-        value = row.get(key)
-        if value in (None, ""):
-            continue
-        text = str(value).strip()
-        if text and text != "0":
-            return text
-    return None
+    position = row.get("position_ticket")
+    if position is None:
+        position = row.get("position_id")
+    ticket = validation._safe_int_ticket(position)
+    return str(ticket) if ticket is not None else None
 
 
 def _is_entry_deal_row(row: Dict[str, Any]) -> bool:
@@ -1378,6 +1375,7 @@ def trade_history(request: TradeHistoryRequest) -> Dict[str, Any]:
     Rows expose three distinct identifiers: `deal_ticket` (the unique executed
     fill), `order_ticket` (the order that produced the fill), and
     `position_ticket` (the lifecycle ID; matches `trade_get_open.position_identifier`).
+    A close-by row may also identify the opposing leg as `counter_position_ticket`.
     Deals use `fill_time` and `fill_side`; orders use `placed_time` and
     `done_time` at every detail level. Full rows add native MT5 attributes
     under `raw` without renaming canonical fields. Every response includes the

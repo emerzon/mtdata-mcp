@@ -110,6 +110,21 @@ def test_strategy_attribution_follows_position_chronology_and_reversal_boundarie
     assert reversal["deal_magic"] == 19 and reversal["attributed_magic"] == 13
 
 
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_history_never_selects_or_attributes_the_opposing_close_by_leg(detail):
+    counter = 2**64 - 1
+    rows = [
+        {"ticket": 1, "position_id": 77, "position_by_id": counter, "entry": "Out By"},
+        {"ticket": 2, "position_by_id": counter, "entry": "Out By"},
+    ]
+    assert _history(rows, position_ticket=counter, detail=detail)["items"] == []
+    missing, primary = _history(rows, detail=detail)["items"]
+    assert "position_ticket" not in missing
+    assert primary["position_ticket"] == 77
+    assert missing["counter_position_ticket"] == primary["counter_position_ticket"] == counter
+    assert account._trade_journal_position_key(rows[1]) is None
+
+
 def test_open_and_pending_magic_filter_keeps_large_identifiers_exact():
     target = 2**53 + 1
     frame = _trade_rows_to_dataframe(

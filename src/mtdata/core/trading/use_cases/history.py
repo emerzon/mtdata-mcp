@@ -824,7 +824,7 @@ def run_trade_history(  # noqa: C901
                 df = _filter_by_ticket_columns(
                     df,
                     position_ticket_value,
-                    columns=("position_id", "position_by_id"),
+                    columns=("position_id",),
                 )
                 for col, prefix in deal_enum_columns:
                     _decode_enum_column(df, col, prefix)
@@ -904,7 +904,7 @@ def run_trade_history(  # noqa: C901
                 df = _filter_by_ticket_columns(
                     df,
                     position_ticket_value,
-                    columns=("position_id", "position_by_id"),
+                    columns=("position_id",),
                 )
                 if len(df) == 0:
                     return _empty_history_message("orders")
@@ -1020,12 +1020,9 @@ def run_trade_history(  # noqa: C901
                     elif kind == "orders":
                         if "order_ticket" not in row and row.get("ticket") not in (None, ""):
                             row["order_ticket"] = row.get("ticket")
-                    if "position_ticket" not in row:
-                        position_value = row.get("position_id")
-                        if position_value in (None, ""):
-                            position_value = row.get("position_by_id")
-                        if position_value not in (None, ""):
-                            row["position_ticket"] = position_value
+                    position_value = validation._safe_int_ticket(row.get("position_id"))
+                    if position_value is not None:
+                        row["position_ticket"] = position_value
                     _attach_history_price_currency(
                         row,
                         history_kind=kind,

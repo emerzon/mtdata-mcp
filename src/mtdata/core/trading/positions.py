@@ -680,6 +680,7 @@ _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "deal_ticket",
     "order_ticket",
     "position_ticket",
+    "counter_position_ticket",
     "symbol",
     "magic",
     "deal_magic",
@@ -723,6 +724,7 @@ _TRADE_HISTORY_COMPACT_ORDER_FIELDS = (
     "done_time",
     "order_ticket",
     "position_ticket",
+    "counter_position_ticket",
     "symbol",
     "magic",
     "order_type",
@@ -843,18 +845,15 @@ def _compact_trade_history_row(
     history_kind: Optional[str],
 ) -> Dict[str, Any]:
     compact = _round_trade_money_fields(row)
+    # position_by_id identifies the opposing leg in a close-by operation.
+    compact["position_ticket"] = validation._safe_int_ticket(
+        _first_present(compact, "position_ticket", "position_id")
+    )
+    compact["counter_position_ticket"] = validation._safe_int_ticket(compact.get("position_by_id"))
     if history_kind == "orders":
         order_ticket = _first_present(compact, "order_ticket", "ticket", "order")
         if order_ticket is not None:
             compact["order_ticket"] = order_ticket
-        position_ticket = _first_present(
-            compact,
-            "position_ticket",
-            "position_id",
-            "position_by_id",
-        )
-        if position_ticket is not None:
-            compact["position_ticket"] = position_ticket
         if "time_setup" in compact:
             compact["placed_time"] = compact["time_setup"]
         if "time_done" in compact:
@@ -875,14 +874,6 @@ def _compact_trade_history_row(
         order_ticket = _first_present(compact, "order_ticket", "order")
         if order_ticket is not None:
             compact["order_ticket"] = order_ticket
-        position_ticket = _first_present(
-            compact,
-            "position_ticket",
-            "position_id",
-            "position_by_id",
-        )
-        if position_ticket is not None:
-            compact["position_ticket"] = position_ticket
         if "time" in compact:
             compact["fill_time"] = compact["time"]
         action = validation._trade_history_action(
