@@ -63,6 +63,20 @@ def test_scan_and_leaderboard_choose_winner_before_rounding(scan_prices):
     assert excluded["status"] == "no_matches"
 
 
+@pytest.mark.parametrize("detail", ["compact", "full"])
+@pytest.mark.parametrize("usable", [True, False])
+def test_scan_gap_warning_compares_raw_returned_prices_only(monkeypatch, scan_prices, detail, usable):
+    scan_prices.update(AAA=[100, 100.15], BBB=[100, 100.14999999])
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
+        {"symbol": symbol.name, "mid": 100, "usable_for_live_trading": usable}, None,
+    ))
+    for offset in (0, 1):
+        result = _get_market_scan()(limit=1, offset=offset, detail=detail)
+        assert result["data"][0]["price_change_pct"] == .15
+        warnings = " ".join(result.get("warnings", []))
+        assert ("abs_live_price_change_pct" in warnings) == (usable and offset == 0)
+
+
 def test_scan_sma_filter_compares_unrounded_average(scan_prices):
     scan_prices["AAA"] = [100.0000001, 100, 100.0000001]
     result = _get_market_scan()(symbols="AAA", sma_period=3, lookback=3, price_vs_sma="above")

@@ -798,24 +798,22 @@ def _attach_market_scan_rank_gap_warning(
     rank_by = str(payload.get("rank_by") or "")
     if rank_by not in {"price_change_pct", "abs_price_change_pct"}:
         return
-    max_gap = 0.0
     for row in rows:
-        close = _market_scan_float(row.get("close"))
-        mid = _market_scan_float(row.get("mid"))
-        if mid is None:
-            bid = _market_scan_float(row.get("bid"))
-            ask = _market_scan_float(row.get("ask"))
-            if bid is not None and ask is not None:
-                mid = (bid + ask) / 2.0
-        if close is None or mid is None or mid <= 0:
+        if row.get("quote_usable_for_live_trading") is not True:
             continue
-        max_gap = max(max_gap, abs(close - mid) / mid)
-    if max_gap < 0.0015:
+        close = positive_quote_value(row.get("close"))
+        mid = positive_quote_value(row.get("mid"))
+        if close is None or mid is None:
+            continue
+        midpoint = Decimal(str(mid))
+        if abs(Decimal(str(close)) - midpoint) >= midpoint * Decimal("0.0015"):
+            break
+    else:
         return
     warning = (
-        "Ranking uses completed-bar close (price_change_pct). Live quotes diverge "
-        "from that close; use --rank-by abs_live_price_change_pct for executable "
-        "prices."
+        "Ranking uses completed-bar close (price_change_pct). At least one close "
+        "differs from the live midpoint by 0.15% or more. Use --rank-by "
+        "abs_live_price_change_pct to rank by midpoint moves."
     )
     existing = payload.get("warnings")
     if isinstance(existing, list):
@@ -3439,7 +3437,7 @@ def market_scan(  # noqa: C901
                 rsi_below=rsi_below,
             )
             total_matches = len(matched_rows)
-            limited_rows = matched_rows[offset_value : offset_value + limit_value]
+            page_rows = matched_rows[offset_value : offset_value + limit_value]
             freshness_cut = _metric_cut_for_freshness(
                 matched_rows,
                 offset_value + limit_value,
@@ -3448,7 +3446,7 @@ def market_scan(  # noqa: C901
                 ascending=effective_rank_order == "asc",
             )
 
-            limited_rows = [_display_scan_row(row) for row in limited_rows]
+            limited_rows = [_display_scan_row(row) for row in page_rows]
             full_headers = [
                 "symbol",
                 "group",
@@ -3737,7 +3735,7 @@ def market_scan(  # noqa: C901
                     + "."
                 )
             out.update(freshness_summary)
-            _attach_market_scan_rank_gap_warning(out, table_payload["rows"])
+            _attach_market_scan_rank_gap_warning(out, page_rows)
             units = _market_scan_units_for_rows(table_payload["rows"])
             if units:
                 out["units"] = units
