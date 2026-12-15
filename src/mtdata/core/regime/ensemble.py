@@ -479,7 +479,7 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         summary = {
             "lookback": int(n_summary),
             "last_state": int(ensemble_state[-1])
-            if len(ensemble_state)
+            if len(ensemble_state) and valid_ensemble_mask[-1]
             else None,
             "state_shares": shares,
             "mean_agreement": mean_agreement,

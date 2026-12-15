@@ -792,6 +792,7 @@ def _consolidate_payload(  # noqa: C901
             # Fallback if creation failed
             return payload
 
+        last_index = len(times) - 1
         filtered_entries = []
         for idx, state in enumerate(states):
             try:
@@ -839,7 +840,8 @@ def _consolidate_payload(  # noqa: C901
 
                 # Check change (state change)
                 # For BOCPD, 's' changes exactly at CP.
-                if s != curr_state and curr_count > 0:
+                gap = i > 0 and original_indices[i] != original_indices[i - 1] + 1
+                if (gap or s != curr_state) and curr_count > 0:
                     # close segment
                     segment = {
                         "start": curr_start,
@@ -1001,7 +1003,8 @@ def _consolidate_payload(  # noqa: C901
         current_regime = None
         transition_summary = None
         regime_context = None
-        if final_segments:
+        latest_observed = bool(original_indices and original_indices[-1] == last_index)
+        if final_segments and latest_observed:
             last_seg = final_segments[-1]
             if method == "bocpd":
                 recent_change_points_count = summary.get(
@@ -1157,7 +1160,10 @@ def _consolidate_payload(  # noqa: C901
                         "scale_note": "Percent values use 1.0 = 1%.",
                     },
                 )
-        elif output_mode == "compact":
+        elif (
+            output_mode == "compact" and latest_observed and len(segments) >= 2
+            and segments[-1]["start_index"] == segments[-2]["end_index"] + 1
+        ):
             last_transition = _last_regime_transition(final_segments)
             if last_transition:
                 new_payload["last_transition"] = last_transition

@@ -5,6 +5,7 @@ from mtdata.core.regime.ensemble import (
     _aggregate_precomputed_ensemble,
     _align_states_to_return_centroids,
 )
+from mtdata.core.regime.payload import _consolidate_payload
 from mtdata.core.regime.smoothing import _confirm_state_changes_causally
 
 
@@ -70,3 +71,18 @@ def test_unobserved_bars_break_pending_confirmation_and_are_not_transitions():
 def test_ensemble_does_not_join_votes_across_an_unobserved_bar():
     result = _aggregate({"state": [0, 1, -1, 1]}, minimum=2, values=(-1, 1, -1, 1))
     assert result["series"]["state"] == [0, 0, -1, 0]
+
+
+@pytest.mark.parametrize("latest", [0, 1, -1])
+def test_missing_states_split_regimes_and_cannot_supply_a_current_label(latest):
+    result = _consolidate_payload(
+        {"times": ["a", "b", "c", "d"], "state": [0, 0, -1, latest]},
+        "ensemble", "compact",
+    )
+    assert "last_transition" not in result
+    if latest == -1:
+        assert "current_regime" not in result
+        assert result["regimes"][-1]["end"] == "b"
+    else:
+        assert result["current_regime"]["since"] == "d"
+        assert [row["bars"] for row in result["regimes"]] == [2, 1]
