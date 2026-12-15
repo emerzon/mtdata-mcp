@@ -23,6 +23,7 @@ from mtdata.shared.execution_logging import (
     log_operation_finish,
     log_operation_start,
 )
+from mtdata.utils.coercion import exact_integer
 
 
 def _run_trade_close_once(  # noqa: C901
@@ -189,25 +190,33 @@ def _run_trade_close_once(  # noqa: C901
         for key in keys:
             try:
                 if result.get(key) is not None:
-                    return max(0, int(result[key]))
-            except (TypeError, ValueError):
-                continue
+                    return max(0, exact_integer(result[key]))
+            except ValueError:
+                return 0
         return 0
 
     def _combine_exposure_legs(
         position_result: Dict[str, Any],
         pending_result: Dict[str, Any],
     ) -> Dict[str, Any]:
-        position_error = str(position_result.get("error") or "").strip()
-        pending_error = str(pending_result.get("error") or "").strip()
+        def _leg_failed(leg: Dict[str, Any]) -> bool:
+            return bool(
+                str(leg.get("error") or "").strip()
+                or leg.get("success", True) is not True
+                or leg.get("partial_failure")
+                or leg.get("ambiguous")
+            )
+
+        position_error = _leg_failed(position_result)
+        pending_error = _leg_failed(pending_result)
         matched_positions_count = _leg_count(
             position_result, "matched_count", "closed_count"
         )
         matched_pending_count = _leg_count(
             pending_result, "matched_pending_count", "cancelled_count"
         )
-        closed_count = 0 if request.dry_run else matched_positions_count
-        cancelled_count = 0 if request.dry_run else matched_pending_count
+        closed_count = 0 if request.dry_run else _leg_count(position_result, "closed_count")
+        cancelled_count = 0 if request.dry_run else _leg_count(pending_result, "cancelled_count")
         failed_legs = [
             name
             for name, error in (
@@ -228,7 +237,7 @@ def _run_trade_close_once(  # noqa: C901
                 "positions": "error" if position_error else "ok",
                 "pending_orders": "error" if pending_error else "ok",
             },
-            "partial_failure": len(failed_legs) == 1,
+            "partial_failure": len(failed_legs) == 1 or bool(failed_legs and (closed_count or cancelled_count)),
             "failed_legs": failed_legs,
         }
         if request.dry_run:
@@ -238,7 +247,7 @@ def _run_trade_close_once(  # noqa: C901
             out["would_cancel_pending_orders"] = matched_pending_count
             out["would_cancel_pending_order"] = matched_pending_count > 0
             out["actionability"] = "preview_only"
-            child_preview_ok = True
+            child_preview_ok = not failed_legs
             for child in (position_result, pending_result):
                 if isinstance(child, dict) and child.get("preview_ok") is False:
                     child_preview_ok = False
@@ -256,13 +265,13 @@ def _run_trade_close_once(  # noqa: C901
             if request.dry_run
             else closed_count + cancelled_count
         )
-        if not failed_legs and affected_count == 0:
+        if out["success"] and affected_count == 0:
             out["no_action"] = True
             out["message"] = "No matching open positions or pending orders."
         elif failed_legs:
             out["error_code"] = (
                 "all_exposure_partial_failure"
-                if len(failed_legs) == 1
+                if out["partial_failure"]
                 else "all_exposure_failed"
             )
             out["error"] = "All-exposure operation failed for: " + ", ".join(

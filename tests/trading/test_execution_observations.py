@@ -4,6 +4,8 @@ from unittest.mock import Mock
 import pytest
 
 from mtdata.core.trading import comments, common, execution, orders, validation
+from mtdata.core.trading.requests import TradeCloseRequest
+from mtdata.core.trading.use_cases.close import _run_trade_close_once
 
 
 @pytest.mark.parametrize("code", [10009.1, "10009.000000000000000001", float("inf"), True, None])
@@ -74,3 +76,23 @@ def test_ambiguous_close_and_place_replies_require_reconciliation(retcode):
     for result in (close, failure):
         assert result["error_code"] == "order_send_ambiguous"
         assert result["ambiguous"] is True
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_actions(dry_run):
+    result = _run_trade_close_once(
+        TradeCloseRequest(
+            magic=3, target="all_exposure", dry_run=dry_run, confirm_close_all=True, detail="full",
+        ),
+        close_positions=lambda **kw: {
+            "matched_count": 3, "closed_count": 1, "success": False, "partial_failure": True,
+        },
+        cancel_pending=lambda **kw: {"success": True, "matched_pending_count": 1, "cancelled_count": 1},
+    )
+    assert result["success"] is False
+    assert result["failed_legs"] == ["positions"]
+    assert result["partial_failure"] is True
+    assert result["closed_count"] == result["cancelled_count"] == (0 if dry_run else 1)
+    if dry_run:
+        assert result["matched_positions_count"] == 3
+        assert result["preview_ok"] is False
