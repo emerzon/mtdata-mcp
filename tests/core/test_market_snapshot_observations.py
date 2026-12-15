@@ -31,3 +31,15 @@ def test_snapshot_does_not_promote_failed_sections(monkeypatch):
     assert "forecast=" not in result["summary"] and "mid=" not in result["summary"]
     assert snapshot._compact_quote(sections["quote"])["success"] is False
     assert _compose(monkeypatch, sections, detail="full")["forecast"]["success"] is False
+
+
+@pytest.mark.parametrize("sections, horizon, code", [
+    ("all,typo", 1, "invalid_parameter"),
+    ("forecast", 1.9, "market_snapshot_invalid_horizon"),
+    ("forecast", True, "market_snapshot_invalid_horizon"),
+    ("forecast", float("inf"), "market_snapshot_invalid_horizon"),
+])
+def test_snapshot_validates_entire_request_before_broker_access(monkeypatch, sections, horizon, code):
+    monkeypatch.setattr(snapshot, "_preflight_snapshot_symbol", lambda *_: pytest.fail("unexpected preflight"))
+    result = snapshot.market_snapshot.__wrapped__(symbol="TEST", sections=sections, horizon=horizon)
+    assert result["error_code"] == code

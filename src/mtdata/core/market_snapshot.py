@@ -30,6 +30,7 @@ from .tool_calling import call_tool_sync_structured
 logger = logging.getLogger(__name__)
 
 _DEFAULT_SECTIONS = ("quote", "status", "levels", "patterns")
+_DEFAULT_FORECAST_HORIZON = 8
 _SNAPSHOT_PATTERN_LAST_N_BARS = 3
 _VALID_SECTIONS = frozenset(
     {
@@ -52,15 +53,15 @@ def _parse_snapshot_sections(value: Optional[str]) -> tuple[str, ...]:
         item = part.strip().lower()
         if not item:
             continue
-        if item == "all":
-            return tuple(sorted(_VALID_SECTIONS))
-        if item not in _VALID_SECTIONS:
+        if item != "all" and item not in _VALID_SECTIONS:
             raise ValueError(
                 "sections must contain only: "
                 + ", ".join(sorted(_VALID_SECTIONS))
             )
         if item not in sections:
             sections.append(item)
+    if "all" in sections:
+        return tuple(sorted(_VALID_SECTIONS))
     return tuple(sections or _DEFAULT_SECTIONS)
 
 
@@ -972,7 +973,7 @@ def market_snapshot(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
     sections: Optional[str] = None,
-    horizon: Annotated[int, Field(ge=1)] = 8,
+    horizon: Annotated[int, Field(ge=1)] = _DEFAULT_FORECAST_HORIZON,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
     """Return a unified pre-trade market snapshot with selectable analysis sections.
@@ -1022,13 +1023,17 @@ def market_snapshot(
                 example="--sections quote,status,levels",
             )
         detail_mode = str(detail or "compact").strip().lower()
-        if "forecast" in selected and not 1 <= int(horizon) <= MAX_FORECAST_HORIZON:
+        forecast_steps = _coerce_float(horizon)
+        if "forecast" in selected and (
+            isinstance(horizon, bool) or forecast_steps is None
+            or not forecast_steps.is_integer() or not 1 <= forecast_steps <= MAX_FORECAST_HORIZON
+        ):
             return build_error_payload(
                 "horizon must be between 1 and "
                 f"{MAX_FORECAST_HORIZON} when the forecast section is requested.",
                 code="market_snapshot_invalid_horizon",
                 operation="market_snapshot",
-                details={"horizon": horizon, "sections": list(selected)},
+                details={"horizon": horizon if forecast_steps is not None else str(horizon), "sections": list(selected)},
             )
         try:
             normalized_symbol = normalize_required_symbol(symbol)
@@ -1059,7 +1064,7 @@ def market_snapshot(
                 name,
                 resolved_symbol,
                 str(timeframe),
-                int(horizon),
+                int(forecast_steps) if "forecast" in selected else _DEFAULT_FORECAST_HORIZON,
                 detail_mode,
             )
             for name in run_order
