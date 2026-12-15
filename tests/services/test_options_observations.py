@@ -35,3 +35,28 @@ def test_tradier_expiration_calendar_omits_invalid_dates_and_duplicates():
     assert options._extract_tradier_expiration_dates({"expirations": {"date": dates}}) == [
         "2026-01-16", "2026-02-20",
     ]
+
+
+def _yahoo_chain(monkeypatch, slices, spot=100):
+    monkeypatch.setattr(options, "_fetch_yahoo_options_payload", lambda *_: {
+        "expirationDates": [1700000000], "quote": {"regularMarketPrice": spot}, "options": slices,
+    })
+    return options._get_yahoo_options_chain(
+        symbol="AAPL", expiration="2023-11-14", option_type="call",
+        min_open_interest=0, min_volume=0, limit=10, offset=0,
+    )
+
+
+def test_provider_slice_and_individual_contracts_must_match_selected_expiration(monkeypatch):
+    other = {"expirationDate": 1700100000, "calls": [{"strike": 80}]}
+    assert _yahoo_chain(monkeypatch, [other])["error_code"] == "chain_expiration_mismatch"
+    wanted = {"expirationDate": 1700000000, "calls": [
+        {"strike": 90, "expiration": 1700100000}, {"strike": 100, "expiration": 1700000000},
+    ]}
+    result = _yahoo_chain(monkeypatch, [other, wanted])
+    assert [row["strike"] for row in result["options"]] == [100]
+    contracts = options._normalize_tradier_options(
+        [{"option_type": "call", "strike": 90, "expiration_date": "2023-11-15"}],
+        option_type="call", min_open_interest=0, min_volume=0, underlying_price=100, expiration="2023-11-14",
+    )
+    assert contracts == []

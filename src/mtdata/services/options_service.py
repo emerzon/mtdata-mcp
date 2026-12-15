@@ -622,6 +622,14 @@ def _epoch_to_ymd(epoch: int) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
+def _matches_expiration(value: Any, selected: str) -> bool:
+    """Omitted expiry inherits the requested slice; explicit dates must agree."""
+    if value in (None, "") or str(value).strip() == selected:
+        return True
+    epoch = _finite_option_quote(value)
+    return bool(epoch and 0 < epoch < 1e11 and epoch.is_integer() and _epoch_to_ymd(int(epoch)) == selected)
+
+
 def _us_equity_option_expiration_is_live(
     expiration: str,
     *,
@@ -1606,6 +1614,7 @@ def _normalize_tradier_options(
     min_volume: int,
     underlying_price: Any,
     underlier: Optional[str] = None,
+    expiration: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     try:
@@ -1614,6 +1623,8 @@ def _normalize_tradier_options(
         underlying = float("nan")
     observed_epoch = float(_time.time())
     for row in rows:
+        if expiration and not _matches_expiration(row.get("expiration_date"), expiration):
+            continue
         side = _tradier_option_side(row)
         if side not in {"call", "put"}:
             continue
@@ -2101,6 +2112,7 @@ def _get_tradier_options_chain(
         min_volume=min_volume,
         underlying_price=underlying_price,
         underlier=symbol_norm,
+        expiration=chosen_expiry,
     )
     available, normalized, extra_filters = _select_option_page(
         available,
@@ -2219,7 +2231,19 @@ def _get_yahoo_options_chain(
     options_arr = payload.get("options", [])
     if not isinstance(options_arr, list) or not options_arr:
         return {"error": f"No options chain returned for {symbol_norm} @ {chosen_expiry_ymd}"}
-    chain = options_arr[0] if isinstance(options_arr[0], dict) else {}
+    chain = next((
+        item for item in options_arr
+        if isinstance(item, dict)
+        and (len(options_arr) == 1 or item.get("expirationDate") not in (None, ""))
+        and _matches_expiration(item.get("expirationDate"), chosen_expiry_ymd)
+    ), None)
+    if chain is None:
+        return {
+            "success": False,
+            "error_code": "chain_expiration_mismatch",
+            "error": f"No returned option chain matches {chosen_expiry_ymd}.",
+            "expiration": chosen_expiry_ymd,
+        }
     calls_raw = chain.get("calls", []) if isinstance(chain, dict) else []
     puts_raw = chain.get("puts", []) if isinstance(chain, dict) else []
     calls_raw = calls_raw if isinstance(calls_raw, list) else []
@@ -2229,7 +2253,7 @@ def _get_yahoo_options_chain(
     def _norm(rows: List[Dict[str, Any]], side: str) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         for row in rows:
-            if not isinstance(row, dict):
+            if not isinstance(row, dict) or not _matches_expiration(row.get("expiration"), chosen_expiry_ymd):
                 continue
             oi = max(0, _to_numeric(row.get("openInterest"), int, 0, field_name="openInterest"))
             vol = max(0, _to_numeric(row.get("volume"), int, 0, field_name="volume"))
