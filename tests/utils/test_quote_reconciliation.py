@@ -16,6 +16,16 @@ def test_adjacent_quote_milliseconds_are_ordered_without_a_source_conflict(delta
     assert "quote_source_conflict" not in metadata
 
 
+def test_stream_selection_ignores_rows_beyond_the_requested_clock_window():
+    now = 1_700_000_100
+    cached = {"time": now - 1, "bid": 100, "ask": 101}
+    current = {"time": now, "bid": 102, "ask": 103}
+    future = {"time": now + 60, "bid": 120, "ask": 121}
+    gateway = SimpleNamespace(COPY_TICKS_ALL=0, copy_ticks_range=lambda *_: [future, current])
+    selected, _ = resolve_quote_tick(gateway, "BTCUSD", cached, now_epoch=now)
+    assert selected is current
+
+
 @pytest.mark.parametrize("flags", [2, 4])
 @pytest.mark.parametrize("point", [0.00001, None])
 def test_one_sided_flag_does_not_hide_disagreement_on_both_sides(flags, point):

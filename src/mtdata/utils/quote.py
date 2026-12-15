@@ -487,6 +487,8 @@ def _latest_stream_ticks(
         return None, None
     if rows is None:
         return None, None
+    start_epoch = start.timestamp()
+    end_epoch = min(end.timestamp(), now_epoch + TICK_FUTURE_TOLERANCE_SECONDS)
     try:
         latest_tick = None
         latest_tick_key = (float("-inf"), -1)
@@ -494,7 +496,7 @@ def _latest_stream_ticks(
         latest_two_sided_key = (float("-inf"), -1)
         for index, row in enumerate(rows):
             epoch = tick_epoch(row)
-            if epoch is None:
+            if epoch is None or not start_epoch <= epoch <= end_epoch:
                 continue
             key = (float(epoch), index)
             if key >= latest_tick_key:
