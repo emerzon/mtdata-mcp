@@ -357,6 +357,21 @@ class TestRunSingleTimeframe:
         assert mock_bi.call_args.kwargs["denoise"] == denoise_spec
 
     @patch("mtdata.forecast.methods.analog.build_index")
+    def test_index_match_dates_are_already_utc(self, mock_bi):
+        idx = _make_mock_index()
+        idx.get_match_times.return_value = np.array([1_704_110_400.0])
+        mock_bi.return_value = idx
+        with (
+            patch("mtdata.utils.mt5._valid_cached_timestamp_mode", return_value="server_clock"),
+            patch("mtdata.utils.mt5._server_epoch_to_utc", side_effect=lambda epoch: epoch - 7200),
+        ):
+            _, meta = self.m._run_single_timeframe(
+                "EURUSD", "H1", 10, {"window_size": 64, "top_k": 1},
+                query_vector=np.linspace(100, 110, 64),
+            )
+        assert meta[0]["date"] == 1_704_110_400.0
+
+    @patch("mtdata.forecast.methods.analog.build_index")
     def test_prefetched_history_is_forwarded_to_index_build(self, mock_bi):
         mock_bi.return_value = _make_mock_index()
         history_df = pd.DataFrame(

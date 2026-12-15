@@ -7,7 +7,6 @@ import pandas as pd
 
 from ...utils.denoise import is_close_based_denoise_column
 from ...utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
-from ...utils.mt5 import _mt5_epoch_to_utc
 from ...utils.time import coerce_time_epoch_seconds
 from ..common import empirical_interval_support
 from ..forecast_registry import ForecastRegistry
@@ -848,10 +847,10 @@ class AnalogMethod(ForecastMethod):
                     projection_mode=projection_mode,
                 )
                 t_arr = idx.get_match_times(int(cand_idx), include_future=False)
-                t_start = t_arr[0] if len(t_arr) > 0 else 0
                 meta_obj = {
                     "score": float(score),
-                    "date": _mt5_epoch_to_utc(float(t_start)),
+                    # PatternIndex stores UTC seconds for both supplied and fetched histories.
+                    "date": float(t_arr[0]) if len(t_arr) else None,
                     "index": int(cand_idx),
                     "symbol": str(idx.get_match_symbol(int(cand_idx))),
                     "scale_factor": float(scale_factor),
