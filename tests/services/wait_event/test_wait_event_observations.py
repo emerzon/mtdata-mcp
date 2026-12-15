@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.use_cases import run_wait_event
-from mtdata.core.data.wait_events import loop, market, ticks
+from mtdata.core.data.wait_events import account, loop, market, ticks
 
 
 @pytest.mark.parametrize("fields", [
@@ -193,3 +194,18 @@ def test_unavailable_positions_cannot_infer_a_close(failure, during_setup):
     )
     assert "open positions" in result["error"]
     assert not result.get("matched_event")
+
+
+@pytest.mark.parametrize("volume", [None, True, -1, 0, float("nan")])
+def test_unobserved_fill_cannot_complete_an_order_or_replace_the_actual_fill(volume):
+    gateway = SimpleNamespace(DEAL_ENTRY_IN=0)
+    spec = {"type": "order_filled", "order_ticket": 77}
+    row = {"ticket": 10, "order": 77, "entry": 0, "volume": volume}
+    snapshot = {"orders": [{"ticket": 77, "volume_initial": 1}], "history_deals": [row]}
+    account._update_order_filled_snapshot_state(snapshot=snapshot, history_state={}, gateway=gateway)
+    assert account._evaluate_order_filled_event(spec, snapshot, gateway=gateway) is None
+    snapshot["history_deals"].insert(0, {**row, "ticket": 9, "volume": 1})
+    account._update_order_filled_snapshot_state(snapshot=snapshot, history_state={}, gateway=gateway)
+    match = account._evaluate_order_filled_event(spec, snapshot, gateway=gateway)
+    assert match["observed"]["ticket"] == 9
+    assert match["observed"]["filled_volume"] == 1

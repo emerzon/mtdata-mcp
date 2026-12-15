@@ -218,10 +218,10 @@ def _update_order_filled_snapshot_state(
         order_ticket = _account_order_ticket(row)
         if order_ticket is None:
             continue
-        last_row_by_order_ticket[order_ticket] = row
         fill_volume = _order_fill_volume(row)
         if fill_volume is None:
             continue
+        last_row_by_order_ticket[order_ticket] = row
         filled_volume_by_order_ticket[order_ticket] = _accumulate_filled_volume(
             filled_volume_by_order_ticket.get(order_ticket),
             fill_volume,
@@ -322,7 +322,7 @@ def _evaluate_order_filled_event(
     candidate_order_tickets: List[int] = []
     seen_tickets: set[int] = set()
     for row in snapshot.get("history_deals", []):
-        if not _is_deal_entry_in(row, gateway=gateway):
+        if not _is_deal_entry_in(row, gateway=gateway) or _order_fill_volume(row) is None:
             continue
         if not _matches_account_filters(row, spec, gateway=gateway):
             continue
@@ -337,10 +337,9 @@ def _evaluate_order_filled_event(
                 target_volume_by_order_ticket=target_volume_by_order_ticket,
             )
         target_volume = _finite_number(target_volume_by_order_ticket.get(order_ticket))
-        filled_volume = _finite_number(filled_volume_by_order_ticket.get(order_ticket))
         # Known target volume means "order_filled" now represents the cumulative fill
         # reaching the full requested size, so earlier partials must not match yet.
-        if target_volume is None or target_volume <= 0.0 or filled_volume is None:
+        if target_volume is None or target_volume <= 0.0:
             return _format_order_filled_match(
                 row,
                 gateway=gateway,
@@ -671,9 +670,7 @@ def _snapshot_position_tickets(rows: List[Any]) -> set[int]:
 
 def _order_fill_volume(row: Any) -> Optional[float]:
     volume = _row_float(row, "volume")
-    if volume is None:
-        return None
-    return abs(volume)
+    return volume if volume is not None and volume > 0 else None
 
 def _order_target_volume(row: Any, *, filled_volume: float) -> Optional[float]:
     initial_volume = _row_float(row, "volume_initial")
