@@ -50,7 +50,7 @@ from mtdata.shared.symbol_catalog import (
     market_watch_visibility,
 )
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
-from mtdata.utils.coercion import exact_integer
+from mtdata.utils.coercion import coerce_optional_bool, exact_integer
 from mtdata.utils.symbol import symbol_suggestions_from_gateway
 
 from ...shared.constants import (
@@ -300,15 +300,6 @@ def _copy_symbol_describe_field(
         return False
     out[field] = value
     return True
-
-def _normalize_spread_float_field(payload: Dict[str, Any]) -> None:
-    if "spread_float" not in payload:
-        return
-    value = payload.pop("spread_float")
-    if isinstance(value, bool):
-        payload["spread_is_floating"] = value
-    elif value is not None:
-        payload["spread_is_floating"] = bool(value)
 
 def _apply_raw_margin_fields(payload: Dict[str, Any], symbol_data: Dict[str, Any]) -> None:
     raw_margin_fields = {
@@ -617,9 +608,9 @@ def symbols_list(  # noqa: C901
                     value = _symbol_list_optional_attr(symbol, attr)
                     if value is not None:
                         row[attr] = value
-                spread_is_floating = _symbol_list_optional_attr(symbol, "spread_float")
+                spread_is_floating = coerce_optional_bool(_symbol_list_optional_attr(symbol, "spread_float"))
                 if spread_is_floating is not None:
-                    row["spread_is_floating"] = bool(spread_is_floating)
+                    row["spread_is_floating"] = spread_is_floating
                 _add_symbol_currency_diagnostics(row)
                 _apply_symbol_currency_diagnostics(row)
                 symbol_list.append(row)
@@ -1386,7 +1377,9 @@ def symbols_describe(  # noqa: C901
                 if field in symbol_data:
                     symbol_data[field] = _market_scan_round(symbol_data[field], digits=digits)
 
-            _normalize_spread_float_field(symbol_data)
+            spread_is_floating = coerce_optional_bool(symbol_data.pop("spread_float", None))
+            if spread_is_floating is not None:
+                symbol_data["spread_is_floating"] = spread_is_floating
             _add_symbol_currency_diagnostics(symbol_data)
             detail_mode = normalize_output_detail(contract.detail, default="compact")
             if detail_mode == "summary":

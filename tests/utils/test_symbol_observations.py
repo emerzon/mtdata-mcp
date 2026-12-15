@@ -107,3 +107,21 @@ def test_group_paths_and_descriptions_are_not_collapsed_as_currency_pairs(group)
     matches = _list([symbol], search_term="stock/tech", search_mode="group")
     assert matches["data"][0]["symbol"] == "Example"
     assert _list([symbol], search_term="Oil/Gas", search_mode="description")["count"] == 1
+
+
+def _describe(info, *, tick=None, detail="full"):
+    with (
+        patch.object(catalog, "create_mt5_gateway") as create,
+        patch.object(catalog, "_ensure_symbol_ready"),
+        patch.object(catalog, "resolve_broker_symbol_name", return_value=info.name),
+        patch.object(catalog, "resolve_quote_tick", return_value=(tick, {})),
+    ):
+        create.return_value.symbol_info.return_value = info
+        return unwrap(catalog.symbols_describe)(info.name, detail=detail)["details"]
+
+
+@pytest.mark.parametrize("flag,expected", [(0, False), (1, True), (2, None), ("false", None), (float("nan"), None)])
+def test_catalog_and_description_require_binary_spread_flags(flag, expected):
+    info = _symbol("GBPUSD", spread_float=flag)
+    for row in (_list([info], detail="full")["data"][0], _describe(info)):
+        assert row.get("spread_is_floating") is expected
