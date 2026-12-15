@@ -100,6 +100,20 @@ def test_compute_volume_profile_expands_value_area_ties_deterministically():
     assert level_shares == {"POC": 0.5, "VAH": 0.2, "VAL": 0.2}
 
 
+def test_poc_tie_break_uses_the_unrounded_bucket_center():
+    profile = compute_volume_profile(
+        [{"last": 101}, {"last": 102}],
+        VolumeProfileConfig(
+            price_source="last", bucket_size=1, price_digits=0,
+            reference_price=102.4, value_area_fraction=0.5,
+        ),
+    )
+    assert profile["poc"]["bucket_index"] == 1
+    assert profile["value_area"]["bucket_indexes"] == [1]
+    assert profile["val"]["price"] == 102
+    assert profile["vah"]["price"] == 103
+
+
 def test_compute_volume_profile_expands_across_empty_price_buckets():
     rows = [
         {"last": 10.0, "real_volume": 10},

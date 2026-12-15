@@ -179,7 +179,7 @@ def compute_volume_profile(
             "error": "No volume-profile buckets could be built.",
             "code": "volume_profile_no_buckets",
         }
-    buckets = _bucket_rows(buckets_by_index, bucket_size, cfg.price_digits)
+    buckets = _bucket_rows(buckets_by_index, bucket_size)
     poc_bucket = _select_poc_bucket(buckets, price_values, weights, cfg.reference_price)
     value_area = _compute_value_area(
         buckets,
@@ -187,6 +187,12 @@ def compute_volume_profile(
         cfg.value_area_fraction,
     )
     levels = _build_level_rows(poc_bucket, value_area, cfg.price_digits)
+    # Rounding a half-tick center can collapse adjacent bins. Only apply
+    # symbol display precision after selecting the POC and value area.
+    if cfg.price_digits is not None:
+        for bucket in buckets:
+            for key in ("price_low", "price_high", "price"):
+                bucket[key] = _round_price(bucket[key], cfg.price_digits)
     populated_bucket_count = len(buckets)
     bucket_count = (
         max(int(bucket["index"]) for bucket in buckets)
@@ -500,7 +506,6 @@ def _bucket_index(price: float, anchor: float, bucket_size: float) -> int:
 def _bucket_rows(
     buckets_by_index: Dict[int, Dict[str, float]],
     bucket_size: float,
-    digits: Optional[int],
 ) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     total_volume = sum(bucket["volume"] for bucket in buckets_by_index.values())
@@ -513,9 +518,9 @@ def _bucket_rows(
         rows.append(
             {
                 "index": int(index),
-                "price_low": _round_price(low, digits),
-                "price_high": _round_price(high, digits),
-                "price": _round_price(center, digits),
+                "price_low": low,
+                "price_high": high,
+                "price": center,
                 "volume": volume,
                 "volume_share": float(volume / total_volume) if total_volume > 0.0 else 0.0,
                 "tick_count": int(bucket["ticks"]),
