@@ -272,7 +272,10 @@ def test_ewma_evidence_binds_the_exact_trailing_rows_and_return_pairs() -> None:
     evidence = result["input_evidence"]
     tail = frame.iloc[-20:]
     timestamps = tail["time"].to_numpy(dtype=float)
-    returns = np.diff(np.log(tail["close"].to_numpy(dtype=float)))
+    # The digest covers the exact float bytes. These tiny adjacent moves
+    # use log1p; subtracting rounded log prices loses significant bits.
+    closes = tail["close"].to_numpy(dtype=float)
+    returns = np.log1p(np.diff(closes) / closes[:-1])
     source_context = {
         "method": "ewma",
         "timeframe": "H1",
