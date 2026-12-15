@@ -266,6 +266,10 @@ export type ParamDef = {
   type: string
   default?: unknown
   description?: string
+  choices?: string[]
+  required?: boolean
+  minimum?: number
+  maximum?: number
 }
 
 export type MethodInfo = {

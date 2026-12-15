@@ -11,6 +11,7 @@ vi.mock('react-dom', () => ({ createPortal: (children: ReactNode) => children })
 function renderModal(value: DenoiseSpecUI, methods?: DenoiseMethodInfo[]): string {
   vi.stubGlobal('document', { getElementById: () => null, body: {} })
   const client = new QueryClient()
+  client.setQueryData(['wavelets'], { available: true, wavelets: ['db4', 'sym5'] })
   if (methods) client.setQueryData(denoiseMethodsQuery.queryKey, { methods })
   try {
     return renderToStaticMarkup(createElement(QueryClientProvider, { client },
@@ -56,5 +57,27 @@ describe('DenoiseModal metadata readiness', () => {
     const markup = renderModal({ method: 'vmd', causality: 'zero_phase' }, [])
     expect(markup).toContain('This method is unavailable')
     expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Apply<\/button>/)
+  })
+
+  it('uses the wavelet catalog and server threshold choices for wavelet packets', () => {
+    const markup = renderModal({ method: 'wavelet_packet' }, [{
+      method: 'wavelet_packet', available: true, description: '', supports_causal: false, params: [
+        { name: 'wavelet', type: 'string', default: 'db4' },
+        { name: 'mode', type: 'string', default: 'soft', choices: ['soft', 'hard', 'garrote'] },
+      ],
+    }])
+    expect(markup).toContain('value="sym5"')
+    expect(markup).toContain('value="garrote"')
+  })
+
+  it('requires a valid STL period before enabling Apply', () => {
+    const stl = { method: 'stl', available: true, description: '', supports_causal: false, params: [
+      { name: 'period', type: 'integer', required: true, minimum: 2 },
+    ] }
+    const markup = renderModal({ method: 'stl' }, [stl])
+    expect(markup).toContain('Required')
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Apply<\/button>/)
+    expect(renderModal({ method: 'stl', params: { period: 12 } }, [stl]))
+      .toMatch(/<button(?:(?!disabled)[^>])*>Apply<\/button>/)
   })
 })

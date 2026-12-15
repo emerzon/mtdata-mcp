@@ -4,8 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getWavelets } from '../api/client'
 import { denoiseMethodsQuery } from '../api/queries'
 import type { DenoiseSpecUI, ParamDef } from '../types'
-import { defaultDenoiseCausality, denoiseCausalities } from '../lib/denoiseSpec'
-import { coerceParamValue } from '../lib/toolCatalog'
+import { defaultDenoiseCausality, denoiseCausalities, denoiseParamText, parseDenoiseParams } from '../lib/denoiseSpec'
 import { useEscapeKey } from '../lib/useEscapeKey'
 
 type Props = {
@@ -42,7 +41,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
     [selectedMeta]
   )
 
-  const waveletEnabled = method === 'wavelet'
+  const waveletEnabled = paramDefs.some(p => p.name === 'wavelet')
   const { data: wv } = useQuery({
     queryKey: ['wavelets'],
     queryFn: getWavelets,
@@ -75,7 +74,8 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
   const causality = explicitMode ?? defaultDenoiseCausality(selectedMeta)
   const incompatibleMode = Boolean(causality && !modes.includes(causality))
   const unavailable = Boolean(methodData && method && !selectedMeta)
-  const canApply = Boolean(method && causality && !incompatibleMode && !unavailable)
+  const parsed = parseDenoiseParams(params, paramDefs)
+  const canApply = Boolean(method && causality && !incompatibleMode && !unavailable && !Object.keys(parsed.errors).length)
 
   const apply = () => {
     if (!method) {
@@ -87,7 +87,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
     const cols = columns?.split(',').map(c => c.trim()).filter(Boolean)
     onApply({
       method,
-      params,
+      params: parsed.params,
       columns: cols?.length ? cols : undefined,
       when,
       causality,
@@ -203,58 +203,28 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
               {paramDefs.length > 0 && (
                 <div className="grid grid-cols-2 gap-3">
                   {paramDefs.map(p => {
-                    if (waveletEnabled && p.name === 'wavelet') {
-                      return (
-                        <label key={p.name} className="flex flex-col gap-1" title={p.description || ''}>
-                          <span className="label">wavelet</span>
-                          <select
-                            className="select"
-                            value={(params?.wavelet as string) ?? ''}
-                            onChange={e => setParams({ ...params, wavelet: e.target.value })}
-                          >
-                            <option value="">db4 (default)</option>
-                            {wavelets.map(w => (
-                              <option key={w} value={w}>
-                                {w}
-                              </option>
-                            ))}
-                          </select>
-                          {p.description && <span className="text-xs text-slate-400">{p.description}</span>}
-                        </label>
-                      )
-                    }
-                    if (waveletEnabled && p.name === 'mode') {
-                      return (
-                        <label key={p.name} className="flex flex-col gap-1" title={p.description || ''}>
-                          <span className="label">mode</span>
-                          <select
-                            className="select"
-                            value={(params?.mode as string) ?? 'soft'}
-                            onChange={e => setParams({ ...params, mode: e.target.value })}
-                          >
-                            <option value="soft">soft</option>
-                            <option value="hard">hard</option>
-                          </select>
-                          {p.description && <span className="text-xs text-slate-400">{p.description}</span>}
-                        </label>
-                      )
-                    }
+                    const choices = p.name === 'wavelet' ? wavelets : p.type === 'boolean' ? ['true', 'false'] : p.choices
+                    const text = denoiseParamText(params[p.name])
+                    const placeholder = denoiseParamText(p.default)
+                    const error = parsed.errors[p.name]
+                    const update = (next: string) => setParams(current => ({ ...current, [p.name]: next }))
                     return (
                       <label key={p.name} className="flex flex-col gap-1" title={p.description || ''}>
                         <span className="label">
-                          {p.name} {p.type && <em className="not-italic text-slate-500">({p.type})</em>}
+                          {p.name}{p.required && ' *'} {p.type && <em className="not-italic text-slate-500">({p.type})</em>}
                         </span>
-                        <input
-                          className="input"
-                          value={String(params?.[p.name] ?? '')}
-                          onChange={e =>
-                            setParams({
-                              ...params,
-                              [p.name]: coerceParamValue(e.target.value, p.type),
-                            })
-                          }
-                          placeholder={String(p.default ?? '')}
-                        />
+                        {choices?.length ? (
+                          <select className="select" value={text} onChange={e => update(e.target.value)}
+                            required={p.required} aria-invalid={Boolean(error)}>
+                            <option value="">{placeholder ? `${placeholder} (default)` : 'Select a value'}</option>
+                            {text && !choices.includes(text) && <option disabled value={text}>{text}</option>}
+                            {choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
+                          </select>
+                        ) : (
+                          <input className="input" value={text} onChange={e => update(e.target.value)}
+                            required={p.required} aria-invalid={Boolean(error)} placeholder={placeholder} />
+                        )}
+                        {error && <span className="text-xs text-amber-300">{error}</span>}
                         {p.description && <span className="text-xs text-slate-400">{p.description}</span>}
                       </label>
                     )
