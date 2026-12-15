@@ -6,7 +6,11 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-from ...forecast.requests import MAX_FORECAST_HORIZON
+from ...forecast.requests import (
+    MAX_BACKTEST_SPACING,
+    MAX_BACKTEST_STEPS,
+    MAX_FORECAST_HORIZON,
+)
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.schema import (
     DenoiseSpecInput,
@@ -100,6 +104,16 @@ _REPORT_TEMPLATE_HELP = (
     "advanced about 60-180 seconds. Broker history and enabled methods can "
     "increase these ranges; use max_runtime or section controls to bound work."
 )
+
+
+def _report_count(value: Any, key: str, maximum: int) -> int:
+    try:
+        count = int(value)
+        if not isinstance(value, bool) and (isinstance(value, str) or count == value) and 1 <= count <= maximum:
+            return count
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError(f"params.{key} must be an integer between 1 and {maximum}")
 
 
 class ReportGenerateRequest(BaseModel):
@@ -201,26 +215,27 @@ class ReportGenerateRequest(BaseModel):
         if isinstance(values, dict) and isinstance(values.get("template"), str):
             values = dict(values)
             values["template"] = values["template"].strip().lower()
-        if isinstance(values, dict) and isinstance(values.get("horizon"), bool):
-            raise ValueError("horizon must be an integer number of bars")
+        if isinstance(values, dict):
+            for key in ("horizon", "max_sections", "max_runtime"):
+                if isinstance(values.get(key), bool):
+                    raise ValueError(f"{key} must be numeric, not boolean")
         if isinstance(values, dict) and isinstance(values.get("params"), dict):
-            params_horizon = values["params"].get("horizon")
-            if params_horizon is not None:
-                try:
-                    horizon_value = int(params_horizon)
-                    valid_horizon = (
-                        not isinstance(params_horizon, bool)
-                        and (isinstance(params_horizon, str) or horizon_value == params_horizon)
-                        and 1 <= horizon_value <= MAX_FORECAST_HORIZON
-                    )
-                except (TypeError, ValueError, OverflowError):
-                    valid_horizon = False
-                if not valid_horizon:
-                    raise ValueError(
-                        "params.horizon must be an integer between 1 and "
-                        f"{MAX_FORECAST_HORIZON}"
-                    )
-                values = {**values, "params": {**values["params"], "horizon": horizon_value}}
+            params = dict(values["params"])
+            for key, maximum in (
+                ("horizon", MAX_FORECAST_HORIZON),
+                ("backtest_steps", MAX_BACKTEST_STEPS),
+                ("backtest_spacing", MAX_BACKTEST_SPACING),
+            ):
+                if key in params and not (key == "horizon" and params[key] is None):
+                    params[key] = _report_count(params[key], key, maximum)
+            if params.get("vol_horizons") is not None:
+                horizons = params["vol_horizons"]
+                if not isinstance(horizons, (list, tuple)) or not horizons:
+                    raise ValueError("params.vol_horizons must be a non-empty list of bar counts")
+                params["vol_horizons"] = list(dict.fromkeys(
+                    _report_count(value, "vol_horizons", MAX_FORECAST_HORIZON) for value in horizons
+                ))
+            values = {**values, "params": params}
         return values
 
     @model_validator(mode="after")

@@ -88,6 +88,23 @@ def _basic_report(monkeypatch, methods, results):
     }, include_default_timeframes=False)["sections"]
 
 
+@pytest.mark.parametrize("params", [
+    {"vol_horizons": [1, 2.7]}, {"vol_horizons": [True]}, {"vol_horizons": "12,24"},
+    {"vol_horizons": []}, {"vol_horizons": [501]}, {"backtest_steps": 3.9},
+    {"backtest_spacing": False}, {"backtest_steps": 201}, {"backtest_spacing": 0},
+])
+def test_report_rejects_malformed_sampling_budgets(params):
+    with pytest.raises(ValueError, match="params"):
+        ReportGenerateRequest(symbol="EURUSD", template="basic", params=params)
+
+
+def test_report_normalizes_distinct_horizons_in_request_order():
+    params = {"vol_horizons": ["12", 2, 12], "backtest_steps": "20"}
+    request = ReportGenerateRequest(symbol="EURUSD", template="basic", params=params)
+    assert request.params == {"vol_horizons": [12, 2], "backtest_steps": 20}
+    assert params["vol_horizons"] == ["12", 2, 12]
+
+
 @pytest.mark.parametrize("bad", [
     {"volatility_horizon": value} for value in [float("inf"), float("nan"), True, -1]
 ] + [{"success": False, "volatility_horizon": 1}, {"horizon": 1, "volatility_horizon": 1}])
