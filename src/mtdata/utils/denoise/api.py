@@ -60,6 +60,7 @@ except Exception:
 
 from . import filters  # noqa: F401 - registers all filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
+from .parameters import validate_counts
 
 _logger = logging.getLogger(__name__)
 
@@ -770,6 +771,7 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
     if unknown:
         raise DenoiseParameterError(method, ", ".join(unknown), {key: normalized[key] for key in unknown},
                                     "accepted parameters: " + (", ".join(sorted(allowed)) or "none"))
+    validate_counts(method, normalized)
     if method in {"kalman", "kalman_robust"}:
         from .filters.specialized import validate_kalman_params
         validate_kalman_params(method, normalized)

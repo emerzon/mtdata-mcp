@@ -44,3 +44,38 @@ def test_robust_kalman_initial_covariance_does_not_see_later_observations(params
     expected = denoise_series(prefix, "kalman_robust", params)
     actual = denoise_series(extended, "kalman_robust", params)
     pd.testing.assert_series_equal(expected, actual.iloc[:len(prefix)], check_exact=True)
+
+
+@pytest.mark.parametrize("method,key", [
+    ("sma", "window"), ("ema", "span"), ("kama", "fast"), ("median", "window"),
+    ("savgol", "polyorder"), ("supersmoother", "period"), ("butterworth", "order"),
+    ("butterworth", "padlen"), ("beta", "n_iter"), ("loess", "it"), ("vmd", "K"),
+    ("ssa", "components"), ("wavelet", "level"), ("stl", "period"), ("eemd", "trials"),
+])
+@pytest.mark.parametrize("value", [True, np.bool_(True), 2.5, "3.00000000000000001", float("inf")])
+def test_counts_are_exact_even_for_short_or_unavailable_filters(method, key, value):
+    with pytest.raises(DenoiseParameterError):
+        denoise_series(pd.Series([1., 2.]), method, {key: value}, "zero_phase")
+    with pytest.raises(DenoiseParameterError):
+        normalize_denoise_spec({"method": method, "params": {key: value}, "causality": "zero_phase"})
+
+
+@pytest.mark.parametrize("method,params", [
+    ("hampel", {"window": 2}), ("preaverage", {"window": 1}), ("kama", {"fast": 31}),
+    ("savgol", {"polyorder": 11}), ("stl", {"period": 12, "low_pass": 9}),
+    ("stl", {"period": 7, "seasonal": 4}), ("vmd", {"dc": 2}), ("vmd", {"init": 3}),
+    ("lms", {"order": 0}), ("rls", {"order": -1}), ("tv", {"n_iter": 0}),
+])
+def test_invalid_windows_and_counts_do_not_silently_select_different_parameters(method, params):
+    with pytest.raises(DenoiseParameterError):
+        normalize_denoise_spec({"method": method, "params": params, "causality": "zero_phase"})
+
+
+def test_exact_decimal_window_and_fractional_ssa_energy_are_distinct_controls():
+    raw = {"window": "1e1", "components": "0.9"}
+    normalized = normalize_denoise_spec({"method": "ssa", "params": raw, "causality": "zero_phase"})
+    assert normalized["params"] == {"window": 10, "components": 0.9}
+    assert raw["window"] == "1e1"
+    series = pd.Series([1., 20., 30.])
+    result = denoise_series(series, "sma", {"window": "2.0"})
+    assert result.tolist() == [1., 10.5, 25.]
