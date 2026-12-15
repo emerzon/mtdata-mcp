@@ -45,6 +45,9 @@ class TestRobustGrid(_BarrierTestBase):
         assert result["objective"] == "robust_ev"
         assert result["stability"]["windows_tested"] == 3
         assert result["statistical_robustness"]["walk_forward_oos"]["folds_completed"] > 0
+        convergence = result["statistical_robustness"]["convergence_diagnostic"]
+        assert convergence["objective"] == "ev"
+        assert convergence["ranking_objective"] == "robust_ev"
 
     def test_holdout_loss_is_not_filtered_by_win_rate(self):
         prices = np.exp(np.arange(500) * 0.002)

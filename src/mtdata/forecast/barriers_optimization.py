@@ -3538,6 +3538,11 @@ def forecast_barrier_optimize(  # noqa: C901
                 estimate_series = prob_loss_series
             elif objective_val == 'edge':
                 estimate_series = prob_win_series - prob_loss_series
+            elif objective_val in ROBUST_OBJECTIVES:
+                # Scenario scores are not a cumulative statistic of the base
+                # paths alone. Monitor the underlying payoff, labeled as such.
+                event = "selected_pair_baseline_ev"
+                estimate_series = cumulative_payoff / trials
             elif objective_val == 'ev':
                 estimate_series = cumulative_payoff / trials
             elif objective_val == 'ev_per_bar':
@@ -4156,7 +4161,9 @@ def forecast_barrier_optimize(  # noqa: C901
                         threshold=convergence_threshold_val,
                     )
                     convergence_result["event"] = convergence_event
-                    convergence_result["objective"] = objective_val
+                    convergence_result["objective"] = "ev" if robust else objective_val
+                    if robust:
+                        convergence_result["ranking_objective"] = objective_val
                     convergence_result["tp_price"] = float(best.get('tp_price'))
                     convergence_result["sl_price"] = float(best.get('sl_price'))
                     statistical_analysis['convergence_diagnostic'] = convergence_result
