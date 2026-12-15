@@ -926,6 +926,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     )
     denoise: DenoiseSpecInput = None
     objective: Literal[
+        "robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev",
         "edge", "prob_tp_first", "prob_resolve", "kelly", "kelly_cond", "ev",
         "ev_cond", "ev_per_bar", "profit_factor", "min_loss_prob", "utility"
     ] = "ev"

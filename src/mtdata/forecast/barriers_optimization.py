@@ -1,5 +1,5 @@
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import numpy as np
@@ -25,7 +25,7 @@ from .barrier_outcomes import (
     barrier_path_payoffs,
     evaluate_barrier_path_outcomes,
 )
-from .barrier_robustness import boundary_check
+from .barrier_robustness import ROBUST_OBJECTIVES, boundary_check, score_scenarios
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import (
     bootstrap_metric_uncertainty as _bootstrap_uncertainty,
@@ -134,6 +134,7 @@ _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
 
 _BARRIER_OPTIMIZER_PARAM_KEYS = {
     "boundary_expansion",
+    "robust_penalty",
     "commission_bps",
     "commission_pct",
     "concise",
@@ -1178,6 +1179,8 @@ _BARRIER_CONCISE_DROP_KEYS = frozenset(
 
 
 _BARRIER_CONCISE_CANDIDATE_KEYS = (
+    *sorted(ROBUST_OBJECTIVES),
+    "robust_viable",
     "tp",
     "sl",
     "rr",
@@ -1507,6 +1510,7 @@ def forecast_barrier_optimize(  # noqa: C901
     start: Optional[str] = None,
     end: Optional[str] = None,
     objective: Literal[
+        'robust_ev', 'worst_case_ev', 'ev_lower_bound', 'stability_adjusted_ev',
         'edge',
         'prob_tp_first',
         'prob_resolve',
@@ -1666,6 +1670,7 @@ def forecast_barrier_optimize(  # noqa: C901
         objective_val = str(objective).lower()
         objective_requested = objective_val
         valid_objectives = {
+            *ROBUST_OBJECTIVES,
             'edge',
             'prob_tp_first',
             'prob_resolve',
@@ -1683,6 +1688,9 @@ def forecast_barrier_optimize(  # noqa: C901
         objective_changed = objective_val != objective_requested
 
         optimizer_val = str(params_dict.get('optimizer', 'grid')).strip().lower()
+        robust = objective_val in ROBUST_OBJECTIVES
+        if robust and (optimizer_val != "grid" or method_name not in {"mc_gbm", "mc_gbm_bb", "bootstrap"}):
+            return {"error": "Robust objectives require grid search with explicit GBM or bootstrap."}
         if optimizer_val not in {'grid', 'optuna'}:
             optimizer_val = 'grid'
         optuna_default_trials = int(profile_cfg['n_trials'])
@@ -3242,6 +3250,9 @@ def forecast_barrier_optimize(  # noqa: C901
             eval_bb_uniform_tp: Optional[np.ndarray],
             eval_bb_uniform_sl: Optional[np.ndarray],
             count_invalid: bool = True,
+            training: Optional[np.ndarray] = None,
+            scenario_seed: Optional[int] = None,
+            realized: bool = False,
         ) -> List[Dict[str, Any]]:
             nonlocal invalid_barrier_candidates
             rows, invalid_count = _evaluate_barrier_bucket(
@@ -3258,6 +3269,53 @@ def forecast_barrier_optimize(  # noqa: C901
                 count_invalid=count_invalid,
             )
             invalid_barrier_candidates += invalid_count
+            if robust and rows and not realized:
+                train = prices if training is None else training
+                if len(rows) > 4096:
+                    raise ValueError("Use at most 4096 candidates for robust ranking.")
+                # Keep the original selection constraints on baseline probabilities.
+                # Stressed paths must contribute even when they violate those constraints.
+                relaxed = replace(
+                    eval_context, min_prob_win_val=None, max_prob_no_hit_val=None,
+                    min_prob_resolve_val=None, max_median_time_val=None,
+                )
+                pairs = [(r["tp"], r["sl"]) for r in rows]
+                scenarios = {}
+
+                def measure(name, sample, bridge, sigma, logs, u_tp, u_sl):
+                    sample_rows, _ = _evaluate_barrier_bucket(
+                        pairs, sample, context=relaxed,
+                        bridge_inputs=_BarrierBridgeInputs(bridge, sigma, logs, u_tp, u_sl),
+                        count_invalid=False,
+                    )
+                    scenarios[name] = sample_rows
+
+                log_moves = np.log(eval_paths / simulation_reference_price)
+                drift = float(np.mean(log_moves[:, -1])) / horizon_val
+                trend = np.arange(1, horizon_val + 1) * drift
+                for name, moves, scale in (
+                    ("zero_drift", log_moves - trend, 1.0),
+                    ("high_volatility", trend + (log_moves - trend) * 1.25, 1.25),
+                ):
+                    logs = None
+                    if eval_bb_enabled:
+                        logs = np.log(simulation_reference_price) + np.pad(moves, ((0, 0), (1, 0)))
+                    measure(name, simulation_reference_price * np.exp(moves), eval_bb_enabled,
+                            eval_bb_sigma * scale, logs, eval_bb_uniform_tp, eval_bb_uniform_sl)
+                windows = calibration_windows(params_dict) or [max(10, len(train) // 2)]
+                for i, w in enumerate(windows):
+                    if w > len(train):
+                        if training is not None:
+                            continue
+                        raise ValueError(f"Robust scoring needs {w} calibration bars.")
+                    measure(f"window_{w}", *_simulate_paths_for_seed_range(
+                        seed_base=offset_barrier_seed(request_seed_base if scenario_seed is None else scenario_seed, i + 31),
+                        seed_count=1, history_prices=train[-w:], sims_override=eval_paths.shape[0],
+                    ))
+                score_scenarios(
+                    rows, scenarios, penalty=float(params_dict.get("robust_penalty", 1.0)),
+                    extra_cost=modeled_cost_per_trade, objective=objective_val,
+                )
             return rows
 
         def _objective_convergence_inputs(
@@ -4108,6 +4166,7 @@ def forecast_barrier_optimize(  # noqa: C901
                         stability_bb_uniform_tp,
                         stability_bb_uniform_sl,
                         count_invalid=False,
+                        scenario_seed=seed_key,
                     )
                     if seed_rows:
                         _sort_candidate_results(seed_rows, objective_val)
@@ -4337,9 +4396,15 @@ def forecast_barrier_optimize(  # noqa: C901
                             fold_bb_uniform_tp,
                             fold_bb_uniform_sl,
                             count_invalid=False,
+                            training=training_prices,
+                            scenario_seed=offset_barrier_seed(request_seed_base, 100 + fold_index),
                         )
                         if not fold_rows:
                             continue
+                        if robust and viable_only_val:
+                            fold_rows = [r for r in fold_rows if _candidate_is_viable(r, cost_per_trade)]
+                            if not fold_rows:
+                                continue
                         _sort_candidate_results(fold_rows, objective_val)
                         fold_best = fold_rows[0]
                         entry_price_actual = float(prices[entry_index])
@@ -4361,6 +4426,7 @@ def forecast_barrier_optimize(  # noqa: C901
                             None,
                             None,
                             count_invalid=False,
+                            realized=True,
                         )
                         if not actual_rows:
                             continue

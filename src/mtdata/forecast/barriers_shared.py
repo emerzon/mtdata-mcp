@@ -41,6 +41,7 @@ from ..utils.time import (
 )
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_constants import BARRIER_MONTE_CARLO_METHODS
+from .barrier_robustness import ROBUST_OBJECTIVES
 from .barrier_stats import _confidence_interval_wilson_proportion
 from .common import fetch_history as _fetch_history
 from .common import log_returns_from_prices as _log_returns_from_prices
@@ -504,8 +505,8 @@ def _sort_candidate_results(res_list: List[Dict[str, Any]], objective_val: str) 
 
     if objective_val == 'edge':
         res_list.sort(key=_metric('edge', descending=True), reverse=True)
-    elif objective_val == 'ev':
-        res_list.sort(key=_metric('ev', descending=True), reverse=True)
+    elif objective_val == 'ev' or objective_val in ROBUST_OBJECTIVES:
+        res_list.sort(key=_metric(objective_val, descending=True), reverse=True)
     elif objective_val == 'ev_cond':
         res_list.sort(key=_metric('ev_cond', descending=True), reverse=True)
     elif objective_val == 'ev_per_bar':
@@ -624,6 +625,8 @@ def _candidate_is_viable(row: Optional[Dict[str, Any]], cost_per_trade: float = 
     ev_value = _safe_float(row.get("ev"))
     if ev_value is None or ev_value < 0.0:
         return False
+    if row.get("robust_viable") is False:
+        return False
     if bool(row.get("ev_timeout_dominated")):
         return False
     if bool(row.get("phantom_profit_risk")):
@@ -645,6 +648,8 @@ def _candidate_status_reason(row: Optional[Dict[str, Any]], cost_per_trade: floa
         return "Selected candidate is missing a finite EV estimate."
     if ev_value < 0.0:
         return "Selected candidate has negative EV."
+    if row.get("robust_viable") is False:
+        return "Selected candidate has a nonpositive robust score."
     if bool(row.get("ev_timeout_dominated")):
         return (
             "Selected candidate's positive EV is dominated by unresolved timeout "

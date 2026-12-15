@@ -576,6 +576,15 @@ to a fraction up to 0.5 to probe beyond the selected edges once on a rectangular
 grid. The diagnostic shows how far a better viable point moves; it cannot replace
 the selection outside your bounds. An untested edge does not establish stability.
 
+For explicit GBM or bootstrap grids, `robust_ev` ranks the mean return across
+the original paths, twice the modeled costs, zero estimated drift, 25% higher
+volatility, and independently seeded shorter histories (`calibration_windows`
+or the latest half), less `robust_penalty` (default 1) times their standard
+deviation. `worst_case_ev` uses the minimum. `stability_adjusted_ev` additionally
+penalizes peaks relative to the four nearest tested pairs. `ev_lower_bound`
+uses baseline net EV minus 1.96 simulation standard errors, not a guarantee
+of future returns. Viable results require a positive selected score.
+
 Searches combinations of TP/SL to maximize an objective function.
 
 With `method=ensemble`, every member simulator evaluates the same TP/SL grid.

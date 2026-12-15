@@ -3,6 +3,39 @@
 import math
 from typing import Any
 
+import numpy as np
+
+ROBUST_OBJECTIVES = frozenset({"robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev"})
+
+
+def score_scenarios(
+    rows: list[dict[str, Any]], scenarios: dict[str, list[dict[str, Any]]], *,
+    penalty: float, extra_cost: float, objective: str,
+) -> None:
+    """Compare identical geometries; never drop a losing scenario from a mean."""
+    if not np.isfinite(penalty) or penalty < 0:
+        raise ValueError("robust_penalty must be finite and nonnegative.")
+    lookup = {
+        name: {(r["tp"], r["sl"]): r["ev"] for r in sample}
+        for name, sample in scenarios.items()
+    }
+    for row in rows:
+        key = row["tp"], row["sl"]
+        estimates = {"base": row["ev"], "double_cost": row["ev"] - extra_cost}
+        estimates.update({name: values[key] for name, values in lookup.items()})
+        values = np.array(list(estimates.values()))
+        row.update(
+            scenario_ev=estimates, robust_ev=float(values.mean() - penalty * values.std()),
+            worst_case_ev=float(values.min()), ev_lower_bound=row["ev"] - 1.96 * row["ev_se"],
+        )
+    # Relative distance keeps the neighborhood invariant to tick/percent units.
+    coords = np.log([[r["tp"], r["sl"]] for r in rows])
+    scores = np.array([r["robust_ev"] for r in rows])
+    for point, row in zip(coords, rows):
+        distance = np.sum((coords - point) ** 2, axis=1)
+        local = scores[np.argsort(distance, kind="stable")[:5]]
+        row["stability_adjusted_ev"] = float(min(row["robust_ev"], local.mean()) - penalty * local.std())
+        row["robust_viable"] = row[objective] > 0
 
 def boundary_check(
     best: dict[str, Any], grid: list[tuple[float, float]], expansion: float,
