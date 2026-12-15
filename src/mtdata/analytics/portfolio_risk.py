@@ -77,6 +77,8 @@ def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Di
             ask = float(tick_value(tick, "ask") or 0.0)
         except (TypeError, ValueError):
             bid = ask = 0.0
+        freshness["bid"] = bid if math.isfinite(bid) and bid > 0 else None
+        freshness["ask"] = ask if math.isfinite(ask) and ask > 0 else None
         enforce_quote_execution_readiness(
             freshness,
             bid=bid,
@@ -205,22 +207,17 @@ def _position_side(row: Dict[str, Any], gateway: Any) -> Optional[str]:
 
 
 
-def _position_sensitivity(gateway: Any, row: Dict[str, Any]) -> Tuple[Optional[float], Optional[str]]:
+def _position_sensitivity(
+    gateway: Any, row: Dict[str, Any], mark: Dict[str, Any],
+) -> Tuple[Optional[float], Optional[str]]:
     try:
         symbol = str(row.get("symbol") or "")
         volume = float(row.get("volume") or 0.0)
         side = _position_side(row, gateway)
         if side is None:
             return None, f"unknown position side: {row.get('type')!r}"
-        raw_tick = gateway.symbol_info_tick(symbol)
-        tick, _ = resolve_quote_tick(
-            gateway,
-            symbol,
-            raw_tick,
-            now_epoch=datetime.now(timezone.utc).timestamp(),
-        )
-        price = float(getattr(tick, "bid" if side == "sell" else "ask", 0.0) or row.get("price_current") or 0.0)
-        if not symbol or volume <= 0 or price <= 0:
+        price = float(mark.get("bid" if side == "sell" else "ask") or 0.0)
+        if not symbol or not math.isfinite(volume) or volume <= 0 or price <= 0:
             return None, "missing symbol, volume, or mark price"
         action = getattr(gateway, "ORDER_TYPE_BUY", 0) if side == "buy" else getattr(gateway, "ORDER_TYPE_SELL", 1)
         up = gateway.order_calc_profit(action, symbol, volume, price, price * 1.0001)
@@ -229,6 +226,8 @@ def _position_sensitivity(gateway: Any, row: Dict[str, Any]) -> Tuple[Optional[f
             return None, "order_calc_profit unavailable"
         up_sens = float(up) / 0.0001
         down_sens = float(down) / -0.0001
+        if not math.isfinite(up_sens) or not math.isfinite(down_sens):
+            return None, "non-finite P&L response"
         scale = max(abs(up_sens), abs(down_sens), 1e-12)
         if abs(up_sens - down_sens) / scale > 0.05:
             return None, "nonlinear or asymmetric P&L response"
@@ -356,28 +355,12 @@ def _validate_proposed_trade(
 
     proposed_side = str(proposed.side)
     mark_price_basis = "ask" if proposed_side == "buy" else "bid"
-    mark_price = None
-    quote_time = None
-    try:
-        tick = gateway.symbol_info_tick(resolved_symbol)
-    except Exception:
-        tick = None
-    if tick is not None:
-        try:
-            raw_price = float(getattr(tick, mark_price_basis))
-        except (TypeError, ValueError):
-            raw_price = float("nan")
-        if math.isfinite(raw_price):
-            mark_price = raw_price
-        quote_time = format_epoch_utc(tick_epoch(tick))
     return {
         "symbol": resolved_symbol,
         "symbol_input": input_symbol,
         "side": proposed_side,
         "volume": float(volume),
-        "mark_price": mark_price,
         "mark_price_basis": mark_price_basis,
-        "quote_time": quote_time,
     }, None
 
 
@@ -442,7 +425,6 @@ def decompose_portfolio_risk(  # noqa: C901
             "symbol": proposed_symbol,
             "type": getattr(gateway, "POSITION_TYPE_BUY", 0) if proposed_side == "buy" else getattr(gateway, "POSITION_TYPE_SELL", 1),
             "volume": proposed_validated["volume"],
-            "price_current": proposed_validated.get("mark_price"),
             "proposed": True,
         })
     all_positions = list(positions)
@@ -455,6 +437,12 @@ def decompose_portfolio_risk(  # noqa: C901
         }
     )
     mark_context = _portfolio_mark_context(gateway, all_positions)
+    # Freeze one resolved quote per symbol for readiness, P&L and margin.
+    marks = {item["symbol"]: item for item in mark_context["mark_freshness"]}
+    if proposed_validated is not None:
+        mark = marks[proposed_validated["symbol"]]
+        proposed_validated["mark_price"] = mark[proposed_validated["mark_price_basis"]]
+        proposed_validated["quote_time"] = mark["quote_time"]
     model_context.update(mark_context)
     unusable_mark_symbols = {
         str(item.get("symbol") or "")
@@ -568,8 +556,8 @@ def decompose_portfolio_risk(  # noqa: C901
     proposed_sensitivity: Optional[Tuple[str, float]] = None
     failures = []
     for row in positions:
-        sensitivity, error = _position_sensitivity(gateway, row)
         symbol = str(row.get("symbol") or "")
+        sensitivity, error = _position_sensitivity(gateway, row, marks.get(symbol, {}))
         if error or sensitivity is None:
             failures.append({"symbol": symbol, "ticket": row.get("ticket"), "reason": error})
             continue

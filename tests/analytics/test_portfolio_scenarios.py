@@ -1,0 +1,47 @@
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mtdata.analytics import portfolio_risk
+from mtdata.analytics.requests import PortfolioRiskDecomposeRequest
+
+
+@pytest.fixture
+def portfolio(monkeypatch):
+    bars = pd.DataFrame({
+        "time": 1700000000 + np.arange(500) * 3600,
+        "close": np.exp(np.random.default_rng(13).normal(0, 0.01, 500).cumsum()),
+    })
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda gateway, symbol, timeframe, count: bars.tail(count))
+    return SimpleNamespace(
+        positions_get=lambda: [{"symbol": "EURUSD", "type": 0, "volume": 1.0}],
+        symbol_info=lambda symbol: SimpleNamespace(volume_min=0.01, volume_step=0.01, volume_max=10),
+        symbol_info_tick=Mock(return_value=SimpleNamespace(bid=1.1, ask=1.11, time=int(time.time()))),
+        order_calc_profit=Mock(side_effect=lambda side, symbol, volume, start, end: (end - start) * volume),
+        order_calc_margin=Mock(return_value=50),
+    )
+
+
+def test_same_symbol_proposal_uses_one_resolved_snapshot(portfolio):
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(
+            lookback=200, proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
+        ), portfolio,
+    )
+    assert result["success"], result
+    portfolio.symbol_info_tick.assert_called_once_with("EURUSD")
+    price = result["proposed_trade"]["mark_price"]
+    assert price == 1.11
+    assert [call.args[3] for call in portfolio.order_calc_profit.call_args_list] == [price] * 4
+    assert portfolio.order_calc_margin.call_args.args[3] == price
+
+
+def test_bad_pricing_response_cannot_result_in_zero_risk(portfolio):
+    portfolio.order_calc_profit.side_effect = None
+    portfolio.order_calc_profit.return_value = np.nan
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    assert result["error_code"] == "portfolio_pricing_incomplete"
