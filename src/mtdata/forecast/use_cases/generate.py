@@ -14,6 +14,7 @@ from mtdata.forecast.exceptions import ForecastError, raise_if_error_result
 from mtdata.forecast.forecast import execute_forecast as _forecast_impl
 from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.forecast_validation import (
+    find_forecast_method_row,
     forecast_method_resolution_error,
     forecast_parameter_error,
 )
@@ -592,6 +593,7 @@ def run_forecast_conformal_intervals(
     )
     if method_error is not None:
         return method_error
+    method = (find_forecast_method_row(requested_method) or {}).get("method", requested_method)
     started_at = time.perf_counter()
     detail_value = _normalize_trader_detail(getattr(request, "detail", "compact"))
     log_operation_start(
@@ -611,12 +613,12 @@ def run_forecast_conformal_intervals(
             steps=int(request.steps),
             spacing=int(request.spacing),
             **_analysis_time_kwargs(request),
-            methods=[str(request.method)],
+            methods=[method],
             denoise=request.denoise,
-            params_per_method={str(request.method): dict(request.params or {})},
+            params_per_method={method: dict(request.params or {})},
             detail="full",
         ))
-        res = bt.get("results", {}).get(str(request.method))
+        res = bt.get("results", {}).get(method)
         if not res or not res.get("details"):
             raise ForecastError(
                 "Residual-quantile interval calibration failed: no backtest details"
@@ -671,7 +673,7 @@ def run_forecast_conformal_intervals(
         out = raise_if_error_result(forecast_impl(
             symbol=request.symbol,
             timeframe=request.timeframe,
-            method=request.method,
+            method=method,
             horizon=int(request.horizon),
             params=request.params,
             denoise=request.denoise,
@@ -704,6 +706,7 @@ def run_forecast_conformal_intervals(
             "diagnostic_bounds", "forecast_vs_last_price",
         }
         result = {key: value for key, value in out.items() if key not in model_fields}
+        result.setdefault("method", method)
         result["forecast_price"] = yhat.tolist()
         result["detail"] = detail_value
         result["interval_method"] = "rolling_residual_quantiles"

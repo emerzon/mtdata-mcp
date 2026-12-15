@@ -146,3 +146,19 @@ def test_leave_one_out_includes_every_residual_tied_at_the_cutoff():
         {"forecast_price": [100]}, ci_alpha=0.5,
     )
     assert result["empirical_coverage"] == pytest.approx(4 / 6)
+
+
+def test_mixed_case_method_uses_the_catalog_key_for_both_fits():
+    def backtest(**kwargs):
+        assert kwargs["methods"] == ["theta"]
+        assert kwargs["params_per_method"] == {"theta": {"seasonality": 24}}
+        return {"results": {"theta": {"details": [{"forecast": [2], "actual": [1]}]}}}
+
+    result = run_forecast_conformal_intervals(
+        ForecastConformalIntervalsRequest(
+            symbol="EURUSD", method=" ThEtA ", horizon=1, steps=1, params={"seasonality": 24},
+        ),
+        backtest_impl=backtest,
+        forecast_impl=lambda **kwargs: {"method": kwargs["method"], "forecast_price": [100]},
+    )
+    assert result["method"] == "theta"
