@@ -925,6 +925,7 @@ def run_patterns_detect(  # noqa: C901
                 ),
                 max_m1_bars=max(1, min(int(request.lookback) * 60, 50_000)),
                 detail="compact",
+                round_prices=False,
             )
             if not isinstance(vp_payload, dict):
                 vp_payload = build_error_payload(

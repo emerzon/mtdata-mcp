@@ -1135,6 +1135,7 @@ def confluence_levels(  # noqa: C901
                     max_ticks=controls["volume_profile_max_ticks"],
                     max_m1_bars=effective_max_m1_bars,
                     detail="compact",
+                    round_prices=False,
                 )
 
             payload = build_level_confluence_payload(

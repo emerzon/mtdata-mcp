@@ -1027,6 +1027,7 @@ def compute_volume_profile_payload(  # noqa: C901
     max_ticks: Annotated[int, Field(ge=1, le=_MAX_TICKS)] = _DEFAULT_MAX_TICKS,
     max_m1_bars: Annotated[int, Field(ge=1, le=_MAX_M1_BARS)] = _DEFAULT_MAX_M1_BARS,
     detail: DetailLiteral = "compact",
+    round_prices: bool = True,
 ) -> Dict[str, Any]:
     limits = {}
     for name, value, ceiling in (
@@ -1205,7 +1206,7 @@ def compute_volume_profile_payload(  # noqa: C901
         config.price_source = "mid"
     config.allow_tick_count_fallback = selected_source == "ticks"
     config.price_point = price_point
-    config.price_digits = price_digits
+    config.price_digits = price_digits if round_prices else None
     profile = compute_volume_profile(selected.get("rows", []), config)
     profile["price_point"] = price_point
     profile["price_digits"] = price_digits
