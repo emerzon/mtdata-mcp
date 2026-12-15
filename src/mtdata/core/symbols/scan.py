@@ -6,6 +6,7 @@ import re
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
+from statistics import mean
 from typing import (
     Annotated,
     Any,
@@ -1636,11 +1637,13 @@ def _market_scan_compute_rsi(closes: List[float], length: int) -> Optional[float
         gains.append(max(delta, 0.0))
         losses.append(max(-delta, 0.0))
 
-    avg_gain = sum(gains[:length]) / float(length)
-    avg_loss = sum(losses[:length]) / float(length)
+    # Seed with the true mean and update it directly. A finite Wilder average
+    # can have an unrepresentable sum or length-scaled intermediate value.
+    avg_gain = mean(gains[:length])
+    avg_loss = mean(losses[:length])
     for gain, loss in zip(gains[length:], losses[length:], strict=False):
-        avg_gain = ((avg_gain * float(length - 1)) + float(gain)) / float(length)
-        avg_loss = ((avg_loss * float(length - 1)) + float(loss)) / float(length)
+        avg_gain = gain if length == 1 else avg_gain + (gain - avg_gain) / length
+        avg_loss = loss if length == 1 else avg_loss + (loss - avg_loss) / length
 
     if avg_loss <= 0.0:
         if avg_gain <= 0.0:
@@ -1696,7 +1699,7 @@ def _build_market_scan_signal_row(
     sma_value = None
     if include_sma and len(close_values) >= max(1, int(sma_period)):
         sma_window = close_values[-int(sma_period):]
-        sma_value = float(sum(sma_window) / len(sma_window))
+        sma_value = mean(sma_window)
     rsi_values = (
         close_values[-rsi_warmup_bars:]
         if include_rsi and rsi_warmup_bars
@@ -1707,16 +1710,12 @@ def _build_market_scan_signal_row(
         if include_rsi
         else None
     )
-    sma_distance_pct = None
-    if sma_value is not None and sma_value != 0 and close_price is not None:
-        sma_distance_pct = ((close_price - sma_value) / sma_value) * 100.0
-
     row["rsi_warmup_bars"] = rsi_warmup_bars if include_rsi else None
     if include_rsi:
         row["rsi"] = rsi_value
     if include_sma:
         row["sma_value"] = sma_value
-        row["sma_distance_pct"] = sma_distance_pct
+        row["sma_distance_pct"] = _scan_return_pct(close_price, sma_value)
     return row, None
 
 def _scan_rank_value(row: Dict[str, Any], metric: str) -> Optional[int | float]:

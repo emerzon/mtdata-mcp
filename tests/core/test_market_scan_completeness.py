@@ -69,6 +69,17 @@ def test_scan_sma_filter_compares_unrounded_average(scan_prices):
     assert result["data"][0]["symbol"] == "AAA"
 
 
+def test_scan_indicators_remain_scale_invariant_for_large_finite_prices(scan_prices):
+    scan_prices["AAA"] = [1, 11, 1, 11, 1, 11]
+    scan_prices["BBB"] = [value * 1e307 for value in scan_prices["AAA"]]
+    result = _get_market_scan()(symbols="AAA,BBB", detail="full", rsi_length=4, sma_period=4)
+    assert result["ranking_complete"]
+    for row in result["data"]:
+        assert row["rsi"] == 62.5
+        assert row["sma_distance_pct"] == pytest.approx(100 * 5 / 6)
+        assert row["sma_value"] == pytest.approx(6 if row["symbol"] == "AAA" else 6e307)
+
+
 @pytest.mark.parametrize("option, winner", [("rsi_above", "AAA"), ("rsi_below", "BBB")])
 def test_rsi_filters_exclude_equality_and_keep_unrounded_neighbors(scan_prices, option, winner):
     scan_prices.update(AAA=[100, 101, 100.0000001], BBB=[100, 101, 99.9999999], CCC=[100, 101, 100])
