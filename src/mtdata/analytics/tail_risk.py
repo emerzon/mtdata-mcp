@@ -5,6 +5,18 @@ import math
 import numpy as np
 
 
+def tail_average(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """Average scalar or component P&L without overflowing a finite convex mean."""
+    selected = weights > 0
+    sample = values[selected]
+    mass = weights[selected]
+    scale = np.max(np.abs(sample), axis=0)
+    scaled = sample / np.where(scale > 0, scale, 1.0)
+    average = np.average(scaled, axis=0, weights=mass)
+    # A rounding overshoot at +/-1 can overflow when restoring the scale.
+    return np.clip(average, -1.0, 1.0) * scale
+
+
 def empirical_loss_tail(pnl: np.ndarray, confidence: float) -> tuple[float, float, np.ndarray]:
     """Return the lower P&L cutoff, nonnegative CVaR and component weights.
 
@@ -27,4 +39,4 @@ def empirical_loss_tail(pnl: np.ndarray, confidence: float) -> tuple[float, floa
     ties = values == cutoff
     weights[ties] = (mass - weights.sum()) / ties.sum()
     weights /= mass
-    return cutoff, max(0.0, -float(weights @ values)), weights
+    return cutoff, max(0.0, -float(tail_average(values, weights))), weights

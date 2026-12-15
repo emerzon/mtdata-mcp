@@ -26,7 +26,7 @@ from .engine_common import (
     _mapping,
     _rates,
 )
-from .tail_risk import empirical_loss_tail
+from .tail_risk import empirical_loss_tail, tail_average
 
 
 def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -716,7 +716,7 @@ def decompose_portfolio_risk(  # noqa: C901
         scenario_details[horizon] = pnl
         for confidence in request.confidence:
             cutoff, after_es, tail_weights = empirical_loss_tail(pnl, confidence)
-            es_components = -(tail_weights @ component_pnl)
+            es_components = -tail_average(component_pnl, tail_weights)
             if proposed_modeled:
                 _, base_es, _ = empirical_loss_tail(base_pnl, confidence)
             var_value = float(max(0.0, -cutoff))
