@@ -30,6 +30,8 @@ from ..utils.mt5 import (
     resolve_public_symbol,
     symbol_price_digits_optional,
 )
+from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
+from ..utils.stationarity import stationarity_result
 from ..utils.time import bar_close_epoch, format_datetime_utc
 from ..utils.utils import _parse_end_datetime
 from ._mcp_instance import mcp
@@ -361,9 +363,9 @@ def _critical_values(values: Any) -> Dict[str, float]:
     if not isinstance(values, dict):
         return {}
     return {
-        str(key): round(float(value), 6)
+        str(key): round(number, 6)
         for key, value in values.items()
-        if value is not None and math.isfinite(float(value))
+        if (number := coerce_finite_float(value)) is not None
     }
 
 
@@ -383,43 +385,6 @@ def _clean_stationarity_warning(text: Any) -> str:
             f"lookup table, so the actual p-value is {direction}."
         )
     return raw
-
-
-def _kpss_critical_key(alpha: float) -> Optional[str]:
-    """Map a significance level to the Statsmodels KPSS critical-value label."""
-    mapping = ((0.01, "1%"), (0.025, "2.5%"), (0.05, "5%"), (0.1, "10%"))
-    for level, label in mapping:
-        if abs(float(alpha) - level) < 1e-12:
-            return label
-    return None
-
-
-def _kpss_is_stationary(
-    *,
-    p_value: float,
-    statistic: float,
-    critical_values: Any,
-    alpha: float,
-    bound_warning: Optional[str] = None,
-) -> Optional[bool]:
-    """Decide KPSS stationarity. H0 is stationarity; reject at p <= alpha.
-
-    Statsmodels censors lookup-table p-values at 0.01/0.10, so a displayed
-    p-value equal to alpha can hide a stronger rejection. A one-sided bound
-    that straddles alpha cannot cast a vote.
-    """
-    crit_key = _kpss_critical_key(alpha)
-    if crit_key and isinstance(critical_values, dict) and crit_key in critical_values:
-        try:
-            return float(statistic) < float(critical_values[crit_key])
-        except (TypeError, ValueError):
-            pass
-    warning_low = str(bound_warning or "").lower()
-    if "smaller than the reported" in warning_low:
-        return False if p_value <= alpha else None
-    if "greater than the reported" in warning_low:
-        return True if p_value >= alpha else None
-    return float(p_value) > float(alpha)
 
 
 @mcp.tool()
@@ -492,23 +457,14 @@ def stationarity_test(
             regression = "ct" if trend == "ct" else "c"
             result = adfuller(series.to_numpy(), regression=regression, autolag="AIC")
             adf_samples = int(result[3])
-            adf_sufficient = adf_samples >= 20
             rows.append(
                 {
-                    "test": "adf",
-                    "statistic": round(float(result[0]), 6),
-                    "p_value": float(result[1]),
+                    **stationarity_result("adf", result[0], result[1], adf_samples, alpha),
                     "lags": int(result[2]),
-                    "samples": adf_samples,
-                    "stationary": (
-                        bool(float(result[1]) < alpha) if adf_sufficient else None
-                    ),
-                    "status": "ok" if adf_sufficient else "insufficient_sample",
-                    "null_hypothesis": "unit_root",
                     **({"critical_values": _critical_values(result[4])} if detail_mode == "full" else {}),
                 }
             )
-            if not adf_sufficient:
+            if adf_samples < 20:
                 warnings_out.append(
                     "ADF was excluded from the combined conclusion because lag "
                     f"selection left only {adf_samples} effective observations; "
@@ -521,25 +477,14 @@ def stationarity_test(
                 warnings.simplefilter("always")
                 result = kpss(series.to_numpy(), regression=trend, nlags="auto")
             kpss_warnings = [_clean_stationarity_warning(item) for item in caught]
-            critical_values = _critical_values(result[3])
-            stationary = _kpss_is_stationary(
-                p_value=float(result[1]),
-                statistic=float(result[0]),
-                critical_values=result[3],
-                alpha=alpha,
-                bound_warning=" ".join(kpss_warnings),
-            )
             rows.append(
                 {
-                    "test": "kpss",
-                    "statistic": round(float(result[0]), 6),
-                    "p_value": float(result[1]),
+                    **stationarity_result(
+                        "kpss", result[0], result[1], len(series), alpha,
+                        critical_values=result[3], bound_warning=" ".join(kpss_warnings),
+                    ),
                     "lags": int(result[2]),
-                    "samples": int(len(series)),
-                    "stationary": stationary,
-                    "status": "ok" if stationary is not None else "inconclusive_p_value_bound",
-                    "null_hypothesis": "stationary",
-                    **({"critical_values": critical_values} if detail_mode == "full" else {}),
+                    **({"critical_values": _critical_values(result[3])} if detail_mode == "full" else {}),
                 }
             )
             warnings_out.extend(kpss_warnings)
@@ -551,29 +496,24 @@ def stationarity_test(
             else:
                 result = PhillipsPerron(series.to_numpy(), trend=trend)
                 pp_samples = int(result.nobs)
-                pp_sufficient = pp_samples >= 20
                 rows.append(
                     {
-                        "test": "pp",
-                        "statistic": round(float(result.stat), 6),
-                        "p_value": float(result.pvalue),
+                        **stationarity_result("pp", result.stat, result.pvalue, pp_samples, alpha),
                         "lags": int(result.lags),
-                        "samples": pp_samples,
-                        "stationary": (
-                            bool(float(result.pvalue) < alpha) if pp_sufficient else None
-                        ),
-                        "status": "ok" if pp_sufficient else "insufficient_sample",
-                        "null_hypothesis": "unit_root",
                         **({"critical_values": _critical_values(result.critical_values)} if detail_mode == "full" else {}),
                     }
                 )
-                if not pp_sufficient:
+                if pp_samples < 20:
                     warnings_out.append(
                         "Phillips-Perron was excluded from the combined conclusion because "
                         f"only {pp_samples} effective observations were available; "
                         "at least 20 are required."
                     )
 
+        warnings_out.extend(
+            f"{row['test'].upper()} was excluded because its statistic or p-value was invalid."
+            for row in rows if row["status"] == "invalid_result"
+        )
         votes = [
             bool(row["stationary"])
             for row in rows

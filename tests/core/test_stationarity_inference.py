@@ -1,4 +1,7 @@
+import json
+import sys
 import warnings
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -28,3 +31,26 @@ def test_kpss_rejects_at_exact_critical_value():
     assert diagnostics._kpss_is_stationary(
         p_value=0.05, statistic=0.463, critical_values={"5%": 0.463}, alpha=0.05,
     ) is False
+
+
+def test_invalid_estimates_do_not_vote_or_escape_as_nonfinite_numbers():
+    frame = pd.DataFrame({"time": 1704067200 + np.arange(100) * 3600, "close": np.arange(100) + 1.0})
+    pp = SimpleNamespace(stat=-3, pvalue=1.2, nobs=98, lags=2, critical_values={})
+    with (
+        patch.object(diagnostics, "create_mt5_gateway"),
+        patch.object(diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None)),
+        patch("statsmodels.tsa.stattools.adfuller", return_value=(-np.inf, 0, 2, 96, {})),
+        patch("statsmodels.tsa.stattools.kpss", return_value=(0.1, np.nan, 2, {"5%": 0.46})),
+        patch.dict(sys.modules, {"arch.unitroot": SimpleNamespace(PhillipsPerron=lambda *a, **kw: pp)}),
+    ):
+        result = diagnostics.stationarity_test.__wrapped__("TEST", detail="full")
+    assert result["conclusion"] == "inconclusive"
+    assert len(result["items"]) == 3
+    assert all(row["status"] == "invalid_result" and row["stationary"] is None for row in result["items"])
+    json.dumps(result, allow_nan=False)
+
+
+def test_bad_kpss_table_entry_falls_back_to_valid_p_value():
+    assert diagnostics._kpss_is_stationary(
+        p_value=0.08, statistic=0.2, critical_values={"5%": np.nan}, alpha=0.05,
+    ) is True
