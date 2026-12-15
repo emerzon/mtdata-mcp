@@ -1812,9 +1812,9 @@ def _market_scan_row_matches_filters(
         return False
     if min_tick_volume is not None and (tick_volume is None or tick_volume < int(min_tick_volume)):
         return False
-    if rsi_below is not None and (rsi_value is None or rsi_value > float(rsi_below)):
+    if rsi_below is not None and (rsi_value is None or rsi_value >= float(rsi_below)):
         return False
-    if rsi_above is not None and (rsi_value is None or rsi_value < float(rsi_above)):
+    if rsi_above is not None and (rsi_value is None or rsi_value <= float(rsi_above)):
         return False
     if price_vs_sma == "above" and (close_price is None or sma_value is None or close_price <= sma_value):
         return False
@@ -2869,7 +2869,8 @@ def market_scan(  # noqa: C901
     to true for spread and live-price-change rankings and the `tight_spread`
     preset, excluding stale, future, locked, inverted, and one-sided quotes
     before pagination. Set it explicitly for other rankings. Locked or invalid
-    quotes cannot satisfy a maximum-spread filter. `allow_partial` defaults true
+    quotes cannot satisfy a maximum-spread filter. `rsi_above` and `rsi_below`
+    are strict comparisons against the unrounded RSI. `allow_partial` defaults true
     so unknown requested names are dropped with `missing_symbols` and a warning;
     explicit lists are permissive by default. Set false to fail closed when any
     requested symbol is missing or cannot be evaluated. Evaluation failures
@@ -3620,13 +3621,13 @@ def market_scan(  # noqa: C901
             else:
                 message = "No symbols matched the requested market scan filters."
                 filter_reason_parts = []
-                if rsi_below is not None:
-                    filter_reason_parts.append(f"RSI < {rsi_below:g}")
-                if rsi_above is not None:
-                    filter_reason_parts.append(f"RSI > {rsi_above:g}")
-                if min_tick_volume is not None:
+                if rsi_ceiling is not None:
+                    filter_reason_parts.append(f"RSI < {rsi_ceiling:g}")
+                if rsi_floor is not None:
+                    filter_reason_parts.append(f"RSI > {rsi_floor:g}")
+                if min_tick_volume_value is not None:
                     filter_reason_parts.append(
-                        f"tick_volume >= {min_tick_volume:g}"
+                        f"tick_volume >= {min_tick_volume_value}"
                     )
                 evaluated = int(stats["evaluated_symbols"])
                 if evaluated > 0 and filter_reason_parts:

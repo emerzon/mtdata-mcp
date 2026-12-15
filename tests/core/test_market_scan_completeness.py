@@ -69,6 +69,15 @@ def test_scan_sma_filter_compares_unrounded_average(scan_prices):
     assert result["data"][0]["symbol"] == "AAA"
 
 
+@pytest.mark.parametrize("option, winner", [("rsi_above", "AAA"), ("rsi_below", "BBB")])
+def test_rsi_filters_exclude_equality_and_keep_unrounded_neighbors(scan_prices, option, winner):
+    scan_prices.update(AAA=[100, 101, 100.0000001], BBB=[100, 101, 99.9999999], CCC=[100, 101, 100])
+    result = _get_market_scan()(rsi_length=2, **{option: 50})
+    assert [(row["symbol"], row["rsi"]) for row in result["data"]] == [(winner, 50)]
+    equality = _get_market_scan()(symbols="CCC", rsi_length=2, **{option: "50"})
+    assert equality["status"] == "no_matches" and equality["ranking_complete"]
+
+
 def test_aliases_share_one_rank_and_keep_broker_spelling(scan_prices):
     from mtdata.core.radar import MarketRadarRequest, run_market_radar
 
