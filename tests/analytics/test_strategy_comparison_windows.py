@@ -8,6 +8,29 @@ from mtdata.analytics.requests import StrategyValidateRequest
 from mtdata.analytics.strategy_validate import validate_strategies
 
 
+def test_flat_candidate_ranks_above_loss_and_below_gain(monkeypatch):
+    frame = pd.DataFrame({
+        "time": 1_700_000_000 + np.arange(300) * 3600,
+        "open": 100, "high": 100.1, "low": 99.9, "close": 100.1,
+    })
+    monkeypatch.setattr("mtdata.analytics.strategy_validate._rates", lambda *a, **kw: frame)
+
+    def signals(close, candidate):
+        if candidate.id == "flat":
+            return pd.Series(np.where(close.index % 2, 1, -1))
+        return pd.Series(1 if candidate.id == "gain" else -1, index=close.index)
+
+    monkeypatch.setattr("mtdata.analytics.strategy_validate._builtin_signal", signals)
+    result = validate_strategies(StrategyValidateRequest(
+        symbol="EURUSD", barrier={"horizon": 1}, n_splits=2, embargo_bars=1,
+        candidates=[{"id": name, "type": "builtin_strategy", "strategy": "sma_cross_event"}
+                    for name in ("loss", "flat", "gain")],
+        cost_model="fixed", spread_bps=0, slippage_bps=0, bootstrap_samples=100,
+    ), SimpleNamespace(symbol_info=lambda _: SimpleNamespace()))
+    assert [row["id"] for row in result["rankings"]] == ["gain", "flat", "loss"]
+    assert result["rankings"][1]["net_expectancy"] == 0
+
+
 @pytest.mark.parametrize("include_failure", [False, True])
 def test_mixed_lookbacks_and_builtin_share_oos_calendar(monkeypatch, include_failure):
     close = 100 + np.sin(np.arange(508) / 4)

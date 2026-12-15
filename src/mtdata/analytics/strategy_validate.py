@@ -954,7 +954,11 @@ def validate_strategies(  # noqa: C901
             "significance_alpha": float(request.significance_alpha),
             "minimum_positive_fold_share": float(request.min_positive_fold_share),
         }
-    ranked = sorted(results, key=lambda item: (item.get("net_expectancy") is None, -(item.get("net_expectancy") or -1e9)))
+    ranked = sorted(
+        results,
+        key=lambda item: item["net_expectancy"] if item.get("net_expectancy") is not None else -math.inf,
+        reverse=True,
+    )
     warnings_out: List[str] = []
     candidate_counts = {
         "requested": int(len(results)),
