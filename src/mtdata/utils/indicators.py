@@ -679,6 +679,14 @@ def _assign_indicator_result(df: pd.DataFrame, output: Any, indicator: str) -> N
         output = output.to_frame(name=output.name or indicator)
     if not isinstance(output, pd.DataFrame) or output.empty:
         raise ValueError(f"Indicator '{indicator}' returned no usable output (type={type(output).__name__}).")
+    # pandas-ta-classic's TD Sequential rebuilds a default index internally.
+    # It is positional only when every input candle has a corresponding row.
+    if indicator == "td_seq" and output.index.equals(pd.RangeIndex(len(df))):
+        output = output.set_axis(df.index)
+    # Some indicators omit a leading warmup. A shifted or unrelated clock
+    # would otherwise be silently reindexed to missing or incorrect candles.
+    if not output.index.is_unique or not output.index.equals(df.index[-len(output):]):
+        raise ValueError(f"Indicator '{indicator}' output does not align with the input candle index.")
     existing = {str(name).casefold() for name in df.columns}
     names = [str(name).casefold() for name in output.columns]
     collisions = sorted(existing.intersection(names))

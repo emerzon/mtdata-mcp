@@ -43,3 +43,36 @@ def test_unexpected_backend_output_is_not_silently_ignored(monkeypatch):
     monkeypatch.setattr(indicators.pta, "sma", lambda close, length=None: object())
     with pytest.raises(ValueError, match="no usable output"):
         indicators._apply_ta_indicators(_frame(), "sma(5)")
+
+
+def test_td_sequential_keeps_positional_counts_on_timestamped_candles():
+    frame = _frame()
+    reference = indicators.pta.td_seq(frame.close)
+    added = indicators._apply_ta_indicators(frame, "td_seq")
+    assert frame[added].notna().any().any()
+    pd.testing.assert_frame_equal(frame[added], reference)
+
+
+@pytest.mark.parametrize("kind", ["shifted", "short", "duplicate", "positional"])
+def test_unverified_backend_clock_cannot_be_assigned_to_candles(monkeypatch, kind):
+    def broken(close, length=None):
+        result = close.rename("SMA")
+        if kind == "positional":
+            return result.reset_index(drop=True)
+        if kind == "short":
+            return result.iloc[:-1]
+        if kind == "duplicate":
+            return pd.concat([result.iloc[:1], result.iloc[:1]])
+        return result.shift(freq="h")
+
+    monkeypatch.setattr(indicators.pta, "sma", broken)
+    with pytest.raises(ValueError, match="align"):
+        indicators._apply_ta_indicators(_frame(), "sma(5)")
+
+
+def test_backend_can_omit_leading_warmup(monkeypatch):
+    frame = _frame()
+    monkeypatch.setattr(indicators.pta, "sma", lambda close: close.iloc[4:].rename("SMA"))
+    indicators._apply_ta_indicators(frame, "sma")
+    assert frame.SMA.iloc[:4].isna().all()
+    np.testing.assert_equal(frame.SMA.iloc[4:].values, frame.close.iloc[4:].values)
