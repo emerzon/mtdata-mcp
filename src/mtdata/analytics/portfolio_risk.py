@@ -633,15 +633,17 @@ def decompose_portfolio_risk(  # noqa: C901
     # multi-bar calculations. The requested lookback is the stable calibration
     # window and must not change when another horizon is added.
     returns = returns_available.tail(int(request.lookback)).copy()
-    alpha = 1.0 - math.exp(math.log(0.5) / request.ewma_half_life)
-    standardized, current_vol = _filtered_historical_returns(
-        returns_available,
-        alpha=alpha,
-    )
-    standardized = standardized.loc[standardized.index.isin(returns.index)]
-    ewma_vol = current_vol.copy()
-    if request.method == "bootstrap_historical":
-        standardized = returns.copy()
+    if request.method == "filtered_historical":
+        alpha = -math.expm1(math.log(0.5) / request.ewma_half_life)
+        if 1.0 - alpha == 1.0:
+            return _portfolio_error(
+                "The requested EWMA half-life is too large to resolve a volatility update.",
+                "insufficient_data", ewma_half_life=request.ewma_half_life,
+            )
+        standardized, current_vol = _filtered_historical_returns(returns_available, alpha=alpha)
+        standardized = standardized.loc[standardized.index.isin(returns.index)]
+    else:
+        standardized = returns
         current_vol = pd.Series(1.0, index=returns.columns)
     proposed_modeled = bool(
         proposed_validated is not None
@@ -758,7 +760,7 @@ def decompose_portfolio_risk(  # noqa: C901
     perfect_correlation = []
     for horizon in request.horizon_bars:
         if request.method == "filtered_historical":
-            horizon_vol = ewma_vol * math.sqrt(float(horizon))
+            horizon_vol = current_vol * math.sqrt(float(horizon))
         else:
             ends = window_starts[horizon] + horizon - 1
             horizon_vol = returns.rolling(int(horizon)).sum().iloc[ends].std(ddof=1)

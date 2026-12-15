@@ -87,6 +87,22 @@ def test_constant_prices_do_not_produce_success_with_no_filtered_scenarios(portf
     assert result["error_code"] == "insufficient_data"
 
 
+def test_unresolvable_ewma_decay_cannot_raise_or_substitute_an_unfiltered_model(portfolio):
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(ewma_half_life=1e100), portfolio,
+    )
+    assert result["error_code"] == "insufficient_data"
+    assert "half-life" in result["error"]
+
+
+def test_raw_bootstrap_is_independent_of_ewma_availability(portfolio, monkeypatch):
+    monkeypatch.setattr(portfolio_risk, "_filtered_historical_returns", Mock(side_effect=AssertionError))
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
+    )
+    assert result["success"] is True
+
+
 @pytest.mark.parametrize("partial", [False, True])
 @pytest.mark.parametrize("failure", ["read", "short", "invalid"])
 def test_portfolio_isolates_unusable_return_histories(portfolio, monkeypatch, partial, failure):
