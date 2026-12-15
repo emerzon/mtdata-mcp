@@ -26,6 +26,7 @@ from ..utils.barriers import get_pip_size as _get_pip_size
 from ..utils.barriers import get_tick_size as _get_tick_size
 from ..utils.barriers import (
     normalize_same_bar_policy,
+    opening_barrier_order,
 )
 from ..utils.barriers import (
     normalize_trade_direction as _normalize_trade_direction,
@@ -233,6 +234,7 @@ def _build_triple_barrier_outputs(
     barrier_kwargs: Dict[str, Any],
     same_bar_policy: str = "sl_first",
     pip_size: Optional[float] = None,
+    opens: Optional[np.ndarray] = None,
 ) -> tuple[
     List[int],
     List[int],
@@ -349,6 +351,11 @@ def _build_triple_barrier_outputs(
         sl_offset = int(hit_sl[idx])
         is_same_bar = bool(tp_offset > 0 and tp_offset == sl_offset)
         same_bar_flags.append(is_same_bar)
+        policy = same_bar_policy
+        if is_same_bar and label_on == "high_low" and opens is not None:
+            policy = opening_barrier_order(
+                opens[idx + tp_offset], tp_levels[idx], sl_levels[idx],
+            ) or same_bar_policy
         if tp_offset < 0 and sl_offset < 0:
             labels.append(0)
             hold.append(int(horizon))
@@ -359,17 +366,17 @@ def _build_triple_barrier_outputs(
             hold.append(tp_offset)
             tp_times.append(_format_time_minimal(times[idx + tp_offset]))
             sl_times.append(None)
-        elif is_same_bar and same_bar_policy == "tp_first":
+        elif is_same_bar and policy == "tp_first":
             labels.append(1)
             hold.append(tp_offset)
             tp_times.append(_format_time_minimal(times[idx + tp_offset]))
             sl_times.append(_format_time_minimal(times[idx + sl_offset]))
-        elif is_same_bar and same_bar_policy == "neutral":
+        elif is_same_bar and policy == "neutral":
             labels.append(0)
             hold.append(tp_offset)
             tp_times.append(_format_time_minimal(times[idx + tp_offset]))
             sl_times.append(_format_time_minimal(times[idx + sl_offset]))
-        elif is_same_bar and same_bar_policy == "sl_first":
+        elif is_same_bar and policy == "sl_first":
             labels.append(-1)
             hold.append(sl_offset)
             tp_times.append(_format_time_minimal(times[idx + tp_offset]))
@@ -458,8 +465,8 @@ def labels_triple_barrier(  # noqa: C901
     Denoising is causal by default. A zero-phase filter uses future observations
     and is rejected unless allow_noncausal_denoise is explicitly true. Opted-in
     results are marked unsuitable for backtests and include preprocessing provenance.
-    same_bar_policy explicitly resolves bars that touch both barriers; the default
-    is conservative SL-first because the intrabar ordering is unknowable.
+    On bars touching both levels, an opening gap establishes the first hit.
+    Otherwise same_bar_policy resolves unknown ordering (default SL-first).
     direction='long' or 'short' controls which side is treated as TP/SL.
     Outputs label: +1 (TP first), -1 (SL first), 0 (neither by horizon), and holding_bars until decision.
     entry_bar_open_time is the source-bar join key; entry_price_available_at is
@@ -671,6 +678,7 @@ def labels_triple_barrier(  # noqa: C901
                         f"{horizon_bars}."
                     )
                 }
+            raw_opens = df["open"].to_numpy(dtype=float, copy=True) if "open" in df else None
             raw_highs = (
                 df["high"].astype(float).to_numpy(copy=True)
                 if "high" in df.columns
@@ -916,6 +924,7 @@ def labels_triple_barrier(  # noqa: C901
                 skipped_entries,
             ) = _build_triple_barrier_outputs(
                 closes=closes,
+                opens=raw_opens,
                 highs=highs,
                 lows=lows,
                 times=times,
@@ -1021,6 +1030,7 @@ def labels_triple_barrier(  # noqa: C901
                         )
                     ),
                     "hit_time_basis": "bar_open_time",
+                    "opening_gap_precedence": label_on_effective == "high_low" and raw_opens is not None,
                     "exact_intrabar_hit_time_available": False,
                     "label_uses_future_path": True,
                     "denoise_lookahead_bias": denoise_lookahead_bias,

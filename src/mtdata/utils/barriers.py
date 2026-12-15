@@ -9,15 +9,27 @@ SameBarPolicy = Literal["sl_first", "tp_first", "neutral"]
 SAME_BAR_POLICIES = {"sl_first", "tp_first", "neutral"}
 
 
+def opening_barrier_order(opening: float, tp: float, sl: float) -> Optional[SameBarPolicy]:
+    """Identify a known first hit before applying any intrabar tie policy."""
+    if not math.isfinite(opening) or opening <= 0:
+        return None
+    if opening >= max(tp, sl):
+        return "tp_first" if tp > sl else "sl_first"
+    if opening <= min(tp, sl):
+        return "sl_first" if tp > sl else "tp_first"
+    return None
+
+
 def observed_exit(
     future: Sequence[Sequence[float]], *, anchor: float, tp: float, sl: float, policy: str,
 ) -> tuple[str, float, bool, int]:
     """Resolve the first OHLC touch; only intrabar dual hits need a tie policy."""
     long = tp > sl
     for step, (opening, high, low, _) in enumerate(future, 1):
-        if opening >= tp if long else opening <= tp:
+        order = opening_barrier_order(opening, tp, sl)
+        if order == "tp_first":
             return "tp", tp, False, step
-        if opening <= sl if long else opening >= sl:
+        if order == "sl_first":
             return "sl", opening, False, step
         take = high >= tp if long else low <= tp
         stop = low <= sl if long else high >= sl
