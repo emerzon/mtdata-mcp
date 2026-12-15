@@ -1,6 +1,7 @@
 """Finviz insider trades, analyst ratings, and peer adapters."""
 
 import json
+import math
 import re
 from datetime import (
     datetime,
@@ -64,6 +65,8 @@ _FINVIZ_PRICE_TARGET_ARROW_TOKENS = (
     "\u00e2\u2020\u2019",
     "\u00d4\u00e5\u00c6",
 )
+_FINVIZ_AMOUNT = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+_PRICE_TARGET = re.compile(rf"(?:\$?\s*({_FINVIZ_AMOUNT})\s*->\s*)?\$?\s*({_FINVIZ_AMOUNT})")
 
 
 def _clean_finviz_price_target_display(value: Any) -> str:
@@ -79,28 +82,22 @@ def _finviz_price_target_fields(value: Any) -> Dict[str, Any]:
     display = _clean_finviz_price_target_display(value)
     if not display:
         return {}
-    prices = [
-        float(match.group(1).replace(",", ""))
-        for match in re.finditer(
-            r"[$]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)",
-            display,
-        )
-    ]
-    if not prices:
+    match = _PRICE_TARGET.fullmatch(display)
+    if match is None:
         return {"price_target_display": display}
-    previous = prices[0] if len(prices) > 1 else None
-    latest = prices[-1]
+    previous = float(match[1].replace(",", "")) if match[1] else None
+    latest = float(match[2].replace(",", ""))
+    if any(not math.isfinite(price) or price <= 0 for price in (previous, latest) if price is not None):
+        return {"price_target_display": display}
     out: Dict[str, Any] = {
         "price_target_display": display,
         "price_target_new": latest,
     }
     if previous is not None:
         out["price_target_previous"] = previous
-        if previous > 0:
-            out["price_target_change_pct"] = round(
-                ((latest - previous) / previous) * 100.0,
-                2,
-            )
+        change_pct = ((latest - previous) / previous) * 100.0
+        if math.isfinite(change_pct):
+            out["price_target_change_pct"] = round(change_pct, 2)
     return out
 
 

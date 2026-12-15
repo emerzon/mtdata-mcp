@@ -1,6 +1,7 @@
 import pytest
 
 from mtdata.core.equity_profile import _compose_profile, _fetch_finviz_profile
+from mtdata.core.finviz.insider import _finviz_price_target_fields
 
 
 @pytest.mark.parametrize("extra", [None, "ratings", "peers", "description", "insider", "failed"])
@@ -59,3 +60,18 @@ def test_profile_endpoint_exception_keeps_later_empty_but_valid_sections(monkeyp
     result = _compose_profile(payloads, sections=sections, provider="finviz")
     assert result["peers"]["items"] == []
     assert result["section_errors"]["description"]["error"] == "endpoint timeout"
+
+
+@pytest.mark.parametrize("text", [
+    "($15)", "-$25", "$0 -> $125", "12-month target $115", "$120–$130", "$1,25",
+    "2026-12-01", "$12 -> $15 -> $20", "€40", "1e2", "9" * 400,
+])
+def test_ambiguous_ratings_keep_the_provider_text_without_inventing_usd_targets(text):
+    assert _finviz_price_target_fields(text) == {"price_target_display": text}
+
+
+def test_grouped_target_prices_and_price_cuts():
+    assert _finviz_price_target_fields("$1,200.50 → $600.25") == {
+        "price_target_display": "$1,200.50 -> $600.25", "price_target_previous": 1200.50,
+        "price_target_new": 600.25, "price_target_change_pct": -50,
+    }
