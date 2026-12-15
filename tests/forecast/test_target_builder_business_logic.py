@@ -295,6 +295,19 @@ class TestFeatureAndTargetParity:
         np.testing.assert_array_equal(np.isnan(tgt), np.isnan(feat))
 
 
+def test_returns_preserve_small_nonzero_bases_and_extreme_price_changes():
+    np.testing.assert_equal(
+        tb._simple_return_array([1e-20, 2e-20, 0.0, 2.0]), [np.nan, 1.0, -1.0, np.nan]
+    )
+    assert tb._simple_return_array([-1e308, 1e308])[1] == -2.0
+    start = 1e200
+    finish = np.nextafter(start, np.inf)
+    log_returns = tb._log_return_array([start, finish, 1e-200, start])
+    assert log_returns[1] == np.log1p((finish - start) / start)
+    assert log_returns[1] > 0
+    np.testing.assert_allclose(log_returns[2:], [-400 * np.log(10), 400 * np.log(10)])
+
+
 def test_simple_return_transforms_mask_zero_denominators():
     df = pd.DataFrame({"close": [100.0, 0.0, 50.0]})
 

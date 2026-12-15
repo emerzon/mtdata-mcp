@@ -95,8 +95,13 @@ def _log_return_array(prices: np.ndarray, k: int = 1) -> np.ndarray:
         & (current > 0.0)
         & (previous > 0.0)
     )
-    with np.errstate(divide="ignore", invalid="ignore"):
-        values = np.log(current) - np.log(previous)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        # Nearby prices can have identical rounded logs. For extreme ratios,
+        # subtracting logs avoids overflow and a relative change rounded to -1.
+        change = (current - previous) / previous
+        values = np.where(
+            np.abs(change) <= 0.5, np.log1p(change), np.log(current) - np.log(previous)
+        )
     y[k:] = np.where(valid, values, np.nan)
     return y
 
@@ -113,11 +118,12 @@ def _simple_return_array(values: np.ndarray, k: int = 1) -> np.ndarray:
     valid = (
         np.isfinite(current)
         & np.isfinite(previous)
-        & (np.abs(previous) > 1e-12)
+        & (previous != 0.0)
     )
-    with np.errstate(divide="ignore", invalid="ignore"):
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         returns = (current - previous) / previous
-    y[k:] = np.where(valid, returns, np.nan)
+        returns = np.where(np.isfinite(returns), returns, current / previous - 1.0)
+    y[k:] = np.where(valid & np.isfinite(returns), returns, np.nan)
     return y
 
 
