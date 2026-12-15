@@ -435,7 +435,7 @@ def _tick_price_change_baseline_samples(
     window_ticks = max(1, int(math.ceil(float(spec["window"]["value"]))))
     baseline_ticks = max(1, int(math.ceil(float(spec["baseline_window"]["value"]))))
     end_idx = len(prices) - window_ticks - 1
-    start_idx = max(window_ticks, end_idx - baseline_ticks + 1)
+    start_idx = max(window_ticks, end_idx - baseline_ticks + window_ticks)
     samples: List[float] = []
     for idx in range(start_idx, end_idx + 1):
         change = _pct_change(prices[idx - window_ticks][1], prices[idx][1])
@@ -448,32 +448,13 @@ def _duration_price_change_baseline_samples(
     spec: Dict[str, Any],
     prices: List[tuple[float, float]],
 ) -> List[float]:
-    window_seconds = float(spec["window"]["value"]) * 60.0
-    baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
-    latest_epoch = prices[-1][0]
-    current_start = latest_epoch - window_seconds
-    baseline_start = current_start - baseline_seconds
-    sample_count = max(1, int(math.floor(baseline_seconds / max(window_seconds, 1.0))))
-    price_epochs = [float(point[0]) for point in prices]
-    samples: List[float] = []
-    for sample_idx in range(sample_count):
-        window_start = baseline_start + sample_idx * window_seconds
-        window_end = min(window_start + window_seconds, current_start)
-        if window_end <= window_start:
-            continue
-        window_points = _slice_prices_from_epoch(
-            prices,
-            start_epoch=window_start,
-            end_epoch=window_end,
-            epochs=price_epochs,
-        )
-        if len(window_points) < 2:
-            continue
-        change = _pct_change(window_points[0][1], window_points[-1][1])
-        if change is None:
-            continue
-        samples.append(abs(change))
-    return samples
+    def absolute_change(window: List[tuple[float, float]]) -> Optional[float]:
+        if len(window) < 2:
+            return None
+        change = _pct_change(window[0][1], window[-1][1])
+        return None if change is None else abs(change)
+
+    return _window_metric_baseline_samples_for_prices(spec, prices, metric_fn=absolute_change)
 
 def _resolve_market_volume_source(
     ticks: List[Dict[str, Any]],
@@ -663,6 +644,8 @@ def _window_metric_baseline_samples_for_prices(
     *,
     metric_fn: Callable[[List[tuple[float, float]]], Optional[float]],
 ) -> List[float]:
+    if not prices:
+        return []
     if spec["window"]["kind"] == "ticks":
         window_ticks = max(1, int(math.ceil(float(spec["window"]["value"]))))
         baseline_ticks = max(1, int(math.ceil(float(spec["baseline_window"]["value"]))))
@@ -677,16 +660,12 @@ def _window_metric_baseline_samples_for_prices(
     window_seconds = float(spec["window"]["value"]) * 60.0
     baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
     latest_epoch = float(prices[-1][0])
-    current_start = latest_epoch - window_seconds
-    baseline_start = current_start - baseline_seconds
-    sample_count = max(1, int(math.floor(baseline_seconds / max(window_seconds, 1.0))))
+    sample_count = int(math.floor(baseline_seconds / window_seconds))
     price_epochs = [float(point[0]) for point in prices]
     samples: List[float] = []
-    for sample_idx in range(sample_count):
-        window_start = baseline_start + sample_idx * window_seconds
-        window_end = min(window_start + window_seconds, current_start)
-        if window_end <= window_start:
-            continue
+    for sample_idx in range(sample_count, 0, -1):
+        window_start = latest_epoch - (sample_idx + 1) * window_seconds
+        window_end = latest_epoch - sample_idx * window_seconds
         metric = metric_fn(
             _slice_prices_from_epoch(
                 prices,

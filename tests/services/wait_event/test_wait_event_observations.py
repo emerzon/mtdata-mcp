@@ -347,3 +347,13 @@ def test_sparse_tick_baselines_do_not_discard_measured_silence():
                 threshold_value=0.5)
     state = {"ticks": [{"epoch": t} for t in (90, 120)], "observed_epoch": 300, "history_start_epoch": 0}
     assert market._evaluate_tick_count_drought(spec, state) is None
+
+
+def test_price_comparisons_never_reach_beyond_the_requested_baseline():
+    spec = {"window": {"kind": "ticks", "value": 2}, "baseline_window": {"kind": "ticks", "value": 4}}
+    points = [(i, value) for i, value in enumerate([1, 1, 100, 100, 100, 100, 100, 105, 110])]
+    assert ticks._price_change_baseline_samples(spec, points) == [0, 0, 0]
+    spec = {"window": {"kind": "minutes", "value": 0.005},
+            "baseline_window": {"kind": "minutes", "value": 0.012}}
+    points = [(10.0, 100), (10.3, 110), (10.6, 121), (10.9, 125)]
+    assert ticks._price_change_baseline_samples(spec, points) == pytest.approx([10, 10])
