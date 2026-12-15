@@ -58,3 +58,15 @@ def test_full_diagnostics_retain_each_level_despite_identical_display_labels(mon
     scan = _scan(monkeypatch, [(98.0000001, 3), (98.0000002, 1)], tolerance_fraction=0)
     details = sr.full_support_resistance_payload(scan)["diagnostics"]["supports"]
     assert {entry["value"] for entry in details.values()} == {98.0000001, 98.0000002}
+
+
+def test_missing_terminal_close_does_not_advance_the_reference_price_clock():
+    frame = pd.DataFrame({
+        "time": pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC"),
+        "low": [90] * 5, "high": [110] * 5, "close": [99, 100, 101, None, None],
+    })
+    scan = sr.compute_support_resistance_levels(frame, timeframe="H1")
+    for result in (scan, sr.merge_support_resistance_results([scan])):
+        assert result["current_price"] == 101
+        assert pd.Timestamp(result["current_price_as_of"]) == pd.Timestamp("2024-01-01T03:00Z")
+        assert pd.Timestamp(result["structure_as_of"]) == pd.Timestamp("2024-01-01T05:00Z")

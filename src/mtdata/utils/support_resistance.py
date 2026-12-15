@@ -172,13 +172,6 @@ def _resolve_volume_series(
     return None, None, None
 
 
-def _last_finite(values: np.ndarray) -> Optional[float]:
-    for value in values[::-1]:
-        if math.isfinite(float(value)):
-            return float(value)
-    return None
-
-
 def _match_nearest_cluster(
     clusters: List[Dict[str, Any]],
     value: float,
@@ -3088,7 +3081,9 @@ def compute_support_resistance_levels(
         frame,
         volume_weighting=volume_weighting_mode,
     )
-    structure_price = _last_finite(closes)
+    observed_closes = np.flatnonzero(np.isfinite(closes))
+    close_index = int(observed_closes[-1]) if observed_closes.size else None
+    structure_price = float(closes[close_index]) if close_index is not None else None
     current_price = _as_finite_float(reference_price)
     if current_price is None or current_price <= 0:
         current_price = structure_price
@@ -3109,6 +3104,7 @@ def compute_support_resistance_levels(
     window_start = next((value for value in epochs if value is not None), None)
     window_end = next((value for value in reversed(epochs) if value is not None), None)
     structure_close_epoch = _bar_close_as_of_epoch(window_end, timeframe)
+    reference_open = epochs[close_index] if epochs and close_index is not None else None
 
     tests = _collect_tests(
         highs,
@@ -3267,6 +3263,10 @@ def compute_support_resistance_levels(
         "decay_half_life_bars": int(half_life_value),
         "current_price": current_price,
         "current_price_source": resolved_price_source,
+        "current_price_as_of": (
+            format_epoch_utc(_bar_close_as_of_epoch(reference_open, timeframe))
+            if resolved_price_source == "last_completed_bar_close" else None
+        ),
         "reference_price_structure": (
             None if structure_price is None else float(round(structure_price, 6))
         ),
