@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from ..utils.coercion import exact_integer
 from ..utils.indicators import _apply_ta_indicators
 from ..utils.indicators import _parse_ti_specs as _parse_ti_specs_util
 from ..utils.market_metadata import TICK_VOLUME_UNIT
@@ -64,6 +65,17 @@ def _custom_target_contract(df: pd.DataFrame, base: str, transform: str) -> Dict
     return contract
 
 
+def target_lag(target_spec: Optional[Dict[str, Any]]) -> int:
+    """Public target lags must identify one exact historical bar."""
+    try:
+        lag = exact_integer((target_spec or {}).get("k", 1))
+    except ValueError:
+        lag = 0
+    if not 1 <= lag <= np.iinfo(np.intp).max:
+        raise ValueError("target_spec.k must be a positive integer.")
+    return lag
+
+
 def _log_return_array(prices: np.ndarray, k: int = 1) -> np.ndarray:
     """Canonical log-return computation for target series.
 
@@ -71,7 +83,7 @@ def _log_return_array(prices: np.ndarray, k: int = 1) -> np.ndarray:
     first *k* elements are also missing because they have no lag reference.
     """
     prices = np.asarray(prices, dtype=float).reshape(-1)
-    k = max(1, int(k))
+    k = max(1, exact_integer(k))
     y = np.full(prices.shape, np.nan, dtype=float)
     if prices.size <= k:
         return y
@@ -92,7 +104,7 @@ def _log_return_array(prices: np.ndarray, k: int = 1) -> np.ndarray:
 def _simple_return_array(values: np.ndarray, k: int = 1) -> np.ndarray:
     """Compute lagged simple returns while masking invalid denominators."""
     values = np.asarray(values, dtype=float).reshape(-1)
-    k = max(1, int(k))
+    k = max(1, exact_integer(k))
     y = np.full(values.shape, np.nan, dtype=float)
     if values.size <= k:
         return y
@@ -151,6 +163,7 @@ def build_target_series(
     
     # Custom target_spec mode
     ts = dict(target_spec)
+    k = target_lag(ts)
     
     # Compute indicators if requested
     ts_inds = ts.get('indicators')
@@ -185,9 +198,6 @@ def build_target_series(
         'log_return' if str(quantity).strip().lower() == 'return' else 'none'
     )
     transform = str(ts.get('transform', default_transform)).lower()
-    k = int(ts.get('k', 1))
-    if k < 1:
-        k = 1
     
     if transform == 'none':
         y = y_base

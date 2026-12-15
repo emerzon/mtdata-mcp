@@ -122,6 +122,26 @@ def test_build_target_series_custom_with_indicators_and_transforms(monkeypatch):
     assert info_alias["base"] == "typical"
 
 
+@pytest.mark.parametrize("lag", [False, True, -1, 0, 1.5, "2.00000000000000001", np.inf, "1e100"])
+def test_public_target_lags_must_be_positive_exact_counts(monkeypatch, lag):
+    from mtdata.forecast import forecast_engine as engine
+
+    spec = {"base": "close", "transform": "diff", "k": lag}
+    monkeypatch.setattr(engine, "_fetch_history", lambda *a, **kw: pytest.fail("unexpected history request"))
+    with pytest.raises(ValueError, match="target_spec.k"):
+        tb.build_target_series(_ohlc_df(5), base_col="close", target_spec=spec)
+    with pytest.raises(ValueError, match="target_spec.k"):
+        engine.build_training_context(symbol="TEST", target_spec=spec)
+    assert "target_spec.k" in engine.forecast_engine(symbol="TEST", target_spec=spec)["error"]
+
+
+def test_custom_diff_accepts_exact_integral_text_without_changing_lag():
+    frame = pd.DataFrame({"close": [1.0, 4.0, 9.0, 16.0]})
+    values, info = tb.build_target_series(frame, "close", {"transform": "diff", "k": "2.0"})
+    assert info["transform"] == "diff(k=2)"
+    np.testing.assert_equal(values, [np.nan, np.nan, 8.0, 12.0])
+
+
 def test_build_target_series_invalid_base_raises_value_error():
     df = _ohlc_df(5)
 

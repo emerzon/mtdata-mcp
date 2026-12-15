@@ -107,6 +107,7 @@ from .target_builder import (
     build_target_series,
     forecast_interval_recovery,
     resolve_alias_base,
+    target_lag,
 )
 
 logger = logging.getLogger(__name__)
@@ -712,6 +713,7 @@ def build_training_context(
     prefetched_denoise_spec: Optional[Any] = None,
 ) -> TrainingExecutionContext:
     horizon, lookback = _forecast_window(horizon, lookback)
+    target_lag(target_spec)
     method_l = str(method).lower().strip()
     quantity_l = str(quantity).lower().strip()
     if timeframe not in TIMEFRAME_MAP:
@@ -2166,6 +2168,7 @@ def forecast_engine(  # noqa: C901
         ci_values = None
         try:
             horizon, lookback = _forecast_window(horizon, lookback)
+            target_lag(target_spec)
         except ValueError as exc:
             return {"error": str(exc), "error_code": "invalid_forecast_window"}
         
