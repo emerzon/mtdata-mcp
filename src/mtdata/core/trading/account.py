@@ -29,12 +29,12 @@ from ...utils.mt5 import (
     mt5_adapter,
 )
 from ...utils.mt5_enums import deal_entry_action, decode_mt5_enum_label
+from ...utils.quote import positive_quote_value, tick_epoch
 from ...utils.time import (
     _format_time_minimal,
     _format_time_minimal_local,
     _use_client_tz,
-    format_datetime_utc,
-    format_epoch_utc,
+    format_observation_utc,
 )
 from ...utils.utils import (
     _normalize_limit,
@@ -1160,21 +1160,6 @@ def _trade_account_payload_for_mode(payload: Dict[str, Any], *, mode: str) -> Di
     return {key: payload.get(key) for key in keys if key in payload}
 
 
-def _trade_account_iso_from_epoch(value: Any, *, milliseconds: bool = False) -> Optional[str]:
-    try:
-        epoch = float(value)
-    except Exception:
-        return None
-    if not math.isfinite(epoch) or epoch <= 0:
-        return None
-    if milliseconds or epoch > 10_000_000_000:
-        epoch /= 1000.0
-    try:
-        return format_epoch_utc(epoch)
-    except Exception:
-        return None
-
-
 def _trade_account_clock_fields(
     terminal_info: Any,
     *,
@@ -1186,25 +1171,20 @@ def _trade_account_clock_fields(
         fields["broker_server_tz"] = broker_tz
 
     for attr in ("server_time_msc", "time_msc", "server_time", "time"):
-        raw_value = getattr(terminal_info, attr, None) if terminal_info is not None else None
-        server_time = _trade_account_iso_from_epoch(
-            raw_value,
-            milliseconds=attr.endswith("_msc"),
-        )
+        raw_value = positive_quote_value(getattr(terminal_info, attr, None))
+        if raw_value is None:
+            continue
+        # Some adapters also supply milliseconds in the unsuffixed fields.
+        milliseconds = attr.endswith("_msc") or raw_value > 10_000_000_000
+        epoch = tick_epoch({"time_msc" if milliseconds else "time": raw_value})
+        if epoch is None:
+            continue
+        server_time = format_observation_utc(epoch)
         if not server_time:
             continue
         fields["server_time"] = server_time
         fields["server_time_source"] = f"mt5_terminal_info.{attr}"
-        try:
-            raw_epoch = float(raw_value)
-            if attr.endswith("_msc") or raw_epoch > 10_000_000_000:
-                raw_epoch /= 1000.0
-            fields["clock_skew_seconds"] = round(
-                abs(float(retrieved_at_epoch) - raw_epoch),
-                3,
-            )
-        except Exception:
-            pass
+        fields["clock_skew_seconds"] = round(abs(retrieved_at_epoch - epoch), 3)
         break
     return fields
 
@@ -1257,6 +1237,8 @@ def trade_account_info(
             terminal_info = mt5.terminal_info()
         except Exception:
             terminal_info = None
+        retrieved_dt = datetime.now(timezone.utc)
+        retrieved_at_epoch = retrieved_dt.timestamp()
         preflight = mt5.build_trade_preflight(
             account_info=info,
             terminal_info=terminal_info,
@@ -1281,16 +1263,14 @@ def trade_account_info(
         margin = safety.account_number(info, "margin")
         profit = safety.account_number(info, "profit")
 
-        retrieved_dt = datetime.now(timezone.utc).replace(microsecond=0)
-        retrieved_at = format_datetime_utc(retrieved_dt)
         payload = {
             "success": True,
             "source": "mt5_account_snapshot",
-            "retrieved_at": retrieved_at,
+            "retrieved_at": format_observation_utc(retrieved_at_epoch),
             "timezone": "UTC",
             **_trade_account_clock_fields(
                 terminal_info,
-                retrieved_at_epoch=retrieved_dt.timestamp(),
+                retrieved_at_epoch=retrieved_at_epoch,
             ),
             "login": login,
             "account_context_id": account_context_id(login, preflight.get("server")),
