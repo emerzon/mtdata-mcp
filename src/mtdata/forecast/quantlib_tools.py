@@ -697,10 +697,12 @@ def price_barrier_option_quantlib(  # noqa: C901
 
     if heston_params is None:
         try:
-            eps_v = max(1e-4, abs(vol) * 5e-2)
-            pv_up = _price_with(spot_val, vol + eps_v)
-            pv_dn = _price_with(spot_val, max(1e-6, vol - eps_v))
-            vega = (pv_up - pv_dn) / (2.0 * eps_v)
+            # A fixed lower bump floor makes the difference asymmetric at low volatility.
+            eps_v = vol * 0.05
+            vol_up, vol_down = vol + eps_v, vol - eps_v
+            pv_up = _price_with(spot_val, vol_up)
+            pv_dn = _price_with(spot_val, vol_down)
+            vega = (pv_up - pv_dn) / (vol_up - vol_down)
         except Exception as ex:
             greeks_warnings.append(
                 f"Vega unavailable: volatility differences failed ({ex})."

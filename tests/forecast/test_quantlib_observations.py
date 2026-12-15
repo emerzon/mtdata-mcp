@@ -117,3 +117,10 @@ def test_nonfinite_vanilla_greek_preserves_valid_knock_in_price(backend, monkeyp
     assert result["greeks_status"] == "partial"
     assert result["gamma"] is None
     json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("volatility", [1e-7, 1e-5, 0.2])
+def test_low_volatility_vega_is_centered_on_requested_volatility(backend, monkeypatch, volatility):
+    monkeypatch.setattr(backend.BarrierOption, "NPV", lambda self: self._engine.process.vol ** 2)
+    result = _price(volatility=volatility)
+    assert result["vega"] == pytest.approx(2 * volatility)
