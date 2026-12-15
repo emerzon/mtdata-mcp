@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_FLOOR, Decimal, localcontext
 from typing import (
     Any,
@@ -15,7 +15,7 @@ from typing import (
     get_args,
 )
 
-from .coercion import coerce_finite_float, round_finite
+from .coercion import exact_integer, finite_real, round_finite
 from .quote import canonical_quote_midpoint
 from .tick_flags import is_mt5_trade_event
 
@@ -83,12 +83,17 @@ def validate_volume_profile_config(cfg: VolumeProfileConfig) -> list[str]:
         errors.append(
             f"bucket_points must be > 0 when provided, got {cfg.bucket_points!r}"
         )
-    if cfg.bucket_count is not None and int(cfg.bucket_count) <= 0:
-        errors.append(
-            f"bucket_count must be a positive integer when provided, got {cfg.bucket_count!r}"
-        )
-    if int(cfg.max_buckets) <= 0:
-        errors.append(f"max_buckets must be a positive integer, got {cfg.max_buckets!r}")
+    for name, value in (("bucket_count", cfg.bucket_count), ("max_buckets", cfg.max_buckets)):
+        if value is None and name == "bucket_count":
+            continue
+        try:
+            count = exact_integer(value)
+        except ValueError:
+            count = 0
+        if count <= 0:
+            errors.append(f"{name} must be a positive integer, got {value!r}")
+    if cfg.reference_price is not None and _finite_positive(cfg.reference_price) is None:
+        errors.append("reference_price must be finite and > 0 when provided")
     value_area_fraction = _finite_positive(cfg.value_area_fraction)
     if value_area_fraction is None or value_area_fraction > 1.0:
         errors.append(
@@ -107,6 +112,10 @@ def compute_volume_profile(
     config_errors = validate_volume_profile_config(cfg)
     if config_errors:
         return {"error": config_errors[0], "code": "volume_profile_invalid_config"}
+    cfg = replace(
+        cfg, max_buckets=exact_integer(cfg.max_buckets),
+        bucket_count=None if cfg.bucket_count is None else exact_integer(cfg.bucket_count),
+    )
 
     source_rows = _materialize_rows(rows)
     price_source = str(cfg.price_source or "mid").strip().lower()
@@ -301,9 +310,7 @@ def _materialize_rows(rows: Iterable[Any]) -> List[Any]:
 
 
 def _finite_number(value: Any) -> Optional[float]:
-    if isinstance(value, bool):
-        return None
-    return coerce_finite_float(value)
+    return finite_real(value)
 
 
 def _finite_positive(value: Any) -> Optional[float]:

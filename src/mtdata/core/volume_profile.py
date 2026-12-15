@@ -7,6 +7,7 @@ from typing import Annotated, Any, Dict, Literal, Optional
 
 from pydantic import Field
 
+from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
@@ -14,6 +15,7 @@ from ..services.data_service import fetch_candles, fetch_ticks
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol
+from ..utils.coercion import exact_integer, finite_real
 from ..utils.freshness import closed_session_context, standard_weekend_window
 from ..utils.mt5 import (
     MT5ConnectionError,
@@ -34,6 +36,7 @@ from ..utils.volume_profile import (
     VolumeProfileVolumeSourceLiteral,
     compute_volume_profile,
     profile_row_price,
+    validate_volume_profile_config,
 )
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
@@ -1030,7 +1033,7 @@ def compute_volume_profile_payload(  # noqa: C901
     max_m1_bars: Annotated[int, Field(ge=1, le=_MAX_M1_BARS)] = _DEFAULT_MAX_M1_BARS,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    bound_errors = []
+    limits = {}
     for name, value, ceiling in (
         ("max_ticks", max_ticks, _MAX_TICKS),
         ("max_m1_bars", max_m1_bars, _MAX_M1_BARS),
@@ -1038,24 +1041,27 @@ def compute_volume_profile_payload(  # noqa: C901
         ("lookback", lookback, _MAX_LOOKBACK),
         ("max_buckets", max_buckets, _MAX_BUCKETS),
     ):
-        if value is None:
+        if name == "lookback" and value is None:
             continue
         try:
-            numeric = int(value)
-        except (TypeError, ValueError):
-            continue
+            numeric = exact_integer(value)
+        except ValueError:
+            numeric = None
+        if numeric is None or (numeric <= 0 and name != "lookback"):
+            return build_error_payload(
+                f"{name} must be a positive integer.", code="volume_profile_invalid_config",
+                operation="volume_profile_levels", details={"parameter": name},
+            )
         if numeric > ceiling:
-            bound_errors.append((name, numeric, ceiling))
-    if bound_errors:
-        name, numeric, ceiling = bound_errors[0]
-        return {
-            "error": f"{name}={numeric} exceeds the maximum of {ceiling}.",
-            "error_code": "volume_profile_limit_exceeded",
-            "parameter": name,
-            "requested": numeric,
-            "maximum": ceiling,
-            "remediation": f"Pass {name} <= {ceiling}.",
-        }
+            return {
+                "error": f"{name}={numeric} exceeds the maximum of {ceiling}.",
+                "error_code": "volume_profile_limit_exceeded",
+                "parameter": name,
+                "requested": numeric,
+                "maximum": ceiling,
+                "remediation": f"Pass {name} <= {ceiling}.",
+            }
+        limits[name] = numeric
     bucket_controls = [
         name
         for name, value in (
@@ -1106,11 +1112,8 @@ def compute_volume_profile_payload(  # noqa: C901
     volume_source_value = str(volume_source or "auto").strip().lower()
     if source_value == "m1_bars" and volume_source_value == "tick_count":
         return _m1_tick_count_unsupported_error(source_value)
-    try:
-        value_area_value = float(value_area_pct)
-    except (TypeError, ValueError):
-        value_area_value = math.nan
-    if not math.isfinite(value_area_value) or not 0.0 < value_area_value <= 100.0:
+    value_area_value = finite_real(value_area_pct)
+    if value_area_value is None or not 0.0 < value_area_value <= 100.0:
         return {
             "error": (
                 "value_area_pct must be in (0, 100] percent; "
@@ -1131,11 +1134,23 @@ def compute_volume_profile_payload(  # noqa: C901
                 "Pass --timeframe with --lookback, or use --start/--end."
             ),
         }
+    config = VolumeProfileConfig(
+        price_source=price_source, volume_source=volume_source, bucket_size=bucket_size,
+        bucket_points=bucket_points, bucket_count=bucket_count, max_buckets=limits["max_buckets"],
+        value_area_fraction=value_area_value / 100.0, reference_price=reference_price,
+    )
+    errors = validate_volume_profile_config(config)
+    if source_value not in {"auto", "ticks", "m1_bars"}:
+        errors.append("source must be one of: auto, ticks, m1_bars")
+    if errors:
+        return build_error_payload(
+            errors[0], code="volume_profile_invalid_config", operation="volume_profile_levels",
+        )
     window = _resolve_profile_window(
         start=start,
         end=end,
         timeframe=timeframe,
-        lookback=lookback,
+        lookback=limits.get("lookback"),
     )
     if window.get("error"):
         return {"error": window["error"]}
@@ -1175,9 +1190,9 @@ def compute_volume_profile_payload(  # noqa: C901
         end=resolved_end,
         source=source,
         price_source=price_source,
-        max_tick_window_days=max_tick_window_days,
-        max_ticks=max_ticks,
-        max_m1_bars=max_m1_bars,
+        max_tick_window_days=limits["max_tick_window_days"],
+        max_ticks=limits["max_ticks"],
+        max_m1_bars=limits["max_m1_bars"],
     )
     if selected.get("error"):
         return selected
@@ -1185,19 +1200,11 @@ def compute_volume_profile_payload(  # noqa: C901
     if selected_source == "m1_bars" and volume_source_value == "tick_count":
         return _m1_tick_count_unsupported_error(selected_source)
     requested_price_source = str(price_source or "mid").strip().lower()
-    config = VolumeProfileConfig(
-        price_source="mid" if selected_source == "m1_bars" else price_source,
-        volume_source=volume_source,
-        allow_tick_count_fallback=selected_source == "ticks",
-        bucket_size=bucket_size,
-        bucket_points=bucket_points,
-        bucket_count=bucket_count,
-        max_buckets=max_buckets,
-        value_area_fraction=value_area_value / 100.0,
-        price_point=price_point,
-        price_digits=price_digits,
-        reference_price=reference_price,
-    )
+    if selected_source == "m1_bars":
+        config.price_source = "mid"
+    config.allow_tick_count_fallback = selected_source == "ticks"
+    config.price_point = price_point
+    config.price_digits = price_digits
     profile = compute_volume_profile(selected.get("rows", []), config)
     if profile.get("error"):
         profile["symbol"] = symbol

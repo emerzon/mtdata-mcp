@@ -9,6 +9,27 @@ from mtdata.services.data_service.candles import _build_candle_headers
 from mtdata.utils.volume_profile import VolumeProfileConfig, compute_volume_profile
 
 
+@pytest.mark.parametrize("options", [
+    {"max_ticks": True}, {"max_m1_bars": 1.01}, {"max_tick_window_days": 0}, {"max_buckets": None},
+    {"lookback": "2.1", "timeframe": "H1"}, {"value_area_pct": True}, {"bucket_count": 1.5},
+    {"bucket_count": float("inf")}, {"bucket_points": False}, {"bucket_size": float("nan")},
+    {"reference_price": -1}, {"source": "unknown"}, {"price_source": "bad", "source": "m1_bars"},
+    {"volume_source": "bad"},
+])
+def test_invalid_volume_controls_fail_before_fetching_history(options):
+    with patch.object(vp, "create_mt5_gateway") as gateway:
+        result = vp.compute_volume_profile_payload(symbol="TEST", **options)
+    gateway.assert_not_called()
+    assert result["error_code"] in {"volume_profile_invalid_config", "volume_profile_invalid_value_area_pct"}
+
+
+def test_profile_count_accepts_integral_decimal_strings_without_truncation():
+    cfg = VolumeProfileConfig(bucket_count="20.0", max_buckets="1e1")
+    profile = compute_volume_profile([{"mid": 1}, {"mid": 2}], cfg)
+    assert profile["diagnostics"]["bucket_count_requested"] == 20
+    assert profile["diagnostics"]["bucket_count"] <= 10
+
+
 @pytest.mark.parametrize("source, kind, total, poc", [
     ("tick_volume", "tick_volume", 99, 100.5),
     ("real_volume", "real_volume", 360, 103.5),
