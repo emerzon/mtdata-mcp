@@ -879,7 +879,7 @@ def optuna_search_forecast_params(  # noqa: C901
             objective_score = 1e18 if mode_val == 'min' else -1e18
 
         with lock:
-            hist_row: Dict[str, Any] = {"trial": int(trial.number), "score": float(objective_score), "params": dict(cand)}
+            hist_row: Dict[str, Any] = {"trial": int(trial.number), "score": finite_score, "params": dict(cand)}
             if isinstance(res, dict) and res.get('_sel_method'):
                 hist_row['method'] = res.get('_sel_method')
             if finite_score is None:
@@ -1132,7 +1132,8 @@ def genetic_search_forecast_params(  # noqa: C901
                 trade_threshold=float(trade_threshold),
             )
             scored.append((score, cand))
-            hist_entry = {"generation": gen, "score": float(score), "params": dict(cand)}
+            true_score = score if mode == 'min' else -score
+            hist_entry = {"generation": gen, "score": coerce_finite_float(true_score), "params": dict(cand)}
             if isinstance(res, dict) and res.get('_sel_method'):
                 hist_entry['method'] = res.get('_sel_method')
             if not math.isfinite(score):
@@ -1142,7 +1143,6 @@ def genetic_search_forecast_params(  # noqa: C901
                     hist_entry["failure_code"] = failure["error_code"]
             history.append(hist_entry)
             # Keep global best in true metric direction
-            true_score = score if mode == 'min' else -score
             if math.isfinite(true_score):
                 successful_evaluations += 1
             if math.isfinite(true_score) and (
@@ -1557,15 +1557,18 @@ def genetic_search_optimize_hints(  # noqa: C901
         if gen_best[1] < best_overall:
             best_overall = gen_best[1]
 
+        scores = [float(item[1]) for item in pop if math.isfinite(item[1])]
         gen_summary = {
             'generation': gen,
-            'best_score': float(gen_best[1]),
-            'avg_score': float(sum(p[1] for p in pop) / len(pop)) if pop else float('nan'),
+            'best_score': min(scores) if scores else None,
+            'avg_score': math.fsum(score / len(scores) for score in scores) if scores else None,
+            'scored_candidates': len(scores),
+            'failed_candidates': len(pop) - len(scores),
         }
         if fitness_metric == 'composite':
             best_source = gen_best[2].get('_optimization_fitness_source')
             gen_summary['best_fitness_score'] = (
-                0.0
+                None if not scores else 0.0
                 if best_source == 'forecast_accuracy_fallback'
                 else 1.0 - float(gen_best[1])
             )
@@ -1580,7 +1583,7 @@ def genetic_search_optimize_hints(  # noqa: C901
             gen_summary['avg_fitness_score'] = (
                 float(sum(display_scores) / len(display_scores))
                 if display_scores
-                else float('nan')
+                else None
             )
         history.append(gen_summary)
         if timed_out:

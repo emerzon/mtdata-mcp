@@ -1,3 +1,4 @@
+import json
 import math
 
 import pytest
@@ -81,3 +82,27 @@ def test_genetic_offspring_stay_within_their_method_space(monkeypatch, hints, cr
         method = row["method"]
         value = 10 if method == "alpha" else 99
         assert row == {"method": method, "window": value, method: value}
+
+
+def test_genetic_history_displays_true_metric_direction_and_no_failure_sentinels(monkeypatch):
+    scores = iter([-0.75, math.inf])
+    monkeypatch.setattr(tune, "_eval_candidate", lambda **kw: (next(scores), {}))
+    result = tune.genetic_search_forecast_params(
+        symbol="S", timeframe="H1", method="theta", horizon=2, steps=5, spacing=2,
+        metric="avg_directional_accuracy", mode="max", population=2, generations=1, search_space={},
+    )
+    assert result["best_score"] == 0.75
+    assert [row["score"] for row in result["history_tail"]] == [0.75, None]
+    json.dumps(result, allow_nan=False)
+
+
+def test_hint_history_averages_only_measured_scores(monkeypatch):
+    scores = iter([0.75, math.inf])
+    monkeypatch.setattr(tune, "_eval_candidate", lambda **kw: (next(scores), {}))
+    result = tune.genetic_search_optimize_hints(
+        symbol="S", methods=["theta"], fitness_metric="avg_rmse", population=2, generations=1,
+    )
+    row = result["history_tail"][0]
+    assert row["avg_score"] == row["best_score"] == 0.75
+    assert row["failed_candidates"] == row["scored_candidates"] == 1
+    json.dumps(result, allow_nan=False)
