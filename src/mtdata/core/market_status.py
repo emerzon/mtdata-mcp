@@ -744,9 +744,11 @@ def _rate_epoch_seconds(row: Any) -> Optional[float]:
         except (IndexError, KeyError, TypeError, ValueError):
             value = getattr(row, "time", None)
 
+    if isinstance(value, bool):
+        return None
     try:
         epoch = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(epoch):
         return None
@@ -834,16 +836,17 @@ def _infer_symbol_schedule_from_recent_candles(
     weekend_candles = 0
     saturday_candles = 0
     sunday_candles = 0
-    candle_count = 0
+    observed_minutes: set[int] = set()
+    start_epoch, end_epoch = start_utc.timestamp(), now_utc.timestamp()
     for row in rates:
         epoch = _rate_epoch_seconds(row)
-        if epoch is None:
+        if epoch is None or not start_epoch <= epoch <= end_epoch:
             continue
-        try:
-            candle_time = datetime.fromtimestamp(epoch, tz=timezone.utc)
-        except (OSError, OverflowError, ValueError):
+        minute_key = int(epoch // 60)
+        if minute_key in observed_minutes:
             continue
-        candle_count += 1
+        observed_minutes.add(minute_key)
+        candle_time = datetime.fromtimestamp(epoch, tz=timezone.utc)
         weekday = candle_time.weekday()
         minute_of_day = candle_time.hour * 60 + candle_time.minute
         slots.add((weekday, minute_of_day))
@@ -855,6 +858,7 @@ def _infer_symbol_schedule_from_recent_candles(
         elif weekday == 6:
             sunday_candles += 1
 
+    candle_count = len(observed_minutes)
     if candle_count == 0:
         return {
             **base,

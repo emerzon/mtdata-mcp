@@ -24,6 +24,21 @@ def test_status_recognizes_complete_broker_trade_modes(mode):
     assert market_status._symbol_trade_mode_status(gateway, mode)["status"] == "long_only"
 
 
+def test_schedule_confidence_counts_unique_minutes_within_the_query():
+    now = datetime(2026, 7, 30, 12, tzinfo=timezone.utc)
+    epoch = now.timestamp()
+    rows = [{"time": epoch - 60}] * 20 + [
+        {"time": epoch}, {"time": epoch + 2 * 86400}, {"time": epoch - 12 * 86400},
+    ]
+    result = market_status._infer_symbol_schedule_from_recent_candles(
+        "EURUSD", SimpleNamespace(copy_rates_range=lambda *args: rows), now_utc=now,
+    )
+    assert result["candles_analyzed"] == 2
+    assert result["confidence"] == "low"
+    assert result["trades_on_weekends"] is False
+    assert result["active_intervals_utc"] == {"thursday": ["11:59-12:01"]}
+
+
 @pytest.mark.parametrize("query", ["EURUSDm", " EURUSDm,eurusdm, ", "EURUSDm,US500.cash"])
 def test_status_preserves_terminal_spelling_without_symbol_discovery(monkeypatch, query):
     queries = []
