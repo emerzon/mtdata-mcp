@@ -77,3 +77,15 @@ def test_confluence_fallback_uses_pivot_close_time_even_with_newer_structure(bro
     assert result["calculation_basis"]["reference_price"] == "pivot source bar close"
     assert result["reference_price_as_of"] == "2024-01-01T13:00:00Z"
     assert result["analysis_as_of"] == "2024-01-01T14:00:00Z"
+
+
+def test_partial_structure_warnings_do_not_hide_live_quote_fallback(broker):
+    sr = {"current_price": 101, "warnings": [{"code": "timeframe_failed", "message": "D1 unavailable"}]}
+    with (
+        patch.object(pivot, "_resolve_reference_quote", return_value=(None, None, {})),
+        patch.object(pivot, "compute_support_resistance_payload", return_value=sr),
+    ):
+        result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1")
+    assert {item["code"] for item in result["warnings"]} == {
+        "timeframe_failed", "reference_price_fallback_last_close",
+    }

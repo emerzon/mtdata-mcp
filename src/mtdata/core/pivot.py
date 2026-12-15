@@ -1210,7 +1210,7 @@ def confluence_levels(  # noqa: C901
                 }
             warnings = sr_payload.get("warnings")
             if isinstance(warnings, list) and warnings:
-                payload["warnings"] = list(warnings)
+                payload.setdefault("warnings", []).extend(_normalize_warning_list(warnings))
             digits_value = symbol_price_digits_optional(info_before)
             if digits_value is not None:
                 payload["price_precision"] = digits_value
