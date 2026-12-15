@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -10,12 +11,18 @@ from mtdata.forecast.forecast_validation import (
     forecast_history_blocked,
     matches_forecast_horizon,
 )
-from mtdata.forecast.observations import aligned_forecast_steps, forecast_price_interval
+from mtdata.forecast.observations import (
+    aligned_forecast_steps,
+    forecast_observation_bounds,
+    forecast_observation_path,
+    forecast_price_interval,
+    forecast_timestamp,
+)
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
 from mtdata.forecast.target_builder import forecast_interval_recovery
 from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.utils.coercion import coerce_finite_float as _finite_float
-from mtdata.utils.coercion import round_finite
+from mtdata.utils.coercion import finite_real, round_finite
 from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
 from mtdata.utils.mt5 import price_digits_optional
@@ -135,38 +142,69 @@ def _annotate_price_currency(payload: Dict[str, Any], symbol: Any) -> Dict[str, 
     return out
 
 
-def _forecast_interval_summary(payload: Dict[str, Any]) -> Optional[Dict[str, float]]:
-    lower_key = next(
-        (
-            key
-            for key in ("lower_target", "lower_price", "lower_return", "lower")
-            if isinstance(payload.get(key), list)
-        ),
-        None,
-    )
-    if lower_key is None:
+def _forecast_display_points(payload: Dict[str, Any], quantity: str) -> List[float]:
+    # Legacy providers can supply opaque step labels. Keep those for display;
+    # directional evidence still requires verified timestamps.
+    times = payload.get("forecast_time")
+    if isinstance(times, list) and times and all(
+        isinstance(t, str) and t.strip() and forecast_timestamp(t) is None for t in times
+    ):
+        if len(set(times)) != len(times):
+            return []
+        return forecast_observation_path(
+            {k: v for k, v in payload.items() if k != "forecast_time"}, quantity=quantity, horizon=len(times),
+        )
+    return forecast_observation_path(payload, quantity=quantity)
+
+
+def _forecast_display_bands(
+    payload: Dict[str, Any],
+) -> Optional[Tuple[List[float], List[float]]]:
+    if (
+        payload.get("ci_available", True) is not True
+        or payload.get("ci_status") not in (None, "", "available")
+        or forecast_calibration_blocked(payload)
+    ):
         return None
-    upper_key = lower_key.replace("lower", "upper", 1)
-    lower_vals = payload.get(lower_key)
-    upper_vals = payload.get(upper_key)
-    if not isinstance(lower_vals, list) or not isinstance(upper_vals, list) or not lower_vals or not upper_vals:
+    quantity = str(payload.get("quantity") or "price")
+    points = _forecast_display_points(payload, quantity)
+    if not points:
         return None
     try:
-        widths = [
-            float(upper) - float(lower)
-            for lower, upper in zip(lower_vals, upper_vals, strict=False)
-        ]
-        if not widths:
-            return None
-        return {
-            "first_low": float(lower_vals[0]),
-            "first_high": float(upper_vals[0]),
-            "last_low": float(lower_vals[-1]),
-            "last_high": float(upper_vals[-1]),
-            "median_width": float(median(widths)),
-        }
-    except Exception:
+        return forecast_observation_bounds(payload, points, quantity=quantity)
+    except ValueError:
         return None
+
+
+def _forecast_interval_summary(payload: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    if "lower" in payload and "upper" in payload and not any(key.startswith("forecast") for key in payload):
+        low, high = payload["lower"], payload["upper"]
+        if not isinstance(low, list) or not isinstance(high, list) or not low or len(low) != len(high):
+            return None
+        if not matches_forecast_horizon(payload, len(low)):
+            return None
+        return _interval_statistics(low, high)
+    bounds = _forecast_display_bands(payload)
+    if bounds is None:
+        return None
+    return _interval_statistics(*bounds)
+
+
+def _interval_statistics(lower_vals: List[float], upper_vals: List[float]) -> Optional[Dict[str, float]]:
+    lower_vals = [finite_real(value) for value in lower_vals]
+    upper_vals = [finite_real(value) for value in upper_vals]
+    if None in lower_vals or None in upper_vals:
+        return None
+    widths = [hi - lo for lo, hi in zip(lower_vals, upper_vals, strict=True)]
+    if not all(math.isfinite(width) and width >= 0 for width in widths):
+        return None
+    width = median(widths)
+    if not math.isfinite(width):
+        width = median([value / 2 for value in widths]) * 2
+    return {
+        "first_low": lower_vals[0], "first_high": upper_vals[0],
+        "last_low": lower_vals[-1], "last_high": upper_vals[-1], "median_width": width,
+    }
 
 
 def _forecast_compact_ci(
@@ -217,49 +255,25 @@ def _forecast_compact_ci(
             out["sample_support"] = payload["ci_sample_support"]
         return out
 
-    lower_key = next(
-        (
-            key
-            for key in ("lower_target", "lower_price", "lower_return", "lower")
-            if isinstance(payload.get(key), list)
-        ),
-        None,
-    )
-    if lower_key is None:
-        if ci_status:
-            return {"status": ci_status}
+    if ci_status and ci_status != "available":
+        return {"status": ci_status, "mode": "point_only"}
+    bounds = _forecast_display_bands(payload)
+    if bounds is None:
+        if ci_status == "available":
+            return {"status": "unavailable", "mode": "point_only", "reason": "Unverified forecast intervals."}
         return None
 
-    upper_key = lower_key.replace("lower", "upper", 1)
-    lower_vals = payload.get(lower_key)
-    upper_vals = payload.get(upper_key)
-    if not isinstance(lower_vals, list) or not isinstance(upper_vals, list):
-        return None
-
-    forecast_key = (
-        "forecast_target"
-        if lower_key.endswith("_target")
-        else "forecast_price"
-        if lower_key.endswith("_price")
-        else "forecast_return"
-        if lower_key.endswith("_return")
-        else "forecast"
-    )
-    forecasts = payload.get(forecast_key)
+    lower_vals, upper_vals = bounds
     times = payload.get("forecast_time")
     bar_states = payload.get("forecast_bar_states")
-    count = min(len(lower_vals), len(upper_vals))
-    if isinstance(forecasts, list):
-        count = min(count, len(forecasts))
+    forecasts = _forecast_display_points(payload, str(payload.get("quantity") or "price")) if include_intervals else []
     intervals: List[Dict[str, Any]] = []
-    for idx in range(count):
-        row: Dict[str, Any] = {}
+    for idx, point in enumerate(forecasts):
+        row: Dict[str, Any] = {"forecast": point}
         if isinstance(times, list) and idx < len(times):
             row["time"] = times[idx]
         if isinstance(bar_states, list) and idx < len(bar_states):
             row["bar_state"] = bar_states[idx]
-        if isinstance(forecasts, list):
-            row["forecast"] = forecasts[idx]
         row["low"] = lower_vals[idx]
         row["high"] = upper_vals[idx]
         intervals.append(row)
@@ -273,10 +287,42 @@ def _forecast_compact_ci(
         out["interval_method"] = payload.get("interval_method")
     if include_intervals and intervals:
         out["intervals"] = intervals
-    summary = _forecast_interval_summary(payload)
+    summary = _interval_statistics(lower_vals, upper_vals)
     if summary:
         out["summary"] = summary
     return out
+
+
+def _verify_forecast_intervals(payload: Dict[str, Any]) -> None:
+    """Check raw bands before display precision can conceal an invalid endpoint."""
+    status = str(payload.get("ci_status") or "").strip().lower()
+    if status:
+        payload["ci_status"] = status
+    bounds_to_remove = {key for key in _FORECAST_PARALLEL_SERIES_KEYS if key.startswith(("lower", "upper"))}
+    if status == "available" and _forecast_display_bands(payload) is not None:
+        if payload.get("quantity") != "return":
+            return
+        prices = payload.get("forecast_price")
+        try:
+            forecast_price_interval(payload, prices if isinstance(prices, list) else [])
+            return
+        except (TypeError, ValueError):
+            bounds_to_remove = {"lower_price", "upper_price"}
+    elif status == "available":
+        payload["ci_status"] = "unavailable"
+        payload["ci_available"] = False
+        payload["ci_unavailable_reason"] = "Intervals could not be verified for the requested forecast path."
+        payload.pop("uncertainty", None)
+    if any(key in payload for key in ("forecast_price", "forecast_return", "forecast_target", "forecast")):
+        for key in bounds_to_remove:
+            payload.pop(key, None)
+        for key in ("forecast", "forecast_series", "series", "predictions", "values"):
+            rows = payload.get(key)
+            if isinstance(rows, list) and any(isinstance(row, dict) for row in rows):
+                payload[key] = [
+                    {k: v for k, v in row.items() if k not in bounds_to_remove} if isinstance(row, dict) else row
+                    for row in rows
+                ]
 
 
 def _forecast_price_digits(payload: Dict[str, Any]) -> Optional[int]:
@@ -1041,13 +1087,7 @@ def _forecast_generate_compact_rows(payload: Dict[str, Any]) -> List[Dict[str, A
     if not isinstance(forecast_values, list):
         return []
 
-    lower_key = forecast_key.replace("forecast", "lower", 1)
-    upper_key = forecast_key.replace("forecast", "upper", 1)
-    lower_values = payload.get(lower_key)
-    upper_values = payload.get(upper_key)
-    if not isinstance(lower_values, list) or not isinstance(upper_values, list):
-        lower_values = payload.get("lower")
-        upper_values = payload.get("upper")
+    bounds = _forecast_display_bands(payload)
     if quantity == "return" and forecast_key == "forecast_return":
         lower_field = "lower_return"
         upper_field = "upper_return"
@@ -1062,7 +1102,6 @@ def _forecast_generate_compact_rows(payload: Dict[str, Any]) -> List[Dict[str, A
 
     count = min(len(times), len(forecast_values))
     price_values = payload.get("forecast_price")
-    attach_intervals = payload.get("ci_available") is not False
     rows: List[Dict[str, Any]] = []
     for idx in range(count):
         row: Dict[str, Any] = {"time": _format_forecast_time_utc(times[idx])}
@@ -1076,14 +1115,9 @@ def _forecast_generate_compact_rows(payload: Dict[str, Any]) -> List[Dict[str, A
             row["value"] = forecast_values[idx]
         if isinstance(market_status, list) and idx < len(market_status):
             row["market_status"] = market_status[idx]
-        if (
-            attach_intervals
-            and isinstance(lower_values, list)
-            and isinstance(upper_values, list)
-        ):
-            if idx < len(lower_values) and idx < len(upper_values):
-                row[lower_field] = lower_values[idx]
-                row[upper_field] = upper_values[idx]
+        if bounds is not None:
+            row[lower_field] = bounds[0][idx]
+            row[upper_field] = bounds[1][idx]
         rows.append(row)
     return rows
 
@@ -1310,6 +1344,7 @@ def _apply_forecast_generate_detail(  # noqa: C901
         )
         if isinstance(payload.get("forecast_price"), list):
             payload["quantity_note"] += " Price is the reconstructed price path."
+    _verify_forecast_intervals(payload)
     payload = _round_forecast_generate_payload(payload)
     payload = _normalize_forecast_time_fields(payload)
     if str(payload.get("quantity") or request.quantity or "").strip().lower() == "volatility":
@@ -1340,6 +1375,8 @@ def _apply_forecast_generate_detail(  # noqa: C901
     if detail_value in {"standard", "full"}:
         out = dict(payload)
         out.pop("ci_available", None)
+        if ci_summary:
+            out.setdefault("uncertainty", ci_summary)
         out.setdefault("symbol", output_symbol)
         out.setdefault("timeframe", request.timeframe)
         if payload.get("symbol_requested"):

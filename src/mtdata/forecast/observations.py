@@ -121,26 +121,37 @@ def forecast_price_interval(payload: dict[str, Any], prices: list[float]) -> tup
     Omitted bounds are distinct from malformed evidence. Generic bounds on
     returns and transformed targets are not price intervals.
     """
-    pairs = [("lower_price", "upper_price")]
-    if payload.get("quantity") in (None, "price"):
+    bounds = forecast_observation_bounds(payload, prices, quantity="price")
+    return None if bounds is None else (bounds[0][-1], bounds[1][-1])
+
+
+def forecast_observation_bounds(
+    payload: dict[str, Any], points: list[float], *, quantity: str,
+) -> tuple[list[float], list[float]] | None:
+    """Reconcile named and generic intervals without mixing target and price units."""
+    _, field = _PATH_FIELDS[quantity]
+    pairs = [(f"lower_{field}", f"upper_{field}")]
+    if payload.get("quantity", "price") in (None, quantity):
         pairs.append(("lower", "upper"))
-    rows = payload.get("forecast")
     reference = None
     for low, high in pairs:
         sources = []
         if low in payload or high in payload:
             sources.append((payload.get(low), payload.get(high)))
-        if isinstance(rows, list) and any(isinstance(r, dict) and (low in r or high in r) for r in rows):
+        for key in ("forecast", "forecast_series", "series", "predictions", "values"):
+            rows = payload.get(key)
+            if not isinstance(rows, list) or not any(isinstance(r, dict) and (low in r or high in r) for r in rows):
+                continue
             if not all(isinstance(r, dict) for r in rows):
                 raise ValueError("invalid forecast interval rows")
             sources.append(([r.get(low) for r in rows], [r.get(high) for r in rows]))
         for lower, upper in sources:
-            if not prices or not isinstance(lower, list) or not isinstance(upper, list):
-                raise ValueError("incomplete forecast price intervals")
-            bounds = forecast_interval_paths((lower, upper), prices)
+            if not points or not isinstance(lower, list) or not isinstance(upper, list):
+                raise ValueError(f"incomplete forecast {quantity} intervals")
+            bounds = forecast_interval_paths((lower, upper), points)
             if bounds is None:
-                raise ValueError("invalid or misaligned forecast price intervals")
+                raise ValueError(f"invalid or misaligned forecast {quantity} intervals")
             if reference is not None and not (bounds == reference).all():
-                raise ValueError("conflicting forecast price intervals")
+                raise ValueError(f"conflicting forecast {quantity} intervals")
             reference = bounds
-    return None if reference is None else (float(reference[0, -1]), float(reference[1, -1]))
+    return None if reference is None else (reference[0].tolist(), reference[1].tolist())

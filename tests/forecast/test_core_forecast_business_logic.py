@@ -783,10 +783,12 @@ def test_forecast_generate_combines_sample_and_history_policy_trust(monkeypatch)
             "forecast_reliability": "adequate",
             "history_policy_ok": False,
             "ci_status": "available",
+            "lower_price": [0.9],
+            "upper_price": [1.1],
         },
     )
 
-    out = raw(request=ForecastGenerateRequest(symbol="EURUSD", method="theta"))
+    out = raw(request=ForecastGenerateRequest(symbol="EURUSD", method="theta", horizon=1))
 
     assert out["forecast_reliability"] == "adequate"
     assert out["forecast_reliability_basis"] == "history_sample_size"
