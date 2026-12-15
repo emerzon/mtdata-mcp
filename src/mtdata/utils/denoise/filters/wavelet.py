@@ -10,7 +10,7 @@ except Exception:
     _pywt = None  # type: ignore
 
 from ...statistics import population_std
-from ..base import _series_like, register_filter
+from ..base import DenoiseExecutionError, _series_like, register_filter
 
 
 def _estimate_wavelet_packet_sigma(
@@ -90,10 +90,10 @@ def _wavelet_packet_denoise(
         return x
     for node in nodes:
         node.data = _pywt.threshold(node.data, thr_val, mode=mode)
-    y = wp.reconstruct(update=False)
-    if len(y) < len(x):
-        y = np.pad(y, (0, len(x) - len(y)), mode="edge")
-    return np.asarray(y[: len(x)])
+    y = np.asarray(wp.reconstruct(update=False))
+    if y.shape != x.shape:
+        raise DenoiseExecutionError("Wavelet packet reconstruction does not match the input length.")
+    return y
 
 
 @register_filter('wavelet_packet')
@@ -145,5 +145,8 @@ def _denoise_wavelet_series(
     new_coeffs = [coeffs[0]]
     for c in coeffs[1:]:
         new_coeffs.append(_pywt.threshold(c, thr_val, mode=mode))
-    y = _pywt.waverec(new_coeffs, wavelet, mode='symmetric')[: len(x)]
-    return _series_like(s, y)
+    y = np.asarray(_pywt.waverec(new_coeffs, wavelet, mode='symmetric'))
+    # Symmetric DWT may reconstruct one extension sample for odd input.
+    if y.shape not in {x.shape, (len(x) + len(x) % 2,)}:
+        raise DenoiseExecutionError("Wavelet reconstruction does not match the input length.")
+    return _series_like(s, y[:len(x)])

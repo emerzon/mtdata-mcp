@@ -148,3 +148,15 @@ def test_packet_auto_threshold_is_relative_even_for_tiny_prices():
     result = denoise_series(values, "wavelet_packet", causality="zero_phase")
     small = denoise_series(values * 1e-50, "wavelet_packet", causality="zero_phase")
     np.testing.assert_allclose(small / 1e-50, result, atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["wavelet", "wavelet_packet"])
+@pytest.mark.parametrize("length", [63, 65])
+def test_wavelet_reconstruction_cannot_pad_or_truncate_unexpected_results(monkeypatch, method, length):
+    pywt = pytest.importorskip("pywt")
+    values = pd.Series(np.random.default_rng(1).normal(size=65))
+    assert len(denoise_series(values, method, causality="zero_phase")) == 65
+    target, name = (pywt, "waverec") if method == "wavelet" else (pywt.WaveletPacket, "reconstruct")
+    monkeypatch.setattr(target, name, lambda *args, **kwargs: np.ones(length))
+    with pytest.raises(DenoiseExecutionError, match="input length"):
+        denoise_series(values.iloc[:64], method, causality="zero_phase")
