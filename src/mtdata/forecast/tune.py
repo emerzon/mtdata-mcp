@@ -1491,15 +1491,33 @@ def genetic_search_optimize_hints(  # noqa: C901
     if population_size < 2:
         raise ValueError("population must be greater than or equal to 2")
     pop: List[Tuple[Dict[str, Any], float, Dict[str, Any]]] = []
+    # Elitism only carries two candidates into the next generation. Keep a
+    # bounded leaderboard so earlier top-N results survive breeding and timeout.
+    leaders: Dict[tuple, Tuple[Dict[str, Any], float, Dict[str, Any]]] = {}
+    duplicate_results_filtered = 0
+
+    def _record(individual: Dict[str, Any]) -> Tuple[Dict[str, Any], float, Dict[str, Any]]:
+        nonlocal duplicate_results_filtered
+        try:
+            score, result = _evaluate(individual)
+        except Exception as exc:
+            return individual, math.inf, {"error": str(exc)}
+        item = (individual, score, result)
+        if math.isfinite(score):
+            key = tuple(sorted((str(k), repr(v)) for k, v in individual.items()))
+            if key in leaders:
+                duplicate_results_filtered += 1
+                if leaders[key][1] <= score:
+                    return item
+            leaders[key] = item
+            if len(leaders) > top_n:
+                worst = max(reversed(leaders), key=lambda k: leaders[k][1])
+                del leaders[worst]
+        return item
 
     for _ in range(population_size):
         ind = _create_individual()
-        try:
-            fitness, res = _evaluate(ind)
-            pop.append((ind, fitness, res))
-        except Exception as ex:
-            # Failed evaluation; use worst score
-            pop.append((ind, math.inf, {'error': str(ex)}))
+        pop.append(_record(ind))
 
         # Check timeout
         if (
@@ -1510,7 +1528,6 @@ def genetic_search_optimize_hints(  # noqa: C901
             break
 
     history: List[Dict[str, Any]] = []
-    best_overall = min(pop, key=lambda t: t[1])[1]
     # Generational loop
     for gen in range(max(1, int(generations)) if not timed_out else 0):
         # Sort by fitness
@@ -1536,11 +1553,7 @@ def genetic_search_optimize_hints(  # noqa: C901
                 child = _mutate(child)
 
             # Evaluate child
-            try:
-                fitness, res = _evaluate(child)
-                new_pop.append((child, fitness, res))
-            except Exception as ex:
-                new_pop.append((child, math.inf, {'error': str(ex)}))
+            new_pop.append(_record(child))
 
             # Check timeout
             if (
@@ -1554,8 +1567,6 @@ def genetic_search_optimize_hints(  # noqa: C901
 
         # Track best
         gen_best = min(pop, key=lambda t: t[1])
-        if gen_best[1] < best_overall:
-            best_overall = gen_best[1]
 
         scores = [float(item[1]) for item in pop if math.isfinite(item[1])]
         gen_summary = {
@@ -1590,8 +1601,7 @@ def genetic_search_optimize_hints(  # noqa: C901
             break
 
     # Extract top-N candidates
-    pop.sort(key=lambda t: t[1])
-    finite_pop = [item for item in pop if math.isfinite(float(item[1]))]
+    finite_pop = sorted(leaders.values(), key=lambda item: item[1])
     if not finite_pop:
         elapsed = time.time() - start_time
         return {
@@ -1621,21 +1631,8 @@ def genetic_search_optimize_hints(  # noqa: C901
         }
     top_configs: List[Dict[str, Any]] = []
 
-    seen_configs = set()
-    duplicate_results_filtered = 0
     for individual, fitness, backtest_res in finite_pop:
-        if len(top_configs) >= int(top_n):
-            break
         tf, method, params = _extract_params(individual, search_space)
-        config_key = (
-            str(tf),
-            str(method),
-            tuple(sorted((str(key), repr(value)) for key, value in dict(params).items())),
-        )
-        if config_key in seen_configs:
-            duplicate_results_filtered += 1
-            continue
-        seen_configs.add(config_key)
 
         # Build hint entry
         fitness_source = (

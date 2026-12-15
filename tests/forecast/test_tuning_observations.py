@@ -106,3 +106,20 @@ def test_hint_history_averages_only_measured_scores(monkeypatch):
     assert row["avg_score"] == row["best_score"] == 0.75
     assert row["failed_candidates"] == row["scored_candidates"] == 1
     json.dumps(result, allow_nan=False)
+
+
+def test_top_hints_include_candidates_that_did_not_survive_elitism(monkeypatch):
+    evaluated = []
+
+    def evaluate(**kwargs):
+        evaluated.append(kwargs["candidate_params"]["window"])
+        return float(len(evaluated)), {}
+
+    monkeypatch.setattr(tune, "_eval_candidate", evaluate)
+    result = tune.genetic_search_optimize_hints(
+        symbol="S", methods=["theta"], timeframes=["H1"], population=6, generations=2, top_n=4,
+        fitness_metric="avg_rmse", seed=12, mutation_rate=1,
+        search_space={"_method_spaces": {"theta": {"window": {"type": "int", "min": 1, "max": 1000}}}},
+    )
+    assert [row["fitness_score"] for row in result["hints"]] == [1., 2., 3., 4.]
+    assert [row["method_params"]["window"] for row in result["hints"]] == evaluated[:4]
