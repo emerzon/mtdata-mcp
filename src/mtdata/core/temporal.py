@@ -28,6 +28,7 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
+from ..utils.coercion import exact_integer
 from ..utils.coercion import safe_float as _safe_float
 from ..utils.freshness import (
     COMPLETED_BAR_FRESHNESS_KEYS,
@@ -1218,18 +1219,6 @@ def temporal_analyze(  # noqa: C901
                 code=range_error["error_code"],
             )
         try:
-            mt5_gateway = create_mt5_gateway(
-                adapter=mt5,
-                ensure_connection_impl=ensure_mt5_connection_or_raise,
-            )
-            mt5_gateway.ensure_connection()
-            resolved_symbol, symbol_input = resolve_public_symbol(
-                symbol,
-                gateway=mt5_gateway,
-            )
-            context["symbol"] = resolved_symbol
-            if symbol_input is not None:
-                context["symbol_input"] = symbol_input
             group_norm = _normalize_group_by(group_by)
             if group_norm not in ("dow", "hour", "month", "session", "all"):
                 return _error_response(
@@ -1285,7 +1274,6 @@ def temporal_analyze(  # noqa: C901
                     context=context,
                 )
             context["return_basis"] = return_basis_value
-            info_before = get_symbol_info_cached(resolved_symbol)
             session_calendar_value = str(session_calendar or "auto").strip().lower()
             if session_calendar_value not in _SESSION_CALENDAR_VALUES:
                 return _error_response(
@@ -1293,17 +1281,12 @@ def temporal_analyze(  # noqa: C901
                     stage="validate",
                     context=context,
                 )
-            resolved_session_calendar = _resolve_session_calendar(
-                session_calendar_value,
-                resolved_symbol,
-                path=getattr(info_before, "path", None),
-            )
             lookback_defaulted = lookback is None
             try:
                 effective_lookback = (
                     _default_temporal_lookback(timeframe, group_norm)
                     if lookback_defaulted
-                    else int(lookback)
+                    else exact_integer(lookback)
                 )
             except Exception:
                 return _error_response(
@@ -1314,7 +1297,7 @@ def temporal_analyze(  # noqa: C901
             context["lookback"] = effective_lookback
             if lookback_defaulted:
                 context["lookback_source"] = "auto"
-            if effective_lookback <= 1 and not (start and end):
+            if effective_lookback < 1 or (effective_lookback == 1 and not (start and end)):
                 return _error_response(
                     "lookback must be >= 2 for return calculations.",
                     stage="validate",
@@ -1332,7 +1315,7 @@ def temporal_analyze(  # noqa: C901
             limit_value: Optional[int] = None
             if limit is not None:
                 try:
-                    limit_value = int(float(limit))
+                    limit_value = exact_integer(limit)
                 except Exception:
                     return _error_response(
                         "limit must be a positive integer.",
@@ -1346,7 +1329,7 @@ def temporal_analyze(  # noqa: C901
                         context=context,
                     )
             try:
-                offset_value = int(float(offset or 0))
+                offset_value = exact_integer(offset)
             except Exception:
                 return _error_response(
                     "offset must be a non-negative integer.",
@@ -1393,7 +1376,7 @@ def temporal_analyze(  # noqa: C901
             min_bars_value: Optional[int] = None
             if min_bars is not None:
                 try:
-                    min_bars_value = int(min_bars)
+                    min_bars_value = exact_integer(min_bars)
                 except Exception:
                     return _error_response(
                         "min_bars must be a non-negative integer.",
@@ -1425,6 +1408,21 @@ def temporal_analyze(  # noqa: C901
                 resolved_end = _temporal_end(end, timeframe) if end else None
             except ValueError as exc:
                 return _error_response(str(exc), stage="validate", context=context)
+            mt5_gateway = create_mt5_gateway(
+                adapter=mt5,
+                ensure_connection_impl=ensure_mt5_connection_or_raise,
+            )
+            mt5_gateway.ensure_connection()
+            resolved_symbol, symbol_input = resolve_public_symbol(symbol, gateway=mt5_gateway)
+            context["symbol"] = resolved_symbol
+            if symbol_input is not None:
+                context["symbol_input"] = symbol_input
+            info_before = get_symbol_info_cached(resolved_symbol)
+            resolved_session_calendar = _resolve_session_calendar(
+                session_calendar_value,
+                resolved_symbol,
+                path=getattr(info_before, "path", None),
+            )
             with _symbol_ready_guard(resolved_symbol, info_before=info_before) as (err, _info):
                 if err:
                     return _error_response(err, stage="symbol", context=context)

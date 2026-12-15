@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 import mtdata.core.temporal as temporal_mod
 from mtdata.core.temporal import (
     _compact_temporal_payload,
@@ -22,6 +24,18 @@ def test_temporal_rejects_future_range_before_gateway_creation() -> None:
     assert result["success"] is False
     assert result["error_code"] == "future_date_range"
     assert result["stage"] == "validate"
+    gateway.assert_not_called()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("limit", True), ("offset", False), ("limit", "2.00000000000000001"),
+    ("offset", 1.5), ("lookback", 12.1), ("min_bars", 2.5),
+])
+def test_temporal_rejects_lossy_counts_before_broker_access(field, value):
+    with patch.object(temporal_mod, "create_mt5_gateway") as gateway:
+        result = temporal_mod.temporal_analyze.__wrapped__("TEST", **{field: value})
+    assert result["stage"] == "validate"
+    assert field in result["error"]
     gateway.assert_not_called()
 
 
