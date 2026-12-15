@@ -123,6 +123,7 @@ def _relative_strength_quote_status(quote_quality: Dict[str, Any]) -> str:
 
 
 _RELATIVE_STRENGTH_SKIP_REASON_CODES = {
+    "history read failed": "history_unavailable",
     "history coverage below 90%": "insufficient_history",
     "spread unavailable": "spread_unavailable",
     "spread filter": "spread_filter",
@@ -132,6 +133,7 @@ _RELATIVE_STRENGTH_SKIP_REASON_CODES = {
 }
 
 _RELATIVE_STRENGTH_EMPTY_REASON_PRIORITY = (
+    "history_unavailable",
     "insufficient_factor_alignment",
     "insufficient_history",
     "endpoint_mismatch",
@@ -194,6 +196,9 @@ def _relative_strength_empty_diagnostics(
             "Use symbols with overlapping trading sessions, choose a compatible "
             "timeframe, or shorten --horizons or --volatility-lookback."
         )
+    elif dominant == "history_unavailable":
+        out["message"] = "Broker history could not be read for the requested comparison."
+        out["remediation"] = "Verify the broker history feed and retry the failed symbols."
     elif dominant == "insufficient_history":
         out["message"] = "No symbols had sufficient completed-bar history."
         out["remediation"] = (
@@ -356,7 +361,15 @@ def rank_relative_strength(  # noqa: C901
     history_windows: Dict[str, Dict[str, Any]] = {}
     skipped = []
     for symbol in data_symbols:
-        bars = _rates(gateway, symbol, request.timeframe, lookback, **({"end": request.as_of} if request.as_of else {}))
+        try:
+            bars = _rates(gateway, symbol, request.timeframe, lookback, **({"end": request.as_of} if request.as_of else {}))
+        except (RuntimeError, ValueError, OSError) as exc:
+            history_windows[symbol] = {"bars_requested": lookback, "freshness": "unavailable"}
+            skipped.append({
+                "symbol": symbol, "reason": "history read failed", "error": str(exc),
+                "data_window": history_windows[symbol],
+            })
+            continue
         history_window = _relative_strength_history_window(
             symbol,
             bars,
@@ -954,7 +967,7 @@ def rank_relative_strength(  # noqa: C901
         )
     if missing_candidate_history:
         result_warnings.append(
-            "Requested symbols with insufficient history were omitted: "
+            "Requested symbols with unavailable or insufficient history were omitted: "
             + ", ".join(missing_candidate_history)
             + "."
         )

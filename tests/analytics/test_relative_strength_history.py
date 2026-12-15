@@ -111,6 +111,30 @@ def test_repeated_catalog_rows_do_not_consume_candidate_slots():
     assert {row["symbol"] for row in result["rankings"]} == {"EURUSD", "GBPUSD"}
 
 
+@pytest.mark.parametrize("benchmark", [None, "GBPUSD"])
+def test_one_failed_history_read_is_isolated_unless_required_as_benchmark(benchmark):
+    gateway = HistoricalGateway()
+    provider = gateway.copy_rates_from
+
+    def history(symbol, *args):
+        if symbol == "GBPUSD":
+            raise RuntimeError("feed unavailable")
+        return provider(symbol, *args)
+
+    gateway.copy_rates_from = history
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,GBPUSD,USDJPY", benchmark=benchmark, as_of="2025-01-15T12:00:00Z", detail="full",
+    ), gateway)
+    if benchmark:
+        assert result["error_code"] == "benchmark_history_unavailable"
+        skipped = result["skipped"]
+    else:
+        assert {row["symbol"] for row in result["rankings"]} == {"EURUSD", "USDJPY"}
+        skipped = result["data_quality"]["skipped"]
+    assert skipped[0]["symbol"] == "GBPUSD"
+    assert skipped[0]["reason"] == "history read failed"
+
+
 def test_rank_stability_replays_each_past_fit_without_the_latest_shock():
     gateway = HistoricalGateway()
     frame = gateway.frames["EURUSD"]
