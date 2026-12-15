@@ -35,6 +35,7 @@ from ..utils.freshness import completed_bar_freshness_fields, format_age_seconds
 from ..utils.mt5 import (
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
+    price_digits_optional,
     symbol_candle_price_basis_for,
 )
 from ..utils.time import (
@@ -2037,8 +2038,9 @@ def _format_forecast_output(
     else:
         result["forecast_price"] = [float(v) for v in forecast_values]
     
+    digits = price_digits_optional(digits)
     if digits is not None:
-        result["digits"] = int(digits)
+        result["digits"] = digits
 
     # Add confidence intervals if available. If they are requested but missing,
     # surface an explicit warning to avoid misleading point-only interpretation.

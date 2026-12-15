@@ -131,6 +131,27 @@ def test_timesfm_quantiles_require_exact_deciles_and_a_known_complete_layout():
     assert _timesfm_quantile_map({"0.125": [1, 2]}, [0.125], 2) == {"0.125": [1, 2]}
 
 
+@pytest.mark.parametrize("digits", [True, -1, 1.5, 16, "1.00000000000000001"])
+def test_unverified_display_precision_cannot_erase_fractional_forecasts(digits):
+    from mtdata.forecast.use_cases.compact import _round_forecast_generate_payload
+
+    raw = {"forecast_price": [1.012345, 1.023456], "digits": digits}
+    assert _round_forecast_generate_payload(raw)["forecast_price"] == raw["forecast_price"]
+    assert _round_forecast_generate_payload({**raw, "price_precision": 2})["forecast_price"] == [1.01, 1.02]
+    tiny = _annotate_forecast_generate_quality({"forecast_price": [1e-13, 2e-13], "digits": digits})
+    assert not tiny.get("path_flat")
+
+
+def test_zero_precision_is_not_the_default_for_barrier_price_projection():
+    from mtdata.forecast.use_cases.compact import (
+        _round_barrier_optimize_payload,
+        _round_barrier_prob_payload,
+    )
+
+    for project in (_round_barrier_optimize_payload, _round_barrier_prob_payload):
+        assert project({"digits": 0, "tp_price": 100.9})["tp_price"] == 101
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])

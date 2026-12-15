@@ -18,6 +18,7 @@ from mtdata.utils.coercion import coerce_finite_float as _finite_float
 from mtdata.utils.coercion import round_finite
 from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
+from mtdata.utils.mt5 import price_digits_optional
 from mtdata.utils.quote import positive_quote_value
 from mtdata.utils.time import parse_iso_utc
 
@@ -285,12 +286,9 @@ def _forecast_compact_ci(
 
 def _forecast_price_digits(payload: Dict[str, Any]) -> Optional[int]:
     for key in ("digits", "price_precision"):
-        value = payload.get(key)
-        try:
-            digits = int(value)
-        except Exception:
-            continue
-        return max(0, digits)
+        digits = price_digits_optional(payload.get(key))
+        if digits is not None:
+            return digits
     return None
 
 
@@ -375,7 +373,9 @@ def _round_barrier_ci(value: Any, *, digits: int) -> Any:
 
 
 def _round_barrier_prob_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    price_digits = _forecast_price_digits(payload) or 8
+    price_digits = _forecast_price_digits(payload)
+    if price_digits is None:
+        price_digits = 8
     out = dict(payload)
     for key in ("last_price", "last_price_close", "reference_price", "tp_price", "sl_price", "barrier"):
         if key in out:
@@ -476,7 +476,9 @@ def _round_barrier_optimize_payload_value(value: Any, *, key: str, price_digits:
 
 
 def _round_barrier_optimize_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    price_digits = _forecast_price_digits(payload) or 6
+    price_digits = _forecast_price_digits(payload)
+    if price_digits is None:
+        price_digits = 6
     return {
         key: _round_barrier_optimize_payload_value(
             value,
@@ -784,7 +786,7 @@ def _forecast_path_flatness(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
     path_range = max(price_values) - min(price_values)
     digits = _forecast_price_digits(payload)
     threshold = 0.0 if digits is None else 10.0 ** (-max(0, digits))
-    tolerance = max(threshold * 1e-9, 1e-12)
+    tolerance = threshold * 1e-9
     if path_range > threshold + tolerance:
         return None
     range_digits = digits if digits is not None else 6

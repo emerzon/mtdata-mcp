@@ -394,15 +394,23 @@ def symbol_price_digits(*infos: Any, default: int = 0) -> int:
     return int(default)
 
 
-def symbol_price_digits_optional(info: Any, *, max_digits: int = 15) -> Optional[int]:
-    """Return digits when in a plausible broker range, else None."""
+def price_digits_optional(value: Any, *, max_digits: int = 15) -> Optional[int]:
+    """Return exact display precision in a plausible broker range, including zero."""
     try:
-        digits = exact_integer(info.digits)
-    except Exception:
+        digits = exact_integer(value)
+    except ValueError:
         return None
     if digits < 0 or digits > int(max_digits):
         return None
     return digits
+
+
+def symbol_price_digits_optional(info: Any, *, max_digits: int = 15) -> Optional[int]:
+    """Return digits when in a plausible broker range, else None."""
+    try:
+        return price_digits_optional(info.digits, max_digits=max_digits)
+    except Exception:
+        return None
 
 
 def symbol_price_currency(*infos: Any) -> Optional[str]:
