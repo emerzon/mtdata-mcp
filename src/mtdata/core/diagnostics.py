@@ -380,7 +380,7 @@ def _critical_values(values: Any) -> Dict[str, float]:
     return {
         str(key): round(number, 6)
         for key, value in values.items()
-        if (number := coerce_finite_float(value)) is not None
+        if (number := finite_real(value)) is not None
     }
 
 
@@ -475,18 +475,18 @@ def stationarity_test(
 
             regression = "ct" if trend == "ct" else "c"
             result = adfuller(series.to_numpy(), regression=regression, autolag="AIC")
-            adf_samples = int(result[3])
             rows.append(
                 {
-                    **stationarity_result("adf", result[0], result[1], adf_samples, alpha),
-                    "lags": int(result[2]),
+                    **stationarity_result(
+                        "adf", result[0], result[1], result[3], alpha, lags=result[2], observations=len(series),
+                    ),
                     **({"critical_values": _critical_values(result[4])} if detail_mode == "full" else {}),
                 }
             )
-            if adf_samples < 20:
+            if rows[-1]["status"] == "insufficient_sample":
                 warnings_out.append(
                     "ADF was excluded from the combined conclusion because lag "
-                    f"selection left only {adf_samples} effective observations; "
+                    f"selection left only {rows[-1]['samples']} effective observations; "
                     "at least 20 are required."
                 )
         if "kpss" in requested:
@@ -500,9 +500,9 @@ def stationarity_test(
                 {
                     **stationarity_result(
                         "kpss", result[0], result[1], len(series), alpha,
+                        lags=result[2], observations=len(series),
                         critical_values=result[3], bound_warning=" ".join(kpss_warnings),
                     ),
-                    "lags": int(result[2]),
                     **({"critical_values": _critical_values(result[3])} if detail_mode == "full" else {}),
                 }
             )
@@ -514,23 +514,24 @@ def stationarity_test(
                 warnings_out.append("Phillips-Perron skipped because optional package 'arch' is not installed.")
             else:
                 result = PhillipsPerron(series.to_numpy(), trend=trend)
-                pp_samples = int(result.nobs)
                 rows.append(
                     {
-                        **stationarity_result("pp", result.stat, result.pvalue, pp_samples, alpha),
-                        "lags": int(result.lags),
+                        **stationarity_result(
+                            "pp", result.stat, result.pvalue, result.nobs, alpha,
+                            lags=result.lags, observations=len(series),
+                        ),
                         **({"critical_values": _critical_values(result.critical_values)} if detail_mode == "full" else {}),
                     }
                 )
-                if pp_samples < 20:
+                if rows[-1]["status"] == "insufficient_sample":
                     warnings_out.append(
                         "Phillips-Perron was excluded from the combined conclusion because "
-                        f"only {pp_samples} effective observations were available; "
+                        f"only {rows[-1]['samples']} effective observations were available; "
                         "at least 20 are required."
                     )
 
         warnings_out.extend(
-            f"{row['test'].upper()} was excluded because its statistic or p-value was invalid."
+            f"{row['test'].upper()} was excluded because its statistic, p-value, lag or sample count was invalid."
             for row in rows if row["status"] == "invalid_result"
         )
         votes = [

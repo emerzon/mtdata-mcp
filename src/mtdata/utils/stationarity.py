@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from .coercion import coerce_finite_float
+from .coercion import exact_integer, finite_real
 
 
 def kpss_is_stationary(
@@ -14,14 +14,14 @@ def kpss_is_stationary(
     bound_warning: str | None = None,
 ) -> bool | None:
     """KPSS rejects stationarity at p <= alpha; a censored p may be inconclusive."""
-    p = coerce_finite_float(p_value)
-    stat = coerce_finite_float(statistic)
-    if p is None or not 0 <= p <= 1 or stat is None:
+    p = finite_real(p_value)
+    stat = finite_real(statistic)
+    if p is None or not 0 <= p <= 1 or stat is None or stat < 0:
         return None
     labels = {0.01: "1%", 0.025: "2.5%", 0.05: "5%", 0.1: "10%"}
     if isinstance(critical_values, dict) and alpha in labels:
-        critical = coerce_finite_float(critical_values.get(labels[alpha]))
-        if critical is not None:
+        critical = finite_real(critical_values.get(labels[alpha]))
+        if critical is not None and critical > 0:
             return stat < critical
     warning_low = str(bound_warning or "").lower()
     if "smaller than the reported" in warning_low:
@@ -31,17 +31,33 @@ def kpss_is_stationary(
     return p > alpha
 
 
+def _verified_counts(test: str, samples: Any, lags: Any, observations: int) -> tuple[int | None, int | None]:
+    try:
+        n, lag = exact_integer(samples), exact_integer(lags)
+    except ValueError:
+        return None, None
+    # ADF loses the first difference and lagged rows. PP's bandwidth and
+    # KPSS's long-run variance lags do not remove observations from the fit.
+    expected = {"adf": observations - lag - 1, "pp": observations - 1, "kpss": observations}
+    if n != expected.get(test) or n <= 0 or not 0 <= lag < n:
+        return None, None
+    return n, lag
+
+
 def stationarity_result(
     test: str, statistic: Any, p_value: Any, samples: int, alpha: float,
-    *, critical_values: Any = None, bound_warning: str | None = None,
+    *, lags: int, observations: int, critical_values: Any = None, bound_warning: str | None = None,
 ) -> dict[str, Any]:
     """Keep invalid estimates out of both the vote and numeric output."""
-    stat = coerce_finite_float(statistic)
-    p = coerce_finite_float(p_value)
+    stat = finite_real(statistic)
+    if test == "kpss" and stat is not None and stat < 0:
+        stat = None
+    p = finite_real(p_value)
+    samples, lags = _verified_counts(test, samples, lags, observations)
     if p is not None and not 0 <= p <= 1:
         p = None
     vote = None
-    if stat is None or p is None:
+    if stat is None or p is None or samples is None:
         status = "invalid_result"
     elif samples < 20:
         status = "insufficient_sample"
@@ -59,6 +75,7 @@ def stationarity_result(
         "statistic": round(stat, 6) if stat is not None else None,
         "p_value": p,
         "samples": samples,
+        "lags": lags,
         "stationary": vote,
         "status": status,
         "null_hypothesis": "stationary" if test == "kpss" else "unit_root",
