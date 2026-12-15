@@ -2297,6 +2297,12 @@ def _freeze_tick_bound(value: Any, *, end: bool) -> Optional[str]:
     parsed = _parse_end_datetime(text) if end else _parse_start_datetime(text)
     if parsed is None:
         return None
+    if end:
+        # A current-day label extends beyond the observations available now.
+        # New events must not shift reverse offsets between requests.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if parsed > now and _is_in_progress_calendar_day_end(text, parsed, now):
+            parsed = now
     return format_datetime_utc(parsed, timespec="microseconds")
 
 
@@ -2366,12 +2372,6 @@ def _run_data_fetch_ticks_impl(
     fetch_ticks_impl: Any,
     effective_limit: Optional[int] = None,
 ) -> Dict[str, Any]:
-    range_error = _historical_range_error(
-        request,
-        operation="data_fetch_ticks",
-    )
-    if range_error is not None:
-        return range_error
     requested_selection = str(
         getattr(request, "selection", None) or ""
     ).strip().lower()
@@ -2427,6 +2427,14 @@ def _run_data_fetch_ticks_impl(
                     "symbol, start, end, or selection."
                 ),
             )
+    # Revalidating the moving expressions can invalidate a valid frozen range
+    # (e.g. start="1 hour ago" with a fixed end on the following page).
+    range_request = request
+    if resolved_start is not None and resolved_end is not None:
+        range_request = request.model_copy(update={"start": resolved_start, "end": resolved_end})
+    range_error = _historical_range_error(range_request, operation="data_fetch_ticks")
+    if range_error is not None:
+        return range_error
     if resolved_start is None:
         resolved_start = _freeze_tick_bound(request.start, end=False)
     if resolved_end is None:

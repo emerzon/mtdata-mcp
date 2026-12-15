@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -46,3 +47,39 @@ def test_omitted_tick_selection_inherits_cursor_direction(version):
     assert calls[0]["range_selection"] == "first_n"
     assert calls[0]["page_offset"] == 3
     assert calls[0]["end"] == TICK_PAGE["resolved_end"]
+
+
+def test_tick_continuation_validates_frozen_range_after_relative_start_has_moved():
+    bounds = {**BOUNDS, "start": "1 hour ago"}
+    cursor = encode_continuation_cursor({**TICK_PAGE, **bounds})
+    calls = []
+    run_data_fetch_ticks(
+        DataFetchTicksRequest(**bounds, cursor=cursor),
+        gateway=SimpleNamespace(ensure_connection=lambda: None),
+        fetch_ticks_impl=lambda **kw: calls.append(kw) or {"success": True, "count": 0, "data": []},
+    )
+    assert calls[0]["start"] == TICK_PAGE["resolved_start"]
+
+
+def test_current_day_reverse_tick_pages_freeze_the_first_read_cutoff():
+    calls = []
+
+    def provider(**kwargs):
+        calls.append(kwargs)
+        return {
+            "success": True, "count": 1, "data": [{"time": kwargs["end"]}],
+            "_tick_page": {"source_returned": 1, "has_more": len(calls) == 1},
+        }
+
+    before = datetime.now(timezone.utc)
+    today = before.date().isoformat()
+    request = DataFetchTicksRequest(symbol="TEST", start=today, end=today, limit=1)
+    gateway = SimpleNamespace(ensure_connection=lambda: None)
+    first = run_data_fetch_ticks(request, gateway=gateway, fetch_ticks_impl=provider)
+    after = datetime.now(timezone.utc)
+    assert before <= datetime.fromisoformat(calls[0]["end"]) <= after
+    run_data_fetch_ticks(
+        request.model_copy(update={"cursor": first["pagination"]["next_cursor"]}),
+        gateway=gateway, fetch_ticks_impl=provider,
+    )
+    assert calls[0]["end"] == calls[1]["end"]
