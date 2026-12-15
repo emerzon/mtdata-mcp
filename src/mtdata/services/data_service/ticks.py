@@ -44,6 +44,7 @@ from ...utils.mt5 import (
 from ...utils.mt5 import (
     symbol_price_point as _symbol_price_point,
 )
+from ...utils.ohlcv import observed_real
 from ...utils.quote import (
     canonical_quote_midpoint,
     canonical_quote_spread,
@@ -313,19 +314,16 @@ def fetch_tick_frame(
     if isinstance(rows, pd.DataFrame):
         frame = rows.copy()
     else:
-        frame = pd.DataFrame(rows)
+        # In heterogeneous records one complex field must not promote every
+        # otherwise real observation in that column to a complex scalar.
+        frame = pd.DataFrame(rows, dtype=None if isinstance(rows, np.ndarray) else object)
     if frame.empty:
         return _empty_analysis_tick_frame(), False
 
-    time_msc = pd.to_numeric(
-        frame.get("time_msc", pd.Series(index=frame.index, dtype=float)),
-        errors="coerce",
-    )
-    epoch = pd.to_numeric(
-        frame.get("time", pd.Series(index=frame.index, dtype=float)),
-        errors="coerce",
-    )
-    frame["epoch"] = np.where(time_msc > 0, time_msc / 1000.0, epoch)
+    time_msc = observed_real(frame.get("time_msc", pd.Series(index=frame.index, dtype=float)))
+    epoch = observed_real(frame.get("time", pd.Series(index=frame.index, dtype=float)))
+    valid_ms = (time_msc >= 1) & (time_msc < 253_402_300_800_000)
+    frame["epoch"] = epoch.where(epoch > 0).where(~valid_ms, time_msc / 1000.0)
     frame = frame.loc[
         np.isfinite(frame["epoch"])
         & (frame["epoch"] >= start_epoch)
@@ -334,35 +332,22 @@ def fetch_tick_frame(
     if frame.empty:
         return _empty_analysis_tick_frame(), False
 
-    dedupe_columns = [
-        column
-        for column in (
-            "epoch",
-            "bid",
-            "ask",
-            "last",
-            "volume",
-            "volume_real",
-            "flags",
-        )
-        if column in frame.columns
-    ]
+    frame = frame.copy()
+    frame["flags"] = frame["flags"].map(tick_flag_bits) if "flags" in frame else 0
+    fields = ("bid", "ask", "last", "volume", "volume_real")
+    for column in fields:
+        if column in frame:
+            values = observed_real(frame[column]).astype(float)
+            frame[column] = values.where(values >= 0, 0.0)
+        else:
+            frame[column] = 0.0
     frame = frame.sort_values("epoch", kind="stable").drop_duplicates(
-        subset=dedupe_columns,
+        subset=["epoch", *fields, "flags"],
         keep="last",
     )
     truncated = len(frame) > requested_limit
     if truncated:
         frame = frame.tail(requested_limit).copy()
-
-    frame["flags"] = frame["flags"].map(tick_flag_bits) if "flags" in frame else 0
-    for column in ("bid", "ask", "last", "volume", "volume_real"):
-        if column not in frame:
-            frame[column] = 0.0
-        frame[column] = pd.to_numeric(frame[column], errors="coerce").replace(
-            [np.inf, -np.inf],
-            np.nan,
-        ).fillna(0.0)
 
     tick_source = gateway if gateway is not None else mt5
     bid_flag, ask_flag = bid_ask_flags(tick_source)
@@ -391,7 +376,7 @@ def fetch_tick_frame(
     frame["spread_sample_eligible"] = two_sided_quote
     frame["mid"] = np.where(
         two_sided_quote,
-        (frame["bid"] + frame["ask"]) / 2.0,
+        frame["bid"] + (frame["ask"] - frame["bid"]) / 2.0,
         np.nan,
     )
     frame["spread"] = np.where(

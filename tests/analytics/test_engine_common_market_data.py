@@ -180,3 +180,21 @@ def test_analysis_tick_frame_rejects_inexact_limits_before_selection(limit):
     with pytest.raises(ValueError, match="max_ticks"):
         _tick_frame(gateway, "EURUSD.a", now, now, limit)
     assert not gateway.selection_calls
+
+
+def test_analysis_tick_frame_validates_observations_before_deduplication_and_tail_selection():
+    gateway = _AnalysisGateway([], [
+        {"time": 1000, "bid": 1.1, "ask": 1.2, "flags": 6},
+        {"time": 1001, "time_msc": True, "bid": True, "ask": 1.2, "flags": 30.5},
+        {"time": 1001, "bid": 1 + 2j, "ask": 1.2, "last": True, "volume_real": -1},
+        {"time": 1002, "time_msc": float("inf"), "bid": 1.6e308, "ask": 1.7e308},
+    ])
+    frame, truncated = _tick_frame(
+        gateway, "EURUSD.a", datetime.fromtimestamp(1000, timezone.utc),
+        datetime.fromtimestamp(1002, timezone.utc), 3,
+    )
+    assert not truncated
+    assert frame["epoch"].tolist() == [1000, 1001, 1002]
+    assert frame["spread_valid"].tolist() == [True, False, True]
+    assert not frame.loc[1, ["last", "volume_real", "flags"]].any()
+    assert frame.loc[2, "mid"] == pytest.approx(1.65e308)
