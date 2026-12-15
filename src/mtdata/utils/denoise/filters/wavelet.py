@@ -83,6 +83,10 @@ def _wavelet_packet_denoise(
         thr_val = float(sigma * np.sqrt(2 * np.log(len(x)))) * scale
     else:
         thr_val = float(thr) * scale
+    # Soft and garrote shrinkage divide by the coefficient magnitude.
+    # At a zero threshold they are identity, even for zero coefficients.
+    if thr_val == 0 and mode not in {"greater", "less"}:
+        return x
     for node in nodes:
         node.data = _pywt.threshold(node.data, thr_val, mode=mode)
     y = wp.reconstruct(update=False)
@@ -135,6 +139,8 @@ def _denoise_wavelet_series(
     sigma = np.median(np.abs(coeffs[-1])) / 0.6745 if len(coeffs) > 1 else np.std(x)
     thr = params.get('threshold', 'auto')
     thr_val = float(sigma * np.sqrt(2 * np.log(len(x)))) if thr == 'auto' else float(thr)
+    if thr_val == 0 and mode not in {"greater", "less"}:
+        return _series_like(s, x)
     new_coeffs = [coeffs[0]]
     for c in coeffs[1:]:
         new_coeffs.append(_pywt.threshold(c, thr_val, mode=mode))

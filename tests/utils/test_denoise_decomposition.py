@@ -128,3 +128,15 @@ def test_vmd_cannot_rank_modes_without_final_frequencies(monkeypatch, frequencie
     monkeypatch.setattr(decomposition, "_VMD", lambda *args: (np.ones((2, 8)), None, frequencies))
     with pytest.raises(DenoiseExecutionError, match="frequency"):
         decomposition._vmd_denoise(np.arange(8.), 100., 0., 2, 0, 1, 1e-7, None, None, 0.8)
+
+
+@pytest.mark.parametrize("method", ["wavelet", "wavelet_packet"])
+@pytest.mark.parametrize("mode", ["soft", "garrote"])
+@pytest.mark.parametrize("threshold", [0, "auto"])
+def test_zero_wavelet_shrinkage_is_identity_for_sparse_coefficients(method, mode, threshold):
+    pytest.importorskip("pywt")
+    values = pd.Series([0.] * 63 + [4., 4.])
+    params = {"wavelet": "haar", "mode": mode, "threshold": threshold}
+    with np.errstate(invalid="raise"):
+        filtered = denoise_series(values, method, params, "zero_phase")
+    np.testing.assert_array_equal(filtered, values)
