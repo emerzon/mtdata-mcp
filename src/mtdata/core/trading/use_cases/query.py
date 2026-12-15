@@ -366,7 +366,7 @@ def _append_trade_comment_metadata(
     comment_lengths: List[Any] = []
     comment_limits: List[Any] = []
     comment_truncation: List[Any] = []
-    for comment_value in comment_series.tolist():
+    for comment_value in comment_series.reindex(out_df.index).tolist():
         metadata = comment_row_metadata(comment_value)
         if not isinstance(metadata, dict):
             metadata = {}

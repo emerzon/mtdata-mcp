@@ -20,7 +20,8 @@ def _query(rows, *, pending=False, **options):
     return run(
         request(**options), gateway=gateway, use_client_tz=lambda: False,
         format_time_minimal=str, format_time_minimal_local=str, mt5_epoch_to_utc=float,
-        normalize_limit=lambda limit: limit, comment_row_metadata=lambda _: {},
+        normalize_limit=lambda limit: limit,
+        comment_row_metadata=lambda text: {"comment_visible_length": len(text or "")},
     )
 
 
@@ -42,3 +43,14 @@ def test_cursor_visits_tied_and_undated_tickets_once_despite_broker_order(pendin
         cursor = page.get("next_cursor")
         rows.reverse()
     assert cursor is None
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_full_snapshot_comment_metadata_follows_side_filter(pending):
+    result = _query([
+        {"ticket": 1, "type": 2 if pending else 0, "comment": "open"},
+        {"ticket": 2, "type": 3 if pending else 1, "comment": "second"},
+    ], pending=pending, side="SELL", detail="full")
+    assert len(result) == 1
+    assert result[0]["ticket"] == 2
+    assert result[0]["comment_visible_length"] == 6
