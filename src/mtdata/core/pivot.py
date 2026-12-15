@@ -934,6 +934,7 @@ def confluence_levels(  # noqa: C901
             historical_cutoff = _parse_end_datetime(end) if end else None
             if end and historical_cutoff is None:
                 return {"error": "Invalid end time."}
+            historical_window = bool(start or end)
 
             gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
             gateway.ensure_connection()
@@ -946,7 +947,7 @@ def confluence_levels(  # noqa: C901
                 tick = None
                 live_reference_price = None
                 reference_quote_context: Dict[str, Any] = {}
-                if historical_cutoff is None:
+                if not historical_window:
                     tick, live_reference_price, reference_quote_context = _resolve_reference_quote(
                         gateway, resolved_symbol, now_epoch=system_now_ts,
                     )
@@ -1022,13 +1023,13 @@ def confluence_levels(  # noqa: C901
             elif sr_current is not None and sr_current > 0:
                 reference_price = sr_current
                 reference_price_source = (
-                    "historical_window_close" if historical_cutoff is not None
+                    "historical_window_close" if historical_window
                     else "last_completed_bar_close"
                 )
                 reference_as_of = _as_of_epoch(sr_payload.get("current_price_as_of"))
                 if reference_as_of is None:
                     reference_as_of = max(sr_close_epochs, default=None)
-                reference_basis = "historical S/R window close" if historical_cutoff else "S/R window close"
+                reference_basis = "historical S/R window close" if historical_window else "S/R window close"
             else:
                 reference_price = close
                 reference_price_source = "last_completed_bar_close"
@@ -1096,7 +1097,7 @@ def confluence_levels(  # noqa: C901
             if symbol_input is not None:
                 payload["symbol_input"] = symbol_input
             payload["reference_price_source"] = reference_price_source
-            if historical_cutoff is None:
+            if not historical_window:
                 payload["reference_quote_usable_for_live_trading"] = bool(
                     reference_quote_context.get("usable_for_live_trading")
                 )
@@ -1136,7 +1137,7 @@ def confluence_levels(  # noqa: C901
             )
             if reference_price_source == "live_tick_mid":
                 payload["reference_quote_as_of"] = payload["reference_price_as_of"]
-            elif historical_cutoff is not None:
+            elif historical_window:
                 payload["analysis_as_of"] = format_epoch_utc(max([pivot_close_epoch, *sr_close_epochs]))
             else:
                 quote_source = str(

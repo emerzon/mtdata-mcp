@@ -43,13 +43,16 @@ def test_latest_completed_pivot_uses_chronology_and_last_revision(broker, tool):
     assert result["success"] is True
 
 
-def test_historical_confluence_does_not_depend_on_live_quote_access(broker):
+@pytest.mark.parametrize("window", [{"end": "2024-01-01T13:00Z"}, {"start": "2024-01-01T11:00Z"}])
+def test_historical_confluence_does_not_depend_on_live_quote_access(broker, window):
     broker.tick.side_effect = RuntimeError("offline")
     with patch.object(pivot, "_resolve_reference_quote") as resolve:
-        result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z")
+        result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", **window)
     broker.tick.assert_not_called()
     resolve.assert_not_called()
     assert result["reference_price_source"] == "historical_window_close"
+    assert result["analysis_as_of"] == "2024-01-01T13:00:00Z"
+    assert "reference_quote_usable_for_live_trading" not in result
     assert "reference_quote_as_of" not in result
 
 
