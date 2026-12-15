@@ -46,3 +46,14 @@ def test_malformed_voter_is_excluded_without_losing_valid_peers(broken):
     assert result["ensemble_health"]["used_voters"] == ["gmm"]
     assert result["ensemble_health"]["excluded_voters"] == ["hmm"]
     assert result["series"]["state"] == [0, 0, 1, 1]
+
+
+@pytest.mark.parametrize("clocks", [["a", "b", "c"], ["a", "c", "d"], ["a", "b", "d", "c"]])
+def test_only_leading_warmup_can_be_padded_when_voters_supply_times(clocks):
+    result = _aggregate(
+        {"times": clocks, "state": [0, 0, 1, 1][-len(clocks):]},
+        {"times": ["b", "c", "d"], "state": [0, 1, 1]},
+    )
+    assert result["ensemble_health"]["used_voters"] == ["gmm"]
+    assert "timestamps" in result["ensemble_health"]["voter_errors"]["hmm"]
+    assert result["series"]["state"] == [-1, 0, 1, 1]

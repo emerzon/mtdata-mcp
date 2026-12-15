@@ -229,6 +229,11 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
             state_len = len(states)
             if state_len == 0 or not 0 <= ref_len - state_len <= _ENSEMBLE_LEADING_PAD_MAX:
                 raise ValueError("state series did not match the ensemble window")
+            # A shorter fit can omit leading warmup bars, never the latest
+            # observation or an interior bar.
+            clocks = series.get("times", sr.get("times"))
+            if clocks is not None and list(clocks) != list(t_fmt[-state_len:]):
+                raise ValueError("state timestamps did not match the ensemble window")
             if np.any((states < -1) | (states >= ref_len)):
                 raise ValueError("state IDs outside the ensemble window")
             st = np.pad(states.astype(int), (ref_len - state_len, 0), constant_values=-1)
