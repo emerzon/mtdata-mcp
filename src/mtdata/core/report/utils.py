@@ -218,6 +218,12 @@ _REPORT_FORECAST_FIELDS = (
     "forecast_vs_last_price",
     "uncertainty",
     "ci_status",
+    "ci_available",
+    "interval_usage",
+    "calibration_complete",
+    "calibration_sufficient",
+    "signal_status",
+    "forecast_status",
     "ci_alpha",
     "forecast_mode",
     "quantity",
@@ -302,6 +308,45 @@ def extract_report_forecast_values(payload: Any) -> List[float]:
     return values
 
 
+def _has_row_bounds(rows: Any) -> bool:
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and any(k in row for k in ("lower_price", "upper_price", "lower", "upper"))
+        for row in rows
+    )
+
+
+def has_native_report_interval(payload: Any, horizon: int) -> bool:
+    """Recognize complete price bands in both row and parallel-array output."""
+    if not isinstance(payload, dict) or not report_intervals_available(payload):
+        return False
+    if payload.get("quantity") not in (None, "price") or payload.get("forecast_mode") == "point_only":
+        return False
+    points = extract_report_forecast_values(payload)
+    if not horizon or len(points) != horizon:
+        return False
+    series = []
+    if "lower_price" in payload or "upper_price" in payload:
+        series.append((payload.get("lower_price"), payload.get("upper_price")))
+    rows = payload.get("forecast")
+    if _has_row_bounds(rows):
+        if not all(isinstance(row, dict) for row in rows):
+            return False
+        series.append((
+            [row.get("lower_price", row.get("lower")) for row in rows],
+            [row.get("upper_price", row.get("upper")) for row in rows],
+        ))
+    if not series:
+        return False
+    for lower, upper in series:
+        if not all(isinstance(side, list) and len(side) == horizon for side in (lower, upper)):
+            return False
+        for point, low, high in zip(points, lower, upper, strict=True):
+            low, high = _report_number(low), _report_number(high)
+            if low is None or high is None or not low <= point <= high:
+                return False
+    return len(series) == 1 or series[0] == series[1]
+
+
 def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Keep canonical forecast decisions and timing while dropping engine noise."""
     out = {
@@ -309,11 +354,26 @@ def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]
         for key in _REPORT_FORECAST_FIELDS
         if payload.get(key) not in (None, "", [], {})
     }
-    if not extract_report_forecast_values(payload):
+    points = extract_report_forecast_values(payload)
+    if not points:
         return {
             "error": payload.get("error") or "Forecast result did not contain a complete finite forecast.",
             **{key: out[key] for key in ("horizon", "data_window", "warnings") if key in out},
         }
+    if payload.get("quantity") in (None, "price") and (
+        payload.get("ci_status") == "available" or "lower_price" in payload or "upper_price" in payload
+        or _has_row_bounds(payload.get("forecast"))
+    ) and not has_native_report_interval(payload, len(points)):
+        out.pop("lower_price", None)
+        out.pop("upper_price", None)
+        if isinstance(out.get("forecast"), list):
+            out["forecast"] = [
+                {k: v for k, v in row.items() if k not in ("lower_price", "upper_price", "lower", "upper")}
+                if isinstance(row, dict) else row for row in out["forecast"]
+            ]
+        out.update(ci_status="unavailable", ci_available=False, forecast_mode="point_only")
+        out["uncertainty"] = {"status": "unavailable", "mode": "point_only", "reason_code": "invalid_bounds"}
+        out.pop("forecast_vs_last_price", None)
     return out
 
 

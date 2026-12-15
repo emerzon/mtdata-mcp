@@ -209,3 +209,35 @@ def test_diagnostic_or_unaligned_conformal_bounds_never_become_a_healthy_section
     assert section["error"]
     assert "intervals" not in section
     assert _build_sections_status({"forecast_conformal": section})["sections"]["forecast_conformal"] == "error"
+
+
+def test_compact_native_forecast_rows_avoid_redundant_calibration(monkeypatch):
+    payload = {"ci_status": "available", "forecast": [
+        {"time": 1, "value": 1, "lower_price": 0.9, "upper_price": 1.1},
+        {"time": 2, "value": 2, "lower_price": 1.9, "upper_price": 2.1},
+    ]}
+    section, calls = _advanced_intervals(monkeypatch, {}, adapt_forecast_payload_for_report(payload))
+    assert section["reason"] == "native_forecast_interval_available"
+    assert not calls
+    del payload["forecast"][0]["upper_price"]
+    del payload["ci_status"]
+    adapted = adapt_forecast_payload_for_report(payload)
+    assert adapted["forecast"] == [{"time": 1, "value": 1}, {"time": 2, "value": 2}]
+    assert "lower_price" in payload["forecast"][0]
+
+
+@pytest.mark.parametrize("override", [
+    {"lower_price": [0]}, {"upper_price": [2, 1.9]}, {"upper_price": [True, 2]},
+    {"calibration_sufficient": False}, {"ci_available": False}, {"interval_usage": "diagnostic_only"},
+])
+def test_invalid_native_bounds_preserve_only_points_and_do_not_skip_calibration(monkeypatch, override):
+    payload = {
+        "forecast_price": [1, 2], "lower_price": [0, 1], "upper_price": [2, 3],
+        "ci_status": "available", "forecast_vs_last_price": {"direction": "up"}, **override,
+    }
+    adapted = adapt_forecast_payload_for_report(payload)
+    assert adapted["forecast_price"] == [1, 2]
+    assert "lower_price" not in adapted and "forecast_vs_last_price" not in adapted
+    assert adapted["forecast_mode"] == "point_only"
+    _, calls = _advanced_intervals(monkeypatch, {}, adapted)
+    assert len(calls) == 1

@@ -4,6 +4,7 @@ from ...shared.schema import DenoiseSpec
 from ..report.utils import (
     _report_number,
     current_only_section_omission,
+    has_native_report_interval,
     is_bounded_report_window,
     report_intervals_available,
     report_section_enabled,
@@ -199,18 +200,13 @@ def template_advanced(
         if isinstance(forecast_section, dict):
             best_method = forecast_section.get('method')
     forecast_section = base.get('sections', {}).get('forecast')
-    has_native_interval = (
-        isinstance(forecast_section, dict)
-        and forecast_section.get('lower_price') not in (None, "", [], {})
-        and forecast_section.get('upper_price') not in (None, "", [], {})
-    )
     if not report_section_enabled(p, 'forecast_conformal'):
         pass
     elif is_bounded_report_window(start, end):
         base['sections']['forecast_conformal'] = current_only_section_omission(
             'forecast_conformal', start=start, end=end
         )
-    elif has_native_interval:
+    elif has_native_report_interval(forecast_section, horizon):
         base['sections']['forecast_conformal'] = {
             'status': 'omitted',
             'reason': 'native_forecast_interval_available',
