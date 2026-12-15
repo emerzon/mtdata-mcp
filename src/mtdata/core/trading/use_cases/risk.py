@@ -30,6 +30,7 @@ from mtdata.core.trading.use_cases.common import (
 )
 from mtdata.services.data_service.candles import _is_last_bar_forming
 from mtdata.shared.constants import BROKER_VOLUME_UNIT, TIMEFRAME_MAP
+from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
     log_operation_finish,
@@ -3069,6 +3070,29 @@ def run_trade_risk_analyze(  # noqa: C901
     return _finish(_analyze_risk())
 
 
+def _stress_impact_summary(
+    rows: List[Dict[str, Any]], *, equity: float, complete: bool,
+) -> Dict[str, Any]:
+    """Rank and net impacts at full precision before rounding the returned rows."""
+    try:
+        total_pnl = math.fsum(row["pnl_impact"] for row in rows)
+    except OverflowError:
+        return build_error_payload(
+            "The combined shock impact exceeds the representable valuation range.",
+            code="stress_valuation_overflow", operation="trade_stress_test",
+        )
+    rows.sort(key=lambda row: (row["pnl_impact"], row["symbol"]))
+    for row in rows:
+        row["pnl_impact"] = round(row["pnl_impact"], 2)
+    summary = {"total_pnl_impact": round(total_pnl, 2)}
+    if equity > 0.0:
+        summary["equity_before"] = round(equity, 2)
+        if complete:
+            summary["equity_after"] = _round_optional_number(equity + total_pnl, 2)
+            summary["equity_impact_pct"] = _round_optional_number(total_pnl / equity * 100.0, 4)
+    return summary
+
+
 def run_trade_stress_test(
     request: TradeStressTestRequest,
     *,
@@ -3099,7 +3123,6 @@ def run_trade_stress_test(
     rows: List[Dict[str, Any]] = []
     evaluated_positions: List[Any] = []
     warnings_out: List[Dict[str, Any]] = []
-    total_pnl = 0.0
     shocked_positions = 0
     matched_positions = 0
     evaluated_matches = 0
@@ -3153,7 +3176,8 @@ def run_trade_stress_test(
                 }
             )
             continue
-        shocked_price = current_price * (1.0 + shock_value / 100.0)
+        price_change = current_price * (shock_value / 100.0)
+        shocked_price = current_price + price_change
         side = validation._resolve_position_side(position, gateway)
         if side is None:
             warnings_out.append(
@@ -3165,7 +3189,7 @@ def run_trade_stress_test(
             )
             continue
         side_sign = 1.0 if side == "BUY" else -1.0
-        ticks_moved = (shocked_price - current_price) / tick_size
+        ticks_moved = price_change / tick_size
         raw_pnl_sign = side_sign * ticks_moved
         tick_value_role = "reward" if raw_pnl_sign >= 0.0 else "risk"
         applied_tick_value = (
@@ -3191,7 +3215,13 @@ def run_trade_stress_test(
             )
             continue
         pnl_impact = raw_pnl_sign * applied_tick_value * volume
-        total_pnl += pnl_impact
+        if not math.isfinite(pnl_impact) or not math.isfinite(shocked_price) or shocked_price <= 0:
+            warnings_out.append({
+                "ticket": getattr(position, "ticket", None),
+                "symbol": symbol,
+                "warning": "The price shock is outside the representable valuation range.",
+            })
+            continue
         if shock is not None:
             evaluated_matches += 1
         if abs(shock_value) > 0.0:
@@ -3205,7 +3235,7 @@ def run_trade_stress_test(
             "current_price": round(float(current_price), 8),
             "valuation_basis": valuation_basis,
             "shocked_price": round(float(shocked_price), 8),
-            "pnl_impact": round(float(pnl_impact), 2),
+            "pnl_impact": pnl_impact,
         }
         if request.detail == "full":
             row.update(
@@ -3218,8 +3248,11 @@ def run_trade_stress_test(
             )
         rows.append(row)
         evaluated_positions.append(position)
-    rows.sort(key=lambda row: (float(row.get("pnl_impact") or 0.0), str(row.get("symbol") or "")))
-    stressed_equity = float(equity + total_pnl) if equity > 0.0 else None
+    summary = _stress_impact_summary(
+        rows, equity=equity, complete=not positions or evaluated_matches == matched_positions > 0,
+    )
+    if summary.get("error"):
+        return summary
     result: Dict[str, Any] = {
         "success": True,
         "scope": "open_positions",
@@ -3229,15 +3262,10 @@ def run_trade_stress_test(
         "positions_matched_evaluated": evaluated_matches,
         "positions_evaluated": len(rows),
         "positions_shocked": int(shocked_positions),
-        "total_pnl_impact": round(float(total_pnl), 2),
+        **summary,
         "items": rows,
         "count": len(rows),
     }
-    if equity > 0.0:
-        result["equity_before"] = round(float(equity), 2)
-        if not positions or evaluated_matches == matched_positions > 0:
-            result["equity_after"] = round(float(stressed_equity), 2)
-            result["equity_impact_pct"] = round(float(total_pnl / equity * 100.0), 4)
     if evaluated_matches < matched_positions:
         result["pnl_impact_scope"] = "evaluated_positions_only"
     if currency:

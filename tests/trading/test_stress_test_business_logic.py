@@ -351,6 +351,27 @@ def test_explicit_zero_shock_is_a_matched_scenario():
     assert result["equity_after"] == result["equity_before"]
 
 
+def test_stress_preserves_small_net_loss_between_offsetting_large_positions():
+    gateway = _Gateway()
+    gateway.positions_get = lambda: [
+        SimpleNamespace(ticket=i, symbol="TEST", type=side, volume=size, price_current=100)
+        for i, (side, size) in enumerate([(0, 1e15), (0, 0.01), (1, 1e15)])
+    ]
+    gateway.symbol_info = lambda _: SimpleNamespace(trade_tick_size=1, trade_tick_value=1)
+    result = run_trade_stress_test(TradeStressTestRequest(shock_pct=-1), gateway=gateway)
+    assert result["total_pnl_impact"] == -0.01
+    assert result["equity_after"] == 9999.99
+
+
+def test_unrepresentable_stress_impact_cannot_contaminate_equity():
+    gateway = _Gateway()
+    result = run_trade_stress_test(TradeStressTestRequest(shock_pct=1e308), gateway=gateway)
+    assert result["success"] is False
+    assert result["positions_evaluated"] == 0
+    assert "equity_after" not in result
+    assert "representable" in result["warnings"][0]["warning"]
+
+
 def test_trade_stress_test_freshness_only_covers_evaluated_positions():
     gateway = _Gateway()
     gateway.positions_get = lambda: [
