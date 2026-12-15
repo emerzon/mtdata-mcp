@@ -430,8 +430,8 @@ def compute_support_resistance_payload(
                 reference_price=reference_price,
                 reference_price_source=reference_price_source,
             )
-            if (result.get("levels") or []) or not multi_timeframe:
-                results.append(result)
+            # A scan without retests still contributes a close and potentially a swing grid.
+            results.append(result)
         except Exception as exc:
             error_text = f"{tf}: {exc}"
             errors.append(error_text)

@@ -2,6 +2,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from mtdata.core import pivot
@@ -139,3 +140,19 @@ def test_auto_reference_time_is_independent_of_latest_structure_time(broker):
     assert merged["reference_price_structure"] == result["reference_price"] == 101
     assert result["reference_price_as_of"] == "2024-01-01T13:00:00Z"
     assert result["analysis_as_of"] == "2024-01-01T13:45:00Z"
+
+
+def test_auto_scan_without_retests_still_has_history_and_a_reference_price():
+    frame = pd.DataFrame({
+        "time": [START, START + 900, START + 1800],
+        "high": [101, 102, 103], "low": [99, 100, 101], "close": [100, 101, 102],
+    })
+    result = pivot.compute_support_resistance_payload(
+        symbol="TEST", timeframe="auto", limit=3, fetch_history_impl=lambda **_: frame,
+        tolerance_pct=0, min_touches=2, max_levels=2, adx_period=2, reaction_bars=1,
+        decay_half_life_bars=None, max_distance_pct=None, volume_weighting="off",
+    )
+    assert result["success"] is True
+    assert result["levels"] == []
+    assert result["current_price"] == 102
+    assert result["timeframes_analyzed"] == ["M15", "H1", "H4", "D1"]
