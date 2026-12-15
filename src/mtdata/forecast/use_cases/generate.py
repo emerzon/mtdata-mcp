@@ -15,8 +15,10 @@ from mtdata.forecast.forecast import execute_forecast as _forecast_impl
 from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.forecast_validation import (
     find_forecast_method_row,
+    finite_forecast_array,
     forecast_method_resolution_error,
     forecast_parameter_error,
+    matches_forecast_horizon,
 )
 from mtdata.forecast.requests import (
     MAX_BACKTEST_STEPS,
@@ -24,6 +26,7 @@ from mtdata.forecast.requests import (
     ForecastGenerateRequest,
     ForecastVolatilityEstimateRequest,
 )
+from mtdata.forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from mtdata.forecast.use_cases.compact import (
     _analysis_time_kwargs,
     _annotate_forecast_generate_method,
@@ -248,21 +251,16 @@ def _conformal_calibration_residuals(
 ) -> tuple[List[List[float]], int, int, int]:
     residuals: List[List[float]] = [[] for _ in range(horizon)]
     for detail in details:
-        if not isinstance(detail, dict) or detail.get("success") is False:
+        if not has_complete_forecast_backtest_coverage(detail) or not matches_forecast_horizon(detail, horizon):
             continue
         forecast_path = detail.get("forecast")
         actual_path = detail.get("actual")
         if not isinstance(forecast_path, list) or not isinstance(actual_path, list):
             continue
-        if min(len(forecast_path), len(actual_path)) < horizon:
+        paths = finite_forecast_array((forecast_path, actual_path), (2, horizon))
+        if paths is None:
             continue
-        try:
-            errors = [
-                abs(float(forecast_path[i]) - float(actual_path[i]))
-                for i in range(horizon)
-            ]
-        except (TypeError, ValueError, OverflowError):
-            continue
+        errors = [abs(float(pred) - float(actual)) for pred, actual in zip(*paths)]
         if all(math.isfinite(error) for error in errors):
             for step, error in enumerate(errors):
                 residuals[step].append(error)
@@ -683,11 +681,8 @@ def run_forecast_conformal_intervals(
             raise ForecastError(
                 "Residual-quantile interval calibration failed: no complete finite residual paths"
             )
-        try:
-            yhat = _np.asarray(out.get("forecast_price"), dtype=float)
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ForecastError("Invalid point forecast for residual-quantile intervals") from exc
-        if yhat.shape != (fh,) or not _np.isfinite(yhat).all():
+        yhat = finite_forecast_array(out.get("forecast_price"), (fh,))
+        if yhat is None or not matches_forecast_horizon(out, fh) or out.get("truncated"):
             raise ForecastError(f"Expected a point forecast of exactly {fh} finite prices")
         times = out.get("forecast_time")
         if times is not None and (not isinstance(times, list) or len(times) != fh):

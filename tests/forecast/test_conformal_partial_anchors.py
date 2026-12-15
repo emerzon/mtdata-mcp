@@ -90,16 +90,26 @@ def _intervals(details, output, **options):
 @pytest.mark.parametrize("detail", [
     {"success": False}, {"forecast": [], "actual": [1.0]},
     {"forecast": [1e308], "actual": [-1e308]},
+    {"forecast": [True], "actual": [1]}, {"forecast": [1], "actual": [False]},
+    {"forecast": [1, 2], "actual": [1]}, {"forecast": [1], "actual": [1, 2]},
+    {"forecast": [1], "actual": [1], "error": "anchor rejected"},
+    {"forecast": [1], "actual": [1], "horizon": 2},
 ])
 def test_missing_residuals_cannot_create_zero_width_bands(detail):
     with pytest.raises(ForecastError, match="no complete finite residual"):
         _intervals([detail], {"forecast_price": [100]})
 
 
-@pytest.mark.parametrize("prices", [[], [1, 2], [float("nan")], [[100]], ["bad"]])
+@pytest.mark.parametrize("prices", [[], [1, 2], [float("nan")], [[100]], ["bad"], [True]])
 def test_invalid_point_forecast_cannot_get_calibrated_bounds(prices):
     with pytest.raises(ForecastError, match="point forecast"):
         _intervals([{"forecast": [1], "actual": [2]}] * 30, {"forecast_price": prices})
+
+
+@pytest.mark.parametrize("metadata", [{"horizon": 2}, {"horizon": True}, {"truncated": True}])
+def test_calibration_requires_the_requested_forecast_horizon(metadata):
+    with pytest.raises(ForecastError, match="point forecast"):
+        _intervals([{"forecast": [1], "actual": [2]}] * 30, {"forecast_price": [100], **metadata})
 
 
 @pytest.mark.parametrize("steps", [1, 30])
