@@ -131,6 +131,29 @@ def test_basket_wait_returns_first_matching_symbol_event() -> None:
     assert result["matched_event"]["symbol"] == "GBPUSD"
 
 
+@pytest.mark.parametrize("preexisting", [False, True])
+@pytest.mark.parametrize("scope", [{"symbols": ["EURUSD", "GBPUSD"]}, {"symbol": "EURUSD"}])
+def test_wait_quotes_the_matching_instrument(monkeypatch, preexisting, scope):
+    gateway = BasketGateway()
+    orders = iter([gateway.orders_get()] if preexisting else [[], gateway.orders_get()])
+    monkeypatch.setattr(gateway, "orders_get", lambda: next(orders))
+    quotes = []
+
+    def tick(symbol):
+        quotes.append(symbol)
+        return SimpleNamespace(time=1700000000, bid=1.3, ask=1.4)
+
+    gateway.symbol_info_tick = tick
+    request = WaitEventRequest(
+        **scope, watch_for=[{"type": "order_created", "symbol": "GBPUSD"}],
+        max_wait_seconds=5, accept_preexisting=preexisting,
+    )
+    result = run_wait_event(request, gateway=gateway)
+    assert result["symbol"] == "GBPUSD"
+    assert result["bid"] == 1.3
+    assert quotes == ["GBPUSD"]
+
+
 def test_basket_preflight_fails_before_sleeping() -> None:
     slept: list[float] = []
     request = WaitEventRequest(

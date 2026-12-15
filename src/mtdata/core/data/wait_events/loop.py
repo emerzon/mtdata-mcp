@@ -274,6 +274,14 @@ def run_wait_event_loop(  # noqa: C901
                 end_on_payload=end_on_payload,
                 watch_for_inferred=watch_for_inferred,
                 end_on_inferred=end_on_inferred,
+                quote_payload=_wait_result_quote_payload(
+                    request=request,
+                    matched_event=preexisting_match,
+                    watch_for_payload=watch_for_payload,
+                    market_state=market_state,
+                    gateway=gateway,
+                    observed_at_utc=observed_at,
+                ),
             )
 
     polls = 0
@@ -332,6 +340,7 @@ def run_wait_event_loop(  # noqa: C901
                 end_on_inferred=end_on_inferred,
                 quote_payload=_wait_result_quote_payload(
                     request=request,
+                    matched_event=matched_event,
                     watch_for_payload=watch_for_payload,
                     market_state=market_state,
                     gateway=gateway,
@@ -1138,8 +1147,9 @@ def _wait_result_quote_payload(
     market_state: Optional[Dict[str, Any]],
     gateway: Any,
     observed_at_utc: datetime,
+    matched_event: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    symbol = _resolved_wait_result_symbol(
+    symbol = _wait_event_identity_payload(matched_event).get("symbol") or _resolved_wait_result_symbol(
         request,
         watch_for_payload=watch_for_payload,
     )
