@@ -103,6 +103,10 @@ def tools_list(
                 }
                 gated["name"] = str(row.get("name") or "")
                 gated["category"] = str(row.get("category") or "other")
+                if include_related and "related_tools" in row:
+                    gated["related_tools"] = row["related_tools"]
+            if not include_related:
+                gated.pop("related_tools", None)
             gated_tools.append(gated)
 
         categories: Dict[str, list[str]] = {}
