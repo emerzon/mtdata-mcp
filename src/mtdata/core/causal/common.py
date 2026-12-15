@@ -772,6 +772,17 @@ def _transform_cointegration_frame(frame: pd.DataFrame, transform: str) -> pd.Da
     return numeric
 
 
+def _finite_test_value(value: Any) -> float | None:
+    """Statistical backends must return real scalar estimates, not flags or arrays."""
+    if isinstance(value, (bool, np.bool_)) or not np.isscalar(value) or np.iscomplexobj(value):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
 def _build_pairwise_frame(
     series_map: Dict[str, pd.Series],
     symbols: List[str],

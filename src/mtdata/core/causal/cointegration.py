@@ -24,6 +24,7 @@ from mtdata.core.causal.common import (
     _expand_symbols_for_group,
     _expand_symbols_for_group_path,
     _fetch_series_for_window,
+    _finite_test_value,
     _format_pair_overlap_details,
     _format_sample_time,
     _history_fetch_error_code,
@@ -174,14 +175,14 @@ def _integration_order_diagnostic(
         regression="c",
         autolag="AIC",
     )
-    values_out = (
-        float(level_stat),
-        float(level_p_value),
-        float(difference_stat),
-        float(difference_p_value),
+    values_out = tuple(
+        _finite_test_value(value)
+        for value in (level_stat, level_p_value, difference_stat, difference_p_value)
     )
-    if not all(math.isfinite(value) for value in values_out):
+    if None in values_out:
         raise ValueError("ADF integration-order test returned a non-finite result.")
+    if not (0 <= values_out[1] <= 1 and 0 <= values_out[3] <= 1):
+        raise ValueError("ADF integration-order test returned a p-value outside [0, 1].")
 
     level_stationary = bool(values_out[1] < significance)
     difference_stationary = bool(values_out[3] < significance)
@@ -267,19 +268,21 @@ def _evaluate_cointegration_pair(
             )
             continue
 
-        if p_value is None or not math.isfinite(float(p_value)):
+        p_value = _finite_test_value(p_value)
+        test_stat = _finite_test_value(test_stat)
+        if p_value is None or not 0 <= p_value <= 1:
             failures.append(
                 {
                     "left": left,
                     "right": right,
                     "dependent": dependent,
                     "hedge": hedge,
-                    "error": "Cointegration test returned a non-finite p-value.",
-                    "error_type": "NonFinitePValue",
+                    "error": "Cointegration test requires a finite p-value in [0, 1].",
+                    "error_type": "NonFinitePValue" if p_value is None else "InvalidPValue",
                 }
             )
             continue
-        if test_stat is None or not math.isfinite(float(test_stat)):
+        if test_stat is None:
             failures.append(
                 {
                     "left": left,

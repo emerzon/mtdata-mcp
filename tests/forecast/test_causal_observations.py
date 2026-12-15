@@ -1,6 +1,11 @@
-import pandas as pd
+from inspect import unwrap
 
-from mtdata.core.causal import common
+import numpy as np
+import pandas as pd
+import pytest
+from statsmodels.tsa import stattools
+
+from mtdata.core.causal import cointegration, common
 
 
 def test_revised_bars_cannot_leak_forming_prices_into_a_historical_fit(monkeypatch):
@@ -22,3 +27,31 @@ def test_revised_bars_cannot_leak_forming_prices_into_a_historical_fit(monkeypat
     assert series.tolist() == [1, 3]
     assert series.index[-1] == pd.Timestamp("2024-01-01T01:00")
     assert series.attrs["forming_candle_skipped"] is True
+
+
+@pytest.fixture
+def coint_tool(monkeypatch):
+    index = pd.date_range("2024-01-01", periods=100, freq="h")
+    prices = pd.Series(np.linspace(100, 105, 100), index=index)
+    monkeypatch.setattr(cointegration, "_causal_connection_error", lambda: None)
+    monkeypatch.setattr(cointegration, "_fetch_series_for_window", lambda *_a, **_k: (prices, None))
+    monkeypatch.setattr(stattools, "adfuller", lambda x, **_: (-3, 1 if len(x) == 100 else 0))
+    monkeypatch.setattr(stattools, "coint", lambda *_a, **_k: (-4, 0.01, None))
+    return unwrap(cointegration.cointegration_test)
+
+
+@pytest.mark.parametrize("invalid", [-0.01, 1.01, True, "missing", np.inf])
+@pytest.mark.parametrize("stage", ["level", "difference", "pair"])
+def test_invalid_probabilities_cannot_supply_cointegration_evidence(coint_tool, monkeypatch, invalid, stage):
+    if stage == "pair":
+        monkeypatch.setattr(stattools, "coint", lambda *_a, **_k: (-4, invalid, None))
+    else:
+        def adf(x, **_):
+            level = len(x) == 100
+            return -3, invalid if level == (stage == "level") else int(level)
+
+        monkeypatch.setattr(stattools, "adfuller", adf)
+    result = coint_tool("AAA,BBB", transform="level")
+    assert result["error_code"] == "test_failed"
+    assert result["meta"]["stats"]["pairs_tested"] == 0
+    assert result["meta"]["stats"]["pairs_failed"] == 1
