@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from ..patterns.ensemble import normalized_weights
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
 from .patterns_requests import PatternsDetectRequest
@@ -370,7 +371,7 @@ def _classic_ensemble_breakdown(
     include_completed: bool,
 ) -> List[Dict[str, Any]]:
     rows_out: List[Dict[str, Any]] = []
-    total_weight = float(sum(max(0.0, float(weights.get(engine, 1.0))) for engine in engines)) or 1.0
+    effective = normalized_weights(engines, weights)
     for engine in engines:
         rows = [row for row in per_engine.get(engine, []) if isinstance(row, dict)]
         if include_completed:
@@ -390,17 +391,18 @@ def _classic_ensemble_breakdown(
             except Exception:
                 continue
         top_confidence = max(confidences) if confidences else 0.0
+        contribution = weight * len(visible)
         rows_out.append(
             {
                 "engine": engine,
                 "weight": round(weight, 4),
-                "effective_weight": round(weight / total_weight, 4),
+                "effective_weight": round(effective.get(engine, 0.), 4),
                 "n_patterns": len(visible),
                 "top_confidence": round(float(top_confidence), 4),
-                "contribution_score": round(float(weight * len(visible)), 4),
+                "contribution_score": round(contribution, 4) if math.isfinite(contribution) else None,
             }
         )
-    rows_out.sort(key=lambda item: float(item.get("contribution_score") or 0.0), reverse=True)
+    rows_out.sort(key=lambda item: effective.get(item["engine"], 0.) * item["n_patterns"], reverse=True)
     return rows_out
 
 

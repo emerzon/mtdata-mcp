@@ -66,3 +66,17 @@ def test_ensemble_identity_is_independent_of_number_of_successful_detections(det
     assert output["engine"] == "ensemble"
     assert output["patterns"][0]["source_engines"] == ["native"]
     assert [row["n_patterns"] for row in output["engine_findings"]] == [1, 0]
+
+
+@pytest.mark.parametrize("weight", [1e308, 5e-324])
+def test_ensemble_consensus_is_invariant_to_extreme_weight_scaling(detectors, weight):
+    row = {"name": "Triangle", "status": "forming", "start_index": 0, "end_index": 2, "confidence": .8}
+    detectors.run_classic_engine.side_effect = [([row, row], None), ([{**row, "confidence": .4}], None)]
+    output = run_patterns_detect(_classic(
+        ensemble_weights={"native": weight, "stock_pattern": weight}, detail="full",
+    ), detectors)
+    assert output["patterns"][0]["confidence"] == pytest.approx(.6)
+    breakdown = output["ensemble_breakdown"]
+    assert [item["effective_weight"] for item in breakdown] == [.5, .5]
+    if weight > 1:
+        assert breakdown[0]["contribution_score"] is None

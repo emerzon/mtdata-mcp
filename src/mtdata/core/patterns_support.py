@@ -1,4 +1,5 @@
 import importlib
+import math
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +22,7 @@ from ..patterns.enrichment import (
     volume_confirmation_verdict,
     volume_provenance,
 )
+from ..patterns.ensemble import normalized_weights
 from ..utils.coercion import safe_float as _safe_float
 from ..utils.time import _format_time_minimal
 from ..utils.utils import to_float_np as __to_float_np
@@ -2654,14 +2656,10 @@ def _merge_classic_ensemble(
             ):
                 by_engine[engine] = pattern
         engines = list(by_engine.keys())
-        total_w = float(sum(weights.get(engine, 1.0) for engine in engines)) or 1.0
-        conf = float(
-            sum(
-                float(by_engine[engine].get("confidence", 0.0))
-                * float(weights.get(engine, 1.0))
-                for engine in engines
-            )
-            / total_w
+        effective = normalized_weights(engines, weights)
+        conf = math.fsum(
+            float(by_engine[engine].get("confidence", 0.0)) * effective[engine]
+            for engine in engines
         )
         anchor_engine = max(
             engines, key=lambda engine: float(by_engine[engine].get("confidence", 0.0))
