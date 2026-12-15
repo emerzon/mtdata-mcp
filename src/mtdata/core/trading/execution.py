@@ -1545,13 +1545,14 @@ def _execute_single_close(  # noqa: C901
             fail_result["comment_fallback"] = close_comment_fallback
         return fail_result
 
-    # Build success result with PnL metadata
+    execution_status = validation._trade_execution_status(mt5, result.retcode)
+    queued = execution_status == "queued"
     open_price = getattr(position, "price_open", None)
     try:
         open_price = float(open_price) if open_price is not None else None
     except Exception:
         open_price = None
-    close_exec_price = getattr(result, "price", None)
+    close_exec_price = None if queued else getattr(result, "price", None)
     try:
         close_exec_price = float(close_exec_price) if close_exec_price is not None else None
     except Exception:
@@ -1563,7 +1564,7 @@ def _execute_single_close(  # noqa: C901
     except Exception:
         open_epoch_utc = None
     duration_seconds = None
-    if open_epoch_utc is not None:
+    if open_epoch_utc is not None and not queued:
         try:
             duration_seconds = int(
                 max(0.0, close_observed_at_utc.timestamp() - float(open_epoch_utc))
@@ -1571,12 +1572,12 @@ def _execute_single_close(  # noqa: C901
         except Exception:
             duration_seconds = None
 
-    realized_pnl = getattr(result, "profit", None)
+    realized_pnl = None if queued else getattr(result, "profit", None)
     try:
         realized_pnl = float(realized_pnl) if realized_pnl is not None else None
     except Exception:
         realized_pnl = None
-    if realized_pnl is None:
+    if realized_pnl is None and not queued:
         history_deal = _resolve_closed_deal_from_history(
             mt5,
             result=result,
@@ -1599,7 +1600,7 @@ def _execute_single_close(  # noqa: C901
         except Exception:
             pnl_price_delta = None
 
-    filled_volume = validation._safe_float_attr(result, "volume", default=None)
+    filled_volume = 0.0 if queued else validation._safe_float_attr(result, "volume", default=None)
     post_fill_remaining_estimate = remaining_volume_estimate
     if (
         position_volume_before is not None
@@ -1613,20 +1614,12 @@ def _execute_single_close(  # noqa: C901
     effective_requested_volume = (
         requested_volume if requested_volume is not None else position_volume_before
     )
-    partial_fill_retcode = validation._safe_int_attr(
-        mt5,
-        "TRADE_RETCODE_DONE_PARTIAL",
-        10010,
-    )
-    is_partial_fill = validation._safe_int_attr(result, "retcode", -1) == partial_fill_retcode
     if (
-        filled_volume is not None
+        execution_status == "complete"
+        and filled_volume is not None
         and effective_requested_volume is not None
         and filled_volume + 1e-12 < float(effective_requested_volume)
     ):
-        is_partial_fill = True
-    execution_status = validation._trade_execution_status(mt5, result.retcode)
-    if is_partial_fill:
         execution_status = "partial"
 
     res_dict: Dict[str, Any] = {
@@ -1635,13 +1628,13 @@ def _execute_single_close(  # noqa: C901
         "ticket": position.ticket,
         "retcode": result.retcode,
         "retcode_name": mt5.retcode_name(result.retcode),
-        "deal": result.deal,
-        "order": result.order,
-        "volume": result.volume,
+        "deal": getattr(result, "deal", None),
+        "order": getattr(result, "order", None),
+        "volume": getattr(result, "volume", None),
         "filled_volume": filled_volume,
-        "price": result.price,
-        "comment": result.comment,
-        "broker_message": result.comment,
+        "price": getattr(result, "price", None),
+        "comment": getattr(result, "comment", None),
+        "broker_message": getattr(result, "comment", None),
         "open_price": open_price,
         "close_price": close_exec_price,
         "pnl": realized_pnl,
@@ -1668,7 +1661,7 @@ def _execute_single_close(  # noqa: C901
             res_dict["requested_comment"] = str(comment).strip()
         except Exception:
             res_dict["requested_comment"] = ""
-    if is_partial_fill:
+    if execution_status == "partial":
         res_dict["partial_fill"] = True
     if isinstance(close_comment_fallback, dict):
         res_dict["comment_fallback"] = close_comment_fallback

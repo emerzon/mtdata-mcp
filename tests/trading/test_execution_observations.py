@@ -6,8 +6,9 @@ import pytest
 
 from mtdata.core.trading import comments, common, execution, orders, safety, validation
 from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
-from mtdata.core.trading.requests import TradeCloseRequest
+from mtdata.core.trading.requests import TradeCloseRequest, TradePlaceRequest
 from mtdata.core.trading.use_cases.close import _run_trade_close_once, run_trade_close
+from mtdata.core.trading.use_cases.place import run_trade_place
 
 
 @pytest.mark.parametrize("code", [10009.1, "10009.000000000000000001", float("inf"), True, None])
@@ -68,6 +69,40 @@ def _close(broker):
         requested_volume=.1, position_volume_before=.2, remaining_volume_estimate=.1,
         deviation=20, comment="test", fill_modes=[0, 1], require_live_quote=False,
     )
+
+
+@pytest.mark.parametrize("volume", [0., .1])
+def test_queued_close_has_no_realized_fill_or_pnl(volume):
+    broker = _broker(retcode=10008, volume=volume, profit=None)
+    result = _close(broker)
+    assert result["execution_status"] == "queued" and result["success"] is False
+    assert result["filled_volume"] == 0. and result["remaining_volume"] == .1
+    assert result["position_volume_remaining_estimate"] == .2
+    assert result["close_price"] is result["pnl"] is result["pnl_price_delta"] is None
+    assert not result.get("partial_fill")
+    broker.history_deals_get.assert_not_called()
+
+
+def test_queued_market_order_cannot_auto_close_a_candidate_ticket(monkeypatch):
+    broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.)])
+    broker.order_send.return_value.retcode = 10008
+    close = Mock()
+    result = run_trade_place(
+        TradePlaceRequest(
+            symbol="EURUSD", volume=.1, order_type="BUY", stop_loss=95., take_profit=110., dry_run=False,
+        ),
+        normalize_order_type_input=validation._normalize_order_type_input,
+        normalize_pending_expiration=lambda value: (value, False),
+        prevalidate_trade_place_market_input=lambda symbol, volume: None,
+        place_market_order=orders._place_market_order, place_pending_order=Mock(),
+        close_positions=close, safe_int_ticket=validation._safe_int_ticket, idempotency_store=None,
+    )
+    assert result["execution_status"] == "queued" and result["order_sent"] is True
+    assert result["protection_status"] == "pending_fill"
+    assert result["filled_volume"] == 0. and result["remaining_volume"] == .1
+    assert "auto_close_result" not in result
+    close.assert_not_called()
+    broker.order_send.assert_called_once()
 
 
 @pytest.mark.parametrize("retcode", [10012, "10012", None, 10009.5])

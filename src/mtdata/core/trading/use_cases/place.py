@@ -1018,6 +1018,10 @@ def run_trade_place(  # noqa: C901
             )
             if isinstance(result, dict):
                 sl_tp_requested, sl_tp_status = _sl_tp_result_details(result)
+                if result.get("execution_status") == "queued" or sl_tp_status == "pending_fill":
+                    # An order ticket is not evidence of an open position to close.
+                    result["success"] = False
+                    return _finish(result, order_type=order_type_norm, pending=False)
                 sl_tp_failed = sl_tp_status == "failed"
                 sl_tp_unverified = sl_tp_status not in {"applied", "failed"}
                 if sl_tp_requested and (sl_tp_failed or sl_tp_unverified):

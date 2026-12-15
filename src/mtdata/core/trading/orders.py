@@ -1684,6 +1684,9 @@ def _place_market_order(  # noqa: C901
             filled_volume = validation._safe_float_attr(
                 result, "volume", default=None
             )
+            if execution_status == "queued":
+                # PLACED may echo the order size; it does not confirm a fill.
+                filled_volume = 0.0
             if (
                 execution_status == "complete"
                 and filled_volume is not None
@@ -1744,7 +1747,7 @@ def _place_market_order(  # noqa: C901
                     if warning_text:
                         warnings_out.append(warning_text)
             elif not sl_tp_requested:
-                if position_ticket_candidates:
+                if position_ticket_candidates and execution_status != "queued":
                     position_obj, resolved_ticket, resolve_info = _resolve_open_position(
                         mt5,
                         ticket_candidates=position_ticket_candidates,
