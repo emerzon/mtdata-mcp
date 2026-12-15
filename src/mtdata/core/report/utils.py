@@ -8,8 +8,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_direction_blocked,
+    matches_forecast_horizon,
     observed_volatility,
 )
+from ...forecast.observations import aligned_forecast_steps
+from ...forecast.observations import forecast_timestamp as _parse_report_timestamp
 from ...forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.market_units import forex_pip_size
@@ -17,7 +20,7 @@ from ...utils.barriers import get_tick_size as _get_tick_size
 from ...utils.coercion import exact_integer
 from ...utils.mt5 import get_symbol_info_cached
 from ...utils.quote import compute_spread_metrics
-from ...utils.time import format_datetime_utc, parse_iso_utc
+from ...utils.time import format_datetime_utc
 from ..tool_calling import call_tool_sync_structured
 from .shared import (
     _get_indicator_value,
@@ -106,41 +109,9 @@ def resolve_report_context_end(end: Any, timeframe: str) -> Any:
     return end
 
 
-def _parse_report_timestamp(value: Any) -> Optional[datetime]:
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        if isinstance(value, datetime):
-            return parse_iso_utc(value)
-        if isinstance(value, str):
-            text = value.strip()
-            if text.endswith(" UTC"):
-                return datetime.strptime(text, "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc)
-            try:
-                return parse_iso_utc(text)
-            except ValueError:
-                if not text.removeprefix("-").partition(".")[0].isdigit():
-                    return None
-        return datetime.fromtimestamp(float(value), timezone.utc)
-    except (OSError, OverflowError, TypeError, ValueError):
-        return None
-
-
 def _normalize_source_bar_time(value: Any) -> Optional[str]:
     parsed = _parse_report_timestamp(value)
     return format_datetime_utc(parsed) if parsed is not None else None
-
-
-def _ordered_forecast_times(times: Any, steps: int) -> bool:
-    if not isinstance(times, list) or len(times) != steps or not steps:
-        return False
-    previous = None
-    for value in times:
-        current = _parse_report_timestamp(value)
-        if current is None or (previous is not None and current <= previous):
-            return False
-        previous = current
-    return True
 
 
 def report_intervals_available(payload: Dict[str, Any]) -> bool:
@@ -168,11 +139,9 @@ def report_intervals_available(payload: Dict[str, Any]) -> bool:
 def valid_report_interval_rows(rows: Any, steps: int) -> bool:
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return False
-    if not _ordered_forecast_times([row.get("time") for row in rows], steps):
+    if not rows or "time" not in rows[0] or not aligned_forecast_steps({}, steps, rows):
         return False
-    for index, row in enumerate(rows, 1):
-        if _report_number(row.get("step", index)) != index:
-            return False
+    for row in rows:
         point = _report_number(row.get("forecast"))
         low = _report_number(row.get("lower_price"))
         high = _report_number(row.get("upper_price"))
@@ -293,21 +262,11 @@ def extract_report_forecast_values(payload: Any) -> List[float]:
     else:
         raw = payload[key]
         rows = raw if isinstance(raw, list) else [raw]
-        if payload.get("horizon") is not None and payload.get("forecast_summary_mode") != "scalar_volatility_estimate":
-            if _report_number(payload["horizon"]) != len(rows):
+        if payload.get("forecast_summary_mode") != "scalar_volatility_estimate":
+            if not matches_forecast_horizon(payload, len(rows)):
                 return []
-        times = payload.get("forecast_time")
-        if times is not None and not _ordered_forecast_times(times, len(rows)):
+        if not aligned_forecast_steps(payload, len(rows), payload.get("forecast", rows)):
             return []
-        if any(isinstance(row, dict) and "time" in row for row in rows):
-            row_times = [row.get("time") if isinstance(row, dict) else None for row in rows]
-            if not _ordered_forecast_times(row_times, len(rows)):
-                return []
-            if times is not None and any(
-                _parse_report_timestamp(a) != _parse_report_timestamp(b)
-                for a, b in zip(times, row_times, strict=True)
-            ):
-                return []
     values = []
     for row in rows:
         if isinstance(row, dict):

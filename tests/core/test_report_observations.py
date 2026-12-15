@@ -252,6 +252,24 @@ def test_forecast_dates_must_identify_one_distinct_instant_per_step(times):
     assert not extract_report_forecast_values({"horizon": 2, "forecast": rows})
 
 
+@pytest.mark.parametrize("metadata", [
+    {"forecast_epoch": [1, 3]}, {"forecast": [{"time": 2}, {"time": 3}]},
+    {"forecast": [{"time": 1}, {"time": 2, "step": "2.0000000000000001"}]},
+    {"forecast": [{"time": 1}, {"time_epoch": 2}]}, {"horizon": "2.0000000000000001"},
+])
+def test_parallel_forecast_cannot_conceal_misaligned_rows(metadata):
+    payload = {"forecast_price": [10, 11], "forecast_time": [1, 2], **metadata}
+    assert not extract_report_forecast_values(payload)
+
+
+def test_forecast_clocks_compare_instants_across_offsets():
+    payload = {
+        "forecast_price": [10, 11], "forecast_epoch": [1, 2],
+        "forecast": [{"value": 10, "time": "1970-01-01T01:00:01+01:00"}, {"value": 11, "time": 2}],
+    }
+    assert extract_report_forecast_values(payload) == [10, 11]
+
+
 def test_invalid_epochs_do_not_break_the_report_clock_or_create_fake_history():
     contract = _derive_report_timestamp_contract({
         "forecast": {"last_observation_epoch": 1e200},
