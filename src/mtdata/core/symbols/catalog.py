@@ -49,6 +49,7 @@ from mtdata.shared.symbol_catalog import (
     _symbols_empty_search_context,
 )
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
+from mtdata.utils.coercion import exact_integer
 from mtdata.utils.symbol import symbol_suggestions_from_gateway
 
 from ...shared.constants import (
@@ -84,10 +85,7 @@ from ...utils.time import (
     _resolve_client_tz,
     timezone_label,
 )
-from ...utils.utils import (
-    _normalize_limit,
-    _table_from_rows,
-)
+from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway
 from .scan import (
@@ -422,6 +420,15 @@ def _visible_market_watch_note(
     note += "; use universe=all or search_term for the broker catalog."
     return note
 
+def _normalize_limit(limit: Any) -> Optional[int]:
+    if limit is None:
+        return None
+    count = exact_integer(limit)
+    if count <= 0:
+        raise ValueError("limit must be a positive integer when provided.")
+    return count
+
+
 @mcp.tool()
 def symbols_list(  # noqa: C901
     search_term: Optional[str] = None,
@@ -472,12 +479,16 @@ def symbols_list(  # noqa: C901
 
     def _run() -> Dict[str, Any]:  # noqa: C901
         try:
-            if limit is not None:
-                try:
-                    if int(limit) <= 0:
-                        return {"error": "limit must be a positive integer when provided."}
-                except (TypeError, ValueError):
-                    return {"error": "limit must be a positive integer when provided."}
+            try:
+                limit_value = _normalize_limit(limit)
+            except ValueError:
+                return {"error": "limit must be a positive integer when provided."}
+            try:
+                offset_value = exact_integer(offset)
+            except ValueError:
+                return {"error": "offset must be a non-negative integer."}
+            if offset_value < 0:
+                return {"error": "offset must be >= 0."}
             mt5_gateway = create_mt5_gateway(
                 adapter=mt5,
                 ensure_connection_impl=ensure_mt5_connection_or_raise,
@@ -511,8 +522,8 @@ def symbols_list(  # noqa: C901
                     }
                 return _list_symbol_groups(
                     search_term=normalized_search_term,
-                    limit=limit,
-                    offset=offset,
+                    limit=limit_value,
+                    offset=offset_value,
                     mt5_gateway=mt5_gateway,
                     detail=detail_mode,
                     universe=effective_universe,
@@ -611,13 +622,6 @@ def symbols_list(  # noqa: C901
                 _apply_symbol_currency_diagnostics(row)
                 symbol_list.append(row)
 
-            limit_value = _normalize_limit(limit)
-            try:
-                offset_value = int(offset or 0)
-            except Exception:
-                return {"error": "offset must be a non-negative integer."}
-            if offset_value < 0:
-                return {"error": "offset must be >= 0."}
             total_count = len(symbol_list)
             currency_anomalies = [
                 {
@@ -957,7 +961,7 @@ def _list_symbol_groups(
         # Apply limit
         limit_value = _normalize_limit(limit)
         try:
-            offset_value = int(offset or 0)
+            offset_value = exact_integer(offset)
         except Exception:
             return {"error": "offset must be a non-negative integer."}
         if offset_value < 0:

@@ -50,6 +50,7 @@ from ...shared.schema import (
 from ...shared.symbols import _alnum_upper
 from ...shared.validators import invalid_timeframe_error
 from ...utils.bar_completion import _drop_incomplete_tail
+from ...utils.coercion import exact_integer
 from ...utils.freshness import (
     QUOTE_STALE_SECONDS,
     closed_session_context,
@@ -86,10 +87,7 @@ from ...utils.time import (
     _format_time_second_explicit,
     bar_close_epoch,
 )
-from ...utils.utils import (
-    _normalize_limit,
-    _table_from_rows,
-)
+from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway
 
@@ -2022,12 +2020,26 @@ def symbols_top_markets(  # noqa: C901
 
     def _run() -> Dict[str, Any]:  # noqa: C901
         try:
-            if limit is not None:
+            try:
+                limit_value = exact_integer(limit) if limit is not None else 10
+                if limit_value <= 0:
+                    raise ValueError
+            except ValueError:
+                return {"error": "limit must be a positive integer when provided."}
+            try:
+                candidate_offset_value = exact_integer(candidate_offset)
+            except ValueError:
+                return {"error": "candidate_offset must be a non-negative integer."}
+            if candidate_offset_value < 0:
+                return {"error": "candidate_offset must be >= 0."}
+            candidate_limit_value: Optional[int] = None
+            if candidate_limit is not None:
                 try:
-                    if int(limit) <= 0:
-                        return {"error": "limit must be a positive integer when provided."}
-                except (TypeError, ValueError):
-                    return {"error": "limit must be a positive integer when provided."}
+                    candidate_limit_value = exact_integer(candidate_limit)
+                except ValueError:
+                    return {"error": f"candidate_limit must be an integer between 1 and {_TOP_MARKETS_MAX_CANDIDATES}."}
+                if not 1 <= candidate_limit_value <= _TOP_MARKETS_MAX_CANDIDATES:
+                    return {"error": f"candidate_limit must be between 1 and {_TOP_MARKETS_MAX_CANDIDATES}."}
             try:
                 scan_budget_value = float(scan_budget_seconds)
             except (TypeError, ValueError):
@@ -2145,31 +2157,6 @@ def symbols_top_markets(  # noqa: C901
                 key=lambda symbol: _case_insensitive_sort_key(getattr(symbol, "name", "")),
             )
 
-            try:
-                candidate_offset_value = int(candidate_offset or 0)
-            except (TypeError, ValueError):
-                return {"error": "candidate_offset must be a non-negative integer."}
-            if candidate_offset_value < 0:
-                return {"error": "candidate_offset must be >= 0."}
-            candidate_limit_value: Optional[int] = None
-            if candidate_limit is not None:
-                try:
-                    candidate_limit_value = int(candidate_limit)
-                except (TypeError, ValueError):
-                    return {
-                        "error": (
-                            "candidate_limit must be an integer between 1 and "
-                            f"{_TOP_MARKETS_MAX_CANDIDATES}."
-                        )
-                    }
-                if not 1 <= candidate_limit_value <= _TOP_MARKETS_MAX_CANDIDATES:
-                    return {
-                        "error": (
-                            "candidate_limit must be between 1 and "
-                            f"{_TOP_MARKETS_MAX_CANDIDATES}."
-                        )
-                    }
-
             candidate_total = len(selected_symbols)
             partition_requested = bool(
                 candidate_limit_value is not None or candidate_offset_value
@@ -2181,7 +2168,6 @@ def symbols_top_markets(  # noqa: C901
                 ]
 
             ranking_universe_size = len(selected_symbols)
-            limit_value = _normalize_limit(limit) or 10
             started_at = time.perf_counter()
             scan_started_epoch = time.time()
 
@@ -3080,7 +3066,7 @@ def market_scan(  # noqa: C901
                 limit_value = 10
             else:
                 try:
-                    limit_value = int(limit)
+                    limit_value = exact_integer(limit)
                 except Exception:
                     limit_value = 0
                 if limit_value <= 0:
@@ -3091,7 +3077,7 @@ def market_scan(  # noqa: C901
                     )
             request["limit"] = limit_value
             try:
-                offset_value = int(offset or 0)
+                offset_value = exact_integer(offset)
             except Exception:
                 return _market_scan_error(
                     "offset must be a non-negative integer.",

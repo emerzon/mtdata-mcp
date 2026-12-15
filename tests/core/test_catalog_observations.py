@@ -3,6 +3,7 @@ from inspect import unwrap
 import pytest
 
 from mtdata.core import denoise, forecast, indicators, tools
+from mtdata.core.symbols import catalog, scan
 
 
 @pytest.mark.parametrize("field, value", [
@@ -13,12 +14,12 @@ def test_catalog_pages_reject_inexact_controls(monkeypatch, field, value):
     monkeypatch.setattr(denoise, "_denoise_methods", lambda **kwargs: [])
     monkeypatch.setattr(indicators, "_list_ta_indicators", lambda **kwargs: [])
     monkeypatch.setattr(forecast, "_get_forecast_methods_snapshot", lambda: {})
-    for catalog in (
+    for list_page in (
         unwrap(tools.tools_list), unwrap(denoise.denoise_list_methods), unwrap(indicators.indicators_list),
         forecast._forecast_list_methods_impl, lambda **kw: forecast._forecast_list_library_models_impl("native", **kw),
     ):
-        result = catalog(**{field: value})
-        assert field in result["error"], catalog
+        result = list_page(**{field: value})
+        assert field in result["error"], list_page
 
 
 def test_indicator_page_preserves_exact_large_offsets(monkeypatch):
@@ -27,6 +28,17 @@ def test_indicator_page_preserves_exact_large_offsets(monkeypatch):
     result = unwrap(indicators.indicators_list)(offset=str(offset), limit="2.0")
     assert result["pagination"]["offset"] == offset
     assert result["pagination"]["returned"] == 0
+
+
+@pytest.mark.parametrize("tool, field", [
+    (catalog.symbols_list, "limit"), (catalog.symbols_list, "offset"),
+    (scan.symbols_top_markets, "candidate_offset"), (scan.symbols_top_markets, "candidate_limit"),
+    (scan.symbols_top_markets, "limit"), (scan.market_scan, "limit"), (scan.market_scan, "offset"),
+])
+def test_invalid_symbol_pages_fail_before_broker_access(monkeypatch, tool, field):
+    for module in (catalog, scan):
+        monkeypatch.setattr(module, "create_mt5_gateway", lambda **kw: pytest.fail("unexpected terminal call"))
+    assert field in unwrap(tool)(**{field: 1.5})["error"]
 
 
 def test_library_continuation_refers_to_rows_after_the_global_page(monkeypatch):
