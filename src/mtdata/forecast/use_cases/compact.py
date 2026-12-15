@@ -20,7 +20,7 @@ from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
 from mtdata.utils.mt5 import price_digits_optional
 from mtdata.utils.quote import positive_quote_value
-from mtdata.utils.time import parse_iso_utc
+from mtdata.utils.time import format_datetime_utc, parse_iso_utc
 
 _FORECAST_DIRECTION_MIN_THRESHOLD_PCT = 0.05
 _FORECAST_PARALLEL_SERIES_KEYS = (
@@ -49,31 +49,26 @@ _BARRIER_LIVE_QUOTE_FRESHNESS_KEYS = (
 
 
 def _format_forecast_time_utc(value: Any) -> Any:
-    if value in (None, ""):
+    if value in (None, "") or isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
         try:
-            return datetime.fromtimestamp(float(value), timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            parsed = datetime.fromtimestamp(float(value), timezone.utc)
         except Exception:
             return value
-    text = str(value).strip()
-    if not text:
-        return value
-    if "T" not in text and " " not in text:
-        return value
-    parse_text = text
-    if "T" not in parse_text and " " in parse_text:
-        parse_text = parse_text.replace(" ", "T", 1)
-    try:
-        parsed = parse_iso_utc(parse_text)
-    except Exception:
-        return value
-    parsed = parsed.replace(microsecond=0)
-    if parsed.second == 0:
-        return parsed.strftime("%Y-%m-%dT%H:%MZ")
-    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+        precision = "seconds"
+    else:
+        text = str(value).strip()
+        if "T" not in text and " " not in text:
+            return value
+        try:
+            parsed = parse_iso_utc(text)
+        except (ValueError, OverflowError):
+            return value
+        precision = "seconds" if parsed.second else "minutes"
+    if parsed.microsecond:
+        precision = "microseconds" if parsed.microsecond % 1000 else "milliseconds"
+    return format_datetime_utc(parsed, timespec=precision)
 
 
 def _normalize_forecast_time_fields(payload: Dict[str, Any]) -> Dict[str, Any]:

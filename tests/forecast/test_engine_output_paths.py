@@ -161,6 +161,24 @@ def test_zero_precision_is_not_the_default_for_barrier_price_projection():
         assert project({"digits": 0, "tp_price": 100.9})["tp_price"] == 101
 
 
+@pytest.mark.parametrize("times", [
+    [1.125, 1.125001], ["1970-01-01T01:00:01.125+01:00", "1970-01-01T00:00:01.125001Z"],
+])
+def test_forecast_projection_preserves_distinct_target_instants(times):
+    from mtdata.forecast.observations import forecast_price_path
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    output = _apply_forecast_generate_detail(
+        {"forecast_time": times, "forecast_epoch": [1.125, 1.125001], "forecast_price": [100, 101]},
+        ForecastGenerateRequest(symbol="TEST", horizon=2, detail="full"),
+    )
+    assert [row["time"] for row in output["forecast"]] == [
+        "1970-01-01T00:00:01.125Z", "1970-01-01T00:00:01.125001Z",
+    ]
+    assert forecast_price_path(output) == [100, 101]
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])
