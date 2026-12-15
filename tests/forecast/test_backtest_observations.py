@@ -128,3 +128,28 @@ def test_close_only_proxy_is_timestamped_before_a_session_gap():
     assert trade["entry_time"] == format_epoch_utc(times[-3] + 3600, timespec="minutes")
     assert trade["entry_price_source"] == "anchor_close_proxy_missing_open"
     assert result["execution_timing"] == result["execution_policy"]["entry"] == trade["entry_price_source"]
+
+
+@pytest.mark.parametrize("bad_open", [0, -1, np.nan, np.inf, "invalid"])
+@pytest.mark.parametrize("quantity, path", [("price", [110]), ("return", [0.01])])
+def test_missing_entry_does_not_silently_drop_a_trade_from_performance(bad_open, quantity, path):
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(80) * 3600,
+        "open": [100.0] * 79 + [bad_open], "close": 100.0,
+    })
+    with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
+        "mtdata.forecast.backtest.forecast", return_value={f"forecast_{quantity}": path},
+    ):
+        result = forecast_backtest(
+            symbol="EURUSD", timeframe="H1", methods=["naive"], quantity=quantity,
+            horizon=1, steps=2, spacing=1, detail="full",
+        )
+    method = result["results"]["naive"]
+    assert method["status"] == "partial"
+    assert method["avg_mae"] > 0
+    assert method["directional_calls_made"] == 2
+    assert "trade_return" in method["details"][0]
+    assert "trade_return" not in method["details"][1]
+    assert method["metrics_available"] is False
+    assert method["metrics_reason"] == "missing_fill_price"
+    assert method["metrics"]["trades_observed"] == 1

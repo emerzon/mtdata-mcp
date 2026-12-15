@@ -28,6 +28,9 @@ from mtdata.utils.coercion import is_explicit_false as _is_explicit_false
 logger = logging.getLogger("mtdata.forecast.use_cases")
 
 _BACKTEST_METRICS_REASON_NOTES = {
+    "missing_fill_price": (
+        "Trading metrics are unavailable because at least one trade lacked a valid entry price."
+    ),
     "no_non_flat_trades": (
         "No active long/short trades; win_rate and drawdown need at least one trade."
     ),

@@ -3046,7 +3046,10 @@ def forecast_backtest(  # noqa: C901
 
         # Build ground-truth windows for each anchor
         closes = df['close'].astype(float).to_numpy()
-        opens = df["open"].astype(float).to_numpy() if "open" in df.columns else None
+        opens = (
+            pd.to_numeric(df["open"], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
+            if "open" in df.columns else None
+        )
         entry_price_source = "next_bar_open" if opens is not None else "anchor_close_proxy_missing_open"
         times = df['time'].astype(float).to_numpy()
         actual_windows: Dict[int, Tuple[List[float], List[float]]] = {}
@@ -3491,6 +3494,14 @@ def forecast_backtest(  # noqa: C901
                         entry_price=signal_reference_price,
                         target_mode=target_mode,
                     )
+                    detail_row.update({
+                        "directional_accuracy": da,
+                        "directional_calls_made": directional_calls_made,
+                        "directional_opportunities": directional_opportunities,
+                        "path_directional_accuracy": path_da,
+                        "path_directional_calls_made": path_directional_calls_made,
+                        "path_directional_opportunities": path_directional_opportunities,
+                    })
                     if target_mode == 'return':
                         expected_move = float(np.nansum(fcv[:m]))
                     else:
@@ -3530,6 +3541,16 @@ def forecast_backtest(  # noqa: C901
                     elif intent_direction == "short":
                         direction = -1
                     position = intent_direction
+                    if direction and (not math.isfinite(entry_price) or entry_price <= 0.0):
+                        # The forecast can still be scored, but a required fill
+                        # cannot be dropped as if the strategy stayed flat.
+                        detail_row.update({
+                            "execution_status": "missing_fill_price",
+                            "entry_price_source": entry_price_source,
+                            "position": position,
+                        })
+                        per_anchor.append(detail_row)
+                        continue
                     gross_return = float('nan')
                     net_return = float('nan')
                     exit_price = float('nan')
@@ -3620,22 +3641,16 @@ def forecast_backtest(  # noqa: C901
                         gross_return = 0.0
                         net_return = 0.0
                     detail_row.update({
-                        "directional_accuracy": da,
-                        "directional_calls_made": directional_calls_made,
-                        "directional_opportunities": directional_opportunities,
-                        "path_directional_accuracy": path_da,
-                        "path_directional_calls_made": path_directional_calls_made,
-                        "path_directional_opportunities": path_directional_opportunities,
-                        "entry_price": entry_price,
+                        "entry_price": entry_price if direction else None,
                         "signal_reference_price": signal_reference_price,
                         "entry_time": _format_backtest_bar_time(
                             entry_epoch,
                             exact_seconds=explicit_anchor_mode,
                         ),
                         "entry_price_source": entry_price_source,
-                        "exit_price": exit_price,
-                        "exit_price_source": exit_price_source,
-                        "exit_step": int(exit_step) + 1 if m > 0 else 0,
+                        "exit_price": exit_price if direction else None,
+                        "exit_price_source": exit_price_source if direction else None,
+                        "exit_step": int(exit_step) + 1 if direction else None,
                         "expected_return": expected_return,
                         "position": position,
                         "trade_return_gross": gross_return,
@@ -3663,7 +3678,8 @@ def forecast_backtest(  # noqa: C901
                 successful_tests = len(ok)
                 failed_tests = num_tests - successful_tests
                 short_paths = sum(x.get("horizon_used", horizon) < horizon for x in ok)
-                complete = not failed_tests and not short_paths
+                missing_fills = sum(x.get("execution_status") == "missing_fill_price" for x in ok)
+                complete = not (failed_tests or short_paths or missing_fills)
                 absolute_error_sum = float(
                     sum(float(x.get('_absolute_error_sum', 0.0)) for x in ok)
                 )
@@ -3703,6 +3719,11 @@ def forecast_backtest(  # noqa: C901
                     agg.setdefault("warnings", []).append(
                         f"{short_paths} forecast paths ended before the requested horizon. "
                         "Their available points contribute only to MAE and RMSE."
+                    )
+                if missing_fills:
+                    agg.setdefault("warnings", []).append(
+                        f"{missing_fills} trades lacked a valid entry price. "
+                        "Trading metrics are withheld to avoid selection bias."
                     )
                 for detail_row in per_anchor:
                     detail_row.pop('_absolute_error_sum', None)
@@ -3767,7 +3788,7 @@ def forecast_backtest(  # noqa: C901
                         evaluation_bars=evaluation_bars,
                         spread_bps=spread_bps_value,
                         commission_bps_per_side=commission_bps_value,
-                    ) if trade_returns else {}
+                    ) if trade_returns and not missing_fills else {}
                     if metrics:
                         if detail_mode == "compact":
                             metrics = _compact_metrics_payload(metrics)
@@ -3778,10 +3799,13 @@ def forecast_backtest(  # noqa: C901
                         spread_bps=spread_bps_value,
                         commission_bps_per_side=commission_bps_value,
                         unavailable_reason=(
-                            "incomplete_forecast_path" if short_paths == successful_tests
+                            "missing_fill_price" if missing_fills
+                            else "incomplete_forecast_path" if short_paths == successful_tests
                             else "no_non_flat_trades"
                         ),
                     )
+                    if missing_fills:
+                        agg["metrics"]["trades_observed"] = len(trade_returns)
                 else:
                     _attach_metrics_status(
                         agg,
