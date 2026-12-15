@@ -477,6 +477,44 @@ def test_temporal_start_uses_first_requested_bars_and_explicit_range_uses_all() 
     assert ranged["bars"] == 4
 
 
+def test_start_only_temporal_window_expands_through_closure_and_revisions():
+    start = datetime(2024, 1, 5, 21, tzinfo=timezone.utc)
+    rates = _make_rates_from_epochs([int(start.timestamp()) + 3600 * i for i in [0, 0, 0, 49, 50, 51]])
+    rates["open"] = 100
+    rates["close"] = [120, 130, 101, 102, 103, 200]
+
+    def history(symbol, timeframe, first, last):
+        assert first == start
+        return rates[rates["time"] <= last.timestamp()]
+
+    with (
+        patch(_P + "_mt5_copy_rates_range", side_effect=history) as read,
+        patch(_P + "_symbol_ready_guard", new=_guard_stub),
+        patch(_P + "ensure_mt5_connection_or_raise", new=lambda: None),
+        patch(_P + "get_symbol_info_cached", new=_info_stub),
+    ):
+        result = _raw_temporal_analyze(
+            symbol="TEST", timeframe="H1", start=start.isoformat(), lookback=3,
+            return_basis="bar_open", min_bars=0, detail="full",
+        )
+    assert result["bars"] == 3
+    assert result["overall"]["avg_return_pct"] == 2
+    assert read.call_args.args[-1] < start + timedelta(days=5)
+
+
+def test_start_only_temporal_fetch_stops_at_frozen_cutoff_or_failed_read():
+    start = datetime(2024, 1, 5, 21, tzinfo=timezone.utc)
+    cutoff = start + timedelta(hours=13)
+    with patch(_P + "_mt5_copy_rates_range", return_value=[]) as read:
+        rates, error = temporal_mod._fetch_rates("TEST", "H1", 3, start, None, cutoff=cutoff)
+    assert rates == [] and error is None
+    assert max(call.args[-1] for call in read.call_args_list) == cutoff
+    with patch(_P + "_mt5_copy_rates_range", return_value=None) as read:
+        rates, _ = temporal_mod._fetch_rates("TEST", "H1", 3, start, None, cutoff=cutoff)
+    assert rates is None
+    read.assert_called_once()
+
+
 def test_temporal_observations_exclude_undefined_returns_without_bridging_invalid_bars():
     rates = _make_rates_from_epochs([1704067200 + 300 * i for i in range(6)])
     rates["close"] = [100, 0, 100, np.inf, 100, 110]

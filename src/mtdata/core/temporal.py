@@ -950,6 +950,7 @@ def _fetch_rates(
     start: Optional[str | datetime],
     end: Optional[str | datetime],
     gateway: Any = None,
+    cutoff: Optional[datetime] = None,
 ) -> Tuple[Optional[Any], Optional[str]]:
     if timeframe not in TIMEFRAME_MAP:
         return None, invalid_timeframe_error(timeframe, TIMEFRAME_MAP)
@@ -966,16 +967,31 @@ def _fetch_rates(
         rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
         return rates, None
 
+    now = cutoff or datetime.now(dt_timezone.utc)
     if start_dt:
         seconds_per_bar = TIMEFRAME_SECONDS.get(timeframe)
         if not seconds_per_bar:
             return None, unsupported_timeframe_seconds_error(timeframe)
-        end_dt = start_dt + timedelta(seconds=seconds_per_bar * max(int(limit), 1))
-        rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
-        return rates, None
+        start_utc = as_utc(start_dt)
+        if start_utc >= now:
+            return None, "start must precede the current time."
+        # Market closures consume time, not lookback bars. Read progressively
+        # wider snapshots so revisions replace each other rather than adding rows.
+        available = (now - start_utc).total_seconds()
+        span = seconds_per_bar * max(limit, 1)
+        while True:
+            until = now if span >= available else start_utc + timedelta(seconds=span)
+            rates = _mt5_copy_rates_range(symbol, mt5_tf, start_utc, until)
+            if rates is None or until >= now:
+                return rates, None
+            if len(rates) >= limit:
+                epochs = observed_real(pd.DataFrame(rates)["time"])
+                if epochs[epochs.between(start_utc.timestamp(), until.timestamp())].nunique() >= limit:
+                    return rates, None
+            span *= 2
 
     # Counted MT5 reads include the candle open at the cutoff.
-    to_dt = end_dt or datetime.now(dt_timezone.utc)
+    to_dt = end_dt or now
     rates = _mt5_copy_rates_from(symbol, mt5_tf, to_dt, limit + 1)
     return rates, None
 
@@ -1286,6 +1302,7 @@ def temporal_analyze(  # noqa: C901
                     resolved_start,
                     resolved_end,
                     gateway=mt5_gateway,
+                    cutoff=cutoff,
                 )
                 if fetch_err:
                     return _error_response(fetch_err, stage="fetch", context=context)
