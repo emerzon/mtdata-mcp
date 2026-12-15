@@ -6,6 +6,7 @@ import pytest
 
 from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.core.data.use_cases import run_data_fetch_candles
+from mtdata.utils.continuation import encode_continuation_cursor
 from mtdata.utils.time import bar_close_epoch
 
 
@@ -93,6 +94,23 @@ def test_candle_cursor_rejects_changed_selection_before_fetch():
     )
     assert result["error_code"] == "data_fetch_candles_invalid_cursor"
     assert "selection" in result["error"]
+
+
+@pytest.mark.parametrize("change", [
+    {"offset": True}, {"offset": 1.5}, {"offset": "3"}, {"offset": 0},
+    {"resume_start": "now"}, {"resume_start": "2025-02-29T00:00:00.000000Z"},
+    {"resume_start": "2025-01-02"},
+])
+def test_bad_candle_cursor_is_rejected_before_connection(change):
+    bounds = dict(symbol="TEST", timeframe="H1", start="2025-01-01", end="2025-01-02")
+    payload = dict(v=1, **bounds, selection="first_n", resume_start="2025-01-01T01:00:00.000001Z", offset=2)
+    cursor = encode_continuation_cursor({**payload, **change})
+    result = run_data_fetch_candles(
+        DataFetchCandlesRequest(**bounds, cursor=cursor),
+        gateway=SimpleNamespace(ensure_connection=lambda: pytest.fail("unexpected connection")),
+        fetch_candles_impl=lambda **kwargs: pytest.fail("unexpected provider call"),
+    )
+    assert result["error_code"] == "data_fetch_candles_invalid_cursor"
 
 
 @pytest.fixture

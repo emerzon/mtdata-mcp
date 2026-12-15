@@ -246,9 +246,6 @@ def _run_data_fetch_candles_impl(
     )
     if range_error is not None:
         return range_error
-    connection_error = _ensure_gateway_connection(gateway)
-    if connection_error is not None:
-        return connection_error
     selection = str(request.selection or ("first_n" if request.start else "last_n"))
     if (
         request.start in (None, "")
@@ -295,6 +292,9 @@ def _run_data_fetch_candles_impl(
                     "symbol, timeframe, start, end, or selection."
                 ),
             )
+    connection_error = _ensure_gateway_connection(gateway)
+    if connection_error is not None:
+        return connection_error
     result = fetch_candles_impl(
         symbol=request.symbol,
         timeframe=request.timeframe,
@@ -1356,6 +1356,18 @@ def _encode_candle_cursor(
     return encode_continuation_cursor(cursor_payload)
 
 
+def _cursor_instant(value: Any, field: str) -> datetime:
+    """Continuation boundaries are frozen UTC timestamps, never date expressions."""
+    if isinstance(value, str) and value.endswith("Z") and "T" in value:
+        try:
+            parsed = datetime.fromisoformat(value)
+            if format_datetime_utc(parsed, timespec="microseconds") == value:
+                return parsed
+        except ValueError:
+            pass
+    raise ValueError(f"cursor has an invalid {field}")
+
+
 def _decode_candle_cursor(
     cursor: str,
     request: DataFetchCandlesRequest,
@@ -1378,13 +1390,9 @@ def _decode_candle_cursor(
     if decoded.get("selection") != selection:
         raise ValueError("cursor does not match the request selection direction")
     resume_boundary = decoded.get("resume_start" if selection == "first_n" else "resume_end")
-    if not isinstance(resume_boundary, str) or not resume_boundary.strip():
-        raise ValueError("cursor has an invalid candle resume boundary")
-    try:
-        offset = int(decoded.get("offset"))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("cursor has an invalid candle page offset") from exc
-    if offset < 0:
+    _cursor_instant(resume_boundary, "candle resume boundary")
+    offset = decoded.get("offset")
+    if type(offset) is not int or offset <= 0:
         raise ValueError("cursor has an invalid candle page offset")
     return resume_boundary, offset
 
