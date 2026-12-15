@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 
 from mtdata.core.finviz.calendar import (
@@ -76,3 +77,20 @@ def test_intraday_earnings_filter_keeps_provider_page_continuation_without_claim
         start_instant=datetime(2026, 1, 5, 15, tzinfo=timezone.utc),
     )
     assert last["pagination"]["has_more"] is False
+
+
+def test_earnings_uses_finite_amounts_and_unrounded_surprise_directions():
+    result = _normalize_finviz_calendar_payload(
+        {"success": True, "items": [
+            {"symbol": "A", "epssurprise": float("nan"), "epsreportedsurprise": -1.0,
+             "epsactual": float("inf"), "epsestimate": True, "salesactual": 1e308},
+            {"symbol": "B", "epssurprise": 1e-8, "epsreportedsurprise": -1e-8,
+             "salesactual": "1,234.5"},
+        ]}, calendar_type="earnings", detail="full",
+    )
+    json.dumps(result, allow_nan=False)
+    lost, real = result["items"]
+    assert lost["sales_actual"] is None
+    assert "eps_surprise_direction_conflict" not in lost
+    assert real["sales_actual"] == 1_234_500_000
+    assert real["eps_surprise_direction_conflict"] is True

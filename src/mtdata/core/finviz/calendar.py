@@ -48,7 +48,7 @@ from mtdata.services.finviz.dates import (
     parse_finviz_date_only_token,
     parse_finviz_earnings_date,
 )
-from mtdata.services.finviz.utils import finviz_percent_value
+from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import (
     normalize_output_detail,
@@ -929,12 +929,12 @@ def _normalize_finviz_earnings_amounts(item: Any) -> Any:
         return item
     normalized = dict(item)
     for field in ("market_cap", "sales_estimate", "sales_actual"):
-        value = normalized.get(field)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        numeric = float(value)
-        if numeric == numeric and numeric not in (float("inf"), float("-inf")):
-            normalized[field] = numeric * 1_000_000.0
+        if field in normalized:
+            numeric = to_float_or_none(normalized[field])
+            normalized[field] = to_float_or_none(numeric * 1_000_000) if numeric is not None else None
+    for field in ("eps_estimate", "eps_actual"):
+        if field in normalized:
+            normalized[field] = to_float_or_none(normalized[field])
     return normalized
 
 
@@ -971,16 +971,13 @@ def _normalize_finviz_earnings_percentages(item: Any) -> Any:
     ):
         if field not in normalized:
             continue
-        value = finviz_percent_value(normalized.get(field), fraction_input=False)
-        if value is not None:
-            normalized[field] = value
+        normalized[field] = finviz_percent_value(normalized[field], fraction_input=False, decimals=None)
     return normalized
 
 
 def _finviz_signed_direction(value: Any) -> Optional[int]:
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
+    numeric = to_float_or_none(value)
+    if numeric is None:
         return None
     if numeric > 0:
         return 1
