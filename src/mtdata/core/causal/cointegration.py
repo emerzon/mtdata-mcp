@@ -417,9 +417,10 @@ def _build_cointegration_summary(
     limit = max(1, int(top_n))
     cointegrated = [row for row in rows if bool(row.get("cointegrated"))]
     summary: Dict[str, List[Dict[str, Any]]] = {}
-    if len(rows) > limit:
+    eligible = [row for row in rows if row.get("prerequisite_ok", True)]
+    if len(rows) > limit and eligible:
         best_pairs = []
-        for row in rows[:limit]:
+        for row in eligible[:limit]:
             highlight = _pair_highlight_ref(
                 row,
                 metrics=("p_value", "p_value_raw", "test_stat", "cointegrated"),
@@ -443,6 +444,7 @@ def _build_cointegration_summary(
 def _cointegration_pair_sort_key(item: Dict[str, Any]) -> tuple[Any, ...]:
     """Rank pair evidence without losing discrimination after Holm saturation."""
     return (
+        not item.get("prerequisite_ok", True),
         float(item["p_value"]),
         float(item.get("p_value_raw", item["p_value"])),
         float(item["test_stat"]),

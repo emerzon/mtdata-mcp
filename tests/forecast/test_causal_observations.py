@@ -55,3 +55,21 @@ def test_invalid_probabilities_cannot_supply_cointegration_evidence(coint_tool, 
     assert result["error_code"] == "test_failed"
     assert result["meta"]["stats"]["pairs_tested"] == 0
     assert result["meta"]["stats"]["pairs_failed"] == 1
+
+
+def test_unclassified_pairs_cannot_outrank_holm_adjusted_results(coint_tool, monkeypatch):
+    def series(symbol, *_a, **_k):
+        start = 1 if symbol == "AAA" else 10
+        return pd.Series(np.arange(100) + start, index=pd.date_range("2024", periods=100, freq="h")), None
+
+    monkeypatch.setattr(cointegration, "_fetch_series_for_window", series)
+    monkeypatch.setattr(stattools, "adfuller", lambda x, **_: (-3, 0 if x[0] == 1 else 1))
+    monkeypatch.setattr(stattools, "coint", lambda y, *_a, **_k: (-4, 0 if y.name == "AAA" else 0.01, None))
+    result = coint_tool("AAA,BBB,CCC,DDD", transform="level", limit=1)
+    assert result["items"][0]["prerequisite_ok"] is True
+    assert result["items"][0]["p_value"] == pytest.approx(0.03)
+    full = coint_tool("AAA,BBB,CCC,DDD", transform="level", detail="full")
+    assert len(full["items"]) == 6
+    assert [row["pair"] for row in full["summary"]["highlights"]["best_pairs"]] == [
+        "BBB-CCC", "BBB-DDD", "CCC-DDD",
+    ]
