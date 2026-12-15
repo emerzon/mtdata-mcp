@@ -193,43 +193,20 @@ def _comment_row_metadata(comment: Any) -> Dict[str, Any]:
 
 
 def _invalid_comment_error_text(result: Any, last_error: Any = None) -> Optional[str]:
-    """Detect broker rejection of the comment field from the *current* result.
-
-    Sticky ``mt5.last_error()`` text is only consulted when the current result
-    has a non-success retcode, so a timeout (``result is None``) or unrelated
-    rejection cannot resubmit based on a prior comment error.
-    """
-    if result is None:
+    """Only an explicit invalid-request reply can authorize a comment retry."""
+    # last_error is sticky across requests; keep it for diagnostics only.
+    if validation._safe_int_attr(result, "retcode", -1) != 10013:
         return None
-    try:
-        retcode = int(getattr(result, "retcode", None))
-    except Exception:
-        retcode = None
-    if retcode in {10008, 10009, 10010}:
-        return None
-
-    texts = []
     try:
         result_comment = getattr(result, "comment", None)
     except Exception:
-        result_comment = None
-    if isinstance(result_comment, str) and result_comment.strip():
-        texts.append(result_comment.strip())
-    # Only use sticky last_error when the current TradeResult itself failed.
-    if retcode is not None and last_error is not None:
-        if isinstance(last_error, tuple):
-            if len(last_error) >= 2 and isinstance(last_error[1], str) and last_error[1].strip():
-                texts.append(last_error[1].strip())
-            elif last_error:
-                texts.append(str(last_error))
-        elif isinstance(last_error, str) and last_error.strip():
-            texts.append(last_error.strip())
-        elif last_error not in (None, False):
-            texts.append(str(last_error))
-    combined = " | ".join(text for text in texts if text)
-    lowered = combined.lower()
-    if "invalid" in lowered and "comment" in lowered:
-        return combined or 'Invalid "comment" argument'
+        return None
+    if isinstance(result_comment, str) and re.search(
+        r"""\binvalid\s+["']?comment\b|\bcomment["']?\s+(?:is\s+)?invalid\b""",
+        result_comment,
+        re.IGNORECASE,
+    ):
+        return result_comment.strip()
     return None
 
 

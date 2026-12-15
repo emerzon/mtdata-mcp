@@ -1,8 +1,9 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from mtdata.core.trading import common, validation
+from mtdata.core.trading import comments, common, validation
 
 
 @pytest.mark.parametrize("code", [10009.1, "10009.000000000000000001", float("inf"), True, None])
@@ -19,3 +20,20 @@ def test_broker_response_classification_agrees_with_acceptance(code, expected):
     broker = SimpleNamespace()
     assert validation._retcode_is_accepted(broker, code)
     assert validation._trade_execution_status(broker, code) == expected
+
+
+@pytest.mark.parametrize("code,message", [
+    (10012, "Timeout"), (10012, "Invalid comment"), (10016, "Invalid stops"),
+    (10013, "Invalid volume"), (10013, "Invalid price; comment accepted"),
+    (10013.2, "Invalid comment"), (None, "Invalid comment"),
+])
+def test_sticky_comment_error_never_resubmits_an_unrelated_or_ambiguous_send(code, message):
+    first = SimpleNamespace(retcode=code, comment=message)
+    broker = SimpleNamespace(
+        order_send=Mock(return_value=first), last_error=lambda: (1, 'Invalid "comment" argument'),
+    )
+    result, fallback, last_error = comments._send_order_with_comment_fallback(broker, {"comment": "close"})
+    assert result is first
+    assert fallback is None
+    assert last_error[1] == 'Invalid "comment" argument'
+    broker.order_send.assert_called_once()
