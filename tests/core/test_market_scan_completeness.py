@@ -108,6 +108,23 @@ def test_scan_reports_all_unknown_names_to_watchlist_consumers(scan_prices):
     assert result["details"]["missing_symbols"] == ["UNKNOWN", "NOSUCH"]
 
 
+def test_compact_scan_preserves_quote_only_staleness_on_radar_pages(monkeypatch, scan_prices):
+    from mtdata.core.radar import MarketRadarRequest, run_market_radar
+
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda s, *a, **kw: ({
+        "symbol": s.name, "data_stale": s.name == "AAA", "usable_for_live_trading": s.name != "AAA",
+        "usable_for_live_trading_basis": "submission_tick_freshness_required" if s.name == "AAA" else None,
+    }, None))
+    monkeypatch.setattr(scan, "_market_scan_bar_freshness_fields", lambda *a, **kw: {"bar_stale": False})
+    radar = run_market_radar(
+        MarketRadarRequest(symbols="AAA,BBB", limit=1),
+        call_section=lambda _, kwargs: _get_market_scan()(**kwargs),
+    )
+    assert radar["stale_rows"] == radar["page_freshness"]["stale_rows"] == 1
+    assert radar["page_freshness"]["stale_bar_rows"] == 0
+    assert radar["rows"][0]["quote_usable_for_live_trading_basis"] == "submission_tick_freshness_required"
+
+
 def test_scan_separates_exact_names_from_ambiguous_aliases(scan_prices):
     scan_prices["aaa"] = [100, 105]
     result = _get_market_scan()(symbols="AAA,aaa,AAA,Aaa,A-AA,NOPE")
