@@ -326,14 +326,15 @@ def test_trade_idea_auto_direction_uses_calibrated_interval_vs_live_quote() -> N
     assert live_context["horizon_lower_price"] == 1.1003
 
 
-def test_trade_idea_stands_down_when_live_quote_is_inside_forecast_interval() -> None:
+@pytest.mark.parametrize("suffix", ["", "_price"])
+def test_trade_idea_stands_down_when_live_quote_is_inside_forecast_interval(suffix) -> None:
     forecast = _forecast()
     forecast.update(
         {
             "interval_usage": "calibrated",
             "calibration_sufficient": True,
             "forecast": [
-                {"value": 1.1008, "lower": 1.0999, "upper": 1.1003},
+                {"value": 1.1008, f"lower{suffix}": 1.0999, f"upper{suffix}": 1.1003},
             ],
         }
     )

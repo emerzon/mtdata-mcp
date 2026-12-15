@@ -561,6 +561,12 @@ def _forecast_points(payload: Any) -> List[Dict[str, Any]]:
                 )
                 if item.get(key) not in (None, "")
             }
+            # Compact price forecasts may carry only the unit-specific
+            # row bounds, with no parallel lower_price/upper_price arrays.
+            for side in ("lower", "upper"):
+                price = item.get(f"{side}_price")
+                if price is not None:
+                    point[side] = price
             if point:
                 points.append(point)
         if points:
