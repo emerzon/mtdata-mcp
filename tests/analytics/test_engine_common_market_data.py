@@ -1,11 +1,24 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import log, log1p, nextafter
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
-from mtdata.analytics.engine_common import _rates, _tick_frame
+from mtdata.analytics.engine_common import _log_close_returns, _rates, _tick_frame
+
+
+def test_adjacent_log_returns_preserve_small_moves_and_clock_gaps():
+    price = 1e200
+    higher = nextafter(price, float("inf"))
+    bars = pd.DataFrame({"time": [10, 20, 30, 40, 50, 60], "close": [price, higher, 0., 1e-200, price, True]})
+    returns = _log_close_returns(bars, name="TEST")
+    assert returns.name == "TEST"
+    assert returns.dropna().index.tolist() == [20, 50]
+    assert returns.loc[20] == pytest.approx(log1p((higher - price) / price), abs=0)
+    assert returns.loc[50] == pytest.approx(400 * log(10))
 
 
 def _rate(epoch: float, close: float) -> dict[str, float]:

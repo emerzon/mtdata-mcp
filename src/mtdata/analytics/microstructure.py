@@ -30,6 +30,7 @@ from ..utils.utils import (
 )
 from .engine_common import (
     _analysis_window_metadata,
+    _log_price_returns,
     _percentiles,
     _round_execution_stat,
     _tick_frame,
@@ -274,7 +275,7 @@ def analyze_microstructure(  # noqa: C901
     # bucket boundaries and distinguish a short burst from zero elapsed time.
     millis = (df["epoch"] * 1000).round().astype(np.int64)
     q["dt"] = millis.loc[quote_mask].diff() / 1000
-    q["mid_return"] = np.log(q["mid"]).diff()
+    q["mid_return"] = _log_price_returns(q["mid"])
     q["bid_revision"] = np.sign(q["bid"].diff())
     q["ask_revision"] = np.sign(q["ask"].diff())
     point = float(getattr(symbol_info, "point", 0.0) or 0.0)
@@ -303,7 +304,7 @@ def analyze_microstructure(  # noqa: C901
         bucket_start_epoch = float(part["epoch"].iloc[0])
         bucket_end_epoch = float(part["epoch"].iloc[-1])
         span_ms = int(millis.at[part.index[-1]] - millis.at[part.index[0]])
-        bucket_mid_returns = np.log(pq["mid"]).diff()
+        bucket_mid_returns = _log_price_returns(pq["mid"])
         windows.append({
             "bucket": int(bucket_id),
             "start": format_epoch_utc(bucket_start_epoch, timespec="auto"),
@@ -359,7 +360,7 @@ def analyze_microstructure(  # noqa: C901
             total = float(weights.sum())
             summary["signed_volume_imbalance"] = float(signed.sum() / total) if total > 0 else None
             summary["vwap"] = float((trades["last"] * weights).sum() / total) if total > 0 else None
-            returns = np.log(trades["last"]).diff()
+            returns = _log_price_returns(trades["last"])
             dv = signed.fillna(0.0)
             valid = np.isfinite(returns) & np.isfinite(dv) & (dv != 0)
             observations = int(valid.sum())

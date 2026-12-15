@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from ..services.data_service import fetch_history_frame, fetch_tick_frame
+from ..utils.ohlcv import observed_real, paired_returns
 from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc
 from ..utils.utils import (
     _parse_end_datetime,
@@ -167,10 +168,19 @@ def _bootstrap_mean_ci(values: Sequence[float], samples: int, seed: int = 42) ->
     return [float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))]
 
 
+def _log_price_returns(prices: pd.Series) -> pd.Series:
+    """Compute adjacent log changes without losing small moves at large levels."""
+    observed = observed_real(prices).astype(float)
+    return pd.Series(
+        paired_returns(observed.to_numpy(), observed.shift().to_numpy(), log=True),
+        index=prices.index,
+    )
+
+
 def _log_close_returns(bars: pd.DataFrame, *, name: Optional[str] = None) -> pd.Series:
     """Return close log differences indexed by native bar timestamps."""
     return pd.Series(
-        np.log(bars["close"]).diff().to_numpy(),
+        _log_price_returns(bars["close"]).to_numpy(),
         index=bars["time"].to_numpy(),
         name=name,
     )
