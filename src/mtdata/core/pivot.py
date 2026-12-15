@@ -70,6 +70,7 @@ from ..utils.time import (
     bar_close_epoch,
     display_timezone_label,
     format_epoch_utc,
+    format_observation_utc,
     parse_iso_utc,
 )
 from ..utils.time import (
@@ -1132,9 +1133,8 @@ def confluence_levels(  # noqa: C901
                     )
                 ),
             }
-            payload["reference_price_as_of"] = format_epoch_utc(
-                reference_as_of,
-                timespec="milliseconds" if reference_as_of and not reference_as_of.is_integer() else "seconds",
+            payload["reference_price_as_of"] = (
+                format_observation_utc(reference_as_of) if reference_as_of is not None else None
             )
             if reference_price_source == "live_tick_mid":
                 payload["reference_quote_as_of"] = payload["reference_price_as_of"]
@@ -1324,7 +1324,7 @@ def support_resistance_levels(  # noqa: C901
                 )
                 resolved_epoch = quote_tick_epoch(tick)
                 if resolved_epoch is not None:
-                    reference_quote_as_of = _format_time_minimal(resolved_epoch)
+                    reference_quote_as_of = format_observation_utc(resolved_epoch)
                 if (
                     tick_price is not None
                     and reference_quote_context.get("usable_for_live_trading") is True

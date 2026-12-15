@@ -211,7 +211,7 @@ def test_support_resistance_tool_uses_live_tick_as_level_reference():
         ask=111.2,
         last=111.1,
         time=1_700_100_000,
-        time_msc=1_700_100_000_000,
+        time_msc=1_700_100_000_345,
     )
     gateway = _gateway(tick=tick)
 
@@ -239,9 +239,9 @@ def test_support_resistance_tool_uses_live_tick_as_level_reference():
 
     assert result["current_price"] == 111.1
     assert result["current_price_source"] == "live_tick_mid"
-    assert result["current_price_as_of"] == "2023-11-16T02:00Z"
+    assert result["current_price_as_of"] == "2023-11-16T02:00:00.345Z"
     assert result["current_price_time_basis"] == "quote_time"
-    assert result["reference_quote_as_of"] == "2023-11-16T02:00Z"
+    assert result["reference_quote_as_of"] == "2023-11-16T02:00:00.345Z"
     assert result["reference_quote_usable_for_live_trading"] is True
     assert result["reference_quote_freshness_state"] == "live"
 
@@ -285,7 +285,7 @@ def test_support_resistance_tool_rejects_non_live_tick_as_level_reference():
     assert result["reference_price_warning_code"] == (
         "reference_price_fallback_last_close"
     )
-    assert result["reference_quote_as_of"] == "2023-11-16T02:00Z"
+    assert result["reference_quote_as_of"] == "2023-11-16T02:00:00Z"
     assert result["reference_quote_usable_for_live_trading"] is False
     assert result["reference_quote_freshness_reason"] == "stale_age"
     assert result["warnings"][0]["code"] == "reference_price_fallback_last_close"
