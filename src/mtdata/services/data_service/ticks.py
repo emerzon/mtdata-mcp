@@ -453,9 +453,10 @@ def _fetch_recent_ticks_backwards(
                 )
             ]
         if candidate_rows:
-            collected = candidate_rows + collected
-            if len(collected) > limit:
-                collected = collected[-limit:]
+            # The provider can return unordered records. Select the latest
+            # after stable ordering, so ties retain their broker event order.
+            candidate_rows.sort(key=lambda tick: tick_epoch(tick) or float("-inf"))
+            collected = candidate_rows[-(limit - len(collected)):] + collected
             if len(collected) >= limit:
                 break
 

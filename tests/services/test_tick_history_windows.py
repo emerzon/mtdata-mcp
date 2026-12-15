@@ -65,3 +65,19 @@ def test_forward_pages_partition_fractional_provider_overlap_without_collapsing_
     ]
     assert [row["bid"] for page in pages for row in page["data"]] == [1, 2, 3, 4, 5, 6]
     assert [page["_tick_page"]["has_more"] for page in pages] == [True, False]
+
+
+def test_backward_pages_sort_before_limiting_and_preserve_tie_order(history):
+    events = [
+        {"time_msc": 1735689600000 + delta, "bid": bid, "ask": bid + 1}
+        for bid, delta in [(5, 50), (2, 20), (4, 40), (3, 20), (1, 10)]
+    ]
+    pages = [
+        history(
+            lambda *args: events, start="2025-01-01T00:00:00Z", end="2025-01-01T00:00:01Z",
+            limit=2, range_selection="last_n", format="rows", probe_more=True, page_offset=offset,
+        )
+        for offset in (0, 2, 4)
+    ]
+    assert [[row["bid"] for row in page["data"]] for page in pages] == [[4, 5], [2, 3], [1]]
+    assert [page["last_quote"]["bid"] for page in pages] == [5, 3, 1]
