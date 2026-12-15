@@ -159,3 +159,13 @@ def test_volume_bins_partition_boundary_ticks_and_ignore_partial_oldest_bin():
     assert ticks._current_volume_metric(spec, rows, source="volume") == 48
     assert ticks._volume_baseline_samples(spec, rows, source="tick_count") == [3, 1]
     assert ticks._current_volume_metric(spec, rows, source="tick_count") == 2
+
+
+@pytest.mark.parametrize("event", ["order_created", "position_opened", "position_closed"])
+def test_preexisting_state_is_evaluated_once_and_an_open_position_is_not_a_close(event):
+    baseline = {"orders": [], "positions": []}
+    if event == "position_closed":
+        baseline["positions"].append({"ticket": 123, "symbol": "TEST"})
+    assert loop._find_preexisting_match(
+        watch_for=[{"type": event, "symbol": "TEST"}], baseline=baseline, market_state={}, gateway=None,
+    ) is None

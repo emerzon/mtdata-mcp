@@ -545,8 +545,7 @@ def _find_preexisting_match(
 ) -> Optional[Dict[str, Any]]:
     for spec in watch_for:
         if spec["type"] == "order_created":
-            rows = baseline.get("orders") or _coerce_rows(gateway.orders_get())
-            for row in rows:
+            for row in baseline.get("orders", []):
                 if _matches_account_filters(row, spec, gateway=gateway):
                     return _format_account_match(spec["type"], row, gateway=gateway)
         elif spec["type"] == "pending_near_fill":
@@ -558,9 +557,8 @@ def _find_preexisting_match(
             )
             if match is not None:
                 return match
-        elif spec["type"] in {"position_opened", "position_closed"}:
-            rows = baseline.get("positions") or _coerce_rows(gateway.positions_get())
-            for row in rows:
+        elif spec["type"] == "position_opened":
+            for row in baseline.get("positions", []):
                 if _matches_account_filters(row, spec, gateway=gateway):
                     return _format_account_match(spec["type"], row, gateway=gateway)
         elif spec["type"] == "stop_threat":
