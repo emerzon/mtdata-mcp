@@ -1,3 +1,7 @@
+from inspect import unwrap
+
+import pytest
+
 from mtdata.core import options as options_mod
 
 
@@ -215,3 +219,25 @@ def test_options_barrier_price_help_discloses_bsm_rate_convention() -> None:
     yield_help = COMMAND_PARAM_HELP_OVERRIDES[("options_barrier_price", "dividend_yield")]
     assert "risk-free rate r" in rate_help
     assert "foreign/base" in yield_help
+
+
+@pytest.mark.parametrize("tool, parameter, value", [
+    ("options_expirations", "offset", -1),
+    ("options_expirations", "limit", 0),
+    ("options_chain", "limit", True),
+    ("options_chain", "offset", 1.5),
+    ("options_chain", "min_volume", float("inf")),
+    ("options_heston_calibrate", "max_contracts", 5.2),
+])
+def test_invalid_options_counts_rejected_before_provider_access(monkeypatch, tool, parameter, value):
+    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda *_: pytest.fail("provider gate"))
+    result = unwrap(getattr(options_mod, tool))("AAPL", **{parameter: value})
+    assert result["error_code"] == "invalid_input"
+    assert result["parameter"] == parameter
+
+
+@pytest.mark.parametrize("days", [True, 2.5, float("inf")])
+def test_barrier_maturity_cannot_be_truncated(days):
+    result = unwrap(options_mod.options_barrier_price)(spot=100, strike=100, barrier=120, maturity_days=days)
+    assert result["error_code"] == "invalid_parameter"
+    assert result["details"]["parameter"] == "maturity_days"

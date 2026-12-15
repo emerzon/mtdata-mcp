@@ -321,16 +321,20 @@ def _validate_options_integer(
 ) -> Optional[Dict[str, Any]]:
     try:
         numeric = int(value)
-    except (TypeError, ValueError):
-        numeric = minimum - 1
-    if not isinstance(value, bool) and numeric >= minimum:
-        return None
+        if (
+            not isinstance(value, bool)
+            and (isinstance(value, str) or numeric == value)
+            and numeric >= minimum
+        ):
+            return None
+    except (TypeError, ValueError, OverflowError):
+        pass
     return {
         "success": False,
-        "error": f"{parameter} must be greater than or equal to {minimum}.",
+        "error": f"{parameter} must be an integer greater than or equal to {minimum}.",
         "error_code": "invalid_input",
         "parameter": parameter,
-        "value": value,
+        "value": str(value) if isinstance(value, float) and not math.isfinite(value) else value,
         "minimum": minimum,
     }
 
@@ -1021,6 +1025,13 @@ def options_expirations(
             detail=detail,
             func=lambda: symbol_error or {"error": "symbol is required"},
         )
+    page_error = _validate_options_integer("offset", offset, minimum=0)
+    if page_error is None and limit is not None:
+        page_error = _validate_options_integer("limit", limit, minimum=1)
+    if page_error is not None:
+        return _run_options_operation(
+            "options_expirations", symbol=symbol_value, detail=detail, func=lambda: page_error,
+        )
     gate = _options_chain_provider_gate("options_expirations")
     if gate is not None:
         return _run_options_operation(
@@ -1031,7 +1042,7 @@ def options_expirations(
         )
     symbol_value = _resolve_options_provider_symbol(symbol_value)
     detail_mode = normalize_output_verbosity_detail(detail)
-    effective_limit = limit if limit is not None else (None if detail_mode == "full" else 12)
+    effective_limit = int(limit) if limit is not None else (None if detail_mode == "full" else 12)
 
     def _fetch_expirations() -> Dict[str, Any]:
         try:
@@ -1181,7 +1192,7 @@ def options_chain(
         )
     detail_mode = normalize_output_verbosity_detail(detail)
     effective_limit = (
-        int(limit)
+        limit
         if limit is not None
         else 200
         if detail_mode == "full"
@@ -1301,7 +1312,7 @@ def options_chain(
                 quote_usable_only=bool(quote_usable_only),
                 max_quote_age_seconds=max_quote_age_seconds,
                 sort_by=sort_value,
-                limit=effective_limit,
+                limit=int(effective_limit),
                 offset=int(offset),
             )
         except ValueError as exc:
@@ -1423,14 +1434,15 @@ def options_barrier_price(
         )
 
     def _run() -> Dict[str, Any]:
-        if int(maturity_days) <= 0:
+        maturity_error = _validate_options_integer("maturity_days", maturity_days, minimum=1)
+        if maturity_error:
             return build_error_payload(
                 "maturity_days must be a positive integer.",
                 code="invalid_parameter",
                 operation="options_barrier_price",
                 details={
                     "parameter": "maturity_days",
-                    "received": int(maturity_days),
+                    "received": maturity_error["value"],
                     "required_minimum": 1,
                 },
                 remediation="Set maturity_days to at least 1.",
