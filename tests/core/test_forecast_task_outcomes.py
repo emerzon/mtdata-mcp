@@ -48,3 +48,22 @@ def test_cancellation_request_is_not_a_confirmed_cancellation(manager, status):
     assert result["cancelled"] == result["cancelled_by_status"]["pending"] == int(status == "cancelled")
     assert result["tasks"][0]["status"] == status
     assert result["active_remaining"] == int(status == "running")
+
+
+def test_recent_cancellation_freezes_inclusive_window_and_excludes_unknown_clocks(manager, monkeypatch):
+    clock = Mock(side_effect=[1060, 1061, 1062])
+    monkeypatch.setattr(tasks, "time", SimpleNamespace(time=clock))
+    manager.list_tasks.return_value = [
+        _task("first"), _task("second"), _task("old", created_at=999),
+        _task("future", created_at=1061), _task("bad", created_at=float("nan")),
+    ]
+    result = unwrap(tasks.forecast_task_cancel_all)(tasks.ForecastTaskCancelAllRequest(since_minutes=1))
+    assert [item["task_id"] for item in result["tasks"]] == ["first", "second"]
+    manager.cancel.assert_not_called()
+
+
+@pytest.mark.parametrize("window", [float("inf"), float("nan")])
+def test_task_windows_must_be_finite(window):
+    with pytest.raises(ValueError):
+        tasks.ForecastTaskCancelAllRequest(since_minutes=window)
+    assert unwrap(tasks.forecast_task_list)(since_minutes=window)["error_code"] == "forecast_task_list_invalid_since"

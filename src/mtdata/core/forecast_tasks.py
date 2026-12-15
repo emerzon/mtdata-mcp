@@ -12,6 +12,7 @@ Provides tools for:
 """
 
 import logging
+import math
 import re
 import time
 from typing import Annotated, Any, Dict, List, Literal, Optional
@@ -230,7 +231,9 @@ class ForecastTaskCancelAllRequest(BaseModel):
     )
     method: Optional[str] = Field(None, description="Optional method filter.")
     data_scope: Optional[str] = Field(None, description="Optional data_scope filter such as EURUSD_H1.")
-    since_minutes: Optional[float] = Field(None, ge=0.0, description="Only cancel tasks created within this many minutes.")
+    since_minutes: Optional[float] = Field(
+        None, ge=0.0, allow_inf_nan=False, description="Only cancel tasks created within this many minutes.",
+    )
     dry_run: bool = Field(True, description="Preview matching tasks without cancelling them.")
 
 
@@ -373,6 +376,7 @@ def _task_matches_filters(
     adapter: Optional[str] = None,
     data_scope: Optional[str] = None,
     since_minutes: Optional[float] = None,
+    as_of: Optional[float] = None,
 ) -> bool:
     if method and str(getattr(task, "method", "")) != str(method):
         return False
@@ -381,15 +385,13 @@ def _task_matches_filters(
     if data_scope and str(getattr(task, "data_scope", "")) != str(data_scope):
         return False
     if since_minutes is not None:
-        try:
-            since_seconds = max(0.0, float(since_minutes)) * 60.0
-        except Exception:
-            return False
         created_at = getattr(task, "created_at", None)
+        if isinstance(created_at, bool):
+            return False
         try:
-            if time.time() - float(created_at) > since_seconds:
-                return False
-        except Exception:
+            age = (time.time() if as_of is None else as_of) - float(created_at)
+            return 0 <= age <= float(since_minutes) * 60.0
+        except (TypeError, ValueError, OverflowError):
             return False
     return True
 
@@ -1083,6 +1085,7 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
                 operation="forecast_task_cancel_all",
             )
         tm = _get_task_manager()
+        as_of = time.time()
         tasks = [
             task
             for task in tm.list_tasks(status=None if status_value == "all" else status_value)
@@ -1092,6 +1095,7 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
                 method=request.method,
                 data_scope=request.data_scope,
                 since_minutes=request.since_minutes,
+                as_of=as_of,
             )
         ]
         matches = [
@@ -1252,7 +1256,7 @@ def forecast_task_list(
     """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(detail)
-        if since_minutes is not None and float(since_minutes) < 0:
+        if since_minutes is not None and not 0 <= float(since_minutes) < math.inf:
             return build_error_payload(
                 "since_minutes must be >= 0.",
                 code="forecast_task_list_invalid_since",
@@ -1272,6 +1276,7 @@ def forecast_task_list(
             )
         tm = _get_task_manager()
         runtime = tm.runtime_snapshot()
+        as_of = time.time()
         matching_tasks = [
             task
             for task in tm.list_tasks(status=None if status_filter == "all" else status_filter)
@@ -1281,6 +1286,7 @@ def forecast_task_list(
                 adapter=adapter,
                 data_scope=data_scope,
                 since_minutes=since_minutes,
+                as_of=as_of,
             )
         ]
         total_count = len(matching_tasks)
