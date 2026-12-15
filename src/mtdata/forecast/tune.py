@@ -1584,37 +1584,34 @@ def genetic_search_optimize_hints(  # noqa: C901
 
         pop = new_pop[: population_size]
 
-        # Track best
-        gen_best = min(pop, key=lambda t: t[1])
-
         scores = [float(item[1]) for item in pop if math.isfinite(item[1])]
+        objective_scores = scores
+        if fitness_metric == "composite":
+            # Accuracy fallbacks occupy a separate internal ranking tier. Their
+            # offset is not a trading objective and cannot enter its averages.
+            objective_scores = [
+                score for _, score, result in pop
+                if math.isfinite(score) and result.get("_optimization_fitness_source") != "forecast_accuracy_fallback"
+            ]
+        elif metric_mode == "max":
+            objective_scores = [-score for score in scores]
+        best = max if metric_mode == "max" and fitness_metric != "composite" else min
         gen_summary = {
             'generation': gen,
-            'best_score': min(scores) if scores else None,
-            'avg_score': math.fsum(score / len(scores) for score in scores) if scores else None,
+            'best_score': best(objective_scores) if objective_scores else None,
+            'avg_score': (
+                math.fsum(score / len(objective_scores) for score in objective_scores)
+                if objective_scores else None
+            ),
             'scored_candidates': len(scores),
             'failed_candidates': len(pop) - len(scores),
         }
         if fitness_metric == 'composite':
-            best_source = gen_best[2].get('_optimization_fitness_source')
-            gen_summary['best_fitness_score'] = (
-                None if not scores else 0.0
-                if best_source == 'forecast_accuracy_fallback'
-                else 1.0 - float(gen_best[1])
-            )
-            display_scores = [
-                0.0
-                if item[2].get('_optimization_fitness_source')
-                == 'forecast_accuracy_fallback'
-                else 1.0 - float(item[1])
-                for item in pop
-                if math.isfinite(float(item[1]))
-            ]
-            gen_summary['avg_fitness_score'] = (
-                float(sum(display_scores) / len(display_scores))
-                if display_scores
-                else None
-            )
+            gen_summary['comparable_candidates'] = len(objective_scores)
+            gen_summary['fallback_candidates'] = len(scores) - len(objective_scores)
+            for stat in ("best", "avg"):
+                objective = gen_summary[f"{stat}_score"]
+                gen_summary[f"{stat}_fitness_score"] = None if objective is None else 1.0 - objective
         history.append(gen_summary)
         if timed_out:
             break
@@ -1769,7 +1766,9 @@ def genetic_search_optimize_hints(  # noqa: C901
             'fitness_metric': fitness_metric,
             'fitness_score_unit': _optimization_fitness_unit(fitness_metric),
             'fitness_score_direction': fitness_score_direction,
-            'history_score_direction': 'lower_is_better_internal_objective',
+            'history_score_direction': (
+                'lower_is_better_internal_objective' if fitness_metric == "composite" else fitness_score_direction
+            ),
             'timeframes_searched': list(tf_choices),
             'methods_searched': list(method_choices),
             'total_evaluations': evaluations_attempted,

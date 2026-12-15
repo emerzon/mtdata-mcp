@@ -57,6 +57,9 @@ def test_custom_composite_cannot_use_unrelated_metrics_as_evidence(monkeypatch):
     assert hint["fitness_comparable"] is False
     assert hint["missing_fitness_metrics"] == ["max_drawdown"]
     assert hint["forecast_accuracy_score"] == pytest.approx(.8)
+    row = result["history_tail"][0]
+    assert row["fallback_candidates"] == 2 and row["comparable_candidates"] == 0
+    assert row["best_fitness_score"] is row["avg_fitness_score"] is None
 
 
 def test_explicit_error_only_weight_never_claims_trading_evidence(monkeypatch):
@@ -167,6 +170,34 @@ def test_hint_history_averages_only_measured_scores(monkeypatch):
     assert row["avg_score"] == row["best_score"] == 0.75
     assert row["failed_candidates"] == row["scored_candidates"] == 1
     json.dumps(result, allow_nan=False)
+
+
+def test_hint_history_excludes_noncomparable_fallbacks_from_average(monkeypatch):
+    samples = iter([30, 1])
+    monkeypatch.setattr(tune, "_forecast_backtest", lambda **kw: {
+        "results": {"theta": {
+            "success": True, "avg_rmse": .2, "win_rate": .6, "trades_observed": next(samples),
+        }},
+    })
+    result = tune.genetic_search_optimize_hints(
+        symbol="S", methods=["theta"], fitness_metric="composite", fitness_weights={"win_rate": 1},
+        population=2, generations=1,
+    )
+    row = result["history_tail"][0]
+    assert row["fallback_candidates"] == row["comparable_candidates"] == 1
+    assert row["avg_fitness_score"] == row["best_fitness_score"] == pytest.approx(.6)
+
+
+def test_hint_history_reports_maximized_metric_in_its_original_units(monkeypatch):
+    scores = iter([-.8, -.6])
+    monkeypatch.setattr(tune, "_eval_candidate", lambda **kw: (next(scores), {}))
+    result = tune.genetic_search_optimize_hints(
+        symbol="S", methods=["theta"], fitness_metric="avg_directional_accuracy", population=2, generations=1,
+    )
+    row = result["history_tail"][0]
+    assert result["search_summary"]["history_score_direction"] == "higher_is_better"
+    assert row["best_score"] == result["hints"][0]["fitness_score"] == .8
+    assert row["avg_score"] == pytest.approx(.7)
 
 
 def test_top_hints_include_candidates_that_did_not_survive_elitism(monkeypatch):
