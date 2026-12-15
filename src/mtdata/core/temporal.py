@@ -1062,6 +1062,15 @@ def _standard_temporal_payload(
     return out
 
 
+def _temporal_start(value: str, timeframe: str) -> datetime:
+    resolved = _parse_candle_calendar_bound(
+        value, timeframe=timeframe, end_bound=False,
+    ) or _parse_start_datetime(value)
+    if resolved is None:
+        raise ValueError("Invalid start date format.")
+    return resolved
+
+
 def _temporal_end(value: str, timeframe: str) -> datetime:
     resolved = _parse_candle_calendar_bound(
         value, timeframe=timeframe, end_bound=True,
@@ -1075,7 +1084,7 @@ def _fetch_rates(
     symbol: str,
     timeframe: str,
     limit: int,
-    start: Optional[str],
+    start: Optional[str | datetime],
     end: Optional[str | datetime],
     gateway: Any = None,
 ) -> Tuple[Optional[Any], Optional[str]]:
@@ -1083,34 +1092,18 @@ def _fetch_rates(
         return None, invalid_timeframe_error(timeframe, TIMEFRAME_MAP)
     mt5_tf = TIMEFRAME_MAP[timeframe]
 
-    if start and end:
-        try:
-            start_dt = _parse_candle_calendar_bound(
-                start,
-                timeframe=timeframe,
-                end_bound=False,
-            ) or _parse_start_datetime(start)
-            end_dt = _temporal_end(end, timeframe) if isinstance(end, str) else end
-        except ValueError as exc:
-            return None, str(exc)
-        if not start_dt or not end_dt:
-            return None, "Invalid start/end date format."
+    try:
+        start_dt = _temporal_start(start, timeframe) if isinstance(start, str) else start
+        end_dt = _temporal_end(end, timeframe) if isinstance(end, str) else end
+    except ValueError as exc:
+        return None, str(exc)
+    if start_dt and end_dt:
         if as_utc(start_dt) > as_utc(end_dt):
             return None, "start must be before end."
         rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
         return rates, None
 
-    if start:
-        try:
-            start_dt = _parse_candle_calendar_bound(
-                start,
-                timeframe=timeframe,
-                end_bound=False,
-            ) or _parse_start_datetime(start)
-        except ValueError as exc:
-            return None, str(exc)
-        if not start_dt:
-            return None, "Invalid start date format."
+    if start_dt:
         seconds_per_bar = TIMEFRAME_SECONDS.get(timeframe)
         if not seconds_per_bar:
             return None, unsupported_timeframe_seconds_error(timeframe)
@@ -1118,18 +1111,9 @@ def _fetch_rates(
         rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
         return rates, None
 
-    if end:
-        try:
-            end_dt = _temporal_end(end, timeframe) if isinstance(end, str) else end
-        except ValueError as exc:
-            return None, str(exc)
-        if not end_dt:
-            return None, "Invalid end date format."
-        rates = _mt5_copy_rates_from(symbol, mt5_tf, end_dt, int(limit))
-        return rates, None
-
-    to_dt = datetime.now(dt_timezone.utc)
-    rates = _mt5_copy_rates_from(symbol, mt5_tf, to_dt, int(limit))
+    # Counted MT5 reads include the candle open at the cutoff.
+    to_dt = end_dt or datetime.now(dt_timezone.utc)
+    rates = _mt5_copy_rates_from(symbol, mt5_tf, to_dt, limit + 1)
     return rates, None
 
 
@@ -1155,8 +1139,9 @@ def temporal_analyze(  # noqa: C901
 ) -> Dict[str, Any]:
     """Temporal analysis by day-of-week, hour, market session, or month.
 
-    `lookback` controls the number of historical bars used when start/end are
-    omitted. When omitted, the tool chooses a timeframe-aware seasonal window.
+    `lookback` caps completed bars before filtering: the first bars from a
+    start-only bound or the latest bars through the cutoff. Supplying both
+    bounds uses the whole range. The default is a timeframe-aware seasonal window.
 
     Filters:
     - day_of_week: 0-6 or names like Mon, Tuesday
@@ -1405,6 +1390,7 @@ def temporal_analyze(  # noqa: C901
                 }
 
             try:
+                resolved_start = _temporal_start(start, timeframe) if start else None
                 resolved_end = _temporal_end(end, timeframe) if end else None
             except ValueError as exc:
                 return _error_response(str(exc), stage="validate", context=context)
@@ -1423,6 +1409,9 @@ def temporal_analyze(  # noqa: C901
                 resolved_symbol,
                 path=getattr(info_before, "path", None),
             )
+            cutoff = datetime.now(dt_timezone.utc)
+            if resolved_end is not None:
+                cutoff = min(cutoff, bar_completion_cutoff(end, resolved_end))
             with _symbol_ready_guard(resolved_symbol, info_before=info_before) as (err, _info):
                 if err:
                     return _error_response(err, stage="symbol", context=context)
@@ -1431,7 +1420,7 @@ def temporal_analyze(  # noqa: C901
                     resolved_symbol,
                     timeframe,
                     effective_lookback,
-                    start,
+                    resolved_start,
                     resolved_end,
                     gateway=mt5_gateway,
                 )
@@ -1457,17 +1446,17 @@ def temporal_analyze(  # noqa: C901
 
             # Evaluate completion against the requested instant, not against
             # today's clock when the final historical candle is already known.
-            cutoff = datetime.now(dt_timezone.utc)
-            if resolved_end is not None:
-                cutoff = min(cutoff, bar_completion_cutoff(end, resolved_end))
             cutoff_epoch = cutoff.timestamp()
-            df = df.loc[np.isfinite(df["__epoch"]) & (df["__epoch"] <= cutoff_epoch)]
+            earliest = as_utc(resolved_start).timestamp() if resolved_start else 0.0
+            df = df.loc[df["__epoch"].between(earliest, cutoff_epoch)]
             df = df.sort_values("__epoch", kind="stable").drop_duplicates("__epoch", keep="last")
             forming_trimmed = False
             if timeframe in TIMEFRAME_SECONDS:
                 df, forming_trimmed = _drop_incomplete_tail_df(
                     df, timeframe, current_time_epoch=cutoff_epoch,
                 )
+            if not (resolved_start and resolved_end):
+                df = df.head(effective_lookback) if resolved_start else df.tail(effective_lookback)
 
             if len(df) < 2:
                 return _error_response(

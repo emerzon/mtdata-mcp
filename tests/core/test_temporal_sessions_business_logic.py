@@ -443,6 +443,40 @@ def test_temporal_calendar_end_includes_the_final_completed_hour():
     assert result["groups"][-1]["group"] == 23
 
 
+def test_temporal_limits_completed_revised_bars_at_the_requested_end() -> None:
+    rates = _make_rates_from_epochs([1704067200 + 3600 * i for i in [0, 2, 1, 2, 3]])
+    rates["close"] = [20, 10, 100, 110, 1000]
+    with (
+        patch(_P + "_mt5_copy_rates_from", return_value=rates) as read,
+        patch(_P + "_symbol_ready_guard", new=_guard_stub),
+        patch(_P + "ensure_mt5_connection_or_raise", new=lambda: None),
+        patch(_P + "get_symbol_info_cached", new=_info_stub),
+    ):
+        result = _raw_temporal_analyze(
+            symbol="TEST", timeframe="H1", end="2024-01-01T03:30Z", lookback=2, detail="full", min_bars=0,
+        )
+    assert read.call_args.args[-1] == 3
+    assert result["bars"] == 2
+    assert result["overall"]["avg_return_pct"] == 10
+
+
+def test_temporal_start_uses_first_requested_bars_and_explicit_range_uses_all() -> None:
+    rates = _make_rates_from_epochs([1704067200 + 3600 * i for i in range(6)])
+    rates["close"] = [20, 10, 100, 110, 1000, 2000]
+    with (
+        patch(_P + "_mt5_copy_rates_range", return_value=rates),
+        patch(_P + "_symbol_ready_guard", new=_guard_stub),
+        patch(_P + "ensure_mt5_connection_or_raise", new=lambda: None),
+        patch(_P + "get_symbol_info_cached", new=_info_stub),
+    ):
+        args = dict(symbol="TEST", timeframe="H1", start="2024-01-01T02:00Z", lookback=2, detail="full", min_bars=0)
+        counted = _raw_temporal_analyze(**args)
+        ranged = _raw_temporal_analyze(**args, end="2024-01-01T06:00Z")
+    assert counted["bars"] == 2
+    assert counted["overall"]["avg_return_pct"] == 10
+    assert ranged["bars"] == 4
+
+
 def test_temporal_observations_exclude_undefined_returns_without_bridging_invalid_bars():
     rates = _make_rates_from_epochs([1704067200 + 300 * i for i in range(6)])
     rates["close"] = [100, 0, 100, np.inf, 100, 110]

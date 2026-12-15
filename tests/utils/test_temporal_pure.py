@@ -1230,9 +1230,11 @@ class TestTemporalAnalyze:
     @_apply_analyze_patches
     def test_filter_month(self, mock_fetch, *_):
         rates = _make_rates(n=2000, start_epoch=1704067200, interval=3600)
-        r = self._call(mock_fetch, rates=rates, month="jan")
+        r = self._call(mock_fetch, rates=rates, month="jan", lookback=2000)
         assert r.get("success") is True
         assert r["filters"]["month"]["label"] == "Jan"
+        outside = self._call(mock_fetch, rates=rates, month="jan", lookback=1000)
+        assert outside["error_code"] == "temporal_insufficient_data"
 
     @_apply_analyze_patches
     def test_filter_time_range(self, mock_fetch, *_):
