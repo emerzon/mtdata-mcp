@@ -82,6 +82,7 @@ from ...utils.mt5_enums import symbol_trade_mode_name
 from ...utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
+    positive_quote_value,
     resolve_quote_tick,
     tick_epoch,
     tick_value,
@@ -132,12 +133,10 @@ def _market_scan_float(value: Any) -> Optional[float]:
 
 def _market_scan_bar_int(value: Any) -> Optional[int]:
     try:
-        out = int(value)
-    except Exception:
+        out = exact_integer(value)
+    except ValueError:
         return None
-    if isinstance(value, bool) or out < 0 or (not isinstance(value, str) and out != value):
-        return None
-    return out
+    return out if 0 <= out < 2**63 else None
 
 def _market_scan_round(value: Optional[float], digits: Optional[int] = 6) -> Optional[float]:
     if value is None or digits is None:
@@ -145,7 +144,9 @@ def _market_scan_round(value: Optional[float], digits: Optional[int] = 6) -> Opt
     return round(float(value), max(0, int(digits)))
 
 
-def _scan_return_pct(price: float, previous: float) -> Optional[float]:
+def _scan_return_pct(price: Optional[float], previous: Optional[float]) -> Optional[float]:
+    if price is None or previous is None or price <= 0 or previous <= 0:
+        return None
     base = Decimal(str(previous))
     return _market_scan_float((Decimal(str(price)) - base) * 100 / base)
 
@@ -581,30 +582,43 @@ def _market_scan_completed_rates(
         return None
     return rates
 
+def _scan_bar_price(bar: Any, field: str) -> Optional[float]:
+    """Use a price only if it agrees with the candle bounds supplied by MT5."""
+    price = positive_quote_value(tick_value(bar, field))
+    if price is None:
+        return None
+    for key in ("low", "high"):
+        raw = tick_value(bar, key)
+        if raw is None:
+            continue
+        bound = positive_quote_value(raw)
+        if bound is None or (price < bound if key == "low" else price > bound):
+            return None
+    return price
+
+
 def _project_market_scan_completed_bars(
     symbol: Any,
     timeframe: str,
     latest_bar: Any,
     previous_bar: Any,
 ) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
-    open_price = _market_scan_float(latest_bar["open"])
-    close_price = _market_scan_float(latest_bar["close"])
-    previous_close = _market_scan_float(previous_bar["close"])
-    if open_price is None or close_price is None:
-        return None, "Completed bar is missing open/close prices."
-    if previous_close is None:
-        return None, "Previous completed bar is missing its close price."
-    if previous_close == 0:
-        return None, "Previous completed bar close price is zero."
-
+    # Each ranking needs different observations. A bad open invalidates the
+    # gap, for example, but does not erase an observed tick count or close.
+    open_price = _scan_bar_price(latest_bar, "open")
+    close_price = _scan_bar_price(latest_bar, "close")
+    previous_close = _scan_bar_price(previous_bar, "close")
     digits = symbol_price_digits_optional(symbol)
-    bar_time = _market_scan_float(latest_bar["time"])
+    bar_time = _market_scan_float(tick_value(latest_bar, "time"))
+    stamp = _scan_timestamp(bar_time) if bar_time is not None and bar_time >= 0 else None
+    if not stamp:
+        return None, "Completed bar is missing a valid timestamp."
     row = _market_scan_base_row(symbol)
     row.update(
         {
             "timeframe": timeframe,
             "data_source": f"{timeframe}_bars",
-            "time": _scan_timestamp(bar_time) if bar_time is not None else None,
+            "time": stamp,
             **_market_scan_bar_freshness_fields(
                 bar_time,
                 timeframe=timeframe,
@@ -1121,9 +1135,9 @@ def _namespace_market_scan_quote_freshness(row: Dict[str, Any]) -> None:
     row["price_freshness"] = row.get("bar_freshness")
 
 def _attach_market_scan_live_change(row: Dict[str, Any]) -> None:
-    previous_close = _market_scan_float(row.get("previous_close"))
-    live_mid = _market_scan_float(row.get("mid"))
-    if previous_close is None or previous_close == 0.0 or live_mid is None:
+    previous_close = positive_quote_value(row.get("previous_close"))
+    live_mid = positive_quote_value(row.get("mid"))
+    if previous_close is None or live_mid is None:
         return
     row["live_price_change_pct"] = _scan_return_pct(live_mid, previous_close)
     row["live_price_change_basis"] = (
@@ -1671,14 +1685,14 @@ def _build_market_scan_signal_row(
 
     close_values: List[float] = []
     for bar in rates:
-        close_value = _market_scan_float(bar["close"])
+        close_value = _scan_bar_price(bar, "close")
         if close_value is None:
             # Restart after an unobserved close; neither indicator may bridge it.
             close_values.clear()
         else:
             close_values.append(close_value)
 
-    close_price = _market_scan_float(rates[-1]["close"])
+    close_price = row["close"]
     sma_value = None
     if include_sma and len(close_values) >= max(1, int(sma_period)):
         sma_window = close_values[-int(sma_period):]
@@ -1751,7 +1765,7 @@ def _market_scan_missing_required_metric(
         requirements.append(("sma_value", f"Not enough history to compute SMA({int(sma_period)})."))
 
     for key, message in requirements:
-        if row.get(key) is None:
+        if _market_scan_float(row.get(key)) is None:
             return message
     return None
 
@@ -2292,7 +2306,12 @@ def symbols_top_markets(  # noqa: C901
                             "live_price_change",
                             "abs_live_price_change",
                         }:
-                            price_change_rows.append(dict(combined_bar_row))
+                            if rank_kind in {"live_price_change", "abs_live_price_change"} or (
+                                _market_scan_float(combined_bar_row.get("price_change_pct")) is not None
+                            ):
+                                price_change_rows.append(dict(combined_bar_row))
+                            else:
+                                _record_issue("price_change", symbol_name, "Completed price change is unavailable.")
 
             scanned_symbol_count = 0
             scan_budget_exhausted = False

@@ -201,6 +201,49 @@ def test_unobserved_tick_counts_do_not_enter_volume_rankings(monkeypatch, scan_p
     assert top(rank_by="price_change", universe="visible")["available_count"] == 2
 
 
+@pytest.mark.parametrize("invalid", [None, False, -1, 0, float("inf"), 120])
+@pytest.mark.parametrize("index", [-1, -2])
+def test_unverified_closes_are_excluded_only_from_dependent_metrics(monkeypatch, scan_prices, invalid, index):
+    def history(name, **kwargs):
+        bars = _make_bars(scan_prices[name])
+        if name == "AAA":
+            bars[index].update(close=invalid, low=90, high=110)
+        return bars
+
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", history)
+    result = _get_symbols_top_markets()(rank_by="all", universe="visible")
+    assert result["available_counts"]["highest_tick_volume"] == 2
+    assert result["available_counts"]["highest_price_change_pct"] == 1
+    assert set(result["evaluation_failures"]) == {"price_change"}
+    assert result["ranking_complete"] is False
+    movers = _get_market_scan()(symbols="AAA,BBB")
+    assert [row["symbol"] for row in movers["data"]] == ["BBB"]
+    assert movers["failed_symbols"][0]["symbol"] == "AAA"
+
+
+def test_missing_open_does_not_erase_returns_or_fabricate_a_gap(monkeypatch, scan_prices):
+    bars = _make_bars([100, 104])
+    bars[-1].pop("open")
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", lambda *args, **kw: bars)
+    assert _get_market_scan()(symbols="AAA")["data"][0]["price_change_pct"] == 4
+    result = _get_market_scan()(symbols="AAA", preset="gap_down")
+    assert not result["success"] and "Gap" in result["failed_symbols"][0]["reason"]
+
+
+@pytest.mark.parametrize("bad", [{"close": 0}, {"low": 105}, {"high": 98}, {"close": -1}, {}])
+def test_scan_indicators_never_bridge_invalid_observations(monkeypatch, scan_prices, bad):
+    bars = _make_bars([100, 101, 102, 103, 104])
+    if bad:
+        bars[2].update(bad)
+    else:
+        bars[2].pop("close")
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", lambda *args, **kw: bars)
+    result = _get_market_scan()(symbols="BBB", detail="full", rsi_length=2, sma_period=3)
+    row = result["data"][0]
+    assert row["rsi"] is row["sma_value"] is None
+    assert row["price_change_pct"] == pytest.approx(100 / 103, abs=1e-6)
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):
