@@ -25,6 +25,7 @@ from .engine_common import (
     _mapping,
     _rates,
 )
+from .tail_risk import empirical_loss_tail
 
 
 def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -671,13 +672,10 @@ def decompose_portfolio_risk(  # noqa: C901
         base_pnl = (scenario_simple_returns * base_sensitivity_vec).sum(axis=1)
         scenario_details[horizon] = pnl
         for confidence in request.confidence:
-            cutoff = float(np.quantile(pnl, 1.0 - confidence))
-            tail = pnl <= cutoff
-            es_components = -np.mean(component_pnl[tail], axis=0) if np.any(tail) else np.zeros(len(sensitivity_vec))
-            base_cutoff = float(np.quantile(base_pnl, 1.0 - confidence))
-            base_tail = base_pnl <= base_cutoff
-            base_es = float(max(0.0, -np.mean(base_pnl[base_tail]))) if np.any(base_tail) else None
-            after_es = float(max(0.0, -np.mean(pnl[tail]))) if np.any(tail) else None
+            cutoff, after_es, tail_weights = empirical_loss_tail(pnl, confidence)
+            es_components = -(tail_weights @ component_pnl)
+            if proposed_modeled:
+                _, base_es, _ = empirical_loss_tail(base_pnl, confidence)
             var_value = float(max(0.0, -cutoff))
             component_rows = [
                 {
@@ -717,11 +715,7 @@ def decompose_portfolio_risk(  # noqa: C901
                 **(
                     {
                         "before_cvar": base_es,
-                        "incremental_cvar": (
-                            after_es - base_es
-                            if after_es is not None and base_es is not None
-                            else None
-                        ),
+                        "incremental_cvar": after_es - base_es,
                     }
                     if proposed_modeled
                     else {}

@@ -876,24 +876,17 @@ def _empirical_min_observations_for_confidence(confidence: float) -> int:
     return max(2, int(math.ceil(required)))
 
 
-def _historical_tail_observations(n: int, confidence: float) -> int:
-    if n <= 0:
-        return 0
-    alpha = 1.0 - float(confidence)
-    index = max(0, min(n - 1, int(math.floor(alpha * (n - 1)))))
-    return index + 1
-
-
 def _historical_var_cvar_tail(
     pnl_values: List[float], confidence: float
 ) -> tuple[float, float, float]:
     import numpy as np
 
-    ordered = np.asarray([float(value) for value in pnl_values], dtype=float)
-    if ordered.size == 0:
+    from mtdata.analytics.tail_risk import empirical_loss_tail
+
+    if len(pnl_values) == 0:
         return 0.0, 0.0, 0.0
-    weights = np.full(ordered.size, 1.0 / float(ordered.size), dtype=float)
-    return _weighted_empirical_var_cvar_tail(ordered, weights, confidence)
+    threshold, cvar, _ = empirical_loss_tail(np.asarray(pnl_values), confidence)
+    return max(0.0, -threshold), cvar, threshold
 
 
 def _weighted_empirical_var_cvar_tail(
@@ -3977,9 +3970,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     ewma_effective_observations: Optional[float] = None
     ewma_effective_tail_observations: Optional[float] = None
     if method_value == "historical":
-        tail_observations = _historical_tail_observations(
-            len(pnl_values), confidence_value
-        )
         historical_effective_tail_observations = float(
             len(pnl_values) * (1.0 - confidence_value)
         )

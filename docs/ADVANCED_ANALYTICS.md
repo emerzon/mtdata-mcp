@@ -216,6 +216,9 @@ methods resample historical windows (`scenario_generation` is
 not the empirical-quantile `historical` method on `trade_var_cvar_calculate`.
 Multi-bar log-return paths are converted to compounded simple returns before
 they are applied to account-currency position sensitivities.
+At 95% confidence, CVaR averages the worst 5% of simulated outcomes. When
+several scenarios tie at the cutoff, they share the remaining weight equally.
+This keeps component contributions independent of scenario order.
 
 When `proposed_trade` is supplied, its symbol is resolved against the broker
 catalog and its volume is validated against that symbol's minimum, maximum, and
