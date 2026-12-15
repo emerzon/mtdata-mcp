@@ -40,11 +40,29 @@ def test_same_symbol_proposal_uses_one_resolved_snapshot(portfolio):
     assert portfolio.order_calc_margin.call_args.args[3] == price
 
 
-def test_bad_pricing_response_cannot_result_in_zero_risk(portfolio):
-    portfolio.order_calc_profit.side_effect = None
-    portfolio.order_calc_profit.return_value = np.nan
+@pytest.mark.parametrize("responses", [
+    [np.nan, np.nan], [0, 0], [True, -1], [-1, 1], [1e-40, -2e-40],
+])
+def test_bad_pricing_response_cannot_result_in_zero_risk(portfolio, responses):
+    portfolio.order_calc_profit.side_effect = responses
     result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
     assert result["error_code"] == "portfolio_pricing_incomplete"
+
+
+def test_unobserved_position_size_is_not_one_lot(portfolio):
+    portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": True}]
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    assert result["error_code"] == "portfolio_pricing_incomplete"
+    portfolio.order_calc_profit.assert_not_called()
+
+
+def test_large_symmetric_sell_sensitivity_is_finite_and_negative(portfolio):
+    portfolio.order_calc_profit.side_effect = [-1e304, 1e304]
+    value, error = portfolio_risk._position_sensitivity(
+        portfolio, {"symbol": "EURUSD", "type": 1, "volume": 1.0}, {"bid": 1.1},
+    )
+    assert error is None
+    assert value == pytest.approx(-1e308)
 
 
 @pytest.mark.parametrize("method", ["filtered_historical", "bootstrap_historical"])

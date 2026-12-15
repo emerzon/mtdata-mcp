@@ -12,6 +12,7 @@ import pandas as pd
 from mtdata.analytics.requests import PortfolioRiskDecomposeRequest
 
 from ..core.trading.validation import snapshot_unavailable_error
+from ..utils.coercion import finite_real
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.quote import (
     enforce_quote_execution_readiness,
@@ -72,13 +73,10 @@ def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Di
         freshness["positions"] = position_count
         freshness["quote_time"] = format_epoch_utc(quote_epoch)
         freshness.update(quote_source)
-        try:
-            bid = float(tick_value(tick, "bid") or 0.0)
-            ask = float(tick_value(tick, "ask") or 0.0)
-        except (TypeError, ValueError):
-            bid = ask = 0.0
-        freshness["bid"] = bid if math.isfinite(bid) and bid > 0 else None
-        freshness["ask"] = ask if math.isfinite(ask) and ask > 0 else None
+        bid = finite_real(tick_value(tick, "bid"))
+        ask = finite_real(tick_value(tick, "ask"))
+        freshness["bid"] = bid if bid is not None and bid > 0 else None
+        freshness["ask"] = ask if ask is not None and ask > 0 else None
         enforce_quote_execution_readiness(
             freshness,
             bid=bid,
@@ -212,26 +210,32 @@ def _position_sensitivity(
 ) -> Tuple[Optional[float], Optional[str]]:
     try:
         symbol = str(row.get("symbol") or "")
-        volume = float(row.get("volume") or 0.0)
+        volume = finite_real(row.get("volume"))
         side = _position_side(row, gateway)
         if side is None:
             return None, f"unknown position side: {row.get('type')!r}"
-        price = float(mark.get("bid" if side == "sell" else "ask") or 0.0)
-        if not symbol or not math.isfinite(volume) or volume <= 0 or price <= 0:
+        price = finite_real(mark.get("bid" if side == "sell" else "ask"))
+        if not symbol or volume is None or volume <= 0 or price is None or price <= 0:
             return None, "missing symbol, volume, or mark price"
         action = getattr(gateway, "ORDER_TYPE_BUY", 0) if side == "buy" else getattr(gateway, "ORDER_TYPE_SELL", 1)
-        up = gateway.order_calc_profit(action, symbol, volume, price, price * 1.0001)
-        down = gateway.order_calc_profit(action, symbol, volume, price, price * 0.9999)
+        upper, lower = price * 1.0001, price * 0.9999
+        if not math.isfinite(upper) or not 0 < lower < price < upper:
+            return None, "mark cannot support a two-sided price shock"
+        up = finite_real(gateway.order_calc_profit(action, symbol, volume, price, upper))
+        down = finite_real(gateway.order_calc_profit(action, symbol, volume, price, lower))
         if up is None or down is None:
             return None, "order_calc_profit unavailable"
-        up_sens = float(up) / 0.0001
-        down_sens = float(down) / -0.0001
+        direction = 1 if side == "buy" else -1
+        if direction * up <= 0 or direction * down >= 0:
+            return None, "P&L response does not confirm the position direction"
+        up_sens = up / 0.0001
+        down_sens = down / -0.0001
         if not math.isfinite(up_sens) or not math.isfinite(down_sens):
             return None, "non-finite P&L response"
-        scale = max(abs(up_sens), abs(down_sens), 1e-12)
+        scale = max(abs(up_sens), abs(down_sens))
         if abs(up_sens - down_sens) / scale > 0.05:
             return None, "nonlinear or asymmetric P&L response"
-        return float((up_sens + down_sens) / 2.0), None
+        return up_sens + (down_sens - up_sens) / 2, None
     except Exception as exc:
         return None, str(exc)
 
