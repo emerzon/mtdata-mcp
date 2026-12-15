@@ -4457,10 +4457,11 @@ def test_relative_strength_reports_factor_alignment_empty_reason() -> None:
         "insufficient_factor_alignment": 2
     }
     assert result["empty_reason_details"] == {
-        "maximum_aligned_observations": 28,
+        # The first shared close has different previous closes.
+        "maximum_aligned_observations": 27,
         "required_aligned_observations": 60,
     }
-    assert "28 aligned observations" in result["message"]
+    assert "27 aligned observations" in result["message"]
     assert "60 are required" in result["message"]
     assert "quote/volume" not in result["message"]
     assert "--volatility-lookback" in result["remediation"]

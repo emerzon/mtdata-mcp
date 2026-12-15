@@ -26,7 +26,7 @@ from ..utils.quote import (
 )
 from ..utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
 from .engine_common import (
-    _log_close_returns,
+    _interval_log_returns,
     _mapping,
     _parse_time,
     _rates,
@@ -553,9 +553,9 @@ def rank_relative_strength(  # noqa: C901
         factor_histories[benchmark_symbol] = histories[benchmark_symbol]
     return_frames = []
     for symbol, bars in factor_histories.items():
-        return_frames.append(_log_close_returns(bars, name=symbol))
+        return_frames.append(_interval_log_returns(bars, name=symbol))
     returns = (
-        pd.concat(return_frames, axis=1, join="outer")
+        pd.concat(return_frames, axis=1, join="outer").sort_index()
         if return_frames
         else pd.DataFrame()
     )
@@ -565,19 +565,18 @@ def rank_relative_strength(  # noqa: C901
     required_alignment = max(request.volatility_lookback, max(request.horizons))
     stability_parts: Dict[int, Dict[int, Dict[str, float]]] = {offset: {h: {} for h in request.horizons} for offset in (0, 5, 10)}
     for symbol, bars in scoring_histories.items():
-        own = _log_close_returns(bars).dropna()
+        own = returns[symbol]
         factor = explicit_factor if explicit_factor is not None else returns.drop(columns=[symbol], errors="ignore").mean(axis=1, skipna=True)
         aligned = pd.concat([own.rename("own"), factor.rename("factor")], axis=1, join="inner").dropna()
         symbol_window = dict(history_windows[symbol])
         if not aligned.empty:
-            aligned_epoch_windows[symbol] = (
-                float(aligned.index[0]),
-                float(aligned.index[-1]),
-            )
+            first_epoch = float(aligned.index[0][1])
+            last_epoch = float(aligned.index[-1][1])
+            aligned_epoch_windows[symbol] = (first_epoch, last_epoch)
             symbol_window.update(
                 {
-                    "aligned_start": format_epoch_utc(float(aligned.index[0])),
-                    "aligned_end": format_epoch_utc(float(aligned.index[-1])),
+                    "aligned_start": format_epoch_utc(first_epoch),
+                    "aligned_end": format_epoch_utc(last_epoch),
                     "aligned_observations": int(len(aligned)),
                 }
             )

@@ -177,6 +177,20 @@ def test_short_factor_overlap_cannot_pass_as_long_momentum():
     assert result["empty_reason_details"]["required_aligned_observations"] == 80
 
 
+@pytest.mark.parametrize("benchmark", [None, "GBPUSD"])
+def test_strength_factor_matches_return_start_and_end_across_market_gaps(benchmark):
+    gateway = HistoricalGateway()
+    gateway.frames["GBPUSD"] = gateway.frames["GBPUSD"].drop(index=215)
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="EURUSD,GBPUSD", benchmark=benchmark, as_of="2025-01-15T12:00:00Z", detail="full",
+    ), gateway)
+    row = next(item for item in result["rankings"] if item["symbol"] == "EURUSD")
+    assert row["data_window"]["aligned_observations"] == 132
+    prices = gateway.frames["EURUSD"]["close"]
+    expected = np.log(prices.loc[214] / prices.loc[212]) + np.log(prices.loc[219] / prices.loc[216])
+    assert row["raw_momentum"]["5"] == pytest.approx(expected)
+
+
 def test_stale_benchmark_prevents_pairwise_ranking():
     gateway = HistoricalGateway()
     gateway.frames["GBPUSD"] = gateway.frames["GBPUSD"].iloc[:215]
