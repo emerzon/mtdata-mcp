@@ -1394,18 +1394,10 @@ def _execute_single_close(  # noqa: C901
         }
     is_buy_position = position_side == "BUY"
 
-    if requested_volume is not None:
-        try:
-            close_volume = float(requested_volume)
-        except (TypeError, ValueError):
-            close_volume = float("nan")
-    else:
-        close_volume = validation._safe_float_attr(
-            position,
-            "volume",
-            default=float("nan"),
-        )
-    if not math.isfinite(close_volume) or close_volume <= 0:
+    close_volume = positive_quote_value(
+        requested_volume if requested_volume is not None else getattr(position, "volume", None)
+    )
+    if close_volume is None:
         return {
             "ticket": position.ticket,
             "error": f"Position has invalid volume ({getattr(position, 'volume', None)}) for close operation.",
@@ -1670,8 +1662,8 @@ def _close_position_preview_row(position: Any, mt5: Any) -> Dict[str, Any]:
             "ticket": getattr(position, "ticket", None),
             "symbol": getattr(position, "symbol", None),
             "side": validation._resolve_position_side(position, mt5),
-            "volume": getattr(position, "volume", None),
-            "profit": getattr(position, "profit", None),
+            "volume": positive_quote_value(getattr(position, "volume", None)),
+            "profit": validation._safe_float_attr(position, "profit", None),
             "price_open": getattr(position, "price_open", None),
             "price_current": getattr(position, "price_current", None),
             "sl": getattr(position, "sl", None),
@@ -1707,17 +1699,22 @@ def _close_positions_dry_run_preview(
     live_ready = bool(rows) and all(
         row.get("quote_context", {}).get("usable_for_live_trading") is True for row in rows
     )
-    total_volume = 0.0
-    total_profit = 0.0
-    for position in positions:
+    def complete_total(field: str, digits: int) -> Optional[float]:
+        if not rows or any(field not in row for row in rows):
+            return None
         try:
-            total_volume += float(getattr(position, "volume", 0.0) or 0.0)
-        except Exception:
-            pass
-        try:
-            total_profit += float(getattr(position, "profit", 0.0) or 0.0)
-        except Exception:
-            pass
+            return round(math.fsum(row[field] for row in rows), digits)
+        except OverflowError:
+            return None
+
+    total_volume = complete_total("volume", 8)
+    blockers = []
+    if not live_ready:
+        blockers.append("market_not_live_ready")
+    if total_volume is None:
+        blockers.append("invalid_position_volume")
+    if any(not row.get("side") for row in rows):
+        blockers.append("unknown_position_side")
     filters: Dict[str, Any] = {}
     if symbol not in (None, ""):
         filters["symbol"] = symbol
@@ -1732,10 +1729,10 @@ def _close_positions_dry_run_preview(
     if close_priority not in (None, ""):
         filters["close_priority"] = close_priority
     preview = {
-        "success": live_ready,
+        "success": not blockers,
         "dry_run": True,
         "actionability": "preview_only",
-        "preview_ok": live_ready,
+        "preview_ok": not blockers,
         "market_readiness": {
             "symbols_checked": len(quote_contexts),
             "usable_for_live_trading": live_ready,
@@ -1746,17 +1743,20 @@ def _close_positions_dry_run_preview(
         },
         "matched_count": len(rows),
         "matched_positions": rows,
-        "total_volume": round(total_volume, 8),
-        "total_profit": round(total_profit, 2),
+        "total_volume": total_volume,
+        "total_profit": complete_total("profit", 2),
         "filters_applied": filters,
         "would_send_orders": len(rows),
     }
-    if not live_ready:
+    if blockers:
         preview.update(
             {
                 "error_code": "preview_blocked",
-                "error": "One or more position quotes are not live-ready.",
-                "blockers": ["market_not_live_ready"],
+                "error": (
+                    "One or more position quotes are not live-ready." if not live_ready
+                    else "One or more positions lack a valid close volume or side."
+                ),
+                "blockers": blockers,
             }
         )
     return comments._attach_comment_preview_metadata(
@@ -2299,7 +2299,7 @@ def _resolve_close_dry_run_target(  # noqa: C901
             return {"error": f"Position {ticket} does not match profit_only=true"}
         if loss_only and position_profit >= 0.0:
             return {"error": f"Position {ticket} does not match loss_only=true"}
-        position_volume = validation._safe_float_attr(position, "volume") or None
+        position_volume = positive_quote_value(getattr(position, "volume", None))
         if volume is not None:
             symbol_info = mt5.symbol_info(getattr(position, "symbol", ""))
             if symbol_info is None:

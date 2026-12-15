@@ -102,3 +102,24 @@ def test_preview_checks_each_symbol_once_and_preserves_single_ticket_veto(broker
     single = execution._resolve_close_dry_run_target(ticket=7, gateway=broker)
     assert single["success"] is single["preview_ok"] is False
     assert single["error_code"] == "preview_blocked"
+
+
+@pytest.mark.parametrize("bad", [True, None, float("nan"), float("inf"), "missing"])
+def test_preview_never_totals_partial_observations(broker, bad):
+    broker.positions_get.return_value = [_target(), _target(ticket=8, profit=bad)]
+    preview = execution._close_positions(dry_run=True, gateway=broker)
+    assert preview["total_profit"] is None and preview["total_volume"] == .2
+    assert "profit" not in preview["matched_positions"][1]
+    broker.positions_get.return_value = [_target(), _target(ticket=8, profit=-5., volume=bad)]
+    preview = execution._close_positions(dry_run=True, gateway=broker)
+    assert preview["total_profit"] == 0. and preview["total_volume"] is None
+    assert preview["preview_ok"] is False and "invalid_position_volume" in preview["blockers"]
+    broker.order_send.assert_not_called()
+
+
+@pytest.mark.parametrize("changes", [{"volume": -1.}, {"volume": 0.}, {"type": None}, {"symbol": None}])
+def test_invalid_position_blocks_preview_even_with_other_ready_rows(broker, changes):
+    broker.positions_get.return_value = [_target(), _target(ticket=8, **changes)]
+    preview = execution._close_positions(dry_run=True, gateway=broker)
+    assert preview["success"] is preview["preview_ok"] is False
+    broker.order_send.assert_not_called()
