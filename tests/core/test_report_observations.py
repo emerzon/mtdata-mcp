@@ -1,8 +1,13 @@
 import pytest
 
 from mtdata.core.report.requests import ReportGenerateRequest
-from mtdata.core.report.use_cases import _resolve_report_section_plan
+from mtdata.core.report.use_cases import (
+    _build_sections_status,
+    _resolve_report_section_plan,
+)
 from mtdata.core.report.utils import (
+    adapt_forecast_payload_for_report,
+    extract_report_forecast_values,
     has_complete_forecast_backtest_coverage,
     pick_best_forecast_method,
 )
@@ -110,3 +115,26 @@ def test_forecast_only_plan_can_execute_a_required_accuracy_check():
     plan = _resolve_report_section_plan("basic", include_sections="forecast", require_forecast_backtest=True)
     assert plan["execution"] == ["backtest", "forecast"]
     assert plan["selected"] == ["forecast"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"forecast_price": [1, None, 3]}, {"forecast": [{"value": 1}, {"value": float("nan")}]},
+    {"forecast_series": [1, True]}, {"forecast": [1, 2], "horizon": 3},
+    {"forecast_price": [1, 2], "success": False}, {"forecast_price": [1, 2], "status": "partial"},
+])
+def test_reports_do_not_compress_missing_steps_or_recover_failed_paths_from_summaries(bad):
+    payload = {**bad, "forecast_summary": {"first": 1, "last": 3}, "forecast_vs_last_price": {"direction": "up"}}
+    assert extract_report_forecast_values(payload) == []
+    assert _build_sections_status({"forecast": payload})["sections"]["forecast"] == "error"
+    adapted = adapt_forecast_payload_for_report(payload)
+    assert "error" in adapted
+    assert "forecast_vs_last_price" not in adapted
+
+
+def test_report_uses_the_requested_return_quantity_and_preserves_scalar_volatility():
+    rows = [{"return": 0.2, "price": 101}, {"return": -0.1, "price": 100}]
+    assert extract_report_forecast_values({"quantity": "return", "forecast": rows}) == [0.2, -0.1]
+    assert extract_report_forecast_values({
+        "forecast_summary_mode": "scalar_volatility_estimate", "horizon": 12,
+        "forecast": [{"volatility_per_bar": 0.01, "horizon_steps": 12}],
+    }) == [0.01]

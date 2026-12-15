@@ -152,6 +152,8 @@ def current_only_section_omission(
 
 
 _REPORT_FORECAST_FIELDS = (
+    "horizon",
+    "forecast_summary_mode",
     "forecast",
     "forecast_summary",
     "forecast_price",
@@ -196,55 +198,42 @@ _REPORT_FORECAST_FIELDS = (
 
 
 def extract_report_forecast_values(payload: Any) -> List[float]:
-    """Extract finite forecast values from legacy or canonical forecast payloads."""
-    if not isinstance(payload, dict):
+    """Read one complete series without shifting steps around missing values."""
+    if not isinstance(payload, dict) or payload.get("success") is False or payload.get("error"):
         return []
-
-    values: List[float] = []
-
-    def _append(value: Any) -> None:
-        if isinstance(value, list):
-            for item in value:
-                _append(item)
-            return
-        if isinstance(value, dict):
-            for key in (
-                "value",
-                "forecast_price",
-                "forecast_return",
-                "volatility",
-                "volatility_per_bar",
-            ):
-                if key in value:
-                    _append(value.get(key))
-                    return
-            return
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            return
-        if math.isfinite(numeric):
-            values.append(numeric)
-
-    for key in (
-        "forecast_price",
-        "forecast_return",
-        "forecast_series",
-        "forecast",
-        "volatility_per_bar",
-        "volatility_annualized",
-        "volatility_horizon",
-        "volatility_horizon_annualized",
-    ):
-        if key in payload:
-            _append(payload.get(key))
-        if values:
-            return values
-
-    summary = payload.get("forecast_summary")
-    if isinstance(summary, dict):
-        _append(summary.get("first"))
-        _append(summary.get("last"))
+    if payload.get("status") in ("failed", "error", "partial"):
+        return []
+    series_keys = ("forecast_price", "forecast_return", "forecast_series", "forecast")
+    row_keys = ("value", "forecast_price", "forecast_return", "price", "return", "volatility",
+                "volatility_per_bar", "volatility_horizon")
+    if payload.get("quantity") == "return":
+        series_keys = ("forecast_return", "forecast_price", "forecast_series", "forecast")
+        row_keys = ("return", "forecast_return", "value")
+    key = next((name for name in series_keys if payload.get(name) is not None), None)
+    if key is None:
+        for name in ("volatility_per_bar", "volatility_annualized", "volatility_horizon",
+                     "volatility_horizon_annualized"):
+            if payload.get(name) is not None:
+                value = _report_number(payload[name])
+                return [value] if value is not None and value >= 0 else []
+        summary = payload.get("forecast_summary")
+        if not isinstance(summary, dict):
+            return []
+        rows = [summary.get("first"), summary.get("last")]
+    else:
+        raw = payload[key]
+        rows = raw if isinstance(raw, list) else [raw]
+        if payload.get("horizon") is not None and payload.get("forecast_summary_mode") != "scalar_volatility_estimate":
+            if _report_number(payload["horizon"]) != len(rows):
+                return []
+    values = []
+    for row in rows:
+        if isinstance(row, dict):
+            row = next((row[k] for k in row_keys if k in row), None)
+        number = _report_number(row)
+        if number is None:
+            return []
+        values.append(number)
     return values
 
 
@@ -256,7 +245,10 @@ def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]
         if payload.get(key) not in (None, "", [], {})
     }
     if not extract_report_forecast_values(payload):
-        out["error"] = "Forecast result did not contain any finite forecast values."
+        return {
+            "error": payload.get("error") or "Forecast result did not contain a complete finite forecast.",
+            **{key: out[key] for key in ("horizon", "data_window", "warnings") if key in out},
+        }
     return out
 
 

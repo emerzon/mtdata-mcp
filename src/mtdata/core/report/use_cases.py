@@ -2402,42 +2402,31 @@ def run_report_generate(  # noqa: C901
 
             try:
                 fc = rep.get("sections", {}).get("forecast", {})
-                forecast_section_failed = isinstance(fc, dict) and (
-                    fc.get("success") is False or fc.get("error") not in (None, "")
-                )
-                if (
-                    isinstance(fc, dict)
-                    and "method" in fc
-                    and not forecast_section_failed
-                ):
+                nums = extract_report_forecast_values(fc)
+                if isinstance(fc, dict) and "method" in fc and nums:
                     method_name = str(fc.get("method"))
                     forecast_line = f"forecast={method_name}"
                     forecast_summary: Dict[str, Any] = {"method": method_name}
                     last_price_source = fc.get("last_price_source")
                     if last_price_source not in (None, ""):
                         forecast_summary["last_price_source"] = last_price_source
-                    nums = extract_report_forecast_values(fc)
-                    if nums:
-                        first = nums[0]
-                        span = max(nums) - min(nums)
-                        tol = max(1e-9, abs(first) * 1e-6)
-                        if len(nums) >= 3 and span <= tol:
-                            forecast_line += " (flat)"
-                            forecast_summary["flat"] = True
-                            append_diagnostic_warning(
-                                rep,
-                                "Selected forecast appears degenerate (near-constant values across horizon).",
-                            )
-                        forecast_summary.update(
-                            {
-                                "horizon": int(fc.get("horizon") or len(nums)),
-                                "first": nums[0],
-                                "last": nums[-1],
-                                "terminal_value": nums[-1],
-                                "min": min(nums),
-                                "max": max(nums),
-                            }
+                    first = nums[0]
+                    span = max(nums) - min(nums)
+                    tol = max(1e-9, abs(first) * 1e-6)
+                    if len(nums) >= 3 and span <= tol:
+                        forecast_line += " (flat)"
+                        forecast_summary["flat"] = True
+                        append_diagnostic_warning(
+                            rep,
+                            "Selected forecast appears degenerate (near-constant values across horizon).",
                         )
+                    forecast_summary.update(first=first, last=nums[-1], terminal_value=nums[-1])
+                    if any(fc.get(key) is not None for key in (
+                        "forecast_price", "forecast_return", "forecast_series", "forecast",
+                    )) and fc.get("forecast_summary_mode") != "scalar_volatility_estimate":
+                        forecast_summary.update(horizon=len(nums), min=min(nums), max=max(nums))
+                    elif fc.get("horizon") is not None:
+                        forecast_summary["horizon"] = fc["horizon"]
                     direction_context = fc.get("forecast_vs_last_price")
                     if isinstance(direction_context, dict):
                         for key in (
