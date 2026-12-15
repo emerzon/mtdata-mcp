@@ -269,7 +269,10 @@ def fetch_tick_frame(
     retry: bool = True,
 ) -> Tuple[pd.DataFrame, bool]:
     """Return validated, chronological ticks for analytics engines."""
-    requested_limit = int(max_ticks)
+    try:
+        requested_limit = exact_integer(max_ticks)
+    except ValueError as exc:
+        raise ValueError("max_ticks must be a whole number.") from exc
     if requested_limit <= 0:
         raise ValueError("max_ticks must be greater than 0.")
     start, end = as_utc(start), as_utc(end)

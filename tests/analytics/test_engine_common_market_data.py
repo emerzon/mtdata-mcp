@@ -171,3 +171,12 @@ def test_analysis_tick_frame_encloses_provider_seconds_and_clips_mixed_utc_bound
     assert calls == [(datetime(2025, 1, 1, tzinfo=timezone.utc), datetime(2025, 1, 1, second=1, tzinfo=timezone.utc))]
     assert not truncated
     assert frame["epoch"].tolist() == [1735689600.101, 1735689600.102]
+
+
+@pytest.mark.parametrize("limit", [True, 2.5, "3.000000000000000001"])
+def test_analysis_tick_frame_rejects_inexact_limits_before_selection(limit):
+    gateway = _AnalysisGateway([], [])
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="max_ticks"):
+        _tick_frame(gateway, "EURUSD.a", now, now, limit)
+    assert not gateway.selection_calls
