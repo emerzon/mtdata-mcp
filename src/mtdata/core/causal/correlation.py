@@ -183,15 +183,14 @@ def _rank_correlation_pairs(
                 skipped["nonfinite"] += 1
                 continue
             corr_f = float(corr)
-            corr_rounded = round(corr_f, 6)
             period_start = _format_sample_time(subset.index[0])
             period_end = _format_sample_time(subset.index[-1])
             rows.append(
                 {
                     "left": left,
                     "right": right,
-                    "correlation": corr_rounded,
-                    "abs_correlation": round(abs(corr_f), 6),
+                    "correlation": corr_f,
+                    "abs_correlation": abs(corr_f),
                     "samples": int(len(subset)),
                     "period_start": period_start,
                     "period_end": period_end,
@@ -278,6 +277,9 @@ def _rank_correlation_pairs(
             str(item["right"]),
         )
     )
+    for row in rows:
+        row["correlation"] = round(row["correlation"], 6)
+        row["abs_correlation"] = round(row["abs_correlation"], 6)
     return rows, pair_overlaps, skipped
 
 
@@ -346,24 +348,9 @@ def _build_correlation_summary(
     if len(rows) <= limit:
         return {}
     indexed_rows = list(enumerate(rows))
-    positive = sorted(
-        [item for item in indexed_rows if float(item[1]["correlation"]) > 0.0],
-        key=lambda item: (
-            -float(item[1]["correlation"]),
-            -int(item[1]["samples"]),
-            str(item[1]["left"]),
-            str(item[1]["right"]),
-        ),
-    )
-    negative = sorted(
-        [item for item in indexed_rows if float(item[1]["correlation"]) < 0.0],
-        key=lambda item: (
-            float(item[1]["correlation"]),
-            -int(item[1]["samples"]),
-            str(item[1]["left"]),
-            str(item[1]["right"]),
-        ),
-    )
+    # Preserve the original full-precision ranking within each sign.
+    positive = [item for item in indexed_rows if item[1]["correlation"] > 0]
+    negative = [item for item in indexed_rows if item[1]["correlation"] < 0]
     return {
         "strongest_absolute": [
             _correlation_highlight_ref(index, row)
