@@ -1799,20 +1799,7 @@ def _denoise_history_context(
 
 
 def _latest_indicator_values_missing(df: pd.DataFrame, columns: List[str]) -> bool:
-    required_columns = _indicator_columns_required_for_completeness(columns)
-    if not required_columns or len(df) <= 0:
-        return False
-    for column in required_columns:
-        if column not in df.columns:
-            return True
-        value = df[column].iloc[-1]
-        try:
-            if pd.isna(value):
-                return True
-        except Exception:
-            if value is None:
-                return True
-    return False
+    return bool(len(df) and (any(c not in df for c in columns) or _indicator_gaps(df.tail(1), columns)))
 
 
 def _apply_stage_denoise(
@@ -1933,57 +1920,39 @@ def _apply_indicator_stage(
     return ti_cols
 
 
-def _indicator_columns_required_for_completeness(columns: List[str]) -> List[str]:
-    """Return indicator columns that must be populated on every output row.
-
-    pandas-ta-classic's Supertrend long and short bands are regime-specific:
-    ``SUPERTl`` is null in short regimes and ``SUPERTs`` is null in long regimes.
-    Those nulls express which band is inactive, rather than a warmup failure.
-    """
-    required: List[str] = []
+def _indicator_gaps(df: pd.DataFrame, columns: List[str]) -> Dict[str, pd.Series]:
+    """Locate missing calculations, excluding intentionally inactive signal legs."""
+    gaps = {}
+    names = {str(column).lower(): column for column in columns if column in df}
     for column in columns:
-        family = str(column or "").split("_", 1)[0].lower()
-        if family in {"supertl", "superts"}:
+        if column not in df:
             continue
-        required.append(column)
-    return required
-
-
-def _indicator_columns_with_missing_values(
-    df: pd.DataFrame,
-    ti_cols: List[str],
-) -> List[str]:
-    missing_cols: List[str] = []
-    for col in _indicator_columns_required_for_completeness(ti_cols):
-        if col not in df.columns:
+        name = str(column).lower()
+        family, _, suffix = name.partition("_")
+        # These bands have a separate continuous indicator. TD Sequential
+        # can legitimately signal neither up nor down on the same candle.
+        if family in {"supertl", "superts", "hilol", "hilos", "qqel", "qqes"} or name.startswith("td_seq_"):
             continue
-        try:
-            if bool(df[col].isna().any()):
-                missing_cols.append(str(col))
-        except Exception:
-            continue
-    return missing_cols
+        missing = df[column].isna()
+        if family in {"psarl", "psars"}:
+            # PSAR has no continuous price column; one side must be present.
+            peer = names.get(f"{'psarl' if family == 'psars' else 'psars'}_{suffix}")
+            if peer is not None:
+                missing &= df[peer].isna()
+        if missing.any():
+            gaps[column] = missing
+    return gaps
 
 
 def _drop_incomplete_indicator_rows(
     df: pd.DataFrame,
     ti_cols: List[str],
 ) -> Tuple[pd.DataFrame, int, List[str]]:
-    required_cols = _indicator_columns_required_for_completeness(ti_cols)
-    existing_cols = [col for col in required_cols if col in df.columns]
-    if not existing_cols or len(df) == 0:
+    gaps = _indicator_gaps(df, ti_cols)
+    if not gaps:
         return df, 0, []
-
-    missing_cols = _indicator_columns_with_missing_values(df, ti_cols)
-    if not missing_cols:
-        return df, 0, []
-
-    missing_mask = df[existing_cols].isna().any(axis=1)
-    dropped_rows = int(missing_mask.sum())
-    if dropped_rows <= 0:
-        return df, 0, []
-
-    return df.loc[~missing_mask].copy(), dropped_rows, missing_cols
+    missing_mask = pd.DataFrame(gaps).any(axis=1)
+    return df.loc[~missing_mask].copy(), int(missing_mask.sum()), list(gaps)
 
 
 def _rebuild_candle_indicator_window(
@@ -2740,7 +2709,7 @@ def fetch_candles(  # noqa: C901
         # If TI requested, check for NaNs and retry once with increased warmup
         if ti_spec and ti_cols:
             try:
-                if _indicator_columns_with_missing_values(df, ti_cols):
+                if _indicator_gaps(df, ti_cols):
                     # Increase warmup and refetch once
                     warmup_bars_retry = max(int(warmup_bars * TI_NAN_WARMUP_FACTOR), warmup_bars + TI_NAN_WARMUP_MIN_ADD)
                     rates_retry, rates_retry_error = _fetch_rates_with_warmup(
