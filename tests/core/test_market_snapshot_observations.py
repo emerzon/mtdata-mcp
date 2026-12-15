@@ -171,3 +171,33 @@ def test_invalid_quote_geometry_does_not_displace_levels_reference(monkeypatch):
     levels = {"current_price": 100, "supports": [{"value": -1}, {"value": 99}, {"value": 106}]}
     result = _compose(monkeypatch, {"quote": {"mid": False, "bid": 111, "ask": 110}, "levels": levels})
     assert result["snapshot"]["nearest_support"] == 99
+
+
+@pytest.mark.parametrize("flags", [
+    {"bars_ago": False}, {"bars_ago": "0.00000000000000001"},
+    {"bars_ago": 0, "is_latest_bar": False}, {"bars_ago": 1, "is_latest_bar": True},
+])
+def test_snapshot_requires_consistent_latest_candle_evidence(flags):
+    assert not snapshot._latest_bar_has_pattern({"highlights": [flags]})
+    assert not snapshot._latest_bar_has_pattern({"latest_bar_has_pattern": False, "data": [{"bars_ago": 0}]})
+    assert not snapshot._latest_bar_has_pattern({"n_patterns": 0, "latest_bar_has_pattern": True})
+
+
+@pytest.mark.parametrize("score", [True, "x", float("inf"), -0.1, 1.01])
+def test_snapshot_rejects_invalid_pattern_confidence_and_window(monkeypatch, score):
+    result = _compose(monkeypatch, {"patterns": {
+        "pattern_confidence": score, "bias": "bullish", "n_patterns": 4, "is_signal": "false",
+        "applied_last_n_bars": 3.5,
+    }})["snapshot"]
+    assert result["pattern_count"] == 4
+    assert not {"latest_pattern_bias", "latest_match_score", "pattern_is_signal", "pattern_window_bars"} & result.keys()
+
+
+def test_snapshot_does_not_recreate_suppressed_window_bias_from_highlights(monkeypatch):
+    result = _compose(monkeypatch, {"patterns": {
+        "pattern_status": "uncertain", "pattern_confidence": .5, "highlights": [{"direction": "bullish"}],
+        "applied_last_n_bars": 3, "effective_window": {"pattern_filter_bars": 2},
+    }})["snapshot"]
+    assert "latest_pattern_bias" not in result
+    assert result["pattern_window_bars"] == 2
+    assert result["latest_match_score"] == .5
