@@ -97,6 +97,7 @@ from .scan import (
     _market_scan_points_per_pip,
     _market_scan_round,
     _quote_staleness_fields,
+    _scan_return_pct,
 )
 
 logger = logging.getLogger("mtdata.core.symbols")
@@ -1246,13 +1247,19 @@ def symbols_describe(  # noqa: C901
                     point=point,
                 )
 
-            price_change_value = _market_scan_float(symbol_data.get("price_change"))
+            price_change_value = _market_scan_float(symbol_data.pop("price_change", None))
+            reported_pct = _market_scan_float(symbol_data.pop("price_change_pct", None))
+            if price_change_value is None:
+                price_change_value = reported_pct
+            # session_close is the prior close. Pairing it with this session's
+            # open would give a backwards return, not a current price change.
             previous_close = positive_quote_value(symbol_data.get("session_close"))
-            if refreshed_price is not None and previous_close is not None:
-                symbol_data["price_change_pct"] = _market_scan_round(
-                    ((refreshed_price - previous_close) / abs(previous_close)) * 100.0,
-                    digits=6,
-                )
+            refreshed_pct = (
+                _scan_return_pct(refreshed_price, previous_close)
+                if refreshed_price is not None and previous_close is not None else None
+            )
+            if refreshed_pct is not None:
+                symbol_data["price_change_pct"] = _market_scan_round(refreshed_pct, digits=6)
                 symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = (
                     "previous_trading_day_close_to_refreshed_quote"
@@ -1280,28 +1287,10 @@ def symbols_describe(  # noqa: C901
                     symbol_data["price_change_reference_as_of"] = (
                         "previous_trading_day_close"
                     )
-                if refreshed_price is not None:
-                    symbol_data["price_change_current_price"] = refreshed_price
-                    symbol_data["price_change_current_price_field"] = refreshed_price_field
                 symbol_data["price_change_period"] = {
                     "start": "previous_trading_day_close",
                     "end": "broker_symbol_snapshot",
                 }
-            elif metadata_epoch is not None or "time" not in available_attrs:
-                session_open = positive_quote_value(symbol_data.get("session_open"))
-                session_close = previous_close
-                if session_open is not None and session_close is not None:
-                    symbol_data["price_change_pct"] = _market_scan_round(
-                        ((session_close - session_open) / abs(session_open)) * 100.0,
-                        digits=6,
-                    )
-                    symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
-                    symbol_data["price_change_basis"] = "session_open_to_session_close"
-                    symbol_data["price_change_reference_price"] = session_open
-                    symbol_data["price_change_current_price"] = session_close
-                    symbol_data["price_change_current_price_field"] = "session_close"
-                    symbol_data["price_change_period"] = "broker_current_session"
-            symbol_data.pop("price_change", None)
             for field in _SYMBOL_DESCRIBE_PRICE_FIELDS:
                 if field in symbol_data:
                     symbol_data[field] = _market_scan_round(symbol_data[field], digits=digits)
