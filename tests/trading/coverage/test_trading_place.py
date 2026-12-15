@@ -1054,7 +1054,7 @@ class TestPlaceMarketOrder:
         )
 
         with patch(
-            "mtdata.core.trading.orders._resolve_open_position",
+            "mtdata.core.trading.orders._resolve_fill_identity",
             return_value=(MagicMock(sl=0.0, tp=0.0), 456, {}),
         ), patch("mtdata.core.trading.orders.trade_guardrails_config") as mock_guard_config:
             mock_guard_config.enabled = False

@@ -306,7 +306,7 @@ def test_protection_writes_stop_on_uncertain_or_final_replies(monkeypatch, reply
     broker = _broker(retcode=reply)
     broker.TRADE_ACTION_SLTP = 6
     broker.positions_get = Mock(return_value=[SimpleNamespace(ticket=7, sl=95., tp=0.)])
-    monkeypatch.setattr(orders, "_resolve_open_position", lambda *a, **kw: (SimpleNamespace(sl=0., tp=0.), 7, {}))
+    monkeypatch.setattr(orders, "_resolve_fill_identity", lambda *a, **kw: (SimpleNamespace(sl=0., tp=0.), 7, {}))
     monkeypatch.setattr(orders._stdlib_time, "sleep", lambda _: None)
     outcome = orders._attach_post_fill_protection(
         broker, symbol="EURUSD", side="BUY", volume=.1, position_ticket_candidates=[7],

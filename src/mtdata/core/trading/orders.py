@@ -16,6 +16,7 @@ from ...shared.market_units import (
 )
 from ...utils.coercion import coerce_optional_bool, round_finite
 from ...utils.freshness import QUOTE_LIVE_SECONDS
+from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, common, time, validation
@@ -25,7 +26,7 @@ from .gateway import (
     send_order_once,
     trading_connection_error,
 )
-from .positions import _resolve_open_position
+from .positions import _resolve_fill_identity
 from .safety import (
     _account_uses_netting,
     _estimate_order_risk_currency,
@@ -61,24 +62,10 @@ _TRADE_DECISION_LOCK = threading.RLock()
 logger = logging.getLogger(__name__)
 
 
-def _expand_position_ticket_candidates_from_deals(
-    mt5: Any,
-    candidates: List[int],
-) -> List[int]:
-    """Augment ticket candidates with position IDs from recent deal history.
-
-    After a fill, ``result.deal`` / ``result.order`` may not equal the open
-    position ticket. Looking up the deal's ``position_id`` avoids attaching
-    SL/TP to a pre-existing same-symbol position via heuristic matching.
-    """
-    expanded: List[int] = []
-    for raw in candidates:
-        ticket = validation._safe_int_ticket(raw)
-        if ticket is not None and ticket not in expanded:
-            expanded.append(ticket)
-    if not expanded:
-        return expanded
-
+def _fill_position_id(
+    mt5: Any, *, order: Optional[int], deal: Optional[int], symbol: str, side: str,
+) -> Optional[int]:
+    """Return the originating position ID, or reject conflicting execution evidence."""
     now = datetime.now(timezone.utc)
     try:
         history_from = _utc_epoch_seconds(
@@ -88,21 +75,51 @@ def _expand_position_ticket_candidates_from_deals(
         rows = mt5.history_deals_get(history_from, history_to)
     except Exception:
         rows = None
-    if not rows:
-        return expanded
-
-    candidate_set = set(expanded)
+    if not isinstance(rows, (list, tuple)):
+        return None
+    position_ids: set[int] = set()
     for row in rows:
         row_ticket = validation._safe_int_ticket(getattr(row, "ticket", None))
         row_order = validation._safe_int_ticket(getattr(row, "order", None))
-        if row_ticket not in candidate_set and row_order not in candidate_set:
+        if deal is not None and row_ticket != deal:
             continue
-        for field in ("position_id", "position", "position_by_id"):
-            pos_id = validation._safe_int_ticket(getattr(row, field, None))
-            if pos_id is not None and pos_id not in expanded:
-                # Prefer position id at the front so exact ticket match wins.
-                expanded.insert(0, pos_id)
-    return expanded
+        if deal is None and row_order != order:
+            continue
+        if (
+            (order is not None and hasattr(row, "order") and row_order != order)
+            or getattr(row, "symbol", symbol) != symbol
+            or (hasattr(row, "entry") and deal_entry_action(row.entry) != "open")
+            or (hasattr(row, "type") and trade_direction(row.type) != side)
+        ):
+            raise ValueError("conflicting_fill_history")
+        for field in ("position_id", "position"):
+            raw = getattr(row, field, None)
+            if raw is not None:
+                position_id = validation._safe_int_ticket(raw)
+                if position_id is None:
+                    raise ValueError("invalid_fill_position_id")
+                position_ids.add(position_id)
+    if len(position_ids) > 1:
+        raise ValueError("conflicting_fill_position_ids")
+    return next(iter(position_ids), None)
+
+
+def _resolve_market_fill(
+    mt5: Any, *, order: Optional[int], deal: Optional[int], symbol: str,
+    side: str, volume: float, magic: Optional[int],
+) -> tuple[Any, Optional[int], Dict[str, Any]]:
+    if order is None and deal is None:
+        return None, None, {"matched": False, "rejected_reason": "missing_execution_identity"}
+    try:
+        position_id = _fill_position_id(mt5, order=order, deal=deal, symbol=symbol, side=side)
+    except ValueError as exc:
+        return None, None, {"matched": False, "rejected_reason": str(exc)}
+    # MT5 normally uses the opening order number as position identifier. A deal
+    # number can only match an explicit deal field, never a position ticket.
+    return _resolve_fill_identity(
+        mt5, position_id=position_id, order=order, deal=deal, symbol=symbol, side=side,
+        volume=volume, magic=magic,
+    )
 
 
 def _configured_order_magic() -> int:
@@ -222,6 +239,7 @@ def _attach_post_fill_protection(  # noqa: C901
     comment: Optional[str],
     request_comment: str,
     magic: Optional[int] = None,
+    deal_ticket: Optional[int] = None,
 ) -> _ProtectionOutcome:
     """Resolve the filled position and attach SL/TP protection.
 
@@ -273,40 +291,15 @@ def _attach_post_fill_protection(  # noqa: C901
         lookup_wait_schedule = _POSITION_RESOLUTION_WAIT_SCHEDULE_SECONDS
         lookup_attempts = len(lookup_wait_schedule) + 1
         last_resolve_info: Optional[Dict[str, Any]] = None
-        resolved_candidates = _expand_position_ticket_candidates_from_deals(
-            mt5, list(position_ticket_candidates or [])
-        )
-        if resolved_candidates:
-            position_ticket_candidates = resolved_candidates
+        order_ticket = position_ticket_candidates[0] if position_ticket_candidates else None
         for attempt_idx in range(lookup_attempts):
-            pos, resolved_ticket, resolve_info = _resolve_open_position(
-                mt5,
-                ticket_candidates=position_ticket_candidates,
-                symbol=symbol,
-                side=side,
-                volume=volume,
-                magic=magic,
-                require_exact_ticket_match=True,
-                allow_alternate_ticket_match=True,
+            pos, resolved_ticket, resolve_info = _resolve_market_fill(
+                mt5, order=order_ticket, deal=deal_ticket, symbol=symbol,
+                side=side, volume=volume, magic=magic,
             )
-            if isinstance(resolve_info, dict):
-                last_resolve_info = dict(resolve_info)
-            if pos is not None and resolved_ticket is not None:
-                # Guard against attaching protection to a pre-existing position
-                # when heuristics matched without an exact ticket hit.
-                open_time = validation._safe_float_attr(pos, "time", default=None)
-                if open_time is not None and open_time > 0:
-                    age_seconds = _stdlib_time.time() - float(open_time)
-                    method = str((resolve_info or {}).get("method") or "")
-                    if age_seconds > 30 and "heuristic" in method:
-                        last_resolve_info = {
-                            **dict(resolve_info or {}),
-                            "matched": False,
-                            "rejected_reason": "pre_existing_position",
-                            "position_age_seconds": round(age_seconds, 2),
-                        }
-                        pos = None
-                        resolved_ticket = None
+            last_resolve_info = dict(resolve_info, attempts=attempt_idx + 1)
+            if resolve_info.get("rejected_reason"):
+                break
             if pos is not None and resolved_ticket is not None:
                 position_obj = pos
                 position_ticket = resolved_ticket
@@ -317,17 +310,10 @@ def _attach_post_fill_protection(  # noqa: C901
                 }
                 break
             if attempt_idx + 1 < lookup_attempts:
-                # Re-expand from deals between retries in case history lagged.
-                resolved_candidates = _expand_position_ticket_candidates_from_deals(
-                    mt5, list(position_ticket_candidates or [])
-                )
-                if resolved_candidates:
-                    position_ticket_candidates = resolved_candidates
                 _stdlib_time.sleep(float(lookup_wait_schedule[attempt_idx]))
         if position_ticket_resolution is None and last_resolve_info is not None:
             position_ticket_resolution = {
                 **last_resolve_info,
-                "attempts": int(lookup_attempts),
                 "matched": False,
             }
 
@@ -1658,10 +1644,7 @@ def _place_market_order(  # noqa: C901
 
             order_ticket = validation._safe_int_ticket(getattr(result, "order", None))
             deal_ticket = validation._safe_int_ticket(getattr(result, "deal", None))
-            position_ticket_candidates: List[int] = []
-            for cand in (order_ticket, deal_ticket):
-                if cand is not None and cand not in position_ticket_candidates:
-                    position_ticket_candidates.append(cand)
+            position_ticket_candidates = [order_ticket] if order_ticket is not None else []
 
             sl_tp_requested = bool(norm_sl is not None or norm_tp is not None)
             position_ticket = None
@@ -1684,6 +1667,7 @@ def _place_market_order(  # noqa: C901
                     side=side,
                     volume=filled_volume,
                     position_ticket_candidates=position_ticket_candidates,
+                    deal_ticket=deal_ticket,
                     stop_loss=norm_sl,
                     take_profit=norm_tp,
                     symbol_info=symbol_info,
@@ -1705,10 +1689,11 @@ def _place_market_order(  # noqa: C901
                     if warning_text:
                         warnings_out.append(warning_text)
             elif not sl_tp_requested:
-                if position_ticket_candidates and execution_status != "queued":
-                    position_obj, resolved_ticket, resolve_info = _resolve_open_position(
+                if execution_status != "queued":
+                    position_obj, resolved_ticket, resolve_info = _resolve_market_fill(
                         mt5,
-                        ticket_candidates=position_ticket_candidates,
+                        order=order_ticket,
+                        deal=deal_ticket,
                         symbol=symbol,
                         side=side,
                         volume=filled_volume,
