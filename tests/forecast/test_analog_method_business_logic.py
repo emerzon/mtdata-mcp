@@ -530,6 +530,18 @@ def test_forecast_engine_rejects_invalid_analog_similarity_before_history_fetch(
     assert f"Did you mean '{suggestion}'?" in out["error"]
 
 
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_analog_resample_and_cutoff_use_utc_seconds(unit):
+    method = AnalogMethod()
+    dates = pd.date_range("2024-01-01", periods=8, freq="h", tz="UTC").as_unit(unit)
+    for values in (dates, dates.asi8, dates.astype(str)):
+        history = pd.DataFrame({"time": values, "close": np.arange(8)})
+        assert method._derive_as_of_from_history(history) == dates[-1]
+        result = method._resample_history_df(history, "H1", "H4")
+        assert result["time"].tolist() == [1704067200, 1704081600]
+        assert result["close"].tolist() == [3, 7]
+
+
 def test_analog_resampling_drops_trailing_incomplete_bucket(monkeypatch):
     method = AnalogMethod()
     history = pd.DataFrame(

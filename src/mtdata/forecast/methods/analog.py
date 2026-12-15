@@ -8,6 +8,7 @@ import pandas as pd
 from ...utils.denoise import is_close_based_denoise_column
 from ...utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ...utils.mt5 import _mt5_epoch_to_utc
+from ...utils.time import coerce_time_epoch_seconds
 from ..common import empirical_interval_support
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
@@ -258,10 +259,10 @@ class AnalogMethod(ForecastMethod):
         if history_df is None or history_df.empty or "time" not in history_df.columns:
             return None
         try:
-            time_values = history_df["time"]
-            if pd.api.types.is_numeric_dtype(time_values):
-                return pd.to_datetime(float(time_values.iloc[-1]), unit="s", utc=True)
-            return pd.to_datetime(time_values.iloc[-1], utc=True)
+            seconds = coerce_time_epoch_seconds(history_df["time"].tail(1))
+            if not seconds.size or not np.isfinite(seconds[0]):
+                return None
+            return pd.to_datetime(seconds[0], unit="s", utc=True)
         except Exception:
             return None
 
@@ -289,10 +290,10 @@ class AnalogMethod(ForecastMethod):
 
         frame = history_df.copy()
         try:
-            if pd.api.types.is_numeric_dtype(frame["time"]):
-                time_index = pd.to_datetime(frame["time"].astype(float), unit="s", utc=True)
-            else:
-                time_index = pd.to_datetime(frame["time"], utc=True)
+            seconds = coerce_time_epoch_seconds(frame["time"])
+            if seconds.size != len(frame):
+                return None
+            time_index = pd.to_datetime(seconds, unit="s", utc=True)
         except Exception:
             return None
 
@@ -345,11 +346,8 @@ class AnalogMethod(ForecastMethod):
             return None
         constituent_counts = constituent_counts.reindex(resampled.index).fillna(0).astype(int)
 
-        out = resampled.reset_index(drop=False)
-        time_col = str(out.columns[0])
-        out["time"] = (pd.to_datetime(out[time_col], utc=True).astype("int64") // 10**9).astype("int64")
-        if time_col != "time":
-            out = out.drop(columns=[time_col])
+        out = resampled.reset_index(drop=True)
+        out["time"] = resampled.index.as_unit("s").asi8
         ordered_cols = ["time"] + [
             col
             for col in (
