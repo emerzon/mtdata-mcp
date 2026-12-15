@@ -8,10 +8,10 @@ from ..report.utils import (
     is_bounded_report_window,
     report_intervals_available,
     report_section_enabled,
+    report_volatility_value,
     valid_report_interval_rows,
 )
 from .basic import (
-    _first_volatility_value,
     _get_raw_result,
     template_basic,
 )
@@ -176,18 +176,17 @@ def template_advanced(
             params={'rv_timeframe': 'M5', 'days': 150, 'window_w': 5, 'window_m': 22},
             denoise=denoise,
         )
-        if 'error' in har:
-            base['sections']['volatility_har_rv'] = {'error': har['error']}
+        sigma = report_volatility_value(har, ('volatility_horizon', 'horizon_sigma_price'), horizon=horizon)
+        if sigma is None:
+            base['sections']['volatility_har_rv'] = {
+                'error': har.get('error') or 'HAR-RV returned no usable horizon value.',
+            }
         else:
             base['sections']['volatility_har_rv'] = {
-                'volatility_per_bar': _first_volatility_value(
-                    har,
-                    ('volatility_per_bar', 'sigma_bar_price'),
+                'volatility_per_bar': report_volatility_value(
+                    har, ('volatility_per_bar', 'sigma_bar_price'), horizon=horizon,
                 ),
-                'volatility_horizon': _first_volatility_value(
-                    har,
-                    ('volatility_horizon', 'horizon_sigma_price'),
-                ),
+                'volatility_horizon': sigma,
             }
 
     # Conformal intervals around chosen method

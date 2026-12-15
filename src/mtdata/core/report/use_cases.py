@@ -27,6 +27,7 @@ from .utils import (
     report_execution_scope,
     report_forecast_direction_context,
     report_intervals_available,
+    report_volatility_value,
     valid_report_interval_rows,
 )
 
@@ -2316,10 +2317,9 @@ def run_report_generate(  # noqa: C901
 
             try:
                 vol = rep.get("sections", {}).get("volatility", {})
-                if isinstance(vol, dict):
-                    hs = (
-                        vol.get("volatility_horizon")
-                        or vol.get("horizon_sigma_price")
+                if isinstance(vol, dict) and not vol.get("error") and vol.get("success") is not False:
+                    hs = report_volatility_value(
+                        vol, ("volatility_horizon", "horizon_sigma_price"), horizon=eff_horizon,
                     )
                     vol_method = vol.get("method")
                     if hs is None:
@@ -2328,17 +2328,15 @@ def run_report_generate(  # noqa: C901
                             for row in matrix:
                                 if not isinstance(row, dict):
                                     continue
-                                if int(row.get("horizon") or 0) != int(eff_horizon):
+                                if _report_number(row.get("horizon")) != eff_horizon:
                                     continue
-                                hs = row.get("avg")
+                                hs = report_volatility_value(row, ("avg",), horizon=eff_horizon)
                                 if hs is not None:
                                     vol_method = row.get("avg_method")
-                                if hs is None:
-                                    for key, value in row.items():
-                                        if key in {"horizon", "avg"} or str(key).endswith(("_bar", "_err", "_note")):
-                                            continue
-                                        if isinstance(value, (int, float)):
-                                            hs = value
+                                if "avg" not in row:
+                                    for key in vol.get("methods") or []:
+                                        hs = report_volatility_value(row, (key,), horizon=eff_horizon)
+                                        if hs is not None:
                                             vol_method = str(key)
                                             break
                                 break

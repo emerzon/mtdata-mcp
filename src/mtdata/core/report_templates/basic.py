@@ -25,6 +25,7 @@ from ..report.utils import (
     report_runtime_error,
     report_runtime_expired,
     report_section_enabled,
+    report_volatility_value,
     resolve_report_context_end,
     resolve_report_context_indicators,
     summarize_barrier_grid,
@@ -145,14 +146,6 @@ def _build_context_section(
         ctx_obj["trend_compact"] = compact
         ctx_obj["trend_compact_legend"] = dict(_TREND_COMPACT_LEGEND)
     return attach_candle_freshness_diagnostics(ctx_obj, ctx)
-
-
-def _first_volatility_value(payload: Dict[str, Any], keys: tuple[str, ...]) -> Any:
-    for key in keys:
-        value = payload.get(key)
-        if value is not None:
-            return value
-    return None
 
 
 def _extract_forecast_values(payload: Dict[str, Any]) -> Optional[List[float]]:
@@ -350,21 +343,12 @@ def template_basic(  # noqa: C901
                     'error': error_text,
                 })
                 continue
-            sh = _first_volatility_value(
-                vres,
-                ('volatility_horizon', 'horizon_sigma_price'),
+            use_val = report_volatility_value(
+                vres, ('volatility_horizon', 'horizon_sigma_price'), horizon=hh,
             )
-            sb = _first_volatility_value(
-                vres,
-                ('volatility_per_bar', 'sigma_bar_price'),
+            sb = report_volatility_value(
+                vres, ('volatility_per_bar', 'sigma_bar_price'), horizon=hh,
             )
-            use_val = None
-            try:
-                fv = float(sh) if sh is not None else None
-                if fv is not None and fv == fv and fv >= 0.0:  # finite check (fv==fv filters NaN)
-                    use_val = fv
-            except Exception:
-                use_val = None
             if use_val is None:
                 error_text = 'requested estimator returned no usable horizon value'
                 row[m + '_err'] = error_text
@@ -378,15 +362,10 @@ def template_basic(  # noqa: C901
                 contributors.append({'method': m, 'value': use_val, 'weight': 1.0})
             # store bar sigma too in case renderer wants it later
             if sb is not None:
-                try:
-                    fb = float(sb)
-                    if fb == fb and fb >= 0.0:
-                        row[m + '_bar'] = fb
-                    else:
-                        row[m + '_bar_err'] = 'nan bar sigma'
-                except Exception:
-                    row[m + '_bar_err'] = 'invalid bar sigma value'
-        if not contributors:
+                row[m + '_bar'] = sb
+            elif any(vres.get(key) is not None for key in ('volatility_per_bar', 'sigma_bar_price')):
+                row[m + '_bar_err'] = 'invalid bar sigma value'
+        if not contributors and 'rolling_std' not in methods:
             proxy_res = _get_raw_result(
                 forecast_volatility_estimate,
                 symbol=symbol,
@@ -398,15 +377,10 @@ def template_basic(  # noqa: C901
                 denoise=denoise,
                 detail='full',
             )
-            proxy_value = _first_volatility_value(
-                proxy_res,
-                ('volatility_horizon', 'horizon_sigma_price'),
+            proxy_float = report_volatility_value(
+                proxy_res, ('volatility_horizon', 'horizon_sigma_price'), horizon=hh,
             )
-            try:
-                proxy_float = float(proxy_value) if proxy_value is not None else None
-            except Exception:
-                proxy_float = None
-            if proxy_float is not None and isfinite(proxy_float) and proxy_float >= 0.0:
+            if proxy_float is not None:
                 row['rolling_std_proxy'] = proxy_float
                 contributors.append({
                     'method': 'rolling_std_proxy',
@@ -433,6 +407,8 @@ def template_basic(  # noqa: C901
             'aggregate_method': 'ensemble_mean',
             'matrix': matrix_rows,
         }
+        if len(matrix_rows) < len(vol_horizons):
+            report['sections']['volatility']['errors'] = vol_errors[:8]
     else:
         report['sections']['volatility'] = {
             'error': 'Volatility estimation failed.',

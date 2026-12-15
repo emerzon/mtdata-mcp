@@ -88,6 +88,27 @@ def _basic_report(monkeypatch, methods, results):
     }, include_default_timeframes=False)["sections"]
 
 
+@pytest.mark.parametrize("bad", [
+    {"volatility_horizon": value} for value in [float("inf"), float("nan"), True, -1]
+] + [{"success": False, "volatility_horizon": 1}, {"horizon": 1, "volatility_horizon": 1}])
+def test_report_sigma_requires_a_valid_estimate_for_the_requested_horizon(monkeypatch, bad):
+    def estimator(func, **kwargs):
+        return {"volatility_horizon": 0} if kwargs["method"] == "rolling_std" else bad
+
+    monkeypatch.setattr("mtdata.core.report_templates.basic._get_raw_result", estimator)
+    sections = template_basic("EURUSD", 2, None, {
+        "_report_execution_sections": ["volatility"],
+    }, include_default_timeframes=False)["sections"]
+    row = sections["volatility"]["matrix"][0]
+    assert row["avg"] == 0 and row["avg_method"] == "rolling_std_proxy"
+    monkeypatch.setattr(advanced, "template_basic", lambda *args: {"sections": {}})
+    monkeypatch.setattr(advanced, "_get_raw_result", estimator)
+    har = advanced.template_advanced("EURUSD", 2, None, {
+        "_report_execution_sections": ["volatility_har_rv"],
+    })["sections"]["volatility_har_rv"]
+    assert "error" in har
+
+
 @pytest.mark.parametrize("methods", [["theta"], ["theta", "naive"]])
 def test_no_direct_forecast_bypass_for_unmet_accuracy_gate(monkeypatch, methods):
     sections = _basic_report(monkeypatch, methods, {

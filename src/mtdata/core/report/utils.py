@@ -569,6 +569,23 @@ def _report_number(value: Any) -> Optional[float]:
     return number if math.isfinite(number) else None
 
 
+def report_volatility_value(
+    payload: Any, keys: tuple[str, ...], *, horizon: int,
+) -> Optional[float]:
+    """Read an observed sigma at the requested horizon, including genuine zeros."""
+    if not isinstance(payload, dict) or payload.get("error") or payload.get("success") is False:
+        return None
+    if str(payload.get("status", "")).lower() in {"failed", "error", "omitted"}:
+        return None
+    if "horizon" in payload and _report_number(payload["horizon"]) != horizon:
+        return None
+    for key in keys:
+        if payload.get(key) is not None:
+            sigma = _report_number(payload[key])
+            return sigma if sigma is not None and sigma >= 0 else None
+    return None
+
+
 def report_backtest_metrics(result: Any) -> Optional[Dict[str, Any]]:
     """Share the same evidence requirements across ranking, selection and fallback."""
     if not has_complete_forecast_backtest_coverage(result):
