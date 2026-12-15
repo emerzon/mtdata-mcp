@@ -1762,6 +1762,17 @@ class YCNBCNewsSource(_EndpointErrorTrackingSource):
             return []
 
 
+def _finviz_publication_fields(value: Any) -> Dict[str, Any]:
+    day = parse_finviz_publication_date(value)
+    if day is None:
+        return {"published_at": parse_finviz_datetime(value, allow_fuzzy=True)}
+    return {
+        "publication_date": day.isoformat(),
+        "timestamp_precision": "date",
+        "source_timezone": FINVIZ_CALENDAR_TIMEZONE,
+    }
+
+
 class FinvizNewsSource(_EndpointErrorTrackingSource):
     """Finviz-backed news provider and market context provider."""
 
@@ -1782,31 +1793,13 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             items = result.get("items", [])
             out: List[NewsItem] = []
             for rank, item in enumerate(items):
-                publication_date = parse_finviz_publication_date(item.get("Date"))
                 out.append(
                     NewsItem(
                         title=_safe_text(item.get("Title")),
                         provider=self.name,
                         source=_safe_text(item.get("Source")) or "Finviz",
                         kind="headline",
-                        published_at=(
-                            None
-                            if publication_date is not None
-                            else parse_finviz_datetime(item.get("Date"), allow_fuzzy=True)
-                        ),
-                        publication_date=(
-                            publication_date.isoformat()
-                            if publication_date is not None
-                            else None
-                        ),
-                        timestamp_precision=(
-                            "date" if publication_date is not None else None
-                        ),
-                        source_timezone=(
-                            FINVIZ_CALENDAR_TIMEZONE
-                            if publication_date is not None
-                            else None
-                        ),
+                        **_finviz_publication_fields(item.get("Date")),
                         url=_safe_text(item.get("Link")) or None,
                         category="market_news",
                         priority=NewsPriority.MEDIUM,
@@ -1875,7 +1868,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                         provider=self.name,
                         source=_safe_text(item.get("Source")) or "Finviz",
                         kind="direct_symbol",
-                        published_at=parse_finviz_datetime(item.get("Date"), allow_fuzzy=True),
+                        **_finviz_publication_fields(item.get("Date")),
                         url=_safe_text(item.get("Link")) or None,
                         category="symbol_news",
                         priority=NewsPriority.HIGH,

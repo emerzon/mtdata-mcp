@@ -77,6 +77,8 @@ def parse_finviz_publication_date(
     market timezone. They remain dates and must not be promoted to midnight
     timestamps by callers.
     """
+    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+        return value
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -87,18 +89,22 @@ def parse_finviz_publication_date(
             return datetime.date.fromisoformat(text)
         except ValueError:
             return None
-    reference = _finviz_market_date(now)
-    for separator, fmt in (("-", "%b-%d-%Y"), (" ", "%b %d %Y")):
+    for fmt in ("%b %d '%y", "%b %d %Y", "%b-%d-%y", "%b-%d-%Y"):
         try:
-            candidate = datetime.datetime.strptime(
-                f"{text}{separator}{reference.year}",
-                fmt,
-            ).date()
+            return datetime.datetime.strptime(text, fmt).date()
         except ValueError:
             continue
-        if candidate > reference:
-            candidate = candidate.replace(year=candidate.year - 1)
-        return candidate
+    reference = _finviz_market_date(now)
+    for separator, fmt in (("-", "%b-%d-%Y"), (" ", "%b %d %Y")):
+        if not re.fullmatch(rf"[a-zA-Z]{{3}}{separator}\d{{1,2}}", text):
+            continue
+        for year in range(reference.year, reference.year - 9, -1):
+            try:
+                candidate = datetime.datetime.strptime(f"{text}{separator}{year}", fmt).date()
+            except ValueError:
+                continue
+            if candidate <= reference:
+                return candidate
     return None
 
 

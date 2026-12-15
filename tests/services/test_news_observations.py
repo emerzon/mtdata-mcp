@@ -44,3 +44,22 @@ def test_deduplication_accumulates_all_sources_when_the_preferred_story_changes(
         {"provider": name, "source": name} for name in sorted(sources)
     ]
     assert winner.metadata["alternate_urls"] == [row.url for row in rows[:2]]
+
+
+def test_direct_symbol_news_preserves_date_precision_and_explicit_midnight(monkeypatch):
+    monkeypatch.setattr(svc, "get_stock_news", lambda *args, **kwargs: {"success": True, "news": [
+        {"Title": "Closing wrap", "Date": "Aug 19 '26"},
+        {"Title": "Overnight news", "Date": "2026-08-19T00:00:00Z"},
+    ]})
+    context = svc.InstrumentContext("AAPL", "equity", "AAPL", None, (), ())
+    day, exact = svc.FinvizNewsSource()._fetch_direct_equity_news(context, 2)
+    assert day.published_at is None
+    assert day.publication_date == "2026-08-19"
+    assert exact.published_at == datetime(2026, 8, 19, tzinfo=timezone.utc)
+    assert exact.publication_date is None
+
+
+def test_yearless_leap_day_is_the_last_observed_leap_day():
+    for year in (2026, 2028):
+        now = datetime(year, 1, 31, tzinfo=timezone.utc)
+        assert svc.parse_finviz_publication_date("Feb-29", now=now).isoformat() == "2024-02-29"
