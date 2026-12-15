@@ -47,3 +47,21 @@ def test_temporal_ranking_requires_returns_in_repeated_months():
     assert warning["distinct_period_instances"] == 2
     assert warning["return_period_instances"] == 1
     assert warning["return_observations"] == 59
+
+
+@pytest.mark.parametrize("detail", ["full", "standard", "compact", "summary"])
+@pytest.mark.parametrize("group_by", ["hour", "all"])
+def test_temporal_best_uses_unrounded_means_even_on_an_empty_page(detail, group_by):
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(120) * 60, "open": 100.0,
+        "close": [100.0100001] * 60 + [100.0100004] * 60,
+    })
+    result = _analyze(frame, group_by=group_by, detail=detail, return_basis="bar_open", offset=10)
+    best = result["best"]
+    if group_by == "all":
+        best = next(row for row in best if row["dimension"] == "hour")
+    assert best["group_label"] == "01:00"
+    assert best["avg_return_pct"] == 0.01
+    assert best["edge_status"] == "not_distinguished"
+    if detail == "summary":
+        assert (result["group_counts"]["hour"] if group_by == "all" else result["group_count"]) == 2

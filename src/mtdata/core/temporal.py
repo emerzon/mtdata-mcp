@@ -269,6 +269,7 @@ def _reliable_best(rows: Any) -> Optional[Dict[str, Any]]:
         ],
     }
     annotated["edge_status"] = _temporal_edge_status(materialized, annotated)
+    annotated["avg_return_pct"] = _rounded_temporal_float(best["avg_return_pct"])
     return annotated
 
 
@@ -423,7 +424,9 @@ def _session_gap_mask(
     return delta > threshold
 
 
-def _stats_for_group(df: pd.DataFrame, volume_col: Optional[str]) -> Dict[str, Any]:
+def _stats_for_group(
+    df: pd.DataFrame, volume_col: Optional[str], *, for_ranking: bool = False,
+) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "bars": int(len(df)),
     }
@@ -439,7 +442,8 @@ def _stats_for_group(df: pd.DataFrame, volume_col: Optional[str]) -> Dict[str, A
     n = int(ret.shape[0])
     out["return_observations"] = n
     if n > 0:
-        out["avg_return_pct"] = _rounded_temporal_float(ret.mean())
+        mean = ret.mean()
+        out["avg_return_pct"] = _safe_float(mean) if for_ranking else _rounded_temporal_float(mean)
         out["median_return_pct"] = _rounded_temporal_float(ret.median())
         out["volatility_pct"] = _rounded_temporal_float(ret.std(ddof=0))
         out["avg_abs_return_pct"] = _rounded_temporal_float(ret.abs().mean())
@@ -592,18 +596,14 @@ def _copy_pagination_meta(source: Dict[str, Any], target: Dict[str, Any]) -> Non
             target[key] = pagination[key]
 
 
-def _flatten_temporal_dimension_groups(
-    groups: List[Any],
-    *,
-    formatter: Any,
-    best_keys: Tuple[str, ...],
-) -> Tuple[
-    List[Dict[str, Any]],
-    List[Dict[str, Any]],
-    Dict[str, Dict[str, Any]],
-]:
+def _project_temporal_groups(
+    out: Dict[str, Any], payload: Dict[str, Any], summary_groups: Any, formatter: Any,
+) -> None:
+    """Project one page while keeping the ranking from the entire sample."""
+    groups = payload.get("groups")
+    if not isinstance(groups, list):
+        return
     flat_groups: List[Dict[str, Any]] = []
-    best_rows: List[Dict[str, Any]] = []
     pagination: Dict[str, Dict[str, Any]] = {}
     for item in groups:
         if not isinstance(item, dict):
@@ -611,32 +611,31 @@ def _flatten_temporal_dimension_groups(
         dimension = str(item.get("dimension") or "")
         breakdown = item.get("breakdown")
         if not dimension or not isinstance(breakdown, list):
+            flat_groups.append(formatter(item))
             continue
-        formatted_rows = [
-            formatter(row)
-            for row in breakdown
-            if isinstance(row, dict)
-        ]
-        for row in formatted_rows:
-            flat_row = {"dimension": dimension}
-            flat_row.update(row)
-            flat_groups.append(flat_row)
+        flat_groups.extend(
+            {"dimension": dimension, **formatter(row)} for row in breakdown if isinstance(row, dict)
+        )
         page_meta: Dict[str, Any] = {}
         _copy_pagination_meta(item, page_meta)
         if page_meta:
             pagination[dimension] = page_meta
-        best = _reliable_best(formatted_rows)
-        if best:
-            best_row = {"dimension": dimension}
-            best_row.update(
-                {
-                    key: best[key]
-                    for key in best_keys
-                    if key in best
-                }
-            )
-            best_rows.append(best_row)
-    return flat_groups, best_rows, pagination
+    out["groups"] = flat_groups
+    if pagination:
+        out["dimension_pagination"] = pagination
+    best = payload.get("best")
+    if best is None:
+        best = _temporal_best_summary(summary_groups if isinstance(summary_groups, list) else groups)
+    keys = (
+        "dimension", "group", "group_label", "bars", "return_observations", "avg_return_pct",
+        "win_rate_pct", "rank_basis", "edge_status", "distinct_period_instances",
+        "return_period_instances", "complete_period_instances", "partial_bucket",
+        "minimum_period_instances", "ranking_filter",
+    )
+    if isinstance(best, list):
+        out["best"] = [{key: row[key] for key in keys if key in row} for row in best]
+    elif isinstance(best, dict):
+        out["best"] = {key: best[key] for key in keys if key in best}
 
 
 def _temporal_sample_warnings(groups: Any) -> Dict[str, Any]:
@@ -798,85 +797,8 @@ def _compact_temporal_payload(
 ) -> Dict[str, Any]:
     out: Dict[str, Any] = _base_temporal_payload(payload)
     _drop_compact_temporal_duplicate_units(out)
-    groups = payload.get("groups")
-    if isinstance(groups, list) and not groups:
-        out["groups"] = []
-    if isinstance(groups, list) and groups:
-        if all(isinstance(row, dict) and "dimension" in row for row in groups):
-            compact_groups, _page_best_rows, pagination = _flatten_temporal_dimension_groups(
-                groups,
-                formatter=_compact_temporal_stats,
-                best_keys=(
-                    "group",
-                    "group_label",
-                    "avg_return_pct",
-                    "win_rate",
-                    "win_rate_pct",
-                    "rank_basis",
-                    "edge_status",
-                    "distinct_period_instances",
-                    "complete_period_instances",
-                    "partial_bucket",
-                    "minimum_period_instances",
-                    "ranking_filter",
-                ),
-            )
-            out["groups"] = compact_groups
-            _all_groups, best_rows, _all_pagination = _flatten_temporal_dimension_groups(
-                summary_groups if isinstance(summary_groups, list) else groups,
-                formatter=_compact_temporal_stats,
-                best_keys=(
-                    "group",
-                    "group_label",
-                    "avg_return_pct",
-                    "win_rate",
-                    "win_rate_pct",
-                    "rank_basis",
-                    "edge_status",
-                    "distinct_period_instances",
-                    "complete_period_instances",
-                    "partial_bucket",
-                    "minimum_period_instances",
-                    "ranking_filter",
-                ),
-            )
-            if best_rows:
-                out["best"] = best_rows
-            if pagination:
-                out["dimension_pagination"] = pagination
-        else:
-            compact_groups = [
-                _compact_temporal_stats(row)
-                for row in groups
-                if isinstance(row, dict)
-            ]
-            out["groups"] = compact_groups
-            best_source = summary_groups if isinstance(summary_groups, list) else groups
-            best = _reliable_best(
-                _compact_temporal_stats(row)
-                for row in best_source
-                if isinstance(row, dict)
-            )
-            if best:
-                out["best"] = {
-                    key: best[key]
-                    for key in (
-                        "group",
-                        "group_label",
-                        "avg_return_pct",
-                        "win_rate",
-                        "win_rate_pct",
-                        "rank_basis",
-                        "edge_status",
-                        "distinct_period_instances",
-                        "complete_period_instances",
-                        "partial_bucket",
-                        "minimum_period_instances",
-                        "ranking_filter",
-                    )
-                    if key in best
-                }
-    elif isinstance(payload.get("overall"), dict):
+    _project_temporal_groups(out, payload, summary_groups, _compact_temporal_stats)
+    if not payload.get("groups") and isinstance(payload.get("overall"), dict):
         out["overall"] = _compact_temporal_stats(payload["overall"])
     for key in (
         "warnings",
@@ -935,7 +857,7 @@ def _summary_temporal_payload(
     }
     groups = compact.get("groups")
     if isinstance(groups, list):
-        if all(isinstance(row, dict) and "dimension" in row for row in groups):
+        if compact.get("group_by") == "all":
             pagination = compact.get("dimension_pagination")
             if isinstance(pagination, dict):
                 out["group_counts"] = {
@@ -950,7 +872,7 @@ def _summary_temporal_payload(
                     counts[dimension] = counts.get(dimension, 0) + 1
                 out["group_counts"] = counts
         else:
-            out["group_count"] = len(groups)
+            out["group_count"] = compact.get("groups_analyzed", len(groups))
     if compact.get("best") not in (None, "", [], {}):
         out["best"] = compact["best"]
     overall = payload.get("overall")
@@ -978,78 +900,7 @@ def _standard_temporal_payload(
     payload: Dict[str, Any], *, summary_groups: Any = None
 ) -> Dict[str, Any]:
     out: Dict[str, Any] = _base_temporal_payload(payload)
-    groups = payload.get("groups")
-    if isinstance(groups, list) and groups:
-        best = None
-        if all(isinstance(row, dict) and "dimension" in row for row in groups):
-            standard_groups, _page_best_rows, pagination = _flatten_temporal_dimension_groups(
-                groups,
-                formatter=_standard_temporal_stats,
-                best_keys=(
-                    "group_label",
-                    "avg_return_pct",
-                    "win_rate",
-                    "win_rate_pct",
-                    "rank_basis",
-                    "edge_status",
-                    "distinct_period_instances",
-                    "complete_period_instances",
-                    "partial_bucket",
-                    "minimum_period_instances",
-                    "ranking_filter",
-                ),
-            )
-            out["groups"] = standard_groups
-            _all_groups, best_rows, _all_pagination = _flatten_temporal_dimension_groups(
-                summary_groups if isinstance(summary_groups, list) else groups,
-                formatter=_standard_temporal_stats,
-                best_keys=(
-                    "group_label",
-                    "avg_return_pct",
-                    "win_rate",
-                    "win_rate_pct",
-                    "rank_basis",
-                    "edge_status",
-                    "distinct_period_instances",
-                    "complete_period_instances",
-                    "partial_bucket",
-                    "minimum_period_instances",
-                    "ranking_filter",
-                ),
-            )
-            if best_rows:
-                out["best"] = best_rows
-            if pagination:
-                out["dimension_pagination"] = pagination
-        else:
-            standard_groups = [
-                _standard_temporal_stats(row)
-                for row in groups
-                if isinstance(row, dict)
-            ]
-            out["groups"] = standard_groups
-            best_source = summary_groups if isinstance(summary_groups, list) else groups
-            best = _reliable_best(
-                _standard_temporal_stats(row)
-                for row in best_source
-                if isinstance(row, dict)
-            )
-        if best:
-            out["best"] = {
-                key: best[key]
-                for key in (
-                    "group_label",
-                    "avg_return_pct",
-                    "win_rate",
-                    "win_rate_pct",
-                    "distinct_period_instances",
-                    "complete_period_instances",
-                    "partial_bucket",
-                    "minimum_period_instances",
-                    "ranking_filter",
-                )
-                if key in best
-            }
+    _project_temporal_groups(out, payload, summary_groups, _standard_temporal_stats)
     overall = payload.get("overall")
     if isinstance(overall, dict):
         out["overall"] = _standard_temporal_stats(overall)
@@ -1613,7 +1464,7 @@ def temporal_analyze(  # noqa: C901
                 out_rows: List[Dict[str, Any]] = []
                 sort_groups = dimension != "session"
                 for key, grp in grouped.groupby("__group", sort=sort_groups):
-                    row = _stats_for_group(grp, volume_col)
+                    row = _stats_for_group(grp, volume_col, for_ranking=True)
                     if dimension == "dow":
                         key_int = int(key)
                         row["group"] = key_int
@@ -1931,6 +1782,10 @@ def temporal_analyze(  # noqa: C901
             global_best = _temporal_best_summary(summary_groups)
             if global_best is not None:
                 payload["best"] = global_best
+            # The page and summary share rows. Round only after comparing the raw means.
+            for item in summary_groups:
+                for row in item.get("breakdown", [item]):
+                    row["avg_return_pct"] = _rounded_temporal_float(row["avg_return_pct"])
             payload["groups_excluded"] = len(excluded_groups)
             if min_bars_value is not None:
                 minimum_key = (
