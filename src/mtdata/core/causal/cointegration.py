@@ -454,16 +454,44 @@ def _cointegration_pair_sort_key(item: Dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-def _johansen_rank(statistics: np.ndarray, critical_values: np.ndarray, column: int) -> int:
-    rank = 0
-    for index, statistic in enumerate(np.asarray(statistics, dtype=float)):
-        if index >= len(critical_values):
-            break
-        if float(statistic) > float(critical_values[index][column]):
-            rank = index + 1
-        else:
-            break
-    return int(rank)
+def _johansen_rank(statistics: np.ndarray, critical_values: np.ndarray, column: int, size: int) -> int:
+    stats = np.asarray(statistics)
+    critical = np.asarray(critical_values)
+    if stats.shape != (size,) or critical.shape != (size, 3):
+        raise ValueError("Incomplete Johansen statistics or critical-value table.")
+    if stats.dtype.kind not in "iuf" or critical.dtype.kind not in "iuf":
+        raise ValueError("Expected real Johansen statistics and critical values.")
+    cutoffs = critical[:, column]
+    if not np.isfinite(stats).all() or np.any(stats < 0):
+        raise ValueError("Johansen statistics must be finite and nonnegative.")
+    if not np.isfinite(cutoffs).all() or np.any(cutoffs <= 0):
+        raise ValueError("Johansen critical values must be finite and positive.")
+    # Rank is the first null not rejected, even if a later statistic exceeds its cutoff.
+    accepted = np.flatnonzero(stats <= cutoffs)
+    return int(accepted[0]) if accepted.size else size
+
+
+def _johansen_vectors(evec: Any, symbols: List[str], rank: int) -> List[Dict[str, Any]]:
+    if not rank:
+        return []
+    vectors = np.asarray(evec)
+    if vectors.ndim != 2 or vectors.shape[0] != len(symbols) or vectors.shape[1] < rank:
+        raise ValueError("Incomplete Johansen eigenvectors for the selected rank.")
+    selected = vectors[:, :rank]
+    if selected.dtype.kind not in "iuf" or not np.isfinite(selected).all():
+        raise ValueError("Johansen eigenvectors must have finite real coefficients.")
+    scales = np.max(np.abs(selected), axis=0)
+    if np.any(scales <= 0) or np.linalg.matrix_rank(selected / scales) != rank:
+        raise ValueError("Johansen eigenvectors do not span the selected rank.")
+    return [
+        {
+            "vector": index + 1,
+            "coefficients": {
+                symbol: round(float(value), 8) for symbol, value in zip(symbols, coefficients)
+            },
+        }
+        for index, coefficients in enumerate((selected / scales).T)
+    ]
 
 
 @mcp.tool()
@@ -901,6 +929,11 @@ def cointegration_test(  # noqa: C901
             warnings_out.append(alignment_warning)
 
         if method_value == "johansen":
+            if len(symbols_used) > 12:
+                return _causal_error(
+                    "Johansen critical values are available for at most 12 symbols.",
+                    code="invalid_input", meta=meta, warnings=warnings_out,
+                )
             complete = transformed[symbols_used].dropna(how="any")
             available_overlap = int(len(complete))
             if available_overlap < min_overlap_value:
@@ -919,12 +952,21 @@ def cointegration_test(  # noqa: C901
                     warnings=warnings_out,
                 )
             det_order = {"n": -1, "c": 0, "ct": 1}[trend_value]
+            significance_column = {0.1: 0, 0.05: 1, 0.01: 2}[float(significance)]
             try:
                 johansen = coint_johansen(
                     sample.to_numpy(dtype=float),
                     det_order,
                     int(k_ar_diff),
                 )
+                trace_rank = _johansen_rank(
+                    johansen.trace_stat, johansen.trace_stat_crit_vals, significance_column, len(symbols_used),
+                )
+                max_eig_rank = _johansen_rank(
+                    johansen.max_eig_stat, johansen.max_eig_stat_crit_vals, significance_column, len(symbols_used),
+                )
+                selected_rank = min(trace_rank, max_eig_rank)
+                vectors = _johansen_vectors(johansen.evec, symbols_used, selected_rank)
             except Exception as exc:
                 return _causal_error(
                     "Johansen cointegration test failed.",
@@ -933,18 +975,6 @@ def cointegration_test(  # noqa: C901
                     warnings=warnings_out,
                     details=[str(exc)],
                 )
-            significance_column = {0.1: 0, 0.05: 1, 0.01: 2}[float(significance)]
-            trace_rank = _johansen_rank(
-                johansen.trace_stat,
-                johansen.trace_stat_crit_vals,
-                significance_column,
-            )
-            max_eig_rank = _johansen_rank(
-                johansen.max_eig_stat,
-                johansen.max_eig_stat_crit_vals,
-                significance_column,
-            )
-            selected_rank = min(trace_rank, max_eig_rank)
             rank_rows: List[Dict[str, Any]] = []
             for rank_index in range(len(symbols_used)):
                 rank_rows.append(
@@ -954,21 +984,6 @@ def cointegration_test(  # noqa: C901
                         "trace_critical_value": round(float(johansen.trace_stat_crit_vals[rank_index][significance_column]), 6),
                         "max_eigen_statistic": round(float(johansen.max_eig_stat[rank_index]), 6),
                         "max_eigen_critical_value": round(float(johansen.max_eig_stat_crit_vals[rank_index][significance_column]), 6),
-                    }
-                )
-            vectors: List[Dict[str, Any]] = []
-            for vector_index in range(min(int(selected_rank), int(johansen.evec.shape[1]))):
-                coefficients = johansen.evec[:, vector_index]
-                scale = float(np.max(np.abs(coefficients)))
-                if scale <= 0.0 or not np.isfinite(scale):
-                    scale = 1.0
-                vectors.append(
-                    {
-                        "vector": int(vector_index + 1),
-                        "coefficients": {
-                            symbol_name: round(float(coefficients[idx] / scale), 8)
-                            for idx, symbol_name in enumerate(symbols_used)
-                        },
                     }
                 )
             johansen_context = {

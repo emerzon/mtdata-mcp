@@ -1,9 +1,11 @@
 from inspect import unwrap
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 from statsmodels.tsa import stattools
+from statsmodels.tsa.vector_ar import vecm
 
 from mtdata.core.causal import cointegration, common
 
@@ -82,3 +84,32 @@ def test_cointegration_failure_count_is_not_capped_by_diagnostic_examples(coint_
     assert stats["pairs_failed"] == stats["pairs_attempted"] == 15
     assert len(stats["pair_failures"]) == 10
     assert any("15 pairwise" in message for message in result["warnings"])
+
+
+@pytest.fixture
+def johansen(monkeypatch):
+    result = SimpleNamespace(
+        trace_stat=np.array([20, 1]), max_eig_stat=np.array([19, 1]),
+        trace_stat_crit_vals=np.full((2, 3), 10.0),
+        max_eig_stat_crit_vals=np.full((2, 3), 10.0), evec=np.eye(2),
+    )
+    monkeypatch.setattr(vecm, "coint_johansen", lambda *_: result)
+    return result
+
+
+@pytest.mark.parametrize("field, value", [
+    ("trace_stat", [np.inf, 1]), ("max_eig_stat", [19, np.nan]),
+    ("trace_stat_crit_vals", np.zeros((2, 3))), ("max_eig_stat_crit_vals", np.ones((1, 3))),
+    ("evec", [[0, 1], [0, 1]]), ("evec", [[np.inf, 1], [0, 1]]), ("evec", [[1]]),
+])
+def test_invalid_johansen_evidence_cannot_publish_rank(coint_tool, johansen, field, value):
+    setattr(johansen, field, np.asarray(value))
+    result = coint_tool("A,B", method="johansen")
+    assert result["error_code"] == "test_failed"
+    assert "cointegration_rank" not in result
+
+
+def test_johansen_rejects_unsupported_critical_table_size(coint_tool):
+    result = coint_tool(",".join(f"T{i}" for i in range(13)), method="johansen")
+    assert result["error_code"] == "invalid_input"
+    assert "12 symbols" in result["error"]
