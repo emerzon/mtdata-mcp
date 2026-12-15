@@ -283,22 +283,19 @@ def _denoise_emd_family_series(
     if method == 'emd':
         emd = backend()
         imfs = emd.emd(xnp, max_imf=k)
-    elif method == 'eemd':
-        noise_strength = float(params.get('noise_strength', 0.2))
-        trials = int(params.get('trials', 100))
-        random_state = params.get('random_state')
-        eemd = backend(trials=trials, noise_strength=noise_strength)
-        if random_state is not None:
-            eemd.random_state = int(random_state)
-        imfs = eemd.eemd(xnp, max_imf=k)
     else:
         noise_strength = float(params.get('noise_strength', 0.2))
         trials = int(params.get('trials', 100))
         random_state = params.get('random_state')
-        ce = backend(trials=trials, noise_strength=noise_strength)
+        # PyEMD accepts arbitrary kwargs, but only these method-specific
+        # controls change the noise. A seeded run needs a single RNG stream.
+        options = {"noise_width" if method == "eemd" else "epsilon": noise_strength}
         if random_state is not None:
-            ce.random_state = int(random_state)
-        imfs = ce.ceemdan(xnp, max_imf=k)
+            options["parallel"] = False
+        ensemble = backend(trials=trials, **options)
+        if random_state is not None:
+            ensemble.noise_seed(int(random_state))
+        imfs = getattr(ensemble, method)(xnp, max_imf=k)
     imfs = np.atleast_2d(imfs)
     resid = xnp - imfs.sum(axis=0)
     k_all = list(range(imfs.shape[0]))
