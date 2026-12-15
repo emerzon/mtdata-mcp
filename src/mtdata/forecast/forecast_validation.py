@@ -15,6 +15,20 @@ _ZERO_PHASE_DENOISE_WARNING = (
 )
 
 
+def ensemble_cv_window(params: Dict[str, Any], method_count: int, horizon: int) -> tuple[int, int]:
+    """Use the same walk-forward budget for fetching history and fitting weights."""
+    counts = []
+    for key, default in (("cv_points", max(6, method_count * 2)), ("min_train_size", max(30, horizon * 3))):
+        try:
+            value = exact_integer(params.get(key, default))
+        except ValueError:
+            value = 0
+        if value < 1:
+            raise ValueError(f"Ensemble {key} must be a positive integer.")
+        counts.append(value)
+    return counts[0], counts[1]
+
+
 def forecast_parameter_error(method: str, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Validate constructor keys consistently for generation and strategy research."""
     from mtdata.shared.error_envelope import build_error_payload

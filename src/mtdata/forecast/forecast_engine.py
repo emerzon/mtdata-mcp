@@ -66,6 +66,7 @@ from .common import (
 from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
 from .forecast_validation import (
     attach_denoise_causality_disclosure,
+    ensemble_cv_window,
     finite_forecast_array,
     forecast_interval_paths,
     forecast_method_resolution_error,
@@ -332,8 +333,7 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
                 method_count = len(methods)
             else:
                 method_count = 3
-            cv_points = int(p.get('cv_points', max(6, method_count * 2)))
-            min_train = int(p.get('min_train_size', max(30, int(horizon) * 3)))
+            cv_points, min_train = ensemble_cv_window(p, method_count, horizon)
             return max(100, min_train + int(horizon) + cv_points + 2)
         return max(100, int(horizon) + 10)
     if method_l == 'seasonal_naive':

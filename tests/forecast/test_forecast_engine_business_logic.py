@@ -764,7 +764,8 @@ def test_prepare_ensemble_cv_uses_all_horizon_steps():
     )
 
     assert x.shape == (4, 2)
-    assert y.tolist() == [7.0, 8.0, 8.0, 9.0]
+    assert y.tolist() == [8.0, 9.0, 9.0, 10.0]
+    np.testing.assert_array_equal(x[:, 0], y)
 
 
 def test_prepare_ensemble_cv_records_dispatch_errors_without_function_state():

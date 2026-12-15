@@ -58,6 +58,27 @@ def test_ensemble_rmse_weights_remain_non_degenerate(components):
     assert weights[1] > 0.05
     assert sum(weights) == pytest.approx(1.0)
     assert out.metadata["cv_total_rows"] == 12
+    assert out.metadata["cv_points_used"] == 6
+
+
+def test_last_complete_anchor_is_included_when_history_just_fits(components):
+    calls = components({"naive": _future_index})
+    out = EnsembleMethod().forecast(
+        pd.Series(range(33)), 1, 1, {"methods": ["naive"], "mode": "rmse_weighted", "cv_points": 3},
+    )
+    assert [size for _, size, _ in calls] == [30, 31, 32, 33]
+    assert out.metadata["cv_rmse"] == [0.0]
+
+
+@pytest.mark.parametrize("key", ["cv_points", "min_train_size"])
+@pytest.mark.parametrize("value", [0, False, -1, 3.5, "10.0000000000000001"])
+def test_invalid_validation_budget_cannot_trigger_unbounded_fits(components, key, value):
+    calls = components({"naive": _future_index})
+    with pytest.raises(ValueError, match=key):
+        EnsembleMethod().forecast(
+            pd.Series(range(40)), 1, 1, {"methods": ["naive"], "mode": "rmse_weighted", key: value},
+        )
+    assert calls == []
 
 
 def test_ensemble_rmse_weighting_requires_cv_for_every_member(components):

@@ -17,7 +17,7 @@ from ..forecast_registry import (
     ForecastRegistry,
     get_available_forecast_methods,
 )
-from ..forecast_validation import finite_forecast_array
+from ..forecast_validation import ensemble_cv_window, finite_forecast_array
 from ..interface import ForecastMethod, ForecastResult
 
 ComponentDispatchFn = Callable[
@@ -55,16 +55,10 @@ def _prepare_ensemble_cv_default(
     dispatch_with_error: ComponentDispatchFn,
     failure_sink: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    n = len(series)
-    if n <= max(min_train, horizon + 2):
-        return np.empty((0, len(methods))), np.empty((0,))
-
-    end = n - horizon
-    candidate_idx = list(range(max(min_train, 3), end))
-    if not candidate_idx:
-        return np.empty((0, len(methods))), np.empty((0,))
-    if cv_points and len(candidate_idx) > cv_points:
-        candidate_idx = candidate_idx[-cv_points:]
+    # idx is the first unseen observation, so idx + horizon == len(series)
+    # is the most recent complete validation window.
+    end = len(series) - horizon + 1
+    candidate_idx = range(max(min_train, 3, end - cv_points), end)
 
     rows: List[List[float]] = []
     targets: List[float] = []
@@ -72,8 +66,6 @@ def _prepare_ensemble_cv_default(
     nan_forecast = np.full(horizon_i, np.nan, dtype=float)
     for idx in candidate_idx:
         train = series.iloc[:idx]
-        if len(train) < min_train:
-            continue
         row_forecasts: List[np.ndarray] = []
         any_valid = False
         for method_name in methods:
@@ -121,7 +113,7 @@ class EnsembleMethod(ForecastMethod):
         {"name": "methods", "type": "list", "description": "Methods to ensemble (default: naive,theta,fourier_ols)"},
         {"name": "mode", "type": "str", "description": "average|rmse_weighted|stacking (default: average)"},
         {"name": "weights", "type": "list", "description": "Manual weights when mode=average"},
-        {"name": "cv_points", "type": "int", "description": "Walk-forward anchors for weighting (default: 2*len(methods))"},
+        {"name": "cv_points", "type": "int", "description": "Walk-forward anchors for weighting (default: max(6, 2*len(methods)))"},
         {"name": "min_train_size", "type": "int", "description": "Minimum history per CV anchor (default: max(30, horizon*3))"},
         {"name": "method_params", "type": "dict", "description": "Per-method parameter overrides"},
         {"name": "expose_components", "type": "bool", "description": "Include component forecasts in response (default: True)"},
@@ -185,8 +177,7 @@ class EnsembleMethod(ForecastMethod):
             raise ValueError(
                 "Ensemble mode must be one of: average, rmse_weighted, stacking"
             )
-        cv_points = int(params.get('cv_points', max(6, len(base_methods) * 2)))
-        min_train = int(params.get('min_train_size', max(30, horizon * 3)))
+        cv_points, min_train = ensemble_cv_window(params, len(base_methods), horizon)
         expose_components = bool(params.get('expose_components', True))
         weights_vec = _normalize_weights(params.get('weights'), len(base_methods), clip_negative=False)
         if params.get("weights") is not None and mode != "average":
@@ -342,7 +333,7 @@ class EnsembleMethod(ForecastMethod):
         ensemble_meta.update({
             'mode_used': mode,
             'methods': list(base_methods),
-            'cv_points_used': cv_rows,
+            'cv_points_used': cv_rows // horizon,
             'weights': [float(w) for w in (weights_vec.tolist() if isinstance(weights_vec, np.ndarray) else weights_vec)],
         })
         params_used['mode_used'] = mode
