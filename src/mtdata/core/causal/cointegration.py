@@ -1024,6 +1024,7 @@ def cointegration_test(  # noqa: C901
 
         rows: List[Dict[str, Any]] = []
         pair_failures: List[Dict[str, Any]] = []
+        pairs_failed = 0
         pairs_skipped_min_overlap = 0
 
         for idx, left in enumerate(symbols_used):
@@ -1055,10 +1056,9 @@ def cointegration_test(  # noqa: C901
                         row["window_actual"] = int(len(subset))
                         row["window_truncated"] = bool(len(subset) < overlap_rows)
                     rows.append(row)
-                if failures:
-                    for failure in failures:
-                        if len(pair_failures) < 10:
-                            pair_failures.append(failure)
+                else:
+                    pairs_failed += 1
+                pair_failures.extend(failures[: 10 - len(pair_failures)])
 
         _apply_holm_pair_correction(rows, significance=float(significance))
 
@@ -1075,7 +1075,7 @@ def cointegration_test(  # noqa: C901
                 ),
                 "pairs_tested": int(len(rows)),
                 "output_truncated": output_truncated,
-                "pairs_failed": int(len(pair_failures)),
+                "pairs_failed": pairs_failed,
                 "pairs_skipped_min_overlap": int(pairs_skipped_min_overlap),
                 "p_value_correction": "holm_across_pairs",
                 "pair_tests_run": int(
@@ -1096,7 +1096,8 @@ def cointegration_test(  # noqa: C901
         if pair_failures:
             meta["pair_failures"] = pair_failures
             warnings_out.append(
-                f"{len(pair_failures)} orientation-level cointegration fits failed; see meta['pair_failures']."
+                f"{pairs_failed} pairwise cointegration fits failed; "
+                f"see {len(pair_failures)} example(s) in meta.stats.pair_failures."
             )
         prerequisite_failures = sum(
             1 for row in rows if not bool(row.get("prerequisite_ok"))

@@ -73,3 +73,12 @@ def test_unclassified_pairs_cannot_outrank_holm_adjusted_results(coint_tool, mon
     assert [row["pair"] for row in full["summary"]["highlights"]["best_pairs"]] == [
         "BBB-CCC", "BBB-DDD", "CCC-DDD",
     ]
+
+
+def test_cointegration_failure_count_is_not_capped_by_diagnostic_examples(coint_tool, monkeypatch):
+    monkeypatch.setattr(stattools, "coint", lambda *_a, **_k: (-4, np.nan, None))
+    result = coint_tool("A,B,C,D,E,F")
+    stats = result["meta"]["stats"]
+    assert stats["pairs_failed"] == stats["pairs_attempted"] == 15
+    assert len(stats["pair_failures"]) == 10
+    assert any("15 pairwise" in message for message in result["warnings"])
