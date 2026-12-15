@@ -1,0 +1,35 @@
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mtdata.core import diagnostics
+
+
+def _detect(close, method="mad", fields="return"):
+    frame = pd.DataFrame({"time": 1704067200 + np.arange(len(close)) * 3600, "close": close})
+    if "volume" in fields:
+        frame["tick_volume"] = [10] * (len(close) - 1) + [100]
+    with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
+        diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
+    ):
+        return diagnostics.outliers_detect.__wrapped__(
+            "TEST", score_fields=fields, method=method, detail="full",
+        )
+
+
+@pytest.mark.parametrize("method", ["mad", "iqr", "zscore"])
+def test_flat_bars_do_not_flag_first_or_missing_returns(method):
+    result = _detect([100] * 20 + [np.nan, 100, np.inf, 100], method)
+    assert result["outliers_total"] == 0
+    assert result["items"] == []
+
+
+def test_zero_scale_still_detects_real_spikes_with_partial_bar_data():
+    result = _detect([100] * 20 + [110, np.nan], fields="return,volume")
+    assert result["outliers_total"] == 2
+    volume = next(item for item in result["items"] if "volume" in item["fields"])
+    assert volume["fields"] == ["volume"]
+    assert "return" not in volume["field_scores"]
+    assert volume["open"] is None and volume["close"] is None

@@ -21,6 +21,7 @@ from ..forecast.common import annualization_context
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
+from ..utils.coercion import coerce_finite_float
 from ..utils.mt5 import (
     _ensure_symbol_ready,
     _mt5_copy_rates_from,
@@ -198,7 +199,7 @@ def _diagnostic_history_metadata(
 
 def _diagnostic_series(frame: pd.DataFrame, target: str) -> pd.Series:
     target_value = str(target or "close").strip().lower()
-    close = pd.to_numeric(frame["close"], errors="coerce")
+    close = pd.to_numeric(frame["close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
     if target_value == "close":
         values = close
     elif target_value == "log_price":
@@ -823,11 +824,11 @@ def seasonality_detect(
 
 
 def _robust_scores(values: pd.Series, method: str) -> pd.Series:
-    numeric = pd.to_numeric(values, errors="coerce").astype(float)
+    numeric = pd.to_numeric(values, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
 
     def _zero_scale_scores(center: float) -> pd.Series:
         deviations = (numeric - center).abs()
-        return deviations.where(deviations == 0.0, np.inf)
+        return deviations.mask(deviations > 0.0, np.inf)
 
     method_value = str(method or "mad").strip().lower()
     if method_value == "zscore":
@@ -896,8 +897,7 @@ def outliers_detect(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        close = pd.to_numeric(frame["close"], errors="coerce")
-        data: Dict[str, pd.Series] = {"return": close.pct_change(fill_method=None).abs()}
+        data: Dict[str, pd.Series] = {"return": _diagnostic_series(frame, "return").abs()}
         epochs = pd.to_numeric(frame["time"], errors="coerce") if "time" in frame.columns else None
         expected_bar_seconds = TIMEFRAME_SECONDS.get(str(timeframe).strip().upper())
         session_gap_mask = pd.Series(False, index=frame.index)
@@ -926,8 +926,10 @@ def outliers_detect(
         rows: List[Dict[str, Any]] = []
         full = normalize_output_verbosity_detail(detail, default="compact") == "full"
 
-        def _price(value: Any) -> float:
-            number = float(value)
+        def _price(value: Any) -> Optional[float]:
+            number = coerce_finite_float(value)
+            if number is None:
+                return None
             return (
                 round(number, price_precision)
                 if price_precision is not None
@@ -970,7 +972,7 @@ def outliers_detect(
                     }
                 )
                 if volume_col is not None:
-                    item["volume"] = float(bar.get(volume_col))
+                    item["volume"] = coerce_finite_float(bar.get(volume_col))
             rows.append(item)
         method_value = str(method or "mad").strip().lower()
         if method_value == "zscore":
