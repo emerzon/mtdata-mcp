@@ -333,116 +333,59 @@ def cross_correlation(  # noqa: C901
                 meta=meta,
             )
         best = _strongest_lag(rows)
-        selected_left, selected_right = _lagged_pair_values(
-            left_values,
-            right_values,
-            int(best["lag"]),
-        )
-        block_size = max(2, int(round(math.sqrt(selected_left.size))))
+        block_size = max(2, int(round(math.sqrt(best["samples"]))))
         lag_tests = len(rows)
         familywise_confidence = 0.95
         per_lag_confidence = 1.0 - ((1.0 - familywise_confidence) / lag_tests)
-        ci_low, ci_high = _block_bootstrap_correlation_ci(
-            selected_left,
-            selected_right,
-            method=method_value,
-            samples=int(bootstrap_samples),
-            block_size=block_size,
-            seed=int(seed),
-            confidence=per_lag_confidence,
-        )
-        best_item = _display_lag(best)
         inference_supported = transform_value in {"log_return", "pct", "diff"}
-        best_item.update(_lead_lag_roles(int(best["lag"]), symbol_list[0], symbol_list[1]))
-        best_boundary_hit = max_lag > 0 and abs(int(best["lag"])) == int(max_lag)
-        best_item["lag_search_boundary_hit"] = best_boundary_hit
-        if inference_supported:
-            best_item.update(
-                {
-                    "ci_familywise_low": round(ci_low, 6) if ci_low is not None else None,
-                    "ci_familywise_high": round(ci_high, 6) if ci_high is not None else None,
-                    "ci_familywise_confidence": familywise_confidence,
-                    "ci_per_lag_confidence": round(per_lag_confidence, 8),
-                    "significant": bool(
-                        ci_low is not None
-                        and ci_high is not None
-                        and (ci_low > 0.0 or ci_high < 0.0)
-                    ),
-                }
-            )
-            if best_boundary_hit:
-                best_item["inference_valid"] = False
-                best_item["leader"] = None
-                best_item["follower"] = None
-                best_item["selection"] = "lag_search_boundary"
-        else:
-            best_item["inference_valid"] = False
-        zero_lag = next((_display_lag(row) for row in rows if int(row["lag"]) == 0), None)
-        nonzero_rows = [row for row in rows if int(row["lag"]) != 0]
-        best_nonzero = None
-        if nonzero_rows:
-            best_nonzero_row = _strongest_lag(nonzero_rows)
-            best_nonzero = _display_lag(best_nonzero_row)
-            nonzero_boundary_hit = (
-                abs(int(best_nonzero_row["lag"])) == int(max_lag)
-            )
-            best_nonzero["lag_search_boundary_hit"] = nonzero_boundary_hit
-            nz_left, nz_right = _lagged_pair_values(
-                left_values,
-                right_values,
-                int(best_nonzero_row["lag"]),
-            )
+
+        def describe_peak(row: Dict[str, Any]) -> Dict[str, Any]:
+            item = _display_lag(row)
+            lag = row["lag"]
+            boundary = int(max_lag) > 0 and abs(lag) == int(max_lag)
+            item.update(lag_search_boundary_hit=boundary, leader=None, follower=None)
             if inference_supported:
-                nz_low, nz_high = _block_bootstrap_correlation_ci(
-                    nz_left,
-                    nz_right,
+                low, high = _block_bootstrap_correlation_ci(
+                    *_lagged_pair_values(left_values, right_values, lag),
                     method=method_value,
                     samples=int(bootstrap_samples),
                     block_size=block_size,
                     seed=int(seed),
                     confidence=per_lag_confidence,
                 )
-                significant = bool(
-                    nz_low is not None
-                    and nz_high is not None
-                    and (nz_low > 0.0 or nz_high < 0.0)
+                item.update(
+                    ci_familywise_low=round(low, 6) if low is not None else None,
+                    ci_familywise_high=round(high, 6) if high is not None else None,
+                    ci_familywise_confidence=familywise_confidence,
+                    ci_per_lag_confidence=round(per_lag_confidence, 8),
+                    significant=bool(low is not None and high is not None and (low > 0 or high < 0)),
                 )
-                best_nonzero.update(
-                    {
-                        "ci_familywise_low": round(nz_low, 6) if nz_low is not None else None,
-                        "ci_familywise_high": round(nz_high, 6) if nz_high is not None else None,
-                        "ci_familywise_confidence": familywise_confidence,
-                        "ci_per_lag_confidence": round(per_lag_confidence, 8),
-                        "significant": significant,
-                    }
-                )
-                if significant and not nonzero_boundary_hit:
-                    best_nonzero.update(
-                        _lead_lag_roles(
-                            int(best_nonzero_row["lag"]),
-                            symbol_list[0],
-                            symbol_list[1],
-                        )
-                    )
-                else:
-                    if nonzero_boundary_hit:
-                        best_nonzero["inference_valid"] = False
-                    best_nonzero["leader"] = None
-                    best_nonzero["follower"] = None
-                    best_nonzero["selection"] = (
-                        "lag_search_boundary"
-                        if nonzero_boundary_hit
-                        else "largest_observed_nonzero_lag"
-                    )
+                if low is None or high is None:
+                    item["inference_valid"] = False
             else:
-                best_nonzero["inference_valid"] = False
-                best_nonzero["leader"] = None
-                best_nonzero["follower"] = None
-        for selected in (best_item, best_nonzero):
-            if selected and selected.get("tied_lags"):
-                selected.update(
-                    leader=None, follower=None, inference_valid=False, selection="tied_lags",
-                )
+                item["inference_valid"] = False
+            if item.get("tied_lags"):
+                item.update(inference_valid=False, selection="tied_lags")
+            elif boundary:
+                item.update(inference_valid=False, selection="lag_search_boundary")
+            elif item.get("significant"):
+                item.update(_lead_lag_roles(lag, *symbol_list))
+            elif inference_supported and lag:
+                item["selection"] = "largest_observed_nonzero_lag"
+            return item
+
+        best_item = describe_peak(best)
+        zero_lag = next((_display_lag(row) for row in rows if row["lag"] == 0), None)
+        nonzero_rows = [row for row in rows if row["lag"] != 0]
+        best_nonzero = None
+        if best["lag"] != 0:
+            best_nonzero = dict(best_item)
+            # The level-only best row also describes the observed shift, even
+            # though no statistical inference is supported for price levels.
+            if not inference_supported and not best_item.get("selection"):
+                best_item.update(_lead_lag_roles(best["lag"], *symbol_list))
+        elif nonzero_rows:
+            best_nonzero = describe_peak(_strongest_lag(nonzero_rows))
         out: Dict[str, Any] = {
             "success": True,
             "symbols": symbol_list,

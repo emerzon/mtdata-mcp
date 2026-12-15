@@ -58,3 +58,18 @@ def test_zero_lag_only_is_not_a_failed_boundary_search():
     result = _correlate(np.arange(100), 0)
     assert result["best"]["lag_search_boundary_hit"] is False
     assert not any("boundary" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize("interval, leader", [((-0.1, 0.2), None), ((None, None), None), ((0.4, 1), "A")])
+def test_selected_nonzero_peak_uses_one_inference_decision(interval, leader):
+    index = pd.date_range("2024-01-01", periods=100, freq="h")
+    left = pd.Series(np.random.default_rng(4).normal(size=100), index=index)
+    right = left.shift(2, fill_value=0)
+    with patch.object(cross, "_causal_connection_error", return_value=None), patch.object(
+        cross, "_fetch_series_for_window", side_effect=[(left, None), (right, None)],
+    ), patch.object(cross, "_block_bootstrap_correlation_ci", return_value=interval) as bootstrap:
+        result = cross.cross_correlation.__wrapped__("A,B", transform="diff", max_lag=4)
+    assert result["best"]["lag"] == 2
+    assert result["best"] == result["best_nonzero"]
+    assert result["best"]["leader"] == leader
+    assert bootstrap.call_count == 1
