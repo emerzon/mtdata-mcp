@@ -93,3 +93,33 @@ def test_end_only_tick_cutoff_filters_provider_padding_before_limit(history):
 
     result = history(provider, end="2025-01-01T00:00:00.124999Z", limit=1, format="rows")
     assert result["data"][0]["time"] == "2025-01-01T00:00:00.124Z"
+
+
+@pytest.mark.parametrize("value", [True, 0, -1, 1 + 0j, float("inf")])
+def test_invalid_bid_does_not_make_a_two_sided_quote_or_price_sample(history, value):
+    events = [
+        {"time": 1735689600, "bid": 1., "ask": 1.1, "last": 1.05},
+        {"time": 1735689601, "bid": value, "ask": 2., "last": value},
+    ]
+    rows = history(lambda *args: events, limit=2, format="full_rows")
+    assert rows["data"][-1]["bid"] is None
+    assert rows["data"][-1]["last"] is None
+    assert rows["data"][-1]["mid"] is None
+    assert rows["last_quote"]["spread_valid"] is False
+    assert rows["usable_for_live_trading"] is False
+    assert rows["data_quality"]["valid_spread_sample_count"] == 1
+    stats = history(lambda *args: events, limit=2, format="stats")["stats"]
+    for name in ("bid", "mid", "last", "spread"):
+        assert stats[name]["count"] == 1
+    assert stats["ask"]["count"] == 2
+
+
+def test_tick_mid_statistics_require_same_valid_spread_as_rows(history):
+    events = [
+        {"time": 1735689600, "bid": 1., "ask": 1.00001},
+        {"time": 1735689601, "bid": 3., "ask": 3.},
+        {"time": 1735689602, "bid": 5., "ask": 4.},
+    ]
+    stats = history(lambda *args: events, limit=3, format="stats")["stats"]
+    assert stats["mid"]["count"] == stats["spread"]["count"] == 1
+    assert stats["mid"]["mean"] == 1.000005

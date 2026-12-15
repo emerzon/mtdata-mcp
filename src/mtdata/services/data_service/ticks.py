@@ -48,6 +48,7 @@ from ...utils.quote import (
     canonical_quote_midpoint,
     canonical_quote_spread,
     enforce_quote_execution_readiness,
+    positive_quote_value,
     resolve_quote_tick,
     tick_epoch,
 )
@@ -1037,19 +1038,15 @@ def fetch_ticks(  # noqa: C901
             if tick_time is None:
                 raise ValueError("tick timestamp unavailable")
             _epochs.append(tick_time)
-            bid_value = _finite_or_none(_tick_field_value(tick, "bid"))
-            ask_value = _finite_or_none(_tick_field_value(tick, "ask"))
+            bid_value = positive_quote_value(_tick_field_value(tick, "bid"))
+            ask_value = positive_quote_value(_tick_field_value(tick, "ask"))
             bid = float("nan") if bid_value is None else bid_value
             ask = float("nan") if ask_value is None else ask_value
             flag_value = int(_tick_field_value(tick, "flags") or 0)
             bids.append(bid)
             asks.append(ask)
-            last_value = _finite_or_none(_tick_field_value(tick, "last"))
-            lasts.append(
-                float("nan")
-                if last_value is None or last_value <= 0.0
-                else last_value
-            )
+            last_value = positive_quote_value(_tick_field_value(tick, "last"))
+            lasts.append(float("nan") if last_value is None else last_value)
             flags.append(flag_value)
             effective_bids.append(None if bid_value is None else bid)
             effective_asks.append(None if ask_value is None else ask)
@@ -1101,10 +1098,9 @@ def fetch_ticks(  # noqa: C901
         ask_update_flag = _mt5_tick_flag_value("TICK_FLAG_ASK", 4)
         quote_update_mask = bid_update_flag | ask_update_flag
         quote_update_types: List[str] = []
-        complete_quote_flags: List[bool] = []
         bid_changed_flags: List[bool] = []
         ask_changed_flags: List[bool] = []
-        for flag, quote_type in zip(flags, quote_types, strict=False):
+        for flag in flags:
             bid_updated = bool(flag & bid_update_flag)
             ask_updated = bool(flag & ask_update_flag)
             bid_changed_flags.append(bid_updated)
@@ -1118,10 +1114,6 @@ def fetch_ticks(  # noqa: C901
             else:
                 update_type = "update_flags_unavailable"
             quote_update_types.append(update_type)
-            # MT5 tick flags describe which values changed. Every MqlTick still
-            # carries the prevailing bid and ask, so a one-sided update flag does
-            # not make the opposing quote stale or the snapshot incomplete.
-            complete_quote_flags.append(quote_type == "bid_ask")
         one_sided_update_count = sum(
             update_type in {"bid_only_update", "ask_only_update"}
             for update_type in quote_update_types
@@ -1219,10 +1211,26 @@ def fetch_ticks(  # noqa: C901
             except Exception:
                 simplify_target_points = None
 
+        # Update flags identify changes, not missing sides. Use the same
+        # coherent snapshots for rows, summary statistics and resampling.
+        spread_sample_eligible_flags = [
+            bid is not None and ask is not None and ask > bid
+            for bid, ask in zip(effective_bids, effective_asks, strict=True)
+        ]
+        midpoints = [
+            canonical_quote_midpoint(bid, ask) if valid else np.nan
+            for bid, ask, valid in zip(bids, asks, spread_sample_eligible_flags, strict=True)
+        ]
+        spreads = [
+            canonical_quote_spread(bid, ask) if valid else np.nan
+            for bid, ask, valid in zip(bids, asks, spread_sample_eligible_flags, strict=True)
+        ]
         df_ticks = pd.DataFrame({
             "__epoch": _epochs,
-            "bid": effective_bids,
-            "ask": effective_asks,
+            "bid": bids,
+            "ask": asks,
+            "mid": midpoints,
+            "spread": spreads,
         })
         if full_rows:
             tick_gap_ms: List[Optional[float]] = [None]
@@ -1232,10 +1240,6 @@ def fetch_ticks(  # noqa: C901
                 int(epoch) if float(epoch).is_integer() else float(epoch)
                 for epoch in _epochs
             ]
-            df_ticks["mid"] = (
-                (df_ticks["bid"] + df_ticks["ask"]) / 2.0
-            ).round(price_digits + 1)
-            df_ticks["spread"] = df_ticks["ask"] - df_ticks["bid"]
             if price_point is not None:
                 df_ticks["spread_points"] = df_ticks["spread"] / price_point
             if price_point is not None and points_per_pip is not None:
@@ -1249,18 +1253,6 @@ def fetch_ticks(  # noqa: C901
         df_ticks["volume_real"] = volumes_real
         df_ticks["flags"] = flags
         df_ticks["trade_event"] = trade_events
-        spread_sample_eligible_flags = [
-            complete
-            and bid is not None
-            and ask is not None
-            and ask > bid
-            for complete, bid, ask in zip(
-                complete_quote_flags,
-                effective_bids,
-                effective_asks,
-                strict=False,
-            )
-        ]
         df_ticks["spread_valid"] = spread_sample_eligible_flags
         df_ticks["spread_sample_eligible"] = spread_sample_eligible_flags
         df_ticks["spread_basis"] = [
@@ -1508,11 +1500,7 @@ def fetch_ticks(  # noqa: C901
             }
 
         def _compact_summary_from_ticks() -> Dict[str, Any]:
-            df_stats = df_ticks.copy()
-            df_stats["mid"] = (
-                (df_stats["bid"] + df_stats["ask"]) / 2.0
-            ).round(price_digits + 1)
-            df_stats["spread"] = df_stats["ask"] - df_stats["bid"]
+            df_stats = df_ticks
             start_epoch = float(df_stats["__epoch"].iloc[0])
             end_epoch = float(df_stats["__epoch"].iloc[-1])
             duration_seconds = float(max(0.0, end_epoch - start_epoch))
@@ -1636,14 +1624,7 @@ def fetch_ticks(  # noqa: C901
                     out["count"] = n
                 return _normalize_tick_missing_values(out)
 
-            df_stats = df_ticks.copy()
-            df_stats["mid"] = (
-                (df_stats["bid"] + df_stats["ask"]) / 2.0
-            ).round(price_digits + 1)
-            df_stats["spread"] = (
-                (df_stats["ask"] - df_stats["bid"])
-                .where(df_stats["spread_sample_eligible"])
-            )
+            df_stats = df_ticks
 
             start_epoch = float(df_stats["__epoch"].iloc[0])
             end_epoch = float(df_stats["__epoch"].iloc[-1])
@@ -2002,13 +1983,7 @@ def fetch_ticks(  # noqa: C901
             if include_quote_type:
                 values.append(quote_types[i])
             if full_rows:
-                bid_value = effective_bids[i]
-                ask_value = effective_asks[i]
-                snapshot_spread_valid = bool(
-                    bid_value is not None
-                    and ask_value is not None
-                    and ask_value > bid_value
-                )
+                snapshot_spread_valid = spread_sample_eligible_flags[i]
                 values.extend(
                     [
                         quote_update_types[i],
@@ -2019,16 +1994,8 @@ def fetch_ticks(  # noqa: C901
                         spread_sample_eligible_flags[i],
                     ]
                 )
-                mid = (
-                    canonical_quote_midpoint(bid_value, ask_value)
-                    if snapshot_spread_valid
-                    else None
-                )
-                spread = (
-                    canonical_quote_spread(bid_value, ask_value)
-                    if snapshot_spread_valid
-                    else None
-                )
+                mid = midpoints[i] if snapshot_spread_valid else None
+                spread = spreads[i] if snapshot_spread_valid else None
                 spread_points = _tick_spread_points(spread, price_point)
                 spread_pct = _tick_spread_pct(spread, mid)
                 gap_ms = None if i <= 0 else float((_epochs[i] - _epochs[i - 1]) * 1000.0)
