@@ -86,6 +86,26 @@ def test_cointegration_failure_count_is_not_capped_by_diagnostic_examples(coint_
     assert any("15 pairwise" in message for message in result["warnings"])
 
 
+def test_hedge_cannot_be_identified_separately_from_the_linear_trend(coint_tool):
+    result = coint_tool("A,B", transform="level", trend="ct")
+    assert result["error_code"] == "test_failed"
+    assert result["meta"]["stats"]["pair_failures"][0]["error_type"] == "HedgeFitError"
+
+
+def test_hedge_solver_failure_is_local_to_the_pair(coint_tool, monkeypatch):
+    solve = np.linalg.lstsq
+
+    def fail_first(*args, **kwargs):
+        monkeypatch.setattr(np.linalg, "lstsq", solve)
+        raise np.linalg.LinAlgError("SVD did not converge")
+
+    monkeypatch.setattr(np.linalg, "lstsq", fail_first)
+    result = coint_tool("A,B,C", transform="level", detail="full")
+    assert result["success"] is True
+    assert result["meta"]["stats"]["pairs_failed"] == 1
+    assert len(result["items"]) == 2
+
+
 @pytest.fixture
 def johansen(monkeypatch):
     result = SimpleNamespace(

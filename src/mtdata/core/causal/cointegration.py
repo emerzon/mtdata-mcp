@@ -110,7 +110,7 @@ def _fit_cointegration_hedge(
 ) -> tuple[float | None, float | None, np.ndarray | None]:
     y = dependent.to_numpy(dtype=float)
     x = hedge.to_numpy(dtype=float)
-    if y.size != x.size or y.size < 2:
+    if y.size != x.size or y.size < 2 or not np.isfinite(y).all() or not np.isfinite(x).all():
         return None, None, None
     time_index = np.arange(1.0, float(x.size) + 1.0)
     if trend == "n":
@@ -125,12 +125,20 @@ def _fit_cointegration_hedge(
         )
     else:
         return None, None, None
-    coeffs, *_ = np.linalg.lstsq(design, y, rcond=None)
-    if coeffs.size < 1 or not math.isfinite(float(coeffs[0])):
+    if len(y) <= design.shape[1]:
+        return None, None, None
+    try:
+        coeffs, _, rank, _ = np.linalg.lstsq(design, y, rcond=None)
+    except np.linalg.LinAlgError:
+        return None, None, None
+    if rank != design.shape[1] or not np.isfinite(coeffs).all():
+        return None, None, None
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = y - design @ coeffs
+    if not np.isfinite(spread).all():
         return None, None, None
     beta = float(coeffs[0])
-    intercept = 0.0 if trend == "n" else float(coeffs[1]) if coeffs.size > 1 else 0.0
-    spread = y - design @ coeffs
+    intercept = 0.0 if trend == "n" else float(coeffs[1])
     return beta, intercept, spread
 
 
