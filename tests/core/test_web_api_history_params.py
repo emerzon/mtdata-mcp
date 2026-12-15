@@ -4,6 +4,9 @@ import inspect
 import os
 from unittest.mock import MagicMock, patch
 
+import pytest
+from fastapi.testclient import TestClient
+
 from mtdata.core import web_api
 from mtdata.utils.mt5 import mt5_connection
 
@@ -12,6 +15,24 @@ def test_history_timestamp_format_defaults_to_iso_utc() -> None:
     parameter = inspect.signature(web_api.get_history).parameters["timestamp_format"]
 
     assert parameter.default == "iso_utc"
+
+
+@pytest.mark.parametrize("method,params", [
+    ("sma", "window=3.5"), ("ema", '{"alpha":true}'), ("ema", "lenght=3"),
+    ("kalman", '{"params":{"q":1,"process_var":2}}'), ("sma", "columns=close,window=-1"),
+])
+def test_history_returns_filter_configuration_errors_before_connecting(method, params):
+    with (
+        patch.object(mt5_connection, "_ensure_connection") as connect,
+        patch.object(web_api, "_fetch_candles_impl") as fetch,
+    ):
+        response = TestClient(web_api.app).get("/api/history", params={
+            "symbol": "TEST", "denoise_method": method, "denoise_params": params,
+        })
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "denoise_params_invalid"
+    connect.assert_not_called()
+    fetch.assert_not_called()
 
 
 def test_history_uses_start_end_ohlcv_and_preserves_canonical_compact_shape() -> None:

@@ -418,7 +418,6 @@ def get_history_response(  # noqa: C901
     gateway: Any,
     mt5_config: Any,
 ) -> Dict[str, Any]:
-    _require_mt5_connection()
     denoise_method_val = denoise_method.strip() if isinstance(denoise_method, str) else None
     denoise_params_val = denoise_params if isinstance(denoise_params, str) else None
 
@@ -530,7 +529,12 @@ def get_history_response(  # noqa: C901
                     ),
                 },
             ) from exc
+        except ValueError as exc:
+            raise http_error(
+                400, str(exc), code="denoise_params_invalid", operation="get_history",
+            ) from exc
 
+    _require_mt5_connection()
     request_values: Dict[str, Any] = {
         "symbol": symbol,
         "timeframe": timeframe,
