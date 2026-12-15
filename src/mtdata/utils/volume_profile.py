@@ -112,6 +112,11 @@ def compute_volume_profile(
     config_errors = validate_volume_profile_config(cfg)
     if config_errors:
         return {"error": config_errors[0], "code": "volume_profile_invalid_config"}
+    if cfg.bucket_points is not None and _finite_positive(cfg.price_point) is None:
+        return {
+            "error": "bucket_points requires a positive broker point size.",
+            "code": "volume_profile_invalid_config",
+        }
     cfg = replace(
         cfg, max_buckets=exact_integer(cfg.max_buckets),
         bucket_count=None if cfg.bucket_count is None else exact_integer(cfg.bucket_count),
@@ -229,7 +234,7 @@ def compute_volume_profile(
         "success": True,
         "price_source": price_source,
         "volume_kind": volume_kind,
-        "bucket_size": _round_price(bucket_size, cfg.price_digits),
+        "bucket_size": bucket_size,
         "value_area_pct": float(cfg.value_area_fraction) * 100.0,
         "total_volume": total_volume,
         "poc": levels["poc"],
@@ -253,15 +258,13 @@ def compute_volume_profile(
             f"{int(cfg.max_buckets)} and was capped."
         )
     if buckets_capped and explicit_width:
-        rounded_requested = _round_price(requested_bucket_size, cfg.price_digits)
-        rounded_effective = _round_price(bucket_size, cfg.price_digits)
-        result["requested_bucket_size"] = rounded_requested
-        result["effective_bucket_size"] = rounded_effective
+        result["requested_bucket_size"] = requested_bucket_size
+        result["effective_bucket_size"] = bucket_size
         result["warnings"] = [
             (
                 "Explicit bucket width was coarsened to fit max_buckets="
                 f"{int(cfg.max_buckets)}; requested_bucket_size="
-                f"{rounded_requested}, effective_bucket_size={rounded_effective}."
+                f"{requested_bucket_size}, effective_bucket_size={bucket_size}."
             )
         ]
     return result
@@ -421,7 +424,7 @@ def _resolve_bucket_size(prices: Sequence[float], cfg: VolumeProfileConfig) -> f
     price_point = _finite_positive(cfg.price_point)
     bucket_points = _finite_positive(cfg.bucket_points)
     if price_point is not None and bucket_points is not None:
-        return price_point * bucket_points
+        return float(Decimal(str(price_point)) * Decimal(str(bucket_points)))
 
     min_price = min(prices)
     max_price = max(prices)

@@ -30,6 +30,22 @@ def test_profile_count_accepts_integral_decimal_strings_without_truncation():
     assert profile["diagnostics"]["bucket_count"] <= 10
 
 
+def test_explicit_bucket_points_require_the_broker_point_not_the_trade_tick():
+    info = SimpleNamespace(trade_tick_size=0.25, digits=2)
+    with (
+        patch.object(vp, "create_mt5_gateway"),
+        patch.object(vp, "_symbol_ready_guard", return_value=nullcontext((None, info))),
+        patch.object(vp, "_select_profile_rows") as fetch,
+    ):
+        result = vp.compute_volume_profile_payload(symbol="TEST", bucket_points=2)
+    fetch.assert_not_called()
+    assert result["details"]["parameter"] == "bucket_points"
+    cfg = VolumeProfileConfig(bucket_points=0.1, price_digits=2)
+    assert compute_volume_profile([{"mid": 1}], cfg)["code"] == "volume_profile_invalid_config"
+    cfg.price_point = 0.01
+    assert compute_volume_profile([{"mid": 1}], cfg)["bucket_size"] == 0.001
+
+
 @pytest.mark.parametrize("source, kind, total, poc", [
     ("tick_volume", "tick_volume", 99, 100.5),
     ("real_volume", "real_volume", 360, 103.5),

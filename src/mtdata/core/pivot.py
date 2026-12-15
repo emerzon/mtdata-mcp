@@ -38,6 +38,7 @@ from ..utils.mt5 import (
     mt5,
     resolve_public_symbol,
     symbol_price_digits_optional,
+    symbol_price_point,
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
 from ..utils.pivot_points import (
@@ -997,6 +998,13 @@ def confluence_levels(  # noqa: C901
             with _symbol_ready_guard(resolved_symbol) as (err, info_before):
                 if err:
                     return {"error": err}
+                price_increment = symbol_price_point(info_before)
+                if controls["tolerance_points"] and price_increment is None:
+                    return build_error_payload(
+                        "tolerance_points requires a positive broker point size.", code="invalid_parameter",
+                        operation="confluence_levels", details={"parameter": "tolerance_points"},
+                        remediation="Use tolerance_pct when the broker point size is unavailable.",
+                    )
                 system_now_dt = datetime.now(timezone.utc)
                 system_now_ts = system_now_dt.timestamp()
                 tick = None
@@ -1028,10 +1036,7 @@ def confluence_levels(  # noqa: C901
             if high is None or low is None or close is None:
                 return {"error": "Pivot calculation requires high, low, and close prices"}
 
-            price_increment = _positive_float_attr(info_before, "point")
             digits_value = symbol_price_digits_optional(info_before)
-            if price_increment is None and digits_value is not None:
-                price_increment = 10.0 ** (-digits_value)
 
             requested_methods = [method_filter] if method_filter else list(_PIVOT_METHODS)
             pivot_methods = compute_pivot_methods(

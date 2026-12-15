@@ -21,6 +21,7 @@ from ..utils.mt5 import (
     MT5ConnectionError,
     ensure_mt5_connection_or_raise,
     resolve_public_symbol,
+    symbol_price_point,
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
 from ..utils.time import _format_datetime_explicit, bar_close_epoch
@@ -1183,7 +1184,13 @@ def compute_volume_profile_payload(  # noqa: C901
         if err:
             return {"error": err}
         price_digits = _positive_int_attr(info, "digits")
-        price_point = _positive_float_attr(info, "point", "trade_tick_size")
+        price_point = symbol_price_point(info)
+    if bucket_points is not None and price_point is None:
+        return build_error_payload(
+            "bucket_points requires a positive broker point size.", code="volume_profile_invalid_config",
+            operation="volume_profile_levels", details={"parameter": "bucket_points"},
+            remediation="Use bucket_size in absolute price units or bucket_count instead.",
+        )
     selected = _select_profile_rows(
         symbol=symbol,
         start=resolved_start,

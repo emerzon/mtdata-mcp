@@ -368,12 +368,17 @@ def resolve_tolerance_abs(
         if points == 0:
             return 0.0
         if increment is None or increment <= 0.0:
-            raise ValueError("tolerance_points requires the broker point size or symbol digits")
-        return float(Decimal(str(points)) * Decimal(str(increment)))
-    pct = float(_DEFAULT_TOLERANCE_PCT if tolerance_pct is None else tolerance_pct)
-    if not math.isfinite(pct) or pct < 0.0:
-        raise ValueError("tolerance_pct must be finite and non-negative")
-    return float(abs(Decimal(str(reference_price))) * Decimal(str(pct)) / 100)
+            raise ValueError("tolerance_points requires the broker point size")
+        width = Decimal(str(points)) * Decimal(str(increment))
+    else:
+        pct = _DEFAULT_TOLERANCE_PCT if tolerance_pct is None else _as_float(tolerance_pct)
+        if pct is None or pct < 0.0:
+            raise ValueError("tolerance_pct must be finite and non-negative")
+        width = abs(Decimal(str(reference_price))) * Decimal(str(pct)) / 100
+    result = float(width)
+    if not math.isfinite(result) or (width and not result):
+        raise ValueError("Confluence tolerance is outside the supported price range")
+    return result
 
 
 def _cluster_records(records: List[Dict[str, Any]], *, tolerance_abs: float) -> List[List[Dict[str, Any]]]:
