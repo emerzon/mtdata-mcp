@@ -72,6 +72,24 @@ def test_invalid_windows_and_counts_do_not_silently_select_different_parameters(
         normalize_denoise_spec({"method": method, "params": params, "causality": "zero_phase"})
 
 
+@pytest.mark.parametrize("method,key", [
+    ("savgol", "window"), ("savgol", "polyorder"), ("rls", "order"), ("whittaker", "order"),
+    ("butterworth", "order"), ("butterworth", "padlen"), ("lms", "order"), ("hampel", "window"),
+    ("beta", "n_iter"), ("preaverage", "window"), ("loess", "it"), ("stl", "period"),
+])
+def test_filter_allocation_limits_are_published_and_checked_during_normalization(method, key):
+    methods = {row["method"]: row for row in get_denoise_methods_data()["methods"]}
+    param = next(p for p in methods[method]["params"] if p["name"] == key)
+    with pytest.raises(DenoiseParameterError, match=key):
+        normalize_denoise_spec({"method": method, "causality": "zero_phase", key: param["maximum"] + 1})
+
+
+@pytest.mark.parametrize("method,key", [("bilateral", "sigma_s"), ("gaussian", "sigma")])
+def test_filter_radius_is_bounded_before_converting_to_integer(method, key):
+    with pytest.raises(DenoiseParameterError, match="truncate"):
+        normalize_denoise_spec({"method": method, "causality": "zero_phase", key: 1e308, "truncate": 2})
+
+
 def test_exact_decimal_window_and_fractional_ssa_energy_are_distinct_controls():
     raw = {"window": "1e1", "components": "0.9"}
     normalized = normalize_denoise_spec({"method": "ssa", "params": raw, "causality": "zero_phase"})

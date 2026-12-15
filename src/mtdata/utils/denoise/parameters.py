@@ -13,10 +13,24 @@ _INTEGER_MINIMUMS = {
 }
 _WINDOW_MINIMUMS = {"preaverage": 2, "ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
 _NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "random_state", "components"}
-# Each additional packet level doubles both the terminal node count and
-# the number of filtered subbands (65,536 leaves at level 16).
+# A single context window is limited to the public candle history budget.
+# Dense solves, adaptive covariance updates and iterative fits need lower caps.
+_MAX_HISTORY = 100_000
 COUNT_LIMITS = {
-    ("wavelet_packet", "level"): 16,
+    **{(method, "window"): _MAX_HISTORY for method in (
+        "sma", "median", "kama", "preaverage", "hampel", "beta", "ssa",
+    )},
+    **{(method, "period"): _MAX_HISTORY for method in ("stl", "supersmoother")},
+    **{(method, "n_iter"): 1_000 for method in ("tv", "beta", "l1_trend")},
+    ("loess", "it"): 100,
+    ("butterworth", "padlen"): _MAX_HISTORY,
+    ("butterworth", "order"): 32,
+    ("whittaker", "order"): 16,
+    ("lms", "order"): 4_096,
+    ("rls", "order"): 256,
+    ("savgol", "window"): 4_095,
+    ("savgol", "polyorder"): 12,
+    ("wavelet_packet", "level"): 16,  # 65,536 terminal nodes
     ("vmd", "k"): 256,
     ("eemd", "trials"): 1_000,
     ("ceemdan", "trials"): 1_000,
@@ -112,6 +126,13 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
             if value < minimum:
                 raise DenoiseParameterError(method, name, raw, f"delta >= {minimum}")
         params[name] = value
+
+    if method in {"bilateral", "gaussian"}:
+        name = "sigma_s" if method == "bilateral" else "sigma"
+        if params[name] * params["truncate"] > _MAX_HISTORY:
+            raise DenoiseParameterError(
+                method, name, params[name], f"{name} * truncate <= {_MAX_HISTORY} samples",
+            )
 
 
 def validate_counts(method: str, params: dict[str, Any]) -> None:
