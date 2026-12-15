@@ -213,3 +213,23 @@ def test_invalid_anchor_totals_are_not_rounded_to_observed_coverage(count):
             backtest_impl=lambda **kw: {"results": {"theta": {"num_tests": count, "details": details}}},
             forecast_impl=lambda **kw: {"forecast_price": [105]},
         )
+
+
+@pytest.mark.parametrize("clock", [
+    {"anchor": "1970-01-01T01:00:01+01:00"}, {"anchor": True}, {},
+    {"anchor": 31, "actual_timestamps": [31]},
+])
+def test_duplicate_or_unverified_anchor_cannot_supply_calibration_evidence(clock):
+    rows = [{"anchor": i, "forecast": [100], "actual": [101]} for i in range(1, 31)]
+    rows.append({"forecast": [100], "actual": [101], **clock})
+    result = _intervals(rows, {"forecast_price": [105]})
+    assert result["calibration_anchor_tests_succeeded"] == 30
+    assert result["ci_status"] == "incomplete_anchor_coverage"
+
+
+@pytest.mark.parametrize("clock", [
+    {"forecast_time": [False]}, {"forecast_time": ["n/a"]}, {"forecast_time": [1], "forecast_epoch": [2]},
+])
+def test_malformed_target_clocks_cannot_be_calibrated(clock):
+    with pytest.raises(ForecastError, match="timestamps"):
+        _intervals([{"forecast": [1], "actual": [2]}] * 30, {"forecast_price": [100], **clock})

@@ -20,6 +20,7 @@ from mtdata.forecast.forecast_validation import (
     forecast_parameter_error,
     matches_forecast_horizon,
 )
+from mtdata.forecast.observations import aligned_forecast_steps, forecast_timestamp
 from mtdata.forecast.requests import (
     MAX_BACKTEST_STEPS,
     ForecastConformalIntervalsRequest,
@@ -251,9 +252,22 @@ def _conformal_calibration_residuals(
     declared_tests: int,
 ) -> tuple[List[List[float]], int, int, int]:
     residuals: List[List[float]] = [[] for _ in range(horizon)]
+    seen_anchors = set()
+    has_anchors = any(isinstance(row, dict) and "anchor" in row for row in details)
     for detail in details:
         if not has_complete_forecast_backtest_coverage(detail) or not matches_forecast_horizon(detail, horizon):
             continue
+        if has_anchors:
+            anchor = forecast_timestamp(detail.get("anchor"))
+            if anchor is None or anchor in seen_anchors:
+                continue
+            seen_anchors.add(anchor)
+        if "actual_timestamps" in detail:
+            times = detail["actual_timestamps"]
+            if not aligned_forecast_steps({"forecast_time": times}, horizon):
+                continue
+            if has_anchors and forecast_timestamp(times[0]) <= anchor:
+                continue
         forecast_path = detail.get("forecast")
         actual_path = detail.get("actual")
         if not isinstance(forecast_path, list) or not isinstance(actual_path, list):
@@ -701,9 +715,8 @@ def run_forecast_conformal_intervals(
         yhat = finite_forecast_array(out.get("forecast_price"), (fh,))
         if yhat is None or not matches_forecast_horizon(out, fh) or out.get("truncated"):
             raise ForecastError(f"Expected a point forecast of exactly {fh} finite prices")
-        times = out.get("forecast_time")
-        if times is not None and (not isinstance(times, list) or len(times) != fh):
-            raise ForecastError(f"Expected exactly {fh} point forecast timestamps")
+        if not aligned_forecast_steps(out, fh, out.get("forecast")):
+            raise ForecastError(f"Expected exactly {fh} aligned, increasing point forecast timestamps")
         with _np.errstate(over="ignore"):
             lo, hi = yhat - qerrs, yhat + qerrs
         if not (_np.isfinite(lo).all() and _np.isfinite(hi).all()):
