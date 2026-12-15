@@ -1955,26 +1955,43 @@ def _drop_incomplete_indicator_rows(
     return df.loc[~missing_mask].copy(), int(missing_mask.sum()), list(gaps)
 
 
-def _rebuild_candle_indicator_window(
+def _prepare_candle_window(
     rates: Any,
     *,
     use_client_tz: bool,
+    headers: List[str],
+    include_spread: bool,
+    price_point: Optional[float],
+    timeframe: str,
+    completion_epoch: Optional[float],
+) -> Tuple[pd.DataFrame, List[str], int, int]:
+    """Resolve revisions and bar completion before any stateful transform."""
+    df = _build_rates_df(rates, use_client_tz, format_time=False)
+    if include_spread:
+        _normalize_candle_spread_columns(df, headers, price_point=price_point)
+    original_count = len(df)
+    df, notices = validate_and_clean_ohlcv_frame(df, epoch_col="__epoch")
+    clean_count = len(df)
+    if completion_epoch is not None:
+        df, trimmed = _drop_incomplete_tail_df(df, timeframe, current_time_epoch=completion_epoch)
+        if trimmed:
+            df = df.copy()
+    return df, notices, original_count - clean_count, clean_count - len(df)
+
+
+def _rebuild_candle_indicator_window(
+    df: pd.DataFrame,
+    *,
     denoise: Optional[DenoiseSpec],
     ti_spec: Optional[str],
     headers: List[str],
-) -> Tuple[pd.DataFrame, List[str]]:
-    """Rebuild the warmup window and re-run the pre-indicator stages."""
-    df = _build_rates_df(
-        rates,
-        use_client_tz,
-        format_time=False,
-    )
-    if denoise:
-        normalized = _normalize_denoise_spec(denoise, default_when='pre_ti')
-        if normalized and str(normalized.get('when', 'pre_ti')).lower() == 'pre_ti':
-            apply_denoise_util(df, normalized)
+    applications: List[Dict[str, Any]],
+) -> List[str]:
+    """Run both filter stages against the cleaned retry snapshot."""
+    _apply_stage_denoise(df, headers, denoise, applications, when="pre_ti")
     ti_cols = _apply_indicator_stage(df, headers, ti_spec, denoise)
-    return df, ti_cols
+    _apply_stage_denoise(df, headers, denoise, applications, when="post_ti", require_explicit_when=True)
+    return ti_cols
 
 
 def _describe_session_gap(
@@ -2606,26 +2623,20 @@ def fetch_candles(  # noqa: C901
         # Construct DataFrame to support indicators and consistent output
         client_tz = None if force_utc else _resolve_client_tz()
         _use_ctz = client_tz is not None
-        df = _build_rates_df(
-            rates,
-            _use_ctz,
-            format_time=False,
+        window_options = dict(
+            use_client_tz=_use_ctz,
+            include_spread=include_spread,
+            price_point=price_point,
+            timeframe=timeframe,
+            completion_epoch=None if include_incomplete else completion_reference_epoch,
         )
-        if include_spread:
-            _normalize_candle_spread_columns(
-                df,
-                headers,
-                price_point=price_point,
-            )
-        quality_rows_removed = 0
-        ohlcv_warnings: List[str] = []
         try:
-            rows_before_quality = int(len(df))
-            df, new_ohlcv_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="__epoch")
+            df, ohlcv_warnings, quality_rows_removed, extra_trimmed = _prepare_candle_window(
+                rates, headers=headers, **window_options,
+            )
         except ValueError as exc:
             return {"error": str(exc)}
-        quality_rows_removed += max(0, rows_before_quality - int(len(df)))
-        ohlcv_warnings.extend(new_ohlcv_warnings)
+        initial_incomplete_trimmed += extra_trimmed
         if len(df) == 0:
             return {"error": f"No valid candle data available for {symbol}"}
 
@@ -2703,7 +2714,6 @@ def fetch_candles(  # noqa: C901
             "applied": False,
             "warmup_bars": int(warmup_bars),
         }
-        indicator_window_rebuilt = False
         indicator_rows_dropped = 0
 
         # If TI requested, check for NaNs and retry once with increased warmup
@@ -2712,20 +2722,24 @@ def fetch_candles(  # noqa: C901
                 if _indicator_gaps(df, ti_cols):
                     # Increase warmup and refetch once
                     warmup_bars_retry = max(int(warmup_bars * TI_NAN_WARMUP_FACTOR), warmup_bars + TI_NAN_WARMUP_MIN_ADD)
-                    rates_retry, rates_retry_error = _fetch_rates_with_warmup(
-                        symbol,
-                        mt5_timeframe,
-                        timeframe,
-                        candles,
-                        warmup_bars_retry,
-                        start_datetime,
-                        end_datetime,
-                        include_incomplete=include_incomplete,
-                        retry=True,
-                        sanity_check=not bool(allow_stale) and not historical_bounds_requested,
-                        range_selection=range_selection,
-                    )
-                    retry_applied = rates_retry is not None and len(rates_retry) > 0
+                    with _symbol_ready_guard(symbol, info_before=_info_before) as (err, retry_info):
+                        if err:
+                            raise ValueError(err)
+                        rates_retry, rates_retry_error = _fetch_rates_with_warmup(
+                            symbol,
+                            mt5_timeframe,
+                            timeframe,
+                            candles,
+                            warmup_bars_retry,
+                            start_datetime,
+                            end_datetime,
+                            include_incomplete=include_incomplete,
+                            retry=True,
+                            sanity_check=not bool(allow_stale) and not historical_bounds_requested,
+                            range_selection=range_selection,
+                            symbol_info=retry_info or _info_before,
+                        )
+                    retry_applied = not rates_retry_error and rates_retry is not None and len(rates_retry) > 0
                     warmup_retry_meta = {
                         "applied": bool(retry_applied),
                         "warmup_bars": int(warmup_bars_retry),
@@ -2739,53 +2753,37 @@ def fetch_candles(  # noqa: C901
                             "Indicator warmup retry failed: "
                             f"{rates_retry_error}. Indicator values may be incomplete."
                         )
-                    # Rebuild df and indicators with the larger window
+                    # Publish the retry only once every stage, including the
+                    # final range selection, has completed successfully.
                     if retry_applied:
-                        indicator_window_rebuilt = True
-                        df, ti_cols = _rebuild_candle_indicator_window(
-                            rates_retry,
-                            use_client_tz=_use_ctz,
-                            denoise=denoise,
-                            ti_spec=ti_spec,
-                            headers=headers,
+                        retry_headers = _build_candle_headers(rates_retry, ohlcv, include_spread=include_spread)
+                        retry_df, retry_notices, retry_removed, retry_trimmed = _prepare_candle_window(
+                            rates_retry, headers=retry_headers, **window_options,
                         )
-                        if include_spread:
-                            _normalize_candle_spread_columns(
-                                df,
-                                headers,
-                                price_point=price_point,
-                            )
-                        denoise_warnings.extend(consume_denoise_warnings(df))
-                        try:
-                            rows_before_quality = int(len(df))
-                            df, retry_ohlcv_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="__epoch")
-                        except ValueError as exc:
-                            return {"error": str(exc)}
-                        quality_rows_removed += max(0, rows_before_quality - int(len(df)))
-                        for warning_text in retry_ohlcv_warnings:
-                            if warning_text not in ohlcv_warnings:
-                                ohlcv_warnings.append(warning_text)
-                        if len(df) == 0:
-                            return {"error": f"No valid candle data available for {symbol}"}
-                        _apply_stage_denoise(
-                            df,
-                            headers,
-                            denoise,
-                            [],
-                            when="post_ti",
-                            require_explicit_when=True,
+                        if retry_df.empty or len(retry_df) < minimum_denoise_bars:
+                            raise ValueError("Insufficient valid candle history on warmup retry.")
+                        retry_apps: List[Dict[str, Any]] = []
+                        retry_cols = _rebuild_candle_indicator_window(
+                            retry_df, denoise=denoise, ti_spec=ti_spec,
+                            headers=retry_headers, applications=retry_apps,
                         )
-                        denoise_warnings.extend(consume_denoise_warnings(df))
-                        # Re-trim to target window
-                        df = _trim_df_to_target(
-                            df,
+                        retry_warnings = consume_denoise_warnings(retry_df)
+                        retry_df = _trim_df_to_target(
+                            retry_df,
                             start_datetime,
                             end_datetime,
                             candles,
-                            copy_rows=False,
+                            copy_rows=True,
                             timeframe=timeframe,
                             range_selection=range_selection,
                         )
+                        if retry_df.empty or set(retry_cols) != set(ti_cols) or any(c not in retry_df for c in ti_cols):
+                            raise ValueError("Warmup retry did not return the requested indicator window.")
+                        df, headers, ti_cols = retry_df, retry_headers, retry_cols
+                        denoise_apps, denoise_warnings = retry_apps, retry_warnings
+                        ohlcv_warnings, quality_rows_removed = retry_notices, retry_removed
+                        initial_incomplete_trimmed = retry_trimmed
+                        raw_bars_fetched = len(rates_retry)
                         rows_after_target_trim = int(len(df))
             except Exception as exc:
                 warmup_retry_meta["error"] = str(exc)
@@ -2831,21 +2829,6 @@ def fetch_candles(  # noqa: C901
                     f"Dropped {dropped_rows} candle rows with incomplete indicator values after warmup."
                 )
                 rows_after_target_trim = int(len(df))
-
-        # Authoritative incomplete-tail trim for paths not already trimmed.
-        # The ordinary fetch was classified above; do not classify its new
-        # tail a second time when a mocked/feed clock is behind the bar open.
-        _trimmed_incomplete = 0
-        if not include_incomplete and (
-            not initial_incomplete_trimmed or indicator_window_rebuilt
-        ):
-            rows_before_completion_trim = len(df)
-            df, _ = _drop_incomplete_tail_df(
-                df,
-                timeframe,
-                current_time_epoch=completion_reference_epoch,
-            )
-            _trimmed_incomplete = rows_before_completion_trim - len(df)
 
         # Ensure headers are unique and exist in df
         headers = [h for h in headers if h in df.columns]
@@ -2954,8 +2937,8 @@ def fetch_candles(  # noqa: C901
         candles_requested = int(candles)
         candles_excluded = max(0, candles_requested - candles_returned)
         simplification_excluded = max(0, source_rows_returned - candles_returned)
-        incomplete_candles_skipped = initial_incomplete_trimmed + _trimmed_incomplete
-        has_forming_candle = bool(initial_incomplete_trimmed or _trimmed_incomplete or tail_is_forming)
+        incomplete_candles_skipped = initial_incomplete_trimmed
+        has_forming_candle = bool(incomplete_candles_skipped or tail_is_forming)
         forming_candle_included = bool(include_incomplete and tail_is_forming)
         forming_candle_skipped = bool(incomplete_candles_skipped and not include_incomplete)
         latest_indicator_missing = _latest_indicator_values_missing(df, ti_added_cols)
