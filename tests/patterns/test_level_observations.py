@@ -53,6 +53,20 @@ def test_historical_confluence_does_not_depend_on_live_quote_access(broker):
     assert "reference_quote_as_of" not in result
 
 
+def test_cached_quote_exceptions_do_not_prevent_completed_bar_fallback(broker):
+    broker.tick.side_effect = broker.gateway.symbol_info_tick.side_effect = RuntimeError("unavailable")
+    broker.gateway.copy_ticks_range.return_value = []
+    with patch.object(pivot, "compute_support_resistance_payload", return_value={
+        "success": True, "current_price": 100, "current_price_source": "last_completed_bar_close",
+    }):
+        levels = pivot.support_resistance_levels.__wrapped__("TEST")
+        combined = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1")
+    assert broker.gateway.symbol_info_tick.call_count == broker.gateway.copy_ticks_range.call_count == 2
+    assert combined["reference_price_source"] == levels["current_price_source"] == "last_completed_bar_close"
+    assert levels["reference_quote_usable_for_live_trading"] is False
+    assert combined["reference_quote_usable_for_live_trading"] is False
+
+
 def test_confluence_reports_resolved_quote_milliseconds(broker):
     broker.tick.return_value = {"time": START}
     quote = ({"time_msc": START * 1000 + 345}, 101, {"usable_for_live_trading": True})

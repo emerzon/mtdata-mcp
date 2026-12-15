@@ -316,7 +316,6 @@ _PIVOT_METHOD_INFO: Dict[str, Dict[str, str]] = {
 def _resolve_reference_quote(
     gateway: Any,
     symbol: str,
-    tick: Any,
     *,
     now_epoch: float,
 ) -> tuple[Any, Optional[float], Dict[str, Any]]:
@@ -324,7 +323,6 @@ def _resolve_reference_quote(
     resolved_tick, source = resolve_quote_tick(
         gateway,
         symbol,
-        tick,
         now_epoch=now_epoch,
     )
     freshness = build_tick_freshness_context(
@@ -950,7 +948,7 @@ def confluence_levels(  # noqa: C901
                 reference_quote_context: Dict[str, Any] = {}
                 if historical_cutoff is None:
                     tick, live_reference_price, reference_quote_context = _resolve_reference_quote(
-                        gateway, resolved_symbol, mt5.symbol_info_tick(resolved_symbol), now_epoch=system_now_ts,
+                        gateway, resolved_symbol, now_epoch=system_now_ts,
                     )
                 pivot_cutoff_dt = historical_cutoff or system_now_dt
                 rates = _mt5_copy_rates_from(resolved_symbol, mt5_tf, pivot_cutoff_dt, 5)
@@ -1315,11 +1313,9 @@ def support_resistance_levels(  # noqa: C901
             reference_quote_as_of = None
             reference_quote_context: Dict[str, Any] = {}
             if not start and not end:
-                raw_tick = gateway.symbol_info_tick(resolved_symbol)
                 tick, tick_price, reference_quote_context = _resolve_reference_quote(
                     gateway,
                     resolved_symbol,
-                    raw_tick,
                     now_epoch=datetime.now(timezone.utc).timestamp(),
                 )
                 resolved_epoch = quote_tick_epoch(tick)
