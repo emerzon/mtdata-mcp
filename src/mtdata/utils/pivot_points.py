@@ -42,6 +42,7 @@ def compute_pivot_method_levels(
     low_price: float,
     close_price: float,
     digits: Optional[int] = 6,
+    round_levels: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Compute one supported pivot method from a completed OHLC bar."""
     name = str(method_name).lower().strip()
@@ -124,10 +125,11 @@ def compute_pivot_method_levels(
     else:
         return None
 
-    levels = {key: _round_price(value, digits) for key, value in levels_raw.items()}
+    display_digits = digits if round_levels else None
+    levels = {key: _round_price(value, display_digits) for key, value in levels_raw.items()}
     return {
         "method": name,
-        "pivot": _round_price(pivot, digits),
+        "pivot": levels["PP"],
         "levels": levels,
         "level_set": list(levels.keys()),
         **(
@@ -148,6 +150,7 @@ def compute_pivot_methods(
     close_price: float,
     digits: Optional[int] = 6,
     methods: Optional[Iterable[str]] = None,
+    round_levels: bool = True,
 ) -> list[Dict[str, Any]]:
     """Compute all requested supported pivot methods."""
     out: list[Dict[str, Any]] = []
@@ -159,6 +162,7 @@ def compute_pivot_methods(
             low_price=low_price,
             close_price=close_price,
             digits=digits,
+            round_levels=round_levels,
         )
         if method_info:
             out.append(method_info)

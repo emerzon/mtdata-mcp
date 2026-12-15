@@ -178,3 +178,19 @@ def test_zero_digit_symbols_still_round_pivots_to_whole_units(broker):
     broker.rates.return_value = [{**BAR, "close": 101}]
     result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1")
     assert result["pivot"] == 100
+
+
+def test_display_rounding_cannot_create_or_remove_exact_pivot_confluence(broker):
+    broker.rates.return_value = [{**BAR, "close": 100.01}]
+    raw_pivot = (102 + 98 + 100.01) / 3
+    for price, count in [(100, 0), (raw_pivot, 1)]:
+        sr = {"current_price": 100, "levels": [{"value": price, "type": "resistance", "touches": 3}]}
+        with patch.object(pivot, "compute_support_resistance_payload", return_value=sr):
+            result = pivot.confluence_levels.__wrapped__(
+                "TEST", pivot_method="classic", pivot_timeframe="H1", end="2024-01-01T13:00Z",
+                tolerance_points=0, min_source_families=2,
+            )
+        assert result["count"] == count
+        if count:
+            assert result["levels"][0]["role"] == "above"
+            assert result["levels"][0]["price"] == 100

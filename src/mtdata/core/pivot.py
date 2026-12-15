@@ -981,6 +981,7 @@ def confluence_levels(  # noqa: C901
                 close_price=close,
                 digits=digits_value,
                 methods=requested_methods,
+                round_levels=False,
             )
             for method_info in pivot_methods:
                 method_name = str(method_info.get("method") or "")
