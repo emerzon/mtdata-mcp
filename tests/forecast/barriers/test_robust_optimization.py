@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 
@@ -23,6 +25,23 @@ def test_losing_stress_is_not_dropped():
 
 
 class TestRobustGrid(_BarrierTestBase):
+    def test_seed_replay_keeps_the_fixed_loser_when_every_pair_fails_reselection(self):
+        self._set_flat_history(100)
+
+        def simulate(prices, *, n_sims, horizon, seed, **kwargs):
+            return {"price_paths": np.full((n_sims, horizon), 103 if seed == 42 else 97)}
+
+        with patch("mtdata.forecast.barriers_optimization._simulate_gbm_mc", side_effect=simulate):
+            result = forecast_barrier_optimize(
+                "BTCUSD", horizon=2, method="mc_gbm", as_of="2025-01-01", min_prob_win=0.5,
+                params={"seed": 42, "n_sims": 100, "tp_steps": 2, "sl_steps": 2,
+                        "statistical_robustness": True, "target_ci_width": 0.2},
+            )
+        stats = result["statistical_robustness"]
+        assert result["post_selection_holdout_ev"] < 0
+        assert stats["cross_seed_stability"]["selection_stability"]["seeds_with_selection"] == 0
+        assert "post_selection_ev_negative" in result["assessment"]["flags"]
+
     def test_short_holdout_never_reuses_a_future_bar(self):
         self._set_barrier_history(pd.DataFrame({"close": np.exp(np.arange(80) * 0.002)}))
         result = forecast_barrier_optimize(

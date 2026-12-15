@@ -389,6 +389,15 @@ class _BarrierEvaluationContext:
             min_prob_resolve_val=None, max_median_time_val=None,
         )
 
+    def accepts(self, row: Dict[str, Any]) -> bool:
+        median = row["t_hit_resolve_median"]
+        return (
+            (self.min_prob_win_val is None or row["prob_win"] >= self.min_prob_win_val)
+            and (self.max_prob_no_hit_val is None or row["prob_no_hit"] <= self.max_prob_no_hit_val)
+            and (self.min_prob_resolve_val is None or row["prob_resolve"] >= self.min_prob_resolve_val)
+            and (self.max_median_time_val is None or (median is not None and median <= self.max_median_time_val))
+        )
+
 
 @dataclass(frozen=True)
 class _BarrierBridgeInputs:
@@ -938,16 +947,6 @@ def _evaluate_barrier_candidate(
     ) * unit_to_return
     utility_val = float(np.mean(np.log1p(np.maximum(path_returns, -0.999999))))
 
-    if context.min_prob_win_val is not None and effective_prob_win < context.min_prob_win_val:
-        return None, False
-    if context.max_prob_no_hit_val is not None and prob_no_hit > context.max_prob_no_hit_val:
-        return None, False
-    if context.min_prob_resolve_val is not None and prob_resolve < context.min_prob_resolve_val:
-        return None, False
-    if context.max_median_time_val is not None:
-        if t_res_med is None or t_res_med > context.max_median_time_val:
-            return None, False
-
     t_hit_tp = first_tp[wins | ties] + 1
     t_hit_sl = first_sl[losses | ties] + 1
     t_tp_med = float(np.median(t_hit_tp)) if t_hit_tp.size else None
@@ -1008,6 +1007,8 @@ def _evaluate_barrier_candidate(
         "t_hit_resolve_mean_all": t_res_mean_all,
         "t_hit_resolve_median_all": t_res_med_all,
     }
+    if not context.accepts(result):
+        return None, False
     realized_loss_mask = losses | (
         ties if context.same_bar_policy == "sl_first" else np.zeros_like(ties)
     )
@@ -3379,12 +3380,13 @@ def forecast_barrier_optimize(  # noqa: C901
             training: Optional[np.ndarray] = None,
             scenario_seed: Optional[int] = None,
             fixed_outcome: bool = False,
+            seed_replay: bool = False,
         ) -> List[Dict[str, Any]]:
             nonlocal invalid_barrier_candidates
             rows, invalid_count = _evaluate_barrier_bucket(
                 bucket,
                 eval_paths,
-                context=eval_context.without_probability_filters() if fixed_outcome else eval_context,
+                context=eval_context.without_probability_filters() if fixed_outcome or seed_replay else eval_context,
                 bridge_inputs=_BarrierBridgeInputs(
                     enabled=eval_bb_enabled,
                     sigma=float(eval_bb_sigma),
@@ -4299,7 +4301,18 @@ def forecast_barrier_optimize(  # noqa: C901
                         stability_bb_uniform_sl,
                         count_invalid=False,
                         scenario_seed=seed_key,
+                        seed_replay=True,
                     )
+                    # The selected pair remains an observation even if it would
+                    # not be selected again. Apply thresholds only to re-ranking.
+                    selected_pair_row = next(
+                        (row for row in seed_rows if (row["tp"], row["sl"]) == (best["tp"], best["sl"])), None,
+                    )
+                    if selected_pair_row is not None:
+                        results_by_seed[seed_key] = selected_pair_row
+                        if holdout_selected_row is None:
+                            holdout_selected_row = selected_pair_row
+                    seed_rows = [row for row in seed_rows if eval_context.accepts(row)]
                     if seed_rows:
                         _sort_candidate_results(seed_rows, objective_val)
                         seed_views = _select_barrier_candidate_views(
@@ -4317,8 +4330,6 @@ def forecast_barrier_optimize(  # noqa: C901
                         )
                         seed_candidates = seed_views['candidates']
                         if not seed_candidates:
-                            seed_candidates = seed_views['ranked_candidates']
-                        if not seed_candidates:
                             continue
                         seed_best = seed_candidates[0]
                         seed_pair_key = (
@@ -4328,25 +4339,6 @@ def forecast_barrier_optimize(  # noqa: C901
                         selection_counts[seed_pair_key] = (
                             selection_counts.get(seed_pair_key, 0) + 1
                         )
-                        selected_pair_row = next(
-                            (
-                                row
-                                for row in seed_rows
-                                if (
-                                    int(round(float(row['tp']) * 1e9)),
-                                    int(round(float(row['sl']) * 1e9)),
-                                ) == selected_pair_key
-                            ),
-                            None,
-                        )
-                        # Metric stability must hold the barrier pair fixed.
-                        # Using each seed's own winner would mix estimator noise
-                        # with selection changes, which `selection_stability`
-                        # reports separately.
-                        if selected_pair_row is not None:
-                            results_by_seed[seed_key] = selected_pair_row
-                        if holdout_selected_row is None:
-                            holdout_selected_row = selected_pair_row
 
                 if len(results_by_seed) > 1:
                     stability_result = _cross_seed_stability(
@@ -4356,13 +4348,14 @@ def forecast_barrier_optimize(  # noqa: C901
                     stability_result["seeds_attempted"] = int(min(n_seeds_stability_val, 5))
                     stability_result["seeds_succeeded"] = int(len(results_by_seed))
                     stability_result["metric_basis"] = "selected_barrier_pair_fixed"
-                    selections_observed = max(1, sum(selection_counts.values()))
+                    selections_observed = sum(selection_counts.values())
                     selected_frequency = (
-                        selection_counts.get(selected_pair_key, 0) / selections_observed
+                        selection_counts.get(selected_pair_key, 0) / len(results_by_seed)
                     )
                     modal_pair, modal_count = max(
                         selection_counts.items(),
                         key=lambda item: item[1],
+                        default=(None, 0),
                     )
                     stability_result["selection_stability"] = {
                         "stable": bool(selected_frequency >= 0.60),
@@ -4372,8 +4365,8 @@ def forecast_barrier_optimize(  # noqa: C901
                         "modal_pair": {
                             "tp": float(modal_pair[0] / 1e9),
                             "sl": float(modal_pair[1] / 1e9),
-                            "frequency": float(modal_count / selections_observed),
-                        },
+                            "frequency": float(modal_count / len(results_by_seed)),
+                        } if modal_pair else None,
                         "selection_counts": [
                             {
                                 "tp": float(pair[0] / 1e9),
@@ -4399,7 +4392,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     )
                     statistical_analysis['post_selection_evaluation'] = {
                         "source": "independent_seed",
-                        "seed": int(offset_barrier_seed(request_seed_base, holdout_seed_origin)),
+                        "seed": next(iter(results_by_seed)),
                         "tp": float(best.get('tp')),
                         "sl": float(best.get('sl')),
                         "objective": objective_val,
