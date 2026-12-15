@@ -184,6 +184,20 @@ def test_freshness_cut_is_compared_to_last_qualifying_mover(monkeypatch, scan_pr
     assert result["ranking_complete"] is False
 
 
+def test_bar_leaders_are_independent_of_optional_quote_freshness(monkeypatch, scan_prices):
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda s, *a, **kw: ({
+        "symbol": s.name, "data_stale": s.name == "BBB", "spread_valid": True, "spread_pct": .01,
+    }, None))
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", lambda name, **kw: _make_bars(
+        scan_prices[name], tick_volume=100 if name == "BBB" else 50,
+    ))
+    top = _get_symbols_top_markets()
+    combined = top(rank_by="all", universe="visible", limit=1)
+    assert [row["symbol"] for row in combined["data"]] == ["AAA", "BBB", "BBB", "BBB"]
+    for metric in ("tick_volume", "price_change", "abs_price_change"):
+        assert top(rank_by=metric, limit=1)["data"][0]["symbol"] == "BBB"
+
+
 @pytest.mark.parametrize("invalid", [None, -1, True, 100.75])
 def test_unobserved_tick_counts_do_not_enter_volume_rankings(monkeypatch, scan_prices, invalid):
     def history(symbol, **kwargs):

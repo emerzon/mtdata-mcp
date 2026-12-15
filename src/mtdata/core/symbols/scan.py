@@ -2348,7 +2348,7 @@ def symbols_top_markets(  # noqa: C901
             )
             volume_rows.sort(
                 key=lambda row: (
-                    bool(row.get("data_stale")) or bool(row.get("bar_stale")),
+                    bool(row.get("bar_stale")),
                     row.get("tick_volume") is None,
                     -(row.get("tick_volume") or 0),
                     row.get("symbol") or "",
@@ -2370,7 +2370,7 @@ def symbols_top_markets(  # noqa: C901
             abs_rank = rank_kind in {"abs_price_change", "abs_live_price_change"}
             price_change_rows.sort(
                 key=lambda row: (
-                    bool(row.get("data_stale")) or bool(row.get("bar_stale")),
+                    bool(row.get("bar_stale")),
                     row.get(change_key) is None,
                     (
                         -abs(float(row.get(change_key) or 0.0))
@@ -2383,7 +2383,7 @@ def symbols_top_markets(  # noqa: C901
             abs_price_change_rows = [dict(row) for row in price_change_rows]
             abs_price_change_rows.sort(
                 key=lambda row: (
-                    bool(row.get("data_stale")) or bool(row.get("bar_stale")),
+                    bool(row.get("bar_stale")),
                     row.get("price_change_pct") is None,
                     -abs(float(row.get("price_change_pct") or 0.0)),
                     row.get("symbol") or "",
