@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 
@@ -24,6 +26,9 @@ def test_penalizes_unstable_performance_and_sparse_regime():
 
 class TestModelSelection(_BarrierTestBase):
     def trending(self):
+        tick_size = patch("mtdata.forecast.barrier_backtest.get_tick_size", return_value=0.0001)
+        tick_size.start()
+        self.addCleanup(tick_size.stop)
         close = 100 * np.exp(np.arange(500) * 0.002)
         self._set_barrier_history(pd.DataFrame(dict(open=close, low=close, high=close, close=close)))
 

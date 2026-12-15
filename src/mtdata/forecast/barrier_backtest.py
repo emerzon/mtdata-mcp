@@ -61,7 +61,9 @@ def walk_forward(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) -
             or (high < np.maximum(opening, close)).any()):
         raise ValueError("Invalid historical OHLC prices.")
     unit = request.barrier.unit
-    tick = get_tick_size(request.symbol) if unit == "ticks" else None
+    # The live TP/SL tools snap even percentage and absolute levels to the
+    # executable price increment. Use those same levels for forecasts and labels.
+    tick = get_tick_size(request.symbol)
     pip = get_pip_size(request.symbol) if unit == "pips" else None
     rows = []
     for i in range(request.steps):

@@ -35,6 +35,7 @@ def test_anchor_never_uses_future_and_ohlc_labels_include_ties(monkeypatch):
     frame.loc[20, "high"] = 102
     frame.loc[22, ["high", "low"]] = [102, 98]
     monkeypatch.setattr(engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
+    monkeypatch.setattr(engine, "get_tick_size", lambda symbol: 0.01)
     monkeypatch.setattr(engine, "fetch_history", lambda *args, **kwargs: frame)
     request = experiment(same_bar_policy="neutral", cost_bps=5)
     result = engine.run_barrier_backtest(request)
@@ -48,6 +49,16 @@ def test_anchor_never_uses_future_and_ohlc_labels_include_ties(monkeypatch):
         engine.walk_forward(request, frame.iloc[::-1])
     with pytest.raises(ValueError, match="spacing"):
         experiment(spacing=1)
+
+
+def test_percentage_levels_are_snapped_before_observing_high(monkeypatch):
+    frame = pd.DataFrame(np.full((24, 4), 100.0), columns=["open", "high", "low", "close"])
+    frame.loc[20, "high"] = 101
+    monkeypatch.setattr(engine, "get_tick_size", lambda symbol: 0.25)
+    request = experiment()
+    request.barrier.take_profit = 1.1
+    row = engine.walk_forward(request, frame)[0]
+    assert row["tp_price"] == 101 and row["outcome"] == "tp"
 
 
 def test_short_gap_precedes_both_touches():
