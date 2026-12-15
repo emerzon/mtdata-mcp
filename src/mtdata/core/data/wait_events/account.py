@@ -674,6 +674,9 @@ def _row_event_time_millis(row: Any) -> Optional[int]:
 
 def _account_history_row_key(row: Any, *, row_kind: str) -> Optional[tuple[Any, ...]]:
     ticket = _row_int(row, "ticket")
+    if row_kind == "deal" and ticket is not None:
+        # A revised timestamp or a newly populated side is still the same fill.
+        return row_kind, ticket
     order_ticket = _first_int(
         _row_int(row, "order"),
         _row_int(row, "order_ticket"),

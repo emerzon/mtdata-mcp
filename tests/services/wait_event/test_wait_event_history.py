@@ -142,3 +142,14 @@ def test_interleaved_orders_match_the_first_completion_and_filter_the_completing
     assert account._evaluate_order_filled_event(spec, snapshot, gateway=GATEWAY)["observed"]["ticket"] == 2
     spec["position_ticket"] = 41
     assert account._evaluate_order_filled_event(spec, snapshot, gateway=GATEWAY) is None
+
+
+def test_replayed_deal_with_refined_timestamp_is_not_a_second_fill():
+    start = datetime.fromtimestamp(100, tz=timezone.utc)
+    rows = [{"ticket": 31, "time": 100, "entry": 0, "volume": 0.5}]
+    args = dict(fetch_impl=lambda *args: rows, started_at_utc=start, row_kind="deal", label="deals")
+    state = account._seed_account_history_state(**args)
+    rows[0].update(time_msc=100125, type="buy")
+    assert account._collect_new_account_history_rows(
+        **args, state=state, observed_at_utc=datetime.fromtimestamp(101, tz=timezone.utc),
+    ) == []
