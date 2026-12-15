@@ -131,3 +131,18 @@ def test_unselected_components_keep_their_probability_mass_after_relabeling(monk
     assert result["series"]["state_probabilities"] == [[0.6, 0.4], [0.7, 0.3]]
     assert result["current_regime"]["regime_confidence"] == 0.65
     assert result["reliability"]["confidence"] < 0.1
+
+
+def test_single_voter_does_not_imply_unanimous_agreement():
+    result = _aggregate({"state": [0, 0, 1, 1]})
+    assert result["ensemble_health"]["agreement_bars"] == 0
+    assert result["ensemble_health"]["latest_voter_count"] == 1
+    assert result["ensemble_info"]["mean_agreement"] is None
+    assert result["reliability"]["confidence"] is None
+    assert result["reliability"]["reliability_label"] == "unknown"
+
+
+def test_mean_agreement_uses_only_overlapping_votes():
+    result = _aggregate({"state": [0, 0, 1, 1]}, {"state": [-1, 0, 1, 0]})
+    assert result["ensemble_health"]["agreement_bars"] == 3
+    assert result["ensemble_info"]["mean_agreement"] == 0.8333

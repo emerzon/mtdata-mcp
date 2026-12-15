@@ -361,8 +361,8 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
     ensemble_probs[valid_ensemble_mask] = valid_probs
     smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
 
-    # Agreement score: fraction of methods that agree per bar
-    agreement = np.zeros(ref_len)
+    # One available method can supply a state, but not cross-method agreement.
+    agreement = []
     for t_idx in range(ref_len):
         votes = [
             int(state_arr[t_idx])
@@ -370,15 +370,11 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
             if bool(valid_mask[t_idx])
             and 0 <= int(state_arr[t_idx]) < n_states_ens
         ]
-        if votes:
-            most_common = max(set(votes), key=votes.count)
-            agreement[t_idx] = votes.count(most_common) / len(votes)
+        if len(votes) >= 2:
+            agreement.append(max(Counter(votes).values()) / len(votes))
 
     # Compute regime parameters (mean, vol) for each ensemble state
-    mean_agreement = round(
-        float(np.mean(agreement[valid_ensemble_mask])),
-        4,
-    )
+    mean_agreement = round(float(np.mean(agreement)), 4) if agreement else None
     ensemble_regime_params = {
         "mean_return": [],
         "volatility": [],
@@ -406,9 +402,11 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
     ensemble_health = {
         "requested_voters": list(requested_methods),
         "used_voters": list(method_names),
+        "agreement_bars": len(agreement),
+        "latest_voter_count": sum(int(mask[-1]) for mask in prob_valid_masks),
         "excluded_voters": excluded_methods,
         "voter_errors": voter_errors,
-        "degraded": bool(excluded_methods or sub_errors),
+        "degraded": bool(excluded_methods or sub_errors or not agreement),
         "aggregation_source": aggregation_source,
     }
 
@@ -464,6 +462,10 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         },
         source="ensemble_return_centroid_agreement",
     )
+    if not agreement:
+        payload["reliability"]["confidence_note"] = (
+            "Agreement unavailable: no bar had at least two valid voters."
+        )
 
     if output in ("summary", "compact"):
         n_summary = _summary_window_size(lookback, len(ensemble_state))
