@@ -19,13 +19,14 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_history_blocked,
+    matches_forecast_horizon,
+    observed_volatility,
     terminal_price_interval,
 )
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import normalize_required_symbol
 from ...utils.barriers import barrier_prices_are_valid, first_hit_probabilities
 from ...utils.coercion import coerce_finite_float as _as_float
-from ...utils.coercion import exact_integer
 from ...utils.quote import positive_quote_value
 from ...utils.symbol import looks_like_invalid_symbol_error
 from ...utils.time import format_datetime_utc
@@ -479,17 +480,7 @@ def _prices_from_percent(
     return None, None
 
 
-def _matches_horizon(payload: Dict[str, Any], horizon: int) -> bool:
-    try:
-        return exact_integer(payload.get("horizon", horizon)) == horizon
-    except ValueError:
-        return False
-
-
-def _idea_barrier_percents(vol_payload: Any) -> tuple[float, float, str]:
-    horizon_vol = None
-    if isinstance(vol_payload, dict):
-        horizon_vol = _as_float(vol_payload.get("volatility_horizon"))
+def _idea_barrier_percents(horizon_vol: Optional[float]) -> tuple[float, float, str]:
     if horizon_vol is None or horizon_vol <= 0:
         return DEFAULT_TAKE_PROFIT_PCT, DEFAULT_STOP_LOSS_PCT, "fixed_default"
     take_profit = round(min(max(horizon_vol * 100.0 * 2.0, 0.05), 5.0), 4)
@@ -1283,6 +1274,15 @@ def run_trade_idea_compose(  # noqa: C901
                 "error": str(exc),
                 "error_code": "trade_idea_section_error",
             }
+        if name == "volatility" and not _section_failed(payload) and (
+            payload.get("volatility_unit", "return_fraction") != "return_fraction"
+            or observed_volatility(payload, ("volatility_horizon",), horizon=request.horizon) is None
+        ):
+            payload = build_error_payload(
+                "Expected return-fraction volatility for the requested horizon.",
+                code="invalid_volatility_estimate",
+                operation="trade_idea_compose",
+            )
         sections[name] = payload
         failed_now = _section_failed(payload)
         record: Dict[str, Any] = {
@@ -1445,8 +1445,11 @@ def run_trade_idea_compose(  # noqa: C901
     take_profit: Optional[float] = None
     stop_loss: Optional[float] = None
     snaps: List[Dict[str, Any]] = []
+    volatility = sections.get("volatility")
+    if _section_failed(volatility):
+        volatility = {}
     take_profit_pct, stop_loss_pct, barrier_source = _idea_barrier_percents(
-        sections.get("volatility")
+        _as_float(volatility.get("volatility_horizon"))
     )
     if direction in {"long", "short"} and "barriers" in planned:
         entry_for_barriers = _reference_price(quote, direction)
@@ -1495,7 +1498,7 @@ def run_trade_idea_compose(  # noqa: C901
             gates["barriers"] = _gate("fail", "barrier probabilities unavailable")
         elif (
             barriers_payload.get("direction", direction) != direction
-            or not _matches_horizon(barriers_payload, request.horizon)
+            or not matches_forecast_horizon(barriers_payload, request.horizon)
         ):
             gates["barriers"] = _gate("fail", "barrier direction or horizon does not match the idea")
         else:
@@ -1700,7 +1703,7 @@ def run_trade_idea_compose(  # noqa: C901
         name: component
         for name, payload, include_forecast_target in (
             ("forecast", forecast_payload, True),
-            ("volatility", sections.get("volatility"), False),
+            ("volatility", volatility, False),
             ("barriers", barriers_payload, False),
             ("structure", sections.get("confluence"), False),
         )
@@ -1804,7 +1807,7 @@ def run_trade_idea_compose(  # noqa: C901
     )
     if forecast_compact:
         idea["forecast"] = forecast_compact
-    vol_compact = _compact_volatility(sections.get("volatility"))
+    vol_compact = _compact_volatility(volatility)
     if vol_compact:
         idea["volatility"] = vol_compact
     if barriers_compact and any(

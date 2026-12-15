@@ -134,3 +134,16 @@ def test_payoff_requires_matching_barrier_direction_and_horizon(override):
     assert result["gates"]["barriers"]["status"] == "fail"
     assert "prob_tp_first" not in result["barriers"]
     assert "sizing" not in calls
+
+
+@pytest.mark.parametrize("override", [
+    {"success": False}, {"horizon": 1}, {"volatility_unit": "percent"},
+    {"volatility_horizon": True}, {"volatility_horizon": -0.1}, {"status": "failed"},
+])
+def test_unusable_volatility_uses_disclosed_default_exits(override):
+    result, _ = _compose(volatility={**_volatility(), **override})
+    assert "volatility" in result["failed_sections"]
+    assert "volatility" not in result and "volatility" not in result["lineage"]
+    assert result["barriers"]["barrier_source"] == "fixed_default"
+    assert result["barriers"]["tp_pct"] == pytest.approx(.4)
+    assert result["barriers"]["sl_pct"] == pytest.approx(.6)

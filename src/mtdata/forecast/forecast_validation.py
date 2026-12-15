@@ -5,7 +5,7 @@ Forecast validation utilities and error handling.
 import difflib
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..utils.coercion import coerce_finite_float
+from ..utils.coercion import coerce_finite_float, exact_integer
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
 _ZERO_PHASE_DENOISE_WARNING = (
@@ -66,6 +66,32 @@ def attach_denoise_causality_disclosure(
     if _ZERO_PHASE_DENOISE_WARNING not in warnings:
         warnings.append(_ZERO_PHASE_DENOISE_WARNING)
     payload["warnings"] = warnings
+
+
+def matches_forecast_horizon(payload: Dict[str, Any], horizon: int) -> bool:
+    """Legacy outputs may omit the horizon; a declared one must match exactly."""
+    try:
+        return exact_integer(payload.get("horizon", horizon)) == horizon
+    except ValueError:
+        return False
+
+
+def observed_volatility(
+    payload: Any, keys: tuple[str, ...], *, horizon: int,
+) -> Optional[float]:
+    """Read an observed sigma at the requested horizon, including genuine zeros."""
+    if not isinstance(payload, dict) or payload.get("error") or payload.get("success", True) is not True:
+        return None
+    if str(payload.get("status", "")).lower() in {"failed", "error", "omitted", "partial"}:
+        return None
+    if not matches_forecast_horizon(payload, horizon):
+        return None
+    for key in keys:
+        raw = payload.get(key)
+        if raw is not None:
+            sigma = None if isinstance(raw, bool) else coerce_finite_float(raw)
+            return sigma if sigma is not None and sigma >= 0 else None
+    return None
 
 
 def forecast_history_blocked(payload: Dict[str, Any]) -> bool:
