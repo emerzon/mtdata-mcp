@@ -131,3 +131,14 @@ def test_ambiguous_or_market_order_type_cannot_bypass_arrival_quote_policy(kind)
     result = _analyze([_fill(1)], order={"type": kind}, benchmark="arrival_quote")
     assert result["summary"]["fills"] == 0
     assert result["data_quality"]["skipped"]["unbenchmarked"] == 1
+
+
+def test_slippage_definitions_describe_observed_benchmarks():
+    fallback = _analyze([_fill(1)], benchmark="arrival_quote", benchmark_fallback="order_price")
+    assert fallback["summary"]["slippage_basis"] == "market_order_price_fallback_only"
+    definitions = fallback["price_quality_definition"]
+    assert definitions["market_fill_slippage_bps"] == "market_fill_vs_submitted_order_price"
+    assert definitions["market_fill_vs_arrival_quote_bps"] == "not_applicable"
+
+    pending = _analyze([_fill(1)], order={"type": 2}, benchmark="arrival_quote")
+    assert pending["price_quality_definition"]["market_fill_slippage_bps"] == "not_applicable"

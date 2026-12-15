@@ -758,14 +758,12 @@ def analyze_execution_quality(  # noqa: C901
         slippage_basis = "explicit_order_price_all_fills"
     elif market_order_fills:
         headline_fills = market_order_fills
-        slippage_basis = (
-            "market_arrival_quote_with_order_price_fallback"
-            if any(
-                item.get("benchmark_source") == "order_price_fallback"
-                for item in market_order_fills
-            )
-            else "market_arrival_quote"
-        )
+        if not arrival_quote_market_fills:
+            slippage_basis = "market_order_price_fallback_only"
+        elif order_price_market_fills:
+            slippage_basis = "market_arrival_quote_with_order_price_fallback"
+        else:
+            slippage_basis = "market_arrival_quote"
     else:
         headline_fills = non_market_order_fills
         slippage_basis = "pending_order_price_no_market_fills"
@@ -1162,9 +1160,11 @@ def analyze_execution_quality(  # noqa: C901
         "slippage_bps": slippage_basis,
         "market_fill_slippage_bps": (
             "not_applicable"
-            if not fills
+            if not market_order_fills
             else "market_fill_vs_submitted_order_price"
-            if request.benchmark == "order_price"
+            if not arrival_quote_market_fills
+            else "market_arrival_quote_with_order_price_fallback"
+            if order_price_market_fills
             else "market_fill_vs_arrival_executable_quote"
         ),
         "market_fill_vs_arrival_quote_bps": (
