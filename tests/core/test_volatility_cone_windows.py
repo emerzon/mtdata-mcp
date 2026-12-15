@@ -26,3 +26,18 @@ def test_cones_require_twenty_disjoint_complete_return_windows(n, gap, expected)
     assert item["effective_samples"] == expected
     assert (item["cone"] is not None) == (expected >= 20)
     assert (item["percentile_rank"] is not None) == (expected >= 20)
+
+
+def test_horizons_use_the_same_terminal_bar_even_after_a_gap():
+    close = np.linspace(100, 120, 120)
+    close[-5] = np.nan
+    result = _cone(close, "1,3,5")
+    assert [item["horizon_bars"] for item in result["items"]] == [1, 3]
+    assert result["unavailable_horizons"] == [5]
+    assert result["items"][0]["current_volatility"] == pytest.approx(
+        np.log(close[-1] / close[-2]), abs=1e-8,
+    )
+    close[-1] = 0
+    result = _cone(close, "1,3")
+    assert result["error_code"] == "insufficient_data"
+    assert result["details"]["unavailable_horizons"] == [1, 3]

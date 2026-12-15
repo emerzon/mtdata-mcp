@@ -1140,16 +1140,18 @@ def volatility_term_structure(
             factor = 1.0
         rows: List[Dict[str, Any]] = []
         low_sample_horizons: List[int] = []
+        unavailable_horizons: List[int] = []
         # The first price supplies a baseline, not a return. A missing return
         # also breaks the run: partial windows cannot be pooled across a gap.
         gaps = np.flatnonzero(np.r_[True, returns.isna().to_numpy(), True])
         run_lengths = np.diff(gaps) - 1
         for horizon in horizon_values:
+            if run_lengths[-1] < horizon:
+                unavailable_horizons.append(horizon)
+                continue
             realized = returns.pow(2).rolling(window=int(horizon), min_periods=int(horizon)).mean().pow(0.5) * factor
             distribution = realized.dropna()
-            if distribution.empty:
-                continue
-            current = float(distribution.iloc[-1])
+            current = float(realized.iloc[-1])
             samples = int(len(distribution))
             effective_samples = int((run_lengths // horizon).sum())
             sufficient = effective_samples >= 20
@@ -1203,7 +1205,11 @@ def volatility_term_structure(
                 }
             )
         if not rows:
-            return {"error": "Insufficient finite returns for the requested horizons."}
+            return build_error_payload(
+                "Insufficient finite returns ending at the latest bar for the requested horizons.",
+                code="insufficient_data", operation="volatility_term_structure",
+                details={"unavailable_horizons": unavailable_horizons},
+            )
         out: Dict[str, Any] = {
             "success": True,
             "symbol": symbol,
@@ -1242,6 +1248,11 @@ def volatility_term_structure(
                 "fewer than 20 non-overlapping complete return windows."
             ]
             out["low_sample_horizons"] = low_sample_horizons
+        if unavailable_horizons:
+            out["unavailable_horizons"] = unavailable_horizons
+            out.setdefault("warnings", []).append(
+                "Omitted horizons without a complete return window ending at the latest bar."
+            )
         if annualize:
             out["bars_per_year"] = round(float(bpy), 4) if math.isfinite(bpy) else None
             sessions_per_year = (
