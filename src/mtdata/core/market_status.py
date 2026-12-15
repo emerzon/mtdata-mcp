@@ -29,7 +29,12 @@ from ..shared.market_sessions import (
 from ..shared.market_status_output import normalize_market_status_output
 from ..shared.schema import DetailLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
-from ..utils.coercion import UNPARSED_BOOL, coerce_optional_bool, parse_bool_like
+from ..utils.coercion import (
+    UNPARSED_BOOL,
+    coerce_optional_bool,
+    exact_integer,
+    parse_bool_like,
+)
 from ..utils.freshness import closed_session_context
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
@@ -624,60 +629,28 @@ def _get_upcoming_holidays(
 
 
 def _symbol_trade_mode_status(gateway: Any, trade_mode: Any) -> Dict[str, Any]:
-    label = decode_mt5_enum_label(
-        gateway,
-        trade_mode,
-        prefix="SYMBOL_TRADE_MODE_",
-    )
-    label_text = str(label or "").strip()
-    normalized = label_text.lower().replace("symbol_trade_mode_", "")
-    if not normalized:
-        normalized = str(trade_mode).strip().lower()
-
-    full_values = {
-        getattr(gateway, "SYMBOL_TRADE_MODE_FULL", object()),
+    modes = {
+        "DISABLED": ("disabled", False, False),
+        "CLOSEONLY": ("close_only", False, True),
+        "LONGONLY": ("long_only", True, True),
+        "SHORTONLY": ("short_only", True, True),
+        "FULL": ("tradable", True, True),
     }
-    disabled_values = {
-        getattr(gateway, "SYMBOL_TRADE_MODE_DISABLED", object()),
-    }
-    close_only_values = {
-        getattr(gateway, "SYMBOL_TRADE_MODE_CLOSEONLY", object()),
-    }
-    long_only_values = {
-        getattr(gateway, "SYMBOL_TRADE_MODE_LONGONLY", object()),
-    }
-    short_only_values = {
-        getattr(gateway, "SYMBOL_TRADE_MODE_SHORTONLY", object()),
-    }
-
-    if trade_mode in disabled_values or "disabled" in normalized:
-        status = "disabled"
-        can_open = False
-        is_tradable = False
-    elif trade_mode in close_only_values or "close" in normalized:
-        status = "close_only"
-        can_open = False
-        is_tradable = True
-    elif trade_mode in long_only_values or "long" in normalized:
-        status = "long_only"
-        can_open = True
-        is_tradable = True
-    elif trade_mode in short_only_values or "short" in normalized:
-        status = "short_only"
-        can_open = True
-        is_tradable = True
-    elif trade_mode in full_values or "full" in normalized:
-        status = "tradable"
-        can_open = True
-        is_tradable = True
+    prefix = "SYMBOL_TRADE_MODE_"
+    label = None
+    try:
+        code = exact_integer(trade_mode)
+    except ValueError:
+        name = trade_mode.strip().upper().removeprefix(prefix) if isinstance(trade_mode, str) else ""
+        name = name.replace(" ONLY", "ONLY").replace("_ONLY", "ONLY")
     else:
-        status = "unknown"
-        can_open = None
-        is_tradable = None
+        label = decode_mt5_enum_label(gateway, code, prefix=prefix)
+        name = next((key for key in modes if getattr(gateway, prefix + key, None) == code), "")
+    status, can_open, is_tradable = modes.get(name, ("unknown", None, None))
 
     return {
         "trade_mode": trade_mode,
-        "trade_mode_label": label_text or None,
+        "trade_mode_label": label,
         "status": status,
         "can_open_new_positions": can_open,
         "is_tradable": is_tradable,

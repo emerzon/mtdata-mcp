@@ -10,6 +10,20 @@ from mtdata.core import market_status
 from mtdata.core._mcp_tools import shape_public_tool_output
 
 
+@pytest.mark.parametrize("mode", [True, 1.5, 4.1, "not full", "no longer active", "shortage", []])
+def test_ambiguous_trade_modes_cannot_grant_opening_permission(mode):
+    gateway = SimpleNamespace(SYMBOL_TRADE_MODE_FULL=4, SYMBOL_TRADE_MODE_LONGONLY=1)
+    result = market_status._symbol_trade_mode_status(gateway, mode)
+    assert result["status"] == "unknown"
+    assert result["can_open_new_positions"] is None
+
+
+@pytest.mark.parametrize("mode", ["SYMBOL_TRADE_MODE_LONGONLY", "long only", "long_only", "1", 1])
+def test_status_recognizes_complete_broker_trade_modes(mode):
+    gateway = SimpleNamespace(SYMBOL_TRADE_MODE_LONGONLY=1)
+    assert market_status._symbol_trade_mode_status(gateway, mode)["status"] == "long_only"
+
+
 @pytest.mark.parametrize("query", ["EURUSDm", " EURUSDm,eurusdm, ", "EURUSDm,US500.cash"])
 def test_status_preserves_terminal_spelling_without_symbol_discovery(monkeypatch, query):
     queries = []
