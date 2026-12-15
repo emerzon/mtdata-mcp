@@ -1509,6 +1509,18 @@ def genetic_search_optimize_hints(  # noqa: C901
     population_size = int(population)
     if population_size < 2:
         raise ValueError("population must be greater than or equal to 2")
+    generation_count = max(0, int(generations))
+    # Two elites carry forward without another backtest.
+    evaluations_planned = population_size + generation_count * (population_size - 2)
+    generations_completed = 0
+
+    def _out_of_time() -> bool:
+        return bool(
+            max_search_time_seconds
+            and evaluations_attempted < evaluations_planned
+            and time.monotonic() - start_time >= max_search_time_seconds
+        )
+
     pop: List[Tuple[Dict[str, Any], float, Dict[str, Any]]] = []
     # Elitism only carries two candidates into the next generation. Keep a
     # bounded leaderboard so earlier top-N results survive breeding and timeout.
@@ -1538,17 +1550,13 @@ def genetic_search_optimize_hints(  # noqa: C901
         ind = _create_individual()
         pop.append(_record(ind))
 
-        # Check timeout
-        if (
-            max_search_time_seconds
-            and (time.monotonic() - start_time) >= max_search_time_seconds
-        ):
+        if _out_of_time():
             timed_out = True
             break
 
     history: List[Dict[str, Any]] = []
     # Generational loop
-    for gen in range(max(1, int(generations)) if not timed_out else 0):
+    for gen in range(generation_count if not timed_out else 0):
         # Sort by fitness
         pop.sort(key=lambda t: t[1])
 
@@ -1574,15 +1582,14 @@ def genetic_search_optimize_hints(  # noqa: C901
             # Evaluate child
             new_pop.append(_record(child))
 
-            # Check timeout
-            if (
-                max_search_time_seconds
-                and (time.monotonic() - start_time) >= max_search_time_seconds
-            ):
+            if _out_of_time():
                 timed_out = True
                 break
 
         pop = new_pop[: population_size]
+        complete = len(pop) == population_size
+        if complete:
+            generations_completed += 1
 
         scores = [float(item[1]) for item in pop if math.isfinite(item[1])]
         objective_scores = scores
@@ -1598,6 +1605,7 @@ def genetic_search_optimize_hints(  # noqa: C901
         best = max if metric_mode == "max" and fitness_metric != "composite" else min
         gen_summary = {
             'generation': gen,
+            'complete': complete,
             'best_score': best(objective_scores) if objective_scores else None,
             'avg_score': (
                 math.fsum(score / len(objective_scores) for score in objective_scores)
@@ -1639,7 +1647,8 @@ def genetic_search_optimize_hints(  # noqa: C901
                 'population': population_size,
                 'population_requested': int(population),
                 'generations': int(generations),
-                'generations_completed': len(history),
+                'generations_completed': generations_completed,
+                'evaluations_planned': evaluations_planned,
                 'elapsed_seconds': round(elapsed, 2),
                 'fitness_metric': fitness_metric,
                 'total_evaluations': evaluations_attempted,
@@ -1761,7 +1770,8 @@ def genetic_search_optimize_hints(  # noqa: C901
             'population': population_size,
             'population_requested': int(population),
             'generations': int(generations),
-            'generations_completed': len(history),
+            'generations_completed': generations_completed,
+            'evaluations_planned': evaluations_planned,
             'elapsed_seconds': round(elapsed, 2),
             'fitness_metric': fitness_metric,
             'fitness_score_unit': _optimization_fitness_unit(fitness_metric),

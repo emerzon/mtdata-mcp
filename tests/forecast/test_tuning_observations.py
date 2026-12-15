@@ -200,6 +200,28 @@ def test_hint_history_reports_maximized_metric_in_its_original_units(monkeypatch
     assert row["avg_score"] == pytest.approx(.7)
 
 
+@pytest.mark.parametrize("cutoff,completed", [(5, 0), (6, 1), (7, 1), (8, 2)])
+def test_timeout_counts_only_whole_generations_and_only_when_work_remains(monkeypatch, cutoff, completed):
+    evaluations = 0
+
+    def evaluate(**kwargs):
+        nonlocal evaluations
+        evaluations += 1
+        return .25, {}
+
+    monkeypatch.setattr(tune, "_eval_candidate", evaluate)
+    monkeypatch.setattr(tune.time, "monotonic", lambda: float(evaluations))
+    result = tune.genetic_search_optimize_hints(
+        symbol="S", methods=["theta"], population=4, generations=2,
+        fitness_metric="avg_rmse", max_search_time_seconds=cutoff,
+    )
+    assert result["search_summary"]["evaluations_planned"] == 8
+    assert result["evaluations_completed"] == cutoff
+    assert result["partial"] is (cutoff < 8)
+    assert result["search_summary"]["generations_completed"] == completed
+    assert result["history_tail"][-1]["complete"] is (cutoff % 2 == 0)
+
+
 def test_top_hints_include_candidates_that_did_not_survive_elitism(monkeypatch):
     evaluated = []
 
