@@ -210,3 +210,40 @@ def test_spread_shape_does_not_depend_on_quote_units(history):
     spread = history(lambda *args: events, limit=4, format="stats")["stats"]["spread"]
     assert spread["skew"] == pytest.approx(2.)
     assert spread["kurtosis"] == pytest.approx(4.)
+
+
+@pytest.mark.parametrize("scale", [1e-250, 1e307])
+def test_tick_volume_ratios_survive_extreme_weights_and_exclude_quote_only_ticks(history, scale):
+    sizes = [1, 2, 3, 4] * 3
+    events = [{"time": 1735689600 + i, "flags": 6, "volume_real": 55.} for i in range(14)]
+    price = 1.
+    for i, size in enumerate(sizes):
+        price += size
+        events.append({"time": 1735689614 + i, "flags": 24, "volume_real": size * scale,
+                       "bid": price, "ask": price + 1., "last": 2.})
+    vol = history(lambda *args: events, limit=len(events), format="stats")["stats"]["volume_real"]
+    assert vol["observed_trade_events"] == 12
+    assert vol["missing_trade_events"] == 0
+    assert vol["per_trade_event"] / scale == pytest.approx(2.5)
+    assert vol["per_second"] / scale == pytest.approx(30 / 25)
+    assert vol["cv"] == pytest.approx(5**-0.5)
+    assert vol["top10_share"] == pytest.approx(28 / 30)
+    assert vol["spike95_share"] == pytest.approx(12 / 30)
+    assert vol["half_ratio"] == pytest.approx(17 / 13)
+    assert vol["vwap_last"] == 2.
+    assert vol["corr_abs_mid_change"] == pytest.approx(1.)
+    if scale > 1:
+        assert vol["sum"] is None
+
+
+def test_missing_trade_size_is_not_evidence_of_zero_volume(history):
+    events = [
+        {"time": 1735689600 + i, "flags": 24, "last": 2., "volume_real": size}
+        for i, size in enumerate([0.1, 0.2, None, 0.])
+    ]
+    vol = history(lambda *args: events, limit=4, format="stats")["stats"]["volume_real"]
+    assert vol["sum"] == 0.3
+    assert vol["observed_trade_events"] == vol["dist"]["count"] == 3
+    assert vol["missing_trade_events"] == 1
+    assert vol["nonzero_share"] == pytest.approx(2 / 3)
+    assert vol["per_second"] is vol["per_trade_event"] is None

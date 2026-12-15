@@ -685,6 +685,64 @@ def _normalize_tick_missing_values(value: Any) -> Any:
     return value
 
 
+def _trade_volume_statistics(
+    volumes: pd.Series,
+    frame: pd.DataFrame,
+    *,
+    duration_seconds: float,
+    trade_count: int,
+    has_last: bool,
+) -> Dict[str, Any]:
+    """Summarize one observed trade unit without counting missing sizes as zero."""
+    observed = volumes.dropna()
+    values = observed.to_numpy(dtype=float)
+    sizes = [Decimal(str(value)) for value in values]
+    total = sum(sizes, Decimal(0))
+    # The selected unit always has at least one positive observation. Keep
+    # ratios in range even if the total cannot be represented as a float.
+    scaled = np.ldexp(values, -math.frexp(float(values.max()))[1])
+    cutoff = float(np.quantile(values, 0.95))
+    spikes = [size for size, value in zip(sizes, values, strict=True) if value >= cutoff]
+    complete = len(values) == trade_count
+    result: Dict[str, Any] = {
+        "sum": _finite_or_none(total),
+        "observed_trade_events": len(values),
+        "missing_trade_events": trade_count - len(values),
+        "per_second": (
+            _finite_or_none(total / Decimal(str(duration_seconds)))
+            if duration_seconds > 0 and complete else None
+        ),
+        "per_trade_event": float(total / trade_count) if complete else None,
+        "nonzero_share": float(np.count_nonzero(values) / len(values)),
+        "cv": population_std(scaled) / sample_mean(scaled),
+        "top10_share": float(sum(sorted(sizes, reverse=True)[:10]) / total),
+        "spike95_count": len(spikes),
+        "spike95_share": float(sum(spikes) / total),
+    }
+    if len(values) >= 4:
+        half = len(values) // 2
+        first = sum(sizes[:half])
+        second = sum(sizes[half:])
+        result["half_ratio"] = _finite_or_none(second * half / (first * (len(values) - half))) if first else None
+    for field in ("mid", "last"):
+        if field == "last" and not has_last:
+            continue
+        # A trade can have a last price but no valid quote, or vice versa.
+        paired = (volumes > 0) & frame[field].notna()
+        result[f"vwap_{field}"] = (
+            float(decimal_weighted_mean(frame.loc[paired, field], volumes[paired]))
+            if paired.any() else None
+        )
+    changes = frame["mid"].diff().abs()
+    paired = volumes.notna() & changes.notna()
+    if paired.sum() >= 3:
+        x = centered_observations(volumes[paired].to_numpy(dtype=float))
+        y = centered_observations(changes[paired].to_numpy(dtype=float))
+        if np.any(x) and np.any(y):
+            result["corr_abs_mid_change"] = float(np.corrcoef(x, y)[0, 1])
+    return result
+
+
 def _compact_tick_summary(out: Dict[str, Any]) -> Dict[str, Any]:
     spread = out.get("stats", {}).get("spread")
     compact_spread: Dict[str, Any] = {}
@@ -1687,95 +1745,19 @@ def fetch_ticks(  # noqa: C901
                 "per_second": tick_rate_per_second,
             }
 
-            volume_kind: Optional[str] = None
-            vol_vals = pd.Series(index=df_stats.index, dtype=float)
-            real_trade_volume = df_stats["volume_real"].where(trade_event_mask)
-            snapshot_trade_volume = df_stats["volume"].where(trade_event_mask)
-            if bool((real_trade_volume.fillna(0.0) > 0.0).any()):
-                volume_kind = "volume_real"
-                vol_vals = real_trade_volume
-            elif bool((snapshot_trade_volume.fillna(0.0) > 0.0).any()):
-                volume_kind = "volume"
-                vol_vals = snapshot_trade_volume
-
-            if volume_kind is not None:
-                vol_vals_num = pd.to_numeric(vol_vals, errors="coerce").astype(float)
-                vol_sum = float(vol_vals_num.fillna(0.0).sum())
-                vol_nonzero_count = int((vol_vals_num.fillna(0.0) != 0.0).sum())
-                vol_out: Dict[str, Any] = {
+            for volume_kind in ("volume_real", "volume"):
+                volumes_observed = df_stats[volume_kind].where(trade_event_mask)
+                if not (volumes_observed > 0).any():
+                    continue
+                out["stats"][volume_kind] = {
                     "kind": volume_kind,
-                    "sum": vol_sum,
-                    "per_second": (
-                        float(vol_sum / duration_seconds) if duration_seconds > 0 else None
+                    **_trade_volume_statistics(
+                        volumes_observed, df_stats, duration_seconds=duration_seconds,
+                        trade_count=trade_event_count, has_last=has_last,
                     ),
-                    "per_trade_event": float(vol_sum / float(trade_event_count or 1)),
-                    "nonzero_share": float(vol_nonzero_count) / float(trade_event_count or 1),
+                    "dist": _series_stats(volumes_observed),
                 }
-                try:
-                    mean_v = float(vol_vals_num.mean())
-                    std_v = float(vol_vals_num.std(ddof=0))
-                    vol_out["cv"] = (
-                        float(std_v / mean_v) if (mean_v != 0.0 and not math.isnan(mean_v)) else float("nan")
-                    )
-                except Exception:
-                    pass
-
-                if vol_sum > 0.0:
-                    try:
-                        top_n = min(10, int(len(vol_vals_num)))
-                        if top_n > 0:
-                            vol_top = vol_vals_num.fillna(0.0).sort_values(ascending=False).iloc[:top_n]
-                            vol_out["top10_share"] = float(vol_top.sum() / vol_sum)
-                    except Exception:
-                        pass
-                    try:
-                        q95 = float(vol_vals_num.quantile(0.95))
-                        spikes = vol_vals_num[vol_vals_num >= q95]
-                        vol_out["spike95_count"] = int(spikes.shape[0])
-                        vol_out["spike95_share"] = float(spikes.fillna(0.0).sum() / vol_sum)
-                    except Exception:
-                        pass
-                    for field in ("mid", "last"):
-                        if field == "last" and not has_last:
-                            continue
-                        # A trade can have a last price but no valid quote, or
-                        # vice versa. Each VWAP needs its own paired denominator.
-                        paired = (vol_vals_num > 0) & df_stats[field].notna()
-                        vol_out[f"vwap_{field}"] = (
-                            float(decimal_weighted_mean(df_stats.loc[paired, field], vol_vals_num[paired]))
-                            if paired.any() else None
-                        )
-
-                    try:
-                        dmid = df_stats["mid"].diff().abs()
-                        corr_df = pd.DataFrame(
-                            {"volume": vol_vals_num, "abs_mid_change": dmid}
-                        ).dropna()
-                        if (
-                            int(corr_df.shape[0]) >= 3
-                            and int(corr_df["volume"].nunique()) > 1
-                            and int(corr_df["abs_mid_change"].nunique()) > 1
-                        ):
-                            vol_out["corr_abs_mid_change"] = float(
-                                corr_df["volume"].corr(corr_df["abs_mid_change"])
-                            )
-                    except Exception:
-                        pass
-
-                    try:
-                        n_v = int(vol_vals_num.shape[0])
-                        if n_v >= 4:
-                            half = max(1, int(n_v // 2))
-                            first_mean = float(vol_vals_num.iloc[:half].mean())
-                            second_mean = float(vol_vals_num.iloc[half:].mean())
-                            vol_out["half_ratio"] = (
-                                float(second_mean / first_mean) if first_mean != 0.0 else float("nan")
-                            )
-                    except Exception:
-                        pass
-
-                vol_out["dist"] = _series_stats(vol_vals_num)
-                out["stats"][volume_kind] = vol_out
+                break
 
             _add_tick_data_quality(out)
             _add_tick_last_quality(out)
