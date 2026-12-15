@@ -16,6 +16,7 @@ from mtdata.services.data_service.candles import (
     _is_last_bar_forming,
     _parse_candle_calendar_bound,
 )
+from mtdata.services.data_service.query import bar_completion_cutoff
 from mtdata.shared.constants import (
     TIMEFRAME_MAP,
 )
@@ -29,7 +30,12 @@ from mtdata.utils.mt5 import (
     mt5,
     symbol_history_guard,
 )
-from mtdata.utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
+from mtdata.utils.time import (
+    as_utc,
+    bar_close_epoch,
+    format_datetime_utc,
+    format_epoch_utc,
+)
 from mtdata.utils.utils import (
     _parse_end_datetime,
     _parse_start_datetime,
@@ -489,16 +495,16 @@ def _fetch_series(
     )
     if window_error:
         return pd.Series(dtype=float), window_error
-    anchor = end_dt or datetime.now(timezone.utc)
-    if anchor.tzinfo is None:
-        anchor = anchor.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    anchor = min(as_utc(end_dt), now) if end_dt is not None else now
+    completion_epoch = bar_completion_cutoff(end, anchor).timestamp()
 
     for _attempt in range(retries):
         with symbol_history_guard(symbol) as (err, _):
             if err:
                 return pd.Series(dtype=float), err
             if start_dt is not None:
-                data = _mt5_copy_rates_range(symbol, timeframe, start_dt, end_dt)
+                data = _mt5_copy_rates_range(symbol, timeframe, as_utc(start_dt), anchor)
             else:
                 data = _mt5_copy_rates_from(
                     symbol, timeframe, anchor, count + (0 if include_incomplete else 1)
@@ -518,7 +524,7 @@ def _fetch_series(
         df["time"] = pd.to_numeric(df["time"], errors="coerce")
         valid = np.isfinite(df["time"]) & (df["time"] <= anchor.timestamp())
         if start_dt is not None:
-            valid &= df["time"] >= start_dt.timestamp()
+            valid &= df["time"] >= as_utc(start_dt).timestamp()
         df = df.loc[valid].drop_duplicates("time", keep="last").sort_values("time")
         timeframe_name = str(timeframe_key or "").strip().upper()
         if not timeframe_name:
@@ -530,7 +536,7 @@ def _fetch_series(
         last_is_forming = False
         if timeframe_name and not df.empty:
             last_is_forming = _is_last_bar_forming(
-                df, timeframe_name, current_time_epoch=anchor.timestamp()
+                df, timeframe_name, current_time_epoch=completion_epoch
             )
             if include_incomplete and end_dt and last_is_forming and not _is_last_bar_forming(df, timeframe_name):
                 return pd.Series(dtype=float), (
@@ -539,7 +545,7 @@ def _fetch_series(
                 )
             if not include_incomplete and last_is_forming:
                 df, forming_trimmed = _drop_incomplete_tail_df(
-                    df, timeframe_name, current_time_epoch=anchor.timestamp()
+                    df, timeframe_name, current_time_epoch=completion_epoch
                 )
                 last_is_forming = False
         if df.empty:

@@ -1,7 +1,7 @@
 """Query-bound parsing for candle history requests."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Any, Dict, Optional
 
@@ -40,6 +40,14 @@ def _is_iso_date_only(value: Optional[str]) -> bool:
 
 def _is_calendar_query_bound(value: Optional[str]) -> bool:
     return _is_iso_date_only(value) or _is_calendar_period_expression(value)
+
+
+def bar_completion_cutoff(value: Optional[str], resolved_end: datetime) -> datetime:
+    """An inclusive calendar label covers the close at the next period boundary."""
+    bound = as_utc(resolved_end)
+    if bound.microsecond == 999999 and _is_calendar_query_bound(value):
+        return bound + timedelta(microseconds=1)
+    return bound
 
 
 def _broker_calendar_timezone(at_time: Optional[datetime] = None) -> Any:

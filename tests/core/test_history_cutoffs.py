@@ -71,6 +71,32 @@ def test_pair_history_uses_close_availability(timeframe, opened, closed, inside,
     assert result.attrs["latest_bar_complete"] is True
 
 
+@pytest.mark.parametrize("timeframe,opened,closed", [
+    ("H1", "2024-01-02T23:00Z", "2024-01-03T00:00Z"),
+    ("D1", "2024-01-01T22:00Z", "2024-01-02T22:00Z"),
+])
+def test_calendar_labels_cover_the_final_close_but_not_the_next_open(monkeypatch, timeframe, opened, closed):
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.time_offset_minutes", 0)
+    rows = [{"time": pd.Timestamp(opened).timestamp(), "close": 1.1},
+            {"time": pd.Timestamp(closed).timestamp(), "close": 9.9}]
+    with (
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
+        patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
+        patch.object(common, "_mt5_copy_rates_range", return_value=rows) as fetch,
+    ):
+        frame, error = diagnostics._fetch_diagnostic_bars("TEST", timeframe, 2, as_of="2024-01-02")
+        series, pair_error = common._fetch_series(
+            "TEST", common.TIMEFRAME_MAP[timeframe], 2, start="2024-01-02", end="2024-01-02", timeframe_key=timeframe,
+        )
+        exact = (pd.Timestamp(closed) - pd.Timedelta(microseconds=1)).isoformat()
+        _, early = diagnostics._fetch_diagnostic_bars("TEST", timeframe, 2, as_of=exact)
+    assert error is pair_error is None
+    assert frame["close"].tolist() == series.tolist() == [1.1]
+    assert all(dt.tzinfo is timezone.utc for dt in fetch.call_args.args[2:])
+    assert early["error_code"] == "insufficient_data"
+
+
 def test_historical_partial_values_are_not_reconstructed():
     rows = [{"time": pd.Timestamp("2024-01-01T12:00Z").timestamp(), "close": 1.1}]
     with (

@@ -17,7 +17,7 @@ from ..services.data_service.candles import (
     _drop_incomplete_tail_df,
     _parse_candle_calendar_bound,
 )
-from ..services.data_service.query import _is_calendar_query_bound
+from ..services.data_service.query import bar_completion_cutoff
 from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import (
@@ -1461,10 +1461,7 @@ def temporal_analyze(  # noqa: C901
             # today's clock when the final historical candle is already known.
             cutoff = datetime.now(dt_timezone.utc)
             if resolved_end is not None:
-                bound = as_utc(resolved_end)
-                if bound.microsecond == 999999 and _is_calendar_query_bound(end):
-                    bound += timedelta(microseconds=1)
-                cutoff = min(cutoff, bound)
+                cutoff = min(cutoff, bar_completion_cutoff(end, resolved_end))
             cutoff_epoch = cutoff.timestamp()
             df = df.loc[np.isfinite(df["__epoch"]) & (df["__epoch"] <= cutoff_epoch)]
             df = df.sort_values("__epoch", kind="stable").drop_duplicates("__epoch", keep="last")

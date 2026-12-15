@@ -18,6 +18,11 @@ from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..forecast.common import annualization_context
+from ..services.data_service.query import (
+    _is_calendar_query_bound,
+    _parse_candle_calendar_bound,
+    bar_completion_cutoff,
+)
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
@@ -54,7 +59,14 @@ def _fetch_diagnostic_bars(
     tf = TIMEFRAME_MAP.get(str(timeframe or "").strip().upper())
     if tf is None:
         return pd.DataFrame(), f"Invalid timeframe '{timeframe}'."
-    anchor = _parse_end_datetime(as_of) if as_of else datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    try:
+        anchor = (
+            _parse_candle_calendar_bound(as_of, timeframe=timeframe, end_bound=True)
+            or _parse_end_datetime(as_of)
+        ) if as_of else now
+    except ValueError as exc:
+        return pd.DataFrame(), str(exc)
     if anchor is None:
         return pd.DataFrame(), "as_of must be a valid date or ISO 8601 timestamp."
     if anchor.tzinfo is None:
@@ -79,8 +91,11 @@ def _fetch_diagnostic_bars(
                 "supported_start": "1970-01-01T00:00:00Z",
             },
         )
-    if anchor > datetime.now(timezone.utc):
-        return pd.DataFrame(), "as_of cannot be in the future."
+    if anchor > now:
+        if not _is_calendar_query_bound(as_of) or anchor.date() != now.date():
+            return pd.DataFrame(), "as_of cannot be in the future."
+        anchor = now
+    completion_epoch = bar_completion_cutoff(as_of, anchor).timestamp()
     symbol, symbol_input = resolve_public_symbol(symbol)
     with symbol_history_guard(symbol) as (symbol_error, _):
         if symbol_error:
@@ -104,13 +119,12 @@ def _fetch_diagnostic_bars(
     frame = frame.loc[frame["time"].between(0, anchor.timestamp())]
     frame = frame.sort_values("time", kind="stable").drop_duplicates("time", keep="last")
     close_epochs = frame["time"].map(lambda value: bar_close_epoch(value, str(timeframe)))
-    forming = bool((close_epochs > anchor.timestamp()).any())
+    forming = bool((close_epochs > completion_epoch).any())
     forming_status = "none_detected"
     if forming:
         forming_status = "included" if include_incomplete else "excluded"
         if include_incomplete and as_of and bool(
-            ((close_epochs > anchor.timestamp())
-             & (close_epochs <= datetime.now(timezone.utc).timestamp())).any()
+            ((close_epochs > completion_epoch) & (close_epochs <= now.timestamp())).any()
         ):
             return pd.DataFrame(), build_error_payload(
                 "Historical partial-candle values cannot be recovered from completed bars.",
@@ -119,7 +133,7 @@ def _fetch_diagnostic_bars(
                 remediation="Use include_incomplete=false for historical analysis.",
             )
     if not include_incomplete:
-        frame = frame[close_epochs <= anchor.timestamp()]
+        frame = frame[close_epochs <= completion_epoch]
     if frame.empty:
         return frame, build_error_payload(
             "No usable bars are available at the requested cutoff.",
