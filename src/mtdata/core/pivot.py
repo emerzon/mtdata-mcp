@@ -1120,23 +1120,28 @@ def confluence_levels(  # noqa: C901
                         "lookback": controls["lookback"],
                     }
                 )
-                volume_profile_payload = compute_volume_profile_payload(
-                    symbol=resolved_symbol,
-                    **volume_window,
-                    source=volume_profile_source,
-                    price_source="mid",
-                    volume_source="auto",
-                    bucket_points=None,
-                    bucket_count=80,
-                    max_buckets=120,
-                    value_area_pct=70.0,
-                    reference_price=float(reference_price),
-                    max_tick_window_days=controls["volume_profile_max_tick_window_days"],
-                    max_ticks=controls["volume_profile_max_ticks"],
-                    max_m1_bars=effective_max_m1_bars,
-                    detail="compact",
-                    round_prices=False,
-                )
+                try:
+                    volume_profile_payload = compute_volume_profile_payload(
+                        symbol=resolved_symbol,
+                        **volume_window,
+                        source=volume_profile_source,
+                        price_source="mid",
+                        volume_source="auto",
+                        bucket_count=80,
+                        reference_price=float(reference_price),
+                        max_tick_window_days=controls["volume_profile_max_tick_window_days"],
+                        max_ticks=controls["volume_profile_max_ticks"],
+                        max_m1_bars=effective_max_m1_bars,
+                        detail="compact",
+                        round_prices=False,
+                    )
+                except Exception as exc:
+                    volume_profile_payload = build_error_payload(
+                        str(exc) or "Volume profile unavailable.", code="volume_profile_unavailable",
+                        operation="confluence_levels",
+                    )
+                if not isinstance(volume_profile_payload, dict):
+                    volume_profile_payload = {"error": "Missing volume profile result."}
 
             payload = build_level_confluence_payload(
                 symbol=resolved_symbol,
@@ -1178,21 +1183,24 @@ def confluence_levels(  # noqa: C901
                 ):
                     if reference_quote_context.get(key) not in (None, [], {}):
                         payload[key] = reference_quote_context[key]
+            profile = volume_profile_payload or {}
+            profile_available = profile.get("success") is True and not profile.get("error")
+            profile_source = profile.get("profile_source") or profile.get("source")
+            if not isinstance(profile_source, str):
+                profile_source = None
             payload["volume_profile_status"] = {
                 "enabled": str(volume_profile_source).lower() != "off",
                 "requested_source": str(volume_profile_source).lower(),
                 "max_m1_bars": controls["volume_profile_max_m1_bars"],
                 "effective_max_m1_bars": int(effective_max_m1_bars),
-                "status": (
-                    "disabled"
-                    if volume_profile_payload is None
-                    else (
-                        "available"
-                        if volume_profile_payload.get("success")
-                        else "unavailable"
-                    )
+                "status": "disabled" if volume_profile_payload is None else (
+                    "available" if profile_available else "unavailable"
                 ),
             }
+            if profile_available and profile_source:
+                payload["volume_profile_status"]["selected_source"] = profile_source
+            if profile.get("error"):
+                payload["volume_profile_status"]["error"] = str(profile["error"])
             payload["reference_price_as_of"] = (
                 format_observation_utc(reference_as_of) if reference_as_of is not None else None
             )
@@ -1255,8 +1263,8 @@ def confluence_levels(  # noqa: C901
                     "support_resistance_timeframe": str(sr_payload.get("timeframe") or sr_tf),
                     "reference_price": reference_basis,
                     "volume_profile": (
-                        f"{volume_profile_payload.get('source')} source"
-                        if isinstance(volume_profile_payload, dict) and volume_profile_payload.get("success")
+                        f"{profile_source} source"
+                        if profile_available and profile_source
                         else "unavailable"
                     ),
                 }

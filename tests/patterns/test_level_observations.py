@@ -279,3 +279,23 @@ def test_integral_decimal_controls_reach_history_as_whole_counts(broker, tool):
     assert result["success"] is True
     assert sr.call_args.kwargs["limit"] == 3
     assert sr.call_args.kwargs["min_touches"] == 2
+
+
+def test_confluence_reports_profile_method_instead_of_provider_metadata(broker):
+    profile = {"success": True, "profile_source": "m1_bars", "source": {"provider": "mt5"}}
+    with patch.object(pivot, "compute_volume_profile_payload", return_value=profile):
+        result = pivot.confluence_levels.__wrapped__(
+            "TEST", pivot_timeframe="H1", volume_profile_source="auto", detail="standard",
+        )
+    assert result["calculation_basis"]["volume_profile"] == "m1_bars source"
+    assert result["volume_profile_status"]["selected_source"] == "m1_bars"
+
+
+def test_failed_optional_profile_does_not_erase_independent_levels(broker):
+    with patch.object(pivot, "compute_volume_profile_payload", side_effect=RuntimeError("missing tick history")):
+        result = pivot.confluence_levels.__wrapped__(
+            "TEST", pivot_timeframe="H1", volume_profile_source="ticks", min_source_families=1,
+        )
+    assert result["success"] and result["levels"]
+    assert result["volume_profile_status"]["status"] == "unavailable"
+    assert result["volume_profile_status"]["error"] == "missing tick history"
