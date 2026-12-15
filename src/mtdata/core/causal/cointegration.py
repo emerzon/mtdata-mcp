@@ -519,6 +519,8 @@ def cointegration_test(  # noqa: C901
     Engle-Granger pair orientation is canonicalized by symbol name so reversing
     request order cannot change the result. A pair is classified only when ADF
     diagnostics find both transformed price series plausibly I(1).
+    Johansen reports cointegration only for an intermediate rank. Full rank
+    indicates a stationary system with no shared stochastic trend.
 
     When a single symbol is provided, the tool automatically expands to include
     all related symbols from its MT5 group (e.g., EURUSD → EURUSD, GBPUSD, 
@@ -975,6 +977,11 @@ def cointegration_test(  # noqa: C901
                     warnings=warnings_out,
                     details=[str(exc)],
                 )
+            full_rank = selected_rank == len(symbols_used)
+            if full_rank:
+                warnings_out.append(
+                    "Full Johansen rank indicates a stationary system, not cointegration of I(1) series."
+                )
             rank_rows: List[Dict[str, Any]] = []
             for rank_index in range(len(symbols_used)):
                 rank_rows.append(
@@ -1021,10 +1028,14 @@ def cointegration_test(  # noqa: C901
                 "cointegration_rank": int(selected_rank),
                 "trace_rank": int(trace_rank),
                 "max_eigen_rank": int(max_eig_rank),
-                "cointegrated": bool(selected_rank > 0),
+                "cointegrated": 0 < selected_rank < len(symbols_used),
+                "relationship": (
+                    "full_rank_stationary" if full_rank
+                    else "cointegrated" if selected_rank else "no_cointegration"
+                ),
                 "items": rank_rows,
                 "count": len(rank_rows),
-                "cointegrating_vectors": vectors,
+                "cointegrating_vectors": [] if full_rank else vectors,
                 "context": johansen_context,
                 "summary": {
                     "selected_rank": int(selected_rank),

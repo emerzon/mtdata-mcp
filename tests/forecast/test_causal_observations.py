@@ -113,3 +113,15 @@ def test_johansen_rejects_unsupported_critical_table_size(coint_tool):
     result = coint_tool(",".join(f"T{i}" for i in range(13)), method="johansen")
     assert result["error_code"] == "invalid_input"
     assert "12 symbols" in result["error"]
+
+
+@pytest.mark.parametrize("rank", [0, 1, 2])
+def test_johansen_only_intermediate_rank_supports_cointegration(coint_tool, johansen, rank):
+    johansen.trace_stat = johansen.max_eig_stat = np.array([20] * rank + [1] * (2 - rank))
+    result = coint_tool("A,B", method="johansen")
+    assert result["cointegration_rank"] == rank
+    assert result["summary"]["independent_stochastic_trends"] == 2 - rank
+    assert result["cointegrated"] is (rank == 1)
+    assert bool(result["cointegrating_vectors"]) is (rank == 1)
+    if rank == 2:
+        assert result["relationship"] == "full_rank_stationary"
