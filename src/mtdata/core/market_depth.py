@@ -24,7 +24,7 @@ from ..shared.market_units import (
 )
 from ..shared.schema import DetailLiteral
 from ..utils.coercion import coerce_finite_float as _optional_finite_float
-from ..utils.coercion import round_finite
+from ..utils.coercion import exact_integer, round_finite
 from ..utils.freshness import (
     QUOTE_STALE_SECONDS,
     format_age_seconds,
@@ -88,6 +88,14 @@ _MARKET_DEPTH_SPREAD_UNITS = {
 }
 def _round_market_ticker_value(value: Any, *, digits: int) -> Any:
     return round_finite(value, digits, on_invalid="passthrough")
+
+
+def _tick_volume(tick: Any) -> Optional[int]:
+    try:
+        volume = exact_integer(tick_value(tick, "volume"))
+    except ValueError:
+        return None
+    return volume if volume > 0 else None
 
 
 def _market_ticker_age_seconds(value: Any) -> Optional[float]:
@@ -632,7 +640,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     "bid": positive_quote_value(tick_value(tick, "bid")),
                     "ask": positive_quote_value(tick_value(tick, "ask")),
                     "last": positive_quote_value(tick_value(tick, "last")),
-                    "volume": int(tick_value(tick, "volume")) if tick_value(tick, "volume") else None,
+                    "volume": _tick_volume(tick),
                     "note": "Full market depth not available, showing current bid/ask snapshot.",
                 },
                 "units": dict(_MARKET_DEPTH_TICK_UNITS),
@@ -839,12 +847,7 @@ def market_ticker(  # noqa: C901
                         details=details,
                     )
                 )
-            tick_volume = tick_value(tick, "volume")
-            if tick_volume is not None:
-                try:
-                    tick_volume = int(tick_volume)
-                except (TypeError, ValueError, OverflowError):
-                    tick_volume = None
+            tick_volume = _tick_volume(tick)
 
             points_per_pip = _market_ticker_points_per_pip(
                 symbol_info,
@@ -954,7 +957,7 @@ def market_ticker(  # noqa: C901
                     out["pricing_basis_units"] = "broker_lot"
             if spread_pips is not None:
                 out["units"]["spread_pips"] = UNIT_PIPS
-            if tick_volume not in (None, 0):
+            if tick_volume is not None:
                 out["tick_volume"] = tick_volume
             if spread_cost_per_lot is not None and spread_cost_currency:
                 out["spread_cost_currency"] = spread_cost_currency

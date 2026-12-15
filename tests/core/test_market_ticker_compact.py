@@ -27,6 +27,21 @@ def test_quote_stream_can_supply_analysis_prices_without_a_submission_tick(monke
     assert result["usable_for_live_trading"] is False
 
 
+@pytest.mark.parametrize("volume", [True, 1.5, -2, "invalid", float("inf")])
+def test_invalid_quote_volume_neither_fabricates_a_count_nor_hides_the_quote(monkeypatch, volume):
+    monkeypatch.setattr(market_depth, "ensure_mt5_connection_or_raise", lambda: None)
+    with patch.object(market_depth, "mt5") as mt5:
+        mt5.symbol_select.return_value = True
+        mt5.symbol_info.return_value = SimpleNamespace(digits=2, point=0.01)
+        mt5.symbol_info_tick.return_value = SimpleNamespace(time=time(), bid=99, ask=100, volume=volume)
+        mt5.market_book_add.return_value = False
+        mt5.market_book_get.return_value = []
+        quote = unwrap(market_depth.market_ticker)("BTCUSD", detail="full")
+        fallback = market_depth._market_depth_fetch_impl("BTCUSD")
+    assert quote["bid"] == fallback["data"]["bid"] == 99
+    assert quote.get("tick_volume") is fallback["data"].get("volume") is None
+
+
 @pytest.mark.parametrize("invalid", [True, 0, -1, float("nan")])
 def test_ticker_requires_a_price_even_when_the_tick_has_a_clock(monkeypatch, invalid):
     monkeypatch.setattr(market_depth, "ensure_mt5_connection_or_raise", lambda: None)
