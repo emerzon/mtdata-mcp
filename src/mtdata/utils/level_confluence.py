@@ -480,7 +480,7 @@ def _score_cluster(
         reasons.append(f"cluster width {round(width, 8)}")
     if pivot_methods:
         reasons.append(f"pivot methods: {', '.join(sorted(pivot_methods))}")
-    return float(round(total, 2)), components, reasons
+    return total, components, reasons
 
 
 def _format_cluster(
@@ -511,7 +511,7 @@ def _format_cluster(
         "source_families": families,
         "source_count": len(families),
         "record_count": len(records),
-        "distance_pct": _round_metric(_zone_distance_pct(low, high, reference_price)),
+        "distance_pct": _zone_distance_pct(low, high, reference_price),
         "centroid_distance_pct": _round_metric(_distance_pct(price, reference_price)),
         "centroid_role": _role_for_price(price, reference_price),
     }
@@ -638,6 +638,9 @@ def build_level_confluence_payload(
         }
     limit = max(1, int(max_levels))
     top_clusters = formatted[:limit]
+    for cluster in top_clusters:
+        cluster["score"] = round(cluster["score"], 2)
+        cluster["distance_pct"] = _round_metric(cluster["distance_pct"])
     level_counts = {
         "candidates": len(records),
         "clusters": len(formatted),
