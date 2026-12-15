@@ -694,13 +694,15 @@ class TestFetchTicks(unittest.TestCase):
     def test_end_only_anchors_backward_fetch_at_end(
         self, mock_ctz, mock_info, mock_range,
     ):
-        mock_range.return_value = _make_ticks(10)
+        cutoff = datetime(2025, 1, 2, 12, tzinfo=timezone.utc)
+        mock_range.return_value = _make_ticks(10, base_ts=cutoff.timestamp() + 1)
 
         result = fetch_ticks(
             "EURUSD", limit=5, end="2025-01-02T12:00:00Z", format="rows"
         )
 
         self.assertTrue(result.get("success"))
+        self.assertEqual(result["data"][-1]["time"], "2025-01-02T12:00:00.000Z")
         called_end = mock_range.call_args.args[2]
         self.assertEqual(
             called_end.replace(tzinfo=called_end.tzinfo or timezone.utc),

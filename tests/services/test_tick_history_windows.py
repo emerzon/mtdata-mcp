@@ -81,3 +81,15 @@ def test_backward_pages_sort_before_limiting_and_preserve_tie_order(history):
     ]
     assert [[row["bid"] for row in page["data"]] for page in pages] == [[4, 5], [2, 3], [1]]
     assert [page["last_quote"]["bid"] for page in pages] == [5, 3, 1]
+
+
+def test_end_only_tick_cutoff_filters_provider_padding_before_limit(history):
+    def provider(symbol, left, right):
+        assert right.replace(tzinfo=timezone.utc) == datetime(2025, 1, 1, 0, 0, 1, tzinfo=timezone.utc)
+        return [
+            {"time_msc": 1735689600000 + delta, "bid": 1., "ask": 1.1}
+            for delta in (123, 124, 125)
+        ]
+
+    result = history(provider, end="2025-01-01T00:00:00.124999Z", limit=1, format="rows")
+    assert result["data"][0]["time"] == "2025-01-01T00:00:00.124Z"

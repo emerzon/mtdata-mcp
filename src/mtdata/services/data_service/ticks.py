@@ -930,6 +930,7 @@ def fetch_ticks(  # noqa: C901
                     symbol,
                     to_date=to_date,
                     limit=fetch_limit,
+                    min_from_date=to_date - timedelta(days=_ticks_lookback_days()) if end else None,
                 )
         # visibility handled by _symbol_ready_guard
         
