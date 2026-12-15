@@ -58,6 +58,7 @@ def test_reliable_best_discloses_ranking_filter() -> None:
     assert result["rank_basis"] == "highest_sample_mean_among_reliable_groups"
     assert result["ranking_filter"] == {
         "minimum_bars": 30,
+        "minimum_return_observations": 30,
         "eligible_groups": ["asia"],
         "excluded_groups": ["off session"],
     }

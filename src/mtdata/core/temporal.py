@@ -221,13 +221,20 @@ def _temporal_edge_status(rows: Any, best: Dict[str, Any]) -> str:
     return "highest_sample_mean"
 
 
-def _temporal_row_is_reliable(row: Dict[str, Any]) -> bool:
-    if int(row.get("bars", 0) or 0) < _TEMPORAL_RELIABLE_GROUP_BARS:
-        return False
-    minimum_instances = int(row.get("minimum_period_instances", 0) or 0)
-    if minimum_instances <= 0:
-        return True
-    return int(row.get("distinct_period_instances", 0) or 0) >= minimum_instances
+def _temporal_sample_shortfalls(row: Dict[str, Any]) -> Dict[str, int]:
+    """Return sample requirements missed by the observations used in the mean."""
+    bars = int(row.get("bars") or 0)
+    observations = int(row.get("return_observations", bars) or 0)
+    missing = {}
+    if bars < _TEMPORAL_RELIABLE_GROUP_BARS:
+        missing["recommended_min_bars"] = _TEMPORAL_RELIABLE_GROUP_BARS
+    if "return_observations" in row and observations < _TEMPORAL_RELIABLE_GROUP_BARS:
+        missing["recommended_min_return_observations"] = _TEMPORAL_RELIABLE_GROUP_BARS
+    periods = row.get("return_period_instances", row.get("distinct_period_instances"))
+    minimum = int(row.get("minimum_period_instances") or 0)
+    if int(periods or 0) < minimum:
+        missing["recommended_min_period_instances"] = minimum
+    return missing
 
 
 def _reliable_best(rows: Any) -> Optional[Dict[str, Any]]:
@@ -239,7 +246,7 @@ def _reliable_best(rows: Any) -> Optional[Dict[str, Any]]:
             and row.get("avg_return_pct") is not None
         )
     ]
-    materialized = [row for row in candidates if _temporal_row_is_reliable(row)]
+    materialized = [row for row in candidates if not _temporal_sample_shortfalls(row)]
     best = max(
         materialized,
         key=lambda row: float(row.get("avg_return_pct") or 0.0),
@@ -251,6 +258,7 @@ def _reliable_best(rows: Any) -> Optional[Dict[str, Any]]:
     annotated["rank_basis"] = "highest_sample_mean_among_reliable_groups"
     annotated["ranking_filter"] = {
         "minimum_bars": _TEMPORAL_RELIABLE_GROUP_BARS,
+        "minimum_return_observations": _TEMPORAL_RELIABLE_GROUP_BARS,
         "eligible_groups": [
             row.get("group_label", row.get("group")) for row in materialized
         ],
@@ -494,6 +502,8 @@ def _month_period_instance_metadata(
     group_dates = _dates(group)
     window_dates = _dates(window)
     instances = {(value.year, value.month) for value in group_dates}
+    observed = group.loc[group["__return"].notna() & ~group["__session_gap"]]
+    return_instances = {(value.year, value.month) for value in _dates(observed)}
     partial_instances: set[Tuple[int, int]] = set()
     if window_dates:
         first = min(window_dates)
@@ -506,6 +516,7 @@ def _month_period_instance_metadata(
     distinct_count = len(instances)
     return {
         "distinct_period_instances": distinct_count,
+        "return_period_instances": len(return_instances),
         "complete_period_instances": max(0, distinct_count - partial_count),
         "partial_period_instances": partial_count,
         "partial_bucket": partial_count > 0,
@@ -527,6 +538,7 @@ def _compact_temporal_stats(
         "win_rate_pct",
         "volatility_pct",
         "distinct_period_instances",
+        "return_period_instances",
         "complete_period_instances",
         "partial_period_instances",
         "partial_bucket",
@@ -631,24 +643,19 @@ def _temporal_sample_warnings(groups: Any) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
 
     def _add_row(row: Dict[str, Any], *, dimension: Optional[str] = None) -> None:
-        bars = int(row.get("bars", 0) or 0)
-        minimum_instances = int(row.get("minimum_period_instances", 0) or 0)
-        distinct_instances = int(row.get("distinct_period_instances", 0) or 0)
-        bars_too_small = bars < _TEMPORAL_RELIABLE_GROUP_BARS
-        cycles_too_small = (
-            minimum_instances > 0 and distinct_instances < minimum_instances
-        )
-        if not bars_too_small and not cycles_too_small:
+        shortfalls = _temporal_sample_shortfalls(row)
+        if not shortfalls:
             return
         warning = {
             "group_label": row.get("group_label"),
-            "bars": bars,
+            "bars": int(row.get("bars") or 0),
+            **shortfalls,
         }
-        if bars_too_small:
-            warning["recommended_min_bars"] = _TEMPORAL_RELIABLE_GROUP_BARS
-        if cycles_too_small:
-            warning["distinct_period_instances"] = distinct_instances
-            warning["recommended_min_period_instances"] = minimum_instances
+        for key in ("return_observations", "return_period_instances"):
+            if key in row:
+                warning[key] = row[key]
+        if "recommended_min_period_instances" in shortfalls:
+            warning["distinct_period_instances"] = int(row.get("distinct_period_instances") or 0)
             warning["partial_bucket"] = bool(row.get("partial_bucket"))
         if dimension:
             warning["dimension"] = dimension
@@ -677,9 +684,8 @@ def _temporal_sample_warnings(groups: Any) -> Dict[str, Any]:
         "sample_warnings": shown,
         "sample_warning_count": len(rows),
         "sample_notice": (
-            "Some temporal groups lack enough bars or repeated calendar instances "
-            "for reliable ranking; increase lookback or set min_bars for stricter "
-            "filtering."
+            "Some temporal groups lack enough usable returns or repeated calendar "
+            "instances for reliable ranking; increase lookback to collect more observations."
         ),
     }
     if omitted:
