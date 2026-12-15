@@ -216,9 +216,17 @@ methods resample historical windows (`scenario_generation` is
 not the empirical-quantile `historical` method on `trade_var_cvar_calculate`.
 Multi-bar log-return paths are converted to compounded simple returns before
 they are applied to account-currency position sensitivities.
+Each symbol needs at least 100 usable returns, which takes at least 101
+completed candles. Returns must share both their start and end times across
+symbols. A multi-bar path cannot jump over a missing return. Check
+`horizon_windows_available` to see how many paths could be sampled.
+`data_quality.aligned_coverage` measures the overlap of the available return
+histories before the calibration lookback is applied.
+
 At 95% confidence, CVaR averages the worst 5% of simulated outcomes. When
 several scenarios tie at the cutoff, they share the remaining weight equally.
-This keeps component contributions independent of scenario order.
+This keeps component contributions independent of scenario order. If that
+average is a gain, reported loss and component CVaR are both zero.
 
 When `proposed_trade` is supplied, its symbol is resolved against the broker
 catalog and its volume is validated against that symbol's minimum, maximum, and
@@ -242,7 +250,8 @@ The default fails closed if a material position cannot be priced safely. Use
 `--allow-partial true` only when an explicitly partial portfolio result is
 acceptable. Fail-closed coverage includes both live sensitivity pricing and
 the completed return history required by the scenario model. Partial results
-list every omitted symbol and the omission stage in `data_quality`.
+set `partial_failure=true` and list omissions in `data_quality`. A missing
+margin estimate is `null`; a reported zero is a broker observation.
 
 The perfect-positive-correlation stress applies a common one-sigma factor to
 horizon marginal volatilities. Opposing sensitivities therefore offset.
@@ -255,18 +264,21 @@ temporal rank stability, live spread, per-symbol bar/alignment windows, and
 data-coverage exclusions. Standardized robust z-scores and rank percentiles
 require at least 10 scored symbols; smaller universes keep ordinal ranks,
 withhold unbounded z-scores, and add a `universe_sensitivity` warning.
-Every horizon needs its full number of aligned returns. Rank stability
+Candidates need at least 90% of the requested candle history. Each return is
+matched to peers or the benchmark using both bar timestamps. Every horizon
+needs its full number of aligned returns. Rank stability
 compares today's basket with the same symbols 5 and 10 observations earlier,
 refitting the benchmark exposure and volatility at each cutoff. A comparison
 needs complete histories for the whole basket; without one, stability is null.
 `limit` is a global output cap split between the strongest and
 weakest tails; odd limits assign the extra row to leaders. Full detail exposes
 the same bounded selection as `rankings`, not an unbounded universe dump.
-Ranking membership is based on completed-bar history; a stale or closed-session
-quote is retained as quality metadata unless an explicit spread filter cannot
-be evaluated. If candidate latest-bar endpoints exceed one timeframe of
-separation, the tool returns `status=incomparable` and withholds ranks and
-breadth instead of publishing a misleading cross-section.
+Ranking membership is based on completed-bar history. Stale or closed-session
+quotes remain visible as quality metadata. `max_spread_pct` requires a
+current, usable two-sided quote. `min_tick_volume` requires an observed
+whole tick count, even when the minimum is zero. If the latest bars in the
+scored basket are more than one timeframe apart, the tool returns
+`status=incomparable` and withholds ranks and breadth.
 The `units` map declares live `spread_pct` as percentage points (`1.0 = 1%`).
 Breadth paths are fractions from 0 to 1, except
 `breadth.advance_decline_balance`, which is signed from -1 to 1, and
@@ -290,10 +302,12 @@ historical bar. `analysis_as_of` is the requested cutoff; per-symbol close times
 show the observations available then. Replays use the broker's currently
 available history, which may be revised, so this is not an immutable snapshot.
 
-A single explicit candidate is supported only with an external benchmark. It
-returns `status=compared`, a direct volatility-scaled residual-momentum score,
-and `breadth.status=not_applicable_pairwise`; it does not present the result as
-a multi-symbol rank. Unknown group names fail as `symbol_group_error` before
+A single explicit candidate is supported only with an external benchmark.
+When one candidate remains against that benchmark, including after filtering,
+the result reports `status=compared`, a direct volatility-scaled
+residual-momentum score, and `breadth.status=not_applicable_pairwise`.
+Rank stability is `null` because there are no other candidates to rank.
+Unknown group names fail as `symbol_group_error` before
 history retrieval and include broker paths from `symbols_list` for correction.
 
 Use homogeneous symbol groups when possible. Instruments with substantially
