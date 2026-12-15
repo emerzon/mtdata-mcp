@@ -5,12 +5,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from ...utils.coercion import finite_real
 from ...utils.denoise import is_close_based_denoise_column
 from ...utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ...utils.time import coerce_time_epoch_seconds
 from ..common import empirical_interval_support
 from ..forecast_registry import ForecastRegistry
-from ..forecast_validation import analog_overhead_bars
+from ..forecast_validation import analog_overhead_bars, analog_window, forecast_count
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
 
 _ANALOG_METRIC_ALIASES = {"l2": "euclidean"}
@@ -84,13 +85,50 @@ def validate_analog_similarity_settings(
         params.get("refine_metric", "dtw"),
         _ANALOG_REFINE_METRICS,
     )
-    search_engine = str(params.get("search_engine", "ckdtree")).strip().lower()
+    _, search_engine = _normalize_similarity_choice(
+        "search_engine", params.get("search_engine", "ckdtree"), ("ckdtree", "hnsw", *_PROFILE_SEARCH_ENGINES)
+    )
     metric, scale = _normalize_engine_metric_scale(
         search_engine,
         metric,
         scale,
     )
     return requested_metric, metric, scale, refine_metric, search_engine
+
+
+def validated_analog_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize search and acceptance controls before allocating history or building an index."""
+    validate_analog_similarity_settings(params)
+    out = dict(params)
+    out["window_size"], out["search_depth"] = analog_window(params)
+    out["top_k"] = forecast_count("top_k", params.get("top_k", 20))
+    for name in ("min_primary_paths", "min_total_paths", "min_separation", "max_search_rounds"):
+        if name in params:
+            out[name] = forecast_count(name, params[name], minimum=0)
+    for name in (
+        "min_effective_paths", "max_primary_best_score", "max_primary_median_score",
+        "affine_alpha_min", "affine_alpha_max", "affine_penalty",
+        "soft_dtw_gamma", "dtw_band_frac", "weight_temperature", "search_expand_factor",
+    ):
+        if name not in params:
+            continue
+        value = finite_real(params[name])
+        if value is None or value < 0:
+            raise ValueError(f"Analog {name} must be a finite nonnegative number.")
+        if name in ("weight_temperature", "soft_dtw_gamma") and value == 0:
+            raise ValueError(f"Analog {name} must be positive.")
+        if name == "dtw_band_frac" and value > 1:
+            raise ValueError("Analog dtw_band_frac must be between 0 and 1.")
+        if name == "search_expand_factor" and value <= 1:
+            raise ValueError("Analog search_expand_factor must be greater than 1.")
+        out[name] = value
+    if out.get("affine_alpha_min", 0.5) > out.get("affine_alpha_max", 2.0):
+        raise ValueError("Analog affine_alpha_min cannot exceed affine_alpha_max.")
+    if "projection_mode" in params:
+        _, out["projection_mode"] = _normalize_similarity_choice(
+            "projection_mode", params["projection_mode"], ("auto", "relative", "delta")
+        )
+    return out
 
 
 def _weighted_nanstd(values: np.ndarray, weights: np.ndarray) -> float:
@@ -603,9 +641,9 @@ class AnalogMethod(ForecastMethod):
         history_base_col: str = "close",
         history_denoise_spec: Optional[Any] = None,
     ) -> Tuple[List[np.ndarray], List[Dict[str, Any]]]:
-        window_size = int(params.get("window_size", 64))
-        search_depth = int(params.get("search_depth", 5000))
-        top_k = int(params.get("top_k", 20))
+        horizon = forecast_count("horizon", horizon)
+        params = validated_analog_params(params)
+        window_size, search_depth, top_k = params["window_size"], params["search_depth"], params["top_k"]
         (
             requested_metric,
             metric,
@@ -617,26 +655,14 @@ class AnalogMethod(ForecastMethod):
         search_symbols = self._parse_search_symbols(str(symbol), params.get("search_symbols"))
         projection_mode = str(params.get("projection_mode", "auto"))
         drop_last_live = bool(params.get("drop_last_live", drop_last_live))
-        max_search_rounds = max(0, int(params.get("max_search_rounds", 6)))
-        search_expand_factor = float(params.get("search_expand_factor", 2.0))
-        search_expand_factor = search_expand_factor if np.isfinite(search_expand_factor) and search_expand_factor > 1.0 else 2.0
-        min_separation = int(params.get("min_separation", max(1, window_size // 4)))
+        max_search_rounds = params.get("max_search_rounds", 6)
+        search_expand_factor = params.get("search_expand_factor", 2.0)
+        min_separation = params.get("min_separation", max(1, window_size // 4))
         dtw_band_frac = params.get("dtw_band_frac")
         soft_dtw_gamma = params.get("soft_dtw_gamma")
         affine_alpha_min = float(params.get("affine_alpha_min", 0.5))
         affine_alpha_max = float(params.get("affine_alpha_max", 2.0))
         affine_penalty = float(params.get("affine_penalty", 0.0))
-
-        if window_size < 5 or horizon < 1 or search_depth < 1 or top_k < 1:
-            diagnostic = {
-                "status": "failed",
-                "symbol": str(symbol),
-                "timeframe": str(timeframe),
-                "reason": "invalid_parameters",
-                "message": "window_size>=5, search_depth>=1, top_k>=1, and horizon>=1 are required",
-            }
-            self._record_timeframe_diagnostic(str(timeframe), diagnostic)
-            return [], []
 
         diagnostic: Dict[str, Any] = {
             "symbol": str(symbol),
@@ -785,7 +811,8 @@ class AnalogMethod(ForecastMethod):
             exhausted = search_k >= n_windows or search_round >= max_search_rounds
             if enough_valid or exhausted:
                 break
-            next_search_k = min(n_windows, max(search_k + top_k, int(np.ceil(search_k * search_expand_factor))))
+            expanded = min(n_windows, search_k * search_expand_factor)
+            next_search_k = min(n_windows, max(search_k + top_k, int(np.ceil(expanded))))
             if next_search_k <= search_k:
                 break
             search_k = next_search_k
@@ -922,47 +949,14 @@ class AnalogMethod(ForecastMethod):
         if not (0.0 < ci_alpha < 1.0):
             ci_alpha = 0.05
 
-        window_size = int(params.get("window_size", 64))
-        search_depth = int(params.get("search_depth", 5000))
-        top_k = int(params.get("top_k", 20))
-        if window_size < 5:
-            raise ValueError("Analog method requires window_size >= 5")
-        if search_depth < 1:
-            raise ValueError("Analog method requires search_depth >= 1")
-        if top_k < 1:
-            raise ValueError("Analog method requires top_k >= 1")
-        if horizon < 1:
-            raise ValueError("Analog method requires horizon >= 1")
-
-        def _parse_nonnegative_int_param(name: str) -> int:
-            raw_value = params.get(name)
-            if raw_value is None:
-                return 0
-            try:
-                value = int(raw_value)
-            except Exception as exc:
-                raise ValueError(f"Analog method requires '{name}' to be an integer >= 0") from exc
-            if value < 0:
-                raise ValueError(f"Analog method requires '{name}' to be >= 0")
-            return value
-
-        def _parse_optional_nonnegative_float_param(name: str) -> Optional[float]:
-            raw_value = params.get(name)
-            if raw_value is None:
-                return None
-            try:
-                value = float(raw_value)
-            except Exception as exc:
-                raise ValueError(f"Analog method requires '{name}' to be a float >= 0") from exc
-            if not np.isfinite(value) or value < 0:
-                raise ValueError(f"Analog method requires '{name}' to be a finite float >= 0")
-            return float(value)
-
-        min_primary_paths = _parse_nonnegative_int_param("min_primary_paths")
-        min_total_paths = _parse_nonnegative_int_param("min_total_paths")
-        min_effective_paths = _parse_optional_nonnegative_float_param("min_effective_paths")
-        max_primary_best_score = _parse_optional_nonnegative_float_param("max_primary_best_score")
-        max_primary_median_score = _parse_optional_nonnegative_float_param("max_primary_median_score")
+        horizon = forecast_count("horizon", horizon)
+        params = validated_analog_params(params)
+        window_size, search_depth, top_k = params["window_size"], params["search_depth"], params["top_k"]
+        min_primary_paths = params.get("min_primary_paths", 0)
+        min_total_paths = params.get("min_total_paths", 0)
+        min_effective_paths = params.get("min_effective_paths")
+        max_primary_best_score = params.get("max_primary_best_score")
+        max_primary_median_score = params.get("max_primary_median_score")
         quality_gate_thresholds: Dict[str, Any] = {}
         if min_primary_paths > 0:
             quality_gate_thresholds["min_primary_paths"] = int(min_primary_paths)
@@ -1300,10 +1294,6 @@ class AnalogMethod(ForecastMethod):
         component_weight_overrides = self._parse_component_weight_overrides(params.get("component_weights"))
         component_weight_map = self._component_weight_map(components_used, component_weight_overrides)
         weight_temperature = params.get("weight_temperature")
-        try:
-            weight_temperature = float(weight_temperature) if weight_temperature is not None else None
-        except Exception:
-            weight_temperature = None
 
         path_weights = np.zeros(len(pool_entries), dtype=float)
         for timeframe in components_used:

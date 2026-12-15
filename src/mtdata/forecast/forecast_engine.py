@@ -3,7 +3,6 @@ Forecast engine core logic and orchestration.
 """
 
 import logging
-import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
@@ -24,7 +23,6 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
-from ..utils.coercion import exact_integer
 from ..utils.denoise import (
     apply_denoise,
     consume_denoise_warnings,
@@ -68,9 +66,11 @@ from .common import (
 from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
 from .forecast_validation import (
     analog_overhead_bars,
+    analog_window,
     attach_denoise_causality_disclosure,
     ensemble_cv_window,
     finite_forecast_array,
+    forecast_count,
     forecast_interval_paths,
     forecast_method_resolution_error,
     format_invalid_method_error,
@@ -257,20 +257,6 @@ def _forecast_dimred_method_error(
 
 
 
-def _analog_window_size(params: Optional[Dict[str, Any]]) -> int:
-    try:
-        return max(1, int((params or {}).get("window_size", 64)))
-    except Exception:
-        return 64
-
-
-def _analog_search_depth(params: Optional[Dict[str, Any]]) -> int:
-    try:
-        return max(1, int((params or {}).get("search_depth", 5000)))
-    except Exception:
-        return 5000
-
-
 def _cap_analog_params_to_lookback(
     params: Dict[str, Any],
     *,
@@ -278,10 +264,9 @@ def _cap_analog_params_to_lookback(
     horizon: int,
 ) -> Optional[Dict[str, Any]]:
     """Bound analog search_depth so history never exceeds an explicit lookback."""
-    if lookback is None or int(lookback) <= 0:
+    window_size, search_depth = analog_window(params)
+    if lookback is None:
         return None
-    window_size = _analog_window_size(params)
-    search_depth = _analog_search_depth(params)
     overhead = analog_overhead_bars(window_size, horizon)
     min_bars = overhead + 1
     if int(lookback) < min_bars:
@@ -305,27 +290,17 @@ def _cap_analog_params_to_lookback(
     return None
 
 
-def _bar_count(name: str, value: Any, *, minimum: int = 1, maximum: int = sys.maxsize) -> int:
-    try:
-        count = exact_integer(value)
-    except ValueError:
-        count = minimum - 1
-    if not minimum <= count <= maximum:
-        raise ValueError(f"{name} must be an integer between {minimum} and {maximum}.")
-    return count
-
-
 def _forecast_window(horizon: Any, lookback: Any) -> tuple[int, Optional[int]]:
     return (
-        _bar_count("horizon", horizon, maximum=MAX_FORECAST_HORIZON),
-        _bar_count("lookback", lookback) if lookback is not None else None,
+        forecast_count("horizon", horizon, maximum=MAX_FORECAST_HORIZON),
+        forecast_count("lookback", lookback) if lookback is not None else None,
     )
 
 
 def _forecast_seasonality(params: Dict[str, Any], timeframe: str) -> int:
     if params.get("seasonality") is None:
         return default_seasonality(timeframe)
-    return _bar_count("seasonality", params["seasonality"], minimum=0)
+    return forecast_count("seasonality", params["seasonality"], minimum=0)
 
 
 def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int],
@@ -333,9 +308,7 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
                              params: Optional[Dict[str, Any]] = None) -> int:
     """Calculate the number of bars needed for forecasting."""
     if method_l == 'analog':
-        p = dict(params or {})
-        window_size = _analog_window_size(p)
-        search_depth = _analog_search_depth(p)
+        window_size, search_depth = analog_window(params or {})
         overhead = analog_overhead_bars(window_size, horizon)
         analog_history_bars = search_depth + overhead
         if lookback is not None and lookback > 0:
@@ -767,6 +740,9 @@ def build_training_context(
 
     p = _parse_kv_or_json(params)
     if method_l == "analog":
+        from .methods.analog import validated_analog_params
+
+        p = validated_analog_params(p)
         analog_error = _cap_analog_params_to_lookback(
             p, lookback=lookback, horizon=int(horizon)
         )
@@ -2233,10 +2209,10 @@ def forecast_engine(  # noqa: C901
         # Parse method params
         p = _parse_kv_or_json(params)
         if method_l == "analog":
-            from .methods.analog import validate_analog_similarity_settings
+            from .methods.analog import validated_analog_params
 
             try:
-                validate_analog_similarity_settings(p)
+                p = validated_analog_params(p)
             except ValueError as ex:
                 return {
                     "error": str(ex),

@@ -530,6 +530,43 @@ def test_forecast_engine_rejects_invalid_analog_similarity_before_history_fetch(
     assert f"Did you mean '{suggestion}'?" in out["error"]
 
 
+@pytest.mark.parametrize("setting,value", [
+    ("window_size", 4), ("window_size", 64.1), ("search_depth", "3.000000000000001"),
+    ("search_depth", np.inf), ("top_k", True), ("top_k", 0), ("max_search_rounds", -1),
+    ("min_separation", 0.7), ("min_primary_paths", "1.2"), ("min_total_paths", False),
+    ("min_effective_paths", np.nan), ("max_primary_best_score", True),
+    ("max_primary_median_score", -1), ("weight_temperature", 0), ("search_expand_factor", 1),
+    ("soft_dtw_gamma", False), ("dtw_band_frac", 1.5), ("affine_alpha_min", 3),
+    ("affine_penalty", np.inf), ("search_engine", "mss"), ("projection_mode", "other"),
+])
+def test_invalid_analog_controls_fail_before_data_access(monkeypatch, setting, value):
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid controls reached data access")
+
+    monkeypatch.setattr(forecast_engine_module, "_fetch_history", unexpected)
+    method = AnalogMethod()
+    monkeypatch.setattr(method, "_run_single_timeframe", unexpected)
+    args = dict(symbol="TEST", method="analog", params={setting: value}, lookback=200)
+    result = forecast_engine_module.forecast_engine(**args)
+    assert setting in result["error"]
+    with pytest.raises(ValueError, match=setting):
+        forecast_engine_module.build_training_context(**args)
+    with pytest.raises(ValueError, match=setting):
+        method.forecast(pd.Series([1.0] * 80), 2, 1, {"symbol": "TEST", "timeframe": "H1", setting: value})
+
+
+def test_exact_decimal_analog_controls_reach_the_index_and_diagnostics():
+    frame = pd.DataFrame({"time": np.arange(100) * 3600, "close": np.linspace(100, 120, 100)})
+    result = AnalogMethod().forecast(
+        frame.close, 2, 1,
+        {"symbol": "TEST", "timeframe": "H1", "window_size": "8.0", "search_depth": "2e0",
+         "top_k": "2.00", "min_separation": "0.0", "min_primary_paths": "2.0"},
+        history_df=frame,
+    )
+    assert result.params_used["n_paths"] == 2
+    assert result.params_used["search_depth"] == 2
+
+
 @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
 def test_analog_resample_and_cutoff_use_utc_seconds(unit):
     method = AnalogMethod()

@@ -3,6 +3,7 @@ Forecast validation utilities and error handling.
 """
 
 import difflib
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -13,6 +14,23 @@ from .forecast_methods import get_forecast_method_names, get_forecast_methods_sn
 _ZERO_PHASE_DENOISE_WARNING = (
     "Zero-phase denoise uses future observations and is not usable for live trading."
 )
+
+
+def forecast_count(name: str, value: Any, *, minimum: int = 1, maximum: int = sys.maxsize) -> int:
+    try:
+        count = exact_integer(value)
+    except ValueError:
+        count = minimum - 1
+    if not minimum <= count <= maximum:
+        raise ValueError(f"{name} must be an integer between {minimum} and {maximum}.")
+    return count
+
+
+def analog_window(params: Dict[str, Any]) -> tuple[int, int]:
+    return (
+        forecast_count("window_size", params.get("window_size", 64), minimum=5),
+        forecast_count("search_depth", params.get("search_depth", 5000)),
+    )
 
 
 def analog_overhead_bars(window_size: int, horizon: int) -> int:
