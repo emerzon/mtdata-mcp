@@ -272,18 +272,14 @@ def rank_relative_strength(  # noqa: C901
 ) -> Dict[str, Any]:
     raw_symbols = list(gateway.symbols_get() or [])
     explicit = {item.strip().upper() for item in str(request.symbols or "").split(",") if item.strip()}
+    # Match requests case-insensitively, but only send broker spellings to MT5.
+    catalog = [_mapping(item) for item in raw_symbols]
     available_names = {
-        str(_mapping(item).get("name") or getattr(item, "name", "")).upper()
-        for item in raw_symbols
-        if str(_mapping(item).get("name") or getattr(item, "name", "")).strip()
+        name.upper(): name for row in catalog if (name := str(row.get("name") or "").strip())
     }
     available_groups = sorted(
         {
-            str(_mapping(item).get("path") or getattr(item, "path", "")).strip()
-            for item in raw_symbols
-            if str(
-                _mapping(item).get("path") or getattr(item, "path", "")
-            ).strip()
+            path for row in catalog if (path := str(row.get("path") or "").strip())
         }
     )
     requested_group = _normalize_group_path_query(request.group or "").lower()
@@ -303,14 +299,22 @@ def rank_relative_strength(  # noqa: C901
             ),
             "related_tools": ["symbols_list"],
         }
-    missing_explicit = sorted(explicit - available_names)
+    missing_explicit = sorted(explicit - available_names.keys())
+    benchmark_key = str(request.benchmark or "").strip().upper()
+    benchmark_symbol = available_names.get(benchmark_key)
+    if benchmark_key and not benchmark_symbol:
+        return {
+            "error": f"Requested benchmark {benchmark_key!r} is unavailable.",
+            "error_code": "benchmark_not_found",
+            "benchmark": benchmark_key,
+            "remediation": "Use symbols_list to verify the benchmark's broker symbol name.",
+        }
     selected = []
-    for item in raw_symbols:
-        row = _mapping(item)
-        name = str(row.get("name") or getattr(item, "name", "")).upper()
-        path = str(row.get("path") or getattr(item, "path", ""))
-        visible = bool(row.get("visible", getattr(item, "visible", False)))
-        if explicit and name not in explicit:
+    for row in catalog:
+        name = str(row.get("name") or "").strip()
+        path = str(row.get("path") or "")
+        visible = bool(row.get("visible", False))
+        if not name or (explicit and name.upper() not in explicit):
             continue
         normalized_path = _normalize_group_path_query(path).lower()
         if requested_group and requested_group not in normalized_path:
@@ -318,22 +322,10 @@ def rank_relative_strength(  # noqa: C901
         if request.universe == "visible" and not visible and not explicit:
             continue
         selected.append(name)
-        if len(selected) >= request.max_symbols:
-            break
-    benchmark_symbol = request.benchmark.upper() if request.benchmark else None
-    if benchmark_symbol and benchmark_symbol not in available_names:
-        return {
-            "error": f"Requested benchmark {benchmark_symbol!r} is unavailable.",
-            "error_code": "benchmark_not_found",
-            "benchmark": benchmark_symbol,
-            "remediation": "Use symbols_list to verify the benchmark's broker symbol name.",
-        }
     candidate_symbols = [
         symbol for symbol in selected if symbol != benchmark_symbol
-    ]
-    requested_candidates = (explicit & available_names) - (
-        {benchmark_symbol} if benchmark_symbol else set()
-    )
+    ][:request.max_symbols]
+    requested_candidates = {available_names[key] for key in explicit & available_names.keys() if key != benchmark_key}
     omitted_explicit = sorted(requested_candidates - set(candidate_symbols))
     if omitted_explicit:
         return {
@@ -549,7 +541,7 @@ def rank_relative_strength(  # noqa: C901
         if return_frames
         else pd.DataFrame()
     )
-    explicit_factor = returns[request.benchmark.upper()] if request.benchmark and request.benchmark.upper() in returns else None
+    explicit_factor = returns[benchmark_symbol] if benchmark_symbol else None
     rows = []
     aligned_epoch_windows: Dict[str, tuple[float, float]] = {}
     score_parts: Dict[int, Dict[str, float]] = {h: {} for h in request.horizons}

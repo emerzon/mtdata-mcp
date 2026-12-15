@@ -77,3 +77,14 @@ def test_historical_controls_reject_unreproducible_filters(kwargs, match):
 def test_cutoff_normalizes_utc_offset():
     request = MarketRelativeStrengthRequest(symbols="EURUSD,GBPUSD", as_of="2025-01-15T07:00:00-05:00")
     assert request.as_of == "2025-01-15T12:00:00Z"
+
+
+def test_broker_suffix_and_external_factor_do_not_consume_a_candidate_slot():
+    gateway = HistoricalGateway()
+    gateway.frames = {f"{name}.pro": frame for name, frame in gateway.frames.items()}
+    result = rank_relative_strength(MarketRelativeStrengthRequest(
+        symbols="eurusd.PRO,gbpusd.pro,usdjpy.pro", benchmark="EURUSD.PRO",
+        as_of="2025-01-15T12:00:00Z", max_symbols=2, detail="full",
+    ), gateway)
+    assert result["factor"]["source"] == "EURUSD.pro"
+    assert {row["symbol"] for row in result["rankings"]} == {"GBPUSD.pro", "USDJPY.pro"}
