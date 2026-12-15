@@ -37,3 +37,14 @@ def test_large_journal_limit_fetches_multiple_history_pages():
     assert fetch.call_count >= 2
     assert len(result["items"]) == 600
     assert result["sample_size"] == result["summary"]["net_pnl"] == 603
+
+
+def test_journal_stops_on_multi_page_cursor_cycle():
+    pages = [
+        {"items": [{"deal_ticket": ticket}], "pagination": {"has_more": True, "next_cursor": cursor}}
+        for ticket, cursor in enumerate(["a", "b", "a"])
+    ]
+    with patch.object(account, "_run_trade_history_request", side_effect=pages):
+        result = account._run_trade_journal_request(TradeJournalAnalyzeRequest())
+    assert result["error_code"] == "trade_history_pagination_stalled"
+    assert "summary" not in result

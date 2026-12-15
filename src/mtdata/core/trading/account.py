@@ -7,6 +7,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import (
     ensure_common_meta,
@@ -665,6 +666,7 @@ def _run_trade_journal_request(  # noqa: C901
     history_has_more = False
     history_total_count: Optional[int] = None
     page_cursor: Optional[str] = None
+    seen_cursors: set[str] = set()
 
     def _matches_requested_side(row: Dict[str, Any]) -> bool:
         if side_filter is None:
@@ -730,17 +732,16 @@ def _run_trade_journal_request(  # noqa: C901
         if not history_has_more:
             break
         if not isinstance(next_cursor, str) or not next_cursor.strip():
-            return {
-                "error": (
-                    "trade_history reported more rows without a continuation cursor"
-                ),
-                "error_code": "trade_history_pagination_incomplete",
-            }
-        if next_cursor == page_cursor or not page_rows:
-            return {
-                "error": "trade_history continuation cursor did not advance",
-                "error_code": "trade_history_pagination_stalled",
-            }
+            return build_error_payload(
+                "trade_history reported more rows without a continuation cursor",
+                code="trade_history_pagination_incomplete", operation="trade_journal_analyze",
+            )
+        if next_cursor in seen_cursors or not page_rows:
+            return build_error_payload(
+                "trade_history continuation cursor did not advance",
+                code="trade_history_pagination_stalled", operation="trade_journal_analyze",
+            )
+        seen_cursors.add(next_cursor)
         page_cursor = next_cursor
 
     def _sample_provenance(
