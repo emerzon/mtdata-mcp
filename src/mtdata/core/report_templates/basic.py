@@ -464,7 +464,7 @@ def template_basic(  # noqa: C901
     methods = p.get('methods')
     requested_methods = normalize_report_methods(methods)
     single_method = requested_methods[0] if len(requested_methods) == 1 else None
-    skip_backtest = bool(single_method) and report_section_enabled(p, 'forecast')
+    skip_backtest = bool(single_method) and min_dir_acc is None and report_section_enabled(p, 'forecast')
     bt = (
         {
             'status': 'omitted',
@@ -669,13 +669,8 @@ def template_basic(  # noqa: C901
         if min_dir_acc is not None:
             selection_basis['min_directional_accuracy'] = float(min_dir_acc)
             selection_basis['min_directional_accuracy_pct'] = float(min_dir_acc * 100.0)
-        if ranking:
-            try:
-                best_rmse = float(ranking[0].get('avg_rmse'))
-                if isfinite(best_rmse):
-                    selection_basis['best_rmse'] = best_rmse
-            except Exception:
-                pass
+        if isfinite(quality_best_rmse):
+            selection_basis['best_rmse'] = quality_best_rmse
         try:
             sel_rmse = float(selected_stats.get('avg_rmse'))
             if isfinite(sel_rmse):
@@ -718,6 +713,17 @@ def template_basic(  # noqa: C901
             ),
             'selection_mode': 'blocked_incomplete_anchor_coverage',
             'excluded_incomplete_methods': incomplete_backtest_methods,
+        }
+
+    if (
+        report_section_enabled(p, "forecast")
+        and "forecast" not in report["sections"]
+        and min_dir_acc is not None
+    ):
+        report["sections"]["forecast"] = {
+            "error": "No backtest method verified the requested minimum directional accuracy.",
+            "selection_mode": "blocked_min_directional_accuracy",
+            "min_directional_accuracy": min_dir_acc,
         }
 
     if report_section_enabled(p, 'forecast') and 'forecast' not in report['sections']:

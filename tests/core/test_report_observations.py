@@ -4,7 +4,10 @@ from mtdata.core.report.utils import (
     has_complete_forecast_backtest_coverage,
     pick_best_forecast_method,
 )
-from mtdata.core.report_templates.basic import _complete_backtest_ranking
+from mtdata.core.report_templates.basic import (
+    _complete_backtest_ranking,
+    template_basic,
+)
 
 
 @pytest.mark.parametrize("invalid", [
@@ -38,3 +41,38 @@ def test_unobserved_directional_accuracy_cannot_win_a_tie_or_meet_a_threshold(ac
     assert pick_best_forecast_method({"results": results}, min_directional_accuracy=0.6) is None
     ranking, _ = _complete_backtest_ranking(results)
     assert ranking[0]["avg_directional_accuracy"] is None
+
+
+def _basic_report(monkeypatch, methods, results):
+    def fake_call(func, **kwargs):
+        if func.__name__ == "forecast_backtest_run":
+            return {"results": results}
+        if func.__name__ == "forecast_generate":
+            return {"forecast_price": [1, 2], "method": kwargs["method"]}
+        return {}
+
+    monkeypatch.setattr("mtdata.core.report_templates.basic._get_raw_result", fake_call)
+    return template_basic("EURUSD", 2, None, {
+        "_report_execution_sections": ["backtest", "forecast"], "methods": methods,
+        "backtest_min_directional_accuracy": 0.6,
+    }, include_default_timeframes=False)["sections"]
+
+
+@pytest.mark.parametrize("methods", [["theta"], ["theta", "naive"]])
+def test_no_direct_forecast_bypass_for_unmet_accuracy_gate(monkeypatch, methods):
+    sections = _basic_report(monkeypatch, methods, {
+        "theta": {"success": True, "avg_rmse": 1, "avg_directional_accuracy": 0.59},
+    })
+    assert sections["forecast"]["selection_mode"] == "blocked_min_directional_accuracy"
+    assert "forecast_price" not in sections["forecast"]
+    assert "best_method" not in sections["backtest"]
+
+
+def test_rmse_tolerance_uses_the_best_eligible_reference(monkeypatch):
+    sections = _basic_report(monkeypatch, ["theta", "naive"], {
+        "theta": {"success": True, "avg_rmse": 1, "avg_directional_accuracy": 0.59},
+        "naive": {"success": True, "avg_rmse": 2, "avg_directional_accuracy": 0.6},
+    })
+    basis = sections["backtest"]["best_method"]["selection_basis"]
+    assert basis["best_rmse"] == 2
+    assert basis["within_rmse_tolerance"] is True
