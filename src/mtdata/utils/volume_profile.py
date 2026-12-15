@@ -16,6 +16,7 @@ from typing import (
 )
 
 from .coercion import coerce_finite_float, round_finite
+from .quote import canonical_quote_midpoint
 from .tick_flags import is_mt5_trade_event
 
 VolumeProfilePriceSourceLiteral = Literal["mid", "last", "bid", "ask"]
@@ -314,20 +315,28 @@ def _row_value(row: Any, *keys: str) -> Any:
     return None
 
 
+def profile_row_price(row: Any, price_source: str) -> Optional[float]:
+    """Use the same eligible prices for source selection and profile weights."""
+    price = _finite_positive(_row_value(row, price_source))
+    if price_source != "mid":
+        return price
+    if _row_value(row, "spread_valid") is False:
+        return None
+    raw_bid, raw_ask = _row_value(row, "bid"), _row_value(row, "ask")
+    if raw_bid is None and raw_ask is None:
+        return price  # M1 proxy rows carry a price without a quote.
+    bid, ask = _finite_positive(raw_bid), _finite_positive(raw_ask)
+    if bid is None or ask is None or ask <= bid:
+        return None
+    return price if price is not None else canonical_quote_midpoint(bid, ask)
+
+
 def _extract_prices(rows: Sequence[Any], price_source: str) -> Tuple[List[Tuple[int, float]], int]:
     prices: List[Tuple[int, float]] = []
     dropped = 0
     for idx, row in enumerate(rows):
-        price: Optional[float]
-        if price_source == "mid":
-            price = _finite_number(_row_value(row, "mid"))
-            if price is None:
-                bid = _finite_number(_row_value(row, "bid"))
-                ask = _finite_number(_row_value(row, "ask"))
-                price = (bid + ask) / 2.0 if bid is not None and ask is not None else None
-        else:
-            price = _finite_number(_row_value(row, price_source))
-        if price is None or price <= 0.0:
+        price = profile_row_price(row, price_source)
+        if price is None:
             dropped += 1
             continue
         prices.append((idx, price))

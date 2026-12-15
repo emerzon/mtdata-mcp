@@ -30,3 +30,22 @@ def test_m1_proxy_preserves_both_volume_units(source, kind, total, poc):
     assert profile["volume_kind"] == kind
     assert profile["total_volume"] == total
     assert profile["poc"]["price"] == poc
+
+
+def test_tick_coverage_and_profile_exclude_invalid_midpoints_consistently():
+    rows = [
+        {"bid": 100, "ask": 102}, {"bid": 101, "ask": 101},
+        {"bid": 103, "ask": 101}, {"bid": 0, "ask": 102},
+        {"bid": 103, "ask": 105, "mid": 104, "spread_valid": False},
+    ]
+    quality = vp._tick_price_quality(rows, "mid")
+    profile = compute_volume_profile(rows, VolumeProfileConfig(volume_source="tick_count"))
+    assert quality["valid_price_rows"] == profile["diagnostics"]["valid_price_rows"] == 1
+    assert profile["total_volume"] == 1
+    assert vp._should_fallback_from_tick_prices(quality)
+
+
+def test_tick_source_decision_uses_counts_before_rounding():
+    quality = vp._tick_price_quality([{"mid": 1}] * 5000 + [{}] * 5001, "mid")
+    assert quality["valid_price_ratio"] == 0.5
+    assert vp._should_fallback_from_tick_prices(quality)

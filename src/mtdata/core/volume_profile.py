@@ -33,6 +33,7 @@ from ..utils.volume_profile import (
     VolumeProfilePriceSourceLiteral,
     VolumeProfileVolumeSourceLiteral,
     compute_volume_profile,
+    profile_row_price,
 )
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
@@ -620,18 +621,7 @@ def _row_finite_positive(row: Any, key: str) -> Optional[float]:
 def _tick_price_quality(rows: list[dict[str, Any]], price_source: str) -> Dict[str, Any]:
     source = str(price_source or "mid").strip().lower()
     total = len(rows)
-    valid = 0
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        price = _row_finite_positive(row, source)
-        if source == "mid" and price is None:
-            bid = _row_finite_positive(row, "bid")
-            ask = _row_finite_positive(row, "ask")
-            if bid is not None and ask is not None:
-                price = (bid + ask) / 2.0
-        if price is not None:
-            valid += 1
+    valid = sum(profile_row_price(row, source) is not None for row in rows)
     ratio = (valid / total) if total else 0.0
     return {
         "price_source": source,
@@ -649,8 +639,7 @@ def _should_fallback_from_tick_prices(quality: Dict[str, Any]) -> bool:
     valid_rows = int(quality.get("valid_price_rows") or 0)
     if valid_rows <= 0:
         return True
-    ratio = float(quality.get("valid_price_ratio") or 0.0)
-    return ratio < _MIN_TICK_PRICE_COVERAGE_RATIO
+    return valid_rows / input_rows < _MIN_TICK_PRICE_COVERAGE_RATIO
 
 
 def _select_profile_rows(
