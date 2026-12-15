@@ -1320,7 +1320,9 @@ def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float,
     return score, matched_terms
 
 
-def _score_systemic_impact(item: NewsItem, context: InstrumentContext) -> tuple[float, List[str]]:
+def _score_systemic_impact(
+    item: NewsItem, context: InstrumentContext, *, now: Optional[datetime] = None,
+) -> tuple[float, List[str]]:
     text = item.search_text().lower()
     matched_terms: List[str] = []
     score = 0.0
@@ -1354,7 +1356,7 @@ def _score_systemic_impact(item: NewsItem, context: InstrumentContext) -> tuple[
             score += 0.4
 
     if item.published_at is not None:
-        age_hours = max(0.0, (datetime.now(timezone.utc) - item.published_at).total_seconds() / 3600.0)
+        age_hours = max(0.0, ((now or datetime.now(timezone.utc)) - item.published_at).total_seconds() / 3600.0)
         score += max(0.0, 0.75 - min(age_hours, 24.0) / 24.0)
 
     if item.importance_score >= 5.0:
@@ -2588,24 +2590,26 @@ class NewsAggregator:
                 deepcopy([item for item in related_candidates + general_pool if item.kind != "economic_event"]),
                 context,
             )
-            impact_candidates: List[NewsItem] = []
+            impact_candidates: List[tuple[float, NewsItem]] = []
+            impact_clock = datetime.now(timezone.utc)
             for item in impact_pool:
-                systemic_score, impact_terms = _score_systemic_impact(item, context)
+                systemic_score, impact_terms = _score_systemic_impact(item, context, now=impact_clock)
                 if systemic_score < 2.4 or item.importance_score < 3.0:
                     continue
-                item.metadata["systemic_impact_score"] = round(systemic_score, 4)
                 if impact_terms:
                     item.metadata["impact_terms"] = impact_terms
-                impact_candidates.append(item)
+                impact_candidates.append((systemic_score, item))
             impact_candidates.sort(
-                key=lambda item: (
-                    float(item.metadata.get("systemic_impact_score", 0.0)),
-                    item.importance_score,
-                    item.published_at or datetime.min.replace(tzinfo=timezone.utc),
+                key=lambda pair: (
+                    pair[0],
+                    pair[1].importance_score,
+                    pair[1].published_at or datetime.min.replace(tzinfo=timezone.utc),
                 ),
                 reverse=True,
             )
-            impact_news = impact_candidates[:_DEFAULT_IMPACT_BUCKET_SIZE]
+            for score, item in impact_candidates[:_DEFAULT_IMPACT_BUCKET_SIZE]:
+                item.metadata["systemic_impact_score"] = round(score, 4)
+                impact_news.append(item)
             impact_keys = {item.dedupe_key() for item in impact_news}
             general_pool = [
                 item for item in general_pool
