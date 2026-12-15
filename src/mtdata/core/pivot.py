@@ -1017,6 +1017,8 @@ def confluence_levels(  # noqa: C901
                 reaction_bars=int(reaction_bars),
                 adx_period=int(adx_period),
                 decay_half_life_bars=None if decay_half_life_bars is None else int(decay_half_life_bars),
+                reference_price=live_reference_price,
+                reference_price_source="live_tick_mid" if live_reference_price is not None else None,
             )
 
             period_start = float(source_bar["time"])

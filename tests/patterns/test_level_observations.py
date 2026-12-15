@@ -55,8 +55,13 @@ def test_historical_confluence_does_not_depend_on_live_quote_access(broker):
 def test_confluence_reports_resolved_quote_milliseconds(broker):
     broker.tick.return_value = {"time": START}
     quote = ({"time_msc": START * 1000 + 345}, 101, {"usable_for_live_trading": True})
-    with patch.object(pivot, "_resolve_reference_quote", return_value=quote):
+    with (
+        patch.object(pivot, "_resolve_reference_quote", return_value=quote),
+        patch.object(pivot, "compute_support_resistance_payload", wraps=pivot.compute_support_resistance_payload) as sr,
+    ):
         result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1")
+    assert sr.call_args.kwargs["reference_price"] == 101
+    assert sr.call_args.kwargs["reference_price_source"] == "live_tick_mid"
     assert result["reference_price"] == 101
     assert result["reference_price_as_of"] == result["reference_quote_as_of"] == "2024-01-01T12:00:00.345Z"
 
