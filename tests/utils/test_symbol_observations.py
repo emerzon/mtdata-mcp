@@ -200,3 +200,24 @@ def test_scan_recovers_stream_quote_when_cached_tick_read_raises(monkeypatch):
     assert row["send_path_tick_fresh"] is row["usable_for_live_trading"] is False
     scan._namespace_market_scan_quote_freshness(row)
     assert scan._market_scan_quote_exclusion_reason(row) == "submission_tick_not_fresh"
+
+
+def test_scan_quote_alignment_keeps_subsecond_order_and_requires_every_clock(monkeypatch):
+    monkeypatch.setattr(scan.time, "time", lambda: 1700000001.)
+    rows = []
+    for ms, name in [(1, "A"), (0, "B")]:
+        quote = {"time_msc": 1700000000000 + ms, "bid": 1.2, "ask": 1.21}
+        gateway = SimpleNamespace(symbol_info_tick=lambda _, tick=quote: tick)
+        row, error = scan._build_market_scan_spread_row(_symbol(name), gateway)
+        assert not error
+        rows.append(row)
+    summary = scan._market_scan_freshness_summary(scan._top_market_rows_with_data_context(
+        "spread", rows, timeframe="H1",
+    ))
+    assert summary["quote_rank_comparable"] is False
+    assert summary["data_as_of"] == summary["quote_as_of"] == "2023-11-14T22:13:20.001Z"
+    assert summary["quote_as_of_range"]["oldest"] == "2023-11-14T22:13:20Z"
+    rows[0].pop("quote_as_of")
+    summary = scan._market_scan_freshness_summary(rows)
+    assert summary["quote_time_alignment"]["status"] == "incomplete"
+    assert summary["quote_rank_comparable"] is False

@@ -87,8 +87,8 @@ from ...utils.quote import (
 )
 from ...utils.time import (
     _format_time_minimal,
-    _format_time_second_explicit,
     bar_close_epoch,
+    format_epoch_utc,
 )
 from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
@@ -319,7 +319,9 @@ def _market_scan_quote_freshness_fields(
     if tick_time is None:
         return {}
     return {
-        "tick_time": _format_time_second_explicit(tick_time),
+        "tick_time": format_epoch_utc(
+            tick_time, timespec="seconds" if float(tick_time).is_integer() else "milliseconds",
+        ),
         **_quote_staleness_fields(
             tick_time,
             symbol=symbol,
@@ -423,11 +425,7 @@ def _build_market_scan_spread_row(
             "ask": _market_scan_round(ask, digits=digits),
             "_price_digits": digits,
             "mid": mid,
-            "quote_as_of": (
-                _format_time_second_explicit(tick_time)
-                if tick_time is not None
-                else None
-            ),
+            "quote_as_of": quote_freshness.get("tick_time"),
             **quote_source,
             **quote_freshness,
             "spread": _market_scan_round(spread_abs, digits=digits),
@@ -973,11 +971,14 @@ def _market_scan_freshness_summary(
             for row in rows
             if _row_stale(row) and str(row.get("symbol") or "").strip()
         ]
-    row_times = [
-        str(row.get("time") or "").strip()
-        for row in rows
-        if str(row.get("time") or "").strip()
-    ]
+    def observed_times(field: str) -> list[str]:
+        # UTC strings with whole seconds must sort before their fractional
+        # successors (the literal "Z" would otherwise sort after ".001Z").
+        return sorted(
+            (stamp for row in rows if (stamp := str(row.get(field) or "").strip())),
+            key=lambda stamp: stamp.removesuffix("Z"),
+        )
+
     bar_rows = [
         row
         for row in rows
@@ -1026,29 +1027,25 @@ def _market_scan_freshness_summary(
                 "price-change and volume ranks are not clock-aligned. Use each row's "
                 "time before comparing ranks."
             )
-    elif row_times:
-        out["data_as_of"] = max(row_times)
+    elif row_times := observed_times("time"):
+        out["data_as_of"] = row_times[-1]
         out["data_as_of_basis"] = "latest_source_timestamp"
-        if min(row_times) != max(row_times):
+        if row_times[0] != row_times[-1]:
             out["data_as_of_range"] = {
-                "oldest": min(row_times),
-                "newest": max(row_times),
+                "oldest": row_times[0],
+                "newest": row_times[-1],
             }
-    quote_times = [
-        str(row.get("quote_as_of") or "").strip()
-        for row in rows
-        if str(row.get("quote_as_of") or "").strip()
-    ]
+    quote_times = observed_times("quote_as_of")
     if quote_times:
-        quote_times = sorted(quote_times)
-        aligned_quotes = len(set(quote_times)) == 1
+        incomplete = len(quote_times) < len(rows)
+        aligned_quotes = not incomplete and quote_times[0] == quote_times[-1]
         out["quote_as_of"] = quote_times[-1]
         out["quote_as_of_range"] = {
             "oldest": quote_times[0],
             "newest": quote_times[-1],
         }
         out["quote_time_alignment"] = {
-            "status": "aligned" if aligned_quotes else "mixed",
+            "status": "incomplete" if incomplete else "aligned" if aligned_quotes else "mixed",
             "comparable": aligned_quotes,
             "atomic": len(rows) <= 1,
             "sampling": "sequential_per_symbol",
