@@ -59,6 +59,28 @@ def test_bad_sigma_only_invalidates_its_own_anchor(bad):
     assert aggregate["avg_rmse"] == 0.01
 
 
+@pytest.mark.parametrize("scale", [1e-200, 1e200, 1e308])
+def test_extreme_sigma_errors_pool_without_overflow_or_underflow(scale):
+    frame = pd.DataFrame({"time": 1699999980 + np.arange(80) * 3600, "close": 100.0})
+    with patch("mtdata.forecast.backtest._fetch_history", return_value=frame), patch(
+        "mtdata.forecast.backtest.forecast_volatility",
+        side_effect=[{"volatility_horizon": scale}, {"volatility_horizon": scale / 2}],
+    ):
+        result = forecast_backtest(
+            symbol="EURUSD", timeframe="H1", horizon=1, methods=["ewma"],
+            steps=2, spacing=1, quantity="volatility",
+        )
+    aggregate = result["results"]["ewma"]
+    assert aggregate["avg_mae"] / scale == pytest.approx(.75)
+    assert aggregate["avg_rmse"] / scale == pytest.approx(np.sqrt(.625))
+
+
+def test_large_price_error_is_not_squared_before_scaling():
+    aggregate = _replay([1e200, 109])["results"]["naive"]
+    assert aggregate["avg_rmse"] == pytest.approx(1e200 / np.sqrt(2))
+    assert aggregate["details"][0]["rmse"] == aggregate["avg_rmse"]
+
+
 def test_shuffled_explicit_anchors_preserve_equity_path_and_window():
     times = 1704067200 + np.arange(80) * 3600
     close = np.full(80, 100.0)

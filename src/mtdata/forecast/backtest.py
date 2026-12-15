@@ -2709,6 +2709,31 @@ def strategy_backtest(  # noqa: C901
         return {"error": f"Error in strategy_backtest: {str(e)}"}
 
 
+def _forecast_errors(errors: np.ndarray) -> Dict[str, Any]:
+    """Scale before squaring so even extreme finite errors have a usable RMSE."""
+    absolute = np.abs(errors)
+    scale = float(np.max(absolute)) or 1.0
+    relative = absolute / scale
+    return {
+        "mae": scale * float(np.mean(relative)),
+        "rmse": scale * math.sqrt(float(np.mean(relative ** 2))),
+        "_error_count": len(errors),
+    }
+
+
+def _pooled_errors(rows: List[Dict[str, Any]]) -> Tuple[float, float]:
+    """Pool by observed points, not by equally weighting incomplete anchors."""
+    total = sum(row["_error_count"] for row in rows)
+    largest = max(max(row["mae"], row["rmse"]) for row in rows)
+    if not largest:
+        return 0.0, 0.0
+    # Binary scaling avoids another rounding step on the individual errors.
+    scale = math.ldexp(1.0, math.frexp(largest)[1] - 1)
+    absolute = math.fsum(row["_error_count"] * (row["mae"] / scale) for row in rows)
+    squared = math.fsum(row["_error_count"] * (row["rmse"] / scale) ** 2 for row in rows)
+    return scale * (absolute / total), scale * math.sqrt(squared / total)
+
+
 def forecast_backtest(  # noqa: C901
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
@@ -3364,8 +3389,6 @@ def forecast_backtest(  # noqa: C901
                         "success": True,
                         "mae": mae,
                         "rmse": rmse,
-                        "_absolute_error_sum": float(abs(pred_sigma - realized_sigma)),
-                        "_squared_error_sum": float((pred_sigma - realized_sigma) ** 2),
                         "_error_count": 1,
                         "forecast_sigma": pred_sigma,
                         "realized_sigma": realized_sigma,
@@ -3443,17 +3466,15 @@ def forecast_backtest(  # noqa: C901
                                 }
                             )
                             continue
-                    errors = fcv[:m] - act[:m]
-                    absolute_sum = float(np.sum(np.abs(errors)))
-                    squared_sum = float(np.sum(errors ** 2))
+                    with np.errstate(over="ignore"):
+                        errors = fcv - act[:m]
+                    if not np.isfinite(errors).all():
+                        per_anchor.append({"anchor": anchor_time, "success": False, "error": "Non-finite forecast errors"})
+                        continue
                     detail_row = {
                         "anchor": anchor_time,
                         "success": True,
-                        "mae": absolute_sum / m,
-                        "rmse": math.sqrt(squared_sum / m),
-                        "_absolute_error_sum": absolute_sum,
-                        "_squared_error_sum": squared_sum,
-                        "_error_count": m,
+                        **_forecast_errors(errors),
                         "_feature_usage": feature_usage,
                         "training_bars_used": anchor_training_bars,
                     }
@@ -3681,23 +3702,13 @@ def forecast_backtest(  # noqa: C901
                 short_paths = sum(x.get("horizon_used", horizon) < horizon for x in ok)
                 missing_fills = sum(x.get("execution_status") == "missing_fill_price" for x in ok)
                 complete = not (failed_tests or short_paths or missing_fills)
-                absolute_error_sum = float(
-                    sum(float(x.get('_absolute_error_sum', 0.0)) for x in ok)
-                )
-                squared_error_sum = float(
-                    sum(float(x.get('_squared_error_sum', 0.0)) for x in ok)
-                )
-                error_count = int(sum(int(x.get('_error_count', 0)) for x in ok))
+                avg_mae, avg_rmse = _pooled_errors(ok)
                 agg = {
                     "success": True,
                     "complete_success": complete,
                     "status": "complete" if complete else "partial",
-                    "avg_mae": float(
-                        absolute_error_sum / error_count
-                    ) if error_count > 0 else float('nan'),
-                    "avg_rmse": float(
-                        math.sqrt(squared_error_sum / error_count)
-                    ) if error_count > 0 else float('nan'),
+                    "avg_mae": avg_mae,
+                    "avg_rmse": avg_rmse,
                     "successful_tests": successful_tests,
                     "failed_tests": failed_tests,
                     "num_tests": num_tests,
@@ -3727,8 +3738,6 @@ def forecast_backtest(  # noqa: C901
                         "Trading metrics are withheld to avoid selection bias."
                     )
                 for detail_row in per_anchor:
-                    detail_row.pop('_absolute_error_sum', None)
-                    detail_row.pop('_squared_error_sum', None)
                     detail_row.pop('_error_count', None)
                     internal_feature_usage = detail_row.pop("_feature_usage", None)
                     if include_paths and isinstance(internal_feature_usage, dict):
