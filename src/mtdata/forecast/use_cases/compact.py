@@ -27,7 +27,7 @@ from mtdata.forecast.target_builder import forecast_interval_recovery
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.utils.coercion import coerce_finite_float as _finite_float
-from mtdata.utils.coercion import finite_real, round_finite
+from mtdata.utils.coercion import finite_real
 from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
 from mtdata.utils.mt5 import price_digits_optional
@@ -342,8 +342,11 @@ def _forecast_price_digits(payload: Dict[str, Any]) -> Optional[int]:
 
 
 def _round_forecast_number(value: Any, *, digits: int) -> Any:
-    rounded = round_finite(value, digits, on_invalid="passthrough")
-    return float(rounded) if isinstance(rounded, (int, float)) and not isinstance(rounded, bool) else rounded
+    number = finite_real(value)
+    if number is None:
+        return value
+    # Never turn a verified price into an invalid zero at display precision.
+    return round(number, digits) or number
 
 
 def _round_forecast_list(values: Any, *, digits: int) -> Any:

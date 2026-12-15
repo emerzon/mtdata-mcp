@@ -217,6 +217,25 @@ def test_zero_precision_is_not_the_default_for_barrier_price_projection():
         assert project({"digits": 0, "tp_price": 100.9})["tp_price"] == 101
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+def test_display_precision_does_not_erase_positive_prices_or_their_intervals(detail):
+    from mtdata.forecast.observations import (
+        forecast_price_interval,
+        forecast_price_path,
+    )
+    from mtdata.forecast.requests import ForecastGenerateRequest
+    from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
+
+    result = _apply_forecast_generate_detail({
+        "forecast_time": [1], "last_price": 0.002, "forecast_price": [0.003], "digits": 2,
+        "ci_status": "available", "lower_price": [0.0025], "upper_price": [0.004],
+    }, ForecastGenerateRequest(symbol="TEST", horizon=1, detail=detail))
+    path = forecast_price_path(result)
+    assert path == [0.003]
+    assert forecast_price_interval(result, path) == (0.0025, 0.004)
+    assert result["last_price"] == 0.002
+
+
 @pytest.mark.parametrize("times", [
     [1.125, 1.125001], ["1970-01-01T01:00:01.125+01:00", "1970-01-01T00:00:01.125001Z"],
 ])
