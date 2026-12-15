@@ -48,6 +48,16 @@ def test_side_filters_reject_flags_and_unknown_type_suffixes(pending, valid):
         assert [r["ticket"] for r in _read(rows, pending=True, order_type="buy_stop_limit")] == [4]
 
 
+def test_pending_expiration_distinguishes_validity_modes_and_malformed_epochs():
+    modes = [{}, {"type_time": 0}, {"type_time": "ORDER_TIME_DAY"}, {"type_time": 2}, {"type_time": False}]
+    rows = [{"time_expiration": 0, **fields} for fields in modes]
+    rows += [{"time_expiration": value} for value in (
+        -1, False, True, float("-inf"), "0.00000000000000001", 1.5, 253402300800, None, "1700000100",
+    )]
+    result = _read([{"ticket": i, **row} for i, row in enumerate(rows, 1)], pending=True)
+    assert [r["expiration"] for r in result] == ["GTC", "GTC", "DAY", None, None] + [None] * 8 + ["1700000100.0"]
+
+
 def test_open_positions_share_a_quote_and_respect_spread_veto():
     payload = {"items": [{"symbol": "EURUSD", "ticket": i} for i in range(2)]}
     gateway = SimpleNamespace(symbol_info_tick=Mock(return_value=SimpleNamespace(time=1000, bid=1., ask=1.)))

@@ -18,7 +18,7 @@ from mtdata.core.trading.use_cases.common import (
 )
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
-from mtdata.utils.coercion import coerce_finite_float
+from mtdata.utils.coercion import coerce_finite_float, exact_integer
 from mtdata.utils.continuation import (
     check_cursor_issued_at,
     decode_continuation_cursor,
@@ -462,28 +462,35 @@ def _build_trade_get_pending_output(
     **_kwargs: Any,
 ) -> Any:
     pending_df = df.copy()
-    if "time_expiration" in pending_df.columns:
-        exp_raw = pd_module.to_numeric(pending_df["time_expiration"], errors="coerce")
-        _, exp_text = _epoch_series_to_utc_and_text(
-            exp_raw,
-            pd_module=pd_module,
-            mt5_epoch_to_utc=mt5_epoch_to_utc,
-            fmt_time=fmt_time,
-            require_positive=True,
+    gtc = validation._safe_int_attr(gateway, "ORDER_TIME_GTC", 0)
+    day = validation._safe_int_attr(gateway, "ORDER_TIME_DAY", 1)
+
+    def expiration_text(raw: Any, mode: Any) -> Optional[str]:
+        try:
+            epoch = exact_integer(raw)
+            if epoch == 0:
+                # Legacy snapshots omit type_time. A day order may also have
+                # a zero expiration, but expires at the end of the session.
+                code = mt5_enum_code(mode)
+                label = validation._canonical_enum_token(mode).removeprefix("ORDER_TIME_") if isinstance(mode, str) else ""
+                if mode is None or code == gtc or label == "GTC":
+                    return "GTC"
+                return "DAY" if code == day or label == "DAY" else None
+            if 0 < epoch < 253402300800:
+                utc = float(mt5_epoch_to_utc(float(epoch)))
+                if 0 < utc < 253402300800:
+                    return fmt_time(utc)
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+        return None
+
+    expiration = [
+        expiration_text(raw, mode)
+        for raw, mode in zip(
+            _pick_trade_series(pending_df, pd_module, "time_expiration"),
+            _pick_trade_series(pending_df, pd_module, "type_time"),
         )
-        expiration = pd_module.Series(
-            [
-                None
-                if pd_module.isna(raw_value)
-                else "GTC"
-                if float(raw_value) <= 0.0
-                else text_value
-                for raw_value, text_value in zip(exp_raw.tolist(), exp_text.tolist())
-            ],
-            index=exp_raw.index,
-        )
-    else:
-        expiration = pd_module.Series([None] * len(pending_df), index=pending_df.index)
+    ]
 
     pending_df = pending_df.drop(
         columns=[

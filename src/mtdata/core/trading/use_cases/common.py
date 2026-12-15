@@ -359,7 +359,8 @@ def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any, deals: bool = False) 
     frame = pd_module.DataFrame.from_records(row_dicts)
     # A missing identifier makes pandas infer float64, merging distinct uint64
     # tickets above 2**53. Build identifier columns directly from broker values.
-    for key in ("ticket", "identifier", "position_id", "position_by_id", "order", "magic"):
+    # Keep absent order validity distinct from an explicitly invalid mode.
+    for key in ("ticket", "identifier", "position_id", "position_by_id", "order", "magic", "type_time"):
         if key in frame.columns:
             frame[key] = pd_module.Series([row.get(key) for row in row_dicts], dtype=object)
     return frame
