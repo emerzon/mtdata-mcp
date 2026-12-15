@@ -182,3 +182,22 @@ def test_packet_tree_budget_is_exposed_and_enforced_before_execution():
             "method": "wavelet_packet", "causality": "zero_phase",
             "params": {"level": level["maximum"] + 1},
         })
+
+
+@pytest.mark.parametrize("method,backend,params,size", [
+    ("vmd", "_VMD", {"k": 20}, 1001),
+    ("ssa", "_truncated_svd", {"window": 4000}, 8000),
+    ("eemd", "_EEMD", {"trials": 500}, 5000),
+    ("ceemdan", "_CEEMDAN", {"trials": 500, "max_imfs": 1}, 5000),
+])
+def test_decomposition_workspace_checked_before_backend_allocation(method, backend, params, size, monkeypatch):
+    monkeypatch.setattr(decomposition, backend, lambda *a, **kw: pytest.fail("unexpected allocation"))
+    if method == "ssa":
+        monkeypatch.setattr(np.linalg, "svd", lambda *a, **kw: pytest.fail("unexpected dense fallback"))
+    frame = pd.DataFrame({"close": np.arange(size, dtype=float)})
+    spec = {"method": method, "params": params, "causality": "zero_phase"}
+    with pytest.raises(DenoiseParameterError, match="workspace"):
+        apply_denoise(frame, spec)
+    assert list(frame.columns) == ["close"]
+    with pytest.raises(DenoiseParameterError, match="workspace"):
+        denoise_series(frame.close, method, params, "zero_phase")

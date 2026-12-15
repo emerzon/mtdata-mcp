@@ -23,6 +23,7 @@ except Exception:
 
 from ..base import DenoiseExecutionError, _series_like, register_filter
 from ..parameters import mode_indices as _coerce_mode_indices
+from ..parameters import validate_decomposition_workspace
 
 _SSA_DEFAULT_MAX_WINDOW = 256
 
@@ -50,6 +51,7 @@ def _ssa_denoise(
     L = max(2, int(window))
     if L >= n:
         return x
+    validate_decomposition_workspace("ssa", n, window=L)
     K = n - L + 1
     # SSA is homogeneous. Scale before the SVD, energy and diagonal sums;
     # restore the original units only after averaging the anti-diagonals.
@@ -167,6 +169,7 @@ def _vmd_denoise(
     if _VMD is None:
         return x
     k_val = max(1, int(k))
+    validate_decomposition_workspace("vmd", len(x), k=k_val)
     # vmdpy discards the last sample of odd-length inputs. Extend the
     # boundary before decomposition, then discard only that extension.
     working = np.pad(x, (0, 1), mode="edge") if len(x) % 2 else x
@@ -253,6 +256,7 @@ def _denoise_emd_family_series(
     else:
         noise_strength = float(params.get('noise_strength', 0.2))
         trials = int(params.get('trials', 100))
+        validate_decomposition_workspace(method, len(xnp), max_imfs=k, trials=trials)
         random_state = params.get('random_state')
         # PyEMD accepts arbitrary kwargs, but only these method-specific
         # controls change the noise. A seeded run needs a single RNG stream.

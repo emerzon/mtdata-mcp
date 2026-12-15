@@ -15,7 +15,13 @@ _WINDOW_MINIMUMS = {"preaverage": 2, "ssa": 2, "savgol": 3, "hampel": 3, "beta":
 _NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "random_state", "components"}
 # Each additional packet level doubles both the terminal node count and
 # the number of filtered subbands (65,536 leaves at level 16).
-COUNT_LIMITS = {("wavelet_packet", "level"): 16}
+COUNT_LIMITS = {
+    ("wavelet_packet", "level"): 16,
+    ("vmd", "k"): 256,
+    ("eemd", "trials"): 1_000,
+    ("ceemdan", "trials"): 1_000,
+}
+_WORKSPACE_BYTES = 256 * 1024**2
 
 _POSITIVE = {
     "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
@@ -178,3 +184,32 @@ def validate_selection(method: str, params: dict[str, Any]) -> None:
         raise DenoiseParameterError(method, keep, params[keep], f"omit {drop} when specifying {keep}")
     if (params.get(keep) or params.get(drop)) and params.get("keep_ratio") not in (None, "auto"):
         raise DenoiseParameterError(method, "keep_ratio", params["keep_ratio"], "omit when selecting modes explicitly")
+
+
+def validate_decomposition_workspace(method: str, size: int, **controls: int) -> None:
+    """Bound the major backend arrays, including full-SVD fallback storage."""
+    if method == "vmd":
+        # vmdpy retains 500 iterations of complex spectra and dual variables
+        # on the mirrored, even-length signal, plus the frequency history.
+        key = "k"
+        modes = controls[key]
+        length = 2 * (size + size % 2)
+        estimate = 500 * (16 * length * (modes + 1) + 8 * modes)
+    elif method == "ssa":
+        key = "window"
+        window = controls[key]
+        estimate = 4 * 8 * window * (size - window + 1)
+    else:
+        # PyEMD retains per-trial IMFs. CEEMDAN also decomposes the noise
+        # independently of the requested reconstruction rank.
+        key = "trials"
+        modes = controls["max_imfs"] + 1
+        if method == "ceemdan":
+            modes = max(modes, size.bit_length() + 1)
+        estimate = 2 * 8 * size * modes * controls[key]
+    if estimate > _WORKSPACE_BYTES:
+        raise DenoiseParameterError(
+            method, key, controls[key],
+            f"estimated workspace <= {_WORKSPACE_BYTES // 1024**2} MiB for {size} samples; "
+            f"reduce {key} or request fewer samples",
+        )
