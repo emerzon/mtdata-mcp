@@ -66,8 +66,8 @@ class SchemaEvaluationReport:
 
 # market_depth_fetch stays registered while gated so CLI help and schema
 # evaluation still see it; tools_list keeps it out of the enabled catalog.
-_EXPECTED_DEFAULT_TOOL_COUNT = 83
-_EXPECTED_GATED_TOOL_COUNT = 83
+_EXPECTED_DEFAULT_TOOL_COUNT = 84
+_EXPECTED_GATED_TOOL_COUNT = 84
 _OUTPUT_CONTROLS = frozenset({"json", "output_fields"})
 _FINVIZ_DOMAIN_FIELDS = frozenset({"equity_profile"})
 _PYDANTIC_CONSTRAINT_KEYWORDS = frozenset(

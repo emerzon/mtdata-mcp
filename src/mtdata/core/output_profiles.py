@@ -66,6 +66,7 @@ _ANALYSIS_INFO_TOOLS = frozenset(
         "denoise_list_methods",
         "equity_profile",
         "forecast_backtest_run",
+        "forecast_barrier_backtest",
         "forecast_barrier_optimize",
         "forecast_barrier_prob",
         "forecast_conformal_intervals",

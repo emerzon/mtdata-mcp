@@ -560,6 +560,28 @@ weigh more), or `manual` with `mu`. Volatility supports `ewma`, `robust`
 (scaled median absolute deviation), `garch` (one-step GARCH volatility held
 constant over the horizon, requires `arch`), or `manual` with `sigma`.
 
+### Validate probabilities on history
+
+```bash
+mtdata-cli forecast_barrier_backtest EURUSD --barrier 'unit=pct,take_profit=0.4,stop_loss=0.6' --horizon 12 --lookback 250 --steps 60 --cost-bps 2 --detail full
+```
+
+Each forecast uses only the trailing `lookback` completed bars. The next
+`horizon` OHLC bars determine the outcome. `spacing` defaults to the horizon
+and must avoid overlapping outcomes. Opening gaps through stops fill at the
+open; otherwise both levels touched in the same bar follow `same_bar_policy`
+(default stop first, `neutral` adds a fourth outcome with zero gross return).
+Timeouts use the last close. Net EV deducts `cost_bps` once per trade.
+
+Lower multiclass Brier score, log loss and expected calibration error (`ece`)
+are better. Positive Brier skill beats a baseline of past outcomes with one
+pseudo-count per class. Compare predicted and observed frequencies in each
+reliability bin. Wilson intervals and Brier standard errors are approximate:
+neighboring forecasts can share training history. Fewer than 50 samples or
+20 per bin warrant caution. Volatility regimes compare trailing 20-bar
+volatility (at most half the training window) with training volatility at
+each anchor, using 0.75 and 1.25 as cutoffs.
+
 ### Test an assumed entry
 
 Pass `entry={"type":"hypothetical","price":45950,"spread":5}` to either

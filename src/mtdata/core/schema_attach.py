@@ -1556,6 +1556,7 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "trade_journal_analyze": (_patch_trade_journal_schema,),
     "trade_stress_test": (_patch_trade_stress_test_schema,),
     "forecast_barrier_prob": (_patch_forecast_barrier_prob_schema,),
+    "forecast_barrier_backtest": (_patch_as_of_range_schema,),
     "forecast_barrier_optimize": (_patch_forecast_barrier_optimize_schema,),
     "trade_place": (_patch_trade_place_schema,),
     "trade_modify": (_patch_trade_modify_schema,),

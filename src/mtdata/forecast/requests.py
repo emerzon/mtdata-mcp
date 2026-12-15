@@ -28,7 +28,7 @@ from ..utils.barriers import (
     normalize_trade_direction_alias,
 )
 from ..utils.utils import validate_historical_range
-from .barrier_constants import BarrierProbMethodLiteral
+from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS, BarrierProbMethodLiteral
 from .tuning_contract import TuningMetricLiteral, TuningModeLiteral
 
 VOLATILITY_PROXY_VALUES = ("squared_return", "abs_return", "log_r2")
@@ -686,6 +686,40 @@ class ForecastTuneOptunaRequest(_ForecastTuneRequestBase):
     sampler: Literal["tpe", "random", "cmaes"] = "tpe"
     study_name: Optional[str] = None
     storage: Optional[str] = None
+
+
+class ForecastBarrierBacktestRequest(_PublicForecastRequest):
+    symbol: str
+    timeframe: TimeframeLiteral = "H1"
+    barrier: BarrierPairSpec
+    direction: Literal["long", "short"] = "long"
+    same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field(
+        "sl_first", description="Resolve both levels touched in one bar; neutral scores a separate tie."
+    )
+    method: Literal["mc_gbm", "mc_gbm_bb", "bootstrap", "garch", "hmm_mc", "heston", "jump_diffusion"] = "mc_gbm_bb"
+    params: Dict[str, Any] = Field(default_factory=dict, description="Method-specific parameters only.")
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    lookback: int = Field(250, ge=10, le=100_000)
+    steps: int = Field(50, ge=1, le=MAX_BACKTEST_STEPS)
+    spacing: Optional[int] = Field(None, ge=1, le=MAX_BACKTEST_SPACING, description="Defaults to horizon.")
+    n_sims: int = Field(1000, ge=1, le=100_000, description="Simulated paths at each forecast origin.")
+    seed: int = Field(42, ge=0, le=4_294_967_295)
+    bins: int = Field(10, ge=2, le=50, description="Equal-width probability bins per outcome.")
+    cost_bps: FiniteFloat = Field(0, ge=0, description="Total assumed round-trip costs in basis points.")
+    as_of: Optional[str] = None
+    start: Optional[str] = None
+    end: Optional[str] = None
+    detail: DetailLiteral = "compact"
+
+    @model_validator(mode="after")
+    def _validate_experiment(self) -> "ForecastBarrierBacktestRequest":
+        _validate_backtest_spacing(steps=self.steps, spacing=self.spacing or self.horizon, horizon=self.horizon)
+        unknown = self.params.keys() - BARRIER_METHOD_SIM_PARAM_KEYS[self.method]
+        if unknown:
+            raise ValueError(f"Unknown params for {self.method}: {sorted(unknown)}")
+        if self.n_sims * self.horizon > 2_000_000 or self.steps * self.n_sims * self.horizon > 100_000_000:
+            raise ValueError("Reduce n_sims, horizon or steps to fit the backtest simulation budget.")
+        return self
 
 
 class BarrierEntry(BaseModel):

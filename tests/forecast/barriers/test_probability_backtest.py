@@ -1,8 +1,12 @@
 import math
 
+import numpy as np
+import pandas as pd
 import pytest
 
+from mtdata.forecast import barrier_backtest as engine
 from mtdata.forecast.barrier_metrics import probability_scores
+from mtdata.forecast.requests import ForecastBarrierBacktestRequest
 
 
 def test_brier_log_loss_and_sequential_reference():
@@ -15,3 +19,37 @@ def test_brier_log_loss_and_sequential_reference():
     assert scores["ece"] == 0
     assert scores["realized_ev_pct"] == -0.5
     assert scores["sample_status"] == "limited"
+
+
+def experiment(**options):
+    return ForecastBarrierBacktestRequest(
+        symbol="EURUSD", lookback=20, horizon=2, steps=2, n_sims=200, detail="full",
+        barrier={"unit": "pct", "take_profit": 1, "stop_loss": 1}, **options,
+    )
+
+
+def test_anchor_never_uses_future_and_ohlc_labels_include_ties(monkeypatch):
+    frame = pd.DataFrame(np.full((24, 4), 100.0), columns=["open", "high", "low", "close"])
+    frame["time"] = np.arange(24)
+    frame.loc[20, "high"] = 102
+    frame.loc[22, ["high", "low"]] = [102, 98]
+    monkeypatch.setattr(engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
+    monkeypatch.setattr(engine, "fetch_history", lambda *args, **kwargs: frame)
+    request = experiment(same_bar_policy="neutral", cost_bps=5)
+    result = engine.run_barrier_backtest(request)
+    first, second = result["forecasts"]
+    assert [first["anchor_time"], second["anchor_time"]] == ["19", "21"]
+    assert [first["outcome"], second["outcome"]] == ["tp", "tie"]
+    assert result["metrics"]["realized_ev_pct"] == pytest.approx(0.45)
+    frame.loc[20, ["close", "low"]] = [97, 96]
+    assert engine.walk_forward(request, frame)[0]["probabilities"] == first["probabilities"]
+    with pytest.raises(ValueError, match="increasing"):
+        engine.walk_forward(request, frame.iloc[::-1])
+    with pytest.raises(ValueError, match="spacing"):
+        experiment(spacing=1)
+
+
+def test_short_gap_precedes_both_touches():
+    assert engine.observed_exit(
+        np.array([[103, 105, 98, 99]]), anchor=100, tp=99, sl=101, policy="tp_first",
+    ) == ("sl", 103, False, 1)

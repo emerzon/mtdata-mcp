@@ -457,6 +457,7 @@ task state can survive process restarts. See
 | Command | Description |
 |---------|-------------|
 | `forecast_barrier_prob` | Calculate TP/SL hit probabilities |
+| `forecast_barrier_backtest` | [Check TP/SL calibration on completed bars](BARRIER_FUNCTIONS.md#validate-probabilities-on-history) |
 | `forecast_barrier_optimize` | Find optimal TP/SL levels |
 | `labels_triple_barrier` | Label data with barrier outcomes |
 | `regime_detect` | Detect market regimes and change points |

@@ -19,6 +19,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 from ..forecast.exceptions import ForecastError, ModelCompatibilityError
 from ..forecast.requests import (
     ForecastBacktestRequest,
+    ForecastBarrierBacktestRequest,
     ForecastBarrierOptimizeRequest,
     ForecastBarrierProbRequest,
     ForecastConformalIntervalsRequest,
@@ -63,6 +64,7 @@ _FORECAST_ISOLATABLE_OPERATIONS = frozenset(
         "forecast_tune_genetic",
         "forecast_tune_optuna",
         "forecast_optimize_hints",
+        "forecast_barrier_backtest",
         "forecast_barrier_prob",
         "forecast_barrier_optimize",
     }
@@ -77,6 +79,7 @@ _FORECAST_CONNECTION_REQUIRED_OPERATIONS = frozenset(
         "forecast_tune_genetic",
         "forecast_tune_optuna",
         "forecast_optimize_hints",
+        "forecast_barrier_backtest",
         "forecast_barrier_prob",
         "forecast_barrier_optimize",
     }
@@ -527,6 +530,11 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
             request,
             optimize_hints_impl=_optimize_hints_impl,
         )
+
+    if operation == "forecast_barrier_backtest":
+        from ..forecast.barrier_backtest import run_barrier_backtest
+
+        return run_barrier_backtest(ForecastBarrierBacktestRequest(**payload))
 
     if operation == "forecast_barrier_prob":
         from ..forecast.barriers_probabilities import (
@@ -1332,6 +1340,24 @@ def forecast_optimize_hints(request: ForecastOptimizeHintsRequest) -> Dict[str, 
         generic_error_prefix="Error in optimize hints search: ",
         process_payload=_model_payload(request),
         func=_execute,
+    )
+
+
+@mcp.tool()
+def forecast_barrier_backtest(request: ForecastBarrierBacktestRequest) -> Dict[str, Any]:
+    """Validate TP/SL probabilities against non-overlapping historical OHLC windows.
+
+    Refits at each close. Reports Brier skill, log loss, calibration bins and net
+    returns by volatility regime. Use detail=full to inspect individual forecasts.
+    """
+    def _execute():
+        from ..forecast.barrier_backtest import run_barrier_backtest
+
+        return run_barrier_backtest(request)
+
+    return _run_forecast_operation(
+        "forecast_barrier_backtest", symbol=request.symbol, timeframe=request.timeframe,
+        require_connection=True, process_payload=_model_payload(request), func=_execute,
     )
 
 

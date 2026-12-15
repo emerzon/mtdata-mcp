@@ -49,4 +49,9 @@ def score_sample(
         same_bar=float(outcomes.ties.mean()), no_hit=float(outcomes.unresolved.mean()),
         policy=same_bar_policy,
     )
-    return {k: probs[k] for k in ("prob_tp_first", "prob_sl_first", "prob_no_hit", "prob_same_bar")}
+    values = {k: probs[k] for k in ("prob_tp_first", "prob_sl_first", "prob_no_hit", "prob_same_bar")}
+    values["gross_ev_pct"] = (1 if long else -1) * 100 / anchor * (
+        (tp - anchor) * probs["prob_tp_first"] + (sl - anchor) * probs["prob_sl_first"]
+        + float((paths[outcomes.unresolved, -1] - anchor).sum()) / len(paths)
+    )
+    return values
