@@ -212,22 +212,35 @@ def _activity_ticks(market_data: Any) -> List[Dict[str, Any]]:
     return [tick for tick in (market_data or {}).get("ticks", []) if not tick.get("quote_snapshot")]
 
 
-def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
+def _activity_window(spec: Dict[str, Any], market_data: Any) -> tuple[List[Dict[str, Any]], Optional[float]]:
     ticks = _activity_ticks(market_data)
+    if not ticks:
+        return [], None
+    # A longer watcher on the same symbol must not affect source selection.
+    window = spec["window"]
+    baseline = spec["baseline_window"]
+    if window["kind"] == "ticks":
+        return ticks[-int(window["value"] + baseline["value"]):], None
+    # A successful poll advances the observation clock even in total silence.
+    end = (market_data or {}).get("observed_epoch", _tick_instant(ticks[-1]))
+    width = window["value"] * 60
+    count = int((baseline["value"] * 60) / width)
+    start = end - (count + 1) * width
+    if market_data.get("history_start_epoch", start) > start + 1e-6:
+        return [], None
+    return _slice_ticks_from_epoch(ticks, start_epoch=start, end_epoch=end), end
+
+
+def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
+    ticks, end = _activity_window(spec, market_data)
     if not ticks:
         return None
 
-    # A longer watcher on the same symbol must not affect source selection.
     window_kind = spec["window"]["kind"]
-    span = spec["window"]["value"] + spec["baseline_window"]["value"]
-    if window_kind == "ticks":
-        ticks = ticks[-int(span):]
-    else:
-        ticks = _slice_ticks_from_epoch(ticks, start_epoch=_tick_instant(ticks[-1]) - span * 60)
     volume_source = _resolve_market_volume_source(ticks, preferred=spec["source"], window_kind=window_kind)
     if volume_source != "tick_count" and _volume_metric_for_ticks(ticks, source=volume_source) is None:
         return None
-    current_volume = _current_volume_metric(spec, ticks, source=volume_source)
+    current_volume = _current_volume_metric(spec, ticks, source=volume_source, observed_epoch=end)
     if current_volume is None:
         return None
 
@@ -237,7 +250,7 @@ def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[D
         "baseline_window": spec["baseline_window"],
         "volume_source": volume_source,
     }
-    samples = _volume_baseline_samples(spec, ticks, source=volume_source)
+    samples = _volume_baseline_samples(spec, ticks, source=volume_source, observed_epoch=end)
     threshold_value = _apply_window_metric_threshold(
         spec,
         current_value=current_volume,
@@ -297,8 +310,8 @@ def _evaluate_spread_spike(spec: Dict[str, Any], market_data: Any) -> Optional[D
     }
 
 def _evaluate_tick_count_drought(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks = _activity_ticks(market_data)
-    current_volume = _current_volume_metric(spec, ticks, source="tick_count")
+    ticks, end = _activity_window(spec, market_data)
+    current_volume = _current_volume_metric(spec, ticks, source="tick_count", observed_epoch=end)
     if current_volume is None:
         return None
     observed: Dict[str, Any] = {
@@ -310,7 +323,7 @@ def _evaluate_tick_count_drought(spec: Dict[str, Any], market_data: Any) -> Opti
     threshold_value = _apply_window_metric_threshold(
         spec,
         current_value=current_volume,
-        samples=_volume_baseline_samples(spec, ticks, source="tick_count"),
+        samples=_volume_baseline_samples(spec, ticks, source="tick_count", observed_epoch=end),
         observed=observed,
         current_label="current_window_volume",
         baseline_label="baseline_median_window_volume",

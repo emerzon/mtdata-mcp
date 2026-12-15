@@ -325,3 +325,17 @@ def test_impossible_candle_shapes_are_not_published_and_optional_fields_are_inde
     assert "real_volume" not in snapshot and "spread_points" not in snapshot
     row["tick_volume"] = 2.5
     assert "volume" not in boundary._format_boundary_closed_candle(row, **kwargs)
+
+
+def test_drought_can_start_without_another_tick_but_needs_history_coverage():
+    spec = dict(type="tick_count_drought", symbol="T", window={"kind": "minutes", "value": 1},
+                baseline_window={"kind": "minutes", "value": 2}, threshold_mode="ratio_to_baseline",
+                threshold_value=0.25)
+    state = {"ticks": [{"epoch": t} for t in (90, 120, 150, 180)], "observed_epoch": 180}
+    assert market._evaluate_tick_count_drought(spec, state) is None
+    state["observed_epoch"] = 240
+    match = market._evaluate_tick_count_drought(spec, state)
+    assert match["observed"]["current_window_volume"] == 0
+    assert match["observed"]["baseline_median_window_volume"] == 2
+    state["history_start_epoch"] = 120
+    assert market._evaluate_tick_count_drought(spec, state) is None

@@ -93,6 +93,7 @@ def _refresh_market_state(
         if retention_error is not None:
             return retention_error
         state["ticks"] = trimmed
+        state["observed_epoch"] = observed_at_utc.timestamp()
         if ticks_or_error:
             state["last_epoch"] = max(last_epoch, _tick_instant(ticks_or_error[-1]))
     return market_state
@@ -152,7 +153,10 @@ def _bootstrap_market_ticks(
     if retention_error is not None:
         return retention_error
     last_epoch = _tick_instant(trimmed[-1]) if trimmed else observed_at_utc.timestamp()
-    return {"ticks": trimmed, "last_epoch": last_epoch}
+    return {
+        "ticks": trimmed, "last_epoch": last_epoch,
+        "observed_epoch": observed_at_utc.timestamp(), "history_start_epoch": from_dt.timestamp(),
+    }
 
 def _fetch_market_ticks_range(
     *,
@@ -493,6 +497,7 @@ def _current_volume_metric(
     ticks: List[Dict[str, Any]],
     *,
     source: str,
+    observed_epoch: Optional[float] = None,
 ) -> Optional[float]:
     if not ticks:
         return None
@@ -502,11 +507,11 @@ def _current_volume_metric(
             return None
         return _volume_metric_for_ticks(ticks[-window_ticks:], source=source)
     window_seconds = float(spec["window"]["value"]) * 60.0
-    end_epoch = _tick_instant(ticks[-1])
+    end_epoch = _tick_instant(ticks[-1]) if observed_epoch is None else observed_epoch
     start_epoch = end_epoch - window_seconds
-    window_ticks_rows = _slice_ticks_from_epoch(ticks, start_epoch=start_epoch)
+    window_ticks_rows = _slice_ticks_from_epoch(ticks, start_epoch=start_epoch, end_epoch=end_epoch)
     if not window_ticks_rows:
-        return None
+        return 0.0 if observed_epoch is not None and source == "tick_count" else None
     return _volume_metric_for_ticks(window_ticks_rows, source=source)
 
 def _volume_baseline_samples(
@@ -514,9 +519,11 @@ def _volume_baseline_samples(
     ticks: List[Dict[str, Any]],
     *,
     source: str,
+    observed_epoch: Optional[float] = None,
 ) -> List[float]:
     return _window_metric_baseline_samples(
-        spec, ticks, metric_fn=lambda window: _volume_metric_for_ticks(window, source=source),
+        spec, ticks, observed_epoch=observed_epoch,
+        metric_fn=lambda window: _volume_metric_for_ticks(window, source=source),
     )
 
 def _volume_metric_for_ticks(ticks: List[Dict[str, Any]], *, source: str) -> Optional[float]:
@@ -604,6 +611,7 @@ def _window_metric_baseline_samples(
     ticks: List[Dict[str, Any]],
     *,
     metric_fn: Callable[[List[Dict[str, Any]]], Optional[float]],
+    observed_epoch: Optional[float] = None,
 ) -> List[float]:
     if not ticks:
         return []
@@ -620,7 +628,7 @@ def _window_metric_baseline_samples(
         return samples
     window_seconds = float(spec["window"]["value"]) * 60.0
     baseline_seconds = float(spec["baseline_window"]["value"]) * 60.0
-    latest_epoch = _tick_instant(ticks[-1])
+    latest_epoch = _tick_instant(ticks[-1]) if observed_epoch is None else observed_epoch
     sample_count = int(math.floor(baseline_seconds / window_seconds))
     tick_epochs = [_tick_instant(tick) for tick in ticks]
     samples: List[float] = []
