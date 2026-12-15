@@ -89,3 +89,17 @@ def test_sizing_requires_confirmed_candidate_even_with_positive_volume():
     assert "preview" not in _compose(sizing=sizing)[1]
     result, calls = _compose(sizing={**sizing, "candidate_valid": True, "sizing_eligible": True})
     assert "preview" in calls and result["idea_eligible"]
+
+
+@pytest.mark.parametrize("override", [
+    {"success": False}, {"error": "unavailable"}, {"dry_run": None}, {"would_send_order": True},
+    {"order_sent": True}, {"validation": {}}, {"validation": {"live_submission_eligible": False}},
+    {"validation": {"live_submission_eligible": True, "blockers": ["quote_stale"]}},
+    {"guardrails_preview": {"would_block_live": True}}, {"live_submission_eligible": False},
+    {"blockers": ["quote_not_live_ready"]}, {"validation_passed": False},
+])
+def test_positive_preview_flag_does_not_override_failed_checks(override):
+    result, calls = _compose(preview={**_preview(), **override})
+    assert "preview" in calls and result["gates"]["preview"]["status"] == "fail"
+    assert result["direction"] == "stand_down" and result["sizing"]["suggested_volume"] == 0
+    assert result["preview"]["preview_ok"] is result["idea_eligible"] is False

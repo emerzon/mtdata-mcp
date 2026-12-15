@@ -1011,6 +1011,29 @@ def _compact_preview(payload: Any) -> Dict[str, Any]:
     return compact
 
 
+def _preview_eligible(payload: Any) -> bool:
+    if _section_failed(payload) or payload.get("preview_ok") is not True:
+        return False
+    validation = payload.get("validation", {})
+    guardrails = payload.get("guardrails_preview", {})
+    if not isinstance(validation, dict) or not isinstance(guardrails, dict):
+        return False
+    if validation.get("live_submission_eligible", payload.get("live_submission_eligible")) is not True:
+        return False
+    return (
+        payload.get("dry_run") is True
+        and payload.get("would_send_order") is False
+        and payload.get("order_sent", False) is False
+        and payload.get("live_submission_eligible", True) is True
+        and payload.get("validation_passed", True) is True
+        and validation.get("local_requirements_passed", True) is True
+        and not any(source.get("blockers") for source in (payload, validation))
+        and not payload.get("account_blockers")
+        and not guardrails.get("blocked")
+        and not guardrails.get("would_block_live")
+    )
+
+
 def _build_narrative(
     *,
     symbol: str,
@@ -1634,7 +1657,7 @@ def run_trade_idea_compose(  # noqa: C901
             suggested_volume = 0.0
             direction = "stand_down"
             stand_down_reasons.append("live send is forbidden")
-        elif preview_compact.get("preview_ok") is True:
+        elif _preview_eligible(preview_payload):
             gates["preview"] = _gate("pass")
         else:
             gates["preview"] = _gate("fail", "dry-run preview is not eligible")
