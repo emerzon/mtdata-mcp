@@ -61,6 +61,24 @@ def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monk
     assert "lower_price" not in result
 
 
+@pytest.mark.parametrize("bad", [True, np.bool_(False), 1 + 2j, float("inf"), float("nan")])
+def test_prediction_frames_do_not_coerce_model_flags_or_complex_values(bad):
+    from mtdata.forecast.common import _extract_forecast_values
+
+    frame = pd.DataFrame({"pred": pd.Series([1, bad], dtype=object)})
+    with pytest.raises(ValueError, match="finite real"):
+        _extract_forecast_values(frame, 2)
+
+
+def test_forecast_length_validation_preserves_masks_and_exact_horizons():
+    from mtdata.forecast.common import edge_pad_to_length
+
+    with pytest.raises(ValueError, match="finite real"):
+        edge_pad_to_length(np.ma.array([1, 2], mask=[False, True]), 2)
+    with pytest.raises(ValueError):
+        edge_pad_to_length([1, 2], 2.9)
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])

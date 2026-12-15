@@ -43,6 +43,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_forex_symbol,
 )
+from ..utils.coercion import exact_integer
 from ..utils.freshness import is_standard_weekend_closure, standard_weekend_window
 from ..utils.time import bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
@@ -86,14 +87,20 @@ _NF_ENV_LOCK = threading.RLock()
 
 
 def edge_pad_to_length(values: np.ndarray, length: int) -> np.ndarray:
-    """Validate that a 1D forecast array exactly matches `length`."""
-    target = max(0, int(length))
-    vals = np.asarray(values, dtype=float).ravel()
-    if vals.size != target:
+    """Validate observations before flattening a provider array to its exact horizon."""
+    from .forecast_validation import finite_forecast_array
+
+    target = max(0, exact_integer(length))
+    shape = np.shape(values)
+    size = math.prod(shape)
+    if size != target:
         raise ValueError(
-            f"Forecast output length mismatch: requested {target}, received {vals.size}"
+            f"Forecast output length mismatch: requested {target}, received {size}"
         )
-    return vals.astype(float, copy=False)
+    vals = finite_forecast_array(values, shape)
+    if vals is None:
+        raise ValueError("Forecast output must contain only finite real observations.")
+    return vals.ravel()
 
 
 def build_ci_diagnostics(
@@ -259,8 +266,7 @@ def _extract_forecast_values(
             raise error from column_detection_error
         raise error
     
-    vals = np.asarray(Yf[pred_col].to_numpy(), dtype=float)
-    return edge_pad_to_length(vals, int(fh))
+    return edge_pad_to_length(Yf[pred_col].to_numpy(), fh)
 
 
 def _as_2d_exog_array(

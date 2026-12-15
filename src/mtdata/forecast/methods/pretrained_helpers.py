@@ -56,7 +56,7 @@ def adjust_forecast_length(
     Returns:
         Validated forecast values array
     """
-    return _edge_pad_to_length(values, int(fh))
+    return _edge_pad_to_length(values, fh)
 
 
 def process_quantile_levels(
