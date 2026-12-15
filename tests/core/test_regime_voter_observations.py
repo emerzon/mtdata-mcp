@@ -177,3 +177,20 @@ def test_soft_ties_are_not_broken_by_the_order_of_posterior_columns():
     assert result["series"]["state"] == [-1] * 4
     assert result["regimes"] == []
     assert result["ensemble_health"]["tied_bars"] == 4
+    assert result["regime_params"]["volatility"] == []
+
+
+def test_unoccupied_ensemble_bins_do_not_change_relative_volatility():
+    result = _aggregate({"state": [0, 0, 0, 0]})
+    assert result["regime_params"]["volatility"] == [1.0]
+    assert list(result["regime_info"]) == [0]
+    assert result["current_regime"]["label"].endswith("mod_vol")
+
+
+def test_garch_missing_low_tier_preserves_high_tier_index():
+    result = _consolidate_payload({
+        "times": ["a", "b"], "state": [1, 1],
+        "regime_params": {"mean_return": [None, 0.0], "volatility": [None, 0.01]},
+    }, "garch", "full")
+    assert list(result["regime_info"]) == [1]
+    assert result["current_regime"]["label"] == "high_vol"

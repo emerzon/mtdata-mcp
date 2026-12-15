@@ -2003,12 +2003,11 @@ def _detect_garch(  # noqa: C901
                 regime_params["volatility"].append(
                     float(np.mean(conditional_vol[mask]))
                 )
-                regime_params["mean_return"].append(
-                    float(np.mean(x[mask])) if mask.sum() > 0 else 0.0
-                )
+                regime_params["mean_return"].append(float(np.mean(x[mask])))
             else:
-                regime_params["volatility"].append(0.0)
-                regime_params["mean_return"].append(0.0)
+                # Tier IDs are fixed by the thresholds, even for empty tiers.
+                regime_params["volatility"].append(None)
+                regime_params["mean_return"].append(None)
 
         # Build payload
         # Check if n_states seems appropriate for this asset

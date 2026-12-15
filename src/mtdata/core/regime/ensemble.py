@@ -333,16 +333,10 @@ def _aggregate_precomputed_ensemble(  # noqa: C901
         "mean_return": [],
         "volatility": [],
     }
-    for s in range(n_states_ens):
+    for s in np.unique(valid_state):
         mask = ensemble_state == s
-        if mask.any():
-            ensemble_regime_params["mean_return"].append(
-                float(np.mean(x[mask]))
-            )
-            ensemble_regime_params["volatility"].append(float(np.std(x[mask])))
-        else:
-            ensemble_regime_params["mean_return"].append(0.0)
-            ensemble_regime_params["volatility"].append(0.0)
+        ensemble_regime_params["mean_return"].append(float(np.mean(x[mask])))
+        ensemble_regime_params["volatility"].append(float(np.std(x[mask])))
 
     voter_errors: Dict[str, str] = {}
     for error_text in sub_errors:

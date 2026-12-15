@@ -657,6 +657,8 @@ def _build_regime_descriptions(
     for source_state, regime_id in indexed_states:
         if source_state < 0 or source_state >= n_states:
             continue
+        if method == "garch" and mu_list[source_state] is None:
+            continue
         mu = float(mu_list[source_state]) if source_state < len(mu_list) else None
         sigma = (
             float(sigma_list[source_state]) if source_state < len(sigma_list) else None
