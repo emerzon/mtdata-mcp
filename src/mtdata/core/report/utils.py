@@ -5,7 +5,10 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from ...forecast.forecast_validation import forecast_calibration_blocked
+from ...forecast.forecast_validation import (
+    forecast_calibration_blocked,
+    forecast_direction_blocked,
+)
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.market_units import forex_pip_size
 from ...utils.barriers import get_tick_size as _get_tick_size
@@ -224,6 +227,11 @@ _REPORT_FORECAST_FIELDS = (
     "calibration_sufficient",
     "signal_status",
     "forecast_status",
+    "history_policy_ok",
+    "history_policy_reason",
+    "denoise_live_safe",
+    "denoise_usage",
+    "truncated",
     "ci_alpha",
     "forecast_mode",
     "quantity",
@@ -347,6 +355,18 @@ def has_native_report_interval(payload: Any, horizon: int) -> bool:
     return len(series) == 1 or series[0] == series[1]
 
 
+def report_forecast_direction_context(payload: Dict[str, Any]) -> Dict[str, Any]:
+    context = payload.get("forecast_vs_last_price")
+    if not isinstance(context, dict):
+        return {}
+    if forecast_direction_blocked(payload):
+        context = dict(context)
+        context.pop("direction", None)
+        context["direction_actionable"] = False
+        context["direction_status"] = "suppressed"
+    return context
+
+
 def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Keep canonical forecast decisions and timing while dropping engine noise."""
     out = {
@@ -360,6 +380,8 @@ def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]
             "error": payload.get("error") or "Forecast result did not contain a complete finite forecast.",
             **{key: out[key] for key in ("horizon", "data_window", "warnings") if key in out},
         }
+    if "forecast_vs_last_price" in out:
+        out["forecast_vs_last_price"] = report_forecast_direction_context(payload)
     if payload.get("quantity") in (None, "price") and (
         payload.get("ci_status") == "available" or "lower_price" in payload or "upper_price" in payload
         or _has_row_bounds(payload.get("forecast"))

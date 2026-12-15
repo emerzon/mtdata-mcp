@@ -25,6 +25,7 @@ from .utils import (
     extract_report_forecast_values,
     normalize_report_methods,
     report_execution_scope,
+    report_forecast_direction_context,
     report_intervals_available,
     valid_report_interval_rows,
 )
@@ -2379,11 +2380,13 @@ def run_report_generate(  # noqa: C901
                         forecast_summary.update(horizon=len(nums), min=min(nums), max=max(nums))
                     elif fc.get("horizon") is not None:
                         forecast_summary["horizon"] = fc["horizon"]
-                    direction_context = fc.get("forecast_vs_last_price")
-                    if isinstance(direction_context, dict):
+                    direction_context = report_forecast_direction_context(fc)
+                    if direction_context:
                         for key in (
                             "direction",
                             "direction_basis",
+                            "direction_status",
+                            "direction_suppressed_reason",
                             "horizon_delta",
                             "horizon_delta_pct",
                             "direction_actionable",

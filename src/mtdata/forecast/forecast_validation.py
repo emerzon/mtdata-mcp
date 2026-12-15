@@ -76,8 +76,32 @@ def forecast_history_blocked(payload: Dict[str, Any]) -> bool:
         or payload.get("denoise_live_safe") is False
         or payload.get("denoise_usage") == "research_only"
         or payload.get("last_price_stale") is True
+        or payload.get("last_observation_stale") is True
         or payload.get("data_stale") is True
         or (isinstance(window, dict) and window.get("last_observation_stale") is True)
+    )
+
+
+def forecast_direction_blocked(payload: Dict[str, Any]) -> bool:
+    """Recognize explicit suppressions without requiring flags on legacy results."""
+    context = payload.get("forecast_vs_last_price")
+    if isinstance(context, dict) and (
+        context.get("direction_suppressed_reason")
+        or context.get("direction_status") in ("unconfirmed", "suppressed")
+        or (
+            context.get("direction") != "neutral"
+            and (context.get("direction_actionable", True) is not True
+                 or context.get("direction_interval_excludes_last_price") is False)
+        )
+    ):
+        return True
+    return (
+        forecast_history_blocked(payload)
+        or forecast_calibration_blocked(payload)
+        or payload.get("signal_status") == "not_actionable"
+        or payload.get("forecast_status") == "non_informative"
+        or payload.get("path_flat") is True
+        or bool(payload.get("truncated"))
     )
 
 

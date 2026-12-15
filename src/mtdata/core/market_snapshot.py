@@ -296,9 +296,9 @@ def _snapshot_quote_as_of(sections: Dict[str, Any]) -> Optional[str]:
 def _latest_direction(forecast: Any, *, horizon: Optional[int] = None) -> Optional[str]:
     if _section_failed(forecast):
         return None
-    from ..forecast.forecast_validation import forecast_history_blocked
+    from ..forecast.forecast_validation import forecast_direction_blocked
 
-    if forecast_history_blocked(forecast) or forecast.get("truncated"):
+    if forecast_direction_blocked(forecast):
         return None
     values = forecast.get("forecast") or forecast.get("values") or forecast.get("predictions")
     if not isinstance(values, list) or not values:
@@ -322,7 +322,7 @@ def _latest_direction(forecast: Any, *, horizon: Optional[int] = None) -> Option
         if context.get("direction_actionable") is not True:
             return None
         return {"bullish": "up", "bearish": "down"}.get(context.get("direction"))
-    if len(prices) < 2 or forecast.get("signal_status") == "not_actionable":
+    if len(prices) < 2:
         return None
     first, last = prices[0], prices[-1]
     if last > first:

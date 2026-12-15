@@ -11,12 +11,33 @@ from mtdata.core.report.utils import (
     extract_report_forecast_values,
     has_complete_forecast_backtest_coverage,
     pick_best_forecast_method,
+    report_forecast_direction_context,
 )
 from mtdata.core.report_templates import advanced
 from mtdata.core.report_templates.basic import (
     _complete_backtest_ranking,
     template_basic,
 )
+
+
+@pytest.mark.parametrize("override", [
+    {"history_policy_ok": False}, {"last_observation_stale": True}, {"data_stale": True},
+    {"signal_status": "not_actionable"}, {"forecast_status": "non_informative"},
+    {"data_window": {"last_observation_stale": True}}, {"denoise_usage": "research_only"},
+    {"path_flat": True}, {"calibration_complete": False},
+    {"forecast_vs_last_price": {"direction": "up", "direction_actionable": False}},
+    {"forecast_vs_last_price": {"direction": "up", "direction_suppressed_reason": "flat_path"}},
+])
+def test_report_does_not_promote_a_suppressed_direction(override):
+    payload = {"forecast_price": [101, 102], "forecast_vs_last_price": {
+        "direction": "up", "direction_actionable": True, "horizon_delta": 2,
+    }, **override}
+    adapted = adapt_forecast_payload_for_report(payload)
+    assert adapted["forecast_price"] == [101, 102]
+    for result in (adapted["forecast_vs_last_price"], report_forecast_direction_context(payload)):
+        assert result["direction_actionable"] is False
+        assert "direction" not in result
+    assert payload["forecast_vs_last_price"]["direction"] == "up"
 
 
 @pytest.mark.parametrize("invalid", [
