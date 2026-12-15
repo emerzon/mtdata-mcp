@@ -79,6 +79,17 @@ def test_forecast_length_validation_preserves_masks_and_exact_horizons():
         edge_pad_to_length([1, 2], 2.9)
 
 
+@pytest.mark.parametrize("extra", [
+    {"model-lo-95": [1, 2]}, {"residual": [1, 2]},
+    {"pred": [None, None], "model-hi-95": [1, 2]}, {"forecast": ["bad", "bad"], "other": [1, 2]},
+])
+def test_provider_metadata_or_actuals_cannot_replace_missing_predictions(extra):
+    from mtdata.forecast.common import _extract_forecast_values
+
+    with pytest.raises((RuntimeError, ValueError)):
+        _extract_forecast_values(pd.DataFrame({"y": [10, 11], **extra}), 2, allow_actual_fallback=True)
+
+
 @pytest.mark.parametrize("lower, upper", [
     ([102], [104]), ([99, 105], [101, 104]), ([True, 102], [101, 104]),
 ])

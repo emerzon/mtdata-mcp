@@ -205,7 +205,9 @@ def _extract_forecast_values(
             if bool(series.notna().any()):
                 numeric_candidates.append(candidate)
 
-        preferred_map = {str(candidate).lower(): candidate for candidate in numeric_candidates}
+        # An unusable named prediction is not permission to substitute a
+        # different column (particularly an interval endpoint or actuals).
+        preferred_map = {str(candidate).lower(): candidate for candidate in pred_candidates}
         for preferred_name in _FORECAST_PREFERRED_COLUMNS:
             pred_col = preferred_map.get(preferred_name)
             if pred_col is not None:
@@ -238,9 +240,7 @@ def _extract_forecast_values(
                 pred_col = named_matches[0]
             elif len(filtered_candidates) == 1:
                 pred_col = filtered_candidates[0]
-            elif len(numeric_candidates) == 1:
-                pred_col = numeric_candidates[0]
-            elif allow_actual_fallback and not numeric_candidates and "y" in columns:
+            elif allow_actual_fallback and not pred_candidates and "y" in columns:
                 pred_col = "y"
     except Exception as exc:
         column_detection_error = exc
