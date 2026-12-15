@@ -716,7 +716,12 @@ def decompose_portfolio_risk(  # noqa: C901
         scenario_details[horizon] = pnl
         for confidence in request.confidence:
             cutoff, after_es, tail_weights = empirical_loss_tail(pnl, confidence)
-            es_components = -tail_average(component_pnl, tail_weights)
+            # CVaR is a nonnegative loss. When the tail is profitable, the
+            # floored risk has no loss to allocate to any component.
+            es_components = (
+                -tail_average(component_pnl, tail_weights)
+                if after_es > 0 else np.zeros_like(sensitivity_vec)
+            )
             if proposed_modeled:
                 _, base_es, _ = empirical_loss_tail(base_pnl, confidence)
             var_value = float(max(0.0, -cutoff))

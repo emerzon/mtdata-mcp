@@ -97,6 +97,18 @@ def test_sampled_returns_are_independent_of_an_earlier_extreme_shock(horizon):
     np.testing.assert_allclose(sampled, values[starts] * horizon)
 
 
+def test_profitable_tail_does_not_allocate_negative_cvar(portfolio, monkeypatch):
+    bars = pd.DataFrame({"time": np.arange(200), "close": np.arange(1.0, 201.0)})
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: bars)
+    result = portfolio_risk.decompose_portfolio_risk(
+        PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
+    )
+    for row in result["risk"]:
+        assert row["worst_simulated_pnl"] > 0
+        assert row["cvar"] == 0
+        assert sum(item["value"] for item in row["component_cvar"]) == 0
+
+
 @pytest.mark.parametrize("method", ["filtered_historical", "bootstrap_historical"])
 def test_adding_shorter_and_longer_horizons_does_not_change_risk(portfolio, method):
     def risk(horizons):
