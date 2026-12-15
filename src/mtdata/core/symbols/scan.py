@@ -5,6 +5,7 @@ import math
 import re
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import (
     Annotated,
     Any,
@@ -138,6 +139,25 @@ def _market_scan_round(value: Optional[float], digits: int = 6) -> Optional[floa
     if value is None:
         return None
     return round(float(value), max(0, int(digits)))
+
+
+def _scan_return_pct(price: float, previous: float) -> Optional[float]:
+    base = Decimal(str(previous))
+    return _market_scan_float((Decimal(str(price)) - base) * 100 / base)
+
+
+def _display_scan_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Round only after eligibility, ranking, and page selection."""
+    out = dict(row)
+    digits = out.pop("_price_digits", None)
+    if digits is not None:
+        for key in ("previous_close", "open", "close", "bar_close", "sma_value", "mid"):
+            if key in out:
+                out[key] = _market_scan_round(out[key], digits + int(key == "mid"))
+    for key in ("price_change_pct", "live_price_change_pct", "gap_pct", "sma_distance_pct", "spread_pct", "rsi"):
+        if key in out:
+            out[key] = _market_scan_round(out[key], 4 if key == "rsi" else 6)
+    return out
 
 def _market_scan_points(value: Optional[float]) -> Optional[int | float]:
     rounded = _market_scan_round(value, digits=4)
@@ -381,7 +401,8 @@ def _build_market_scan_spread_row(
         {
             "bid": _market_scan_round(bid, digits=digits),
             "ask": _market_scan_round(ask, digits=digits),
-            "mid": _market_scan_round(mid, digits=digits + 1),
+            "_price_digits": digits,
+            "mid": mid,
             "quote_as_of": (
                 _format_time_second_explicit(tick_time)
                 if tick_time is not None
@@ -392,7 +413,7 @@ def _build_market_scan_spread_row(
             "spread": _market_scan_round(spread_abs, digits=digits),
             "spread_points": _market_scan_points(spread_points),
             "spread_pips": _market_scan_round(spread_pips, digits=4),
-            "spread_pct": _market_scan_round(spread_pct, digits=6),
+            "spread_pct": spread_pct,
             "spread_cost_per_lot": _market_scan_round(spread_cost_per_lot, digits=6),
             "spread_valid": spread_valid,
             "spread_quality": spread_quality,
@@ -549,10 +570,11 @@ def _project_market_scan_completed_bars(
                 timeframe=timeframe,
                 symbol=symbol,
             ),
-            "previous_close": _market_scan_round(previous_close, digits=digits),
-            "open": _market_scan_round(open_price, digits=digits),
-            "close": _market_scan_round(close_price, digits=digits),
-            "bar_close": _market_scan_round(close_price, digits=digits),
+            "_price_digits": digits,
+            "previous_close": previous_close,
+            "open": open_price,
+            "close": close_price,
+            "bar_close": close_price,
             "price_currency": str(
                 getattr(symbol, "currency_profit", "") or ""
             ).strip()
@@ -561,20 +583,14 @@ def _project_market_scan_completed_bars(
             "price_point": _market_scan_float(getattr(symbol, "point", None)),
             "tick_volume": _market_scan_bar_int(latest_bar["tick_volume"]),
             "real_volume": _market_scan_bar_int(latest_bar["real_volume"]),
-            "price_change_pct": _market_scan_round(
-                ((close_price - previous_close) / previous_close) * 100.0,
-                digits=6,
-            ),
+            "price_change_pct": _scan_return_pct(close_price, previous_close),
             "price_change_basis": "previous_completed_close_to_latest_completed_close",
             "price_change_period": {
                 "bars": 1,
                 "timeframe": timeframe,
                 "bar_state": "completed",
             },
-            "gap_pct": _market_scan_round(
-                ((open_price - previous_close) / previous_close) * 100.0,
-                digits=6,
-            ),
+            "gap_pct": _scan_return_pct(open_price, previous_close),
             "gap_basis": "previous_completed_close_to_latest_completed_open",
         }
     )
@@ -1067,10 +1083,7 @@ def _attach_market_scan_live_change(row: Dict[str, Any]) -> None:
     live_mid = _market_scan_float(row.get("mid"))
     if previous_close is None or previous_close == 0.0 or live_mid is None:
         return
-    row["live_price_change_pct"] = _market_scan_round(
-        ((live_mid - previous_close) / previous_close) * 100.0,
-        digits=6,
-    )
+    row["live_price_change_pct"] = _scan_return_pct(live_mid, previous_close)
     row["live_price_change_basis"] = (
         "previous_completed_close_to_live_quote_mid"
     )
@@ -1309,7 +1322,7 @@ def _top_market_rows_with_data_context(
     data_time_key = _top_market_data_time_key(metric)
     normalized: List[Dict[str, Any]] = []
     for row in rows:
-        mapped = dict(row)
+        mapped = _display_scan_row(row)
         mapped["data_source"] = data_source
         mapped["time"] = row.get(data_time_key)
         normalized.append(mapped)
@@ -1610,7 +1623,6 @@ def _build_market_scan_signal_row(
         else:
             close_values.append(close_value)
 
-    digits = max(0, int(getattr(symbol, "digits", 0) or 0))
     close_price = _market_scan_float(rates[-1]["close"])
     sma_value = None
     if include_sma and len(close_values) >= max(1, int(sma_period)):
@@ -1632,10 +1644,10 @@ def _build_market_scan_signal_row(
 
     row["rsi_warmup_bars"] = rsi_warmup_bars if include_rsi else None
     if include_rsi:
-        row["rsi"] = _market_scan_round(rsi_value, digits=4)
+        row["rsi"] = rsi_value
     if include_sma:
-        row["sma_value"] = _market_scan_round(sma_value, digits=digits)
-        row["sma_distance_pct"] = _market_scan_round(sma_distance_pct, digits=6)
+        row["sma_value"] = sma_value
+        row["sma_distance_pct"] = sma_distance_pct
     return row, None
 
 def _market_scan_missing_required_metric(
@@ -3411,6 +3423,7 @@ def market_scan(  # noqa: C901
                     metric_key,
                 )
 
+            limited_rows = [_display_scan_row(row) for row in limited_rows]
             full_headers = [
                 "symbol",
                 "group",

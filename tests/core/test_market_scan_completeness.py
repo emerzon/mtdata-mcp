@@ -39,6 +39,36 @@ def test_scan_indicators_restart_after_missing_close(monkeypatch, tail, expected
     assert row["sma_value"] == expected
 
 
+@pytest.fixture
+def scan_prices(monkeypatch):
+    prices = {"AAA": [100, 101.0000001], "BBB": [100, 101.0000002]}
+    monkeypatch.setattr(scan.mt5, "symbols_get", lambda *_a, **_k: [_make_symbol(name, digits=7) for name in prices])
+    monkeypatch.setattr(scan.mt5, "SYMBOL_TRADE_MODE_DISABLED", 0, raising=False)
+    monkeypatch.setattr(scan, "_extract_group_path_util", lambda symbol: symbol.path)
+    monkeypatch.setattr(scan, "_market_scan_completed_rates", lambda name, **kw: _make_bars(prices[name]))
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
+        {"symbol": symbol.name, "mid": 101}, None,
+    ))
+    return prices
+
+
+def test_scan_and_leaderboard_choose_winner_before_rounding(scan_prices):
+    leaders = _get_symbols_top_markets()(rank_by="price_change", limit=1, universe="visible")
+    results = _get_market_scan()(symbols="AAA,BBB", rank_by="price_change", limit=1, detail="full")
+    for row in (leaders["data"][0], results["data"][0]):
+        assert row["symbol"] == "BBB"
+        assert row["price_change_pct"] == 1
+        assert "_price_digits" not in row
+    excluded = _get_market_scan()(symbols="AAA,BBB", max_price_change_pct=1)
+    assert excluded["status"] == "no_matches"
+
+
+def test_scan_sma_filter_compares_unrounded_average(scan_prices):
+    scan_prices["AAA"] = [100.0000001, 100, 100.0000001]
+    result = _get_market_scan()(symbols="AAA", sma_period=3, lookback=3, price_vs_sma="above")
+    assert result["data"][0]["symbol"] == "AAA"
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):
