@@ -1142,6 +1142,9 @@ def _detect_ms_ar(  # noqa: C901
                 "MarkovAutoregression probability rows did not match "
                 "the AR-aligned analysis window"
             )
+        probs = _normalize_state_probability_matrix(
+            probs, rows=x_model.size, requested_states=n_states_msar,
+        )
         raw_state = np.argmax(probs, axis=1)
         state, smoothing_meta = _confirm_state_changes_causally(
             np.asarray(raw_state, dtype=int), min_regime_bars_val
@@ -1391,16 +1394,27 @@ def _detect_hmm_or_gmm(  # noqa: C901
             state_count_warnings.append(
                 "params.inference does not apply to gmm responsibilities."
             )
-    gamma_matrix = _normalize_state_probability_matrix(
-        gamma,
-        rows=x.size,
-        requested_states=len(mu),
-    )
-    raw_state = (
-        np.argmax(gamma_matrix, axis=1)
-        if gamma_matrix.size
-        else np.zeros(x.size, dtype=int)
-    )
+    try:
+        mu, sigma = np.asarray(mu, dtype=float), np.asarray(sigma, dtype=float)
+        if (
+            mu.ndim != 1 or sigma.shape != mu.shape or not 1 <= mu.size <= n_states
+            or not np.isfinite(mu).all() or not np.isfinite(sigma).all() or (sigma < 0).any()
+        ):
+            raise ValueError("Invalid fitted state means or standard deviations.")
+        gamma_matrix = _normalize_state_probability_matrix(
+            gamma, rows=x.size, requested_states=mu.size,
+        )
+        w = _normalize_state_probability_matrix([w], rows=1, requested_states=mu.size)[0]
+        if method == "hmm":
+            transition_matrix = _normalize_state_probability_matrix(
+                hmm_fit["trans"], rows=mu.size, requested_states=mu.size,
+            )
+            initial_probabilities = _normalize_state_probability_matrix(
+                [hmm_fit["start_prob"]], rows=1, requested_states=mu.size,
+            )[0]
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        return {"error": f"Invalid {method.upper()} fit: {exc}", "error_code": "regime_invalid_fit"}
+    raw_state = np.argmax(gamma_matrix, axis=1)
     state, smoothing_meta = _confirm_state_changes_causally(
         np.asarray(raw_state, dtype=int), min_regime_bars_val
     )
@@ -1429,8 +1443,6 @@ def _detect_hmm_or_gmm(  # noqa: C901
         "sigma": [float(v) for v in sigma.tolist()],
     }
     if method == "hmm":
-        transition_matrix = np.asarray(hmm_fit["trans"], dtype=float)
-        initial_probabilities = np.asarray(hmm_fit["start_prob"], dtype=float)
         if label_mapping:
             transition_matrix = transition_matrix[np.ix_(native_order, native_order)]
             initial_probabilities = initial_probabilities[native_order]

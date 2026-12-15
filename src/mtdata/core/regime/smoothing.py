@@ -130,14 +130,17 @@ def _normalize_state_probability_matrix(
     rows: int,
     requested_states: int,
 ) -> np.ndarray:
-    """Return a rectangular state-probability matrix for payload serialization."""
-    out = np.zeros((max(0, int(rows)), max(1, int(requested_states))), dtype=float)
-    if not isinstance(probs, np.ndarray) or probs.ndim != 2 or probs.shape[0] != rows:
-        return out
-
-    cols = min(out.shape[1], probs.shape[1])
-    out[:, :cols] = np.asarray(probs[:, :cols], dtype=float)
-    return out
+    """Validate a fitted probability row for every observation before decoding."""
+    matrix = np.asarray(probs, dtype=float)
+    if requested_states < 1 or matrix.shape != (rows, requested_states):
+        raise ValueError("State probability dimensions do not match the fitted model.")
+    if not np.all((matrix >= -1e-12) & (matrix <= 1 + 1e-12)):
+        raise ValueError("State probabilities must be finite and between zero and one.")
+    matrix = np.clip(matrix, 0.0, 1.0)
+    totals = matrix.sum(axis=1, keepdims=True)
+    if not np.allclose(totals, 1.0, rtol=1e-6, atol=1e-9):
+        raise ValueError("State probabilities must sum to one for each observation.")
+    return matrix / totals
 
 
 def _canonicalize_regime_labels(

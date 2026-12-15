@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from mtdata.core.regime import detect
 from mtdata.core.regime.ensemble import (
     _aggregate_precomputed_ensemble,
     _align_states_to_return_centroids,
@@ -96,3 +97,29 @@ def test_segment_confidence_preserves_observed_zero_and_omits_invalid_values(pro
     expected = 0.0 if probability == 0 else None
     assert result["current_regime"].get("regime_confidence") == expected
     assert result["regimes"][0].get("regime_confidence") == expected
+
+
+def _mixture(monkeypatch, probs, weights=(0.5, 0.5)):
+    fit = (weights, [-1, 1], [0.1, 0.1], probs, None)
+    monkeypatch.setattr(detect, "fit_gaussian_mixture_1d", lambda *a, **kw: fit, raising=False)
+    return detect._detect_hmm_or_gmm(
+        symbol="S", timeframe="H1", method="gmm", target="return", x=np.array([-1., 1.]),
+        t_fmt=["a", "b"], p={}, lookback=2, output="full",
+        include_series=True, max_regimes=10, min_regime_bars_val=1,
+    )
+
+
+@pytest.mark.parametrize("bad", [
+    [1, 0], [[0, 1]], [[1, 0], [0, 0]], [[1, 0], [0.5, 0.6]],
+    [[-0.1, 1.1], [1, 0]], [[float("nan"), 1], [0, 1]],
+])
+def test_invalid_mixture_posterior_cannot_produce_a_regime(monkeypatch, bad):
+    assert _mixture(monkeypatch, bad)["error_code"] == "regime_invalid_fit"
+
+
+def test_mixture_checks_weights_and_normalizes_small_drift(monkeypatch):
+    probs = [[0.9, 0.09999999], [0, 1]]
+    assert _mixture(monkeypatch, probs, (0.5, 0.4))["error_code"] == "regime_invalid_fit"
+    result = _mixture(monkeypatch, probs)
+    assert result["series"]["state"] == [0, 1]
+    assert sum(result["series"]["state_probabilities"][0]) == pytest.approx(1.0, abs=1e-15)
