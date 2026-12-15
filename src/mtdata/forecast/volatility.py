@@ -4122,11 +4122,12 @@ def forecast_volatility(  # noqa: C901
         # Direct volatility methods
         # Fetch history sized by method
         def _need_bars_direct() -> int:
-            requested = int(lookback) if lookback is not None else 0
+            requested = p.get("lookback", 0)
             if method_l == 'ewma':
                 lb = int(p.get('lookback', 1500)); return max(lb + 5, requested, int(horizon) + 5)
             if method_l in {'parkinson','gk','rs','yang_zhang','rolling_std','realized_kernel'}:
-                w = int(p.get('window', 20)); return max(w + int(horizon) + 10, requested, 60)
+                w = p.get("window", 50 if method_l == "realized_kernel" else 20)
+                return max(w + horizon + 10, requested, 60)
             if method_l in garch_family:
                 fb = int(p.get('fit_bars', 2000)); return max(fb + 10, requested, int(horizon) + 10)
             return max(300, requested, int(horizon) + 50)
@@ -4358,7 +4359,7 @@ def forecast_volatility(  # noqa: C901
                 co_var = pd.Series(co).rolling(window=window, min_periods=window).var(ddof=0).to_numpy()
                 oc_var = pd.Series(oc).rolling(window=window, min_periods=window).var(ddof=0).to_numpy()
                 rs_mean = pd.Series(rs).rolling(window=window, min_periods=window).mean().to_numpy()
-                v = (oc_var + k*co_var + (1-k)*rs_mean)
+                sigma2 = float(oc_var[-1] + k*co_var[-1] + (1-k)*rs_mean[-1])
             else:
                 with np.errstate(divide='ignore', invalid='ignore'):
                     simple_returns = np.diff(c) / c[:-1]
@@ -4369,12 +4370,7 @@ def forecast_volatility(  # noqa: C901
                     simple_returns,
                     np.nan,
                 )
-                v = (
-                    pd.Series(simple_returns)
-                    .rolling(window=window, min_periods=window)
-                    .var(ddof=0)
-                    .to_numpy()
-                )
+                sigma2 = float(np.var(simple_returns[-window:])) if len(simple_returns) >= window else math.nan
             if method_l in {'parkinson', 'gk', 'rs'}:
                 range_tail = np.asarray(v[-window:], dtype=float)
                 finite_tail = range_tail[np.isfinite(range_tail)]
@@ -4425,26 +4421,16 @@ def forecast_volatility(  # noqa: C901
                     ),
                 )
             else:
-                tail_start = max(0, len(v) - window)
-                tail_positions = np.arange(tail_start, len(v), dtype=np.int64)
-                finite_mask = np.isfinite(np.asarray(v[-window:], dtype=float))
-                finite_tail = np.asarray(v[-window:], dtype=float)[finite_mask]
-                if finite_tail.size == 0:
+                # An older finite estimate must not be dated at the last bar.
+                if not math.isfinite(sigma2):
                     return {
                         "error": (
                             f"{method_l} requires at least {window} applicable "
                             "observations; no finite rolling estimate is available."
                         )
                     }
-                sigma2 = float(finite_tail[-1])
-                selected_output_position = int(tail_positions[finite_mask][-1])
+                selected_output_position = len(c) - 2
                 input_start = selected_output_position - window + 1
-                if input_start < 0:
-                    return {
-                        "error": (
-                            f"{method_l} requires {window} applicable observations."
-                        )
-                    }
                 effective_return_positions = np.arange(
                     input_start,
                     selected_output_position + 1,
@@ -4576,7 +4562,12 @@ def forecast_volatility(  # noqa: C901
             window = int(p.get('window', 50))
             kernel = str(p.get('kernel', 'tukey_hanning') or 'tukey_hanning')
             bandwidth_val = p.get('bandwidth')
-            tail = r[-window:] if r.size >= window else r
+            if r.size < window or r_positions[-window] != len(df) - window - 1:
+                return {
+                    "error": f"realized_kernel requires {window} consecutive returns ending at the latest bar.",
+                    "error_code": "insufficient_history",
+                }
+            tail = r[-window:]
             effective_bandwidth = (
                 max(1, int(np.floor(np.sqrt(len(tail)))))
                 if bandwidth_val is None

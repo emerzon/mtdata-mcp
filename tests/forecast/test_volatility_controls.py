@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import numpy as np
+import pandas as pd
 import pytest
 from pydantic import ValidationError
 
@@ -50,3 +52,36 @@ def test_estimator_controls_cannot_silently_change_the_fit(method, key, value):
         result = vol.forecast_volatility("TEST", method=method, params={key: value})
         assert key in result["error"]
         fetch.assert_not_called()
+
+
+def _history(count):
+    close = 100.0 + np.sin(np.arange(count))
+    return pd.DataFrame({
+        "time": 1704067200 + np.arange(count) * 3600,
+        "open": close, "high": close + 1, "low": close - 1, "close": close,
+    })
+
+
+@pytest.mark.parametrize("method", ["rolling_std", "realized_kernel"])
+@pytest.mark.parametrize("frame", [_history(20), _history(60).drop(index=56)])
+def test_rolling_estimate_requires_complete_latest_window(method, frame):
+    with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(frame, None)):
+        result = vol.forecast_volatility("TEST", method=method, params={"window": 20})
+    assert "error" in result
+    assert "volatility_horizon" not in result
+
+
+def test_nested_lookback_drives_the_same_fetch_as_top_level():
+    with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(_history(200), None)) as fetch:
+        result = vol.forecast_volatility("TEST", method="rolling_std", params={"lookback": 150})
+        assert fetch.call_args.args[2] >= 150
+        assert result["data_window"]["bars_used"] == 150
+
+
+def test_rolling_standard_deviation_is_independent_of_outliers_before_the_window():
+    frame = _history(120)
+    frame.loc[2, "close"] = 1e12
+    with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(frame, None)):
+        result = vol.forecast_volatility("TEST", method="rolling_std", params={"window": 20})
+    closes = frame.close.to_numpy()[-21:]
+    assert result["volatility_per_bar"] == pytest.approx(np.std(np.diff(closes) / closes[:-1]))
