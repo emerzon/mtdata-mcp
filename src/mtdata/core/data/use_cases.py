@@ -2331,6 +2331,8 @@ def _decode_tick_cursor(
         unsupported_version_message="cursor uses an unsupported tick continuation version",
         expected_versions={1, 2},
     )
+    if any(key in decoded for key in ("timeframe", "resume_start", "resume_end")):
+        raise ValueError("cursor is not a tick continuation token")
     for key, expected in (
         ("symbol", request.symbol),
         ("start", request.start),
@@ -2341,15 +2343,19 @@ def _decode_tick_cursor(
     selection = str(decoded.get("selection") or "")
     if selection not in {"first_n", "last_n"}:
         raise ValueError("cursor has an invalid tick selection direction")
+    if request.selection is not None and selection != request.selection:
+        raise ValueError("cursor does not match the request selection direction")
     offset = decoded.get("offset")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+    if type(offset) is not int or offset <= 0:
         raise ValueError("cursor has an invalid tick page offset")
+    if decoded["v"] == 1:
+        return selection, offset, None, None
     resolved_start = decoded.get("resolved_start")
     resolved_end = decoded.get("resolved_end")
-    if resolved_start is not None:
-        resolved_start = str(resolved_start)
-    if resolved_end is not None:
-        resolved_end = str(resolved_end)
+    start = _cursor_instant(resolved_start, "tick start")
+    end = _cursor_instant(resolved_end, "tick end")
+    if start > end:
+        raise ValueError("cursor has a reversed tick range")
     return selection, offset, resolved_start, resolved_end
 
 
@@ -2384,9 +2390,6 @@ def _run_data_fetch_ticks_impl(
                 "the beginning of a bounded window."
             ),
         )
-    connection_error = _ensure_gateway_connection(gateway)
-    if connection_error is not None:
-        return connection_error
     applied_limit = (
         effective_limit if effective_limit is not None else request.limit
     )
@@ -2400,8 +2403,7 @@ def _run_data_fetch_ticks_impl(
             else "first_n"
         )
     page_offset = 0
-    resolved_start = _freeze_tick_bound(request.start, end=False)
-    resolved_end = _freeze_tick_bound(request.end, end=True)
+    resolved_start = resolved_end = None
     if request.cursor:
         if not request.start or not request.end:
             return build_error_payload(
@@ -2411,7 +2413,7 @@ def _run_data_fetch_ticks_impl(
                 remediation="Reuse the cursor with the original start and end values.",
             )
         try:
-            range_selection, page_offset, cursor_start, cursor_end = _decode_tick_cursor(
+            range_selection, page_offset, resolved_start, resolved_end = _decode_tick_cursor(
                 request.cursor,
                 request,
             )
@@ -2422,13 +2424,16 @@ def _run_data_fetch_ticks_impl(
                 operation="data_fetch_ticks",
                 remediation=(
                     "Use next_cursor from the preceding page without changing "
-                    "symbol, start, or end."
+                    "symbol, start, end, or selection."
                 ),
             )
-        if cursor_start:
-            resolved_start = cursor_start
-        if cursor_end:
-            resolved_end = cursor_end
+    if resolved_start is None:
+        resolved_start = _freeze_tick_bound(request.start, end=False)
+    if resolved_end is None:
+        resolved_end = _freeze_tick_bound(request.end, end=True)
+    connection_error = _ensure_gateway_connection(gateway)
+    if connection_error is not None:
+        return connection_error
     result = fetch_ticks_impl(
         symbol=request.symbol,
         limit=applied_limit,

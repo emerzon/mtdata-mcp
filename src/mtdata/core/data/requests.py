@@ -553,7 +553,8 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
         None,
         description=(
             "Opaque continuation cursor returned by a previous bounded tick query. "
-            "Reuse it with the same symbol, start, and end values."
+            "Reuse it with the same symbol, start, and end values. Omit selection "
+            "to continue in the original direction, or repeat the same selection."
         ),
     )
     timestamp_format: Literal["epoch", "iso", "iso_utc"] = Field(
