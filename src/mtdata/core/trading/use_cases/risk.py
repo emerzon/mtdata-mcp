@@ -38,8 +38,9 @@ from mtdata.shared.execution_logging import (
 )
 from mtdata.shared.market_units import price_delta_ticks
 from mtdata.utils.barriers import normalize_trade_direction
+from mtdata.utils.coercion import exact_integer
 from mtdata.utils.mt5 import MT5ConnectionError, _normalize_times_in_struct
-from mtdata.utils.quote import resolve_quote_tick, tick_value
+from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
 
 
 def _resolve_trade_risk_direction(
@@ -100,14 +101,14 @@ def _build_position_sizing_error(
     return error
 
 
-def _positive_trade_price(value: Any) -> float | None:
-    try:
-        price = float(value)
-    except (TypeError, ValueError):
+def _observed_stop(value: Any) -> Optional[float]:
+    """MT5 represents an unset stop by zero, not a malformed or negative price."""
+    if value is None or (not isinstance(value, bool) and float(value) == 0.0):
         return None
-    if math.isfinite(price) and price > 0.0:
-        return price
-    return None
+    price = positive_quote_value(value)
+    if price is None:
+        raise ValueError("Invalid broker stop-loss price.")
+    return price
 
 
 def _resolve_live_trade_risk_entry(
@@ -145,8 +146,8 @@ def _resolve_live_trade_risk_entry(
             "refresh the quote before requesting a sizing recommendation."
         )
 
-    bid = _positive_trade_price(tick_value(tick, "bid"))
-    ask = _positive_trade_price(tick_value(tick, "ask"))
+    bid = positive_quote_value(tick_value(tick, "bid"))
+    ask = positive_quote_value(tick_value(tick, "ask"))
     if bid is not None:
         quote_context["bid"] = bid
     if ask is not None:
@@ -1237,16 +1238,18 @@ def run_trade_risk_analyze(  # noqa: C901
                         )
                         continue
 
-                    entry_price = float(pos.price_open)
-                    mark_price = float(pos.price_current)
-                    if not math.isfinite(mark_price) or mark_price <= 0.0:
+                    entry_price = positive_quote_value(getattr(pos, "price_open", None))
+                    mark_price = positive_quote_value(getattr(pos, "price_current", None))
+                    if mark_price is None:
                         raise ValueError(
                             "Current mark price is unavailable; remaining stop risk "
                             "cannot be calculated."
                         )
-                    sl_price = float(pos.sl) if pos.sl and pos.sl > 0 else None
-                    tp_price = float(pos.tp) if pos.tp and pos.tp > 0 else None
-                    volume = float(pos.volume)
+                    sl_price = _observed_stop(getattr(pos, "sl", None))
+                    tp_price = positive_quote_value(getattr(pos, "tp", None))
+                    volume = positive_quote_value(getattr(pos, "volume", None))
+                    if volume is None:
+                        raise ValueError("Position volume must be positive and finite.")
 
                     contract_size = float(sym_info.trade_contract_size)
                     tick_value = validation._safe_float_attr(
@@ -1312,19 +1315,20 @@ def run_trade_risk_analyze(  # noqa: C901
                             if is_buy_position
                             else price_delta_ticks(sl_price, mark_price, tick_size)
                         )
-                        stop_breached = risk_ticks is not None and risk_ticks < 0
+                        if risk_ticks is None or not math.isfinite(risk_ticks * risk_tick_value * volume):
+                            raise ValueError("Unable to value the remaining stop distance.")
+                        stop_breached = risk_ticks < 0
                         if stop_breached:
                             positions_with_breached_stops += 1
                             stop_overrun_currency = (
-                                abs(risk_ticks or 0)
+                                abs(risk_ticks)
                                 * risk_tick_value
                                 * abs(volume)
                             )
                             total_stop_overrun_currency += stop_overrun_currency
                             risk_status = "breached"
                         else:
-                            risk_ticks = abs(risk_ticks or 0)
-                            risk_currency = risk_ticks * risk_tick_value * abs(volume)
+                            risk_currency = risk_ticks * risk_tick_value * volume
                             risk_pct = (
                                 (risk_currency / equity) * 100.0
                                 if equity > 0
@@ -1493,7 +1497,7 @@ def run_trade_risk_analyze(  # noqa: C901
                             )
                             continue
 
-                        order_type = validation._safe_int_attr(order, "type", -1)
+                        order_type = exact_integer(getattr(order, "type", None))
                         is_stop_limit = int(order_type) in pending_stop_limit_types
                         trigger_price = validation._safe_float_attr(
                             order, "price_open", 0.0
@@ -1513,18 +1517,17 @@ def run_trade_risk_analyze(  # noqa: C901
                         entry_price_basis = (
                             "price_stoplimit" if is_stop_limit else "price_open"
                         )
-                        sl_raw = getattr(order, "sl", None)
-                        tp_raw = getattr(order, "tp", None)
-                        sl_price = float(sl_raw) if sl_raw and float(sl_raw) > 0 else None
-                        tp_price = float(tp_raw) if tp_raw and float(tp_raw) > 0 else None
-                        volume = float(
+                        sl_price = _observed_stop(getattr(order, "sl", None))
+                        tp_price = positive_quote_value(getattr(order, "tp", None))
+                        volume = positive_quote_value(
                             getattr(
                                 order,
                                 "volume_current",
-                                getattr(order, "volume_initial", getattr(order, "volume", 0.0)),
+                                getattr(order, "volume_initial", getattr(order, "volume", None)),
                             )
-                            or 0.0
                         )
+                        if volume is None:
+                            raise ValueError("Pending volume must be positive and finite.")
 
                         contract_size = float(sym_info.trade_contract_size)
                         tick_value = validation._safe_float_attr(sym_info, "trade_tick_value")
@@ -1575,7 +1578,11 @@ def run_trade_risk_analyze(  # noqa: C901
                                 if is_buy_order
                                 else price_delta_ticks(sl_price, entry_price, tick_size)
                             )
-                            risk_currency = abs((risk_ticks or 0) * risk_tick_value * volume)
+                            if risk_ticks is None or risk_ticks <= 0:
+                                raise ValueError("Pending stop must be at least one tick on the loss side of entry.")
+                            risk_currency = risk_ticks * risk_tick_value * volume
+                            if not math.isfinite(risk_currency):
+                                raise ValueError("Unable to value the pending stop distance.")
                             risk_pct = (risk_currency / equity) * 100.0 if equity > 0 else 0.0
                             total_pending_risk_currency += risk_currency
                             risk_status = "defined"
@@ -2032,8 +2039,8 @@ def run_trade_risk_analyze(  # noqa: C901
                 and request.direction is None
                 and request.stop_loss is not None
             ):
-                quote_bid = _positive_trade_price(live_quote_context.get("bid"))
-                quote_ask = _positive_trade_price(live_quote_context.get("ask"))
+                quote_bid = positive_quote_value(live_quote_context.get("bid"))
+                quote_ask = positive_quote_value(live_quote_context.get("ask"))
                 if (
                     quote_bid is not None
                     and quote_ask is not None

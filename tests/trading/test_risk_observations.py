@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from mtdata.core.trading.requests import TradeRiskAnalyzeRequest
 from mtdata.core.trading.use_cases.risk import run_trade_risk_analyze
 
@@ -37,3 +39,29 @@ def test_missing_symbol_metadata_counts_against_notional_coverage():
     assert summary["notional_positions_total"] == 2
     assert summary["notional_exposure_complete"] is False
     assert summary["overall_risk_status"] == "incomplete"
+
+
+@pytest.mark.parametrize("field,invalid", [
+    ("volume", True), ("volume", -2.), ("volume", 0.), ("volume", float("nan")),
+    ("sl", float("inf")), ("sl", True), ("sl", -2.), ("price_current", True),
+])
+def test_invalid_exposure_does_not_contaminate_observed_stop_risk(field, invalid):
+    result = _analyze(positions=[_position(), _position(ticket=43, **{field: invalid})])
+    summary = result["portfolio_risk"]
+    assert summary["quantified_risk_currency"] == 10.
+    assert summary["total_risk_currency"] is None
+    assert summary["risk_items_quantified"] == 1
+    assert result["risk_calculation_failures"][0]["ticket"] == 43
+
+
+@pytest.mark.parametrize("bad", [
+    {"type": 2.1}, {"sl": 105.}, {"sl": 100.}, {"sl": float("inf")},
+    {"volume_current": 0.}, {"volume_current": -1.}, {"volume_current": True},
+])
+def test_pending_stop_requires_valid_direction_remaining_volume_and_loss_geometry(bad):
+    order = _position(**{"type": 2, "volume_initial": 1., **bad})
+    result = _analyze(orders=[order])
+    summary = result["portfolio_risk"]
+    assert summary["pending_risk_complete"] is False
+    assert summary["contingent_pending_risk_currency"] is None
+    assert summary["risk_items_quantified"] == 0

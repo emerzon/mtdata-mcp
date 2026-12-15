@@ -252,12 +252,13 @@ def _linearized_account_currency_notional(
         or not math.isfinite(price)
         or not math.isfinite(tick_size)
         or volume < 0.0
-        or price < 0.0
+        or price <= 0.0
         or tick_size <= 0.0
         or tick_value <= 0.0
     ):
         return None
-    return abs(float(volume)) * float(price) * tick_value / tick_size
+    exposure = float(volume) * float(price) * tick_value / tick_size
+    return exposure if math.isfinite(exposure) else None
 _TRADE_PLACE_BASIC_KEYS = _TRADE_PLACE_PREVIEW_KEYS + (
     "no_action",
     "would_send_order",
