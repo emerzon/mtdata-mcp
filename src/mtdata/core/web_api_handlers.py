@@ -15,6 +15,7 @@ from ..forecast.forecast_methods import get_forecast_methods_payload
 from ..shared.constants import DEFAULT_ROW_LIMIT
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.denoise import DenoiseCausalityError, split_denoise_companion_params
+from ..utils.denoise.parameters import require_filter_inputs
 from ..utils.mt5 import MT5ConnectionError
 from ..utils.utils import parse_kv_or_json
 from ._mcp_tools import shape_public_tool_output
@@ -497,6 +498,8 @@ def get_history_response(  # noqa: C901
             _apply_history_denoise_controls(spec_input, controls)
         try:
             denoise_spec = normalize_denoise_spec(spec_input, default_when="pre_ti")
+            if denoise_spec:
+                require_filter_inputs(denoise_method_val, denoise_spec.get("params") or {})
         except DenoiseCausalityError as exc:
             # Non-causal filters (e.g. l1_trend) require explicit zero_phase opt-in.
             # Surface as a client error, not an unhandled 500.

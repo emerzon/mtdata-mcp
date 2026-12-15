@@ -64,6 +64,12 @@ PARAMETER_CHOICES = {
 }
 
 
+def require_filter_inputs(method: str, params: dict[str, Any]) -> None:
+    """Check mandatory inputs at execution boundaries; allow incomplete presets."""
+    if method == "stl" and params.get("period") is None:
+        raise DenoiseParameterError(method, "period", None, "STL requires a 'period' parameter of at least 2")
+
+
 def validate_choices(method: str, params: dict[str, Any]) -> None:
     for name, raw in params.items():
         choices = PARAMETER_CHOICES.get((method, name))

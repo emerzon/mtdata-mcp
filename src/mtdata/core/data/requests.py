@@ -497,6 +497,15 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
         ),
     )
 
+    @field_validator("denoise")
+    @classmethod
+    def _check_filter_inputs(cls, value: Any) -> Any:
+        if value and value.get("causality") == "zero_phase":
+            from ...utils.denoise.parameters import require_filter_inputs
+
+            require_filter_inputs(value.get("method", "none"), value.get("params", {}))
+        return value
+
     @field_validator("symbol")
     @classmethod
     def _validate_symbol(cls, value: str) -> str:

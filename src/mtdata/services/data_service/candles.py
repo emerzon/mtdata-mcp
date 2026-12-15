@@ -55,6 +55,7 @@ from ...utils.denoise import (
 )
 from ...utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 from ...utils.denoise.filters.moving_average import ema_alpha
+from ...utils.denoise.parameters import require_filter_inputs
 from ...utils.freshness import (
     closed_session_context,
     freshness_hole_explained_by_session,
@@ -1756,6 +1757,7 @@ def _denoise_history_context(
         return None
     method = str(normalized.get("method") or "none").strip().lower()
     params = dict(normalized.get("params") or {})
+    require_filter_inputs(method, params)
     causality = str(normalized.get("causality") or "causal").strip().lower()
     context: Dict[str, Any] = {
         "method": method,
@@ -2476,9 +2478,10 @@ def fetch_candles(  # noqa: C901
     ti_spec = None
     rate_fetch_diagnostics: Dict[str, Any] = {}
     try:
+        denoise_history_context = None
         if denoise:
             try:
-                _normalize_denoise_spec(denoise, default_when="pre_ti")
+                denoise_history_context = _denoise_history_context(denoise)
             except DenoiseCausalityError as exc:
                 return {
                     "success": False,
@@ -2567,7 +2570,6 @@ def fetch_candles(  # noqa: C901
                 bar_seconds = TIMEFRAME_SECONDS.get(timeframe)
                 if bar_seconds and bar_seconds < 86400:
                     indicator_warmup_bars = max(indicator_warmup_bars, math.ceil(25 * 3600 / bar_seconds))
-            denoise_history_context = _denoise_history_context(denoise)
             denoise_warmup_bars = int(
                 (denoise_history_context or {}).get("warmup_bars") or 0
             )

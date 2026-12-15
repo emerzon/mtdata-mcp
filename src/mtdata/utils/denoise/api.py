@@ -12,6 +12,7 @@ from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list
 from .parameters import (
     COUNT_LIMITS,
     PARAMETER_CHOICES,
+    require_filter_inputs,
     validate_choices,
     validate_counts,
     validate_scalars,
@@ -534,6 +535,7 @@ def denoise_series(
     params = _validated_denoise_params(method, params)
     if method == 'none':
         return s
+    require_filter_inputs(method, params)
     handler = _resolve_denoise_handler(method, causality)
     causality = _normalize_denoise_causality(method, causality)
     n = len(s)
@@ -617,6 +619,7 @@ def apply_denoise(
     if method == 'none':
         return added_cols
     params = spec.get('params') or {}
+    require_filter_inputs(method, params)
     cols = _expand_column_selection(spec.get('columns'), df)
     causality = str(spec.get('causality') or 'causal')
     keep_original = (

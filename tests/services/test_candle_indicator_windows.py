@@ -28,6 +28,18 @@ def _fetch(*snapshots, cutoff=1800000000, **kwargs):
     return result, read
 
 
+def test_incomplete_stl_preset_is_rejected_before_history_access():
+    from mtdata.core.data.requests import DataFetchCandlesRequest
+
+    spec = {"method": "stl", "causality": "zero_phase"}
+    with pytest.raises(ValueError, match="period"):
+        DataFetchCandlesRequest(symbol="TEST", denoise=spec)
+    result, read = _fetch(denoise=spec)
+    assert result["error_code"] == "invalid_denoise_parameter"
+    assert result["details"]["parameter"] == "period"
+    read.assert_not_called()
+
+
 @pytest.mark.parametrize("spec", ["psar", "hilo", "td_seq", "qqe(14)", "supertrend(7,3)"])
 def test_inactive_indicator_legs_do_not_discard_candles_or_trigger_refetch(spec):
     rates = _history()
