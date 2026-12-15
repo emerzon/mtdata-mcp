@@ -17,7 +17,7 @@ from typing import (
 from zoneinfo import ZoneInfo
 
 from mtdata.services.finviz.symbols import looks_like_non_equity_symbol
-from mtdata.services.finviz.utils import finviz_percent_value
+from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import (
@@ -921,6 +921,8 @@ def _mark_finviz_delayed_price(row: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(row)
     price = _parse_finviz_numeric_value(out.get("price"))
     if price is None:
+        if "price" in out:
+            out["price"] = None
         return out
     out["price"] = price
     out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
@@ -1380,9 +1382,9 @@ def _canonicalize_finviz_market_row(row: Dict[str, Any]) -> Dict[str, Any]:
         )
         if pct_value is not None:
             out[field] = pct_value
+    out = _mark_finviz_delayed_price(out)
     if _is_known_forex_pair_row(out):
         out = _normalize_finviz_forex_symbol(out)
-    out = _mark_finviz_delayed_price(out)
     return out
 
 
@@ -1783,7 +1785,7 @@ def _parse_finviz_numeric_value(value: Any) -> Optional[float]:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        return to_float_or_none(value)
     text = str(value).strip().replace(",", "")
     if not text or text in {"-", "N/A", "n/a", "None", "none", "null"}:
         return None
@@ -1793,9 +1795,9 @@ def _parse_finviz_numeric_value(value: Any) -> Optional[float]:
     if text and text[-1].upper() in _FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS:
         multiplier = _FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS[text[-1].upper()]
         text = text[:-1].strip()
-    if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", text):
+    if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", text):
         return None
-    return float(text) * multiplier
+    return to_float_or_none(float(text) * multiplier)
 
 
 def _parse_finviz_numeric_tokens(value: Any) -> list[float]:
@@ -1839,16 +1841,7 @@ def _format_finviz_large_number(value: Any) -> Optional[str]:
 
 
 def _finite_finviz_float(value: Any) -> Optional[float]:
-    parsed = _parse_finviz_numeric_value(value)
-    if parsed is None:
-        return None
-    try:
-        numeric = float(parsed)
-    except Exception:
-        return None
-    if numeric != numeric or numeric in (float("inf"), float("-inf")):
-        return None
-    return numeric
+    return _parse_finviz_numeric_value(value)
 
 
 def _normalize_finviz_output_row(row: Any) -> Any:

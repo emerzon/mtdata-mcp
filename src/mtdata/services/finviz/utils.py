@@ -1,4 +1,5 @@
 """Utility helpers for Finviz service."""
+import math
 from typing import Any, Dict, List, Optional
 
 
@@ -13,7 +14,7 @@ def to_float_or_none(value: Any) -> Optional[float]:
     if isinstance(value, (int, float)):
         try:
             out = float(value)
-            return out if out == out else None
+            return out if math.isfinite(out) else None
         except Exception:
             return None
     text = str(value).strip().replace(",", "")
@@ -23,7 +24,7 @@ def to_float_or_none(value: Any) -> Optional[float]:
         text = text[:-1].strip()
     try:
         out = float(text)
-        return out if out == out else None
+        return out if math.isfinite(out) else None
     except Exception:
         return None
 
@@ -44,7 +45,7 @@ def finviz_percent_value(
             text = str(value).strip()
             if text and not text.endswith("%"):
                 parsed *= 100.0
-    return round(float(parsed), 6)
+    return round(parsed, 6) if math.isfinite(parsed) else None
 
 
 def values_equivalent(lhs: Any, rhs: Any) -> bool:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from mtdata.core.asset_performance import asset_performance
+from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
 
 
 def _unwrap(fn):
@@ -220,3 +221,32 @@ def test_asset_performance_rejects_insider_offset(monkeypatch) -> None:
     assert result["success"] is False
     assert result["error_code"] == "incompatible_parameters"
     assert result["details"]["invalid"] == ["offset"]
+
+
+@pytest.mark.parametrize("value", [float("inf"), "-inf", "1e400%", float("nan"), True])
+def test_nonfinite_provider_inputs_never_create_price_metadata(monkeypatch, value):
+    assert to_float_or_none(value) is None
+    monkeypatch.setattr(
+        "mtdata.core.finviz.markets.get_crypto_performance",
+        lambda: {"success": True, "coins": [{"Ticker": "BTC", "Price": value, "Perf Day": value}]},
+    )
+    result = _unwrap(asset_performance)(universe="crypto")
+    assert result["items"] == [{"symbol": "BTC"}]
+    assert "price_currency" not in result
+    assert "price_source" not in result
+    monkeypatch.setattr(
+        "mtdata.core.finviz.markets.get_forex_performance",
+        lambda: {"success": True, "pairs": [{"Pair": "GBP/USD", "Price": value}]},
+    )
+    forex = _unwrap(asset_performance)(universe="forex")
+    assert "price_currency" not in forex["items"][0]
+
+
+def test_percentage_conversion_overflow_and_subpenny_price_display(monkeypatch):
+    assert finviz_percent_value(1e308) is None
+    monkeypatch.setattr(
+        "mtdata.core.finviz.markets.get_crypto_performance",
+        lambda: {"success": True, "coins": [{"Ticker": "COIN", "Price": "1.25e-10"}]},
+    )
+    result = _unwrap(asset_performance)(universe="crypto")
+    assert result["items"][0]["price"] == 1.25e-10
