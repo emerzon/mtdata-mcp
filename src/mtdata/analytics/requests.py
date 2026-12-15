@@ -24,11 +24,15 @@ from mtdata.shared.schema import (
     reject_removed_field,
     validate_complete_time_window,
 )
-from mtdata.utils.coercion import exact_integer, finite_real
+from mtdata.utils.coercion import (
+    MT5_UINT64_MAX,
+    exact_integer,
+    finite_real,
+    parse_mt5_uint64,
+)
 from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
 from mtdata.utils.utils import _parse_end_datetime, _parse_start_datetime
 
-_MT5_UINT64_MAX = (1 << 64) - 1
 _Count = Annotated[int, BeforeValidator(exact_integer)]
 _NonnegativeCount = Annotated[int, Field(ge=0), BeforeValidator(exact_integer)]
 _Real = Annotated[float, BeforeValidator(finite_real)]
@@ -112,10 +116,8 @@ class TradeExecutionQualityRequest(BaseModel):
     )
     symbol: Optional[str] = None
     side: Optional[Literal["buy", "sell"]] = None
-    magic: Optional[int] = Field(
+    magic: Optional[Annotated[int, Field(ge=0, le=MT5_UINT64_MAX)]] = Field(
         default=None,
-        ge=0,
-        le=_MT5_UINT64_MAX,
         description=(
             "MT5 magic number filter in the unsigned 64-bit range "
             "0..18446744073709551615; zero is valid."
@@ -144,6 +146,14 @@ class TradeExecutionQualityRequest(BaseModel):
     @classmethod
     def _optional_symbol(cls, value: Optional[str]) -> Optional[str]:
         return normalize_optional_symbol(value)
+
+    @field_validator("magic", mode="before")
+    @classmethod
+    def _magic(cls, value: Any) -> Optional[int]:
+        parsed = parse_mt5_uint64(value, name="magic", allow_zero=True)
+        if value is not None and parsed is None:
+            raise ValueError("magic must be a decimal integer")
+        return parsed
 
     @field_validator("markout_seconds")
     @classmethod

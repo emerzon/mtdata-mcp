@@ -142,3 +142,18 @@ def test_slippage_definitions_describe_observed_benchmarks():
 
     pending = _analyze([_fill(1)], order={"type": 2}, benchmark="arrival_quote")
     assert pending["price_quality_definition"]["market_fill_slippage_bps"] == "not_applicable"
+
+
+@pytest.mark.parametrize("magic", [True, "", "1.0", 1.0, float(2**63)])
+def test_magic_filter_requires_an_exact_identifier(magic):
+    with pytest.raises(ValueError):
+        TradeExecutionQualityRequest(magic=magic)
+
+
+def test_manual_execution_filter_matches_only_observed_zero_magic():
+    result = _analyze([
+        _fill(1), _fill(2, magic=False), _fill(3, magic=0.2), _fill(4, magic="bad"),
+        _fill(5, magic="0"), _fill(6, magic=0),
+    ], magic=0)
+    assert [item["deal_ticket"] for item in result["items"]] == [5, 6]
+    assert result["data_quality"]["skipped"]["filter"] == 4

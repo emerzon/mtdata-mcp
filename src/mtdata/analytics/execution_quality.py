@@ -21,7 +21,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
 )
-from ..utils.coercion import coerce_finite_float
+from ..utils.coercion import coerce_finite_float, parse_mt5_uint64
 from ..utils.freshness import (
     format_age_seconds,
 )
@@ -207,6 +207,13 @@ class _ExecutionTickCache:
             "truncated_chunks": self.truncated_chunks,
         }
 
+
+
+def _history_id(row: Dict[str, Any], field: str) -> Optional[int]:
+    try:
+        return parse_mt5_uint64(row.get(field), name=field, allow_zero=field == "magic")
+    except (TypeError, ValueError):
+        return None
 
 
 def _deal_side(row: Dict[str, Any], gateway: Any) -> Optional[str]:
@@ -454,7 +461,7 @@ def analyze_execution_quality(  # noqa: C901
         if request.side and side != request.side:
             skipped["filter"] += 1
             continue
-        if request.magic is not None and int(deal.get("magic") or 0) != int(request.magic):
+        if request.magic is not None and _history_id(deal, "magic") != request.magic:
             skipped["filter"] += 1
             continue
         fill_epoch = tick_epoch(deal)
