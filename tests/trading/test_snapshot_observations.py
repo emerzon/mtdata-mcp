@@ -102,3 +102,28 @@ def test_snapshot_cannot_page_past_an_unidentifiable_ticket(pending, other):
     page = _query(rows, limit=1, pending=pending)
     assert page["error_code"] == "trade_pagination_ambiguous_tickets"
     assert "next_cursor" not in page
+
+
+@pytest.mark.parametrize("new_order", [[], [1, 3], [3, 2, 1], [1, 3, 2], [2, 3]])
+def test_priority_pages_require_the_same_tickets_through_the_boundary(new_order):
+    def ranked(order, **options):
+        rows = [{"ticket": ticket, "profit": -i} for i, ticket in enumerate(order)]
+        return _query(rows, limit=2, close_priority="profit_first", **options)
+
+    cursor = ranked([1, 2, 3])["next_cursor"]
+    result = ranked(new_order, cursor=cursor)
+    assert result["error_code"] == "trade_query_priority_changed"
+    assert "without cursor" in result["remediation"]
+
+
+def test_priority_prefix_covers_all_previous_pages_and_allows_price_changes():
+    def page(profits, **options):
+        rows = [{"ticket": i, "profit": profit} for i, profit in enumerate(profits, 1)]
+        return _query(rows, limit=1, close_priority="loss_first", **options)
+
+    first = page([-5, -4, -3])
+    second = page([-6, -5, -2], cursor=first["next_cursor"])
+    last = page([-7, -6, -1], cursor=second["next_cursor"])
+    assert [p["items"][0]["ticket"] for p in (first, second, last)] == [1, 2, 3]
+    changed = page([-1, -6, -7], cursor=second["next_cursor"])
+    assert changed["error_code"] == "trade_query_priority_changed"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from datetime import datetime, timezone
@@ -148,6 +149,7 @@ def _encode_trade_query_cursor(
     last_milliseconds: float,
     last_ticket: int,
     issued_at: Optional[int] = None,
+    priority_prefix: Optional[str] = None,
 ) -> str:
     payload = {
         "v": 1,
@@ -156,6 +158,8 @@ def _encode_trade_query_cursor(
         "last_ticket": str(int(last_ticket)),
         "issued_at": int(time.time() if issued_at is None else issued_at),
     }
+    if priority_prefix is not None:
+        payload["priority_prefix"] = priority_prefix
     return encode_continuation_cursor(payload)
 
 
@@ -190,6 +194,7 @@ def _decode_trade_query_cursor(
         "last_milliseconds": last_milliseconds,
         "last_ticket": last_ticket,
         "issued_at": issued_at,
+        "priority_prefix": payload.get("priority_prefix"),
     }
 
 
@@ -389,6 +394,22 @@ def _append_trade_comment_metadata(
     out_df["comment_may_be_truncated"] = comment_truncation
 
 
+def _priority_prefix(frame: Any, length: int) -> str:
+    # P&L and notionals move between reads. Only membership on the already
+    # delivered side of the boundary matters, not the order within that set.
+    tickets = sorted(int(ticket) for ticket in frame["ticket"].iloc[:length])
+    data = b"".join(ticket.to_bytes(8, "big") for ticket in tickets)
+    return hashlib.blake2b(data, digest_size=16).hexdigest()
+
+
+def _priority_changed_error() -> Dict[str, Any]:
+    return build_error_payload(
+        "The open-position priority boundary changed between pages.",
+        code="trade_query_priority_changed", operation="trade_get_open",
+        remediation="Repeat trade_get_open without cursor to refresh the priority order.",
+    )
+
+
 def _trade_query_tail(
     frame: Any, time_utc: Any, state: Dict[str, Any], *, preserve_order: bool,
 ) -> Any:
@@ -396,8 +417,11 @@ def _trade_query_tail(
     if preserve_order:
         for pos, ticket in enumerate(frame["ticket"]):
             if validation._safe_int_ticket(ticket) == last_key[1]:
+                prefix = state.get("priority_prefix")
+                if prefix is not None and prefix != _priority_prefix(frame, pos + 1):
+                    return None
                 return frame.iloc[pos + 1:]
-        return frame.iloc[0:0]
+        return None
     return frame.loc[[
         idx for idx in frame.index
         if _trade_query_row_key(time_utc.at[idx], frame.at[idx, "ticket"]) < last_key
@@ -625,7 +649,11 @@ def _run_trade_query_impl(
             no_symbol_message=no_symbol_message,
             no_rows_message=no_rows_message,
         )
+        priority = getattr(request, "close_priority", None)
+        continuing_priority = cursor_state is not None and bool(priority)
         if empty_response is not None:
+            if continuing_priority and "message" in empty_response[0]:
+                return _priority_changed_error()
             return empty_response
 
         if bool(getattr(request, "profit_only", False)) and bool(
@@ -642,13 +670,13 @@ def _run_trade_query_impl(
         df = _trade_rows_to_dataframe(rows, pd_module=pd_module)
         df = _filter_trade_query_scope(df, request)
         if df.empty:
+            if continuing_priority:
+                return _priority_changed_error()
             return [{"message": no_ticket_message(request.ticket) if request.ticket else no_symbol_message(request.symbol)}]
         df = _filter_trade_query_magic(df, request)
         df = _filter_trade_query_profit(df, request, pd_module)
-        if len(df) == 0:
-            message = _trade_query_empty_filter_message(request)
-            if message is not None:
-                return [{"message": message}]
+        if df.empty:
+            return _priority_changed_error() if continuing_priority else [{"message": _trade_query_empty_filter_message(request)}]
         time_utc, time_txt = _build_trade_time_columns(
             df,
             time_source_fields=time_source_fields,
@@ -668,14 +696,11 @@ def _run_trade_query_impl(
             timezone_label=timezone_label,
         )
         out_df = _filter_trade_query_side_and_type(out_df, request)
-        priority = getattr(request, "close_priority", None)
+        if out_df.empty:
+            return _priority_changed_error() if continuing_priority else [{"message": _trade_query_empty_filter_message(request)}]
         if priority:
             ordered = _sort_close_positions(list(out_df.itertuples()), priority, gateway)
             out_df = out_df.loc[[row.Index for row in ordered]]
-        if len(out_df) == 0:
-            message = _trade_query_empty_filter_message(request)
-            if message is not None:
-                return [{"message": message}]
         detail = str(getattr(request, "detail", "compact") or "compact").strip().lower()
         if detail == "full":
             _append_trade_comment_metadata(
@@ -691,8 +716,11 @@ def _run_trade_query_impl(
             if error := _trade_page_identity_error(out_df, operation="trade_query"):
                 return error
         preserve_order = bool(priority)
-        if cursor_state is not None and not out_df.empty:
+        ranked = out_df
+        if cursor_state is not None:
             out_df = _trade_query_tail(out_df, time_utc, cursor_state, preserve_order=preserve_order)
+            if out_df is None:
+                return _priority_changed_error()
         remaining_count = len(out_df)
         out_df = _apply_trade_query_limit(
             out_df,
@@ -734,6 +762,10 @@ def _run_trade_query_impl(
                     last_milliseconds=last_ms,
                     last_ticket=last_ticket,
                     issued_at=issued_at,
+                    priority_prefix=(
+                        _priority_prefix(ranked, total_count - remaining_count + len(records))
+                        if preserve_order else None
+                    ),
                 )
                 pagination["cursor_expires_at"] = _format_datetime_second_explicit(
                     datetime.fromtimestamp(
