@@ -6,6 +6,25 @@ import numpy as np
 import pandas as pd
 
 
+def observed_volume(values: pd.Series) -> pd.Series:
+    """Keep genuine zeroes and mask unusable broker sizes without mixing units."""
+    numeric = pd.to_numeric(values, errors="coerce")
+    return numeric.where(np.isfinite(numeric) & (numeric >= 0))
+
+
+def select_bar_volume(
+    frame: pd.DataFrame, sources: tuple[str, ...], *, allow_flat_ticks: bool = False,
+) -> tuple[str | None, pd.Series | None]:
+    """Choose one volume series; all-zero real volume is an MT5 placeholder."""
+    for source in sources:
+        if source not in frame:
+            continue
+        volumes = observed_volume(frame[source])
+        if (volumes > 0).any() or (allow_flat_ticks and source == "tick_volume" and volumes.notna().any()):
+            return source, volumes
+    return None, None
+
+
 def validate_and_clean_ohlcv_frame(
     df: pd.DataFrame,
     *,

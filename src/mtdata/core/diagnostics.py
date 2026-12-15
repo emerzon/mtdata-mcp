@@ -30,6 +30,7 @@ from ..utils.mt5 import (
     resolve_public_symbol,
     symbol_price_digits_optional,
 )
+from ..utils.ohlcv import select_bar_volume
 from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
 from ..utils.stationarity import stationarity_result
 from ..utils.time import bar_close_epoch, format_datetime_utc
@@ -852,10 +853,15 @@ def outliers_detect(
             session_gap_mask = epochs.diff() > (float(expected_bar_seconds) * 1.5)
         volume_col: Optional[str] = None
         if "volume" in requested:
-            volume_col = "real_volume" if "real_volume" in frame and float(pd.to_numeric(frame["real_volume"], errors="coerce").fillna(0).sum()) > 0 else "tick_volume"
-            if volume_col not in frame:
-                return {"error": "Fetched bars do not contain volume data."}
-            data["volume"] = pd.to_numeric(frame[volume_col], errors="coerce")
+            volume_col, volumes = select_bar_volume(
+                frame, ("real_volume", "tick_volume"), allow_flat_ticks=True,
+            )
+            if volumes is None:
+                return build_error_payload(
+                    "Fetched bars do not contain usable volume data.",
+                    code="insufficient_data", operation="outliers_detect",
+                )
+            data["volume"] = volumes
         if "range" in requested:
             if not {"high", "low"}.issubset(frame.columns):
                 return {"error": "Fetched bars do not contain high and low fields."}
@@ -925,7 +931,7 @@ def outliers_detect(
                     }
                 )
                 if volume_col is not None:
-                    item["volume"] = coerce_finite_float(bar.get(volume_col))
+                    item["volume"] = coerce_finite_float(data["volume"].at[index])
             rows.append(item)
         method_value = str(method or "mad").strip().lower()
         if method_value == "zscore":

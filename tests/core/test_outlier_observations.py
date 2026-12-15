@@ -64,3 +64,17 @@ def test_gap_outlier_total_covers_the_whole_window_even_when_rows_are_limited():
         result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="volume", limit=1)
     assert result["count"] == 1
     assert result["outliers_total"] == result["session_gap_outliers"] == 3
+
+
+@pytest.mark.parametrize("bad", [np.inf, -1000])
+def test_bad_volume_cannot_choose_the_source_or_count_as_a_spike(bad):
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(30) * 3600, "close": 100,
+        "real_volume": [0] * 29 + [bad], "tick_volume": [10] * 28 + [100, -1],
+    })
+    with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
+        diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
+    ):
+        result = diagnostics.outliers_detect.__wrapped__("TEST", score_fields="volume", detail="full")
+    assert result["volume_source"] == "tick_volume"
+    assert [row["volume"] for row in result["items"]] == [100]
