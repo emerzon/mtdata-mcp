@@ -97,22 +97,16 @@ def _fetch_diagnostic_bars(
     required = {"time", "close"}
     if frame.empty or not required.issubset(frame.columns):
         return pd.DataFrame(), "Fetched bars do not contain time and close fields."
-    frame = frame.sort_values("time").drop_duplicates("time", keep="last")
-    open_epochs = pd.to_numeric(frame["time"], errors="coerce")
-    close_epochs = open_epochs.map(
-        lambda value: (
-            bar_close_epoch(float(value), str(timeframe))
-            if pd.notna(value)
-            else float("nan")
-        )
-    )
-    opened = open_epochs <= anchor.timestamp()
-    forming = bool((opened & (close_epochs > anchor.timestamp())).any())
+    frame["time"] = pd.to_numeric(frame["time"], errors="coerce")
+    frame = frame.loc[frame["time"].between(0, anchor.timestamp())]
+    frame = frame.sort_values("time", kind="stable").drop_duplicates("time", keep="last")
+    close_epochs = frame["time"].map(lambda value: bar_close_epoch(value, str(timeframe)))
+    forming = bool((close_epochs > anchor.timestamp()).any())
     forming_status = "none_detected"
     if forming:
         forming_status = "included" if include_incomplete else "excluded"
         if include_incomplete and as_of and bool(
-            (opened & (close_epochs > anchor.timestamp())
+            ((close_epochs > anchor.timestamp())
              & (close_epochs <= datetime.now(timezone.utc).timestamp())).any()
         ):
             return pd.DataFrame(), build_error_payload(
@@ -121,7 +115,13 @@ def _fetch_diagnostic_bars(
                 operation=operation,
                 remediation="Use include_incomplete=false for historical analysis.",
             )
-    frame = frame[opened if include_incomplete else close_epochs <= anchor.timestamp()]
+    if not include_incomplete:
+        frame = frame[close_epochs <= anchor.timestamp()]
+    if frame.empty:
+        return frame, build_error_payload(
+            "No usable bars are available at the requested cutoff.",
+            code="insufficient_data", operation=operation,
+        )
     frame = frame.tail(max(2, int(lookback))).reset_index(drop=True)
     frame.attrs["history_policy"] = (
         "includes_current_forming_bar" if include_incomplete else "completed_bars_only"
