@@ -5,6 +5,7 @@ from typing import Any, Dict, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..shared.schema import DenoiseSpecInput, TimeframeLiteral
+from ..utils.coercion import exact_integer
 from ..utils.utils import validate_historical_range
 
 PatternsDetailLiteral = Literal["compact", "standard", "summary", "full"]
@@ -65,6 +66,26 @@ class PatternsDetectRequest(BaseModel):
         ),
     )
     last_n_bars: Optional[int] = Field(None, ge=1)
+
+    @field_validator("symbol")
+    @classmethod
+    def _validate_symbol(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("symbol is required")
+        return value.strip()
+
+    @field_validator("lookback", "min_gap", "top_k", "last_n_bars", mode="before")
+    @classmethod
+    def _whole_count(cls, value: Any) -> Optional[int]:
+        return None if value is None else exact_integer(value)
+
+    @field_validator("min_strength", mode="before")
+    @classmethod
+    def _validate_strength(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("min_strength must be a number.")
+        return value
+
     denoise: DenoiseSpecInput = None
     config: Optional[Dict[str, Any]] = None
     engine: Optional[str] = Field(
