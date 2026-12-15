@@ -6,13 +6,15 @@ from mtdata.core.trading import context
 from mtdata.core.trading.requests import TradeSessionContextRequest
 
 
-def _session(monkeypatch, book, *, portfolio=None, detail="compact"):
+def _session(monkeypatch, book, *, portfolio=None, detail="compact", quote=None):
     monkeypatch.setattr(context, "create_trading_gateway", lambda: object())
     monkeypatch.setattr(context, "resolve_trading_symbol_request", lambda req, gateway: (req, None))
     monkeypatch.setattr(context, "trade_account_info", lambda: {
         "execution_ready": True, "margin_free": 1000., "equity": 1000., "margin": 0.,
     })
-    monkeypatch.setattr(context, "market_ticker", lambda **kw: {"usable_for_live_trading": True, "data_stale": False})
+    monkeypatch.setattr(context, "market_ticker", lambda **kw: {
+        "usable_for_live_trading": True, "data_stale": False, **(quote or {}),
+    })
     monkeypatch.setattr(context, "_trade_session_tradability", lambda symbol: {"can_open_new_positions": True})
 
     def positions(request):
@@ -110,3 +112,23 @@ def test_preconditions_require_observed_account_readiness_and_margin(override, b
     assert blocker in ready["blockers"]
     if blocker == "free_margin_unknown":
         assert ready["margin_available_positive"] is None
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+@pytest.mark.parametrize("quote, blocker", [
+    ({"bid": 10., "ask": 10.}, "quote_locked"),
+    ({"bid": 11., "ask": 10.}, "quote_spread_not_executable"),
+    ({"bid": True, "ask": 10.}, "quote_spread_not_executable"),
+    ({"timestamp_in_future": True}, "quote_future_timestamp"),
+    ({"send_path_tick_fresh": False, "send_path_freshness_error": "cached tick missing"}, "submission_tick_not_fresh"),
+])
+def test_session_retains_quote_vetoes_even_with_a_live_display_flag(monkeypatch, quote, blocker, detail):
+    result = _session(monkeypatch, {"count": 0}, quote=quote, detail=detail)
+    assert result["trade_ready"]["blockers"] == [blocker]
+    assert result["execution_preconditions_allow_open"] is False
+    assert result["quote_quality"]["status"] != "usable"
+    for section in ("quote", "quote_quality"):
+        assert result[section]["usable_for_live_trading"] is False
+        if blocker == "submission_tick_not_fresh":
+            assert result[section]["send_path_tick_fresh"] is False
+            assert result[section]["send_path_freshness_error"] == "cached tick missing"

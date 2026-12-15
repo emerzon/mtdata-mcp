@@ -11,7 +11,10 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.coercion import exact_integer, round_finite
 from ...utils.market_metadata import build_tick_freshness_context
-from ...utils.quote import QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS
+from ...utils.quote import (
+    QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS,
+    compute_spread_metrics,
+)
 from ...utils.time import format_datetime_utc
 from .._mcp_instance import mcp
 from ..market_depth import market_ticker
@@ -29,20 +32,32 @@ from .safety import account_number, assess_margin_stress
 logger = logging.getLogger(__name__)
 
 
-def _quote_readiness_blocker(quote: Dict[str, Any]) -> str:
+def _quote_readiness_blocker(quote: Dict[str, Any]) -> Optional[str]:
+    if quote.get("timestamp_in_future") is True:
+        return "quote_future_timestamp"
     if quote.get("data_stale") is True or quote.get("freshness_state") == "stale":
         return "quote_stale"
+    if quote.get("send_path_tick_fresh") is False or (
+        quote.get("usable_for_live_trading_basis") == "submission_tick_freshness_required"
+    ):
+        return "submission_tick_not_fresh"
     spread_quality = str(quote.get("spread_quality") or "").strip().lower()
+    if "bid" in quote or "ask" in quote:
+        spread = compute_spread_metrics(quote.get("bid"), quote.get("ask"))
+        if spread["spread_valid"] is not True:
+            spread_quality = spread["spread_quality"]
     if spread_quality == "locked":
         return "quote_locked"
-    if spread_quality and spread_quality != "two_sided":
+    if quote.get("spread_valid") is False or (spread_quality and spread_quality != "two_sided"):
         return "quote_spread_not_executable"
     if (
-        isinstance(quote.get("quote_source_conflict"), dict)
+        (isinstance(quote.get("quote_source_conflict"), dict) and quote.get("usable_for_live_trading") is False)
         or quote.get("usable_for_live_trading_basis")
         == QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS
     ):
         return "quote_source_conflict"
+    if quote.get("usable_for_live_trading") is True:
+        return None
     return (
         "quote_not_live"
         if quote.get("usable_for_live_trading") is False
@@ -274,10 +289,8 @@ def _build_trade_ready(
 
     if not isinstance(quote, dict) or quote.get("error") not in (None, ""):
         blockers.append("quote_unavailable")
-    elif quote.get("usable_for_live_trading") is not True:
-        blockers.append(_quote_readiness_blocker(quote))
-    elif quote.get("data_stale") is True:
-        blockers.append("quote_stale")
+    elif quote_blocker := _quote_readiness_blocker(quote):
+        blockers.append(quote_blocker)
     elif quote.get("data_stale") is not False:
         blockers.append("quote_freshness_unknown")
 
@@ -379,19 +392,21 @@ def _build_quote_quality(quote: Any) -> Dict[str, Any]:
             "warning": "quote_unavailable",
         }
     age_seconds = quote.get("data_age_seconds")
-    stale = bool(quote.get("data_stale"))
-    execution_usable = quote.get("usable_for_live_trading") is True
+    blocker = _quote_readiness_blocker(quote)
+    stale = quote.get("data_stale") is True or blocker in {"quote_stale", "quote_future_timestamp"}
+    execution_usable = blocker is None
     freshness_state = str(quote.get("freshness_state") or "").strip().lower()
-    freshness_live = freshness_state == "live" or (
-        not freshness_state and execution_usable
+    freshness_live = not stale and (
+        freshness_state == "live" or (not freshness_state and execution_usable)
     )
     freshness_status = "stale" if stale else "live" if freshness_live else "recent"
     if execution_usable:
         status = "usable"
     else:
-        blocker = _quote_readiness_blocker(quote)
         status = {
             "quote_stale": "stale",
+            "quote_future_timestamp": "future_timestamp",
+            "submission_tick_not_fresh": "submission_tick_not_fresh",
             "quote_locked": "locked",
             "quote_source_conflict": "source_conflict",
             "quote_spread_not_executable": "invalid_spread",
@@ -401,6 +416,7 @@ def _build_quote_quality(quote: Any) -> Dict[str, Any]:
         "freshness_status": freshness_status,
         "freshness_is_live": freshness_live,
         "data_stale": stale,
+        "usable_for_live_trading": execution_usable,
     }
     if age_seconds not in (None, ""):
         out["age_seconds"] = age_seconds
@@ -409,8 +425,9 @@ def _build_quote_quality(quote: Any) -> Dict[str, Any]:
         "freshness_state",
         "spread_quality",
         "spread_valid",
-        "usable_for_live_trading",
         "usable_for_live_trading_basis",
+        "send_path_tick_fresh",
+        "send_path_freshness_error",
         "live_max_age_seconds",
         "timestamp_ahead_of_wall_clock",
         "timestamp_in_future",
@@ -434,6 +451,8 @@ def _age_session_quote(quote: Any, *, symbol: str, observed_at: datetime, assemb
     """Age an acquired quote at assembly without upgrading an earlier veto."""
     if not isinstance(quote, dict) or quote.get("error"):
         return quote
+    if quote.get("usable_for_live_trading") is True and _quote_readiness_blocker(quote):
+        quote = {**quote, "usable_for_live_trading": False}
     epoch = quote.get("time_epoch")
     if epoch is None:
         text = quote.get("quote_as_of") or quote.get("quote_time") or quote.get("time")
@@ -592,6 +611,8 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
                     "freshness_state",
                     "usable_for_live_trading",
                     "usable_for_live_trading_basis",
+                    "send_path_tick_fresh",
+                    "send_path_freshness_error",
                     "live_max_age_seconds",
                     "timestamp_ahead_of_wall_clock",
                     "timestamp_in_future",
