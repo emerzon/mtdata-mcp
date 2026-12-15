@@ -5,6 +5,7 @@ import pytest
 from mtdata.utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
+    parse_book_level,
     quote_spread_bps,
     resolve_quote_tick,
 )
@@ -16,6 +17,13 @@ def test_spread_and_readiness_require_observed_positive_prices(bid):
     assert not result["usable_for_live_trading"]
     assert quote_spread_bps(bid, 2) is None
     assert compute_spread_metrics(bid, 2)["mid"] is None
+
+
+@pytest.mark.parametrize("field", ["type", "price", "volume", "volume_dbl"])
+def test_book_flags_cannot_supply_missing_depth_evidence(field):
+    row = {"type": 1, "price": 1.1, "volume": 0, "volume_dbl": 0.25}
+    assert parse_book_level(row) == (1, 1.1, 0, 0.25)
+    assert parse_book_level({**row, field: True}) is None
 
 
 @pytest.mark.parametrize("delta", [-1, 1])

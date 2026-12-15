@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from numbers import Real
 from typing import Any, Dict, Literal, Optional
 
+from .coercion import exact_integer
 from .freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS, standard_weekend_window
 from .market_metadata import (
     TICK_FUTURE_TOLERANCE_SECONDS,
@@ -273,21 +274,22 @@ def parse_book_level(level: Any) -> Optional[tuple[int, float, float, float]]:
     real = tick_value(level, "volume_real")
     if real is None:
         real = tick_value(level, "volume_dbl")
+    fields = (tick_value(level, "price"), tick_value(level, "volume"), real)
+    if any(isinstance(value, bool) or not isinstance(value, (Real, Decimal, str)) for value in fields):
+        return None
     try:
-        kind = float(tick_value(level, "type"))
-        price = float(tick_value(level, "price"))
-        volume = float(tick_value(level, "volume"))
-        volume_real = float(real)
+        kind = exact_integer(tick_value(level, "type"))
+        price, volume, volume_real = map(float, fields)
     except (TypeError, ValueError, OverflowError):
         return None
-    if not kind.is_integer() or not all(map(math.isfinite, (price, volume, volume_real))):
+    if not all(map(math.isfinite, (price, volume, volume_real))):
         return None
     if min(volume, volume_real) < 0 or max(volume, volume_real) == 0:
         return None
     # Market orders may carry a zero price; resting orders need a price.
     if price < 0 or (price == 0 and kind not in (3, 4)):
         return None
-    return int(kind), price, volume, volume_real
+    return kind, price, volume, volume_real
 
 
 def positive_quote_value(value: Any) -> Optional[float]:
