@@ -2373,7 +2373,8 @@ def run_report_generate(  # noqa: C901
                         )
                     forecast_summary.update(first=first, last=nums[-1], terminal_value=nums[-1])
                     if any(fc.get(key) is not None for key in (
-                        "forecast_price", "forecast_return", "forecast_series", "forecast",
+                        "forecast_price", "forecast_return", "forecast_target", "forecast_volatility",
+                        "forecast_series", "forecast", "values", "predictions",
                     )) and fc.get("forecast_summary_mode") != "scalar_volatility_estimate":
                         forecast_summary.update(horizon=len(nums), min=min(nums), max=max(nums))
                     elif fc.get("horizon") is not None:

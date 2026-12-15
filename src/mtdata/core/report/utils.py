@@ -8,11 +8,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_direction_blocked,
-    matches_forecast_horizon,
     observed_volatility,
 )
 from ...forecast.observations import (
     aligned_forecast_steps,
+    forecast_observation_path,
     forecast_price_interval,
     forecast_price_path,
 )
@@ -189,8 +189,17 @@ _REPORT_FORECAST_FIELDS = (
     "forecast_summary",
     "forecast_price",
     "forecast_return",
+    "forecast_target",
+    "forecast_volatility",
+    "target",
+    "target_quantity",
+    "target_units",
+    "return_unit",
     "forecast_series",
+    "values",
+    "predictions",
     "forecast_time",
+    "forecast_epoch",
     "lower_price",
     "upper_price",
     "trend",
@@ -242,44 +251,46 @@ _REPORT_FORECAST_FIELDS = (
 
 def extract_report_forecast_values(payload: Any) -> List[float]:
     """Read one complete series without shifting steps around missing values."""
-    if not isinstance(payload, dict) or payload.get("success") is False or payload.get("error"):
+    if not isinstance(payload, dict) or payload.get("success", True) is not True or payload.get("error"):
         return []
-    if payload.get("status") in ("failed", "error", "partial"):
+    if payload.get("status") in ("failed", "error", "partial", "omitted") or payload.get("truncated"):
         return []
-    series_keys = ("forecast_price", "forecast_return", "forecast_series", "forecast")
-    row_keys = ("value", "forecast_price", "forecast_return", "price", "return", "volatility",
-                "volatility_per_bar", "volatility_horizon")
-    if payload.get("quantity") == "return":
-        series_keys = ("forecast_return", "forecast_price", "forecast_series", "forecast")
-        row_keys = ("return", "forecast_return", "value")
-    key = next((name for name in series_keys if payload.get(name) is not None), None)
-    if key is None:
+    quantity = payload.get("quantity")
+    if quantity is None:
+        quantity = "price"
+        if "forecast_target" in payload:
+            quantity = "custom"
+        elif "forecast_return" in payload and "forecast_price" not in payload:
+            quantity = "return"
+    series_keys = (
+        "forecast_price", "forecast_return", "forecast_target", "forecast_volatility",
+        "forecast_series", "forecast", "values", "predictions",
+    )
+    if payload.get("forecast_summary_mode") == "scalar_volatility_estimate":
+        rows = payload.get("forecast")
+        if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
+            payload = {**payload, **rows[0]}
+    elif any(key in payload for key in series_keys):
+        # Older one-step reports stored a single numeric point directly.
+        normalized = dict(payload)
+        for key in series_keys:
+            if key in payload and not isinstance(payload[key], list):
+                normalized[key] = [payload[key]]
+        if quantity == "price":
+            return forecast_price_path(normalized)
+        return forecast_observation_path(normalized, quantity=str(quantity))
+    if payload.get("quantity") in (None, "volatility"):
         for name in ("volatility_per_bar", "volatility_annualized", "volatility_horizon",
                      "volatility_horizon_annualized"):
             if payload.get(name) is not None:
                 value = _report_number(payload[name])
                 return [value] if value is not None and value >= 0 else []
-        summary = payload.get("forecast_summary")
-        if not isinstance(summary, dict):
-            return []
-        rows = [summary.get("first"), summary.get("last")]
-    else:
-        raw = payload[key]
-        rows = raw if isinstance(raw, list) else [raw]
-        if payload.get("forecast_summary_mode") != "scalar_volatility_estimate":
-            if not matches_forecast_horizon(payload, len(rows)):
-                return []
-        if not aligned_forecast_steps(payload, len(rows), payload.get("forecast", rows)):
-            return []
-    values = []
-    for row in rows:
-        if isinstance(row, dict):
-            row = next((row[k] for k in row_keys if k in row), None)
-        number = _report_number(row)
-        if number is None:
-            return []
-        values.append(number)
-    return values
+    summary = payload.get("forecast_summary")
+    if not isinstance(summary, dict):
+        return []
+    return forecast_observation_path(
+        {"forecast": [summary.get("first"), summary.get("last")]}, quantity=str(quantity),
+    )
 
 
 def _has_row_bounds(rows: Any) -> bool:

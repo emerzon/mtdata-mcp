@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from ..utils.coercion import exact_integer
+from ..utils.coercion import exact_integer, finite_real
 from ..utils.quote import positive_quote_value
 from ..utils.time import parse_iso_utc
 from .forecast_validation import finite_forecast_array, matches_forecast_horizon
@@ -30,22 +30,24 @@ def forecast_timestamp(value: Any) -> datetime | None:
         return None
 
 
-def aligned_forecast_steps(payload: dict[str, Any], steps: int, rows: Any = None) -> bool:
+def aligned_forecast_steps(payload: dict[str, Any], steps: int, rows: Any = None, *other_rows: Any) -> bool:
     """Require each supplied clock to identify the same increasing target instants."""
     if steps <= 0:
         return False
     clocks = [payload[key] for key in ("forecast_time", "forecast_epoch") if key in payload]
-    if isinstance(rows, list) and any(isinstance(row, dict) for row in rows):
-        if len(rows) != steps or not all(isinstance(row, dict) for row in rows):
+    for series in (rows, *other_rows):
+        if not isinstance(series, list) or not any(isinstance(row, dict) for row in series):
+            continue
+        if len(series) != steps or not all(isinstance(row, dict) for row in series):
             return False
         try:
-            if any(exact_integer(row.get("step", i)) != i for i, row in enumerate(rows, 1)):
+            if any(exact_integer(row.get("step", i)) != i for i, row in enumerate(series, 1)):
                 return False
         except ValueError:
             return False
         for key in ("time", "time_epoch"):
-            if any(key in row for row in rows):
-                clocks.append([row.get(key) for row in rows])
+            if any(key in row for row in series):
+                clocks.append([row.get(key) for row in series])
     expected = None
     for clock in clocks:
         if not isinstance(clock, list) or len(clock) != steps:
@@ -61,41 +63,56 @@ def aligned_forecast_steps(payload: dict[str, Any], steps: int, rows: Any = None
 
 def forecast_price_path(payload: Any, *, horizon: int | None = None) -> list[float]:
     """Resolve one complete, chronological price path without choosing between conflicting copies."""
+    if not isinstance(payload, dict) or payload.get("quantity") not in (None, "price"):
+        return []
+    return forecast_observation_path(payload, quantity="price", horizon=horizon)
+
+
+_PATH_FIELDS = {
+    "price": ("forecast_price", "price"),
+    "return": ("forecast_return", "return"),
+    "custom": ("forecast_target", "target"),
+    "volatility": ("forecast_volatility", "volatility"),
+}
+
+
+def forecast_observation_path(payload: dict[str, Any], *, quantity: str, horizon: int | None = None) -> list[float]:
+    """Reconcile copies of the requested quantity; reconstructed prices are distinct from returns."""
     if (
-        not isinstance(payload, dict) or payload.get("error") or payload.get("success", True) is not True
+        payload.get("error") or payload.get("success", True) is not True
         or payload.get("status") in ("partial", "failed", "error", "omitted")
-        or payload.get("truncated") or payload.get("quantity") not in (None, "price")
+        or payload.get("truncated") or quantity not in _PATH_FIELDS
     ):
         return []
-    prices = []
-    for key in ("forecast_price", "forecast", "forecast_series", "values", "predictions"):
-        if key not in payload:
-            continue
-        rows = payload[key]
-        if not isinstance(rows, list) or not rows:
-            return []
-        if horizon is None:
-            horizon = len(rows)
-        if len(rows) != horizon or not matches_forecast_horizon(payload, horizon):
-            return []
-        if not aligned_forecast_steps(payload, horizon, rows):
-            return []
+    primary, field = _PATH_FIELDS[quantity]
+    keys = (primary, "forecast", "forecast_series", "values", "predictions")
+    copies = [payload[key] for key in keys if key in payload]
+    if not copies or not all(isinstance(rows, list) and rows for rows in copies):
+        return []
+    steps = len(copies[0]) if horizon is None else horizon
+    if any(len(rows) != steps for rows in copies) or not matches_forecast_horizon(payload, steps):
+        return []
+    if not aligned_forecast_steps(payload, steps, *copies):
+        return []
+    read = positive_quote_value if quantity == "price" else finite_real
+    path = []
+    for rows in copies:
         series = []
         for row in rows:
             if isinstance(row, dict):
-                values = [positive_quote_value(row[k]) for k in ("value", "price", "forecast_price") if k in row]
+                values = [read(row[k]) for k in ("value", field, primary) if k in row]
                 if not values or any(v != values[0] for v in values):
                     return []
                 value = values[0]
             else:
-                value = positive_quote_value(row)
-            if value is None:
+                value = read(row)
+            if value is None or (quantity == "volatility" and value < 0):
                 return []
             series.append(value)
-        if prices and prices != series:
+        if path and path != series:
             return []
-        prices = series
-    return prices
+        path = series
+    return path
 
 
 def forecast_price_interval(payload: dict[str, Any], prices: list[float]) -> tuple[float, float] | None:

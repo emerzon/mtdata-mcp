@@ -209,6 +209,38 @@ def test_report_uses_the_requested_return_quantity_and_preserves_scalar_volatili
     }) == [0.01]
 
 
+@pytest.mark.parametrize("extra", [
+    {"forecast": [1, 3]}, {"forecast_series": [1]}, {"predictions": [1, False]},
+    {"forecast": [{"price": 1, "value": 2}, {"value": 2}]},
+    {"forecast": [{"price": 1, "time": 1}, {"price": 2, "time": 2}],
+     "forecast_series": [{"price": 1, "time": 2}, {"price": 2, "time": 3}]},
+    {"forecast_price": [1, 0]}, {"forecast_price": [-1, 2]}, {"truncated": True},
+])
+def test_reports_reject_conflicting_or_nonpositive_prices_across_all_copies(extra):
+    result = adapt_forecast_payload_for_report({"forecast_price": [1, 2], "horizon": 2, **extra})
+    assert "error" in result
+    assert "forecast_price" not in result
+
+
+def test_report_quantity_does_not_substitute_reconstructed_prices_for_returns():
+    payload = {"quantity": "return", "forecast_price": [100, 101], "horizon": 2}
+    assert extract_report_forecast_values(payload) == []
+    payload.update(forecast_return=[0, -0.1], forecast=[{"return": 0, "price": 100}, {"return": -0.1, "price": 101}])
+    assert extract_report_forecast_values(payload) == [0, -0.1]
+    payload["forecast_return"][1] = 0.1
+    assert not extract_report_forecast_values(payload)
+
+
+def test_custom_forecast_keeps_signed_target_and_units_after_report_adaptation():
+    payload = {
+        "quantity": "custom", "forecast_target": [-0.2, 0], "forecast": [{"value": -0.2}, {"value": 0}],
+        "target_units": "percent_change", "horizon": 2,
+    }
+    adapted = adapt_forecast_payload_for_report(payload)
+    assert adapted["target_units"] == "percent_change"
+    assert extract_report_forecast_values(adapted) == [-0.2, 0]
+
+
 def _advanced_intervals(monkeypatch, params, forecast=None):
     sections = {"backtest": {"best_method": {"method": "theta"}}, "forecast": forecast}
     monkeypatch.setattr(advanced, "template_basic", lambda *args: {"sections": sections})
