@@ -194,9 +194,11 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
                 method=method,
                 horizon=candidate.horizon,
                 lookback=model_lookback,
+                as_of=format_epoch_utc(bar_close_epoch(history["time"].iloc[-1], timeframe)),
                 params=params,
                 quantity="price",
                 prefetched_df=history,
+                model_cache="ephemeral",
             )
             if result.get("error") or result.get("success") is False:
                 error_payload = result

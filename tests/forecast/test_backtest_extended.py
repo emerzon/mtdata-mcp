@@ -268,14 +268,14 @@ class TestForecastBacktest:
         )
         assert captured == [
             {
-                "as_of": _format_time_minimal(float(df["time"].iloc[474])),
+                "as_of": _format_time_minimal(float(df["time"].iloc[474]) + 3600),
                 "prefetched_len": 475,
                 "prefetched_last_time": float(df["time"].iloc[474]),
                 "shares_source_memory": True,
                 "model_cache": "ephemeral",
             },
             {
-                "as_of": _format_time_minimal(float(df["time"].iloc[487])),
+                "as_of": _format_time_minimal(float(df["time"].iloc[487]) + 3600),
                 "prefetched_len": 488,
                 "prefetched_last_time": float(df["time"].iloc[487]),
                 "shares_source_memory": True,

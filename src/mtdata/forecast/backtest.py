@@ -3263,7 +3263,7 @@ def forecast_backtest(  # noqa: C901
                             method=method,  # type: ignore[arg-type]
                             horizon=int(horizon),
                             lookback=model_lookback,
-                            as_of=anchor_time,
+                            as_of=anchor_cutoff,
                             params=pm,
                             quantity=quantity,  # type: ignore[arg-type]
                             denoise=_dn_used,

@@ -14,6 +14,21 @@ def _frame():
     return pd.DataFrame({"time": 1_700_000_000 + np.arange(600) * 3600, "open": close, "high": close + 1, "low": close - 1, "close": close})
 
 
+def test_walk_forward_fits_are_isolated_at_the_completed_anchor(monkeypatch):
+    frame = _frame().head(35)
+    execute = Mock(return_value={"expected_return": 0.01})
+    monkeypatch.setattr("mtdata.forecast.forecast.execute_forecast", execute)
+    candidate = StrategyCandidate(
+        id="rolling", type="forecast_threshold", method="naive", params={"lookback": 30},
+    )
+    signal = _forecast_signal(frame, candidate, "EURUSD", "H1")
+    assert signal.notna().sum() == execute.call_count == 4
+    for call in execute.call_args_list:
+        window = call.kwargs["prefetched_df"]
+        assert pd.Timestamp(call.kwargs["as_of"]).timestamp() == window["time"].iloc[-1] + 3600
+        assert call.kwargs["model_cache"] == "ephemeral"
+
+
 @pytest.mark.parametrize("method,params,match", [
     ("no_such_model", {"lookback": 30}, "Unknown method"),
     ("theta", {"alpha": .3}, "alpha"),
