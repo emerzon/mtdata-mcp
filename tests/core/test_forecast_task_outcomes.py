@@ -142,3 +142,37 @@ def test_task_state_requires_both_artifact_and_metadata(monkeypatch, tmp_path, m
     state = tasks._model_store_state_payload(handle)
     assert state["model_store_status"] == "missing"
     assert state["model_stored"] is False
+
+
+def _train(manager, status):
+    task = _task("fast", status)
+    task.progress = None
+    task.error = "training failed" if status == "failed" else None
+    task.result = SimpleNamespace(model_id="mlf_rf/TEST_H1/id") if status == "completed" else None
+    manager.submit_forecast_request.return_value = ("fast", False)
+    manager.get_status.return_value = task if status else None
+    with (
+        patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
+        patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
+    ):
+        return unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="mlf_rf"))
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+def test_background_training_preserves_immediate_terminal_outcome(manager, monkeypatch, status):
+    store = Mock()
+    store.describe_model.return_value = {"file_count": 2, "expired": False}
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    result = _train(manager, status)
+    assert result["status"] == status and result["success"] is (status == "completed")
+    assert "process_lifetime_warning" not in result and "queued" not in result.get("message", "")
+    if status == "completed":
+        assert "can reuse" in result["message"]
+    else:
+        assert result["error_code"] == f"forecast_training_{status}"
+    manager.wait_for_status.assert_not_called()
+
+
+def test_existing_running_training_is_not_reported_as_newly_queued(manager):
+    assert "Existing training task running" in _train(manager, "running")["message"]
+    assert _train(manager, None)["error_code"] == "forecast_task_not_found"

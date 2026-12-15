@@ -939,7 +939,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             )
 
         tm = _get_task_manager()
-        task_id, _ = tm.submit_forecast_request(
+        task_id, submitted = tm.submit_forecast_request(
             symbol=request.symbol,
             timeframe=request.timeframe,
             method_name=resolved_method,
@@ -952,27 +952,17 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             quantity=request.quantity,
         )
         task = tm.get_status(task_id)
-        if request.wait:
-            while task is None or task.status not in {"completed", "failed", "cancelled"}:
-                task = tm.wait_for_status(task_id, timeout_seconds=30.0)
-                if task is None:
-                    return build_error_payload(
-                        f"Training task '{task_id}' was not found after submission.",
-                        code="forecast_task_not_found",
-                        operation="forecast_train",
-                    )
+        terminal = {"completed", "failed", "cancelled"}
+        while request.wait and (task is None or task.status not in terminal):
+            task = tm.wait_for_status(task_id, timeout_seconds=30.0)
+            if task is None:
+                break
         if task is None:
-            payload = {
-                "success": True,
-                "task_id": task_id,
-                "status": "pending",
-                "method": resolved_method,
-                "data_scope": f"{request.symbol}_{request.timeframe}",
-                "training_window": request.training_window(),
-            }
-            if resolved_method != request.method:
-                payload["requested_method"] = request.method
-            return payload
+            return build_error_payload(
+                f"Training task '{task_id}' was not found after submission.",
+                code="forecast_task_not_found", operation="forecast_train",
+                details={"task_id": task_id},
+            )
         payload = _task_status_payload(
             task,
             detail="compact",
@@ -983,10 +973,13 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             payload["requested_method"] = request.method
         if request.wait:
             payload["foreground_wait"] = True
+        if task.status in terminal:
             _mark_terminal_task_failure(payload, task)
             return payload
+        state = "running" if task.status == "running" else "queued"
+        prefix = "Training task" if submitted else "Existing training task"
         payload["message"] = (
-            "Training task queued. Poll forecast_task_status or use forecast_task_wait "
+            f"{prefix} {state}. Poll forecast_task_status or use forecast_task_wait "
             "to observe completion from the same long-lived process."
         )
         payload["process_lifetime_warning"] = (
