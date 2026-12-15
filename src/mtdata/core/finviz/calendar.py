@@ -1154,8 +1154,14 @@ def _apply_finviz_calendar_empty_hint(
 def _calendar_item_instant_utc(item: Any) -> Optional[datetime]:
     if not isinstance(item, dict):
         return None
+    precision = item.get("event_time_precision")
+    if precision in {"date_only", "session_bucket"}:
+        return None
     for field in ("scheduled_at", "date", "earnings_date", "ex_dividend_date"):
-        parsed = _parse_finviz_calendar_time(item.get(field))
+        value = item.get(field)
+        if precision != "exact" and parse_finviz_date_only_token(value) is not None:
+            continue
+        parsed = _parse_finviz_calendar_time(value)
         if parsed is not None:
             return parsed.astimezone(timezone.utc)
     return None
@@ -1355,6 +1361,11 @@ def _normalize_finviz_calendar_payload(
                 normalized_items,
                 out,
             )
+        normalized_items = _filter_finviz_calendar_items_by_instant(
+            normalized_items,
+            start_instant=start_instant,
+            end_instant=end_instant,
+        )
         if country_code_filter:
             unclassified_items = [
                 item
@@ -1430,11 +1441,6 @@ def _normalize_finviz_calendar_payload(
             normalized_items.sort(
                 key=lambda item: str(item.get("date") or item.get("earnings_date") or "")
             )
-        normalized_items = _filter_finviz_calendar_items_by_instant(
-            normalized_items,
-            start_instant=start_instant,
-            end_instant=end_instant,
-        )
         filtered_total = len(normalized_items)
         if source_is_unpaged:
             page_value = max(1, int(page or 1))

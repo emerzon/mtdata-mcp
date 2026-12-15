@@ -1,4 +1,9 @@
-from mtdata.core.finviz.calendar import run_finviz_calendar
+from datetime import datetime, timezone
+
+from mtdata.core.finviz.calendar import (
+    _filter_finviz_calendar_items_by_instant,
+    run_finviz_calendar,
+)
 from mtdata.services.finviz.api import get_economic_calendar
 
 
@@ -37,3 +42,17 @@ def test_economic_date_filter_and_order_use_new_york_day_and_absolute_instant(mo
     result = get_economic_calendar(date_from="2026-01-05", date_to="2026-01-05")
     assert [row["event"] for row in result["items"]] == ["Date token", "Evening", "Later", "Conflict"]
     assert result["items"][-1]["date"] is None
+
+
+def test_timestamp_filter_does_not_invent_midnight_for_date_or_session_buckets():
+    midnight = {"scheduled_at": "2026-01-06T00:00:00Z", "event_time_precision": "exact"}
+    rows = [
+        {"scheduled_at": "2026-01-06", "event_time_precision": "date_only"},
+        {"earnings_date": "2026-01-06", "event_time_precision": "session_bucket"},
+        {"ex_dividend_date": "2026-01-06"},
+        midnight,
+    ]
+    assert _filter_finviz_calendar_items_by_instant(
+        rows, start_instant=datetime(2026, 1, 6, tzinfo=timezone.utc),
+        end_instant=datetime(2026, 1, 6, 6, tzinfo=timezone.utc),
+    ) == [midnight]
