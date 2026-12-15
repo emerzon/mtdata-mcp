@@ -129,3 +129,16 @@ def test_cleanup_does_not_delete_model_changed_after_selection(monkeypatch, tmp_
     assert result["deleted"] == 1
     assert [h.model_id for h in store.list_models(include_expired=True)] == [handle.model_id]
     assert store.load_bytes(handle.model_id) == (b"old" if update == "renew" else b"new")
+
+
+@pytest.mark.parametrize("missing", ["model.bin", "metadata.json"])
+def test_task_state_requires_both_artifact_and_metadata(monkeypatch, tmp_path, missing):
+    from mtdata.forecast.model_store import ModelStore
+
+    store = ModelStore(root=str(tmp_path))
+    monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
+    handle = store.save("m", "s", "p", b"model")
+    (tmp_path / handle.model_id / missing).unlink()
+    state = tasks._model_store_state_payload(handle)
+    assert state["model_store_status"] == "missing"
+    assert state["model_stored"] is False

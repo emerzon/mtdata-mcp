@@ -526,6 +526,11 @@ def _model_store_state_payload(
     try:
         store = _get_model_store()
         info = store.describe_model(handle)
+    except FileNotFoundError:
+        out = {"model_store_status": "missing"}
+        if detail == "full":
+            out.update(model_stored=False, artifact_state="missing")
+        return out
     except Exception as exc:
         logger.warning(
             "Model store state lookup failed for %s: %s",

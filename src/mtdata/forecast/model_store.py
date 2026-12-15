@@ -418,9 +418,11 @@ class ModelStore:
         """Return operational metadata for a stored model handle."""
         model_dir = self._model_dir(handle.method, handle.data_scope, handle.params_hash)
         with self._lock:
+            if not (model_dir / "model.bin").is_file() or not (model_dir / "metadata.json").is_file():
+                raise FileNotFoundError(f"Incomplete or missing model {handle.model_id}")
             meta = self._read_raw_meta(model_dir)
             if not meta:
-                raise FileNotFoundError(f"Missing model metadata for {handle.model_id}")
+                raise ValueError(f"Unreadable model metadata for {handle.model_id}")
             created_at, last_used = self._usage_times(meta)
             size_bytes = 0
             file_count = 0
