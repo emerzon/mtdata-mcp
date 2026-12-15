@@ -27,3 +27,14 @@ def test_boolean_and_numeric_parameters_are_distinct(spec, match):
 def test_ichimoku_boolean_tokens(value):
     parsed = indicators._parse_ti_specs(f"ichimoku(include_chikou={value})")
     assert parsed[0][2]["include_chikou"] is (value.lower() == "true")
+
+
+@pytest.mark.parametrize("spec", [
+    "rsi(close=100)", "rsi(kwargs=10)", "bop(open_=10)", "obv(volume=10)",
+    "sma(length=2,length=3)", "ema(period=5,length=7)", "stoch(k=14,window=7)",
+])
+def test_explicit_parameters_cannot_replace_candle_inputs_or_repeat_keys(spec):
+    frame = pd.DataFrame({"close": np.arange(100)})
+    with pytest.raises(ValueError, match="does not accept parameter|more than once"):
+        indicators._apply_ta_indicators(frame, f"sma(3),{spec}")
+    assert list(frame.columns) == ["close"]

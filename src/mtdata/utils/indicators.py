@@ -65,17 +65,12 @@ def _canonicalize_ta_period_kwargs(
     kwargs: Dict[str, Any],
 ) -> Dict[str, Any]:
     out = dict(kwargs)
-    alias_value = None
+    canonical = "k" if _normalize_ta_indicator_name(indicator) == "stoch" else "length"
     for key in _TA_LENGTH_ALIASES:
         if key in out:
-            alias_value = out.pop(key)
-            break
-    if alias_value is None:
-        return out
-    if _normalize_ta_indicator_name(indicator) == "stoch":
-        out.setdefault("k", alias_value)
-    else:
-        out.setdefault("length", alias_value)
+            if canonical in out:
+                raise ValueError(f"Indicator '{indicator}' specifies '{canonical}' more than once.")
+            out[canonical] = out.pop(key)
     return out
 
 
@@ -234,7 +229,7 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
             seen.add(name)
             params: List[Dict[str, Any]] = []
             for p in sig.parameters.values():
-                if p.name in {"open", "high", "low", "close", "volume"}:
+                if p.name in _INDICATOR_SERIES_NAMES:
                     continue
                 if p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
                     continue
@@ -384,6 +379,8 @@ def _parse_ti_specs(spec: str) -> List[Tuple[str, List[Any], Dict[str, Any]]]:
                         raise ValueError(
                             f"Indicator parameter name must not be empty in {part!r}."
                         )
+                    if k in kwargs:
+                        raise ValueError(f"Indicator '{name}' specifies '{k}' more than once.")
                     kwargs[k] = _parse_ti_value(v)
                 else:
                     args.append(_parse_ti_value(tok))
@@ -620,21 +617,6 @@ def _prepare_ta_indicator_parameters(
 
     params = dict(inspect.signature(func).parameters)
     explicit = _canonicalize_ta_period_kwargs(lname, kwargs)
-    unknown = sorted(key for key in explicit if key not in params)
-    if unknown:
-        accepted = sorted(
-            name
-            for name, parameter in params.items()
-            if name not in _INDICATOR_SERIES_NAMES
-            and parameter.kind
-            not in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)
-        )
-        accepted_text = ", ".join(accepted) or "no named parameters"
-        raise ValueError(
-            f"Indicator '{lname}' does not accept parameter(s): "
-            f"{', '.join(unknown)}. Accepted named parameters: {accepted_text}."
-        )
-
     ordered_names = [
         name
         for name, parameter in params.items()
@@ -642,6 +624,14 @@ def _prepare_ta_indicator_parameters(
         and parameter.kind
         not in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)
     ]
+    unknown = sorted(set(explicit) - set(ordered_names))
+    if unknown:
+        accepted_text = ", ".join(sorted(ordered_names)) or "no named parameters"
+        raise ValueError(
+            f"Indicator '{lname}' does not accept parameter(s): "
+            f"{', '.join(unknown)}. Accepted named parameters: {accepted_text}."
+        )
+
     remaining_names = [name for name in ordered_names if name not in explicit]
     if len(args) > len(remaining_names):
         raise ValueError(

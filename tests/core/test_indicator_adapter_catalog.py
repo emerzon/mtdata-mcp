@@ -11,6 +11,7 @@ from mtdata.utils.indicators import _apply_ta_indicators, list_ta_indicators
 def test_catalog_describes_effective_adapter(detailed):
     catalog = {item["name"]: item for item in list_ta_indicators(detailed=detailed)}
     assert catalog["vwap"]["params"] == []
+    assert "open_" not in {p["name"] for p in catalog["bop"]["params"]}
     assert "broker-server calendar day" in catalog["vwap"]["description"]
     chikou = next(p for p in catalog["ichimoku"]["params"] if p["name"] == "include_chikou")
     assert chikou["default"] is False
