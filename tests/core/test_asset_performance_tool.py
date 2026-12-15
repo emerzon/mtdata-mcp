@@ -326,3 +326,20 @@ def test_non_forex_count_excludes_other_pairs_and_unranked_rows(monkeypatch):
     )
     result = _unwrap(asset_performance)(symbol="EURUSD", rank_by="day", detail="full")
     assert result["meta"]["stats"]["filtered_non_forex"] == 1
+
+
+def test_explicit_percentage_fields_override_fraction_aliases_without_rescaling(monkeypatch):
+    monkeypatch.setattr(
+        "mtdata.core.finviz.markets.get_crypto_performance",
+        lambda: {"success": True, "coins": [
+            {"Ticker": "A", "Perf %": "1.2%"},
+            {"Ticker": "B", "Perf": 0.015},
+            {"Ticker": "C", "Perf Day": 0.02, "perf_day_pct": 0.5, "perf_week_pct": 0.8, "Perf WTD": 0.5},
+        ]},
+    )
+    result = _unwrap(asset_performance)(universe="crypto", rank_by="day")
+    assert [(row["symbol"], row["perf_day_pct"]) for row in result["items"]] == [
+        ("B", 1.5), ("A", 1.2), ("C", 0.5),
+    ]
+    assert result["items"][-1]["perf_week_pct"] == 0.8
+    assert "perf_week_basis" not in result["items"][-1]

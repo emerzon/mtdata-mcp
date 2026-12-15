@@ -683,10 +683,10 @@ def _normalize_finviz_market_performance_fields(
 ) -> Dict[str, Any]:
     """Use percentage-point performance fields for every market detail level."""
     out = dict(row)
-    if "perf_day" not in out and "perf_pct" in out:
-        out["perf_day"] = out["perf_pct"]
+    if "perf_day_pct" not in out and "perf_pct" in out:
+        out["perf_day_pct"] = out["perf_pct"]
     out.pop("perf_pct", None)
-    if "perf_week" not in out and out.get("perf_wtd") not in (None, ""):
+    if "perf_week" not in out and "perf_week_pct" not in out and out.get("perf_wtd") not in (None, ""):
         out["perf_week"] = out["perf_wtd"]
         out["perf_week_basis"] = "week_to_date"
     out.pop("perf_wtd", None)
@@ -704,7 +704,7 @@ def _normalize_finviz_market_performance_fields(
             decimals=None,
         )
         if pct_value is not None:
-            out[f"{field}_pct"] = pct_value
+            out.setdefault(f"{field}_pct", pct_value)
         out.pop(field, None)
     return out
 
@@ -1090,9 +1090,10 @@ def _normalize_finviz_market_payload(  # noqa: C901
         if not isinstance(row, dict):
             normalized_rows.append(row)
             continue
-        normalized_row = _canonicalize_finviz_market_row(
-            {key_normalizer(key): value for key, value in row.items()}
-        )
+        keyed = {key_normalizer(key): value for key, value in row.items()}
+        if rows_key in {"pairs", "coins", "futures"} and "perf" in keyed:
+            keyed.setdefault("perf_day", keyed.pop("perf"))
+        normalized_row = _canonicalize_finviz_market_row(keyed)
         if rows_key == "stocks":
             normalized_row = _normalize_finviz_screen_numeric_fields(
                 normalized_row
