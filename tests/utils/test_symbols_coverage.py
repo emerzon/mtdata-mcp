@@ -1084,6 +1084,22 @@ class TestListSymbolGroups:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def broker_enum_labels():
+    with (
+        patch.multiple(
+            _MT5, create=True, SYMBOL_TRADE_MODE_LONGONLY=2,
+            SYMBOL_TRADE_EXECUTION_INSTANT=2, SYMBOL_CALC_MODE_CFD=3,
+            SYMBOL_ORDER_MARKET=1, SYMBOL_ORDER_LIMIT=2,
+            SYMBOL_EXPIRATION_GTC=1, SYMBOL_EXPIRATION_SPECIFIED=4,
+            ORDER_FILLING_FOK=0, ORDER_FILLING_IOC=1, ORDER_FILLING_RETURN=2,
+            SYMBOL_SWAP_MODE_POINTS=1,
+        ),
+        patch.dict("mtdata.utils.mt5_enums._PREFIX_CONSTANTS_CACHE", clear=True),
+    ):
+        yield
+
+
 class TestSymbolsDescribe:
 
     def test_docstring_does_not_claim_a_fixed_transport_format(self):
@@ -1260,7 +1276,7 @@ class TestSymbolsDescribe:
         assert res["details"]["trade_mode"] == 0
 
     @patch(f"{_MT5}.symbol_info")
-    def test_decodes_enum_fields_with_labels(self, mock_info):
+    def test_decodes_enum_fields_with_labels(self, mock_info, broker_enum_labels):
         info = MagicMock()
         info.__dir__ = lambda self: [
             "name",
@@ -1279,19 +1295,6 @@ class TestSymbolsDescribe:
         info.filling_mode = 2
         info.swap_mode = 1
         mock_info.return_value = info
-
-        import mtdata.core.symbols as symbols_mod
-
-        symbols_mod.mt5.SYMBOL_TRADE_EXECUTION_INSTANT = 2
-        symbols_mod.mt5.SYMBOL_CALC_MODE_CFD = 3
-        symbols_mod.mt5.SYMBOL_ORDER_MARKET = 1
-        symbols_mod.mt5.SYMBOL_ORDER_LIMIT = 2
-        symbols_mod.mt5.SYMBOL_EXPIRATION_GTC = 1
-        symbols_mod.mt5.SYMBOL_EXPIRATION_SPECIFIED = 4
-        symbols_mod.mt5.ORDER_FILLING_FOK = 0
-        symbols_mod.mt5.ORDER_FILLING_IOC = 1
-        symbols_mod.mt5.ORDER_FILLING_RETURN = 2
-        symbols_mod.mt5.SYMBOL_SWAP_MODE_POINTS = 1
 
         fn = _get_symbols_describe()
         res = fn("EURUSD", detail="full")
@@ -1616,7 +1619,7 @@ class TestSymbolsDescribe:
         assert "price_change" not in sd
 
     @patch(f"{_MT5}.symbol_info")
-    def test_compact_detail_keeps_canonical_fields_with_labels(self, mock_info):
+    def test_compact_detail_keeps_canonical_fields_with_labels(self, mock_info, broker_enum_labels):
         info = MagicMock()
         info.__dir__ = lambda self: [
             "name",
@@ -1637,12 +1640,6 @@ class TestSymbolsDescribe:
         info.trade_tick_value_profit = 1.3
         info.time = 1700000000
         mock_info.return_value = info
-
-        import mtdata.core.symbols as symbols_mod
-
-        symbols_mod.mt5.SYMBOL_TRADE_MODE_LONGONLY = 2
-        symbols_mod.mt5.SYMBOL_ORDER_MARKET = 1
-        symbols_mod.mt5.SYMBOL_ORDER_LIMIT = 2
 
         fn = _get_symbols_describe()
         res = fn("EURUSD", detail="compact")
@@ -1728,7 +1725,7 @@ class TestSymbolsDescribe:
             assert trading_key not in sd
 
     @patch(f"{_MT5}.symbol_info")
-    def test_compact_detail_uses_full_detail_field_names(self, mock_info):
+    def test_compact_detail_uses_full_detail_field_names(self, mock_info, broker_enum_labels):
         info = MagicMock()
         info.__dir__ = lambda self: [
             "name",
@@ -1765,11 +1762,6 @@ class TestSymbolsDescribe:
         info.volume_step = 0.01
         info.order_mode = 3
         mock_info.return_value = info
-
-        import mtdata.core.symbols as symbols_mod
-
-        symbols_mod.mt5.SYMBOL_ORDER_MARKET = 1
-        symbols_mod.mt5.SYMBOL_ORDER_LIMIT = 2
 
         fn = _get_symbols_describe()
         res = fn("EURUSD", detail="compact")
@@ -1819,7 +1811,7 @@ class TestSymbolsDescribe:
             assert raw_key not in sd
 
     @patch(f"{_MT5}.symbol_info")
-    def test_compact_detail_includes_core_contract_spec_fields(self, mock_info):
+    def test_compact_detail_includes_core_contract_spec_fields(self, mock_info, broker_enum_labels):
         info = MagicMock()
         info.__dir__ = lambda self: [
             "name",
@@ -1842,15 +1834,6 @@ class TestSymbolsDescribe:
         info.trade_stops_level = 10
         info.trade_freeze_level = 5
         mock_info.return_value = info
-
-        import mtdata.core.symbols as symbols_mod
-
-        symbols_mod.mt5.SYMBOL_TRADE_EXECUTION_INSTANT = 2
-        symbols_mod.mt5.SYMBOL_CALC_MODE_CFD = 3
-        symbols_mod.mt5.ORDER_FILLING_FOK = 0
-        symbols_mod.mt5.ORDER_FILLING_IOC = 1
-        symbols_mod.mt5.ORDER_FILLING_RETURN = 2
-        symbols_mod.mt5.SYMBOL_SWAP_MODE_POINTS = 1
 
         fn = _get_symbols_describe()
         compact = fn("XAUUSD", detail="compact")["details"]
