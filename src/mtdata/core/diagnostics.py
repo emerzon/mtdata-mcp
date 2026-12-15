@@ -23,11 +23,11 @@ from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
 from ..utils.coercion import coerce_finite_float
 from ..utils.mt5 import (
-    _ensure_symbol_ready,
     _mt5_copy_rates_from,
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_public_symbol,
+    symbol_history_guard,
     symbol_price_digits_optional,
 )
 from ..utils.ohlcv import select_bar_volume
@@ -82,15 +82,15 @@ def _fetch_diagnostic_bars(
     if anchor > datetime.now(timezone.utc):
         return pd.DataFrame(), "as_of cannot be in the future."
     symbol, symbol_input = resolve_public_symbol(symbol)
-    symbol_error = _ensure_symbol_ready(symbol)
-    if symbol_error:
-        return pd.DataFrame(), symbol_error
-    rates = _mt5_copy_rates_from(
-        symbol,
-        tf,
-        anchor,
-        max(2, int(lookback)) + (0 if include_incomplete else 1),
-    )
+    with symbol_history_guard(symbol) as (symbol_error, _):
+        if symbol_error:
+            return pd.DataFrame(), symbol_error
+        rates = _mt5_copy_rates_from(
+            symbol,
+            tf,
+            anchor,
+            max(2, int(lookback)) + (0 if include_incomplete else 1),
+        )
     if rates is None or len(rates) == 0:
         return pd.DataFrame(), f"Failed to fetch data for {symbol}."
     try:

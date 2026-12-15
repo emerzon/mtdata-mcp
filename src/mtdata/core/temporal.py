@@ -37,12 +37,12 @@ from ..utils.mt5 import (
     MT5ConnectionError,
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
-    _symbol_ready_guard,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
     mt5,
     resolve_public_symbol,
 )
+from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
 from ..utils.sessions import (
     market_session_label as _market_session_label,
 )
@@ -1078,10 +1078,6 @@ def _fetch_rates(
     end: Optional[str | datetime],
     gateway: Any = None,
 ) -> Tuple[Optional[Any], Optional[str]]:
-    mt5_gateway = gateway or create_mt5_gateway(
-        adapter=mt5,
-        ensure_connection_impl=ensure_mt5_connection_or_raise,
-    )
     if timeframe not in TIMEFRAME_MAP:
         return None, invalid_timeframe_error(timeframe, TIMEFRAME_MAP)
     mt5_tf = TIMEFRAME_MAP[timeframe]
@@ -1131,12 +1127,7 @@ def _fetch_rates(
         rates = _mt5_copy_rates_from(symbol, mt5_tf, end_dt, int(limit))
         return rates, None
 
-    tick = mt5_gateway.symbol_info_tick(symbol)
-    if tick is not None and getattr(tick, "time", None):
-        t_utc = float(tick.time)
-        to_dt = datetime.fromtimestamp(t_utc, tz=dt_timezone.utc).replace(tzinfo=None)
-    else:
-        to_dt = datetime.now(dt_timezone.utc).replace(tzinfo=None)
+    to_dt = datetime.now(dt_timezone.utc)
     rates = _mt5_copy_rates_from(symbol, mt5_tf, to_dt, int(limit))
     return rates, None
 

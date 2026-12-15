@@ -11,12 +11,12 @@ def test_diagnostics_resolve_symbols_before_fetching_and_preserve_identity(symbo
     expected = "EURUSD.a" if symbol.endswith(".a") else "EURUSD"
     with (
         patch("mtdata.utils.mt5.mt5.symbols_get", return_value=[SimpleNamespace(name="EURUSD"), SimpleNamespace(name="EURUSD.a")]),
-        patch.object(diagnostics, "_ensure_symbol_ready", return_value=None) as ready,
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None) as ready,
         patch.object(diagnostics, "_mt5_copy_rates_from", return_value=[{"time": 0, "close": 1.0}, {"time": 3600, "close": 1.1}]) as fetch,
     ):
         frame, error = diagnostics._fetch_diagnostic_bars(symbol, "H1", 2)
     assert error is None
-    ready.assert_called_once_with(expected)
+    ready.assert_called_once_with(expected, gateway=None, require_tick=False)
     assert fetch.call_args.args[0] == expected
     metadata = diagnostics._diagnostic_history_metadata(frame, timeframe="H1", include_incomplete=False)
     assert metadata["symbol"] == expected
@@ -26,7 +26,7 @@ def test_diagnostics_resolve_symbols_before_fetching_and_preserve_identity(symbo
 def test_diagnostics_preserve_unresolved_symbol_error():
     with (
         patch.object(diagnostics, "resolve_public_symbol", return_value=("MISSING", None)),
-        patch.object(diagnostics, "_ensure_symbol_ready", return_value="Symbol MISSING not found"),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value="Symbol MISSING not found"),
         patch.object(diagnostics, "_mt5_copy_rates_from") as fetch,
     ):
         _, error = diagnostics._fetch_diagnostic_bars("MISSING", "H1", 2)
@@ -42,7 +42,7 @@ def test_diagnostic_history_orders_numeric_epochs_and_keeps_last_revision():
     ]
     with (
         patch.object(diagnostics, "resolve_public_symbol", return_value=("TEST", None)),
-        patch.object(diagnostics, "_ensure_symbol_ready", return_value=None),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
     ):
         frame, error = diagnostics._fetch_diagnostic_bars("TEST", "H1", 10, as_of="1970-01-01T03:00Z")

@@ -49,7 +49,7 @@ def test_fetch_diagnostic_bars_excludes_forming_tail_by_default(monkeypatch):
     now = datetime.now(timezone.utc).timestamp()
     frame["time"] = np.arange(now - 20 * 3600 - 1800, now, 3600)
     requested = []
-    monkeypatch.setattr(diagnostics, "_ensure_symbol_ready", lambda _symbol: None)
+    monkeypatch.setattr("mtdata.utils.mt5._ensure_symbol_ready", lambda _symbol, **kw: None)
     monkeypatch.setattr(
         diagnostics,
         "_mt5_copy_rates_from",
@@ -83,7 +83,7 @@ def test_fetch_diagnostic_bars_applies_date_only_as_of_cutoff(monkeypatch):
             "close": [100.0, 101.0],
         }
     )
-    monkeypatch.setattr(diagnostics, "_ensure_symbol_ready", lambda _symbol: None)
+    monkeypatch.setattr("mtdata.utils.mt5._ensure_symbol_ready", lambda _symbol, **kw: None)
     monkeypatch.setattr(
         diagnostics,
         "_mt5_copy_rates_from",
@@ -110,7 +110,7 @@ def test_fetch_diagnostic_bars_uses_broker_close_for_daily_cutoff(monkeypatch):
 
     opened = datetime(2026, 3, 28, 22, tzinfo=timezone.utc).timestamp()
     frame = pd.DataFrame({"time": [opened], "close": [1.1]})
-    monkeypatch.setattr(diagnostics, "_ensure_symbol_ready", lambda _symbol: None)
+    monkeypatch.setattr("mtdata.utils.mt5._ensure_symbol_ready", lambda _symbol, **kw: None)
     monkeypatch.setattr(
         diagnostics,
         "_mt5_copy_rates_from",

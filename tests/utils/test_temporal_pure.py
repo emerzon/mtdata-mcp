@@ -647,7 +647,8 @@ class TestFetchRates:
         assert error is None
         assert rates == "rates"
         mock_rates_from.assert_called_once()
-        mock_rates_from.assert_called_once()
+        gateway.symbol_info_tick.assert_not_called()
+        assert mock_rates_from.call_args.args[2].tzinfo is timezone.utc
 
 
 # ===================================================================

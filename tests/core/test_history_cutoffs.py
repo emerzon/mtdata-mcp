@@ -37,7 +37,7 @@ def test_diagnostic_live_cutoff_counts_and_labels_forming_bar(include):
     rows = [{"time": now.replace(minute=m, second=0).timestamp(), "close": float(m)} for m in range(4)]
     with (
         patch.object(diagnostics, "datetime") as clock,
-        patch.object(diagnostics, "_ensure_symbol_ready", return_value=None),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
     ):
         clock.now.return_value = now
@@ -74,7 +74,7 @@ def test_pair_history_uses_close_availability(timeframe, opened, closed, inside,
 def test_historical_partial_values_are_not_reconstructed():
     rows = [{"time": pd.Timestamp("2024-01-01T12:00Z").timestamp(), "close": 1.1}]
     with (
-        patch.object(diagnostics, "_ensure_symbol_ready", return_value=None),
+        patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
     ):
         _, error = diagnostics._fetch_diagnostic_bars("TEST", "H1", 2, as_of="2024-01-01T12:30Z", include_incomplete=True)
