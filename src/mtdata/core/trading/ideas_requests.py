@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import math
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ...forecast.requests import MAX_FORECAST_HORIZON
 from ...shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
 from ...utils.barriers import normalize_trade_direction_alias
+from .requests import TradeAmount, TradeCount
 
 DEFAULT_TAKE_PROFIT_PCT = 0.40
 DEFAULT_STOP_LOSS_PCT = 0.60
@@ -23,7 +25,7 @@ class TradeIdeaComposeRequest(BaseModel):
         default="H1",
         description="Bar timeframe used for forecast, volatility, and barriers.",
     )
-    horizon: int = Field(
+    horizon: TradeCount = Field(
         default=12,
         ge=1,
         le=MAX_FORECAST_HORIZON,
@@ -47,7 +49,7 @@ class TradeIdeaComposeRequest(BaseModel):
             "toward nearby structure."
         ),
     )
-    risk_pct: float = Field(
+    risk_pct: TradeAmount = Field(
         default=DEFAULT_RISK_PCT,
         gt=0.0,
         le=100.0,
@@ -56,7 +58,7 @@ class TradeIdeaComposeRequest(BaseModel):
             "of equity). Used only for preview sizing."
         ),
     )
-    commission_bps_per_side: float = Field(
+    commission_bps_per_side: TradeAmount = Field(
         default=0.0,
         ge=0.0,
         description=(
@@ -64,7 +66,7 @@ class TradeIdeaComposeRequest(BaseModel):
             "barrier expected-value gate."
         ),
     )
-    slippage_bps: float = Field(
+    slippage_bps: TradeAmount = Field(
         default=0.0,
         ge=0.0,
         description=(
@@ -91,6 +93,16 @@ class TradeIdeaComposeRequest(BaseModel):
     @classmethod
     def _normalize_symbol(cls, value: object) -> str:
         return normalize_required_symbol(value)
+
+    @property
+    def round_trip_cost_bps(self) -> float:
+        return 2.0 * (self.commission_bps_per_side + self.slippage_bps)
+
+    @model_validator(mode="after")
+    def _validate_round_trip_cost(self) -> TradeIdeaComposeRequest:
+        if not math.isfinite(self.round_trip_cost_bps):
+            raise ValueError("Combined round-trip costs must be finite.")
+        return self
 
     @field_validator("direction", mode="before")
     @classmethod

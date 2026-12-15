@@ -1214,9 +1214,7 @@ def run_trade_idea_compose(  # noqa: C901
         "as_of": request.as_of,
         "detail": "compact",
     }
-    round_trip_cost_bps = 2.0 * (
-        float(request.commission_bps_per_side) + float(request.slippage_bps)
-    )
+    round_trip_cost_bps = request.round_trip_cost_bps
     round_trip_cost_pct = round_trip_cost_bps / 100.0
     sections: Dict[str, Any] = {}
     failed: List[str] = []
