@@ -22,39 +22,19 @@ except Exception:
     _VMD = None  # type: ignore
 
 from ..base import DenoiseExecutionError, _series_like, register_filter
+from ..parameters import mode_indices as _coerce_mode_indices
 
 _SSA_DEFAULT_MAX_WINDOW = 256
 
 
-def _coerce_mode_indices(value: Any) -> Optional[List[int]]:
-    """Accept a list, tuple, or scalar index (CLI k=v often yields a float)."""
-    if value is None:
+def _resolve_modes(value: Any, count: int) -> Optional[List[int]]:
+    requested = _coerce_mode_indices(value)
+    if requested is None:
         return None
-    if isinstance(value, (list, tuple)):
-        values = list(value)
-    elif isinstance(value, (bool, np.bool_)):
-        return None
-    elif isinstance(value, (int, np.integer)):
-        values = [int(value)]
-    elif isinstance(value, float) and math.isfinite(value) and float(value).is_integer():
-        values = [int(value)]
-    elif isinstance(value, str):
-        parts = [part.strip() for part in value.replace(",", " ").split() if part.strip()]
-        if not parts:
-            return None
-        try:
-            values = [int(float(part)) for part in parts]
-        except (TypeError, ValueError):
-            return None
-    else:
-        return None
-    out: List[int] = []
-    for item in values:
-        try:
-            out.append(int(item))
-        except (TypeError, ValueError):
-            continue
-    return out
+    indices = [i + count if i < 0 else i for i in requested]
+    if len(set(indices)) != len(indices) or any(i < 0 or i >= count for i in indices):
+        raise DenoiseExecutionError(f"Mode indices {requested} must select distinct modes among {count} outputs.")
+    return indices
 
 
 def _ssa_denoise(
@@ -169,8 +149,8 @@ def _vmd_denoise(  # noqa: C901
     u, _, omega = _VMD(working, float(alpha), float(tau), k_val, int(dc), int(init), float(tol))
     modes = _observed_modes(u, len(working), "VMD", count=k_val)[:, :len(x)]
     idx_all = list(range(modes.shape[0]))
-    keep_modes = _coerce_mode_indices(keep_modes)
-    drop_modes = _coerce_mode_indices(drop_modes)
+    keep_modes = _resolve_modes(keep_modes, k_val)
+    drop_modes = _resolve_modes(drop_modes, k_val)
     if omega is not None:
         omega_arr = np.asarray(omega)
         if omega_arr.ndim > 1 and omega_arr.shape[0] != modes.shape[0] and omega_arr.shape[1] == modes.shape[0]:
@@ -186,14 +166,7 @@ def _vmd_denoise(  # noqa: C901
     else:
         order = idx_all
     if keep_modes:
-        keep = []
-        for idx in keep_modes:
-            i = int(idx)
-            if i < 0:
-                i = modes.shape[0] + i
-            if 0 <= i < modes.shape[0]:
-                keep.append(i)
-        idx_sel = keep
+        idx_sel = keep_modes
     elif keep_ratio is not None and drop_modes is None:
         keep_ratio = max(0.0, min(float(keep_ratio), 1.0))
         total_energy = float(np.sum(modes ** 2))
@@ -209,17 +182,10 @@ def _vmd_denoise(  # noqa: C901
         else:
             idx_sel = idx_all
     else:
-        drop = drop_modes if drop_modes is not None else [-1]
-        drop_set = set()
-        for idx in drop:
-            i = int(idx)
-            if i < 0:
-                i = modes.shape[0] + i
-            if 0 <= i < modes.shape[0]:
-                drop_set.add(i)
+        drop_set = set(drop_modes if drop_modes is not None else [k_val - 1])
         idx_sel = [i for i in idx_all if i not in drop_set]
     if not idx_sel:
-        idx_sel = idx_all
+        raise DenoiseExecutionError("VMD requires at least one retained mode.")
     return modes[idx_sel].sum(axis=0)
 
 
@@ -301,15 +267,13 @@ def _denoise_emd_family_series(
     imfs = _observed_modes(imfs, len(xnp), method)
     resid = xnp - imfs.sum(axis=0)
     k_all = list(range(imfs.shape[0]))
-    keep_imfs = _coerce_mode_indices(params.get('keep_imfs'))
-    drop_imfs = _coerce_mode_indices(params.get('drop_imfs', [0]))
+    keep_imfs = _resolve_modes(params.get('keep_imfs'), len(k_all))
+    drop_imfs = _resolve_modes(params.get('drop_imfs'), len(k_all))
     if keep_imfs:
-        k_sel = [idx for idx in keep_imfs if 0 <= int(idx) < imfs.shape[0]]
-    elif drop_imfs:
-        drop = {int(idx) for idx in drop_imfs}
-        k_sel = [idx for idx in k_all if idx not in drop]
+        k_sel = keep_imfs
     else:
-        k_sel = [idx for idx in k_all if idx != 0]
+        drop = set(drop_imfs or [0])
+        k_sel = [idx for idx in k_all if idx not in drop]
     y = resid + imfs[k_sel].sum(axis=0) if len(k_sel) > 0 else resid
     return _series_like(s, y)
 

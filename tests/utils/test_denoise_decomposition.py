@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.utils.denoise.api import denoise_series
-from mtdata.utils.denoise.base import DenoiseExecutionError
+from mtdata.utils.denoise.api import denoise_series, normalize_denoise_spec
+from mtdata.utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 from mtdata.utils.denoise.filters import decomposition
 
 
@@ -56,3 +56,29 @@ def test_short_emd_output_cannot_broadcast_into_a_full_residual(monkeypatch):
     series = pd.Series(np.arange(8.))
     with pytest.raises(DenoiseExecutionError, match="dimensions"):
         decomposition._denoise_emd_series(series, series.to_numpy(), {}, "zero_phase")
+
+
+@pytest.mark.parametrize("params", [
+    {"keep_modes": [0, 0]}, {"drop_modes": [False]}, {"keep_modes": [1, "bad"]},
+    {"keep_modes": "1, 2.1"}, {"drop_modes": []}, {"keep_modes": 0, "drop_modes": 1},
+    {"drop_modes": 0, "keep_ratio": 0.5},
+])
+def test_mode_selection_rejects_ambiguous_or_lossy_parameters(params):
+    with pytest.raises(DenoiseParameterError):
+        normalize_denoise_spec({"method": "vmd", "params": params, "causality": "zero_phase"})
+
+
+def test_emd_relative_indices_resolve_against_actual_output_count(monkeypatch):
+    class TwoModes:
+        def emd(self, values, max_imf):
+            return np.array([values * 0.25, values * 0.75])
+
+    monkeypatch.setattr(decomposition, "_EMD", TwoModes)
+    series = pd.Series(np.arange(8.))
+    spec = normalize_denoise_spec({"method": "emd", "keep_imfs": "-1", "causality": "zero_phase"})
+    assert normalize_denoise_spec(spec) == spec
+    actual = decomposition._denoise_emd_series(series, series.to_numpy(), spec["params"], "zero_phase")
+    np.testing.assert_allclose(actual, series * 0.75)
+    for selection in ([1, -1], [2], [-3]):
+        with pytest.raises(DenoiseExecutionError, match="distinct modes"):
+            decomposition._denoise_emd_series(series, series.to_numpy(), {"keep_imfs": selection}, "zero_phase")

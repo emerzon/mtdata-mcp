@@ -60,7 +60,7 @@ except Exception:
 
 from . import filters  # noqa: F401 - registers all filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
-from .parameters import validate_counts, validate_scalars
+from .parameters import validate_counts, validate_scalars, validate_selection
 
 _logger = logging.getLogger(__name__)
 
@@ -773,6 +773,8 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
                                     "accepted parameters: " + (", ".join(sorted(allowed)) or "none"))
     validate_counts(method, normalized)
     validate_scalars(method, normalized, allowed)
+    if method in {"vmd", "emd", "eemd", "ceemdan"}:
+        validate_selection(method, normalized)
     if method == "ema":
         filters.moving_average.ema_alpha(normalized)
     return normalized
@@ -815,6 +817,8 @@ def normalize_denoise_spec(spec: Any, default_when: str = 'pre_ti') -> Optional[
             raise DenoiseParameterError(method, 'params', supplied_params, 'a parameter object')
         if isinstance(supplied_params, dict):
             params.update(_normalize_denoise_param_aliases(method, supplied_params))
+        if params.get("keep_imfs") is not None and "drop_imfs" not in top_level_params and "drop_imfs" not in (supplied_params or {}):
+            params["drop_imfs"] = None
         out['method'] = method
         out['params'] = _validated_denoise_params(method, params)
         if 'columns' in out:

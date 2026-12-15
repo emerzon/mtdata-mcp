@@ -112,3 +112,31 @@ def validate_counts(method: str, params: dict[str, Any]) -> None:
                 raise DenoiseParameterError(method, name, value, "an odd integer")
             if name != "seasonal" and value <= (params.get("period") or 0):
                 raise DenoiseParameterError(method, name, value, f"{name} > period")
+
+
+def mode_indices(value: Any) -> list[int] | None:
+    """Accept a scalar, a CSV string, or a sequence of distinct whole indices."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = value.replace(",", " ").split()
+    values = value if isinstance(value, (list, tuple)) else [value]
+    indices = [exact_integer(item) for item in values]
+    if not indices or len(indices) != len(set(indices)):
+        raise ValueError("Expected distinct mode indices.")
+    return indices
+
+
+def validate_selection(method: str, params: dict[str, Any]) -> None:
+    family = "modes" if method == "vmd" else "imfs"
+    keep, drop = f"keep_{family}", f"drop_{family}"
+    for name in (keep, drop):
+        if name in params:
+            try:
+                params[name] = mode_indices(params[name])
+            except ValueError as exc:
+                raise DenoiseParameterError(method, name, params[name], "distinct integer indices") from exc
+    if params.get(keep) and params.get(drop):
+        raise DenoiseParameterError(method, keep, params[keep], f"omit {drop} when specifying {keep}")
+    if (params.get(keep) or params.get(drop)) and params.get("keep_ratio") not in (None, "auto"):
+        raise DenoiseParameterError(method, "keep_ratio", params["keep_ratio"], "omit when selecting modes explicitly")
