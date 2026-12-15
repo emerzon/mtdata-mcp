@@ -415,6 +415,9 @@ def test_garch_evidence_exposes_strict_fit_and_variance_path() -> None:
     [
         ("convergence", "did not converge"),
         ("optimizer", "success=false"),
+        ("status", "failure status"),
+        ("optimizer_flag", "success flag"),
+        ("flag_coefficient", "non-real"),
         ("horizon", "match the requested horizon"),
         ("coefficient", "non-finite"),
     ],
@@ -429,6 +432,12 @@ def test_garch_failures_keep_full_input_and_hide_it_from_compact(
         fit_result.convergence_flag = 1
     elif mutation == "optimizer":
         fit_result.optimization_result.success = False
+    elif mutation == "status":
+        fit_result.optimization_result.status = 4
+    elif mutation == "optimizer_flag":
+        fit_result.optimization_result.success = "false"
+    elif mutation == "flag_coefficient":
+        fit_result.params = {"omega": True}
     elif mutation == "horizon":
         fit_result.forecast.return_value.variance.values = np.asarray([[0.5, 0.6]])
     else:
@@ -461,6 +470,20 @@ def test_garch_failures_keep_full_input_and_hide_it_from_compact(
     assert "forecast_variance_path" in full["fit_diagnostics"]
     assert "input_evidence" not in compact
     assert "fit_diagnostics" not in compact
+
+
+@pytest.mark.parametrize("variance", [
+    [True, 0.6, 0.7], [[0.5, 0.6, 0.7]], np.asarray([0.5, 0.6, 0.7j]),
+    np.ma.array([0.5, 0.6, 0.7], mask=[False, True, False]), [0.5, 0.6, 5e-324],
+])
+def test_garch_requires_one_positive_decimal_variance_per_step(variance):
+    factory = _successful_arch_model(3)
+    factory.return_value.fit.return_value.forecast.return_value.variance.values = [variance]
+    with patch.object(vol, "_ARCH_AVAILABLE", True), patch.object(vol, "_arch_model", factory):
+        result = _forecast_with_frame(_h1_frame(), method="garch", horizon=3)
+    assert result["error_code"] == "garch_fit_not_ready"
+    assert result["fit_diagnostics"]["fit_ready"] is False
+    assert "volatility_horizon" not in result
 
 
 def test_garch_exception_is_structured_and_keeps_full_input() -> None:

@@ -811,14 +811,6 @@ def _finite_int_or_none(value: Any) -> Optional[int]:
     return count if abs(count) <= sys.maxsize else None
 
 
-def _finite_float_or_none(value: Any) -> Optional[float]:
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return None
-    return numeric if math.isfinite(numeric) else None
-
-
 def _garch_fit_diagnostics(
     result: Any,
     *,
@@ -839,7 +831,7 @@ def _garch_fit_diagnostics(
     )
     optimizer_status = _finite_int_or_none(getattr(optimizer_result, "status", None))
     optimizer_iterations = _finite_int_or_none(getattr(optimizer_result, "nit", None))
-    optimizer_objective = _finite_float_or_none(getattr(optimizer_result, "fun", None))
+    optimizer_objective = finite_real(getattr(optimizer_result, "fun", None))
     raw_optimizer_message = getattr(optimizer_result, "message", None)
     optimizer_message = (
         str(raw_optimizer_message)[:500]
@@ -879,27 +871,16 @@ def _garch_fit_diagnostics(
     elif isinstance(params, dict):
         coefficient_items = list(params.items())
     else:
-        try:
-            values = np.asarray(params, dtype=float).reshape(-1)
-        except (TypeError, ValueError):
-            values = np.asarray([], dtype=float)
-        names = getattr(params, "index", None)
-        if names is None or len(names) != len(values):
-            names = [f"parameter_{index}" for index in range(len(values))]
-        coefficient_items = list(zip(names, values))
+        if isinstance(params, (tuple, list, np.ndarray)) and np.ndim(params) == 1:
+            coefficient_items = [(f"parameter_{index}", value) for index, value in enumerate(params)]
+        else:
+            coefficient_items = []
     for name, value in coefficient_items:
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError):
-            coefficient_error = "non_numeric_coefficient"
-            coefficient_error_message = (
-                "GARCH fitted coefficients are unavailable or non-numeric."
-            )
-            break
-        if not math.isfinite(numeric):
+        numeric = finite_real(value)
+        if numeric is None:
             coefficient_error = "non_finite_coefficient"
             coefficient_error_message = (
-                "GARCH fitted coefficients contain a non-finite value."
+                "GARCH fitted coefficients contain a non-finite or non-real value."
             )
             break
         coefficient_rows.append({"name": str(name), "value": numeric})
@@ -939,36 +920,28 @@ def _garch_fit_diagnostics(
             }
         )
 
-    try:
-        variance_percent_sq = np.asarray(
-            forecast_variances_percent_sq,
-            dtype=float,
-        ).reshape(-1)
-        variance_conversion_error = None
-    except (TypeError, ValueError) as exc:
-        variance_percent_sq = np.asarray([], dtype=float)
-        variance_conversion_error = type(exc).__name__
-    variance_finite = bool(np.all(np.isfinite(variance_percent_sq)))
-    variance_positive = bool(np.all(variance_percent_sq > 0.0))
-    variance_count_matches = bool(variance_percent_sq.size == int(expected_horizon))
-    converged = bool(convergence_flag == 0 and optimizer_success is not False)
+    shape = np.shape(forecast_variances_percent_sq)
+    variance_count = shape[0] if len(shape) == 1 else 0
+    variance_percent_sq = finite_forecast_array(forecast_variances_percent_sq, (variance_count,))
+    variance_decimal_sq = variance_percent_sq / 10_000.0 if variance_percent_sq is not None else None
+    variance_finite = variance_decimal_sq is not None and variance_count > 0
+    variance_positive = bool(variance_finite and np.all(variance_decimal_sq > 0.0))
+    variance_count_matches = variance_count == expected_horizon
+    converged = bool(
+        convergence_flag == 0 and optimizer_status in (None, 0)
+        and (raw_optimizer_success is None or optimizer_success is True)
+    )
     diagnostics.update(
         {
             "converged": converged,
-            "forecast_variance_path_count": int(variance_percent_sq.size),
+            "forecast_variance_path_count": variance_count,
             "forecast_variance_path_count_matches_horizon": (variance_count_matches),
             "forecast_variance_path_finite": variance_finite,
             "forecast_variance_path_positive": variance_positive,
             "forecast_variance_unit": "decimal_return_squared",
-            **(
-                {"forecast_variance_conversion_error": variance_conversion_error}
-                if variance_conversion_error is not None
-                else {}
-            ),
         }
     )
     if variance_finite:
-        variance_decimal_sq = variance_percent_sq / 10_000.0
         diagnostics.update(
             {
                 "forecast_variance_path": [
@@ -1007,6 +980,10 @@ def _garch_fit_diagnostics(
             return diagnostics, (
                 f"GARCH optimizer did not converge (convergence_flag={convergence_flag})."
             )
+        if optimizer_status not in (None, 0):
+            return diagnostics, f"GARCH optimizer reported failure status={optimizer_status}."
+        if optimizer_success is None:
+            return diagnostics, "GARCH optimizer success flag is invalid."
         return diagnostics, "GARCH optimizer reported success=false."
     return diagnostics, None
 
@@ -4747,7 +4724,7 @@ def forecast_volatility(  # noqa: C901
                 )
             try:
                 fc = res.forecast(horizon=max(1, int(horizon)), reindex=False)
-                variances = np.asarray(fc.variance.values[-1], dtype=float)
+                variances = fc.variance.values[-1]
             except Exception as ex:
                 fit_diagnostics, _fit_error = _garch_fit_diagnostics(
                     res,
