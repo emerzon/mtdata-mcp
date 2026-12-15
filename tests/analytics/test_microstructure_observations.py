@@ -5,6 +5,41 @@ import pandas as pd
 import pytest
 
 from mtdata.analytics import microstructure
+from mtdata.analytics.requests import MarketMicrostructureRequest
+
+
+def _analyze(offsets, *, detail="full", trade=False):
+    gateway = SimpleNamespace(
+        COPY_TICKS_ALL=0,
+        symbol_info=lambda _: SimpleNamespace(point=0.01, digits=2),
+        copy_ticks_range=lambda *args: [
+            {"time_msc": 1704110400000 + offset, "time": 1704110400, "bid": 100 + i, "ask": 101 + i,
+             "last": 101 + i if trade else 0, "flags": 24 if trade else 6, "volume_real": 1 if trade else 0}
+            for i, offset in enumerate(offsets)
+        ],
+    )
+    request = MarketMicrostructureRequest(
+        symbol="TEST", start="2024-01-01T12:00:00Z", end="2024-01-01T12:00:10Z", detail=detail,
+    )
+    with patch.object(microstructure, "resolve_public_symbol", return_value=("TEST", None)):
+        return microstructure.analyze_microstructure(request, gateway)
+
+
+def test_subsecond_bucket_rates_match_observed_tick_duration():
+    result = _analyze(range(1, 22))
+    window = result["windows"][0]
+    assert result["summary"]["duration_seconds"] == 0.02
+    assert window["ticks_per_second"] == result["summary"]["ticks_per_second"] == 1050
+    assert pd.Timestamp(window["end"]) - pd.Timestamp(window["start"]) == pd.Timedelta(milliseconds=20)
+
+
+@pytest.mark.parametrize("detail", ["full", "compact"])
+def test_simultaneous_updates_do_not_imply_an_observed_rate(detail):
+    result = _analyze([100] * 20, detail=detail)
+    assert result["summary"]["ticks_per_second"] is None
+    assert result["data_quality"]["observed_duration_seconds"] == 0
+    if detail == "full":
+        assert result["windows"][0]["ticks_per_second"] is None
 
 
 @pytest.mark.parametrize("offset", [None, -600, 300])
