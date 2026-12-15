@@ -567,6 +567,17 @@ TP/SL tool. The spread is in price units; a short exits on the ask, starting
 at 45955. The analysis assumes a fill, uses historical returns and stays
 research-only. Do not also supply an optimizer spread cost.
 
+For a pending scenario on either tool use, for example,
+`{"type":"sell_limit","price":45950,"expiry_bars":12,"invalidation_price":44750,"spread":5}`
+with `direction=short`. Buy/sell limits and stops are supported. The latest
+completed bid close anchors the simulation. Entry and cancellation use simulated
+entry-side closes, including the expiry bar. A fill assumes the specified price
+and rebases subsequent returns there, without modeling gap slippage. `horizon`
+counts full bars **after** the fill. `prob_fill`, `prob_cancelled`, `prob_expired`
+partition submitted paths; TP/SL rates use only fills. `unconditional` includes
+the chance of filling. A touch is not a rejection/retest signal. For robustness
+checks on an exit grid, supply a hypothetical fill instead.
+
 ### Check sensitivity to the history window
 
 Set `params.calibration_windows` to `[100,250,500]` in a simulation or

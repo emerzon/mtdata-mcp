@@ -690,9 +690,20 @@ class ForecastTuneOptunaRequest(_ForecastTuneRequestBase):
 
 class BarrierEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["hypothetical"] = "hypothetical"
+    type: Literal["hypothetical", "buy_limit", "sell_limit", "buy_stop", "sell_stop"] = "hypothetical"
     price: FiniteFloat = Field(gt=0)
     spread: FiniteFloat = Field(default=0, ge=0, description="Assumed bid/ask spread in price units.")
+    expiry_bars: int = Field(0, ge=0, le=MAX_FORECAST_HORIZON)
+    invalidation_price: Optional[FiniteFloat] = Field(None, gt=0)
+
+    @model_validator(mode="after")
+    def check_expiry(self) -> "BarrierEntry":
+        if self.type == "hypothetical":
+            if self.expiry_bars or self.invalidation_price is not None:
+                raise ValueError("An assumed fill cannot have expiry or invalidation.")
+        elif not self.expiry_bars:
+            raise ValueError("Pending entries need a positive expiry_bars.")
+        return self
 
 
 class ForecastBarrierProbRequest(_PublicForecastRequest):

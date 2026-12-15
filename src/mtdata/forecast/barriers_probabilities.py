@@ -26,7 +26,7 @@ from ..utils.barriers import (
 )
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_constants import barrier_simulation_param_keys
-from .barrier_entries import assumed_quotes
+from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import evaluate_barrier_path_outcomes
 from .barrier_stability import calibration_windows, window_stability
 from .barrier_stats import effective_sample_size as _effective_sample_size
@@ -195,6 +195,10 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             return {"error": str(exc)}
         # Fetch enough history for calibration
         windows = calibration_windows(p)
+        order = BarrierEntry.model_validate(entry) if entry else None
+        expiry = order.expiry_bars if order else 0
+        if expiry and windows:
+            return {"error": "Window analysis requires an assumed fill; pending paths have different fill samples."}
         need = int(max(2000, horizon_val + 100, *windows))
         history_kwargs: Dict[str, Any] = {"as_of": as_of}
         if not as_of and (start or end):
@@ -231,7 +235,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         )
         if entry is not None:
             last_price, simulation_reference_price = assumed_quotes(entry, direction_norm)
-            last_price_source = "hypothetical_entry"
+            last_price_source = "pending_entry" if expiry else "hypothetical_entry"
         tick_size = _get_tick_size(symbol)
         pip_size = (
             _get_pip_size(symbol)
@@ -388,7 +392,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 method_key,
                 prices,
                 gbm_inputs=calibration,
-                horizon=horizon_val,
+                horizon=horizon_val + expiry,
+                antithetic=False if expiry else None,
                 n_sims=int(sims),
                 seed=normalize_barrier_seed(request_seed_base),
                 params=p,
@@ -410,6 +415,17 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             }
 
         price_paths = np.asarray(sim['price_paths'], dtype=float)
+        if expiry:
+            price_paths, pending = pending_paths(
+                price_paths, order, bid=last_price_close, calibration_anchor=prices[-1], horizon=horizon_val,
+            )
+            if not len(price_paths):
+                return {
+                    "success": True, "status": "no_fills", "entry": entry, "n_sims": 0,
+                    "symbol": symbol, "horizon": horizon_val, "method": method_key,
+                    "last_price": last_price, "last_price_source": last_price_source,
+                    "tp_price": tp_price, "sl_price": sl_price, **entry_report(pending, None),
+                }
         (
             price_paths,
             bb_enabled,
@@ -619,6 +635,9 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         if entry is not None:
             out["entry"] = entry
             out["analysis_mode"] = "conditional_on_assumed_fill"
+            if expiry:
+                out.update(entry_report(pending, out))
+                out["conditioning_note"] = "Exit odds use filled paths only. Entry is checked at bar closes; holding starts next bar."
         if windows:
             out["stability"] = window_stability(
                 prices, times=df.get("time"), params=p, method=method_key, symbol=symbol,

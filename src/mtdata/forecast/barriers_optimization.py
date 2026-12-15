@@ -20,7 +20,7 @@ from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.coercion import coerce_finite_float as _optional_finite_float
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_constants import barrier_simulation_param_keys
-from .barrier_entries import assumed_quotes
+from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import (
     BarrierPathOutcomes,
     barrier_path_payoffs,
@@ -2091,9 +2091,14 @@ def forecast_barrier_optimize(  # noqa: C901
             direction=direction_norm,
             reference_context=reference_context,
         )
+        order = BarrierEntry.model_validate(entry) if entry else None
+        expiry = order.expiry_bars if order else 0
+        pending = {}
+        if expiry and (method_name == "ensemble" or robust or statistical_robustness_requested or calibration_windows(params_dict)):
+            return {"error": "Pending optimization needs a single model without extra scenario or holdout checks."}
         if entry is not None:
             last_price, simulation_reference_price = assumed_quotes(entry, direction_norm)
-            last_price_source = "hypothetical_entry"
+            last_price_source = "pending_entry" if expiry else "hypothetical_entry"
         price_precision = _symbol_price_precision(symbol)
 
         tick_size = _get_tick_size(symbol)
@@ -3080,7 +3085,7 @@ def forecast_barrier_optimize(  # noqa: C901
                 method_name,
                 calibration_prices,
                 gbm_inputs=calibration,
-                horizon=horizon_val,
+                horizon=horizon_val + expiry,
                 n_sims=local_sims,
                 seed=local_seed_base,
                 params=params_dict,
@@ -3118,6 +3123,12 @@ def forecast_barrier_optimize(  # noqa: C901
                 if len(local_paths_list) > 1
                 else local_paths_list[0]
             )
+            if expiry:
+                local_paths, stats = pending_paths(
+                    local_paths, order, bid=last_price_close, calibration_anchor=calibration_prices[-1],
+                    horizon=horizon_val,
+                )
+                pending.update(stats)
             (
                 local_paths,
                 local_bb_enabled,
@@ -3244,6 +3255,9 @@ def forecast_barrier_optimize(  # noqa: C901
                 "error_type": "simulation_failure",
             }
 
+        if expiry and not len(paths):
+            return {"success": True, "status": "no_fills", "symbol": symbol, "entry": entry,
+                    "best": None, "results": [], **entry_report(pending, None)}
         S, H = paths.shape
 
         # Evaluate candidates
@@ -4643,6 +4657,10 @@ def forecast_barrier_optimize(  # noqa: C901
         if entry is not None:
             out["entry"] = entry
             out["analysis_mode"] = "conditional_on_assumed_fill"
+            if expiry:
+                out.update(entry_report(pending, best))
+                if best:
+                    out["ev_per_order"] = best["ev"] * pending["prob_fill"]
         expansion = float(params_dict.get("boundary_expansion", 0))
         if not 0 <= expansion <= 0.5:
             return {"error": "boundary_expansion must be between 0 and 0.5."}
