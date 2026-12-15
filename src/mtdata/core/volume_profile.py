@@ -777,6 +777,7 @@ def _profile_detail_payload(profile: Dict[str, Any], detail: str) -> Dict[str, A
         "success",
         "count",
         "symbol",
+        "symbol_input",
         "profile_warning",
         "profile_source",
         "source",

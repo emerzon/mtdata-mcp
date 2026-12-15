@@ -62,6 +62,21 @@ def test_successful_profile_exposes_verified_units_and_preserves_unknown_precisi
     assert result["poc"]["price"] == pytest.approx(1 if expected == 0 else 1.235)
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+def test_profile_keeps_the_requested_alias_alongside_the_broker_symbol(detail):
+    with (
+        patch.object(vp, "create_mt5_gateway") as gateway,
+        patch.object(vp, "_symbol_ready_guard", return_value=nullcontext((None, None))),
+        patch.object(vp, "_select_profile_rows", return_value={
+            "source": "ticks", "rows": [{"mid": 1.23, "time": "2026-01-05T12:00:00Z"}],
+        }) as fetch,
+    ):
+        gateway.return_value.symbols_get.return_value = [SimpleNamespace(name="EurUSD")]
+        result = vp.compute_volume_profile_payload(symbol="EUR/USD", detail=detail)
+    assert result["symbol_input"] == "EUR/USD"
+    assert result["symbol"] == fetch.call_args.kwargs["symbol"] == "EurUSD"
+
+
 @pytest.mark.parametrize("source, kind, total, poc", [
     ("tick_volume", "tick_volume", 99, 100.5),
     ("real_volume", "real_volume", 360, 103.5),
