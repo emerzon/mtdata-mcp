@@ -130,7 +130,29 @@ def _observed_modes(raw: Any, length: int, method: str, *, count: Optional[int] 
     return modes.astype(float, copy=False)
 
 
-def _vmd_denoise(  # noqa: C901
+def _vmd_energy_selection(modes: np.ndarray, omega: Any, ratio: float) -> List[int]:
+    """Accumulate mode energy in ascending final center-frequency order."""
+    count = len(modes)
+    frequencies = np.asarray(omega)
+    if frequencies.ndim == 2 and frequencies.size:
+        # vmdpy returns iterations x modes, including when the matrix is square.
+        if frequencies.shape[1] == count:
+            frequencies = frequencies[-1]
+        elif frequencies.shape[0] == count:
+            frequencies = frequencies[:, -1]
+    if frequencies.shape != (count,) or frequencies.dtype.kind not in "fiu" or not np.isfinite(frequencies).all():
+        raise DenoiseExecutionError("VMD requires one finite final frequency per mode for energy selection.")
+    order = np.argsort(frequencies, kind="stable")
+    scale = np.abs(modes).max()
+    if scale == 0 or ratio == 1:
+        return order.tolist()
+    energy = np.sum(np.square(modes / scale), axis=1)
+    cumulative = np.cumsum(energy[order])
+    stop = int(np.searchsorted(cumulative, ratio * cumulative[-1])) + 1
+    return order[:stop].tolist()
+
+
+def _vmd_denoise(
     x: np.ndarray,
     alpha: float,
     tau: float,
@@ -153,36 +175,10 @@ def _vmd_denoise(  # noqa: C901
     idx_all = list(range(modes.shape[0]))
     keep_modes = _resolve_modes(keep_modes, k_val)
     drop_modes = _resolve_modes(drop_modes, k_val)
-    if omega is not None:
-        omega_arr = np.asarray(omega)
-        if omega_arr.ndim > 1 and omega_arr.shape[0] != modes.shape[0] and omega_arr.shape[1] == modes.shape[0]:
-            omega_arr = omega_arr.T
-        if omega_arr.ndim > 1 and omega_arr.shape[0] == modes.shape[0]:
-            freq = omega_arr[:, -1]
-        else:
-            freq = omega_arr
-        try:
-            order = list(np.argsort(freq))
-        except Exception:
-            order = idx_all
-    else:
-        order = idx_all
     if keep_modes:
         idx_sel = keep_modes
     elif keep_ratio is not None and drop_modes is None:
-        keep_ratio = max(0.0, min(float(keep_ratio), 1.0))
-        total_energy = float(np.sum(modes ** 2))
-        if total_energy > 0:
-            cumulative = 0.0
-            keep = []
-            for i in order:
-                cumulative += float(np.sum(modes[i] ** 2))
-                keep.append(i)
-                if cumulative / total_energy >= keep_ratio:
-                    break
-            idx_sel = keep
-        else:
-            idx_sel = idx_all
+        idx_sel = _vmd_energy_selection(modes, omega, keep_ratio)
     else:
         drop_set = set(drop_modes if drop_modes is not None else [k_val - 1])
         idx_sel = [i for i in idx_all if i not in drop_set]
@@ -209,8 +205,9 @@ def _denoise_vmd_series(
     drop_modes = params.get('drop_modes')
     keep_ratio = params.get('keep_ratio', 'auto')
     if keep_ratio in ('auto', None):
-        denom = float(np.std(x)) + 1e-12
-        noise_level = float(np.std(np.diff(x))) / denom if denom > 0 else 0.0
+        scaled = np.ldexp(x, -math.frexp(float(np.max(np.abs(x))))[1])
+        denom = float(np.std(scaled - scaled[0]))
+        noise_level = float(np.std(np.diff(scaled))) / denom if denom > 0 else 0.0
         keep_ratio_val = 0.9 - 0.2 * min(1.0, noise_level)
         keep_ratio_val = max(0.7, min(0.95, keep_ratio_val))
     else:

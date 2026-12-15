@@ -111,3 +111,20 @@ def test_series_and_frame_use_the_advertised_ssa_defaults():
     np.testing.assert_allclose(frame.close_dn, expected)
     period = next(p for p in methods["stl"]["params"] if p["name"] == "period")
     assert period["required"] and period["minimum"] == 2
+
+
+@pytest.mark.parametrize("scale", [1e-250, 1., 1e250])
+def test_vmd_energy_uses_final_iteration_and_relative_mode_strength(monkeypatch, scale):
+    modes = np.array([[2.] * 8, [3.] * 8]) * scale
+    frequencies = np.array([[0., 0.01], [0.4, 0.2]])
+    monkeypatch.setattr(decomposition, "_VMD", lambda *args: (modes, None, frequencies))
+    with np.errstate(over="raise", invalid="raise"):
+        result = decomposition._vmd_denoise(np.arange(8.), 100., 0., 2, 0, 1, 1e-7, None, None, 0.6)
+    np.testing.assert_array_equal(result, modes[1])
+
+
+@pytest.mark.parametrize("frequencies", [None, [], [0.1], [0., np.nan], [True, False]])
+def test_vmd_cannot_rank_modes_without_final_frequencies(monkeypatch, frequencies):
+    monkeypatch.setattr(decomposition, "_VMD", lambda *args: (np.ones((2, 8)), None, frequencies))
+    with pytest.raises(DenoiseExecutionError, match="frequency"):
+        decomposition._vmd_denoise(np.arange(8.), 100., 0., 2, 0, 1, 1e-7, None, None, 0.8)
