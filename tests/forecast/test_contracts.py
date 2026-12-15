@@ -19,7 +19,28 @@ from mtdata.forecast.contracts import (
     build_contract_field_ownership_matrix,
     list_contract_field_inventory,
 )
-from mtdata.forecast.requests import ForecastBacktestRequest, ForecastGenerateRequest
+from mtdata.forecast.requests import (
+    ForecastBacktestRequest,
+    ForecastConformalIntervalsRequest,
+    ForecastGenerateRequest,
+    ForecastOptimizeHintsRequest,
+    ForecastTuneGeneticRequest,
+    ForecastTuneOptunaRequest,
+)
+
+
+@pytest.mark.parametrize("model", [
+    ForecastBacktestRequest, ForecastConformalIntervalsRequest, ForecastOptimizeHintsRequest,
+    ForecastTuneGeneticRequest, ForecastTuneOptunaRequest,
+])
+def test_rolling_windows_require_exact_counts_before_coercion(model):
+    args = dict(symbol="EURUSD", horizon=1, steps="3.0", spacing="2.0")
+    parsed = model(**args)
+    assert (parsed.steps, parsed.spacing) == (3, 2)
+    for field in ("steps", "spacing"):
+        for value in (True, "2.0000000000000001"):
+            with pytest.raises(ValidationError, match=field):
+                model(**{**args, field: value})
 
 
 def test_contract_inventory_covers_all_declared_request_surfaces() -> None:
