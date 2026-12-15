@@ -1,6 +1,6 @@
 import pytest
 
-from mtdata.core.equity_profile import _compose_profile
+from mtdata.core.equity_profile import _compose_profile, _fetch_finviz_profile
 
 
 @pytest.mark.parametrize("extra", [None, "ratings", "peers", "description", "insider", "failed"])
@@ -32,3 +32,30 @@ def test_section_content_and_metadata_have_stable_paths(section, data_key, conte
     assert alone[section]["pagination"] == {"returned": 1}
     assert alone[section]["provider"] == "finviz"
     assert section not in alone[section]
+
+
+@pytest.mark.parametrize("payload", [None, [], "error", {}, {"status": "failed"}, {"success": True, "peers": "MSFT"}])
+def test_malformed_profile_sections_are_not_counted_as_successful(payload):
+    alone = _compose_profile({"peers": payload}, sections=("peers",), provider="finviz")
+    assert alone["success"] is False and alone["error"]
+    combined = _compose_profile({
+        "fundamentals": {"status": "ok", "fundamentals": {"price": 120}}, "peers": payload,
+    }, sections=("summary", "peers"), provider="finviz")
+    assert combined["status"] == "partial"
+    assert combined["sections_completed"] == ["fundamentals"]
+    assert combined["failed_sections"] == ["peers"]
+    assert "peers" not in combined
+
+
+def test_profile_endpoint_exception_keeps_later_empty_but_valid_sections(monkeypatch):
+    def timeout(*args, **kwargs):
+        raise TimeoutError("endpoint timeout")
+
+    monkeypatch.setattr("mtdata.core.finviz.finviz_description", timeout)
+    monkeypatch.setattr("mtdata.core.finviz.finviz_peers", lambda *a, **kw: {"success": True, "peers": []})
+    sections = ("description", "peers")
+    payloads = _fetch_finviz_profile(symbol="AAPL", sections=sections, detail="compact",
+                                     fields=None, limit=5, offset=0, page=1)
+    result = _compose_profile(payloads, sections=sections, provider="finviz")
+    assert result["peers"]["items"] == []
+    assert result["section_errors"]["description"]["error"] == "endpoint timeout"

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any, Dict, Optional
+from typing import Annotated, Any, Callable, Dict, Optional
 
 from pydantic import Field
 
+from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 
 from ..services.research.capabilities import EQUITY_PROFILE, FinvizResearchSourcePin
@@ -47,41 +48,34 @@ def _fetch_finviz_profile(
     from . import finviz as finviz_impl
 
     payloads: Dict[str, Any] = {}
+
+    def fetch(section: str, operation: Callable[..., Any], **options: Any) -> None:
+        try:
+            payloads[section] = operation(symbol, **options)
+        except Exception as exc:
+            logger.exception("Finviz %s section failed", section)
+            payloads[section] = build_error_payload(
+                str(exc) or f"Unable to fetch {section}.",
+                code="provider_unavailable", operation=f"finviz_{section}",
+            )
+
     fund_sections = [item for item in sections if item in _FUNDAMENTAL_SECTIONS]
     if fund_sections:
         category = "all" if "all" in fund_sections else ",".join(fund_sections)
-        payloads["fundamentals"] = finviz_impl.finviz_fundamentals(
-            symbol,
-            detail=detail,  # type: ignore[arg-type]
-            category=category,
-            fields=fields,
-        )
+        fetch("fundamentals", finviz_impl.finviz_fundamentals, detail=detail, category=category, fields=fields)
     if "description" in sections:
-        payloads["description"] = finviz_impl.finviz_description(
-            symbol,
-            detail=detail,  # type: ignore[arg-type]
-        )
+        fetch("description", finviz_impl.finviz_description, detail=detail)
     if "ratings" in sections:
-        payloads["ratings"] = finviz_impl.finviz_ratings(
-            symbol,
+        fetch(
+            "ratings", finviz_impl.finviz_ratings,
             detail="full" if detail == "full" else "compact",
             limit=limit,
             offset=offset,
         )
     if "peers" in sections:
-        payloads["peers"] = finviz_impl.finviz_peers(
-            symbol,
-            detail=detail,  # type: ignore[arg-type]
-            limit=limit,
-            offset=offset,
-        )
+        fetch("peers", finviz_impl.finviz_peers, detail=detail, limit=limit, offset=offset)
     if "insider" in sections:
-        payloads["insider"] = finviz_impl.finviz_insider(
-            symbol,
-            limit=limit,
-            page=page,
-            detail=detail,  # type: ignore[arg-type]
-        )
+        fetch("insider", finviz_impl.finviz_insider, limit=limit, page=page, detail=detail)
     return payloads
 
 
@@ -140,13 +134,23 @@ def _stamp_equity_profile_observation(
     return _attach_finviz_fetch_timestamp(out, include_equity_session=True)
 
 
-def _first_error(payloads: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    for payload in payloads.values():
-        if isinstance(payload, dict) and (
-            payload.get("success") is False or payload.get("error")
-        ):
-            return payload
-    return None
+def _profile_section_error(key: str, payload: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(payload, dict) and payload:
+        if payload.get("error") or payload.get("success", True) is not True or payload.get("status") in ("error", "failed"):
+            return {**payload, "success": False, "error": payload.get("error") or f"{key} section failed."}
+        if key == "fundamentals":
+            if isinstance(payload.get(key), dict) or ("category" in payload and key not in payload):
+                return None
+        elif key == "description":
+            text = payload.get("text", payload.get(key))
+            if isinstance(text, str) and text.strip():
+                return None
+        elif isinstance(payload.get("items", payload.get(key)), list):
+            return None
+    return build_error_payload(
+        f"Invalid {key} section from the equity profile provider.",
+        code="equity_profile_invalid_section", operation=f"finviz_{key}",
+    )
 
 
 def _compose_profile(
@@ -155,16 +159,16 @@ def _compose_profile(
     sections: tuple[str, ...],
     provider: str,
 ) -> Dict[str, Any]:
-    failed = {
-        key: payload
-        for key, payload in payloads.items()
-        if isinstance(payload, dict)
-        and (payload.get("success") is False or payload.get("error"))
-    }
+    if not payloads:
+        return build_error_payload(
+            "No equity profile sections were returned.",
+            code="equity_profile_invalid_section", operation="equity_profile",
+        )
+    failed = {key: error for key, payload in payloads.items()
+              if (error := _profile_section_error(key, payload)) is not None}
     successful = {key: payload for key, payload in payloads.items() if key not in failed}
-    error = _first_error(payloads)
-    if error is not None and not successful:
-        out = stamp_provider(error, provider=provider)
+    if not successful:
+        out = stamp_provider(next(iter(failed.values())), provider=provider)
         provider_operation = out.get("operation")
         if provider_operation not in (None, "", "equity_profile"):
             out["provider_operation"] = provider_operation
@@ -198,7 +202,7 @@ def _compose_profile(
             if key == "fundamentals":
                 # Fundamentals and their units/projection metadata always occupy
                 # the same root paths, including when another section fails.
-                out.update(payload)
+                out.update({field: value for field, value in payload.items() if field not in out})
             else:
                 section = {
                     field: value
