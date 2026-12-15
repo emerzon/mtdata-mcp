@@ -43,6 +43,7 @@ from ..utils.ohlcv import (
 )
 from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
 from ..utils.stationarity import stationarity_result
+from ..utils.statistics import centered_observations
 from ..utils.time import bar_close_epoch, format_datetime_utc
 from ..utils.utils import _parse_end_datetime
 from ._mcp_instance import mcp
@@ -471,8 +472,9 @@ def stationarity_test(
             series = _diagnostic_series(frame, target)
         except ValueError as exc:
             return build_error_payload(str(exc), code="invalid_series", operation="stationarity_test")
-        if len(series) < 20 or float(series.std(ddof=0)) <= 1e-15:
+        if len(series) < 20 or series.min() == series.max():
             return {"error": "At least 20 non-constant finite observations are required."}
+        values = centered_observations(series.to_numpy())
 
         rows: List[Dict[str, Any]] = []
         warnings_out: List[str] = []
@@ -480,7 +482,7 @@ def stationarity_test(
             from statsmodels.tsa.stattools import adfuller
 
             regression = "ct" if trend == "ct" else "c"
-            result = adfuller(series.to_numpy(), regression=regression, autolag="AIC")
+            result = adfuller(values, regression=regression, autolag="AIC")
             rows.append(
                 {
                     **stationarity_result(
@@ -500,7 +502,7 @@ def stationarity_test(
 
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                result = kpss(series.to_numpy(), regression=trend, nlags="auto")
+                result = kpss(values, regression=trend, nlags="auto")
             kpss_warnings = [_clean_stationarity_warning(item) for item in caught]
             rows.append(
                 {
@@ -519,7 +521,7 @@ def stationarity_test(
             except ImportError:
                 warnings_out.append("Phillips-Perron skipped because optional package 'arch' is not installed.")
             else:
-                result = PhillipsPerron(series.to_numpy(), trend=trend)
+                result = PhillipsPerron(values, trend=trend)
                 rows.append(
                     {
                         **stationarity_result(
@@ -655,10 +657,9 @@ def seasonality_detect(
         upper = min(upper, n // cycles) if upper is not None else n // cycles
         if upper < lower or n < 30:
             return {"error": "Insufficient samples for the requested period and cycle constraints."}
-        values = series.to_numpy(dtype=float)
-        centered = values - float(np.mean(values))
+        centered = centered_observations(series.to_numpy(dtype=float))
         variance = float(np.dot(centered, centered))
-        if variance <= 1e-15:
+        if variance == 0.0:
             return {"error": "Cannot detect seasonality in a constant series."}
         periods = np.arange(lower, upper + 1, dtype=int)
         acf_scores = np.asarray(

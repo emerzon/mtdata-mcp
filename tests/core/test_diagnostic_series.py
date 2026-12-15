@@ -54,6 +54,22 @@ def test_invalid_prices_never_become_numeric_evidence(bad):
     assert _run(diagnostics.volatility_term_structure, close)["error_code"] == "insufficient_data"
 
 
+@pytest.mark.parametrize("exponent", [-900, 900])
+def test_statistical_inference_is_independent_of_price_units(exponent):
+    rng = np.random.default_rng(154)
+    close = 100 + np.sin(np.arange(241) * np.pi / 6) + rng.normal(0, 0.02, 241)
+    scaled = np.ldexp(close, exponent)
+    original = _run(diagnostics.seasonality_detect, close, target="diff")
+    rescaled = _run(diagnostics.seasonality_detect, scaled, target="diff")
+    assert rescaled["dominant_period_bars"] == 12
+    assert rescaled["items"] == original["items"]
+    args = dict(target="close", tests="adf,kpss")
+    reference = _run(diagnostics.stationarity_test, close, **args)
+    result = _run(diagnostics.stationarity_test, scaled, **args)
+    assert result["items"] == reference["items"]
+    assert all(item["status"] == "ok" for item in result["items"])
+
+
 def test_seasonality_ranks_and_classifies_before_display_rounding():
     # Period 3 is stronger than period 2, but neither reaches the moderate cutoff.
     def score(acf, power, **kwargs):
