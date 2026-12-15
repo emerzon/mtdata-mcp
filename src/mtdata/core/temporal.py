@@ -56,6 +56,7 @@ from ..utils.sessions import (
 from ..utils.sessions import (
     session_definition_for_clock as _session_definition_for_clock,
 )
+from ..utils.statistics import population_std, sample_mean, sample_median
 from ..utils.time import (
     _broker_calendar_timezone,
     _format_datetime_minute_explicit,
@@ -408,7 +409,8 @@ def _rounded_temporal_float(value: Any, *, digits: int = 6) -> Optional[float]:
     number = _safe_float(value)
     if number is None:
         return None
-    return round(float(number), digits)
+    rounded = round(float(number), digits)
+    return number if rounded == 0 else rounded
 
 
 _WEEKEND_GAP_SECONDS = 24 * 3600
@@ -436,7 +438,7 @@ def _stats_for_group(
     out: Dict[str, Any] = {
         "bars": int(len(df)),
     }
-    ret = pd.to_numeric(df.get("__return"), errors="coerce")
+    ret = observed_real(df["__return"])
     gap = (
         df["__session_gap"].fillna(False).astype(bool)
         if "__session_gap" in df.columns
@@ -448,11 +450,12 @@ def _stats_for_group(
     n = int(ret.shape[0])
     out["return_observations"] = n
     if n > 0:
-        mean = ret.mean()
+        values = ret.to_numpy(dtype=float)
+        mean = sample_mean(values)
         out["avg_return_pct"] = _safe_float(mean) if for_ranking else _rounded_temporal_float(mean)
-        out["median_return_pct"] = _rounded_temporal_float(ret.median())
-        out["volatility_pct"] = _rounded_temporal_float(ret.std(ddof=0))
-        out["avg_abs_return_pct"] = _rounded_temporal_float(ret.abs().mean())
+        out["median_return_pct"] = _rounded_temporal_float(sample_median(values))
+        out["volatility_pct"] = _rounded_temporal_float(population_std(values))
+        out["avg_abs_return_pct"] = _rounded_temporal_float(sample_mean(np.abs(values)))
         win_rate = _safe_float(round((ret > 0).sum() / float(n), 4))
         out["win_rate"] = win_rate
         out["win_rate_pct"] = (
@@ -468,22 +471,12 @@ def _stats_for_group(
         out["win_rate"] = None
         out["win_rate_pct"] = None
 
-    if "__range" in df.columns:
-        rng = pd.to_numeric(df["__range"], errors="coerce")
-        rng = rng[pd.notna(rng)]
-        out["avg_range"] = (
-            _rounded_temporal_float(rng.mean(), digits=8) if len(rng) else None
-        )
-    if "__range_pct" in df.columns:
-        rngp = pd.to_numeric(df["__range_pct"], errors="coerce")
-        rngp = rngp[pd.notna(rngp)]
-        out["avg_range_pct"] = _rounded_temporal_float(rngp.mean()) if len(rngp) else None
-    if volume_col and volume_col in df.columns:
-        vol = pd.to_numeric(df[volume_col], errors="coerce")
-        vol = vol[pd.notna(vol)]
-        out["avg_volume"] = (
-            _rounded_temporal_float(vol.mean(), digits=2) if len(vol) else None
-        )
+    for column, field, digits in (
+        ("__range", "avg_range", 8), ("__range_pct", "avg_range_pct", 6), (volume_col, "avg_volume", 2),
+    ):
+        if column and column in df.columns:
+            observations = observed_real(df[column]).dropna().to_numpy(dtype=float)
+            out[field] = _rounded_temporal_float(sample_mean(observations), digits=digits) if observations.size else None
     return out
 
 

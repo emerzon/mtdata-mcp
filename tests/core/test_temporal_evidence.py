@@ -78,6 +78,30 @@ def test_log_win_rate_keeps_small_real_gains_at_large_price_scales():
     })
     result = _analyze(frame, group_by="hour", detail="full", return_basis="bar_open", return_mode="log")
     assert result["best"]["win_rate_pct"] == 100
+    assert 0 < result["best"]["avg_return_pct"] < 1e-10
+
+
+def test_temporal_statistics_survive_overflowing_sums_and_squared_deviations():
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(60) * 60, "open": 1.0,
+        "close": [1e306, 1.6e306] * 30, "high": 1.5e308, "low": 1.0, "real_volume": 1e308,
+    })
+    with np.errstate(over="raise", invalid="raise"):
+        result = _analyze(frame, group_by="hour", detail="full", return_basis="bar_open")
+    for stats in (result["overall"], result["groups"][0], result["best"]):
+        assert stats["avg_return_pct"] == pytest.approx(1.3e308)
+        assert stats["median_return_pct"] == pytest.approx(1.3e308)
+        assert stats["avg_abs_return_pct"] == pytest.approx(1.3e308)
+        assert stats["volatility_pct"] == pytest.approx(3e307)
+        assert stats["avg_range"] == pytest.approx(1.5e308)
+        assert stats["avg_volume"] == pytest.approx(1e308)
+
+
+@pytest.mark.parametrize("base", [1e-250, 1e250])
+def test_temporal_volatility_preserves_changes_between_adjacent_floats(base):
+    higher = np.nextafter(base, np.inf)
+    stats = temporal._stats_for_group(pd.DataFrame({"__return": [base, higher]}), None)
+    assert stats["volatility_pct"] == pytest.approx((higher - base) / 2, abs=0)
 
 
 @pytest.mark.parametrize("detail", ["full", "standard", "compact", "summary"])
