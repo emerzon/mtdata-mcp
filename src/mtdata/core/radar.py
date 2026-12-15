@@ -168,7 +168,7 @@ def parse_radar_symbols(value: Any, *, limit: Optional[int] = None) -> List[str]
 def compact_radar_row(row: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(row, dict):
         return None
-    symbol = str(row.get("symbol") or "").strip().upper()
+    symbol = str(row.get("symbol") or "").strip()
     if not symbol:
         return None
     compact: Dict[str, Any] = {"symbol": symbol}
@@ -263,31 +263,30 @@ def assemble_radar_payload(
     seeded: bool,
     allow_partial: bool = True,
 ) -> Dict[str, Any]:
+    aliases = scan.get("symbol_aliases") if isinstance(scan, dict) else None
+    resolved = {
+        str(name).upper(): str(broker_name).upper()
+        for name, broker_name in (aliases.items() if isinstance(aliases, dict) else ())
+    }
+    keys = {name: resolved.get(name.upper(), name.upper()) for name in requested}
+    watchlist = dict.fromkeys(keys.values())
     by_symbol: Dict[str, Dict[str, Any]] = {}
     for row in _scan_rows(scan):
         compact = compact_radar_row(row)
         if compact is None:
             continue
-        by_symbol[compact["symbol"]] = compact
+        key = compact["symbol"].upper()
+        if key in watchlist:
+            by_symbol.setdefault(key, compact)
 
-    if rank_by == "watchlist":
-        ordered = [by_symbol[symbol] for symbol in requested if symbol in by_symbol]
-    else:
-        ordered = [by_symbol[symbol] for symbol in requested if symbol in by_symbol]
-        # Scan already ranked; keep that order when rank_by is not watchlist.
-        ranked = [
-            compact_radar_row(row)
-            for row in _scan_rows(scan)
-        ]
-        ordered = [row for row in ranked if row is not None]
-
-    found = {row["symbol"] for row in ordered}
-    missing = [symbol for symbol in requested if symbol not in found]
+    order = watchlist if rank_by == "watchlist" else by_symbol
+    ordered = [by_symbol[key] for key in order if key in by_symbol]
+    missing = [name for name, key in keys.items() if key not in by_symbol]
     if isinstance(scan, dict) and scan.get("success") is False:
         scan_missing = _scan_authoritative_missing_symbols(scan)
         if scan_missing is not None:
-            missing_set = {str(symbol) for symbol in scan_missing}
-            missing = [symbol for symbol in requested if symbol in missing_set]
+            missing_set = {symbol.upper() for symbol in scan_missing}
+            missing = [symbol for symbol in requested if symbol.upper() in missing_set]
     assembled_at = format_datetime_utc(datetime.now(timezone.utc))
     payload: Dict[str, Any] = {
         "success": True,
@@ -310,6 +309,7 @@ def assemble_radar_payload(
                     payload[key] = scan[key]
         for key in (
             "universe",
+            "symbol_aliases",
             "price_change_basis",
             "live_price_change_basis",
             "price_change_period",

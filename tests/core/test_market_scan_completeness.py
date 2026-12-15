@@ -69,6 +69,19 @@ def test_scan_sma_filter_compares_unrounded_average(scan_prices):
     assert result["data"][0]["symbol"] == "AAA"
 
 
+def test_aliases_share_one_rank_and_keep_broker_spelling(scan_prices):
+    from mtdata.core.radar import MarketRadarRequest, run_market_radar
+
+    scan_prices["Euro.m"] = [100, 99]
+    symbols = "EURO-M,BBB,EURO.M"
+    result = _get_market_scan()(symbols=symbols)
+    assert result["universe_size"] == result["count"] == 2
+    assert result["symbol_aliases"] == {"EURO-M": "Euro.m", "EURO.M": "Euro.m"}
+    radar = run_market_radar(MarketRadarRequest(symbols=symbols), call_section=lambda *a: result)
+    assert [row["symbol"] for row in radar["rows"]] == ["Euro.m", "BBB"]
+    assert "missing_symbols" not in radar
+
+
 @pytest.mark.parametrize("usable", [False, None])
 def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (

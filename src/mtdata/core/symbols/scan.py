@@ -1487,6 +1487,7 @@ def _select_market_scan_symbols(
                 by_compact.setdefault(compact_name, []).append(tradable_symbol)
         selected: List[Any] = []
         missing: List[str] = []
+        aliases: Dict[str, str] = {}
         for name in requested_names:
             symbol_obj = by_upper.get(name.upper())
             if symbol_obj is None:
@@ -1496,6 +1497,8 @@ def _select_market_scan_symbols(
             if symbol_obj is None:
                 missing.append(name)
                 continue
+            if name != symbol_obj.name:
+                aliases[name] = symbol_obj.name
             selected.append(symbol_obj)
         if not selected:
             suggestions = []
@@ -1519,6 +1522,7 @@ def _select_market_scan_symbols(
             "scope": "symbols",
             "requested_symbols": requested_names,
             "missing_symbols": missing,
+            "symbol_aliases": aliases,
         }, None
 
     if group:
@@ -3227,6 +3231,8 @@ def market_scan(  # noqa: C901
 
             if selection_meta.get("symbols_input") is not None:
                 request["symbols_input"] = selection_meta.get("symbols_input")
+                # Several requested spellings may resolve to one broker symbol.
+                selected_symbols = list({symbol.name: symbol for symbol in selected_symbols}.values())
             request["scope"] = selection_meta.get("scope")
             if selection_meta.get("group") is not None:
                 request["group"] = selection_meta.get("group")
@@ -3699,6 +3705,8 @@ def market_scan(  # noqa: C901
                     stats["matched_symbols"]
                 )
             missing_symbols = list(selection_meta.get("missing_symbols") or [])
+            if selection_meta.get("symbol_aliases"):
+                out["symbol_aliases"] = selection_meta["symbol_aliases"]
             if missing_symbols:
                 out["missing_symbols"] = missing_symbols
                 if returned_count > 0:
