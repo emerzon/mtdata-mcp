@@ -12,6 +12,7 @@ import pandas as pd
 from mtdata.analytics.requests import MarketRelativeStrengthRequest
 from mtdata.shared.symbol_catalog import _normalize_group_path_query
 
+from ..core.trading.validation import snapshot_unavailable_error
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.freshness import (
     closed_session_context,
@@ -270,7 +271,11 @@ def _project_relative_strength_row(
 def rank_relative_strength(  # noqa: C901
     request: MarketRelativeStrengthRequest, gateway: Any
 ) -> Dict[str, Any]:
-    raw_symbols = list(gateway.symbols_get() or [])
+    raw_symbols = gateway.symbols_get()
+    if raw_symbols is None:
+        return snapshot_unavailable_error(
+            gateway, snapshot="symbols", context="select the relative-strength universe",
+        )
     explicit = {item.strip().upper() for item in str(request.symbols or "").split(",") if item.strip()}
     # Match requests case-insensitively, but only send broker spellings to MT5.
     catalog = [_mapping(item) for item in raw_symbols]
