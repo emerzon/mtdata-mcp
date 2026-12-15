@@ -458,47 +458,6 @@ def _snapshot_summary(
     return "; ".join(parts) + "."
 
 
-def _first_level_value(levels: Any) -> Any:
-    if not isinstance(levels, list):
-        return None
-    for level in levels:
-        if not isinstance(level, dict):
-            continue
-        value = level.get("value")
-        if value is not None:
-            return value
-    return None
-
-
-def _nearest_level_from_side(
-    levels: Any,
-    side: str,
-    reference_price: Optional[float],
-) -> Any:
-    if not isinstance(levels, list):
-        return None
-    if reference_price is None:
-        return _first_level_value(levels)
-
-    candidates: list[tuple[float, Any]] = []
-    for level in levels:
-        if not isinstance(level, dict):
-            continue
-        value = level.get("value")
-        numeric_value = _coerce_float(value)
-        if numeric_value is None:
-            continue
-        if side == "support" and numeric_value > reference_price:
-            continue
-        if side == "resistance" and numeric_value < reference_price:
-            continue
-        candidates.append((abs(numeric_value - reference_price), value))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: item[0])
-    return candidates[0][1]
-
-
 def _nearest_level_value(
     payload: Any,
     side: str,
@@ -508,64 +467,29 @@ def _nearest_level_value(
     if not isinstance(payload, dict):
         return None
 
-    direct_key = f"nearest_{side}"
-    direct = payload.get(direct_key)
-    if isinstance(direct, dict):
-        value = direct.get("value")
-        numeric_value = _coerce_float(value)
-        if (
-            numeric_value is not None
-            and reference_price is not None
-            and (
-                (side == "support" and numeric_value > reference_price)
-                or (side == "resistance" and numeric_value < reference_price)
-            )
-        ):
-            value = None
-        if value is not None:
-            return value
-    elif direct is not None:
-        numeric_value = _coerce_float(direct)
-        if not (
-            numeric_value is not None
-            and reference_price is not None
-            and (
-                (side == "support" and numeric_value > reference_price)
-                or (side == "resistance" and numeric_value < reference_price)
-            )
-        ):
-            return direct
-
+    if reference_price is None:
+        reference_price = _coerce_float(payload.get("current_price"))
+    # The final quote may have moved since the levels section was built.
+    candidates = [payload.get(f"nearest_{side}")]
     nearest = payload.get("nearest")
     if isinstance(nearest, dict):
-        nested = nearest.get(side)
-        if isinstance(nested, dict):
-            value = nested.get("value")
-            numeric_value = _coerce_float(value)
-            if (
-                numeric_value is not None
-                and reference_price is not None
-                and (
-                    (side == "support" and numeric_value > reference_price)
-                    or (side == "resistance" and numeric_value < reference_price)
-                )
-            ):
-                value = None
-            if value is not None:
-                return value
-        elif nested is not None:
-            numeric_value = _coerce_float(nested)
-            if not (
-                numeric_value is not None
-                and reference_price is not None
-                and (
-                    (side == "support" and numeric_value > reference_price)
-                    or (side == "resistance" and numeric_value < reference_price)
-                )
-            ):
-                return nested
-
-    return _nearest_level_from_side(payload.get(f"{side}s"), side, reference_price)
+        candidates.append(nearest.get(side))
+    levels = payload.get(f"{side}s")
+    if isinstance(levels, list):
+        candidates.extend(levels)
+    best = None
+    best_distance = None
+    for level in candidates:
+        value = level.get("value") if isinstance(level, dict) else level
+        price = _coerce_float(value)
+        if price is None or isinstance(value, bool):
+            continue
+        if reference_price is None:
+            return value
+        distance = reference_price - price if side == "support" else price - reference_price
+        if distance >= 0 and (best_distance is None or distance < best_distance):
+            best, best_distance = value, distance
+    return best
 
 
 def _bias_from_signal_bias(value: Any) -> Optional[str]:

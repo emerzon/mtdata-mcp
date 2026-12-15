@@ -63,3 +63,18 @@ def test_snapshot_does_not_infer_direction_from_blocked_or_invalid_path(monkeypa
     forecast = {"forecast": [100, 101, 102], **overrides}
     result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
     assert "forecast=" not in result["summary"]
+
+
+def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):
+    levels = {
+        "current_price": 100, "nearest_support": "invalid", "nearest_resistance": 115,
+        "nearest": {"support": {"value": 98}, "resistance": float("inf")},
+        "supports": [{"value": 101}, {"value": 99}],
+        "resistances": [{"value": 100.5}, {"value": 103}],
+    }
+    with_quote = _compose(monkeypatch, {"quote": {"mid": 102}, "levels": levels})["snapshot"]
+    assert with_quote["nearest_support"] == 101
+    assert with_quote["nearest_resistance"] == 103
+    alone = _compose(monkeypatch, {"levels": levels})["snapshot"]
+    assert alone["nearest_support"] == 99
+    assert alone["nearest_resistance"] == 100.5
