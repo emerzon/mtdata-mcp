@@ -78,7 +78,7 @@ def test_subsecond_arrival_quote_and_latency_have_the_same_time_basis():
     assert fill["order_to_fill_duration_ms"] == 1
 
 
-@pytest.mark.parametrize("price", [None, 0, float("inf"), "unavailable"])
+@pytest.mark.parametrize("price", [None, 0, float("inf"), "unavailable", True])
 def test_order_price_benchmark_needs_the_submitted_price(price):
     result = _analyze([_fill(1)], order={"price_open": price, "price_current": 103})
     assert result["summary"]["fills"] == 0
@@ -93,7 +93,7 @@ def test_bad_fill_price_cannot_displace_a_valid_observation_or_corrupt_shortfall
     assert result["summary"]["slippage_bps"]["mean"] == pytest.approx(100)
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "invalid", 0, None])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "invalid", 0, None, True])
 def test_missing_order_volume_does_not_imply_a_complete_fill(bad):
     result = _analyze([_fill(1), _fill(2, volume=bad)], order={"volume_initial": bad})
     assert result["summary"]["orders_evaluated_for_partial_fills"] == 0
@@ -114,7 +114,7 @@ def test_partial_orders_tolerate_only_floating_point_residue(initial, sizes, par
     assert result["summary"]["partial_orders"] == partial
 
 
-@pytest.mark.parametrize("bad", [{"commission": float("inf")}, {"fee": "invalid"}, {"fee": None}])
+@pytest.mark.parametrize("bad", [{"commission": float("inf")}, {"fee": "invalid"}, {"fee": None}, {"fee": False}])
 def test_unusable_costs_withhold_totals_but_preserve_priced_fills(bad):
     result = _analyze([_fill(1, commission=-2), _fill(2, **bad)])
     assert result["summary"]["fills"] == 2
@@ -187,3 +187,10 @@ def test_revised_deals_replace_earlier_prices_and_sizes_before_filters():
     assert result["data_quality"]["skipped"]["superseded"] == 2
     assert result["summary"]["partial_orders"] == 1
     assert result["summary"]["partial_fill_deals_evaluated"] == 1
+
+
+def test_flags_cannot_supply_execution_prices_or_shortfall():
+    result = _analyze([_fill(1), _fill(2, price=True)], profit=False)
+    fill, = result["items"]
+    assert fill["deal_ticket"] == 1
+    assert "execution_shortfall_currency_estimate" not in fill

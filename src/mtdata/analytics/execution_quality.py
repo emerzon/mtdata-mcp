@@ -21,7 +21,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
 )
-from ..utils.coercion import coerce_finite_float, parse_mt5_uint64
+from ..utils.coercion import finite_real, parse_mt5_uint64
 from ..utils.freshness import (
     format_age_seconds,
 )
@@ -55,7 +55,7 @@ def _execution_fee_total(values: Iterable[Any]) -> Optional[float]:
     """A subtotal of known costs must not be presented as the full cost."""
     amounts = []
     for value in values:
-        amount = coerce_finite_float(value)
+        amount = finite_real(value)
         if amount is None:
             return None
         amounts.append(amount)
@@ -318,12 +318,10 @@ def _execution_symbol_info(symbol: str, gateway: Any) -> Any:
 
 def _execution_contract_size(symbol_info: Any) -> Optional[float]:
     try:
-        size = float(
-            getattr(symbol_info, "trade_contract_size", 0.0) or 0.0
-        )
+        size = finite_real(getattr(symbol_info, "trade_contract_size", None))
     except Exception:
         return None
-    if not math.isfinite(size) or size <= 0.0:
+    if size is None or size <= 0.0:
         return None
     return size
 
@@ -471,7 +469,7 @@ def analyze_execution_quality(  # noqa: C901
             skipped["superseded"] += 1
             continue
         side = _deal_side(deal, gateway)
-        volume = coerce_finite_float(deal.get("volume"))
+        volume = finite_real(deal.get("volume"))
         symbol = str(deal.get("symbol") or "").strip()
         if side is None or volume is None or volume <= 0 or not symbol:
             skipped["non_trade"] += 1
@@ -528,7 +526,7 @@ def analyze_execution_quality(  # noqa: C901
         order = deal["matched_order"]
         if not order:
             continue
-        initial_volume = coerce_finite_float(order.get("volume_initial"))
+        initial_volume = finite_real(order.get("volume_initial"))
         if initial_volume is None or initial_volume <= 0.0:
             continue
         state = order_fill_totals.setdefault(
@@ -563,7 +561,7 @@ def analyze_execution_quality(  # noqa: C901
         # than silently treating the deal as a pending-order fill.
         is_market_order = order_type_label in {"BUY", "SELL", "UNKNOWN"}
         # price_current is a market snapshot, not the submitted order price.
-        order_price = coerce_finite_float(order.get("price_open")) or 0.0
+        order_price = finite_real(order.get("price_open")) or 0.0
         arrival_quote = None
         arrival_quote_epoch = None
         benchmark_price = None
@@ -602,7 +600,7 @@ def analyze_execution_quality(  # noqa: C901
         elif request.benchmark_fallback == "order_price" and order_price > 0:
             benchmark_price = order_price
             benchmark_source = "order_price_fallback"
-        fill_price = coerce_finite_float(deal.get("price"))
+        fill_price = finite_real(deal.get("price"))
         if not benchmark_price or fill_price is None or fill_price <= 0:
             skipped["unbenchmarked"] += 1
             continue
@@ -624,14 +622,14 @@ def analyze_execution_quality(  # noqa: C901
             else:
                 markouts[str(horizon)] = None
                 skipped["missing_markout"] += 1
-        initial_volume = coerce_finite_float(order.get("volume_initial"))
+        initial_volume = finite_real(order.get("volume_initial"))
         order_to_fill_duration_ms = (
             round(fill_epoch * 1000.0) - round(setup_epoch * 1000.0)
             if setup_epoch is not None
             else None
         )
-        commission = coerce_finite_float(deal.get("commission", 0.0))
-        fee = coerce_finite_float(deal.get("fee", 0.0))
+        commission = finite_real(deal.get("commission", 0.0))
+        fee = finite_real(deal.get("fee", 0.0))
         commission_fee_net_cash = commission_fee_gross_cost_cash = None
         if commission is not None and fee is not None:
             commission_fee_net_cash = -(commission + fee)
@@ -739,7 +737,7 @@ def analyze_execution_quality(  # noqa: C901
             shortfall = gateway.order_calc_profit(
                 action, symbol, volume, benchmark_price, fill_price
             )
-            shortfall_value = coerce_finite_float(shortfall)
+            shortfall_value = finite_real(shortfall)
             if shortfall_value is not None:
                 item["execution_shortfall_currency_estimate"] = shortfall_value
         except Exception as exc:
