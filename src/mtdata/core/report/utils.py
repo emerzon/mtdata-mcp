@@ -10,7 +10,7 @@ from ...shared.market_units import forex_pip_size
 from ...utils.barriers import get_tick_size as _get_tick_size
 from ...utils.mt5 import get_symbol_info_cached
 from ...utils.quote import compute_spread_metrics
-from ...utils.time import format_datetime_utc
+from ...utils.time import format_datetime_utc, parse_iso_utc
 from ..tool_calling import call_tool_sync_structured
 from .shared import (
     _get_indicator_value,
@@ -99,31 +99,41 @@ def resolve_report_context_end(end: Any, timeframe: str) -> Any:
     return end
 
 
-def _normalize_source_bar_time(value: Any) -> Optional[str]:
-    if isinstance(value, bool) or value in (None, ""):
-        return None
-    if isinstance(value, datetime):
-        return format_datetime_utc(value)
-    if isinstance(value, (int, float)):
-        try:
-            return format_datetime_utc(datetime.fromtimestamp(float(value), timezone.utc))
-        except (OSError, OverflowError, TypeError, ValueError):
-            return None
-    text = str(value).strip()
-    if not text:
+def _parse_report_timestamp(value: Any) -> Optional[datetime]:
+    if isinstance(value, bool) or value is None:
         return None
     try:
-        parsed = datetime.fromisoformat(
-            text[:-1] + "+00:00" if text.endswith("Z") else text
-        )
-    except ValueError:
-        try:
-            return format_datetime_utc(
-                datetime.fromtimestamp(float(text), timezone.utc)
-            )
-        except (OSError, OverflowError, TypeError, ValueError):
-            return None
-    return format_datetime_utc(parsed)
+        if isinstance(value, datetime):
+            return parse_iso_utc(value)
+        if isinstance(value, str):
+            text = value.strip()
+            if text.endswith(" UTC"):
+                return datetime.strptime(text, "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc)
+            try:
+                return parse_iso_utc(text)
+            except ValueError:
+                if not text.removeprefix("-").partition(".")[0].isdigit():
+                    return None
+        return datetime.fromtimestamp(float(value), timezone.utc)
+    except (OSError, OverflowError, TypeError, ValueError):
+        return None
+
+
+def _normalize_source_bar_time(value: Any) -> Optional[str]:
+    parsed = _parse_report_timestamp(value)
+    return format_datetime_utc(parsed) if parsed is not None else None
+
+
+def _ordered_forecast_times(times: Any, steps: int) -> bool:
+    if not isinstance(times, list) or len(times) != steps or not steps:
+        return False
+    previous = None
+    for value in times:
+        current = _parse_report_timestamp(value)
+        if current is None or (previous is not None and current <= previous):
+            return False
+        previous = current
+    return True
 
 
 _CURRENT_ONLY_OMISSION_REASON = "current_only_section_omitted"
@@ -159,6 +169,7 @@ _REPORT_FORECAST_FIELDS = (
     "forecast_price",
     "forecast_return",
     "forecast_series",
+    "forecast_time",
     "lower_price",
     "upper_price",
     "trend",
@@ -225,6 +236,18 @@ def extract_report_forecast_values(payload: Any) -> List[float]:
         rows = raw if isinstance(raw, list) else [raw]
         if payload.get("horizon") is not None and payload.get("forecast_summary_mode") != "scalar_volatility_estimate":
             if _report_number(payload["horizon"]) != len(rows):
+                return []
+        times = payload.get("forecast_time")
+        if times is not None and not _ordered_forecast_times(times, len(rows)):
+            return []
+        if any(isinstance(row, dict) and "time" in row for row in rows):
+            row_times = [row.get("time") if isinstance(row, dict) else None for row in rows]
+            if not _ordered_forecast_times(row_times, len(rows)):
+                return []
+            if times is not None and any(
+                _parse_report_timestamp(a) != _parse_report_timestamp(b)
+                for a, b in zip(times, row_times, strict=True)
+            ):
                 return []
     values = []
     for row in rows:

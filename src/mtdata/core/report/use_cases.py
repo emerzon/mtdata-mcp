@@ -17,9 +17,10 @@ from mtdata.shared.execution_logging import (
 from mtdata.shared.output_contract import normalize_output_detail
 
 from ...shared.constants import SANITY_BARS_TOLERANCE, TIMEFRAME_SECONDS
-from ...utils.time import bar_close_epoch, format_datetime_utc, parse_iso_utc
+from ...utils.time import bar_close_epoch, format_datetime_utc
 from .requests import ReportGenerateRequest, template_timeframe_compatibility
 from .utils import (
+    _parse_report_timestamp,
     extract_report_forecast_values,
     normalize_report_methods,
     report_execution_scope,
@@ -120,37 +121,10 @@ def _round_report_barrier_metric(name: str, value: Any) -> Any:
 
 
 def _report_time_label(value: Any) -> str | None:
-    if isinstance(value, str) and value.strip():
-        return value
-    try:
-        epoch = float(value)
-    except Exception:
+    parsed = _parse_report_timestamp(value)
+    if parsed is None:
         return None
-    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def _parse_report_timestamp(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            parsed = parse_iso_utc(text)
-        except ValueError:
-            try:
-                parsed = datetime.strptime(text, "%Y-%m-%d %H:%M UTC").replace(tzinfo=timezone.utc)
-            except ValueError:
-                return None
-        return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    try:
-        epoch = float(value)
-    except Exception:
-        return None
-    if not math.isfinite(epoch):
-        return None
-    return datetime.fromtimestamp(epoch, tz=timezone.utc)
+    return value if isinstance(value, str) else parsed.strftime("%Y-%m-%d %H:%M UTC")
 
 
 _REPORT_TIMESTAMP_KEYS = frozenset(

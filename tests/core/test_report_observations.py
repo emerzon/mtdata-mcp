@@ -3,6 +3,7 @@ import pytest
 from mtdata.core.report.requests import ReportGenerateRequest
 from mtdata.core.report.use_cases import (
     _build_sections_status,
+    _derive_report_timestamp_contract,
     _resolve_report_section_plan,
 )
 from mtdata.core.report.utils import (
@@ -172,3 +173,21 @@ def test_impossible_calibration_is_a_section_error_before_backtesting(monkeypatc
     section, calls = _advanced_intervals(monkeypatch, options)
     assert not calls
     assert section["error"]
+
+
+@pytest.mark.parametrize("times", [
+    [1, 1], [2, 1], [True, 2], [1, 1e200], ["bad", "worse"], [1],
+    ["2026-01-01T01:00Z", "2026-01-01T02:00+01:00"],
+])
+def test_forecast_dates_must_identify_one_distinct_instant_per_step(times):
+    assert not extract_report_forecast_values({"forecast_time": times, "forecast_price": [1, 2]})
+    rows = [{"value": 1, "time": time} for time in times]
+    assert not extract_report_forecast_values({"horizon": 2, "forecast": rows})
+
+
+def test_invalid_epochs_do_not_break_the_report_clock_or_create_fake_history():
+    contract = _derive_report_timestamp_contract({
+        "forecast": {"last_observation_epoch": 1e200},
+        "context": {"last_snapshot": {"time": True, "time_epoch": 1704067200}},
+    }, base_timeframe="H1")
+    assert contract["as_of"] == "2024-01-01T01:00:00Z"
