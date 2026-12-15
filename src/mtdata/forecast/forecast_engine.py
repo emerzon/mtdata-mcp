@@ -363,7 +363,7 @@ def _resolve_history_context(
     """Return the source DataFrame, active base column, and denoise spec used."""
     if prefetched_df is not None:
         df = prefetched_df.copy()
-        if cap_explicit_range and (start or end) and len(df) > int(need):
+        if cap_explicit_range and len(df) > need:
             df = df.iloc[-int(need):].reset_index(drop=True)
         dn_spec_used = None
         if prefetched_denoise_spec:
@@ -397,7 +397,7 @@ def _resolve_history_context(
     if start or end:
         history_kwargs.update({"start": start, "end": end})
     df = _fetch_history(symbol, timeframe, int(need), as_of, **history_kwargs)
-    if cap_explicit_range and (start or end) and len(df) > int(need):
+    if cap_explicit_range and len(df) > need:
         df = df.iloc[-int(need):].reset_index(drop=True)
     if len(df) < 3:
         raise ValueError("Not enough closed bars to compute forecast")

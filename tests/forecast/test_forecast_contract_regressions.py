@@ -171,6 +171,22 @@ def test_tsne_is_rejected_as_forecast_preprocessing() -> None:
         )
 
 
+@pytest.mark.parametrize("prefetched", [True, False])
+@pytest.mark.parametrize("as_of", [None, "2024-01-01T00:00:00Z"])
+def test_lookback_caps_the_same_sample_for_training_and_inference(monkeypatch, prefetched, as_of):
+    history = _history_frame()
+    monkeypatch.setattr(fe, "_fetch_history", lambda *a, **kw: history.copy())
+    monkeypatch.setattr(fe, "get_symbol_info_cached", lambda symbol: None)
+    args = dict(symbol="EURUSD", method="naive", horizon=2, lookback=10, as_of=as_of,
+                prefetched_df=history if prefetched else None)
+    training = fe.build_training_context(**args)
+    assert training.target_series.tolist() == history.close.tolist()[-10:]
+    result = fe.forecast_engine(**args)
+    assert result["diagnostics"]["history_bars_used"] == 10
+    assert result["diagnostics"]["history_start_epoch"] == history.time.iloc[-10]
+    assert result["diagnostics"]["target_points_used"] == 10
+
+
 def test_explicit_lookback_shortfall_degrades_forecast_reliability() -> None:
     result = fe.forecast_engine(
         symbol="EURUSD",
