@@ -35,6 +35,19 @@ def test_screener_keeps_distinct_decimal_thresholds(monkeypatch):
     assert _unwrap(screener)(filters="beta_under=1.5")["filters"] == {"Beta": "Under 1.5"}
 
 
+@pytest.mark.parametrize("filters", [
+    "pe_under=15,pe_over=20", "fa_pe_u15,fa_pe_o20", {"P/E": "Under 15", "pe": "Over 20"},
+    '{"P/E":"Under 15", "P/E":"Over 20"}',
+])
+def test_one_screen_option_cannot_silently_replace_another(monkeypatch, filters):
+    monkeypatch.setattr(
+        "mtdata.core.finviz.screen.screen_stocks",
+        lambda **kw: pytest.fail("conflicting options must be rejected before screening"),
+    )
+    result = _unwrap(screener)(filters=filters)
+    assert result["error_code"] == "finviz_screen_filters_invalid"
+
+
 def test_screener_list_filters_uses_finviz_catalog(monkeypatch) -> None:
     monkeypatch.setattr(
         "mtdata.core.finviz.finviz_filters_list",

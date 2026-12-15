@@ -84,7 +84,7 @@ def _invalid_finviz_screen_filters_error(
     payload["related_tools"] = ["screener"]
     payload["remediation"] = (
         "Run screener(list_filters=true, filter_name='<filter>') to inspect accepted "
-        "values, or use shorthand tokens such as fa_pe_under_20."
+        "values, or use shorthand tokens such as fa_pe_u20."
     )
     return payload
 
@@ -115,7 +115,7 @@ def _parse_finviz_screen_shorthand(raw: str) -> Optional[Dict[str, Any]]:
     filters: Dict[str, Any] = {}
     for token in [part.strip() for part in raw.split(",") if part.strip()]:
         match = reverse_filters.get(token)
-        if match is None:
+        if match is None or (match[0] in filters and filters[match[0]] != match[1]):
             return None
         filters[match[0]] = match[1]
     return filters or None
@@ -206,7 +206,7 @@ def _parse_finviz_screen_key_value_filters(raw: str) -> Optional[Dict[str, Any]]
             filter_dict[filter_name],
             option_value,
         )
-        if option_name is None:
+        if option_name is None or (filter_name in parsed and parsed[filter_name] != option_name):
             return None
         parsed[filter_name] = option_name
     return parsed or None
@@ -228,7 +228,7 @@ def _normalize_finviz_screen_filter_dict(
             invalid_tokens.append(str(key))
             continue
         option_name = _resolve_finviz_filter_option(filter_dict[filter_name], value)
-        if option_name is None:
+        if option_name is None or (filter_name in normalized and normalized[filter_name] != option_name):
             invalid_tokens.append(f"{filter_name}={value}")
             continue
         normalized[filter_name] = option_name
@@ -236,12 +236,21 @@ def _normalize_finviz_screen_filter_dict(
         return None, _invalid_finviz_screen_filters_error(
             filters,
             reason=(
-                "Unknown filter key or value. Use exact Finviz filter names, "
+                "Unknown or conflicting filter key or value. Use exact Finviz filter names, "
                 "supported shorthand, or key=value aliases such as pe_under=15."
             ),
             invalid_tokens=invalid_tokens,
         )
     return normalized, None
+
+
+def _unique_screen_options(pairs: list[tuple[str, Any]]) -> Dict[str, Any]:
+    options: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in options and options[key] != value:
+            raise ValueError("Conflicting filter options.")
+        options[key] = value
+    return options
 
 
 def _resolve_finviz_screen_filters(filters: Any) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
@@ -257,8 +266,8 @@ def _resolve_finviz_screen_filters(filters: Any) -> tuple[Optional[Dict[str, Any
         return None, None
     if raw.startswith("{"):
         try:
-            parsed = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
+            parsed = json.loads(raw, object_pairs_hook=_unique_screen_options)
+        except (ValueError, TypeError):
             return None, _invalid_finviz_screen_filters_error(filters)
         if not isinstance(parsed, dict):
             return None, _invalid_finviz_screen_filters_error(filters)
