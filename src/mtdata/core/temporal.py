@@ -751,6 +751,7 @@ def _base_temporal_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             "lookback",
             "lookback_source",
             "lookback_note",
+            "source_bars",
             "bars",
             "start",
             "end",
@@ -836,6 +837,7 @@ def _summary_temporal_payload(
             "lookback",
             "lookback_source",
             "lookback_note",
+            "source_bars",
             "bars",
             "start",
             "end",
@@ -1330,6 +1332,7 @@ def temporal_analyze(  # noqa: C901
                 )
             if not (resolved_start and resolved_end):
                 df = df.head(effective_lookback) if resolved_start else df.tail(effective_lookback)
+            source_bar_count = len(df)
 
             if len(df) < 2:
                 return _error_response(
@@ -1503,6 +1506,11 @@ def temporal_analyze(  # noqa: C901
             groups_out: List[Dict[str, Any]] = []
             grouped_dimensions: List[Dict[str, Any]] = []
             payload_warnings: List[str] = []
+            if bool(start) != bool(end) and source_bar_count < effective_lookback:
+                payload_warnings.append(
+                    f"Only {source_bar_count} of {effective_lookback} requested completed bars "
+                    "were available before calendar filters."
+                )
             omit_intraday_dimensions = bool(
                 group_norm == "all" and calendar_timeframe
             )
@@ -1746,6 +1754,7 @@ def temporal_analyze(  # noqa: C901
                 }
             else:
                 payload["lookback"] = effective_lookback
+                payload["source_bars"] = source_bar_count
                 payload["lookback_source"] = (
                     "auto" if lookback_defaulted else "request"
                 )

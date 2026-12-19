@@ -121,6 +121,31 @@ def resolve_alias_base(arrs: Dict[str, np.ndarray], name: str) -> Optional[np.nd
     return None
 
 
+def validate_target_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Use the same target contract in request preflight and model execution."""
+    example = "Example: column=close,transform=return,k=2."
+    selectors = ("base", "column", "col")
+    unknown = set(spec).difference(selectors, {"transform", "k", "indicators"})
+    if unknown:
+        raise ValueError(f"Unknown target_spec field(s): {', '.join(sorted(unknown))}. {example}")
+    values = [spec[key] for key in selectors if key in spec]
+    if any(not isinstance(value, str) or not value.strip() for value in values):
+        raise ValueError(f"target_spec column must be a nonempty string. {example}")
+    if len(set(values)) > 1:
+        raise ValueError(f"Conflicting target_spec base and column selectors. {example}")
+    out = dict(spec)
+    if "transform" in out:
+        transform = out["transform"]
+        if not isinstance(transform, str) or transform.lower() not in {
+            "none", "return", "log_return", "diff", "pct_change", "log", "pct",
+        }:
+            raise ValueError(f"Unsupported target transform '{transform}'. {example}")
+        out["transform"] = transform.lower()
+    if "k" in out:
+        out["k"] = target_lag(out)
+    return out
+
+
 def build_target_series(
     df: pd.DataFrame,
     base_col: str,
@@ -144,8 +169,7 @@ def build_target_series(
         return y, target_info
     
     # Custom target_spec mode
-    ts = dict(target_spec)
-    k = target_lag(ts)
+    ts = validate_target_spec(target_spec)
     
     # Compute indicators if requested
     ts_inds = ts.get('indicators')
@@ -160,7 +184,7 @@ def build_target_series(
             logger.warning("Failed to apply target_spec indicators %r: %s", ts_inds, exc)
             raise ValueError(f"Failed to apply target_spec indicators: {exc}") from exc
     
-    base_name = str(ts.get('base', ts.get('column', base_col)))
+    base_name = str(ts.get('base', ts.get('column', ts.get('col', base_col))))
     
     # Resolve base series
     if base_name in df.columns:
@@ -180,6 +204,7 @@ def build_target_series(
         'log_return' if str(quantity).strip().lower() == 'return' else 'none'
     )
     transform = str(ts.get('transform', default_transform)).lower()
+    k = ts.get('k', 1)
     
     if transform == 'none':
         y = y_base

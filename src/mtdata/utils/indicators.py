@@ -4,6 +4,7 @@ import logging
 import math
 import pydoc
 import re
+from datetime import time
 from decimal import Decimal, localcontext
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple, get_args
@@ -48,6 +49,19 @@ _TA_PERIOD_PARAMETER_NAMES = frozenset(
     }
 )
 _TA_LENGTH_ALIASES = ("period", "timeperiod", "window")
+# Several backend functions resolve their periods internally and their
+# docstrings give a different value or the default of a nearby argument.
+_CANDLE_DEFAULT_LENGTHS = {
+    "accbands": 20, "cdl_z": 30, "decay": 5, "dpo": 20, "er": 10, "eri": 13,
+    "linreg": 14, "log_return": 1, "mom": 10, "natr": 14, "nvi": 1,
+    "percent_return": 1, "pvi": 1, "qstick": 10, "roc": 10, "sinwma": 14, "trix": 30,
+}
+_CANDLE_PARAMETER_DEFAULTS = {
+    "adosc": {"fast": 3, "slow": 10},
+    "cdl_doji": {"factor": 10},
+    "cksp": {"x": 3, "q": 20, "tvmode": None},
+}
+_NONCAUSAL_OPTIONS = {"ichimoku": "include_chikou", "dpo": "centered", "cdl_z": "full"}
 _CANDLE_INDICATOR_LIMITS = {
     "beta": "Requires a separate benchmark series.",
     "correl": "Requires a separate benchmark series.",
@@ -56,7 +70,7 @@ _CANDLE_INDICATOR_LIMITS = {
     "tsignals": "Requires an input trend series.",
     "xsignals": "Requires an input signal series and crossing levels.",
     "ma": "Select a specific moving average such as sma(20) or ema(20).",
-    "mavp": "Requires a separate period series. The backend default uses the final sample length and revises earlier candles.",
+    "mavp": "Requires a separate period series. The backend default depends on future sample length and revises earlier candles.",
     "tos_stdevall": "Fits one regression and deviation to the entire window, using future observations on earlier candles.",
     "vp": "Produces price bins rather than candle rows. Use volume_profile_levels.",
 }
@@ -278,13 +292,22 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
                     "OHLC typical price times volume divided by cumulative volume. "
                     "Accepts no parameters."
                 )
-            if name in {"ichimoku", "dpo"}:
-                for parameter in params:
-                    if parameter["name"] in {"include_chikou", "centered"}:
-                        parameter["default"] = False
-                        parameter["description"] = "Must be false: future-dependent output is unsupported. Default: false."
+            defaults = _CANDLE_PARAMETER_DEFAULTS.get(name, {})
             for parameter in params:
-                if parameter["name"] == "offset":
+                key = parameter["name"]
+                if key in defaults:
+                    value = defaults[key]
+                    parameter.update(default=value, description=f"Backend default: {value}.")
+                elif key == "length" and name in _CANDLE_DEFAULT_LENGTHS:
+                    length = _CANDLE_DEFAULT_LENGTHS[name]
+                    parameter.update(default=length, description=f"Rolling period in bars. Default: {length}.")
+                elif key == _NONCAUSAL_OPTIONS.get(name):
+                    parameter.update(default=False, description="Must be false: future-dependent output is unsupported. Default: false.")
+                elif key == "talib":
+                    parameter.update(default=False, description="Require the TA-Lib backend. Default: false.")
+                elif name == "rsi" and key == "drift":
+                    parameter["description"] = "Positive whole-bar lag. TA-Lib RSI requires drift=1."
+                elif key == "offset":
                     parameter["description"] = "Nonnegative whole-bar lag. Negative offsets require future data and are rejected."
 
             items.append({
@@ -544,10 +567,15 @@ def _broker_session_vwap(
         return pd.Series(dtype=float, index=df.index, name="VWAP_D")
 
     broker_tz = _broker_calendar_timezone(utc_index[0].to_pydatetime())
-    session_dates = utc_index.tz_convert(broker_tz).date
+    local_index = utc_index.tz_convert(broker_tz)
+    session_dates = local_index.date
     prices = [observed_real(df[name]) for name in ("high", "low", "close")]
     weights = observed_volume(volume)
     valid = weights.notna()
+    if df.attrs.get("require_vwap_session_start") and local_index[0].time() != time.min:
+        # A truncated first day cannot establish the daily cumulative sum.
+        # Later broker dates still start with an independent accumulator.
+        valid &= session_dates != session_dates[0]
     for price in prices:
         valid &= price.notna()
     # On the original units even a finite VWAP can overflow the HLC sum,
@@ -692,12 +720,29 @@ def _prepare_ta_indicator_parameters(
         if not boolean and isinstance(value, bool):
             raise ValueError(f"Indicator '{lname}' parameter '{name}' requires a number, not a boolean.")
 
+    if lname == "bbands":
+        length = explicit.get("length", 5)
+        if length < 2:
+            raise ValueError("Indicator 'bbands' length must be at least 2.")
+        ddof = explicit.get("ddof", 0)
+        if not isinstance(ddof, int) or not 0 <= ddof < length:
+            raise ValueError("Indicator 'bbands' ddof must be a whole number from 0 to length - 1.")
+        if ddof and explicit.get("talib"):
+            raise ValueError("TA-Lib bbands requires ddof=0. Use talib=false for other values.")
+    positive = {"bbands": "std", "supertrend": "multiplier", "roc": "scalar", "rsi": "scalar"}.get(lname)
+    if positive and explicit.get(positive, 1) <= 0:
+        raise ValueError(f"Indicator '{lname}' parameter '{positive}' must be greater than 0.")
+    if lname == "rsi" and explicit.get("talib") and explicit.get("drift", 1) != 1:
+        raise ValueError("TA-Lib RSI requires drift=1. Set talib=false for other drift values.")
+    if lname == "slope" and explicit.get("as_angle") is False:
+        # The backend treats the presence of any bool as enabling angles.
+        explicit.pop("as_angle")
     if explicit.get("talib") is True and not indicator_engine_provenance()["talib"]["available"]:
         raise ValueError(f"Indicator '{lname}' requested talib=true, but TA-Lib is unavailable.")
     offset = explicit.get("offset", 0)
     if offset < 0 or int(offset) != offset:
         raise ValueError(f"Indicator '{lname}' offset must be a nonnegative whole number of bars; negative offsets require future data.")
-    noncausal_parameter = {"ichimoku": "include_chikou", "dpo": "centered"}.get(lname)
+    noncausal_parameter = _NONCAUSAL_OPTIONS.get(lname)
     if noncausal_parameter:
         if explicit.get(noncausal_parameter, False):
             raise ValueError(f"Indicator '{lname}' requires {noncausal_parameter}=false; true places future-dependent values on earlier candles.")
@@ -855,6 +900,21 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                     raise ValueError(
                         f"Indicator '{lname}' returned no output for the supplied data and parameters."
                     )
+                if lname in {"rsi", "roc"}:
+                    scalar = explicit.get("scalar", 100)
+                    uses_talib = explicit.get("talib") is True
+                    column = str(out.name)
+                    df.attrs.setdefault("indicator_backends", {})[column] = (
+                        "talib" if uses_talib else "pandas-ta-classic"
+                    )
+                    if uses_talib and scalar != 100:
+                        # TA-Lib always returns a 100-based series and ignores scalar.
+                        out = out * (scalar / 100)
+                    if lname == "rsi":
+                        df.attrs.setdefault("rsi_scales", {})[column] = scalar
+                if lname == "td_seq" and "__epoch" in df:
+                    first = 4 + explicit.get("offset", 0)
+                    df.attrs["td_first_epoch"] = df["__epoch"].iloc[first] if first < len(df) else math.inf
                 _assign_indicator_result(df, out, lname)
             except ValueError:
                 raise

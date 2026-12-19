@@ -4,6 +4,8 @@ import logging
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+import pytest
+
 from mtdata.core.finviz import finviz_market_news, finviz_news
 from mtdata.core.finviz import news as core_finviz
 from mtdata.core.finviz.common import logger as _finviz_logger
@@ -241,11 +243,12 @@ def test_finviz_news_requires_symbol_for_stock_news() -> None:
         raise AssertionError("finviz_news should require a symbol")
 
 
-def test_finviz_market_news_normalizes_items(monkeypatch) -> None:
+@pytest.mark.parametrize("month, day, utc_hour", [(4, 27, 18), (7, 15, 18), (12, 15, 19)])
+def test_finviz_market_news_normalizes_items(monkeypatch, month, day, utc_hour) -> None:
     class FixedClock(datetime):
         @classmethod
         def now(cls, tz=None):
-            instant = datetime(2026, 4, 27, 20, 0, tzinfo=timezone.utc)
+            instant = datetime(2026, month, day, 20, 0, tzinfo=timezone.utc)
             return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
 
     monkeypatch.setattr(core_finviz, "datetime", FixedClock)
@@ -262,7 +265,7 @@ def test_finviz_market_news_normalizes_items(monkeypatch) -> None:
     assert out["items"][0]["title"] == "Stocks rise"
     assert out["items"][0]["source"] == "AP"
     assert out["items"][0]["content_type"] == "news"
-    assert out["items"][0]["published_at"] == "2026-04-27T18:00:00+00:00"
+    assert out["items"][0]["published_at"] == f"2026-{month:02d}-{day:02d}T{utc_hour}:00:00+00:00"
     assert out["row_key"] == "items"
     assert "preferred_tool" not in out
     assert "tool_scope" not in out

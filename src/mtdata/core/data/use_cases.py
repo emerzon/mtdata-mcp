@@ -360,8 +360,6 @@ def _run_data_fetch_candles_impl(
                     query_applied["end"] = request.end
                 if request.cursor:
                     query_applied["cursor_applied"] = True
-        if bool(getattr(request, "explain_indicators", False)):
-            _attach_indicator_explanations(result)
         _apply_range_limit_cap(
             result,
             limit=applied_limit,
@@ -372,6 +370,8 @@ def _run_data_fetch_candles_impl(
             page_offset=page_offset,
             bounds=bounds,
         )
+        if bool(getattr(request, "explain_indicators", False)):
+            _attach_indicator_explanations(result)
         query_applied = result.get("query_applied")
         if not isinstance(query_applied, dict):
             query_applied = {}
@@ -1004,18 +1004,13 @@ def _attach_empty_candle_schema(
 
 
 def _latest_numeric_row_value(rows: Any, column: str) -> Optional[float]:
-    if not isinstance(rows, list):
+    if not isinstance(rows, list) or not rows or not isinstance(rows[-1], dict):
         return None
-    for row in reversed(rows):
-        if not isinstance(row, dict) or column not in row:
-            continue
-        try:
-            value = float(row.get(column))
-        except Exception:
-            continue
-        if np.isfinite(value):
-            return value
-    return None
+    try:
+        value = float(rows[-1].get(column))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return value if np.isfinite(value) else None
 
 
 def _indicator_family(column: str) -> str:
@@ -1025,16 +1020,19 @@ def _indicator_family(column: str) -> str:
     return name.split("_", 1)[0]
 
 
-def _indicator_reading(column: str, value: float, *, latest_close: Optional[float]) -> str:
+def _indicator_reading(
+    column: str, value: float, *, latest_close: Optional[float], scalar: float = 100
+) -> str:
     family = _indicator_family(column)
     if family == "RSI":
-        if value >= 70.0:
+        lower, upper = scalar * 0.3, scalar * 0.7
+        if value >= upper:
             state = "overbought"
-        elif value <= 30.0:
+        elif value <= lower:
             state = "oversold"
         else:
             state = "neutral"
-        return f"RSI {value:.2f}: {state}; common bands are 30/70."
+        return f"RSI {value:.2f}: {state}; common bands are {lower:g}/{upper:g}."
     if family in {"EMA", "SMA", "WMA", "HMA"}:
         if latest_close is None:
             return f"{family} {value:.5g}: moving-average trend reference."
@@ -1062,6 +1060,7 @@ def _attach_indicator_explanations(result: Dict[str, Any]) -> None:
         return
     rows = result.get("data")
     latest_close = _latest_numeric_row_value(rows, "close")
+    scales = indicators.get("rsi_scales") or {}
     explanations: List[Dict[str, Any]] = []
     for column in added_columns:
         column_name = str(column or "").strip()
@@ -1075,7 +1074,10 @@ def _attach_indicator_explanations(result: Dict[str, Any]) -> None:
                 "column": column_name,
                 "family": _indicator_family(column_name),
                 "latest": round(float(value), 6),
-                "reading": _indicator_reading(column_name, value, latest_close=latest_close),
+                "reading": _indicator_reading(
+                    column_name, value, latest_close=latest_close,
+                    scalar=scales.get(column_name, 100),
+                ),
             }
         )
     if explanations:

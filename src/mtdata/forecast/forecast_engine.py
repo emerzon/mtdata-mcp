@@ -456,12 +456,17 @@ def _prepare_target_series_context(
         else:
             target_info = {'mode': quantity_l, 'base': base_col_final, 'transform': 'none'}
 
-    target_series = _target_after_warmup(target_series)
+    target_series = _target_after_warmup(target_series, custom_target=base_col_final if target_spec else None)
     return target_series, base_col_initial, base_col_final, target_info
 
 
-def _target_after_warmup(series: pd.Series) -> pd.Series:
+def _target_after_warmup(series: pd.Series, *, custom_target: Optional[str] = None) -> pd.Series:
     """Allow leading indicator/lag warmup, never splice out an interior or final bar."""
+    if custom_target and (series.empty or not np.isfinite(series.iloc[-1])):
+        raise ValueError(
+            f"The latest bar has no finite value for target '{custom_target}'. "
+            "Forecasts require observations through the latest completed bar."
+        )
     present = np.flatnonzero(series.notna().to_numpy())
     if not present.size:
         raise ValueError(f"Not enough valid data points in column '{series.name}'")
@@ -474,6 +479,8 @@ def _target_after_warmup(series: pd.Series) -> pd.Series:
         values = finite_forecast_array(tail, (len(tail),))
         if values is not None:
             return pd.Series(values, index=tail.index, name=tail.name)
+    if custom_target:
+        raise ValueError(f"Target '{custom_target}' has missing or nonfinite observations after warmup.")
     raise ValueError("Forecast target must be finite and continuous through the latest bar.")
 
 

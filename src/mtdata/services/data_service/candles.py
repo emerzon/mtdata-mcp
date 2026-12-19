@@ -1826,6 +1826,8 @@ def _apply_indicator_stage(
     ti_cols: List[str] = []
     if not ti_spec:
         return ti_cols
+    if any(name == "vwap" for name, _, _ in _parse_ti_specs(ti_spec)):
+        df.attrs["require_vwap_session_start"] = True
 
     # A suffix alone is not evidence that this stage created a column.
     # The pre-TI application records its outputs only after a successful run.
@@ -1865,6 +1867,7 @@ def _apply_indicator_stage(
         str(column) for column in df.columns if str(column) not in columns_before
     ]
     ti_cols = list(dict.fromkeys([*reported_columns, *created_columns]))
+    raw_columns = ti_cols
     inputs = df.attrs.get("indicator_inputs", {})
     display_names = _normalize_indicator_columns_for_display(df, ti_cols)
     affected = {
@@ -1893,6 +1896,13 @@ def _apply_indicator_stage(
         if rename_map:
             df.rename(columns=rename_map, inplace=True)
         ti_cols = renamed_columns
+    for attribute in ("rsi_scales", "indicator_backends"):
+        metadata = df.attrs.get(attribute)
+        if metadata:
+            df.attrs[attribute] = {
+                display: metadata[raw] for raw, display in zip(raw_columns, ti_cols, strict=True)
+                if raw in metadata
+            }
     _extend_unique_headers(headers, ti_cols)
 
     return ti_cols
@@ -1909,7 +1919,13 @@ def _indicator_gaps(df: pd.DataFrame, columns: List[str]) -> Dict[str, pd.Series
         family, _, suffix = name.partition("_")
         # These bands have a separate continuous indicator. TD Sequential
         # can legitimately signal neither up nor down on the same candle.
-        if family in {"supertl", "superts", "hilol", "hilos", "qqel", "qqes"} or name.startswith("td_seq_"):
+        if name.startswith("td_seq_"):
+            if "td_first_epoch" in df.attrs:
+                warmup = df["__epoch"] < df.attrs["td_first_epoch"]
+                if warmup.any():
+                    gaps[column] = warmup
+            continue
+        if family in {"supertl", "superts", "hilol", "hilos", "qqel", "qqes"}:
             continue
         missing = df[column].isna()
         if family in {"psarl", "psars"}:
@@ -2822,6 +2838,10 @@ def fetch_candles(  # noqa: C901
                 indicator_rows_dropped += int(dropped_rows)
                 warmup_retry_meta["incomplete_rows_dropped"] = int(dropped_rows)
                 warmup_retry_meta["incomplete_indicator_columns"] = list(missing_indicator_cols)
+                if any(col.startswith("vwap_d") for col in missing_indicator_cols):
+                    ti_warnings.append(
+                        "Daily VWAP unavailable for rows without the broker session start or positive volume."
+                    )
                 if len(df) == 0:
                     warning_text = (
                         f"Dropped {dropped_rows} candle rows with incomplete indicator values; "
@@ -2906,6 +2926,8 @@ def fetch_candles(  # noqa: C901
 
         # Optionally reduce number of rows for readability/output size
         uses_talib = df.attrs.get("indicator_uses_talib") is True
+        rsi_scales = df.attrs.get("rsi_scales", {})
+        indicator_backends = df.attrs.get("indicator_backends")
         indicator_volume_source = df.attrs.get("indicator_volume_source")
         indicator_inputs_denoised = df.attrs.get("indicator_inputs_denoised") is True
         original_rows = len(df)
@@ -3114,6 +3136,7 @@ def fetch_candles(  # noqa: C901
                         "requested": bool(ti_spec),
                         "spec": _normalize_indicator_spec_for_display(ti_spec),
                         "added_columns": ti_added_cols,
+                        **({"rsi_scales": rsi_scales} if rsi_scales else {}),
                         "volume_source": indicator_volume_source,
                         "index_time_basis": "utc_epoch" if ti_spec else None,
                     },
@@ -3150,6 +3173,8 @@ def fetch_candles(  # noqa: C901
                 payload["indicators_spec"] = spec_text
         if ti_spec:
             payload["indicator_engine"] = indicator_engine_provenance(uses_talib=uses_talib)
+            if indicator_backends:
+                payload["indicator_engine"]["by_column"] = indicator_backends
         if price_indicator_cols and price_digits >= 0:
             rounding_meta = {
                 "price_columns": price_indicator_cols,

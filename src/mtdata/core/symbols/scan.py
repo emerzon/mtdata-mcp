@@ -954,6 +954,7 @@ def _market_scan_freshness_summary(
     rows: List[Dict[str, Any]],
     *,
     include_stale_symbols: bool = True,
+    ranked_bars: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     if not rows:
         return {}
@@ -1006,14 +1007,28 @@ def _market_scan_freshness_summary(
         if str(row.get("data_source") or "").strip().endswith("_bars")
         and str(row.get("time") or "").strip()
     ]
+    # Page freshness describes the displayed quotes. Bar comparability must
+    # include every eligible symbol that competed for a place on the page.
+    if ranked_bars is not None:
+        if len(ranked_bars) > len(bar_rows):
+            page_times = {row["time"] for row in bar_rows}
+            out["page_bar_time_alignment"] = {
+                "distinct_timestamps": len(page_times),
+                "comparable": len(page_times) == 1,
+            }
+        bar_rows = [row for row in ranked_bars if row.get("time")]
     if bar_rows:
         symbols_by_time: Dict[str, List[str]] = {}
+        truncated_groups: set[str] = set()
         for row in bar_rows:
             timestamp = str(row.get("time") or "").strip()
             symbol = str(row.get("symbol") or "").strip()
-            symbols_by_time.setdefault(timestamp, [])
-            if symbol and symbol not in symbols_by_time[timestamp]:
-                symbols_by_time[timestamp].append(symbol)
+            group = symbols_by_time.setdefault(timestamp, [])
+            if symbol and symbol not in group:
+                if len(group) < 20:
+                    group.append(symbol)
+                else:
+                    truncated_groups.add(timestamp)
         bar_times = sorted(symbols_by_time, key=_scan_time_key)
         aligned = len(bar_times) == 1
         out["bar_time_alignment"] = {
@@ -1040,11 +1055,12 @@ def _market_scan_freshness_summary(
                 {
                     "time": timestamp,
                     "symbols": symbols_by_time[timestamp],
+                    **({"symbols_truncated": True} if timestamp in truncated_groups else {}),
                 }
                 for timestamp in bar_times
             ]
             out["comparison_warning"] = (
-                "Completed-bar timestamps differ across returned symbols; one-bar "
+                "Completed-bar timestamps differ across ranked symbols; one-bar "
                 "price-change and volume ranks are not clock-aligned. Use each row's "
                 "time before comparing ranks."
             )
@@ -2363,6 +2379,8 @@ def symbols_top_markets(  # noqa: C901
                 )
             )
 
+            ranked_price_bars = price_change_rows
+            ranked_volume_bars = volume_rows
             spread_rows = _top_market_rows_with_data_context(
                 "spread",
                 spread_rows[:limit_value],
@@ -2570,6 +2588,7 @@ def symbols_top_markets(  # noqa: C901
                 out.update(
                     _market_scan_freshness_summary(
                         volume_rows,
+                        ranked_bars=ranked_volume_bars,
                         include_stale_symbols=detail_mode == "full",
                     )
                 )
@@ -2620,6 +2639,7 @@ def symbols_top_markets(  # noqa: C901
                 out.update(
                     _market_scan_freshness_summary(
                         price_change_rows,
+                        ranked_bars=ranked_price_bars,
                         include_stale_symbols=detail_mode == "full",
                     )
                 )
@@ -2699,6 +2719,7 @@ def symbols_top_markets(  # noqa: C901
             out.update(
                 _market_scan_freshness_summary(
                     all_rows,
+                    ranked_bars=ranked_price_bars + ranked_volume_bars,
                     include_stale_symbols=detail_mode == "full",
                 )
             )
@@ -2713,6 +2734,11 @@ def symbols_top_markets(  # noqa: C901
                 freshness_context = _market_scan_freshness_summary(
                     rows_for_ranking,
                     include_stale_symbols=False,
+                    ranked_bars=(
+                        None if ranking_name == "lowest_spread"
+                        else ranked_volume_bars if ranking_name == "highest_tick_volume"
+                        else ranked_price_bars
+                    ),
                 )
                 context = {
                     key: freshness_context[key]
@@ -2826,7 +2852,7 @@ def market_scan(  # noqa: C901
     rsi_below: Annotated[Optional[float], Field(ge=0.0, le=100.0)] = None,
     rsi_above: Annotated[Optional[float], Field(ge=0.0, le=100.0)] = None,
     price_vs_sma: Optional[Literal["above", "below"]] = None,  # type: ignore
-    rank_by: Literal["abs_price_change_pct", "abs_price_change", "abs_live_price_change_pct", "abs_live_price_change", "live_price_change_pct", "live_price_change", "price_change_pct", "price_change", "gap_pct", "tick_volume", "rsi", "spread_pct", "spread"] = "abs_price_change_pct",  # type: ignore
+    rank_by: Optional[Literal["abs_price_change_pct", "abs_price_change", "abs_live_price_change_pct", "abs_live_price_change", "live_price_change_pct", "live_price_change", "price_change_pct", "price_change", "gap_pct", "tick_volume", "rsi", "spread_pct", "spread"]] = None,
     rank_order: Literal["auto", "asc", "desc", "ascending", "descending"] = "auto",  # type: ignore
     quote_usable_only: Optional[bool] = None,
     allow_partial: bool = True,
@@ -2883,9 +2909,11 @@ def market_scan(  # noqa: C901
             rsi_below = preset_config["rsi_below"]
         if rsi_above is None and "rsi_above" in preset_config:
             rsi_above = preset_config["rsi_above"]
-        if rank_by in {None, "abs_price_change_pct"} and "rank_by" in preset_config:
+        if rank_by is None and "rank_by" in preset_config:
             rank_by = preset_config["rank_by"]
 
+    if rank_by is None:
+        rank_by = "abs_price_change_pct"
     normalized_rank_by, _ = _normalize_market_scan_rank_by(rank_by)
     quote_usable_only_value = (
         normalized_rank_by
@@ -3576,6 +3604,7 @@ def market_scan(  # noqa: C901
             freshness_summary = _market_scan_freshness_summary(
                 limited_rows,
                 include_stale_symbols=detail_mode == "full",
+                ranked_bars=matched_rows,
             )
             stale_rows = int(freshness_summary.get("stale_rows") or 0)
             returned_count = int(table_payload["row_count"])

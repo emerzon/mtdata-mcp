@@ -353,6 +353,70 @@ def test_scan_indicators_never_bridge_invalid_observations(monkeypatch, scan_pri
     assert row["price_change_pct"] == pytest.approx(100 / 103, abs=1e-6)
 
 
+@pytest.fixture
+def scan_pair(monkeypatch):
+    rows = {
+        "EURUSD": {"price_change_pct": 1.0, "time": "2025-01-03T21:00Z"},
+        "BTCUSD": {"price_change_pct": -2.0, "time": "2025-01-04T02:00Z"},
+    }
+    monkeypatch.setattr(scan.mt5, "symbols_get", lambda *a, **kw: [_make_symbol(n) for n in rows])
+    monkeypatch.setattr(scan, "_extract_group_path_util", lambda symbol: symbol.path)
+
+    def spread(symbol, *args, **kwargs):
+        return {"symbol": symbol.name, "bid": 1, "ask": 1.00001, "spread_pct": .001,
+                "spread_valid": True, "usable_for_live_trading": True}, None
+
+    def bar(symbol, **kwargs):
+        return {"symbol": symbol.name, "tick_volume": 2000, "rsi": 20, "gap_pct": 3,
+                "data_source": "H1_bars", **rows[symbol.name]}, None
+
+    monkeypatch.setattr(scan, "_build_market_scan_spread_row", spread)
+    monkeypatch.setattr(scan, "_build_market_scan_signal_row", bar)
+    monkeypatch.setattr(scan, "_build_market_scan_bar_row", bar)
+    return rows
+
+
+@pytest.mark.parametrize("preset", list(scan._MARKET_SCAN_PRESETS))
+def test_scan_explicit_rank_overrides_preset_for_both_spellings(scan_pair, preset):
+    call = _get_market_scan()
+    kwargs = {"symbols": ",".join(scan_pair), "preset": preset}
+    default = call(**kwargs)
+    assert default["rank_by"] == scan._MARKET_SCAN_PRESETS[preset]["rank_by"]
+    if preset == "oversold":
+        assert default["rank_order"] == "asc"
+    for metric in ("abs_price_change_pct", "abs_price_change"):
+        result = call(**kwargs, rank_by=metric, rank_order="desc")
+        assert (result["rank_by"], result["rank_order"]) == ("abs_price_change_pct", "desc")
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+@pytest.mark.parametrize("offset, limit", [(0, 1), (1, 1), (0, 2)])
+def test_rank_alignment_covers_filtered_universe_across_pages(scan_pair, detail, offset, limit):
+    call = _get_market_scan()
+    names = ",".join(scan_pair)
+    result = call(symbols=names, offset=offset, limit=limit, detail=detail)
+    assert result["bar_rank_comparable"] is False
+    assert result["price_change_comparable"] is False
+    assert result["ranking_complete"] is True
+    assert call(symbols=names, min_price_change_pct=0)["bar_rank_comparable"] is True
+    board = _get_symbols_top_markets()(rank_by="tick_volume", limit=limit, detail=detail)
+    assert board["bar_rank_comparable"] is False
+
+
+@pytest.mark.parametrize("metric, order", [
+    ("abs_price_change_pct", "asc"), ("abs_price_change_pct", "desc"), ("price_change_pct", "desc"),
+])
+def test_freshness_displacement_distinguishes_signed_order_and_ties(scan_pair, metric, order):
+    def ranked():
+        return _get_market_scan()(symbols=",".join(scan_pair), rank_by=metric, rank_order=order, limit=1)
+
+    assert ranked()["ranking_complete"] is True
+    scan_pair["BTCUSD"].update(bar_stale=True, price_change_pct=1.0)
+    assert ranked()["ranking_complete"] is True
+    scan_pair["BTCUSD"]["price_change_pct"] = .5 if order == "asc" else 2.0
+    assert ranked()["ranking_complete"] is False
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("failed", [0, 1, 2])
 def test_scan_completeness_accounts_for_known_symbols_without_history(monkeypatch, allow_partial, failed):

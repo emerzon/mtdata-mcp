@@ -1717,6 +1717,7 @@ def _conformal_summary(conformal: Any) -> Optional[Dict[str, Any]]:
             "interval_method",
             "ci_alpha",
             "calibration_steps",
+            "training_lookback_bars",
             "calibration_spacing",
             "calibration_anchor_tests_planned",
             "calibration_anchor_tests_succeeded",

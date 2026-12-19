@@ -328,6 +328,15 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     )
     detail: DetailLiteral = "compact"
 
+    @field_validator("target_spec")
+    @classmethod
+    def _validate_target_spec(cls, value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if value is None:
+            return None
+        from .target_builder import validate_target_spec
+
+        return validate_target_spec(value)
+
     @model_validator(mode="before")
     @classmethod
     def _normalize_request_identity(cls, values: Any) -> Any:

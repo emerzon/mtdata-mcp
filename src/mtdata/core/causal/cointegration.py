@@ -1032,6 +1032,7 @@ def cointegration_test(  # noqa: C901
                     timeframe=timeframe,
                     series_map=series_map,
                     end=end,
+                    sample_index=sample.index,
                 ),
                 "window_bars": window_bars_value,
                 "samples": int(len(sample)),

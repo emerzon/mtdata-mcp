@@ -598,6 +598,24 @@ def run_forecast_generate(  # noqa: C901
         raise
 
 
+def _conformal_window(request: ForecastConformalIntervalsRequest, method: str) -> Dict[str, Any]:
+    """Resolve the point method's lookback once for all calibration fits."""
+    from mtdata.forecast.forecast_engine import (
+        _calculate_lookback_bars,
+        _forecast_seasonality,
+    )
+
+    window = _analysis_time_kwargs(request)
+    if "lookback" not in window:
+        params = request.params or {}
+        window["lookback"] = _calculate_lookback_bars(
+            method.lower(), int(request.horizon), None,
+            _forecast_seasonality(params, request.timeframe),
+            request.timeframe, params=params,
+        )
+    return window
+
+
 def run_forecast_conformal_intervals(
     request: ForecastConformalIntervalsRequest,
     *,
@@ -630,6 +648,7 @@ def run_forecast_conformal_intervals(
         horizon=request.horizon,
     )
     try:
+        window = _conformal_window(request, method)
         # 1) Rolling backtest to collect residuals.
         bt = raise_if_error_result(backtest_impl(
             symbol=request.symbol,
@@ -637,7 +656,7 @@ def run_forecast_conformal_intervals(
             horizon=int(request.horizon),
             steps=int(request.steps),
             spacing=int(request.spacing),
-            **_analysis_time_kwargs(request),
+            **window,
             methods=[method],
             denoise=request.denoise,
             params_per_method={method: dict(request.params or {})},
@@ -708,7 +727,7 @@ def run_forecast_conformal_intervals(
             horizon=int(request.horizon),
             params=request.params,
             denoise=request.denoise,
-            **_analysis_time_kwargs(request),
+            **window,
         ))
         if not calibration_anchor_tests_succeeded:
             raise ForecastError(
@@ -746,6 +765,7 @@ def run_forecast_conformal_intervals(
             "interval_method": "rolling_residual_quantiles",
             "ci_alpha": float(request.ci_alpha),
             "calibration_steps": int(request.steps),
+            "training_lookback_bars": window["lookback"],
             "calibration_spacing": int(request.spacing),
             "calibration_anchor_tests_planned": calibration_anchor_tests_planned,
             "calibration_anchor_tests_succeeded": calibration_anchor_tests_succeeded,

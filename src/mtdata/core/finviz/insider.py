@@ -253,7 +253,17 @@ def _normalize_finviz_filing_timestamp(
         pass
     eastern = ZoneInfo("America/New_York")
     if reference_date is None:
+        # Without a transaction date this is an already published filing.
+        # Use the most recent matching date, even late in the calendar year.
         reference_date = datetime.now(timezone.utc).astimezone(eastern).date()
+        for year in (reference_date.year, reference_date.year - 1):
+            try:
+                candidate = datetime.strptime(f"{year} {text}", "%Y %b %d %I:%M %p")
+            except ValueError:
+                continue
+            if candidate.date() <= reference_date:
+                return candidate.replace(tzinfo=eastern).isoformat()
+        return None
     try:
         parsed = datetime.strptime(
             f"{reference_date.year} {text}",

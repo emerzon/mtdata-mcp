@@ -1,10 +1,12 @@
 import math
+import time
 from copy import deepcopy
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
+from mtdata.services.data_service.query import _parse_fetch_datetime_arg
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
@@ -2664,11 +2666,15 @@ def forecast_backtest(  # noqa: C901
     commission_bps_per_side: Optional[float] = None,
     trade_threshold: float = 0.0,
     detail: DetailLiteral = "compact",
+    *,
+    require_full_schedule: bool = False,
 ) -> Dict[str, Any]:
     """Rolling-origin backtest over historical anchors using the forecast tool.
 
     Parameters: symbol, timeframe, horizon, steps, spacing, methods?, params_per_method?, quantity, denoise?
     - Picks `steps` anchor points spaced `spacing` bars apart, each with `horizon` future bars for validation.
+    - Public requests require the entire schedule. Internal callers can retain
+      per-anchor diagnostics when only some origins have a full lookback.
     - For each method, runs our `forecast` as-of that anchor and reports MAE/RMSE/directional accuracy.
     - Enter at the next bar's open (anchor-close proxy for close-only history),
       exit at the first close reaching the terminal forecast else the horizon,
@@ -2806,9 +2812,27 @@ def forecast_backtest(  # noqa: C901
                     requested_anchors=requested_anchor_labels,
                     issues=anchor_input_issues,
                 )
+            history_start = min(requested_anchor_epochs)
+            history_end = max(requested_anchor_epochs)
+            # The gateway takes the first N bars for start-only queries and
+            # the last N for end-only queries. A bounded range loads in full.
+            if not (start and end):
+                boundary = start or as_of or end
+                if boundary:
+                    bound, error = _parse_fetch_datetime_arg(
+                        boundary, timeframe=timeframe, end_bound=not start,
+                    )
+                    if bound is None:
+                        return {"error": error}
+                    if start:
+                        history_start = min(history_start, bound.timestamp())
+                    else:
+                        history_end = max(history_end, bound.timestamp())
+                else:
+                    history_end = max(history_end, time.time())
             elapsed_anchor_bars = int(
                 math.ceil(
-                    (max(requested_anchor_epochs) - min(requested_anchor_epochs))
+                    (history_end - history_start)
                     / max(1, int(TIMEFRAME_SECONDS[timeframe]))
                 )
             )
@@ -2834,6 +2858,7 @@ def forecast_backtest(  # noqa: C901
         minimum_training_bars = max(3, model_lookback or 50)
         if (
             not explicit_anchor_mode
+            and (model_lookback is None or not require_full_schedule)
             and len(df) < (int(horizon) + minimum_training_bars)
         ):
             return {"error": "Not enough closed bars for backtest"}
@@ -2965,12 +2990,28 @@ def forecast_backtest(  # noqa: C901
             resolved_anchor_labels = [label for _, label in ordered_resolutions]
         else:
             pos = total - int(horizon) - 1
-            for _ in range(int(steps)):
-                if pos <= 1:
-                    break
-                anchor_indices.append(int(pos))
-                pos -= int(spacing)
-            anchor_indices = list(reversed(anchor_indices))
+            first = pos - (int(steps) - 1) * int(spacing)
+            required = max(3, model_lookback or 0) if require_full_schedule else 3
+            if first + 1 < required:
+                shortfall = required - (first + 1)
+                return {
+                    "success": False,
+                    "complete_success": False,
+                    "error_code": "forecast_backtest_insufficient_history",
+                    "error": (
+                        f"Not enough closed bars for backtest: {total} available, "
+                        f"{total + shortfall} required for {steps} rolling origins "
+                        f"({shortfall} bars short). No fits were run."
+                    ),
+                    "runs_requested": int(steps),
+                    "available_history_bars": total,
+                    "required_history_bars": total + shortfall,
+                    "first_anchor_history_bars": max(0, first + 1),
+                    "required_training_bars": required,
+                    "history_shortfall_bars": shortfall,
+                    "remediation": "Move start earlier or reduce steps, spacing or lookback.",
+                }
+            anchor_indices = list(range(first, pos + 1, int(spacing)))
         if not anchor_indices:
             return {"error": "Failed to determine backtest anchors"}
 
@@ -4007,12 +4048,13 @@ def forecast_backtest(  # noqa: C901
 def execute_forecast_backtest(*args: Any, **kwargs: Any) -> Dict[str, Any]:
     """Execute a backtest while preserving structured preflight failures."""
     try:
-        result = forecast_backtest(*args, **kwargs)
+        result = forecast_backtest(*args, require_full_schedule=True, **kwargs)
         if (
             isinstance(result, dict)
             and result.get("error_code")
             in {
                 _ANCHOR_RESOLUTION_ERROR_CODE,
+                "forecast_backtest_insufficient_history",
                 "har_rv_lookback_unsupported",
             }
         ):

@@ -1181,11 +1181,47 @@ _ERROR_FIELD_SELECTION_META_KEYS = frozenset(
 )
 
 # Empty collections cannot reveal their row shape at runtime. Keep the stable
-# public row paths for the trade-read tools here so field projection can still
-# distinguish a valid empty result from a misspelled path. Other tools continue
-# to resolve paths from their concrete payload until they publish a stable row
-# contract of their own.
+# public row paths here so projection can distinguish an empty result from a
+# misspelled path. Nonempty pages still resolve against the actual payload.
 _DECLARED_OUTPUT_PATHS = {
+    "data_fetch_candles": frozenset(
+        f"data.{field}" for field in (
+            "time", "open", "high", "low", "close", "tick_volume", "real_volume",
+            "volume", "spread", "spread_points", "spread_available", "broker_session_date", "bar_state",
+        )
+    ),
+    "data_fetch_ticks": frozenset(
+        f"data.{field}" for field in (
+            "time", "time_epoch", "bid", "ask", "last", "volume", "volume_real",
+            "flags", "flags_decoded", "spread", "spread_points", "spread_pips", "spread_pct",
+            "mid", "quote_type", "quote_update_type", "bid_changed", "ask_changed",
+            "spread_valid", "spread_basis", "spread_sample_eligible", "tick_gap_ms",
+        )
+    ),
+    "symbols_list": frozenset(
+        f"data.{field}" for field in (
+            "symbol", "description", "group", "category", "match_reason", "currency_base",
+            "currency_base_reported", "currency_base_inferred", "currency_base_source",
+            "currency_base_inference_source", "currency_base_warning", "currency_match_basis",
+            "currency_profit", "digits", "spread_is_floating", "session_type", "in_marketwatch",
+        )
+    ),
+    "symbols_list.groups": frozenset(
+        f"data.{field}" for field in ("group", "symbol_count", "visible_count", "sample_symbols")
+    ),
+    "market_scan": frozenset(
+        f"data.{field}" for field in (
+            "symbol", "group", "description", "asset_class", "time", "timeframe", "bar_close",
+            "bar_stale", "bar_age_seconds", "bar_age_hours", "bar_freshness", "bar_market_status",
+            "bid", "ask", "mid", "close", "previous_close", "price_basis", "price_currency",
+            "rsi", "tick_volume", "gap_pct", "price_change_pct", "live_price_change_pct",
+            "sma_value", "sma_distance_pct", "spread_pips", "spread_pct", "spread_quality",
+            "spread_valid", "quote_as_of", "quote_usable_for_live_trading", "quote_stale",
+            "quote_age_seconds", "quote_time", "quote_freshness_reason", "quote_source_state",
+            "quote_timestamp_in_future", "quote_timestamp_skew_seconds", "quote_timestamp_warning",
+            "quote_timestamp_ahead_of_wall_clock", "direction_divergence",
+        )
+    ),
     "trade_get_open": frozenset(
         f"items.{field}"
         for field in (
@@ -1342,6 +1378,29 @@ def _filter_output_fields(
     return value, False
 
 
+_QUOTE_PRICE_KEYS = frozenset({
+    "bid", "ask", "last", "mid", "spread", "spread_pct", "spread_points", "spread_pips", "price",
+})
+_QUOTE_CONTEXT_KEYS = frozenset({
+    "symbol", "time", "as_of", "quote_as_of", "quote_age_seconds", "quote_freshness_reason",
+    "quote_source_state", "quote_usable_for_live_trading", "usable_for_live_trading",
+    "data_stale", "freshness", "freshness_state", "spread_quality", "quote_stale",
+    "tick_age_seconds", "tick_time", "quote_time", "quote_freshness", "trade_mode",
+    "quote_timestamp_warning", "quote_timestamp_skew_seconds", "quote_timestamp_in_future",
+    "quote_timestamp_ahead_of_wall_clock", "quote_warning", "spread_valid",
+    "quote_usable_for_live_trading_basis", "usable_for_live_trading_basis",
+})
+
+
+def _projected_member(value: dict, key: str, filtered: Any) -> dict:
+    out = {key: filtered}
+    if key in _QUOTE_PRICE_KEYS and (
+        key in {"bid", "ask", "mid"} or "bid" in value or "ask" in value or "quote_as_of" in value
+    ):
+        out.update((k, v) for k, v in value.items() if k in _QUOTE_CONTEXT_KEYS)
+    return out
+
+
 def _filter_output_path(
     value: Any,
     path: tuple[str, ...],
@@ -1361,7 +1420,7 @@ def _filter_output_path(
             declared_paths=declared_paths,
             prefix=(*prefix, key),
         )
-        return ({key: filtered}, True) if matched else ({}, False)
+        return (_projected_member(value, key, filtered), True) if matched else ({}, False)
     if isinstance(value, list):
         if not value and ".".join((*prefix, *path)) in declared_paths:
             return [], True
@@ -1460,7 +1519,7 @@ def _project_row_collection_field(
         projected = []
         for row in rows:
             if isinstance(row, dict) and field in row:
-                projected.append({field: row[field]})
+                projected.append(_projected_member(row, field, row[field]))
             elif isinstance(row, dict):
                 projected.append({})
             else:
@@ -1509,6 +1568,31 @@ def _project_forecast_alias_field(
     return ({field: projected}, True) if matched else ({}, False)
 
 
+def _projection_safety_fields(value: dict) -> dict:
+    """Capture outcome flags before selecting payload fields."""
+    out = {}
+    if any(value.get(k) for k in ("partial_failure", "failed_count", "failed_items", "missing_symbols")):
+        for key in ("partial_failure", "failed_items", "failed_symbols", "evaluation_failures",
+                    "missing_symbols", "requested_count", "succeeded_count", "failed_count",
+                    "ranking_complete"):
+            if key in value:
+                out[key] = value[key]
+    for parent in (value, value.get("idea")):
+        if not isinstance(parent, dict):
+            continue
+        flags = {}
+        if "preview_ok" in parent:
+            flags["preview_ok"] = parent["preview_ok"]
+        preview = parent.get("preview")
+        if isinstance(preview, dict) and "preview_ok" in preview:
+            flags["preview"] = {"preview_ok": preview["preview_ok"]}
+        if parent is value:
+            out.update(flags)
+        elif flags:
+            out["idea"] = flags
+    return out
+
+
 def _select_output_fields(
     value: Any,
     fields: Any,
@@ -1519,6 +1603,8 @@ def _select_output_fields(
     if not requested or not isinstance(value, dict):
         return value
     preserved_keys = _FIELD_SELECTION_META_KEYS
+    if isinstance(value.get("data"), list) and not value["data"]:
+        preserved_keys = preserved_keys | {"empty", "empty_reason"}
     if value.get("success") is False or bool(value.get("error")):
         preserved_keys = preserved_keys | _ERROR_FIELD_SELECTION_META_KEYS
     requested_projection_roots = {
@@ -1531,10 +1617,15 @@ def _select_output_fields(
         for key, subvalue in value.items()
         if key in preserved_keys and key not in requested_projection_roots
     }
-    declared_paths = _DECLARED_OUTPUT_PATHS.get(
-        str(tool_name or "").strip().lower(),
-        frozenset(),
-    )
+    selected.update(_projection_safety_fields(value))
+    contract = str(tool_name or "").strip().lower()
+    if contract == "symbols_list" and value.get("list_mode") == "groups":
+        contract = "symbols_list.groups"
+    declared_paths = _DECLARED_OUTPUT_PATHS.get(contract, frozenset())
+    if contract == "data_fetch_candles" and not value.get("data"):
+        columns = value.get("indicator_columns")
+        if isinstance(columns, list):
+            declared_paths = declared_paths.union(f"data.{col}" for col in columns if isinstance(col, str))
     unresolved: list[str] = []
     resolved_count = 0
     for requested_field in requested:
@@ -1545,7 +1636,7 @@ def _select_output_fields(
                 declared_paths=declared_paths,
             )
         elif requested_field in value:
-            filtered, matched = {requested_field: value[requested_field]}, True
+            filtered, matched = _projected_member(value, requested_field, value[requested_field]), True
         else:
             filtered, matched = _project_forecast_alias_field(
                 value,

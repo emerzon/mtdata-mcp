@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -1244,8 +1245,9 @@ class TestFinvizInsiderOutputContract:
         assert result["pagination"]["returned"] == 4
         assert result["pagination"]["more_available"] == 0
 
+    @pytest.mark.parametrize("as_of", [(2026, 12, 19), (2027, 1, 1)])
     @patch("mtdata.core.finviz.insider.get_stock_insider_trades")
-    def test_full_normalizes_items(self, mock_get):
+    def test_full_normalizes_items(self, mock_get, as_of):
         mock_get.return_value = {
             "success": True,
             "symbol": "AAPL",
@@ -1254,7 +1256,9 @@ class TestFinvizInsiderOutputContract:
             ],
         }
 
-        result = _unwrap(finviz_insider)("AAPL", detail="full")
+        with patch("mtdata.core.finviz.insider.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(*as_of, tzinfo=timezone.utc)
+            result = _unwrap(finviz_insider)("AAPL", detail="full")
 
         assert result["detail"] == "full"
         assert result["items"] == [

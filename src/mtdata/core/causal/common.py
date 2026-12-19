@@ -831,27 +831,34 @@ def _series_timestamp_utc(value: Any) -> Optional[pd.Timestamp]:
     return timestamp.tz_convert("UTC")
 
 
-def _last_completed_bar_close(
-    series_map: Dict[str, pd.Series],
-    timeframe: Any,
-) -> Optional[str]:
-    latest_open: pd.Timestamp | None = None
-    for series in series_map.values():
-        if series is None or series.empty:
-            continue
-        forming = bool(series.attrs.get("forming_candle_included"))
-        index = series.index[:-1] if forming and len(series.index) > 1 else series.index
-        if len(index) == 0:
-            continue
-        timestamp = _series_timestamp_utc(index[-1])
-        if timestamp is None:
-            continue
-        if latest_open is None or timestamp > latest_open:
-            latest_open = timestamp
-    if latest_open is None:
+def _last_completed_bar_close(series: pd.Series, timeframe: Any) -> Optional[str]:
+    if series is None or series.empty:
         return None
-    close_epoch = bar_close_epoch(float(latest_open.timestamp()), str(timeframe or ""))
-    return format_epoch_utc(close_epoch)
+    completed = series.iloc[:-1] if series.attrs.get("forming_candle_included") else series
+    return _aligned_close(completed.last_valid_index(), timeframe, [])
+
+
+def _aligned_close(
+    last_open: Any, timeframe: Any, inputs: list[pd.Series]
+) -> Optional[str]:
+    """Time of the last completed observation in a joint or pair sample."""
+    timestamp = _series_timestamp_utc(last_open)
+    if timestamp is None:
+        return None
+    if any(
+        s.attrs.get("forming_candle_included") and not s.empty
+        and _series_timestamp_utc(s.index[-1]) == timestamp
+        for s in inputs
+    ):
+        common = inputs[0].dropna().index
+        for series in inputs[1:]:
+            common = common.intersection(series.dropna().index)
+        completed = pd.to_datetime(common, utc=True)
+        completed = completed[completed < timestamp]
+        if completed.empty:
+            return None
+        timestamp = completed.max()
+    return format_epoch_utc(bar_close_epoch(timestamp.timestamp(), str(timeframe)))
 
 
 def _analysis_time_contract(
@@ -860,6 +867,7 @@ def _analysis_time_contract(
     series_map: Optional[Dict[str, pd.Series]] = None,
     as_of: Optional[str] = None,
     end: Optional[str] = None,
+    sample_index: Optional[pd.Index] = None,
 ) -> Dict[str, Any]:
     context: Dict[str, Any] = {
         "timezone": "UTC",
@@ -884,7 +892,20 @@ def _analysis_time_contract(
     ]
     if requested_values and "requested_as_of" not in context:
         context["requested_as_of"] = max(requested_values)
-    data_as_of = _last_completed_bar_close(mapping, timeframe)
+    feed_closes = {
+        name: _last_completed_bar_close(series, timeframe)
+        for name, series in mapping.items()
+    }
+    distinct_closes = set(feed_closes.values())
+    if len(distinct_closes) > 1:
+        context["feed_close_times"] = feed_closes
+    if sample_index is not None:
+        data_as_of = (
+            _aligned_close(sample_index[-1], timeframe, list(mapping.values()))
+            if len(sample_index) else None
+        )
+    else:
+        data_as_of = next(iter(distinct_closes)) if len(distinct_closes) == 1 else None
     if data_as_of:
         context["data_as_of"] = data_as_of
     return context
@@ -897,6 +918,7 @@ def _pairwise_analysis_context(
     series_map: Optional[Dict[str, pd.Series]] = None,
     as_of: Optional[str] = None,
     end: Optional[str] = None,
+    sample_index: Optional[pd.Index] = None,
 ) -> Dict[str, Any]:
     context: Dict[str, Any] = {
         "timeframe": str(timeframe),
@@ -905,6 +927,7 @@ def _pairwise_analysis_context(
             series_map=series_map,
             as_of=as_of,
             end=end,
+            sample_index=sample_index,
         ),
     }
     starts = [
@@ -926,6 +949,19 @@ def _pairwise_analysis_context(
         context["period_start"] = min(starts)
     if ends:
         context["period_end"] = max(ends)
+        mapping = series_map or {}
+        closes = set()
+        for row in rows:
+            keys = (row.get("left"), row.get("right"), row.get("cause"), row.get("effect"))
+            inputs = [mapping[key] for key in keys if key in mapping]
+            close = _aligned_close(row.get("period_end"), timeframe, inputs)
+            if close:
+                closes.add(close)
+        context.pop("data_as_of", None)
+        if len(closes) == 1:
+            context["data_as_of"] = next(iter(closes))
+        elif closes:
+            context["data_as_of_range"] = {"oldest": min(closes), "newest": max(closes)}
     if samples:
         samples_min = min(samples)
         samples_max = max(samples)

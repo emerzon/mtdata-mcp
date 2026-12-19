@@ -318,11 +318,13 @@ def test_sparse_explicit_anchors_size_history_by_elapsed_span() -> None:
             horizon=12,
             lookback=50,
             anchors=anchors,
+            end=_anchor(frame, 899),
             methods=["naive"],
         )
 
     assert result["complete_success"] is True
-    assert fetch.call_args.args[2] == 720 + 12 + 50 + 200
+    # Include the 119 bars after the final anchor in the trailing page.
+    assert fetch.call_args.args[2] == 720 + 119 + 12 + 50 + 200
 
 
 def test_execute_entrypoint_preserves_structured_anchor_failure() -> None:

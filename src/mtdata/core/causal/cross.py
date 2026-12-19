@@ -36,6 +36,8 @@ from mtdata.shared.schema import DetailLiteral, TimeframeLiteral
 
 logger = logging.getLogger("mtdata.core.causal")
 
+_MAX_ALIGNMENT_FETCH = 100_000
+
 _CROSS_CORRELATION_REQUEST_KEYS = frozenset(
     {
         "symbols_input",
@@ -53,6 +55,32 @@ _CROSS_CORRELATION_REQUEST_KEYS = frozenset(
         "detail",
     }
 )
+
+
+def _fetch_aligned_history(
+    symbols: list[str], tf: int, window: int, transform: str, **kwargs: Any
+) -> tuple[dict[str, pd.Series], pd.DataFrame, pd.DataFrame, list[str]]:
+    """Expand trailing pages across session gaps before testing any lag."""
+    count = max(window + 10, 200)
+    while True:
+        series_map = {}
+        errors = []
+        for symbol in symbols:
+            series, error = _fetch_series_for_window(symbol, tf, count, **kwargs)
+            if error:
+                errors.append(error)
+            else:
+                series_map[symbol] = series
+        if errors:
+            return series_map, pd.DataFrame(), pd.DataFrame(), errors
+        raw = _build_pairwise_frame(series_map, symbols).dropna(how="any")
+        sample = _transform_aligned_pair(raw, symbols[0], symbols[1], transform).tail(window)
+        if (
+            len(sample) >= window or kwargs.get("start") or count >= _MAX_ALIGNMENT_FETCH
+            or all(len(s) < count for s in series_map.values())
+        ):
+            return series_map, raw, sample, []
+        count = min(count * 2, _MAX_ALIGNMENT_FETCH)
 
 
 def _lagged_pair_values(
@@ -244,23 +272,11 @@ def cross_correlation(  # noqa: C901
                 meta=meta,
             )
         detail_mode = normalize_output_verbosity_detail(detail, default="compact")
-        fetch_count = max(int(window_bars) + int(max_lag) + 10, int(min_overlap) + 10)
-        series_map: Dict[str, pd.Series] = {}
-        errors: List[str] = []
-        for symbol_name in symbol_list:
-            series, fetch_error = _fetch_series_for_window(
-                symbol_name,
-                tf,
-                fetch_count,
-                start=start,
-                end=end,
-                timeframe_key=str(timeframe),
-                include_incomplete=bool(include_incomplete),
-            )
-            if fetch_error:
-                errors.append(fetch_error)
-            else:
-                series_map[symbol_name] = series
+        series_map, raw_aligned, aligned, errors = _fetch_aligned_history(
+            symbol_list, tf, int(window_bars), transform_value,
+            start=start, end=end, timeframe_key=str(timeframe),
+            include_incomplete=bool(include_incomplete),
+        )
         if errors:
             return _causal_error(
                 errors[0],
@@ -268,12 +284,10 @@ def cross_correlation(  # noqa: C901
                 meta=meta,
                 details=errors,
             )
-        frame = _build_pairwise_frame(series_map, symbol_list)
         samples_available_by_symbol = {
             symbol_name: int(series_map[symbol_name].dropna().shape[0])
             for symbol_name in symbol_list
         }
-        raw_aligned = frame[symbol_list].dropna(how="any")
         maximum_available = max(samples_available_by_symbol.values())
         aligned_fraction = (
             float(len(raw_aligned)) / float(maximum_available)
@@ -290,12 +304,7 @@ def cross_correlation(  # noqa: C901
                 "lead/lag estimates; compare instruments with compatible sessions or "
                 "use an explicit analysis window."
             )
-        aligned = _transform_aligned_pair(
-            frame,
-            symbol_list[0],
-            symbol_list[1],
-            transform_value,
-        ).tail(int(window_bars))
+        budget_reached = not start and len(aligned) < int(window_bars) and maximum_available >= _MAX_ALIGNMENT_FETCH
         required_samples = int(min_overlap) + int(max_lag)
         if len(aligned) < required_samples:
             return _causal_error(
@@ -305,11 +314,15 @@ def cross_correlation(  # noqa: C901
                 "or reduce min_overlap.",
                 code="insufficient_overlap",
                 meta=meta,
-                context=_analysis_time_contract(
-                    timeframe=timeframe,
-                    series_map=series_map,
-                    end=end,
-                ),
+                context={
+                    **_analysis_time_contract(
+                        timeframe=timeframe,
+                        series_map=series_map,
+                        end=end,
+                        sample_index=aligned.index,
+                    ),
+                    "history_fetch_limit_reached": budget_reached,
+                },
             )
         left_values = aligned[symbol_list[0]].to_numpy(dtype=float)
         right_values = aligned[symbol_list[1]].to_numpy(dtype=float)
@@ -401,11 +414,13 @@ def cross_correlation(  # noqa: C901
                     timeframe=timeframe,
                     series_map=series_map,
                     end=end,
+                    sample_index=aligned.index,
                 ),
                 "timeframe": timeframe,
                 "window_bars": int(window_bars),
                 "samples_aligned": int(len(aligned)),
                 "samples_raw_aligned": int(len(raw_aligned)),
+                "history_fetch_limit_reached": budget_reached,
                 "samples_available_by_symbol": samples_available_by_symbol,
                 "aligned_fraction": round(aligned_fraction, 6),
                 "alignment_loss_pct": round((1.0 - aligned_fraction) * 100.0, 2),
