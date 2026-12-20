@@ -366,6 +366,13 @@ def _resolve_reference_quote(
     return resolved_tick, reference, context
 
 
+def _pivot_cutoff(value: Optional[str]) -> Optional[datetime]:
+    from ..services.data_service.query import bar_completion_cutoff
+
+    parsed = _parse_end_datetime(value) if value else None
+    return bar_completion_cutoff(value, parsed).replace(tzinfo=None) if parsed else None
+
+
 def _resolve_support_resistance_timeframes(timeframe: Optional[str]) -> tuple[str, List[str]]:
     raw = str(timeframe or "auto").strip()
     if not raw or raw.lower() == "auto":
@@ -568,7 +575,7 @@ def pivot_compute_points(  # noqa: C901
             range_error = validate_historical_range(None, cutoff_raw)
             if range_error is not None:
                 return range_error
-            historical_cutoff = _parse_end_datetime(cutoff_raw) if cutoff_raw else None
+            historical_cutoff = _pivot_cutoff(cutoff_raw)
             if cutoff_raw and historical_cutoff is None:
                 return {"error": "Invalid end time.", "error_code": "invalid_datetime"}
 
@@ -987,7 +994,7 @@ def confluence_levels(  # noqa: C901
             )
             if error:
                 return error
-            historical_cutoff = _parse_end_datetime(end) if end else None
+            historical_cutoff = _pivot_cutoff(end)
             if end and historical_cutoff is None:
                 return {"error": "Invalid end time."}
             historical_window = bool(start or end)

@@ -303,8 +303,11 @@ def _fetch_pattern_data_after_select(  # noqa: C901
 
     # Drop bars that had not closed at the historical cutoff, then the live tail.
     from ..services.data_service.candles import _resolve_live_bar_reference_epoch
+    from ..services.data_service.query import bar_completion_cutoff
 
-    cutoff_epoch = closed_bar_cutoff_epoch(end_dt, utc_now)
+    cutoff_epoch = closed_bar_cutoff_epoch(
+        bar_completion_cutoff(end, end_dt) if end_dt else None, utc_now
+    )
     if cutoff_epoch is not None:
         df = keep_bars_closed_at_or_before(df, timeframe, cutoff_epoch)
         if len(df) == 0:

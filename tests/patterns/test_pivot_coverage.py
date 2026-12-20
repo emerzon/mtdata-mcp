@@ -946,3 +946,10 @@ class TestPivotLevelOrdering:
         # All R before PP, all S after PP
         assert all(i < pp_idx for i in r_indices)
         assert all(i > pp_idx for i in s_indices)
+
+
+def test_pivot_cutoff_includes_midnight_close_only_for_calendar_dates():
+    from mtdata.core.pivot import _pivot_cutoff
+
+    assert _pivot_cutoff("2026-12-17") == datetime(2026, 12, 18)
+    assert _pivot_cutoff("2026-12-17T23:59:59.999999Z") == datetime(2026, 12, 17, 23, 59, 59, 999999)
