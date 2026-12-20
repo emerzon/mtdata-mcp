@@ -452,3 +452,12 @@ def test_format_freshness_label_accepts_bool_like_stale_flags():
 
 def test_format_freshness_label_ignores_textual_stale_flags():
     assert format_freshness_label(data_stale="false") is None
+
+
+def test_extended_broker_sessions_override_cash_calendar():
+    from mtdata.utils.freshness import _symbol_session_profile
+
+    for name in ["XAUUSD-24_7", "Gold 24/7", r"Gold 24\7"]:
+        assert _symbol_session_profile(name)[0] == "continuous_24_7"
+    assert _symbol_session_profile("TSLA.NAS-24")[1] is None
+    assert _symbol_session_profile("TSLA.NAS")[1] == "NASDAQ"

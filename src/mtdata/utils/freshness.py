@@ -188,11 +188,7 @@ def _equity_venue_for_symbol(
         if hint in metadata_text:
             return venue
 
-    normalized = re.sub(
-        r"(?:[._-]24)$",
-        "",
-        str(symbol or "").strip().upper(),
-    )
+    normalized = str(symbol or "").strip().upper()
     suffix_match = re.fullmatch(r".+[._-]([A-Z0-9]+)", normalized)
     if suffix_match is not None:
         suffix = suffix_match.group(1)
@@ -221,8 +217,12 @@ def _symbol_session_profile(
     path = _symbol_info_text(symbol_info, "path")
     description = _symbol_info_text(symbol_info, "description")
     metadata = f"{path} {description}".lower()
+    if re.search(r"(?<!\d)24\s*[/_\\-]\s*7(?!\d)", f"{symbol} {metadata}"):
+        return "continuous_24_7", None, None
     if is_probably_crypto_symbol(symbol) or "crypto" in metadata:
         return "continuous_24_7", None, None
+    if re.search(r"[._-]24$", str(symbol or "").strip()):
+        return "fx", None, None  # Extended weekday hours, exact breaks unknown.
     if is_probably_fx_session_symbol(symbol, path=path) or any(
         hint in metadata
         for hint in ("forex", "foreign exchange", "metal", "commodity", "index")
