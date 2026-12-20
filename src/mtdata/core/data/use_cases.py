@@ -2815,6 +2815,7 @@ def _attach_tick_pagination(
         "has_more": has_more,
         "more_available": None,
         "selection": selection,
+        "continuation_direction": "forward" if selection == "first_n" else "reverse",
     }
     if source_returned != returned:
         pagination["source_events_returned"] = source_returned

@@ -2789,6 +2789,7 @@ def test_run_data_fetch_ticks_bounded_default_uses_latest_small_page():
     assert result["pagination"]["has_more"] is True
     assert result["pagination"]["limit"] == 20
     assert result["pagination"]["selection"] == "last_n"
+    assert result["pagination"]["continuation_direction"] == "reverse"
     assert result["pagination"]["returned"] == 20
     assert result["pagination"]["next_cursor"]
     assert result["truncated"] is True
@@ -3971,3 +3972,12 @@ def test_stale_quote_warning_does_not_claim_history_within_policy(monkeypatch):
 
     assert "within policy" not in payload["stale_warning"]
     assert "outside the freshness policy window" in payload["stale_warning"]
+
+
+def test_full_tick_profile_retains_event_basis():
+    from mtdata.core.output_profiles import _shape_ticks
+
+    result = _shape_ticks({"data": [{"volume": 0}], "tick_count": 1, "bid_update_count": 0,
+                           "tick_count_event_basis": "all"}, detail="full")
+    assert result["tick_count"] == 1 and result["bid_update_count"] == 0
+    assert result["volume_fields"] == ["volume"] and result["tick_count_event_basis"] == "all"

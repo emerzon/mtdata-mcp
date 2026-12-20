@@ -260,3 +260,11 @@ For ordered server-clock bars, repeated fall-back hours follow observation order
 When the broker supplies only one copy in an otherwise increasing sequence,
 mtdata uses standard time and logs a warning. This can leave a one-hour gap.
 Ambiguous individual ticks and nonexistent local times still fail normalization.
+
+
+### Paging tick history
+
+Tick ranges with an end default to `last_n`. Each page is chronological, and
+the cursor moves toward older events (`continuation_direction=reverse`).
+Pass `--selection first_n` with a start and end for forward backfills.
+Full responses include pagination under `meta.request` and clock details under `meta.time`.

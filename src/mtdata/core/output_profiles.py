@@ -3053,6 +3053,17 @@ def _full_data_payload(
     )
     if kind == "candles":
         migrated = migrated - {"price_basis", "price_currency"}
+    else:
+        migrated = migrated - {
+            "volume_fields", "tick_count", "tick_count_event_basis", "bid_update_count",
+            "quote_update_count", "quote_update_count_event_basis",
+        }
+        rows = out.get("data")
+        if isinstance(rows, list):
+            out.setdefault("volume_fields", [
+                name for name in ("volume", "volume_real")
+                if any(isinstance(row, Mapping) and name in row for row in rows)
+            ])
     for key in migrated:
         out.pop(key, None)
     out["meta"] = meta
