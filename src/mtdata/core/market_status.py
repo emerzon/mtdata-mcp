@@ -497,6 +497,8 @@ def _get_upcoming_holidays(
         early_close_time: Optional[str],
         days_away: int,
     ) -> None:
+        if not 0 <= days_away <= days_ahead:
+            return
         country = str(market["country"])
         key = (
             event_date.isoformat(),
@@ -593,7 +595,7 @@ def _get_upcoming_holidays(
                             holiday_name=f"Eve of {holiday_name}",
                             impact="early_close",
                             early_close_time=derived_time,
-                            days_away=max(0, days_away - 1),
+                            days_away=days_away - 1,
                         )
                 if any(
                     name.lower() in holiday_name.lower()
@@ -615,7 +617,7 @@ def _get_upcoming_holidays(
                         holiday_name=f"Last business day before {holiday_name}",
                         impact="early_close",
                         early_close_time=derived_time,
-                        days_away=max(0, (previous_session - now_local.date()).days),
+                        days_away=(previous_session - now_local.date()).days,
                     )
         except Exception as exc:
             logger.warning("Failed to get exchange holidays for %s: %s", market_id, exc)

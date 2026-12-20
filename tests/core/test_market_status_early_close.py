@@ -427,3 +427,14 @@ class TestUpcomingHolidayImpact:
         assert "2030-12-24" in dates
         assert dates["2030-12-24"]["impact"] == "early_close"
         assert dates["2030-12-24"]["early_close_time"] == "12:00"
+
+
+def test_upcoming_excludes_past_early_closes():
+    from datetime import datetime, timezone
+
+    from mtdata.core.market_status import _get_upcoming_holidays
+
+    for venue, year, day in [("NYSE", 2026, 25), ("LSE", 2027, 26)]:
+        now = datetime(year, 12, day, 12, tzinfo=timezone.utc)
+        rows = _get_upcoming_holidays([venue], now_utc=now)
+        assert rows and all(row["date"] >= now.date().isoformat() for row in rows)
