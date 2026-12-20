@@ -788,3 +788,19 @@ def test_symbol_info_tick_probes_live_symbol_after_utc_midnight(
 
     assert float(normalized.time) == pytest.approx(friday_utc)
     assert mt5_mod.get_mt5_timestamp_mode("EURUSD") == "server_clock"
+
+
+@pytest.mark.parametrize("month,offset", [(1, 7200), (7, 10800)])
+def test_order_expiration_uses_terminal_clock_without_mutating_preview(monkeypatch, month, offset):
+    from types import SimpleNamespace
+
+    epoch = int(datetime(2026, month, 15, 12, tzinfo=timezone.utc).timestamp())
+    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
+    monkeypatch.setattr(mt5_mod.mt5_config, "get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
+    monkeypatch.setattr(mt5_mod.MT5Adapter, "_module", lambda self: SimpleNamespace(order_send=dict))
+    request = {"symbol": "EURUSD", "expiration": epoch}
+    for mode, delta in [("server_clock", offset), ("native_utc", 0)]:
+        monkeypatch.setattr(mt5_mod, "_timestamp_mode_for_symbol", lambda *_: mode)
+        sent = mt5_mod.MT5Adapter().order_send(request)
+        assert sent["expiration"] == epoch + delta
+        assert request["expiration"] == epoch

@@ -201,7 +201,12 @@ class MT5Adapter:
 
     def order_send(self, request):
         with _mt5_lock:
-            return self._module().order_send(request)
+            module = self._module()
+            expiration = request.get("expiration")
+            if expiration:
+                mode = _timestamp_mode_for_symbol(module, request.get("symbol"))
+                request = {**request, "expiration": int(_to_server_query_dt(expiration, mode=mode))}
+            return module.order_send(request)
 
     def positions_get(self, **kwargs):
         with _mt5_lock:
