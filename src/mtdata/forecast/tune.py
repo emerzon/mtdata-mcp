@@ -105,6 +105,11 @@ def _extract_method_backtest_metrics(
     for key in TRADING_TUNING_METRICS | {"avg_directional_accuracy", "avg_rmse", "avg_mae"}:
         if key in merged:
             merged[key] = _finite_metric(merged, key)
+    costs = backtest_res.get("cost_assumptions")
+    if isinstance(costs, dict) and costs.get("complete") is not True:
+        for key in TRADING_TUNING_METRICS | {"avg_return_per_trade", "annual_return", "calmar_ratio"}:
+            merged.pop(key, None)
+        merged.update(metrics_available=False, metrics_reason="spread_and_commission_not_modeled")
     return merged
 
 
@@ -1527,20 +1532,25 @@ def genetic_search_optimize_hints(  # noqa: C901
     # bounded leaderboard so earlier top-N results survive breeding and timeout.
     leaders: Dict[tuple, Tuple[Dict[str, Any], float, Dict[str, Any]]] = {}
     duplicate_results_filtered = 0
+    measured = {}
 
     def _record(individual: Dict[str, Any]) -> Tuple[Dict[str, Any], float, Dict[str, Any]]:
-        nonlocal duplicate_results_filtered
+        nonlocal duplicate_results_filtered, evaluations_attempted
+        key = tuple(sorted((str(k), repr(v)) for k, v in individual.items()))
+        if key in measured:
+            duplicate_results_filtered += 1
+            evaluations_attempted += 1
+            return measured[key]
         try:
             score, result = _evaluate(individual)
         except Exception as exc:
             return individual, math.inf, {"error": str(exc)}
         item = (individual, score, result)
         if math.isfinite(score):
-            key = tuple(sorted((str(k), repr(v)) for k, v in individual.items()))
-            if key in leaders:
-                duplicate_results_filtered += 1
-                if leaders[key][1] <= score:
-                    return item
+            if result.get("results"):
+                measured[key] = item
+            if key in leaders and leaders[key][1] <= score:
+                return item
             leaders[key] = item
             if len(leaders) > top_n:
                 worst = max(reversed(leaders), key=lambda k: leaders[k][1])
@@ -1783,6 +1793,7 @@ def genetic_search_optimize_hints(  # noqa: C901
             'timeframes_searched': list(tf_choices),
             'methods_searched': list(method_choices),
             'total_evaluations': evaluations_attempted,
+            'backtests_run': evaluations_attempted - duplicate_results_filtered,
             'unique_configs_returned': len(top_configs),
             'duplicate_results_filtered': int(duplicate_results_filtered),
         },

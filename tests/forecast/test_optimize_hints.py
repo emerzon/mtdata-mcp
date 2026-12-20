@@ -698,7 +698,8 @@ def test_genetic_search_timeout_retains_completed_candidate(monkeypatch):
             seed=42,
         )
 
-    assert evaluate.call_count == 2
+    assert evaluate.call_count == 1
+    assert result["search_summary"]["backtests_run"] == 1
     assert result["success"] is True
     assert result["partial"] is True
     assert result["stop_reason"] == "timeout"
@@ -770,6 +771,20 @@ def test_genetic_search_limits_hints_after_multiple_generations(top_n):
     assert len(result["hints"]) == top_n
     assert [hint["rank"] for hint in result["hints"]] == list(range(1, top_n + 1))
     assert result["search_summary"]["generations_completed"] == 2
-    assert backtest.call_count > 4
+    assert backtest.call_count == 2
     if top_n == 2:
         assert {hint["method"] for hint in result["hints"]} == {"naive", "theta"}
+
+
+def test_hints_reuse_measured_candidates_and_gate_trading_metrics():
+    backtest = {
+        "cost_assumptions": {"complete": False},
+        "results": {"naive": {"success": True, "avg_rmse": .2, "metrics": {"win_rate": .8}}},
+    }
+    with patch("mtdata.forecast.tune._eval_candidate", return_value=(.2, backtest)) as evaluate:
+        out = genetic_search_optimize_hints(symbol="X", methods=["naive"], timeframes=["H1"],
+                                            population=4, generations=2, fitness_metric="avg_rmse")
+    assert evaluate.call_count == 1
+    metrics = out["hints"][0]["backtest_metrics"]
+    assert metrics["metrics_available"] is False
+    assert metrics.get("win_rate") is None and metrics["avg_rmse"] == .2
