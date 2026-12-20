@@ -548,3 +548,18 @@ def test_output_fields_preserves_history_truncation_warnings() -> None:
     result = _select_output_fields(payload, "data")
 
     assert result == payload
+
+
+def test_malformed_projection_never_returns_raw_payload():
+    for path in ["", ".", "a..b"]:
+        out = _select_output_fields({"a": {"b": 1}}, path)
+        assert out["success"] is False and "a" not in out
+
+
+def test_source_projection_is_independent_of_detail():
+    for detail in ["compact", "full"]:
+        result = shape_public_tool_output(
+            {"success": True, "source": {"server": "demo", "other": 2}},
+            tool_name="trade_account_info", detail=detail, output_fields="source.server",
+        )
+        assert result["source"] == {"server": "demo"}

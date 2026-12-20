@@ -1600,6 +1600,10 @@ def _select_output_fields(
     tool_name: str = "",
 ) -> Any:
     requested = _normalize_output_fields(fields)
+    if fields is not None and (not requested or any(
+        not part.strip() for path in requested for part in path.split(".")
+    )):
+        return build_error_payload("Invalid output field path.", code="invalid_input", operation=tool_name)
     if not requested or not isinstance(value, dict):
         return value
     preserved_keys = _FIELD_SELECTION_META_KEYS
@@ -1932,7 +1936,7 @@ def shape_public_tool_output(
         tool_name=normalized_tool_name,
         detail=contract_state.shape_detail,
     )
-    if output_fields and contract_state.detail != "full":
+    if output_fields:
         rich_out = apply_public_output_profile(
             rich_input,
             tool_name=normalized_tool_name,

@@ -12,6 +12,12 @@ from ..shared.output_precision import PRECISION_CHOICES
 from ..shared.parameter_contracts import PARAMETER_HELP
 
 
+def _output_paths(value: str) -> str:
+    if any(not part.strip() for path in value.replace(";", ",").split(",") for part in path.split(".")):
+        raise argparse.ArgumentTypeError("Supply nonempty dotted field names separated by commas.")
+    return value
+
+
 def add_global_args_to_parser(
     parser: argparse.ArgumentParser,
     exclude_params: Optional[list] = None,
@@ -56,6 +62,7 @@ def add_global_args_to_parser(
     if 'output_fields' not in exclude_params:
         fields_kwargs = {
             "dest": "output_fields",
+            "type": _output_paths,
             "default": None,
             "metavar": "FIELD[,FIELD...]",
             "help": (
