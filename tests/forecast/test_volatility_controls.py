@@ -85,3 +85,17 @@ def test_rolling_standard_deviation_is_independent_of_outliers_before_the_window
         result = vol.forecast_volatility("TEST", method="rolling_std", params={"window": 20})
     closes = frame.close.to_numpy()[-21:]
     assert result["volatility_per_bar"] == pytest.approx(np.std(np.diff(closes) / closes[:-1]))
+
+
+@pytest.mark.parametrize("method", ["egarch", "egarch_t"])
+@pytest.mark.parametrize("horizon", [1, 12])
+def test_egarch_forecast_path(method, horizon):
+    pytest.importorskip("arch")
+    frame = _history(1000)
+    frame["close"] = 100 * np.exp(np.cumsum(np.random.default_rng(42).normal(0, .01, len(frame))))
+    with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(frame, None)):
+        result = vol.forecast_volatility("TEST", timeframe="H1", method=method, horizon=horizon, detail="full")
+    assert result.get("success"), result.get("error")
+    assert 0 < result["volatility_horizon"] < np.inf
+    if horizon > 1:
+        assert result["params_used"]["forecast_method"] == "simulation"

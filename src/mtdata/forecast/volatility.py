@@ -4723,7 +4723,11 @@ def forecast_volatility(  # noqa: C901
                     },
                 )
             try:
-                fc = res.forecast(horizon=max(1, int(horizon)), reindex=False)
+                forecast_options = {}
+                if base_method == "egarch" and horizon > 1:
+                    forecast_options["method"] = "simulation"
+                    params_used["forecast_method"] = "simulation"
+                fc = res.forecast(horizon=max(1, int(horizon)), reindex=False, **forecast_options)
                 variances = fc.variance.values[-1]
             except Exception as ex:
                 fit_diagnostics, _fit_error = _garch_fit_diagnostics(
