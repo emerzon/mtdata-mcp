@@ -302,7 +302,10 @@ class TestSimulateHestonMc:
         assert params["theta"] == pytest.approx(0.04 / 252.0)
         assert params["v0"] == pytest.approx(0.04 / 252.0)
         assert params["kappa"] == pytest.approx(2.0 / 252.0)
-        assert params["xi"] == pytest.approx(0.3 / np.sqrt(252.0))
+        assert params["xi"] == pytest.approx(0.3 / 252.0)
+        assert params["xi"] ** 2 / (params["kappa"] * params["theta"]) == pytest.approx(
+            0.3**2 / (2.0 * 0.04)
+        )
 
     def test_overrides_without_bars_per_year_stay_per_bar(self):
         result = simulate_heston_mc(

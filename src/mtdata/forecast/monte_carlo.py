@@ -572,7 +572,8 @@ def _annual_heston_to_per_bar(
     if v0 is not None:
         converted["v0"] = float(v0) / float(bpy)
     if xi is not None:
-        converted["xi"] = float(xi) / float(np.sqrt(bpy))
+        # Both the variance state and the time step scale by 1/bpy.
+        converted["xi"] = float(xi) / float(bpy)
     return converted
 
 
