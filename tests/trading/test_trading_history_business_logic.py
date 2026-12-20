@@ -2960,3 +2960,16 @@ def test_balance_deal_is_excluded_from_trade_profit():
     frame = pd.DataFrame([deposit, {"entry": 1, "type": 0, "profit": -12.}])
     summary = _trade_history_period_summary(frame, history_kind="deals")
     assert summary["net_pnl"] == -12 and summary["non_trade_count"] == 1
+
+
+def test_netting_reversal_reopens_cost_pool():
+    from mtdata.core.trading.account import _allocate_trade_journal_entry_costs
+
+    for desc in (True, False):
+        rows = [dict(position_id=1, deal_effect=effect, volume=size, commission=-size, profit=10)
+                for effect, size in [("open", 1), ("reverse", 2), ("reverse", 3), ("close", 2)]]
+        if desc:
+            rows.reverse()
+        costs = _allocate_trade_journal_entry_costs(rows, newest_first=desc)
+        assert sorted(costs.values()) == [(-2., 0.), (-1., 0.), (-1., 0.)]
+        assert rows[1]["net_pnl"] == rows[2]["net_pnl"] == 9.

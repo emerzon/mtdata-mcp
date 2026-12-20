@@ -313,7 +313,21 @@ def _allocate_trade_journal_entry_costs(
                 continue
             pool.add(row.get("volume"), row.get("commission"), row.get("fee"))
         elif _is_exit_deal_row(row):
-            costs = pool.take(row.get("volume"))
+            size = coerce_finite_float(row.get("volume"))
+            if (_trade_journal_is_reversal(row) and pool.complete and size is not None
+                    and 0 < float(pool.volume) < size and not row.get("invalid_money_fields")):
+                # Charge only the closing fraction to this exit. Carry the
+                # remaining costs forward to the new opposite position.
+                closed = float(pool.volume)
+                costs = pool.take(closed)
+                pool.add(size, row.get("commission"), row.get("fee"))
+                exit_costs = pool.take(closed)
+                if exit_costs is not None:
+                    adjusted = dict(row, volume=closed, commission=exit_costs[0], fee=exit_costs[1])
+                    adjusted["net_pnl"] = _trade_history_deal_net_pnl(adjusted)
+                    history_rows[index] = adjusted
+            else:
+                costs = pool.take(row.get("volume"))
             if costs is not None:
                 allocations[index] = costs
     return allocations
