@@ -1824,7 +1824,8 @@ def forecast_barrier_optimize(  # noqa: C901
         parameter_error = unknown_mapping_keys_error(
             params_dict,
             _barrier_optimizer_param_keys(method_name),
-            subject=f"barrier optimizer params for method '{method_name}'",
+            subject=f"barrier optimizer params for method '{method_name}'"
+            + (" (GBM calibration requires mc_gbm or mc_gbm_bb)" if method_name == "auto" else ""),
         )
         if parameter_error is not None:
             if "return_grid" in parameter_error["unknown_keys"]:

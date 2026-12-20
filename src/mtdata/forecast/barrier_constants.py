@@ -84,7 +84,7 @@ BARRIER_SAMPLING_CI_METHOD = "simulation_sampling_interval"
 def barrier_simulation_param_keys(method: str) -> set[str]:
     """Return simulator parameter names accepted by one barrier method."""
     if method == "auto":
-        method_keys = {"selection_mode"}.union(*BARRIER_METHOD_SIM_PARAM_KEYS.values())
+        method_keys = {"selection_mode"}.union(*BARRIER_METHOD_SIM_PARAM_KEYS.values()) - GBM_CALIBRATION_KEYS
     else:
         method_keys = set(BARRIER_METHOD_SIM_PARAM_KEYS.get(method, ()))
     return set(BARRIER_COMMON_SIM_PARAM_KEYS) | method_keys
@@ -92,7 +92,7 @@ def barrier_simulation_param_keys(method: str) -> set[str]:
 
 def _barrier_param_rows(method: str) -> list[dict[str, str]]:
     if method == "auto":
-        keys = {"selection_mode"}.union(*BARRIER_METHOD_SIM_PARAM_KEYS.values())
+        keys = {"selection_mode"}.union(*BARRIER_METHOD_SIM_PARAM_KEYS.values()) - GBM_CALIBRATION_KEYS
     else:
         keys = set(BARRIER_METHOD_SIM_PARAM_KEYS.get(method, ()))
     return [{"name": key, "type": "any"} for key in sorted(keys)]

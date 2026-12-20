@@ -728,3 +728,13 @@ class TestBarrierHitProbabilities(_BarrierTestBase):
 if __name__ == '__main__':
     unittest.main()
 
+
+def test_auto_rejects_gbm_calibration_before_simulation():
+    from mtdata.forecast.barriers_optimization import forecast_barrier_optimize
+
+    for tool, extra in [(forecast_barrier_hit_probabilities, {"tp_pct": 1, "sl_pct": 1}),
+                        (forecast_barrier_optimize, {})]:
+        result = tool(symbol="EURUSD", timeframe="H1", horizon=12, method="auto",
+                      params={"drift_mode": "zero"}, **extra)
+        assert result["error_code"] == "unknown_parameter"
+        assert "mc_gbm" in result["error"]

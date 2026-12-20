@@ -178,7 +178,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         parameter_error = unknown_mapping_keys_error(
             p,
             barrier_simulation_param_keys(method_key),
-            subject=f"barrier params for method '{method_key}'",
+            subject=f"barrier params for method '{method_key}'"
+            + (" (GBM calibration requires mc_gbm or mc_gbm_bb)" if method_key == "auto" else ""),
         )
         if parameter_error is not None:
             return parameter_error
