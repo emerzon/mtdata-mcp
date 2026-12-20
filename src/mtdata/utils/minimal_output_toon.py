@@ -323,7 +323,7 @@ def _stringify_cell(
             num = _coerce_float(value)
             if num is not None and math.isfinite(num):
                 field = str(key or "").lower()
-                probability = _format_small_probability(num, field)
+                probability = _format_small_probability(num, field) if simplify_numbers else None
                 if probability is not None:
                     return probability
                 price_decimals = (
@@ -570,7 +570,7 @@ def _stringify_for_toon_value(
     if isinstance(value, bool):
         return format_number(value)
     if isinstance(value, int):
-        probability = _format_small_probability(float(value), field)
+        probability = _format_small_probability(float(value), field) if simplify_numbers else None
         if probability is not None:
             return probability
         return format_number(value)
@@ -590,7 +590,7 @@ def _stringify_for_toon_value(
             return _quote_if_needed(str(value), delimiter)
         if not math.isfinite(num):
             return _stringify_nonfinite_number(num)
-        probability = _format_small_probability(num, field)
+        probability = _format_small_probability(num, field) if simplify_numbers else None
         if probability is not None:
             return probability
         if decimals is not None:
@@ -766,7 +766,7 @@ def _format_to_toon(
             numeric = _coerce_float(value)
             probability = (
                 _format_small_probability(numeric, key)
-                if numeric is not None and math.isfinite(numeric)
+                if simplify_numbers and numeric is not None and math.isfinite(numeric)
                 else None
             )
             if probability is not None:

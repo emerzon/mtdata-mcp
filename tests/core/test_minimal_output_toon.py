@@ -389,3 +389,14 @@ class TestToonPresentationRules:
         )
         assert "quote_as_of:" in rendered
         assert "data_age_seconds:" in rendered
+
+
+def test_full_probability_precision_in_tables_and_scalars():
+    from mtdata.utils.minimal_output import format_result_minimal
+
+    tiny = 9.491528415117369e-11
+    for mode in ("full", "raw"):
+        out = format_result_minimal({"p_value": tiny, "rows": [{"p_value": tiny}, {"p_value": 0.0}]},
+                                    precision=mode, preserve_payload_shape=True)
+        assert out.count("0.00000000009491528415117369") == 2
+        assert "<1e-6" not in out and out.endswith("0.0")
