@@ -51,6 +51,17 @@ from .summarize import (
 )
 
 
+def _relabel_smoothing(smoothing: dict, canonical: dict) -> None:
+    smoothing["relabeled"] = canonical.get("relabeled", False)
+    pending = smoothing.get("pending_state")
+    order = canonical.get("native_order")
+    if pending is not None:
+        smoothing["pending_state"] = (
+            order.index(pending) if order is not None
+            else canonical["mapping"].get(str(pending), pending)
+        )
+
+
 def _rolling_prefix_std(values: np.ndarray, lookback: int) -> np.ndarray:
     """Return the legacy inclusive rolling standard deviation without Python loops."""
     array = np.asarray(values, dtype=float)
@@ -1155,7 +1166,7 @@ def _detect_ms_ar(  # noqa: C901
             probs,
             x_model,
         )
-        smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
+        _relabel_smoothing(smoothing_meta, canon_meta)
         mle_retvals = getattr(res, "mle_retvals", None)
         converged = None
         if isinstance(mle_retvals, dict):
@@ -1424,7 +1435,7 @@ def _detect_hmm_or_gmm(  # noqa: C901
         gamma_matrix,
         x,
     )
-    smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
+    _relabel_smoothing(smoothing_meta, canon_meta)
     label_mapping = {
         int(old): int(new)
         for old, new in canon_meta.get("mapping", {}).items()
@@ -1725,7 +1736,7 @@ def _detect_clustering(  # noqa: C901
         valid_probs,
         x[valid_mask],
     )
-    smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
+    _relabel_smoothing(smoothing_meta, canon_meta)
 
     # Map back to full length (-1 for undefined leading window)
     full_states = np.full(len(x), -1, dtype=int)
@@ -2603,7 +2614,7 @@ def _detect_wavelet(  # noqa: C901
         probs_valid,
         x[valid_start:],
     )
-    smoothing_meta["relabeled"] = canon_meta.get("relabeled", False)
+    _relabel_smoothing(smoothing_meta, canon_meta)
 
     # Map back to full length
     full_states = np.full(n_bars, -1, dtype=int)

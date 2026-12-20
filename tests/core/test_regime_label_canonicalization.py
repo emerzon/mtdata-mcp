@@ -158,3 +158,12 @@ def test_observed_state_mean_vol_skips_missing_and_undefined_labels() -> None:
 
     assert means == pytest.approx([-2.0, 5.0])
     assert vols == pytest.approx([1.0, 1.0])
+
+
+def test_pending_candidate_uses_probability_column_order():
+    from mtdata.core.regime.detect import _relabel_smoothing
+
+    for mapping in ({"1": 0, "0": 1}, {"1": 0}):
+        meta = {"pending_state": 0}
+        _relabel_smoothing(meta, {"mapping": mapping, "native_order": [1, 0], "relabeled": True})
+        assert meta["pending_state"] == 1
