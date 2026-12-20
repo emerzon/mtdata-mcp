@@ -122,12 +122,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     effective_argv = list(sys.argv[1:] if argv is None else argv)
     program = display_program_name(sys.argv[0])
 
-    if effective_argv in (["--version"], ["-V"]):
-        return _print_cli_version(as_json=False)
     if effective_argv in (["--help"], ["-h"]):
         cli_io.write_cli_text(format_root_help(program))
         return 0
-    if not effective_argv:
+    if not effective_argv and not _json_output_requested(effective_argv):
         cli_io.write_cli_text(format_root_help(program))
         return 1
 
@@ -208,6 +206,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             sys.argv = original_argv
 
     if effective_argv == ["shell"]:
+        api.load_environment()
         return api.run_shell(interactive=sys.stdin.isatty())
     if not cacheable:
         return _run_api()

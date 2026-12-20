@@ -534,18 +534,21 @@ def test_noninteractive_shell_reads_batch_and_aggregates_failures(monkeypatch, c
         {
             "line": 2,
             "command": "market_ticker EURUSD",
+            "result": None,
             "success": True,
             "status": 0,
         },
         {
             "line": 4,
             "command": "market_ticker BAD --flag",
+            "result": None,
             "success": False,
             "status": 2,
         },
         {
             "line": 5,
             "command": "market_ticker GBPUSD",
+            "result": None,
             "success": True,
             "status": 0,
         },
@@ -607,7 +610,7 @@ def test_noninteractive_shell_rejects_nested_shell_after_global_options(
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert len(records) == 2
     assert records[0]["status"] == 2
-    assert records[0]["error"] == "A shell session is already active."
+    assert records[0]["result"]["error"] == "A shell session is already active."
     assert records[1]["line"] == 2
     assert records[1]["success"] is True
     assert observed == [["market_ticker", "EURUSD"]]
@@ -852,3 +855,27 @@ def test_shell_timeframe_only_reaches_compatible_children(monkeypatch, capsys):
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert records[0]["result"]["timeframe"] == "H4"
     assert records[1]["result"]["kind"] == "ticker"
+
+
+def test_environment_json_for_lightweight_modes(monkeypatch, capsys):
+    import json
+
+    from mtdata.core import cli
+
+    monkeypatch.setenv("MTDATA_OUTPUT_FORMAT", "json")
+    cli.main(["--version"])
+    assert json.loads(capsys.readouterr().out)["version"]
+    cli.main([])
+    assert not json.loads(capsys.readouterr().out)["success"]
+
+
+def test_shell_parse_errors_have_results(monkeypatch, capsys):
+    import io
+    import json
+
+    from mtdata.core.cli import api
+
+    monkeypatch.setattr(api.sys, "stdin", io.StringIO("bad '\nshell\n"))
+    assert api.run_shell(interactive=False) == 2
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(rows) == 2 and all(not r["result"]["success"] for r in rows)

@@ -38,8 +38,8 @@ The shell also accepts newline-delimited commands on stdin. Blank lines and
 For mixed failures, usage status `2` takes precedence over tool/provider status
 `1`, regardless of command order.
 Batch output is [NDJSON](GLOSSARY.md#ndjson): one JSON object per input line,
-with `line`, `command`, `success`, and `status`. Parsed child JSON sits under
-`result`; leftover text uses `output` / `stderr`. Shared options may follow
+with `line`, `command`, `success`, and `status`. `result` holds parsed JSON, plain text,
+or null for an empty response. Diagnostics use `stderr`. Shared options may follow
 `shell`, for example `mtdata-cli shell --json --timeframe H4`. A shell
 timeframe applies only to child commands that accept one.
 
@@ -246,7 +246,7 @@ metadata envelope. TOON may also apply numeric display precision.
 | `2` | Command-line usage or request-validation error, including a missing required symbol, malformed date or mapping, invalid preset, or unsupported one-shot invocation |
 
 Calling `mtdata-cli` without a command intentionally remains exit `1`. Scripts
-should parse JSON `error_code` and `error_category` fields when they need to
+should parse the JSON `error_code` field when they need to
 distinguish failures within an exit-code class.
 
 Trading dry-runs with a top-level or nested `preview_ok=false` print the retained

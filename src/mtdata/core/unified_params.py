@@ -72,6 +72,7 @@ def add_global_args_to_parser(
     if 'precision' not in exclude_params:
         precision_kwargs = {
             "choices": PRECISION_CHOICES,
+            "type": str.lower,
             "default": "auto",
             "help": (
                 "TOON numeric display precision: auto (compact for most tools, "

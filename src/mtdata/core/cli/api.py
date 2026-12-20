@@ -1360,7 +1360,7 @@ def _command_help_category(command: str) -> str:
     if (
         name.startswith("patterns_")
         or name.startswith("pivot_")
-        or name in {"confluence_levels", "support_resistance_levels", "volume_profile"}
+        or name in {"confluence_levels", "support_resistance_levels", "volume_profile_levels"}
     ):
         return "PATTERNS & LEVELS"
     if name.startswith("market_") or name.startswith("symbols_") or name.startswith("options_"):
@@ -2194,6 +2194,7 @@ def _main():  # noqa: C901
     parser.add_argument(
         "--timeframe",
         dest="_global_timeframe",
+        type=str.upper,
         default=argparse.SUPPRESS,
         metavar="TIMEFRAME",
         help=(
@@ -2230,6 +2231,7 @@ def _main():  # noqa: C901
     shell_parser.add_argument(
         "--timeframe",
         dest="_global_timeframe",
+        type=str.upper,
         default=argparse.SUPPRESS,
         metavar="TIMEFRAME",
         help=(
@@ -2588,7 +2590,7 @@ def _main():  # noqa: C901
                         code="unexpected_error",
                         operation=command,
                         remediation=(
-                            "Retry with MTDATA_DEBUG=1 for a traceback; if the "
+                            "Retry with MTDATA_CLI_DEBUG=1 for a traceback; if the "
                             "problem persists, report the request ID."
                         ),
                     ),
@@ -2638,6 +2640,7 @@ def _shell_batch_record(
         "success": status == 0,
         "status": status,
     }
+    record["result"] = None
     stdout = stdout_buffer.getvalue().strip()
     if stdout:
         try:
@@ -2793,7 +2796,7 @@ def run_shell(
                             "command": stripped,
                             "success": False,
                             "status": 2,
-                            "error": message,
+                            "result": build_error_payload(message, code="cli_invalid_arguments", operation="shell"),
                         }
                     )
                 continue
@@ -2817,7 +2820,7 @@ def run_shell(
                             "command": stripped,
                             "success": False,
                             "status": 2,
-                            "error": message,
+                            "result": build_error_payload(message, code="cli_invalid_arguments", operation="shell"),
                         }
                     )
                 continue
@@ -2856,7 +2859,7 @@ def run_shell(
                             "result": payload,
                         }
                     )
-                elif "--json" in effective_command_argv:
+                elif "--json" in effective_command_argv or resolve_cli_output_format_env() == CLI_FORMAT_JSON:
                     cli_io.write_cli_text(dumps_json(payload, indent=None))
                 else:
                     print(message, file=sys.stderr)
