@@ -2946,3 +2946,17 @@ def test_trade_journal_request_rejects_invalid_side() -> None:
         match="side must be BUY, SELL, LONG, or SHORT",
     ):
         TradeJournalAnalyzeRequest(side="sideways")
+
+
+def test_balance_deal_is_excluded_from_trade_profit():
+    import pandas as pd
+
+    from mtdata.core.trading.positions import _compact_trade_history_row
+    from mtdata.core.trading.use_cases.history import _trade_history_period_summary
+
+    deposit = {"entry": 0, "type": 2, "profit": 200.}
+    row = _compact_trade_history_row(deposit, history_kind="deals")
+    assert row["deal_effect"] == "non_trade" and row.get("net_pnl") is None
+    frame = pd.DataFrame([deposit, {"entry": 1, "type": 0, "profit": -12.}])
+    summary = _trade_history_period_summary(frame, history_kind="deals")
+    assert summary["net_pnl"] == -12 and summary["non_trade_count"] == 1

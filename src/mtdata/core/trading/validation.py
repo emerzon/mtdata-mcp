@@ -186,6 +186,9 @@ def _trade_history_action(
     """Derive whether a deal opens, closes, or reverses a position."""
     if history_kind == "orders":
         return None
+    deal_type = row.get("type_label") or row.get("type")
+    if deal_type is not None and trade_direction(deal_type) is None:
+        return "non_trade"
     raw_entry = next(
         (
             row.get(key)

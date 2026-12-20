@@ -783,6 +783,8 @@ def _round_trade_money_value(value: Any) -> Any:
 def _trade_history_deal_net_pnl(row: Dict[str, Any]) -> Optional[float]:
     """Sum the broker profit field and its separately reported deal costs."""
     action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
+    if action == "non_trade":
+        return None
     total = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
     return round(total, 2) if total is not None else None
 
@@ -898,7 +900,7 @@ def _compact_trade_history_row(
             profit_value = float("nan")
         compact["profit_basis"] = (
             "broker_profit_excluding_cost_components"
-            if math.isfinite(profit_value)
+            if action != "non_trade" and math.isfinite(profit_value)
             else None
         )
         fields = _TRADE_HISTORY_COMPACT_DEAL_FIELDS

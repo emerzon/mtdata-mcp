@@ -170,12 +170,16 @@ def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, An
     summary: Dict[str, Any] = {"count": count, "history_kind": str(history_kind)}
     if str(history_kind) != "deals":
         return summary
-    fields = (*DEAL_MONEY_FIELDS, "invalid_money_fields", "entry_label", "entry", "deal_effect")
+    fields = (*DEAL_MONEY_FIELDS, "type", "type_label", "invalid_money_fields", "entry_label", "entry", "deal_effect")
     components = df[[key for key in fields if key in df.columns]].astype(object)
     records = components.where(components.notna(), None).to_dict(orient="records")
     observed = []
     for row in records:
         action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
+        if action == "non_trade":
+            summary["non_trade_count"] = summary.get("non_trade_count", 0) + 1
+            count -= 1
+            continue
         net = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
         if net is not None:
             observed.append(net)
