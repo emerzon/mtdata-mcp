@@ -107,7 +107,7 @@ def _extract_method_backtest_metrics(
             merged[key] = _finite_metric(merged, key)
     costs = backtest_res.get("cost_assumptions")
     if isinstance(costs, dict) and costs.get("complete") is not True:
-        for key in TRADING_TUNING_METRICS | {"avg_return_per_trade", "annual_return", "calmar_ratio"}:
+        for key in TRADING_TUNING_METRICS:
             merged.pop(key, None)
         merged.update(metrics_available=False, metrics_reason="spread_and_commission_not_modeled")
     return merged
@@ -1532,7 +1532,9 @@ def genetic_search_optimize_hints(  # noqa: C901
     # bounded leaderboard so earlier top-N results survive breeding and timeout.
     leaders: Dict[tuple, Tuple[Dict[str, Any], float, Dict[str, Any]]] = {}
     duplicate_results_filtered = 0
-    measured = {}
+    # Breeding and generation summaries only need the score and fitness tier.
+    # Retain full backtest paths exclusively on the bounded leaderboard.
+    measured: Dict[tuple, Tuple[float, Optional[str]]] = {}
 
     def _record(individual: Dict[str, Any]) -> Tuple[Dict[str, Any], float, Dict[str, Any]]:
         nonlocal duplicate_results_filtered, evaluations_attempted
@@ -1540,18 +1542,20 @@ def genetic_search_optimize_hints(  # noqa: C901
         if key in measured:
             duplicate_results_filtered += 1
             evaluations_attempted += 1
-            return measured[key]
+            score, source = measured[key]
+            return individual, score, {"_optimization_fitness_source": source}
         try:
             score, result = _evaluate(individual)
         except Exception as exc:
             return individual, math.inf, {"error": str(exc)}
-        item = (individual, score, result)
+        source = result.get("_optimization_fitness_source")
+        item = (individual, score, {"_optimization_fitness_source": source})
         if math.isfinite(score):
             if result.get("results"):
-                measured[key] = item
+                measured[key] = (score, source)
             if key in leaders and leaders[key][1] <= score:
                 return item
-            leaders[key] = item
+            leaders[key] = (individual, score, result)
             if len(leaders) > top_n:
                 worst = max(reversed(leaders), key=lambda k: leaders[k][1])
                 del leaders[worst]
