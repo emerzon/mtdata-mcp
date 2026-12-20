@@ -1032,3 +1032,11 @@ def test_explicit_lookback_with_range_is_marked_truncated(
     assert result["summary"]["sample_quality"]["status"] == "truncated"
     assert result["summary"]["sample_quality"]["status"] != "ok"
 
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary"])
+def test_degenerate_label_warnings(detail):
+    with patch(f"{_LABELS_MOD}._fetch_history", return_value=_make_df(60)), \
+         patch(f"{_LABELS_MOD}._get_tick_size", return_value=0.0001):
+        result = _get_raw_fn()("EURUSD", tp_pct=5, sl_pct=5, horizon=1, lookback=25, detail=detail)
+    assert any("are timeouts" in w for w in result["warnings"])
+    assert any("lookback is small" in w for w in result["warnings"])

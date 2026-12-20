@@ -1134,8 +1134,8 @@ def labels_triple_barrier(  # noqa: C901
                     "-1": "sl_first",
                     "0": "timeout",
                 }
-            if warnings_out:
-                payload["warnings"] = list(warnings_out)
+            if warnings_out or output_mode in ("compact", "standard"):
+                payload["warnings"] = warnings_out
             if skipped_entries > 0:
                 payload.setdefault("warnings", []).append(
                     _skipped_entry_warning(
