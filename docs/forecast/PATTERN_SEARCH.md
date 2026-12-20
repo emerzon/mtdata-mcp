@@ -480,3 +480,11 @@ data[5]{time,pattern}:
 - [../FORECAST.md](../FORECAST.md) — Price forecasting overview
 - [../TECHNICAL_INDICATORS.md](../TECHNICAL_INDICATORS.md) — Technical indicators
 - [../GLOSSARY.md](../GLOSSARY.md) — Term definitions
+
+
+### Latest candlestick match
+
+`latest_bar_pattern` shows the strongest detection on the newest bar, even
+when it falls outside the score-ranked preview. In market snapshots,
+`latest_match_score` describes that detection only. The aggregate directional
+confidence is `window_pattern_confidence`.

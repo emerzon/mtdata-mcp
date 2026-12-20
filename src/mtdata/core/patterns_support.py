@@ -17,6 +17,7 @@ from ..patterns.enrichment import (
     _row_confidence_weight,
     _volume_window_mean,
     directional_regime_verdict,
+    latest_candlestick_match,
     observed_confidence,
     ranked_pattern_rows,
     volume_confirmation_verdict,
@@ -658,7 +659,13 @@ def _compact_patterns_payload(  # noqa: C901
     # ``top_patterns`` is a score-ranked preview of the entire eligible
     # window.  Truncating by recency first made the public name misleading and
     # could hide perfect matches behind weaker, newer detections.
-    preview_rows = ranked_pattern_rows(rows)[:preview_limit]
+    ranked = ranked_pattern_rows(rows)
+    preview_rows = ranked[:preview_limit]
+    latest = None
+    if payload.get("latest_bar_has_pattern") is True:
+        latest = next((row for row in ranked if latest_candlestick_match(
+            [row], payload.get("index_frame_bars")
+        )), None)
 
     def _first_present(row: Dict[str, Any], *keys: str) -> Any:
         for key in keys:
@@ -925,6 +932,12 @@ def _compact_patterns_payload(  # noqa: C901
             },
         }
     compact["top_patterns"] = top_patterns
+    if latest is not None:
+        compact["latest_bar_pattern"] = {
+            "name": _pattern_label(latest),
+            "time": latest.get("time"),
+            "match_score": _round_confidence(_row_confidence_weight(latest)),
+        }
 
     for key in (
         "engine",

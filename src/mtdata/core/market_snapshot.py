@@ -787,7 +787,11 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
             out["pattern_count"] = count
         confidence = observed_confidence(patterns.get("pattern_confidence"))
         if confidence is not None:
-            out["latest_match_score"] = confidence
+            out["window_pattern_confidence"] = confidence
+        latest = patterns.get("latest_bar_pattern")
+        match = observed_confidence(latest.get("match_score")) if isinstance(latest, dict) else None
+        if out["latest_bar_pattern_active"] and match is not None:
+            out["latest_match_score"] = match
             out["latest_match_score_scale"] = "similarity_0_to_1"
         if isinstance(patterns.get("is_signal"), bool):
             out["pattern_is_signal"] = patterns["is_signal"] and pattern_bias in ("bullish", "bearish")

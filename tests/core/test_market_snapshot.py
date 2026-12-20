@@ -1113,8 +1113,8 @@ def test_market_snapshot_qualifies_uncertain_pattern_bias(monkeypatch):
     assert "latest_bar_pattern" not in snapshot
     assert snapshot["window_pattern_bias"] == "uncertain"
     assert snapshot["latest_bar_pattern_active"] is False
-    assert snapshot["latest_match_score"] == 0.225
-    assert snapshot["latest_match_score_scale"] == "similarity_0_to_1"
+    assert snapshot["window_pattern_confidence"] == 0.225
+    assert "latest_match_score" not in snapshot
     assert snapshot["pattern_conflict"] == "both_bullish_and_bearish_patterns_present"
     assert snapshot["pattern_count"] == 4
     assert snapshot["pattern_is_signal"] is False
@@ -1143,7 +1143,9 @@ def test_market_snapshot_compact_carries_score_basis(monkeypatch):
         if name == "patterns":
             return {
                 "success": True,
-                "pattern_confidence": 0.94,
+                "pattern_confidence": 0.5,
+                "latest_bar_has_pattern": True,
+                "latest_bar_pattern": {"match_score": 0.94},
                 "n_patterns": 1,
             }
         return {"success": True, "symbol": symbol, "mid": 1.164}

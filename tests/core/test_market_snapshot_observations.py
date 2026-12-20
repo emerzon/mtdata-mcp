@@ -200,7 +200,7 @@ def test_snapshot_does_not_recreate_suppressed_window_bias_from_highlights(monke
     }})["snapshot"]
     assert "latest_pattern_bias" not in result
     assert result["pattern_window_bars"] == 2
-    assert result["latest_match_score"] == .5
+    assert result["window_pattern_confidence"] == .5
 
 
 @pytest.mark.parametrize("invalid", [True, -2, float("inf"), "2.00000000000000001", "unknown", {}])
@@ -224,3 +224,15 @@ def test_level_counts_keep_reported_totals_and_observed_minima(monkeypatch):
     result = _compose(monkeypatch, {"levels": levels})["snapshot"]
     assert result["support_count"] == 4 and result["resistance_count"] == 1
     assert result["levels_context"]["lookback_bars"] == 200
+
+
+def test_latest_match_visible_even_when_outside_ranked_preview():
+    from mtdata.core.patterns_support import _compact_patterns_payload
+
+    out = _compact_patterns_payload({
+        "latest_bar_has_pattern": True, "index_frame_bars": 50, "mode": "candlestick",
+        "data": [{"pattern": "Hammer", "confidence": .9, "end_index": 42},
+                 {"pattern": "Doji", "confidence": .7, "end_index": 49}],
+    }, preview_limit=1)
+    assert out["latest_bar_pattern"]["match_score"] == .7
+    assert out["top_patterns"][0]["match_score"] == .9

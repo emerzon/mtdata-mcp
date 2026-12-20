@@ -706,6 +706,7 @@ def run_patterns_detect(  # noqa: C901
             }
             for key in (
                 "latest_bar_has_pattern",
+                "latest_bar_pattern",
                 "pattern_status",
                 "status_scope",
                 "status_window_bars",
