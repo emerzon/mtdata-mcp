@@ -233,7 +233,7 @@ def _attach_trade_risk_quote_trust(
         )
         warning = (
             "Caller-supplied entry is research-only geometry; the current quote "
-            f"is not live ({reason}). Monday's open can gap through this entry "
+            f"is not live ({reason}). Prices can gap through this entry "
             "and stop, so do not treat the size as a live recommendation."
         )
         warnings = list(result.get("warnings") or [])

@@ -455,11 +455,9 @@ def _latest_stream_ticks(
 ) -> tuple[Any, Any]:
     end = datetime.fromtimestamp(now_epoch, tz=timezone.utc) + timedelta(seconds=5)
     start = end - timedelta(minutes=15, seconds=5)
+    # Probe recent trading first. A frozen weekend market only needs a
+    # separate narrow window around Friday's close.
     closure = standard_weekend_window(datetime.fromtimestamp(now_epoch, tz=timezone.utc))
-    if closure is not None:
-        # Include only the final active portion of Friday, not an arbitrary
-        # multi-day tick history, when reconciling a frozen weekend quote.
-        start = closure[0] - timedelta(minutes=15)
     try:
         rows = gateway.copy_ticks_range(
             symbol,
@@ -491,8 +489,8 @@ def _latest_stream_ticks(
                 latest_two_sided_key = key
     except (TypeError, ValueError):
         return None, None
-    if latest_tick is None:
-        return None, None
+    if latest_tick is None and closure is not None and closure[0] < start:
+        return _latest_stream_ticks(gateway, symbol, now_epoch=closure[0].timestamp())
     return latest_tick, latest_two_sided
 
 
@@ -650,6 +648,7 @@ def resolve_quote_tick(
     metadata["send_path_tick_fresh"] = send_error is None
     if send_error:
         metadata["send_path_freshness_error"] = send_error["error"]
+        metadata["send_path_tick_source"] = "mt5.symbol_info_tick"
 
     if used_recent_two_sided_stream:
         latest_stream_epoch = tick_epoch(latest_stream_tick)
@@ -769,6 +768,10 @@ def resolve_quote_tick(
                 if quote_conflict
                 else "reconciled_recent_two_sided_stream"
                 if used_recent_two_sided_stream
+                else "reconciled_clock_skew"
+                if raw_ahead_of_observation and not newer_stream
+                else "reconciled_stream_quality"
+                if raw_epoch is not None and not newer_stream
                 else "refreshed_from_tick_stream"
             ),
             "symbol_info_tick_time_epoch": raw_epoch,

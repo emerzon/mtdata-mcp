@@ -91,3 +91,23 @@ def test_one_sided_update_reconciles_when_unchanged_side_agrees(flags, unchanged
     assert selected is cached
     assert metadata["quote_source_state"] == "reconciled_one_sided_update"
     assert "quote_source_conflict" not in metadata
+
+
+def test_weekend_reconciliation_bounds_stream_and_identifies_skew():
+    from datetime import datetime, timezone
+
+    from mtdata.utils.quote import resolve_quote_tick
+
+    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc).timestamp()
+    calls = []
+
+    def ticks(symbol, start, end, flags):
+        calls.append((end - start).total_seconds())
+        return [{"time": now, "bid": 100, "ask": 101}]
+
+    gateway = SimpleNamespace(COPY_TICKS_ALL=0, copy_ticks_range=ticks)
+    for lead in (5, 39, 120):
+        _, meta = resolve_quote_tick(gateway, "BTCUSD", {"time": now + lead, "bid": 102, "ask": 103},
+                                     now_epoch=now)
+        assert meta["quote_source_state"] != "refreshed_from_tick_stream"
+    assert calls == [905] * 3
