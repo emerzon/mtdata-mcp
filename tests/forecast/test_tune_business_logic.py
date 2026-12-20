@@ -406,8 +406,8 @@ def test_genetic_search_method_scoped_and_flat_spaces(monkeypatch):
 
     method_scoped_space = {
         "_shared": {"x": {"type": "float", "min": 0.1, "max": 1.0}},
-        "theta": {"k": {"type": "int", "min": 1, "max": 3}},
-        "naive": {"k": {"type": "int", "min": 4, "max": 6}},
+        "theta": {"k": {"type": "categorical", "choices": [1, 2, 3]}},
+        "naive": {"k": {"type": "categorical", "choices": [4, 5, 6]}},
     }
     out = tune.genetic_search_forecast_params(
         symbol="EURUSD",
@@ -424,6 +424,7 @@ def test_genetic_search_method_scoped_and_flat_spaces(monkeypatch):
     )
     assert out["success"] is True
     assert out["history_count"] == 8
+    assert "k" in out["best_params"]
     assert out["best_method"] in {"theta", "naive"}
     assert "best_result_summary" in out
     assert out["best_result_summary"]["horizon"] == 3
@@ -553,8 +554,8 @@ def test_optuna_search_method_scoped_and_flat_spaces(monkeypatch):
 
     method_scoped_space = {
         "_shared": {"x": {"type": "float", "min": 0.1, "max": 1.0}},
-        "theta": {"k": {"type": "int", "min": 1, "max": 3}},
-        "naive": {"k": {"type": "int", "min": 4, "max": 6}},
+        "theta": {"k": {"type": "categorical", "choices": [1, 2, 3]}},
+        "naive": {"k": {"type": "categorical", "choices": [4, 5, 6]}},
     }
     out = tune.optuna_search_forecast_params(
         symbol="EURUSD",
@@ -572,6 +573,7 @@ def test_optuna_search_method_scoped_and_flat_spaces(monkeypatch):
     assert out["success"] is True
     assert out["optimizer"] == "optuna"
     assert out["history_count"] == 8
+    assert "k" in out["best_params"]
     assert out["best_method"] in {"theta", "naive"}
     assert out["best_result_summary"]["horizon"] == 3
     assert len(out["history_tail"]) <= 10

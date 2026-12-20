@@ -848,7 +848,8 @@ def optuna_search_forecast_params(  # noqa: C901
             method_name=str(sel_method) if sel_method else None,
         )
         for k, spec in pspaces.items():
-            cand[k] = _suggest_optuna_param(trial, k, spec or {})
+            name = f"{sel_method}.{k}" if method_scoped else k
+            cand[k] = _suggest_optuna_param(trial, name, spec or {})
 
         score, res = _eval_candidate(
             symbol=symbol,
