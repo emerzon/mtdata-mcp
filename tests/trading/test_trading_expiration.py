@@ -212,3 +212,12 @@ def test_normalize_pending_expiration_rejects_undocumented_gtc_aliases(
 ) -> None:
     with pytest.raises(PendingExpirationValidationError):
         _normalize_pending_expiration(undocumented_alias)
+
+
+def test_broker_expiration_uses_offset_at_expiry(monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from mtdata.core.trading import time
+
+    monkeypatch.setattr(time.mt5_config, "get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
+    assert time.expiration_preview(1787270399)["expiration_broker_time"] == "2026-08-21T02:59:59+03:00"

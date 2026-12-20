@@ -222,6 +222,7 @@ _TRADE_PLACE_PREVIEW_KEYS = (
     "expiration_explicit",
     "expiration_normalized",
     "expiration_resolved_utc",
+    "expiration_broker_time",
     "expiration_context",
     "quote_context",
     "market_status",

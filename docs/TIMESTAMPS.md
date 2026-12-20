@@ -268,3 +268,12 @@ Tick ranges with an end default to `last_n`. Each page is chronological, and
 the cursor moves toward older events (`continuation_direction=reverse`).
 Pass `--selection first_n` with a start and end for forward backfills.
 Full responses include pagination under `meta.request` and clock details under `meta.time`.
+
+
+### Pending-order expiration
+
+Placement and modification previews show the UTC instant in
+`expiration_resolved_utc` and its configured broker-local equivalent in
+`expiration_broker_time`. The adapter converts the UTC epoch to the terminal's
+detected clock only at submission. Check the configured broker zone before
+using a pending order that expires across a clock change.

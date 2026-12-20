@@ -1113,11 +1113,7 @@ def _modify_pending_order(  # noqa: C901
                         if expiration_specified
                         else "preserve_existing"
                     ),
-                    "expiration_resolved_utc": (
-                        time._format_expiration_utc(normalized_expiration)
-                        if normalized_expiration is not None
-                        else None
-                    ),
+                    **(time.expiration_preview(request["expiration"]) if request.get("expiration") else {}),
                     "preview_ok": True,
                     "not_estimated": [
                         "broker_acceptance",

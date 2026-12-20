@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from mtdata.bootstrap.settings import mt5_config, trade_guardrails_config
@@ -16,6 +15,7 @@ from mtdata.core.trading.safety import (
     guardrails_require_position_snapshot,
     preview_trade_guardrails,
 )
+from mtdata.core.trading.time import expiration_preview
 from mtdata.core.trading.use_cases.common import (
     _TRADE_IDEMPOTENCY_STORE,
     TradeIdempotencyStore,
@@ -617,14 +617,7 @@ def run_trade_place(  # noqa: C901
                 if normalized_expiration is not None:
                     preview["expiration_policy"] = "expires_at"
                     preview["expiration_normalized"] = normalized_expiration
-                    preview["expiration_resolved_utc"] = (
-                        datetime.fromtimestamp(
-                            normalized_expiration,
-                            tz=timezone.utc,
-                        )
-                        .isoformat()
-                        .replace("+00:00", "Z")
-                    )
+                    preview.update(expiration_preview(normalized_expiration))
                 else:
                     preview["expiration_policy"] = "gtc"
                 preview["expiration_explicit"] = True

@@ -56,6 +56,16 @@ def _format_expiration_utc(epoch_seconds: int) -> str:
     return format_epoch_utc(epoch_seconds) or ""
 
 
+def expiration_preview(epoch_seconds: int) -> dict[str, str]:
+    """Show the same instant in UTC and on the configured broker clock."""
+    instant = datetime.fromtimestamp(epoch_seconds, tz=timezone.utc)
+    offset = mt5_config.get_time_offset_seconds(instant)
+    return {
+        "expiration_resolved_utc": _format_expiration_utc(epoch_seconds),
+        "expiration_broker_time": instant.astimezone(timezone(timedelta(seconds=offset))).isoformat(),
+    }
+
+
 def _validate_pending_expiration_timestamp(
     timestamp: int,
     *,

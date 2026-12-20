@@ -791,6 +791,7 @@ def test_trade_place_dry_run_pending_preview_skips_order_send() -> None:
     assert out.get("expiration") == "2026-08-20"
     assert out.get("expiration_normalized") == 1787270399
     assert out.get("expiration_resolved_utc") == "2026-08-20T23:59:59Z"
+    assert out["expiration_broker_time"] == "2026-08-20T23:59:59+00:00"
     assert out.get("expiration_policy") == "expires_at"
     assert out.get("expiration_explicit") is True
     mock_pending.assert_not_called()
