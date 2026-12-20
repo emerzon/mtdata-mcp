@@ -3,7 +3,6 @@
 import re
 from datetime import (
     datetime,
-    timedelta,
     timezone,
 )
 from typing import (
@@ -61,6 +60,7 @@ from mtdata.shared.output_contract import (
 from mtdata.shared.schema import DetailLiteral
 from mtdata.utils.time import format_datetime_utc
 from mtdata.utils.utils import (
+    _calendar_period_bounds,
     _parse_end_datetime,
     _parse_start_datetime,
 )
@@ -339,12 +339,10 @@ def _parse_calendar_bound(
             "has_time": False,
             "original": text,
         }
-    relative_day = text.lower()
-    if relative_day in {"today", "yesterday", "tomorrow"}:
-        day_offset = {"yesterday": -1, "today": 0, "tomorrow": 1}[relative_day]
-        current_ny = datetime.now(timezone.utc).astimezone(ny)
+    period = _calendar_period_bounds(text, now=datetime.now(timezone.utc), calendar_timezone=ny)
+    if period is not None:
         return {
-            "date_ny": (current_ny.date() + timedelta(days=day_offset)).isoformat(),
+            "date_ny": period[int(inclusive_end)].date().isoformat(),
             "instant_utc": None,
             "has_time": False,
             "original": text,

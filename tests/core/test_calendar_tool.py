@@ -751,3 +751,17 @@ def test_calendar_success_includes_retrieval_freshness(monkeypatch) -> None:
     assert result["data_fetched_at"].endswith("Z")
     assert "T" in result["data_fetched_at"]
     assert result["is_realtime"] is False
+
+
+def test_new_york_relative_period_dates():
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    from mtdata.core.finviz.calendar import _parse_calendar_bound
+
+    with patch("mtdata.core.finviz.calendar.datetime") as clock:
+        clock.now.return_value = datetime(2026, 12, 20, 1, 10, tzinfo=timezone.utc)
+        for text, dates in [("this month", ["2026-12-01", "2026-12-31"]),
+                            ("last Friday", ["2026-12-18"] * 2)]:
+            assert [_parse_calendar_bound(text, inclusive_end=end)["date_ny"]
+                    for end in (False, True)] == dates
