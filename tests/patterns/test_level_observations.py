@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -56,15 +57,21 @@ def test_historical_confluence_does_not_depend_on_live_quote_access(broker, wind
     assert "reference_quote_as_of" not in result
 
 
-def test_cached_quote_exceptions_do_not_prevent_completed_bar_fallback(broker):
+@pytest.mark.parametrize(("day", "requests"), [(5, 2), (6, 4)], ids=["friday", "saturday"])
+def test_cached_quote_exceptions_do_not_prevent_completed_bar_fallback(broker, day, requests):
     broker.tick.side_effect = broker.gateway.symbol_info_tick.side_effect = RuntimeError("unavailable")
     broker.gateway.copy_ticks_range.return_value = []
-    with patch.object(pivot, "compute_support_resistance_payload", return_value={
-        "success": True, "current_price": 100, "current_price_source": "last_completed_bar_close",
-    }):
+    with (
+        patch.object(pivot, "datetime", wraps=datetime) as clock,
+        patch.object(pivot, "compute_support_resistance_payload", return_value={
+            "success": True, "current_price": 100, "current_price_source": "last_completed_bar_close",
+        }),
+    ):
+        clock.now.return_value = datetime(2024, 1, day, 12, tzinfo=timezone.utc)
         levels = pivot.support_resistance_levels.__wrapped__("TEST")
         combined = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1")
-    assert broker.gateway.symbol_info_tick.call_count == broker.gateway.copy_ticks_range.call_count == 2
+    assert broker.gateway.symbol_info_tick.call_count == 2
+    assert broker.gateway.copy_ticks_range.call_count == requests
     assert combined["reference_price_source"] == levels["current_price_source"] == "last_completed_bar_close"
     assert levels["reference_quote_usable_for_live_trading"] is False
     assert combined["reference_quote_usable_for_live_trading"] is False
