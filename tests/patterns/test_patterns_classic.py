@@ -2142,3 +2142,16 @@ def test_detect_pivots_close_prefers_high_low_when_enabled():
     assert troughs_hl.size >= 2
     assert peaks_close.size == 0
     assert troughs_close.size == 0
+
+
+@pytest.mark.parametrize("apex", [60, 77, 95, 120])
+def test_convergence_uses_active_span(apex):
+    from mtdata.patterns.classic_impl.utils import (
+        _is_converging,
+        _mask_boundaries_after_apex,
+    )
+
+    upper, lower, _ = _mask_boundaries_after_apex(
+        apex - np.arange(100, dtype=float), np.zeros(100), start_idx=0
+    )
+    assert _is_converging(upper, lower, 8, 100, ClassicDetectorConfig())

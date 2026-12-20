@@ -360,6 +360,11 @@ def _is_converging(
 ) -> bool:
     """Heuristic to detect converging lines over recent window vs past window."""
     span = upper - lower
+    valid = np.flatnonzero(np.isfinite(span))
+    if valid.size < 2:
+        return False
+    span = span[:valid[-1] + 1]
+    n = span.size
     last = max(5, int(k))
     recent = float(np.mean(span[-last:])) if span.size >= last else float(np.mean(span))
     past_win = max(20, 2 * int(k))
