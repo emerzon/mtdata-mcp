@@ -104,7 +104,7 @@ def _wavelet_packet_denoise(
     # At a zero threshold they are identity, even for zero coefficients.
     if thr_val == 0 and mode not in {"greater", "less"}:
         return x
-    for node in nodes:
+    for node in nodes[1:]:  # Frequency order puts the approximation first.
         node.data = _pywt.threshold(node.data, thr_val, mode=mode)
     y = np.asarray(wp.reconstruct(update=False))
     if y.shape != x.shape:

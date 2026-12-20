@@ -1819,3 +1819,9 @@ class TestDenoiseCompanionParams:
         assert result["keep_original"] is True
         assert result["params"] == {"span": "24"}
 
+
+def test_packet_preserves_baseline_under_soft_threshold():
+    pytest.importorskip("pywt")
+    for x in (np.full(128, 100.0), 100 + np.tile([-1., 1.], 64)):
+        y = _wavelet_packet_denoise(x, wavelet="haar", level=2, threshold=10, mode="soft")
+        np.testing.assert_allclose(y, 100.0)
