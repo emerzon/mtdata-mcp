@@ -1632,3 +1632,12 @@ def test_market_ticker_stale_success_includes_related_live_symbols() -> None:
 
     assert out["success"] is True
     assert out["related_live_symbols"] == related_live_symbols
+
+
+def test_depth_restores_hidden_symbol_even_on_missing_metadata():
+    with patch.object(market_depth_mod, "mt5") as terminal:
+        terminal.symbol_info.side_effect = [SimpleNamespace(visible=False), None]
+        terminal.symbol_select.return_value = True
+        with patch.object(market_depth_mod, "resolve_public_symbol", return_value=("EURUSD", None)):
+            _raw_market_depth_fetch("EURUSD")
+        terminal.symbol_select.assert_called_with("EURUSD", False)

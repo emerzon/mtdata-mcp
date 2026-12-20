@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 from typing import (
     Any,
@@ -94,6 +95,15 @@ def run_wait_event_loop(  # noqa: C901
     monotonic_impl: Callable[[], float],
     now_utc_impl: Callable[[], datetime],
 ) -> Dict[str, Any]:
+    with ExitStack() as cleanup:
+        return _monitor(request, gateway=gateway, sleep_impl=sleep_impl, monotonic_impl=monotonic_impl,
+                        now_utc_impl=now_utc_impl, cleanup=cleanup)
+
+
+def _monitor(  # noqa: C901
+    request: WaitEventRequest, *, gateway: Any, sleep_impl: Callable[[float], None],
+    monotonic_impl: Callable[[], float], now_utc_impl: Callable[[], datetime], cleanup: ExitStack,
+) -> Dict[str, Any]:
     started_at_utc = _normalize_utc_datetime(now_utc_impl())
     started_at_monotonic = float(monotonic_impl())
     compiled = _compile_request(request, started_at_utc=started_at_utc)
@@ -154,7 +164,7 @@ def run_wait_event_loop(  # noqa: C901
             if connection_error is not None:
                 return connection_error
             symbol_error = _wait_event_symbol_preflight(
-                gateway,
+                gateway, cleanup=cleanup,
                 request=request,
                 watch_for=watch_for,
                 boundaries=boundaries,
@@ -196,7 +206,7 @@ def run_wait_event_loop(  # noqa: C901
     if (timeout_result := _timeout_if_expired()) is not None:
         return timeout_result
     symbol_error = _wait_event_symbol_preflight(
-        gateway,
+        gateway, cleanup=cleanup,
         request=request,
         watch_for=watch_for,
         boundaries=boundaries,
@@ -827,9 +837,15 @@ def _next_poll_sleep_seconds(
             sleep_seconds = min(sleep_seconds, boundary_remaining)
     return max(0.0, sleep_seconds)
 
+def _restore_hidden(gateway: Any, symbol: str) -> None:
+    with suppress(Exception):
+        gateway.symbol_select(symbol, False)
+
+
 def _wait_event_symbol_preflight(
     gateway: Any,
     *,
+    cleanup: ExitStack,
     request: WaitEventRequest,
     watch_for: List[Dict[str, Any]],
     boundaries: List[Dict[str, Any]],
@@ -872,6 +888,8 @@ def _wait_event_symbol_preflight(
         selected = True
         if hasattr(gateway, "symbol_select"):
             try:
+                if info_before is not None and _row_value(info_before, "visible") is False:
+                    cleanup.callback(_restore_hidden, gateway, symbol)
                 selected = gateway.symbol_select(symbol, True)
             except Exception as exc:
                 return _wait_event_symbol_error(

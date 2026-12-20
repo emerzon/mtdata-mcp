@@ -14,7 +14,7 @@ def test_metadata_fallback_keeps_normalized_quote_time_on_server_clock(monkeypat
     info = SimpleNamespace(name="EURUSD", digits=5, time=1_704_110_400)
     with (
         patch.object(catalog, "create_mt5_gateway") as create,
-        patch.object(catalog, "_ensure_symbol_ready"),
+        patch("mtdata.utils.mt5._ensure_symbol_ready"),
         patch.object(catalog, "resolve_broker_symbol_name", return_value="EURUSD"),
         patch.object(catalog, "resolve_quote_tick", return_value=(None, {})),
     ):
@@ -30,7 +30,7 @@ def test_symbol_changes_use_observed_prices_and_keep_the_submission_blocker(deta
     source = {"send_path_tick_fresh": False, "send_path_freshness_error": "Stale submission tick"}
     with (
         patch.object(catalog, "create_mt5_gateway") as create,
-        patch.object(catalog, "_ensure_symbol_ready"),
+        patch("mtdata.utils.mt5._ensure_symbol_ready"),
         patch.object(catalog, "resolve_broker_symbol_name", return_value="EURUSD"),
         patch.object(catalog, "resolve_quote_tick", return_value=(quote, source)),
     ):
@@ -112,7 +112,7 @@ def test_group_paths_and_descriptions_are_not_collapsed_as_currency_pairs(group)
 def _describe(info, *, tick=None, detail="full"):
     with (
         patch.object(catalog, "create_mt5_gateway") as create,
-        patch.object(catalog, "_ensure_symbol_ready"),
+        patch("mtdata.utils.mt5._ensure_symbol_ready"),
         patch.object(catalog, "resolve_broker_symbol_name", return_value=info.name),
         patch.object(catalog, "resolve_quote_tick", return_value=(tick, {})),
     ):
@@ -221,3 +221,15 @@ def test_scan_quote_alignment_keeps_subsecond_order_and_requires_every_clock(mon
     summary = scan._market_scan_freshness_summary(rows)
     assert summary["quote_time_alignment"]["status"] == "incomplete"
     assert summary["quote_rank_comparable"] is False
+
+
+def test_describe_restores_originally_hidden_symbol():
+    with (
+        patch.object(catalog, "create_mt5_gateway") as create,
+        patch.object(catalog, "resolve_broker_symbol_name", return_value="EURUSD"),
+        patch.object(catalog, "resolve_quote_tick", return_value=(None, {})),
+    ):
+        gateway = create.return_value
+        gateway.symbol_info.return_value = _symbol("EURUSD", visible=False)
+        unwrap(catalog.symbols_describe)("EURUSD")
+        gateway.symbol_select.assert_called_with("EURUSD", False)

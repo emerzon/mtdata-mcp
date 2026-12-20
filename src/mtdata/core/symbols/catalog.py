@@ -2,6 +2,7 @@
 
 import logging
 import time
+from contextlib import ExitStack
 from typing import (
     Annotated,
     Any,
@@ -61,7 +62,7 @@ from ...shared.schema import (
 )
 from ...utils.mt5 import (
     MT5ConnectionError,
-    _ensure_symbol_ready,
+    _symbol_ready_guard,
     _symbol_visibility_snapshot_guard,
     account_currency_from_gateway,
     ensure_mt5_connection_or_raise,
@@ -1046,6 +1047,10 @@ def symbols_describe(  # noqa: C901
         Symbol identifier plus requested detail fields
     """
     def _run() -> Dict[str, Any]:  # noqa: C901
+        with ExitStack() as stack:
+            return _describe(stack)
+
+    def _describe(stack: ExitStack) -> Dict[str, Any]:  # noqa: C901
         try:
             contract = resolve_output_contract(
                 detail=detail,
@@ -1060,7 +1065,7 @@ def symbols_describe(  # noqa: C901
                 symbol,
                 gateway=mt5_gateway,
             )
-            _ensure_symbol_ready(resolved_symbol)
+            stack.enter_context(_symbol_ready_guard(resolved_symbol, gateway=mt5_gateway))
             symbol_info = mt5_gateway.symbol_info(resolved_symbol)
             if symbol_info is None:
                 suggestions = symbol_suggestions_from_gateway(mt5_gateway, symbol)

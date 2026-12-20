@@ -338,6 +338,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
     def _run() -> Dict[str, Any]:  # noqa: C901
         mt5_gateway: Any = None
         symbol_input: Optional[str] = None
+        hidden_symbol = None
 
         def _finalize(payload: Dict[str, Any]) -> Dict[str, Any]:
             if symbol_input is not None:
@@ -358,6 +359,9 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                 gateway=mt5_gateway,
             )
             started = time.perf_counter()
+            before = mt5_gateway.symbol_info(broker_symbol)
+            if getattr(before, "visible", None) is False:
+                hidden_symbol = broker_symbol
             if not mt5_gateway.symbol_select(broker_symbol, True):
                 return {
                     "error": _describe_symbol_select_error(
@@ -681,6 +685,12 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
             return {"error": str(exc)}
         except Exception as exc:
             return {"error": f"Error getting market depth: {str(exc)}"}
+        finally:
+            if hidden_symbol is not None:
+                try:
+                    mt5_gateway.symbol_select(hidden_symbol, False)
+                except Exception:
+                    logger.warning("Could not restore Market Watch visibility for %s", hidden_symbol)
 
     return run_logged_operation(
         logger,

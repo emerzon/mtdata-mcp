@@ -631,3 +631,22 @@ def test_run_wait_event_matches_position_closed_when_position_disappears() -> No
     assert result["matched_event"]["observed"]["inferred"] is True
     assert result["matched_event"]["observed"]["source"] == "position_disappeared"
 
+
+def test_preflight_restores_hidden_symbols_after_partial_failure():
+    from contextlib import ExitStack
+    from types import SimpleNamespace
+
+    from mtdata.core.data.wait_events.loop import _wait_event_symbol_preflight
+
+    calls = []
+    gateway = SimpleNamespace(
+        symbol_info=lambda name: SimpleNamespace(name=name, visible=name != "A"),
+        symbol_select=lambda name, visible: calls.append((name, visible)) or name != "B",
+    )
+    with ExitStack() as cleanup:
+        result = _wait_event_symbol_preflight(
+            gateway, cleanup=cleanup, request=SimpleNamespace(symbol=None, symbols=["A", "B"]),
+            watch_for=[], boundaries=[], watch_for_payload=[],
+        )
+        assert result["error"]
+    assert calls == [("A", True), ("B", True), ("A", False)]

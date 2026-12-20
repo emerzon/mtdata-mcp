@@ -96,9 +96,6 @@ def _preflight_snapshot_symbol(
             operation="market_snapshot",
         )
     if symbol_info is not None:
-        from ..utils.mt5 import _ensure_symbol_ready
-
-        _ensure_symbol_ready(resolved_symbol)
         return resolved_symbol, None
     suggestions = symbol_suggestions_from_gateway(mt5_gateway, symbol_name)
     return resolved_symbol, build_error_payload(

@@ -27,7 +27,7 @@ from mtdata.utils.continuation import (
     decode_continuation_cursor,
     encode_continuation_cursor,
 )
-from mtdata.utils.mt5 import MT5ConnectionError, _ensure_symbol_ready
+from mtdata.utils.mt5 import MT5ConnectionError, symbol_history_guard
 from mtdata.utils.mt5_enums import mt5_enum_code, trade_direction
 from mtdata.utils.time import _format_datetime_second_explicit
 
@@ -328,10 +328,10 @@ def _fetch_trade_query_rows(
             return None, [{"message": no_ticket_message(request.ticket)}]
     elif request.symbol is not None:
         # Validate symbol before querying
-        symbol_error = _ensure_symbol_ready(request.symbol)
-        if symbol_error:
-            return None, [{"error": symbol_error}]
-        rows = fetch_rows(symbol=request.symbol)
+        with symbol_history_guard(request.symbol, gateway=gateway) as (symbol_error, _):
+            if symbol_error:
+                return None, [{"error": symbol_error}]
+            rows = fetch_rows(symbol=request.symbol)
         if rows is None:
             return None, [
                 validation.snapshot_unavailable_error(
