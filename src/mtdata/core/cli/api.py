@@ -698,7 +698,7 @@ class _CLIArgumentParser(argparse.ArgumentParser):
         if missing_required:
             missing_text = message_text.split(":", 1)[1]
             missing_arguments = [
-                item.strip().lstrip("-").replace("-", "_")
+                item.split("/", 1)[0].strip().lstrip("-").replace("-", "_")
                 for item in missing_text.split(",")
                 if item.strip().lstrip("-")
             ]

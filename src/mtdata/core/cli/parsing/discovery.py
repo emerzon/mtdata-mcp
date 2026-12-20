@@ -698,6 +698,7 @@ def resolve_param_kwargs(  # noqa: C901
         kwargs["type"] = _comma_aware_choice_parser(impact_choices)
         kwargs["metavar"] = "{low,medium,high}"
         kwargs.pop("choices", None)
+        return kwargs, False
 
     if choice_override_key == ("temporal_analyze", "group_by"):
         parse_group_by = kwargs["type"]
@@ -816,11 +817,15 @@ def add_dynamic_arguments(  # noqa: C901
             param["required"] and param != param_info["params"][0]
         ) or (str(cmd_name or ""), str(param["name"])) in _COMMAND_REQUIRED_OPTIONS
         if is_required_option:
-            kwargs["required"] = True
+            # Required objects can also be supplied by --set or --*-params.
+            kwargs["required"] = not is_mapping_type
+            if hidden_option_flags:
+                option_flags = (*option_flags, *hidden_option_flags)
+                hidden_option_flags = ()
             kwargs["default"] = argparse.SUPPRESS
             kwargs["help"] = _required_help(kwargs.get("help"), str(param["name"]))
 
-        is_optional_bool = param.get("type") is bool and not param.get("required", False)
+        is_optional_bool = _unwrap_optional_type(param.get("type"))[0] is bool and not param.get("required", False)
         allow_optional_positional = (
             str(cmd_name or ""),
             str(param["name"]),

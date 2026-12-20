@@ -1997,3 +1997,21 @@ class TestDiscoverTools:
         assert cli_api._DISCOVERY_ERRORS == [
             "bootstrap_tools failed: missing optional package"
         ]
+
+
+def test_required_companions_and_optional_boolean_parsing():
+    import argparse
+    from typing import Optional
+
+    from mtdata.core.cli.parsing.discovery import add_dynamic_arguments
+
+    parser = argparse.ArgumentParser()
+    add_dynamic_arguments(parser, {"params": [
+        {"name": "symbol", "type": str, "required": True, "default": None},
+        {"name": "barrier", "type": dict, "required": True, "default": None},
+        {"name": "order_type", "type": str, "required": True, "default": None},
+        {"name": "enabled", "type": Optional[bool], "required": False, "default": None},
+    ]}, cmd_name="trade_place")
+    args = parser.parse_args(["X", "--order_type", "BUY", "--set", "barrier.kind=tp_sl", "--enabled"])
+    assert args.order_type == "BUY" and args.enabled == "true"
+    assert args.set_overrides == ["barrier.kind=tp_sl"]

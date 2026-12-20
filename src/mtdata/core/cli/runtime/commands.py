@@ -66,6 +66,8 @@ def missing_argument_guidance(
 ) -> Tuple[Optional[str], Optional[str]]:
     """Return copy-paste remediation and example for a missing required argument."""
     for name in missing_arguments:
+        if cmd_name == "forecast_barrier_backtest" and name == "barrier":
+            cmd_name = "forecast_barrier_prob"
         key = (str(cmd_name), str(name))
         remediation = CLI_MISSING_ARGUMENT_REMEDIATIONS.get(key)
         if remediation:
