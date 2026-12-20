@@ -271,6 +271,8 @@ def _underlying_quote_envelope(
             delay_seconds = _finite_option_quote(delay_raw)
             if delay_seconds is not None and delay_seconds < 0:
                 delay_seconds = None
+        if delay_seconds is not None:
+            delay_seconds *= 60  # Yahoo exchangeDataDelayedBy is in minutes.
         is_delayed = None if delay_seconds is None else delay_seconds > 0
         envelope = {
             "scope": "underlying_quote",
