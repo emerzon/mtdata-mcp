@@ -829,7 +829,7 @@ def test_market_ticker_non_fx_spread_does_not_invent_pips() -> None:
     assert "spread_pips" not in out["units"]
 
 
-def test_market_ticker_refreshes_stale_symbol_tick_from_live_stream() -> None:
+def test_market_ticker_reconciles_future_symbol_tick_with_live_stream() -> None:
     now = 1_700_000_100.0
     cached_tick = SimpleNamespace(
         bid=3976.34,
@@ -869,7 +869,7 @@ def test_market_ticker_refreshes_stale_symbol_tick_from_live_stream() -> None:
     assert out["usable_for_live_trading"] is False
     assert out["send_path_tick_fresh"] is False
     assert out["quote_source"] == "mt5.copy_ticks_range"
-    assert out["quote_source_state"] == "refreshed_from_tick_stream"
+    assert out["quote_source_state"] == "reconciled_clock_skew"
     assert "quote_refresh_attempted" not in out
 
 

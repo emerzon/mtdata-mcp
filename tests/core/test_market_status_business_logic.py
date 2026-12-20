@@ -1223,7 +1223,7 @@ def test_market_status_reconciles_future_cached_tick_with_live_stream(monkeypatc
     assert result["can_open_new_positions"] is False
     assert result["tick"]["send_path_tick_fresh"] is False
     assert result["tick"]["quote_source"] == "mt5.copy_ticks_range"
-    assert result["tick"]["quote_source_state"] == "refreshed_from_tick_stream"
+    assert result["tick"]["quote_source_state"] == "reconciled_clock_skew"
     assert result["tick"]["last_tick_age_seconds"] == 1.0
 
 def test_market_status_symbol_mode_marks_weekend_snapshot_freshness(monkeypatch) -> None:
