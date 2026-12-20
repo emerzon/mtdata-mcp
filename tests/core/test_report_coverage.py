@@ -3343,3 +3343,14 @@ def test_optional_sections_keep_measurements_and_clocks():
     assert extras.summarize_temporal_payload({"data": [group]})["groups"] == [group]
     assert extras.summarize_news_payload({"upcoming_events": [event]})["upcoming_events"] == [event]
     assert extras.summarize_session_payload({"symbol_status": session}) == session
+
+
+def test_scalping_barrier_summary_preserves_ticks():
+    from mtdata.core.report.use_cases import _build_barrier_best_summary
+    from mtdata.core.report.utils import summarize_barrier_grid
+
+    best = summarize_barrier_grid({"distance_unit": "ticks", "best": {"tp": 12, "sl": 8}})["best"]
+    details, entry = _build_barrier_best_summary(best, format_number=str)
+    assert best["distance_unit"] == "ticks"
+    assert entry["tp_ticks"] == 12 and entry["sl_ticks"] == 8
+    assert "ticks" in details[0] and "%" not in details[0]

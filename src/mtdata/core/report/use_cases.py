@@ -866,9 +866,11 @@ def _build_barrier_best_summary(
         if include_direction_field:
             entry["direction"] = direction_text
 
+    unit = best.get("distance_unit") or "pct"
+    suffix = "%" if unit == "pct" else f" {unit}"
     metrics = (
-        ("tp", "tp_pct", "tp", "tp_pct", "%"),
-        ("sl", "sl_pct", "sl", "sl_pct", "%"),
+        ("tp", "tp_pct", "tp", f"tp_{unit}", suffix),
+        ("sl", "sl_pct", "sl", f"sl_{unit}", suffix),
         ("ev", "ev", "ev", "ev", ""),
         ("edge", "edge", "probability_edge", "probability_edge", ""),
         (
@@ -2502,9 +2504,10 @@ def run_report_generate(  # noqa: C901
                 barriers_summary: Dict[str, Any] = {}
 
                 def _barrier_metric_basis(best_row: Dict[str, Any]) -> Dict[str, Any]:
+                    unit = best_row.get("distance_unit") or "pct"
                     return {
-                        "tp_pct": "percent",
-                        "sl_pct": "percent",
+                        f"tp_{unit}": "percent" if unit == "pct" else unit,
+                        f"sl_{unit}": "percent" if unit == "pct" else unit,
                         "ev": {
                             "unit": str(best_row.get("distance_unit") or "price"),
                             "definition": (

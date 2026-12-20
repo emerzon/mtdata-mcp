@@ -695,6 +695,7 @@ def summarize_barrier_grid(grid: Dict[str, Any], top_k: int = 3) -> Dict[str, An
             out['direction'] = direction
         if isinstance(best, dict):
             best_out = {
+                'distance_unit': best.get('distance_unit') or grid.get('distance_unit') or grid.get('mode') or 'pct',
                 'tp': best.get('tp'),
                 'sl': best.get('sl'),
                 'objective': best.get('objective') or grid.get('objective'),
