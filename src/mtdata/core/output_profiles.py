@@ -355,6 +355,7 @@ def _shape_trading(
                 "time_basis",
                 "time_normalization",
                 "raw_time_basis",
+                "raw_timestamp_mode",
                 "timezone",
             ):
                 if payload.get(key) not in (None, ""):

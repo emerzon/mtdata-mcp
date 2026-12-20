@@ -738,3 +738,12 @@ def test_auto_rejects_gbm_calibration_before_simulation():
                       params={"drift_mode": "zero"}, **extra)
         assert result["error_code"] == "unknown_parameter"
         assert "mc_gbm" in result["error"]
+
+
+def test_barrier_history_uses_utc_across_client_zones():
+    from datetime import timedelta, timezone
+
+    from mtdata.forecast.barriers_shared import _format_barrier_epoch
+
+    with patch("mtdata.utils.time._resolve_client_tz", return_value=timezone(timedelta(hours=-6))):
+        assert _format_barrier_epoch(3600) == "1970-01-01T01:00Z"

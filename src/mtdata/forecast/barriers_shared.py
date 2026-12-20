@@ -1157,8 +1157,7 @@ def _brownian_bridge_hits(
 
 
 def _format_barrier_epoch(epoch: float) -> str:
-    formatter = _format_time_minimal_local if _use_client_tz() else _format_time_minimal
-    return formatter(float(epoch))
+    return _format_time_minimal(float(epoch))
 
 
 def _coerce_epoch(value: Any) -> Optional[float]:
