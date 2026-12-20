@@ -418,7 +418,7 @@ def _ensure_candlestick_runtime() -> None:
 def _discover_candlestick_pattern_methods(ta_accessor: Any) -> Tuple[str, ...]:
     methods: List[str] = []
     for attr in dir(ta_accessor):
-        if not attr.startswith("cdl_"):
+        if not attr.startswith("cdl_") or attr == "cdl_z":
             continue
         func = getattr(ta_accessor, attr, None)
         if callable(func):

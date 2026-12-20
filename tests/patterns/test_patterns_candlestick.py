@@ -1387,3 +1387,12 @@ def test_candlestick_volume_confirmation_stable_with_declared_warmup(monkeypatch
     assert long_conf["baseline_sufficient"] is True
     assert short_conf.get("confidence_delta") == long_conf.get("confidence_delta")
     assert short_row["confidence"] == long_row["confidence"]
+
+
+def test_detector_discovery_excludes_z_score():
+    from types import SimpleNamespace
+
+    from mtdata.patterns.candlestick import _discover_candlestick_pattern_methods
+
+    accessor = SimpleNamespace(cdl_z=str, cdl_doji=str)
+    assert _discover_candlestick_pattern_methods(accessor) == ("cdl_doji",)
