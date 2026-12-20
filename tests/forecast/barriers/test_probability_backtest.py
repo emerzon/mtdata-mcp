@@ -40,7 +40,7 @@ def test_anchor_never_uses_future_and_ohlc_labels_include_ties(monkeypatch):
     request = experiment(same_bar_policy="neutral", cost_bps=5)
     result = engine.run_barrier_backtest(request)
     first, second = result["forecasts"]
-    assert [first["anchor_time"], second["anchor_time"]] == ["19", "21"]
+    assert [first["anchor_time"], second["anchor_time"]] == ["1970-01-01T00:00:19Z", "1970-01-01T00:00:21Z"]
     assert [first["outcome"], second["outcome"]] == ["tp", "tie"]
     assert result["metrics"]["realized_ev_pct"] == pytest.approx(0.45)
     frame.loc[20, ["close", "low"]] = [97, 96]

@@ -11,6 +11,7 @@ from ..utils.barriers import (
     observed_exit,
     resolve_barrier_prices,
 )
+from ..utils.time import format_epoch_utc
 from .barrier_metrics import probability_scores
 from .barrier_sample import score_sample
 from .common import fetch_history, resolve_forecast_symbol
@@ -74,7 +75,7 @@ def walk_forward(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) -
         )
         signed_pct = (100 if request.direction == "long" else -100) * (exit_price / anchor - 1)
         rows.append({
-            "step": i + 1, "anchor_time": str(times.iloc[end - 1]) if times is not None else None,
+            "step": i + 1, "anchor_time": format_epoch_utc(times.iloc[end - 1]) if times is not None else None,
             "anchor": anchor, "tp_price": tp, "sl_price": sl, "bars_held": held,
             "probabilities": probs, "regime": volatility_regime(train),
             "outcome": label, "ambiguous": ambiguous,
