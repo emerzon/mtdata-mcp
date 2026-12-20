@@ -804,3 +804,17 @@ def test_order_expiration_uses_terminal_clock_without_mutating_preview(monkeypat
         sent = mt5_mod.MT5Adapter().order_send(request)
         assert sent["expiration"] == epoch + delta
         assert request["expiration"] == epoch
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+@pytest.mark.parametrize("step", [3600, 900])
+def test_nicosia_fall_back_bars_are_ordered(monkeypatch, repeat, step):
+    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
+    monkeypatch.setattr(mt5_mod.mt5_config, "get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
+    fold = int(datetime(2026, 10, 25, 3, tzinfo=timezone.utc).timestamp())
+    hour = list(range(fold, fold + 3600, step))
+    times = [fold - step] + hour * (2 if repeat else 1) + [fold + 3600]
+    rows = np.array([(t, 100.) for t in times], dtype=[("time", int), ("close", float)])
+    result = mt5_mod._normalize_times_in_struct(rows, mode=mt5_mod._MT5_TIMESTAMP_MODE_SERVER)
+    assert (np.diff(result["time"]) > 0).all()
+    assert result["time"][1] == fold - (10800 if repeat else 7200)

@@ -252,3 +252,11 @@ W1/MN1 forecast timestamps preserve the observed broker period anchor, even
 when it falls on a weekend. These keys identify calendar bars, not the first
 tradable tick of the week or month. D1 and intraday projections retain their
 session/weekend handling.
+
+
+### Repeated broker hours
+
+For ordered server-clock bars, repeated fall-back hours follow observation order.
+When the broker supplies only one copy in an otherwise increasing sequence,
+mtdata uses standard time and logs a warning. This can leave a one-hour gap.
+Ambiguous individual ticks and nonexistent local times still fail normalization.

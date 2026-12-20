@@ -1102,8 +1102,7 @@ class MT5TimestampNormalizationError(RuntimeError):
         self.remediation = (
             "Verify MT5_SERVER_TZ and historical broker offsets against the reported "
             "local timestamp and broker history. Correct the clock configuration or "
-            "history before retrying. A shorter explicit indicator may avoid the "
-            "affected warmup history but changes the calculation."
+            "history before retrying."
         )
         super().__init__(
             "Failed to normalize MT5 server-clock rows to UTC; raw server epochs "
@@ -1161,11 +1160,21 @@ def _normalize_times_in_struct(
                     unit="s",
                     errors="raise",
                 )
+                # OHLC history is ordered. A repeated hour identifies both
+                # folds, while a single hour needs an explicit convention.
+                ambiguous = "raise"
+                if field == "time" and "close" in names and len(local_times) > 1:
+                    if local_times.is_monotonic_increasing and local_times.is_unique:
+                        ambiguous = False
+                    else:
+                        ambiguous = "infer"
                 utc_times = local_times.tz_localize(
-                    server_tz,
-                    ambiguous="raise",
-                    nonexistent="raise",
+                    server_tz, ambiguous=ambiguous, nonexistent="raise",
                 ).tz_convert(timezone.utc)
+                if ambiguous is False and not utc_times.equals(
+                    local_times.tz_localize(server_tz, ambiguous=True).tz_convert(timezone.utc)
+                ):
+                    logger.warning("Ambiguous MT5 bars in %s use the standard-time fold.", server_tz)
                 normalized[valid] = utc_times.as_unit("s").asi8 * scale + remainder
             else:
                 normalized[valid] = [
