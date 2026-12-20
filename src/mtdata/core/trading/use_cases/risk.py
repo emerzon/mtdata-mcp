@@ -980,7 +980,7 @@ def _gaussian_var_cvar_tail(
 
 
 def _cornish_fisher_var_cvar_tail(
-    pnl_values: List[float], confidence: float
+    pnl_values: List[float], confidence: float, *, warnings_out: Optional[List[str]] = None
 ) -> tuple[float, float, float]:
     import numpy as np
     from scipy.stats import norm
@@ -1025,6 +1025,10 @@ def _cornish_fisher_var_cvar_tail(
         )
     )
     tail_mean = mean_pnl + (std_pnl * standardized_tail_integral / alpha)
+    if not math.isfinite(tail_mean) or tail_mean > threshold:
+        if warnings_out is not None:
+            warnings_out.append("Cornish-Fisher tail is inconsistent. Using historical VaR and CVaR.")
+        return _historical_var_cvar_tail(pnl_values, confidence)
     var_value = max(0.0, -float(threshold))
     cvar_value = max(0.0, -tail_mean)
     return var_value, cvar_value, float(threshold)
@@ -1060,13 +1064,14 @@ def _calculate_var_cvar_from_pnl(
     confidence: float,
     method: str,
     ewma_decay: float = 0.94,
+    warnings_out: Optional[List[str]] = None,
 ) -> tuple[float, float, float]:
     if method == "historical":
         return _historical_var_cvar_tail(pnl_values, confidence)
     if method in {"parametric", "gaussian"}:
         return _gaussian_var_cvar_tail(pnl_values, confidence)
     if method == "cornish_fisher":
-        return _cornish_fisher_var_cvar_tail(pnl_values, confidence)
+        return _cornish_fisher_var_cvar_tail(pnl_values, confidence, warnings_out=warnings_out)
     if method == "ewma":
         return _ewma_var_cvar_tail(pnl_values, confidence, decay=ewma_decay)
     raise ValueError(f"Unsupported VaR/CVaR method: {method}")
@@ -3920,9 +3925,10 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             }
         )
 
+    var_warnings: List[str] = []
     try:
         var_value, cvar_value, threshold = _calculate_var_cvar_from_pnl(
-            pnl_values,
+            pnl_values, warnings_out=var_warnings,
             confidence=confidence_value,
             method=method_value,
             ewma_decay=ewma_decay,
@@ -4074,7 +4080,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 "min_tail_observations": 2,
             }
         )
-    var_warnings: List[str] = []
     if not sample_sufficient:
         warning = (
             "Sample is insufficient for an unqualified "

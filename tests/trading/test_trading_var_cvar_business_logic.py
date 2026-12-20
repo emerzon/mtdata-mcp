@@ -1132,3 +1132,14 @@ def test_trade_var_cvar_compact_keeps_history_window() -> None:
     assert out["window"]["data_end"].endswith("Z")
     assert out["window"]["as_of"] == out["window"]["data_end"]
     assert out["window"]["aligned_returns"] >= out["summary"]["observations"]
+
+
+def test_inverted_cornish_fisher_tail_uses_empirical_distribution():
+    from mtdata.core.trading.use_cases.risk import _historical_var_cvar_tail
+
+    pnl = [-1., 0., 1.] * 100 + [10.] * 20
+    warnings = []
+    result = _cornish_fisher_var_cvar_tail(pnl, .95, warnings_out=warnings)
+    assert warnings and "historical" in warnings[0]
+    assert result == _historical_var_cvar_tail(pnl, .95)
+    assert result[1] >= result[0] >= 0
