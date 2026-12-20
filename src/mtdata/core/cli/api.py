@@ -560,13 +560,9 @@ def _json_parse_errors_requested() -> bool:
 
 
 _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
-    ("trade_place", "--side"): (
-        "Use --order-type BUY or SELL for market orders "
-        "(or BUY_LIMIT, SELL_LIMIT, and other pending types)."
-    ),
     ("trade_place", "--direction"): (
         "trade_place uses --order-type/--side (BUY/SELL), not --direction. "
-        "--direction belongs to trade_idea_compose and trade_idea_screen."
+        "--direction belongs to trade_idea_compose."
     ),
     ("patterns_detect", "--limit"): (
         "patterns_detect does not take --limit. Use --lookback for history bars "

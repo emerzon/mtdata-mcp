@@ -44,6 +44,7 @@ CLI_MISSING_ARGUMENT_REMEDIATIONS: Dict[tuple[str, str], str] = {
         "Provide --barrier as KV or JSON. Example: "
         "'kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5'."
     ),
+    ("trade_place", "volume"): "Provide --volume in lots, for example --volume 0.01.",
     ("trade_place", "order_type"): (
         "Provide --order-type BUY or SELL for market orders "
         "(--side buy/sell is also accepted), or a pending type such as BUY_LIMIT."

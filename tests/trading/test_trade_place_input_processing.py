@@ -538,6 +538,7 @@ def test_trade_place_dry_run_rejects_invalid_live_protection_preview() -> None:
     assert out.get("dry_run") is True
     assert out.get("validation_code") == "invalid_protection_levels"
     assert out.get("validation_error") == out.get("sl_tp_error")
+    assert out["error"] == out["validation_error"]
     assert "stop_loss must be below the live bid" in out.get("validation_error", "")
     assert out.get("no_action_reason") == "dry_run_validation_blocked"
     assert out.get("blockers") == ["invalid_protection_levels"]

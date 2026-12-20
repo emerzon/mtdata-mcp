@@ -537,7 +537,7 @@ def run_trade_place(  # noqa: C901
                 preview.setdefault("error_code", "preview_blocked")
                 preview.setdefault(
                     "error",
-                    _dry_run_blocker_error(
+                    preview.get("validation_error") or _dry_run_blocker_error(
                         preview.get("blockers"),
                         preview.get("quote_context"),
                     ),
