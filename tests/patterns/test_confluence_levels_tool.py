@@ -270,7 +270,7 @@ def test_confluence_historical_window_uses_one_as_of_anchor():
             end="2026-07-03",
         )
 
-    assert fetch.call_args.args[2] == datetime(2026, 7, 3, 23, 59, 59, 999999)
+    assert fetch.call_args.args[2] == datetime(2026, 7, 4)
     assert result["reference_price"] == 1.075
     assert result["reference_price_source"] == "historical_window_close"
     assert result["reference_price_as_of"] == "2026-07-03T20:00:00Z"
