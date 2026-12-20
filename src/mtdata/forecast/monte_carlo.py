@@ -662,7 +662,8 @@ def simulate_heston_mc(
     )
     rho_val = float(rho) if rho is not None else rho_emp
     kappa_val = float(max(1e-6, kappa_val))
-    xi_val = float(max(1e-6, xi_val))
+    # Empirical estimates already have a floor. Explicit per-bar values can be much smaller.
+    xi_val = float(max(0.0, xi_val))
     rho_val = float(np.clip(rho_val, -0.99, 0.99))
 
     price_paths = np.zeros((int(n_sims), int(horizon)), dtype=float)

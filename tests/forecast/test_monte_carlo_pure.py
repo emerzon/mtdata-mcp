@@ -307,6 +307,19 @@ class TestSimulateHestonMc:
             0.3**2 / (2.0 * 0.04)
         )
 
+    @pytest.mark.parametrize("xi", [0.0, 0.01])
+    def test_same_annual_variance_shock_across_bar_sizes(self, xi):
+        shocks = []
+        for bars in (252, 6048, 24192, 362880):
+            result = simulate_heston_mc(
+                self._prices(), horizon=1, n_sims=32, seed=42, kappa=2.0,
+                theta=0.04, v0=0.04, xi=xi, rho=0.0, bars_per_year=bars,
+            )
+            assert result["params"]["xi"] * bars == pytest.approx(xi)
+            shocks.append((result["vol_paths"][:, 0] * bars - 0.04) * np.sqrt(bars))
+        for shock in shocks[1:]:
+            np.testing.assert_allclose(shock, shocks[0], atol=1e-13)
+
     def test_overrides_without_bars_per_year_stay_per_bar(self):
         result = simulate_heston_mc(
             self._prices(),
