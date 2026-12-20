@@ -3331,3 +3331,15 @@ def test_report_max_runtime_help_describes_advisory_estimates():
     help_text = COMMAND_PARAM_HELP_OVERRIDES[("report_generate", "max_runtime")]
     assert "advisory" in help_text.lower()
     assert "estimated cost does not fit are omitted" not in help_text.lower()
+
+
+def test_optional_sections_keep_measurements_and_clocks():
+    from mtdata.core.report import extras
+
+    group = {"group": "ny", "bars": 15, "avg_return_pct": 0., "win_rate_pct": 40., "volatility_pct": .5}
+    event = {"title": "Release", "scheduled_at": "2026-01-01T12:00Z", "relative_time": "tomorrow"}
+    session = {"data_stale": False, "data_age_seconds": 0, "usable_for_live_trading": False,
+               "assumed_closure_end": "2026-01-01T12:00Z"}
+    assert extras.summarize_temporal_payload({"data": [group]})["groups"] == [group]
+    assert extras.summarize_news_payload({"upcoming_events": [event]})["upcoming_events"] == [event]
+    assert extras.summarize_session_payload({"symbol_status": session}) == session

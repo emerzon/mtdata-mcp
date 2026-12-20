@@ -119,7 +119,7 @@ def summarize_news_payload(payload: Dict[str, Any], *, limit: int = 3) -> Dict[s
                 continue
             item = {
                 key: row[key]
-                for key in ("title", "headline", "when", "published_at", "impact", "time")
+                for key in ("title", "headline", "when", "scheduled_at", "relative_time", "published_at", "impact", "time")
                 if not _empty(row.get(key))
             }
             if item:
@@ -139,6 +139,10 @@ def summarize_session_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "state",
         "mode",
         "tradable",
+        "usable_for_live_trading",
+        "data_stale",
+        "data_age_seconds",
+        "assumed_closure_end",
         "is_open",
         "session",
         "next_open",
@@ -179,6 +183,11 @@ def summarize_temporal_payload(payload: Dict[str, Any], *, limit: int = 6) -> Di
                     "session",
                     "label",
                     "count",
+                    "bars",
+                    "return_observations",
+                    "avg_return_pct",
+                    "win_rate_pct",
+                    "volatility_pct",
                     "avg_return",
                     "win_rate",
                     "volatility",
