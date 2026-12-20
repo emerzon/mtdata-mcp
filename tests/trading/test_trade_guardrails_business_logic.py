@@ -1129,3 +1129,18 @@ def test_run_trade_place_dry_run_exposes_allowlist_samples(restore_trade_guardra
     assert result["guardrails_preview"]["error_code"] == "symbol_not_in_allowlist"
     assert result["guardrails_preview"]["allowed_symbols_sample"] == ["EURUSD", "GBPUSD"]
     assert "guardrail configuration" in result["guardrails_preview"]["suggestion"]
+
+
+def test_wallet_stop_limit_uses_fill_price():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from mtdata.core.trading import safety
+
+    for kind in (6, 7):
+        order = SimpleNamespace(symbol="X", type=kind, volume_current=1., price_open=100.,
+                                price_stoplimit=99., sl=90. if kind == 6 else 110.)
+        with patch.object(safety, "_estimate_order_risk_currency", return_value=(10., None)) as estimate:
+            safety._total_portfolio_risk_currency(existing_positions=[], existing_pending_orders=[order],
+                                                   symbol_info_resolver=lambda _: object())
+        assert estimate.call_args.kwargs["entry_price"] == 99.

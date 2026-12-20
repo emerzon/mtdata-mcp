@@ -1013,7 +1013,9 @@ def _total_portfolio_risk_currency(
             issues.append(f"{symbol}: unable to determine pending order side")
             continue
         volume = _pending_order_volume(order)
-        entry_price = _safe_float_attr(order, "price_open")
+        # MT5 BUY_STOP_LIMIT and SELL_STOP_LIMIT activate a limit at the trigger.
+        price_field = "price_stoplimit" if int(order.type) in (6, 7) else "price_open"
+        entry_price = _safe_float_attr(order, price_field)
         stop_loss = _safe_float_attr(order, "sl")
         if volume is None or entry_price is None or entry_price <= 0:
             issues.append(f"{symbol}: pending order metadata is incomplete")
