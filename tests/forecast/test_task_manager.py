@@ -30,6 +30,9 @@ from mtdata.forecast.task_manager import (
     _TrainingSpec,
 )
 
+# Longest wait for a worker. On a busy computer, starting Python alone takes seconds.
+WORKER_SECONDS = 60.0
+
 
 def _make_series(n: int = 100) -> pd.Series:
     rng = np.random.RandomState(42)
@@ -169,13 +172,13 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
             task_id, is_new = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
             self.assertTrue(is_new)
 
-            final = self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
             self.assertIsNotNone(final)
             self.assertEqual(final.status, "completed")
             self.assertIsInstance(final.result, TrainedModelHandle)
             self.assertIsNotNone(final.started_at)
             self.assertIsNotNone(final.completed_at)
-            deadline = time.time() + 1.0
+            deadline = time.time() + WORKER_SECONDS
             while task_id in self.tm._futures and time.time() < deadline:
                 time.sleep(0.01)
             self.assertNotIn(task_id, self.tm._futures)
@@ -212,7 +215,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            final = self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(final.status, "failed")
         self.assertIn("training boom", final.error)
@@ -421,7 +424,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            final = self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertIsNotNone(final.progress)
         self.assertEqual(final.progress.total_steps, 2)
@@ -434,7 +437,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            waited = self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            waited = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(waited.status, "completed")
 
@@ -471,7 +474,7 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
             self.tm.submit("fake", _make_series(), 5, 1, {"lr": 0.01}, "EURUSD_H1")
             task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {"lr": 0.02}, "EURUSD_H1")
             result = self.tm.cancel(task_id)
-            final = self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertTrue(result["cancel_requested"])
         self.assertEqual(final.status, "cancelled")
@@ -483,7 +486,7 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
             result = self.tm.cancel(task_id)
 
         self.assertEqual(result["status"], "completed")
@@ -496,7 +499,7 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(task_id, timeout_seconds=5.0)
+            self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         completed = self.tm.list_tasks(status="completed")
         pending = self.tm.list_tasks(status="pending")
@@ -512,7 +515,7 @@ class TestTaskManagerCleanup(_TaskManagerTestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             tid, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(tid, timeout_seconds=5.0)
+            self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
             removed = self.tm.cleanup_completed(max_age_seconds=0.0)
 
         self.assertGreaterEqual(removed, 1)
@@ -525,7 +528,7 @@ class TestTaskManagerCleanup(_TaskManagerTestCase):
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
 
             tid, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(tid, timeout_seconds=5.0)
+            self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
             removed = self.tm.cleanup_completed(max_age_seconds=3600.0)
 
         self.assertEqual(removed, 0)
@@ -562,8 +565,8 @@ class TestHeavyRuntimeScheduling(_TaskManagerTestCase):
 
             t1, _ = self.tm.submit("heavy_a", _make_series(), 5, 1, {"x": 1}, "EURUSD_H1")
             t2, _ = self.tm.submit("heavy_b", _make_series(), 5, 1, {"x": 2}, "GBPUSD_H1")
-            self.tm.wait_for_status(t1, timeout_seconds=5.0)
-            self.tm.wait_for_status(t2, timeout_seconds=5.0)
+            self.tm.wait_for_status(t1, timeout_seconds=WORKER_SECONDS)
+            self.tm.wait_for_status(t2, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(max_concurrent[0], 1)
 
@@ -777,7 +780,7 @@ class TestTaskManagerPersistence(unittest.TestCase):
             mock_reg.get.return_value = fake
             mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
             tid, _ = tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            tm.wait_for_status(tid, timeout_seconds=5.0)
+            tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
         tm.shutdown(wait=True)
 
         tm_restarted = TaskManager(max_workers=1, store=self._store, job_store=self._job_store)

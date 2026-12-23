@@ -68,6 +68,7 @@ class TestModelStoreBusinessLogic(unittest.TestCase):
         self.assertIsNone(self.store._read_raw_meta(model_dir))
 
     def test_unknown_usage_does_not_imply_expiration(self):
+        self.store = ModelStore(root=self._tmpdir, ttl_seconds=3_600)
         self.store.save("keep", "d", "p", b"data")
         for index, value in enumerate([None, "invalid", -1, "NaN", "Infinity", False]):
             name = f"unknown{index}"

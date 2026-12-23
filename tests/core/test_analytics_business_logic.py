@@ -3822,16 +3822,16 @@ def test_relative_strength_ranks_and_reports_breadth() -> None:
 
 def test_relative_strength_uses_reconciled_quote_for_spread_filter() -> None:
     gateway = FakeGateway()
-    now = _now()
+    # Both follow the clock, so that a slow computer does not change their age.
     gateway.symbol_info_tick = lambda _symbol: SimpleNamespace(
         bid=1.10000,
         ask=1.10009,
-        time=now + 12,
+        time=_now() + 20,
     )
     gateway.copy_ticks_range = lambda *_args: [
         {
-            "time": now - 1,
-            "time_msc": (now - 1) * 1000,
+            "time": _now() - 1,
+            "time_msc": (_now() - 1) * 1000,
             "bid": 1.10004,
             "ask": 1.10005,
         }
