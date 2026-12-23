@@ -1100,8 +1100,8 @@ def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
         type=int,
         default=None,
         help=(
-            "Historical bars to use. Omit for the method default "
-            "(native theta/fourier_ols: 300 bars)."
+            "Historical bars to learn from. "
+            "By default 1,000 bars, or five years of weekly or monthly bars."
         ),
     )
     group_window.add_argument(

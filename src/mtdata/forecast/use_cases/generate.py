@@ -600,18 +600,6 @@ def run_forecast_generate(  # noqa: C901
         raise
 
 
-def _conformal_window(request: ForecastConformalIntervalsRequest, method: str) -> Dict[str, Any]:
-    """Resolve the point method's lookback once for all calibration fits."""
-    from mtdata.forecast.forecast_engine import default_training_bars
-
-    window = _analysis_time_kwargs(request)
-    if "lookback" not in window:
-        window["lookback"] = default_training_bars(
-            method, request.horizon, request.timeframe, request.params
-        )
-    return window
-
-
 def run_forecast_conformal_intervals(
     request: ForecastConformalIntervalsRequest,
     *,
@@ -625,6 +613,8 @@ def run_forecast_conformal_intervals(
     residual quantiles, and reported coverage is empirical leave-one-out on
     those residuals—not a guaranteed finite-sample coverage bound.
     """
+    from mtdata.forecast.forecast_engine import default_training_bars
+
     requested_method = str(request.method or "").strip()
     method_error = _forecast_method_dependency_or_unknown_error(
         requested_method,
@@ -644,7 +634,7 @@ def run_forecast_conformal_intervals(
         horizon=request.horizon,
     )
     try:
-        window = _conformal_window(request, method)
+        window = _analysis_time_kwargs(request)
         spacing = int(request.spacing or request.horizon)
         test_period = {key: value for key, value in window.items() if key != "as_of"}
         if "as_of" in window:
@@ -763,7 +753,9 @@ def run_forecast_conformal_intervals(
             "interval_method": "rolling_residual_quantiles",
             "ci_alpha": float(request.ci_alpha),
             "calibration_steps": int(request.steps),
-            "training_lookback_bars": window["lookback"],
+            "training_lookback_bars": window.get("lookback") or default_training_bars(
+                method, request.horizon, request.timeframe, request.params
+            ),
             "calibration_spacing": spacing,
             "calibration_anchor_tests_planned": calibration_anchor_tests_planned,
             "calibration_anchor_tests_succeeded": calibration_anchor_tests_succeeded,

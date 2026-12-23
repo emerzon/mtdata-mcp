@@ -7,6 +7,7 @@ import pytest
 
 from mtdata.forecast import backtest, backtest_engine
 from mtdata.forecast.forecast import forecast
+from mtdata.forecast.forecast_engine import default_training_bars
 from mtdata.forecast.requests import ForecastBacktestRequest
 
 from ._market import HOUR, MONDAY, Market, at, bars_from, hourly, random_walk, rising
@@ -58,7 +59,7 @@ def test_a_steady_trend_is_found(monkeypatch):
 def test_the_test_points_end_with_the_newest_bars(monkeypatch):
     answer = hourly(monkeypatch).test(methods=["naive"], steps=3, spacing=20, horizon=5)
     assert answer["analysis_time_window"] == {
-        "history_start": at(1_500 - 100 - 45), "first_anchor": at(1_454), "evaluation_start": at(1_455),
+        "history_start": at(1_500 - 1_000 - 45), "first_anchor": at(1_454), "evaluation_start": at(1_455),
         "last_anchor": at(1_494), "evaluation_end": at(1_499), "timezone": "UTC", "timestamp_basis": "bar_open_time",
     }
     assert answer["backtest_plan"]["chosen_automatically"] == ["lookback"]
@@ -81,10 +82,10 @@ def test_a_method_forecasts_like_live_and_sees_nothing_that_came_later(monkeypat
         assert known["time"].iloc[-1] == MONDAY + anchor * HOUR
         assert call["as_of"] == at(anchor + 1)
         assert call["model_cache"] == "ephemeral"
-        assert row["training_bars_used"] == len(known) == 300
+        assert row["training_bars_used"] == len(known) == 1_000
         # The same forecast on a computer that has only these bars.
         alone = forecast(
-            symbol="TEST", timeframe="H1", method="theta", horizon=5, prefetched_df=bars.iloc[anchor - 299:anchor + 1],
+            symbol="TEST", timeframe="H1", method="theta", horizon=5, prefetched_df=bars.iloc[anchor - 999:anchor + 1],
         )
         assert row["forecast"] == pytest.approx(alone["forecast_price"], rel=1e-9)
         assert row["actual"] == bars["close"].iloc[anchor + 1:anchor + 6].tolist()
@@ -98,20 +99,21 @@ def test_a_given_lookback_limits_every_method(monkeypatch):
 
 
 def test_the_default_history_is_that_of_a_live_forecast(monkeypatch):
-    rows = _rows(hourly(monkeypatch).test(methods=["theta", "ses"], steps=2))
-    assert (rows["theta"]["training_bars"], rows["ses"]["training_bars"]) == (300, 100)
+    rows = _rows(hourly(monkeypatch, 6_000).test(methods=["ses", "analog"], steps=2, params_per_method={"analog": {"search_depth": 2_000}}))
+    assert rows["ses"]["training_bars"] == default_training_bars("ses", 12, "H1") == 1_000
+    assert rows["analog"]["training_bars"] == default_training_bars("analog", 12, "H1", {"search_depth": 2_000}) > 2_000
 
 
 def test_a_start_is_the_first_forecast_bar_and_the_test_fills_the_period(monkeypatch):
-    market = hourly(monkeypatch)
-    answer = market.test(methods=["naive"], start=at(300), end=at(1_300))
+    market = hourly(monkeypatch, 2_500)
+    answer = market.test(methods=["naive"], start=at(1_200), end=at(2_200))
     window = answer["analysis_time_window"]
-    assert at(299) <= window["first_anchor"] <= at(299 + 20)
+    assert at(1_199) <= window["first_anchor"] <= at(1_199 + 20)
     # The bar that opens at the end had not closed by then.
-    assert window["evaluation_end"] == at(1_299)
+    assert window["evaluation_end"] == at(2_199)
     assert window["history_start"] == at(200)
     assert answer["backtest_plan"]["steps"] == 50
-    assert answer["backtest_plan"]["spacing_bars"] == (1_287 - 299) // 49
+    assert answer["backtest_plan"]["spacing_bars"] == (2_187 - 1_199) // 49
 
 
 def test_a_start_without_an_end_runs_to_the_newest_bar(monkeypatch):

@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast.interface import ForecastResult
 from mtdata.forecast.methods import ets_arima as ea
 
 
@@ -23,263 +22,111 @@ def test_ets_arima_method_metadata_on_concrete_method():
     }
 
 
-def test_ses_requires_statsmodels(monkeypatch):
+def _prices(bars: int = 300, seed: int = 0) -> pd.Series:
+    """Prices such as those of EURUSD, which wander at random."""
+    return pd.Series(1.1 + np.cumsum(np.random.default_rng(seed).normal(0, 0.001, bars)))
+
+
+def _trending(bars: int = 200) -> pd.Series:
+    return pd.Series(1.1 + 0.002 * np.arange(bars) + np.random.default_rng(1).normal(0, 0.0005, bars))
+
+
+def _seasonal(period: int, bars: int = 300) -> pd.Series:
+    return pd.Series(
+        1.1 + 0.01 * np.sin(2 * np.pi * np.arange(bars) / period) + np.random.default_rng(2).normal(0, 0.0005, bars)
+    )
+
+
+@pytest.mark.parametrize("method", [ea.SESMethod, ea.HoltMethod, ea.HoltWintersAddMethod, ea.ETSMethod])
+def test_smoothing_requires_statsmodels(monkeypatch, method):
     monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", False)
     with pytest.raises(RuntimeError, match="requires statsmodels"):
-        ea.SESMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=2, seasonality=0, params={})
+        method().forecast(_prices(), horizon=2, seasonality=24, params={})
 
 
-def test_ses_optimized_path_and_alpha_recovery(monkeypatch):
-    calls = {}
-
-    class FakeSES:
-        def __init__(self, vals, initialization_method):
-            calls["init"] = {"vals": np.asarray(vals), "initialization_method": initialization_method}
-
-        def fit(self, **kwargs):
-            calls["fit"] = kwargs
-            return SimpleNamespace(
-                forecast=lambda h: np.arange(10.0, 10.0 + int(h), dtype=float),
-                params={"smoothing_level": 0.77},
-            )
-
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_SES", FakeSES)
-
-    out = ea.SESMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=3, seasonality=0, params={})
-    assert np.allclose(out.forecast, [10.0, 11.0, 12.0])
-    assert out.params_used == {"alpha": 0.77}
-    assert calls["init"]["initialization_method"] == "heuristic"
-    assert calls["fit"] == {"optimized": True}
+def test_ses_repeats_a_weighted_average():
+    estimated = ea.SESMethod().forecast(_prices(), horizon=3, seasonality=0, params={})
+    assert 0 < estimated.params_used["alpha"] <= 1
+    assert np.ptp(estimated.forecast) == 0
+    latest = ea.SESMethod().forecast(_prices(), horizon=2, seasonality=0, params={"alpha": "1"})
+    assert latest.params_used == {"alpha": 1.0}
+    assert latest.forecast == pytest.approx([_prices().iloc[-1]] * 2)
 
 
-def test_ses_manual_alpha_path(monkeypatch):
-    calls = {}
-
-    class FakeSES:
-        def __init__(self, vals, initialization_method):
-            calls["init"] = True
-
-        def fit(self, **kwargs):
-            calls["fit"] = kwargs
-            return SimpleNamespace(forecast=lambda h: np.full(int(h), 5.0, dtype=float), params=None)
-
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_SES", FakeSES)
-
-    out = ea.SESMethod().forecast(pd.Series([1.0, 2.0]), horizon=2, seasonality=0, params={"alpha": "0.2"})
-    assert np.allclose(out.forecast, [5.0, 5.0])
-    assert out.params_used == {"alpha": "0.2"}
-    assert calls["fit"] == {"smoothing_level": 0.2, "optimized": False}
+def test_the_trend_of_holt_fades_out_unless_told_otherwise():
+    fading = np.diff(ea.HoltMethod().forecast(_trending(), horizon=20, seasonality=0, params={}).forecast)
+    assert (fading > 0).all()
+    assert fading[-1] < fading[0]
+    for damped in (False, "false"):
+        lasting = ea.HoltMethod().forecast(_trending(), horizon=20, seasonality=0, params={"damped": damped})
+        assert lasting.params_used["damped"] is False
+        assert np.ptp(np.diff(lasting.forecast)) == pytest.approx(0, abs=1e-12)
+    with pytest.raises(ValueError, match="damped must be true or false"):
+        ea.HoltMethod().forecast(_trending(), horizon=2, seasonality=0, params={"damped": "maybe"})
 
 
-def test_holt_forecast_manual_and_optimized_paths(monkeypatch):
-    calls = []
-
-    class FakeETS:
-        def __init__(self, vals, **kwargs):
-            calls.append(("init", kwargs))
-
-        def fit(self, **kwargs):
-            calls.append(("fit", kwargs))
-            return SimpleNamespace(forecast=lambda h: np.full(int(h), 9.0, dtype=float))
-
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_ETS", FakeETS)
-
-    method = ea.HoltMethod()
-    manual = method.forecast(
-        pd.Series([1.0, 2.0, 3.0]), horizon=2, seasonality=0, params={"alpha": 0.3, "damped": True}
-    )
-    optimized = method.forecast(pd.Series([1.0, 2.0, 3.0]), horizon=1, seasonality=0, params={})
-
-    assert np.allclose(manual.forecast, [9.0, 9.0])
-    assert manual.params_used == {"damped": True, "alpha": 0.3}
-    assert np.allclose(optimized.forecast, [9.0])
-    assert optimized.params_used == {"damped": False}
-
-    assert calls[0][0] == "init"
-    assert calls[0][1]["trend"] == "add"
-    assert calls[0][1]["damped_trend"] is True
-    assert calls[1] == (
-        "fit",
-        {"optimized": False, "smoothing_level": 0.3, "smoothing_trend": None},
-    )
-    assert calls[3] == ("fit", {"optimized": True})
+@pytest.mark.parametrize(("method", "params"), [
+    (ea.HoltMethod, {"alpha": 0.3}), (ea.HoltMethod, {"beta": "0.1", "damped": False}),
+    (ea.HoltWintersAddMethod, {"gamma": 0.2}), (ea.ETSMethod, {"alpha": 0.4, "trend": "add", "seasonal": "add"}),
+    (ea.HoltWintersMulMethod, {"alpha": 0.3, "beta": 0.05, "gamma": 0.1}),
+])
+def test_given_weights_are_kept_and_the_others_estimated(method, params):
+    result = method().forecast(_seasonal(24), horizon=5, seasonality=24, params=params)
+    assert np.isfinite(result.forecast).all()
+    weights = {name: result.params_used[name] for name in ("alpha", "beta", "gamma") if name in result.params_used}
+    assert len(weights) >= 2
+    for name, weight in weights.items():
+        assert weight == pytest.approx(float(params[name])) if name in params else 0 <= weight <= 1
 
 
-def test_holt_winters_validates_seasonality_and_manual_params(monkeypatch):
-    calls = {}
-
-    class FakeETS:
-        def __init__(self, vals, **kwargs):
-            calls["init"] = kwargs
-
-        def fit(self, **kwargs):
-            calls["fit"] = kwargs
-            return SimpleNamespace(forecast=lambda h: np.arange(1.0, 1.0 + int(h), dtype=float))
-
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_ETS", FakeETS)
-
-    method = ea.HoltWintersAddMethod()
-    with pytest.raises(ValueError, match="positive seasonality"):
-        method.forecast(pd.Series([1.0, 2.0]), horizon=1, seasonality=0, params={})
-
-    out = method.forecast(
-        pd.Series([1.0, 2.0, 3.0, 4.0]),
-        horizon=2,
-        seasonality=4,
-        params={"alpha": 0.1, "beta": 0.2, "gamma": 0.3, "damped": True},
-    )
-    assert np.allclose(out.forecast, [1.0, 2.0])
-    assert out.params_used == {
-        "seasonal": "add",
-        "m": 4,
-        "damped": True,
-        "alpha": 0.1,
-        "beta": 0.2,
-        "gamma": 0.3,
-    }
-    assert calls["init"]["seasonal"] == "add"
-    assert calls["fit"] == {
-        "optimized": False,
-        "smoothing_level": 0.1,
-        "smoothing_trend": 0.2,
-        "smoothing_seasonal": 0.3,
-    }
+@pytest.mark.parametrize(("prices", "trend", "seasonal"), [
+    (_prices(), None, None), (_trending(), "add", None), (_seasonal(24), None, "add"),
+])
+def test_ets_uses_a_trend_or_a_season_only_if_the_history_shows_one(prices, trend, seasonal):
+    used = ea.ETSMethod().forecast(prices, horizon=5, seasonality=24, params={}).params_used
+    assert (used["trend"], used["seasonal"], used["seasonality"]) == (trend, seasonal, 24 if seasonal else 0)
+    assert used["damped"] is (trend is not None)
 
 
-def test_holt_winters_mul_routes_to_mul_variant(monkeypatch):
-    captured = {}
-
-    def fake_forecast_hw(self, series, horizon, seasonality, params, seasonal_type):
-        captured["seasonal_type"] = seasonal_type
-        return ForecastResult(forecast=np.array([7.0], dtype=float), params_used={"ok": True})
-
-    monkeypatch.setattr(ea.HoltWintersMulMethod, "_forecast_hw", fake_forecast_hw)
-    out = ea.HoltWintersMulMethod().forecast(pd.Series([1.0, 2.0]), horizon=1, seasonality=2, params={})
-    assert np.allclose(out.forecast, [7.0])
-    assert captured["seasonal_type"] == "mul"
+def test_ets_continues_a_season():
+    pattern = _seasonal(24, 324)
+    result = ea.ETSMethod().forecast(pattern[:300], horizon=24, seasonality=24, params={})
+    assert result.forecast == pytest.approx(pattern[300:].to_numpy(), abs=0.003)
 
 
-def test_ets_norm_component_mapping_and_errors():
-    fn = ea.ETSMethod._norm_component
-    assert fn(None) is None
-    assert fn("null") is None
-    assert fn("a") == "add"
-    assert fn("multiplicative") == "mul"
-    assert fn("auto", allow_auto=True) == "auto"
-    with pytest.raises(ValueError, match="Invalid ETS component"):
-        fn("bad")
+@pytest.mark.parametrize(("params", "trend", "damped", "seasonal"), [
+    ({"trend": "none", "seasonal": None}, None, False, None),
+    ({"trend": "M", "seasonal": "null", "damped": "no"}, "mul", False, None),
+    ({"trend": "additive", "seasonal": "multiplicative"}, "add", True, "mul"),
+])
+def test_the_parts_of_ets_can_be_set(params, trend, damped, seasonal):
+    used = ea.ETSMethod().forecast(_seasonal(12), horizon=2, seasonality=12, params=params).params_used
+    assert (used["trend"], used["damped"], used["seasonal"]) == (trend, damped, seasonal)
 
 
-def test_ets_requires_statsmodels(monkeypatch):
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", False)
-    with pytest.raises(RuntimeError, match="ETS requires statsmodels"):
-        ea.ETSMethod().forecast(pd.Series([1.0, 2.0]), horizon=1, seasonality=0, params={})
+def test_ets_refuses_unknown_parts():
+    with pytest.raises(ValueError, match="Invalid ETS trend: 'bad'"):
+        ea.ETSMethod().forecast(_prices(), horizon=1, seasonality=0, params={"trend": "bad"})
 
 
-def test_ets_forecast_auto_and_trend_none_forces_not_damped(monkeypatch):
-    calls = {}
-
-    class FakeETS:
-        def __init__(self, vals, **kwargs):
-            calls["init"] = kwargs
-
-        def fit(self, **kwargs):
-            calls["fit"] = kwargs
-            return SimpleNamespace(
-                forecast=lambda h: np.full(int(h), 4.0, dtype=float),
-                params={"smoothing_level": 0.11},
-            )
-
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_ETS", FakeETS)
-
-    out = ea.ETSMethod().forecast(
-        pd.Series([1.0, 2.0, 3.0]),
-        horizon=2,
-        seasonality=1,
-        params={"trend": "none", "seasonal": "auto", "damped": True},
-    )
-    assert np.allclose(out.forecast, [4.0, 4.0])
-    assert out.params_used == {
-        "trend": None,
-        "seasonal": None,
-        "m": 0,
-        "damped": False,
-        "alpha": 0.11,
-    }
-    assert calls["init"]["trend"] is None
-    assert calls["init"]["seasonal"] is None
-    assert calls["init"]["seasonal_periods"] is None
-    assert calls["init"]["damped_trend"] is False
-    assert calls["fit"] == {"optimized": True}
+@pytest.mark.parametrize(("method", "params"), [
+    (ea.ETSMethod, {"seasonal": "add"}), (ea.HoltWintersAddMethod, {}), (ea.HoltWintersMulMethod, {}),
+])
+def test_a_season_has_to_occur_twice(method, params):
+    with pytest.raises(ValueError, match="seasonality of at least 2"):
+        method().forecast(_prices(), horizon=1, seasonality=1, params=params)
+    with pytest.raises(ValueError, match=r"at least 192 observations \(2 full cycles of 96 bars on M15\); got 150"):
+        method().forecast(_prices(150), horizon=12, seasonality=96, params=params, timeframe="M15")
 
 
-def test_ets_forecast_rejects_invalid_seasonality(monkeypatch):
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    with pytest.raises(ValueError, match="requires seasonality >= 2"):
-        ea.ETSMethod().forecast(
-            pd.Series([1.0, 2.0, 3.0]),
-            horizon=1,
-            seasonality=1,
-            params={"seasonal": "add"},
-        )
+def test_ets_leaves_out_a_season_that_the_history_cannot_show():
+    used = ea.ETSMethod().forecast(_prices(150), horizon=12, seasonality=96, params={}).params_used
+    assert used["seasonal"] is None
 
 
-def test_ets_forecast_manual_path_and_param_extraction(monkeypatch):
-    calls = {}
-
-    class FakeETS:
-        def __init__(self, vals, **kwargs):
-            calls["init"] = kwargs
-
-        def fit(self, **kwargs):
-            calls["fit"] = kwargs
-            return SimpleNamespace(
-                forecast=lambda h: np.arange(2.0, 2.0 + int(h), dtype=float),
-                params={"smoothing_level": 0.8, "smoothing_trend": 0.1, "smoothing_seasonal": 0.2},
-            )
-
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_ETS", FakeETS)
-
-    out = ea.ETSMethod().forecast(
-        pd.Series([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
-        horizon=2,
-        seasonality=4,
-        params={"alpha": "0.3", "beta": 0.4, "gamma": 0.5, "seasonal": "auto"},
-    )
-    assert np.allclose(out.forecast, [2.0, 3.0])
-    assert out.params_used == {
-        "trend": "add",
-        "seasonal": "add",
-        "m": 4,
-        "damped": False,
-        "alpha": 0.8,
-        "beta": 0.1,
-        "gamma": 0.2,
-    }
-    assert calls["fit"] == {
-        "optimized": False,
-        "smoothing_level": 0.3,
-        "smoothing_trend": 0.4,
-        "smoothing_seasonal": 0.5,
-    }
-
-
-def test_ets_forecast_rejects_insufficient_history_for_seasonal_fit(monkeypatch):
-    monkeypatch.setattr(ea, "_SM_ETS_AVAILABLE", True)
-    with pytest.raises(ValueError, match="requires at least 192 observations"):
-        ea.ETSMethod().forecast(
-            pd.Series(np.arange(150.0)),
-            horizon=12,
-            seasonality=96,
-            params={"seasonal": "auto"},
-            timeframe="M15",
-        )
+def test_smoothing_accepts_prices_that_never_move():
+    for method in (ea.SESMethod, ea.HoltMethod, ea.ETSMethod):
+        assert method().forecast(pd.Series([1.5] * 60), 3, 24, {}).forecast == pytest.approx([1.5] * 3)
 
 
 def test_arima_requires_statsmodels(monkeypatch):
@@ -293,40 +140,9 @@ def test_arima_requires_statsmodels(monkeypatch):
         )
 
 
-def test_arima_uses_fixed_order_when_no_order_supplied(monkeypatch):
-    calls = {}
-
-    class FakePred:
-        predicted_mean = np.array([21.0, 22.0], dtype=float)
-
-        def conf_int(self, alpha):
-            return pd.DataFrame({"lower": [20.0, 21.0], "upper": [22.0, 23.0]})
-
-    class FakeRes:
-        def get_forecast(self, steps, exog=None):
-            return FakePred()
-
-    class FakeSarimax:
-        def __init__(self, vals, **kwargs):
-            calls["init"] = kwargs
-
-        def fit(self, **kwargs):
-            return FakeRes()
-
-    monkeypatch.setattr(ea, "_SM_SARIMAX_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_SARIMAX", FakeSarimax)
-
-    out = ea.ARIMAMethod().forecast(
-        pd.Series([10.0, 11.0, 12.0]),
-        horizon=2,
-        seasonality=0,
-        params={},
-    )
-
-    assert np.allclose(out.forecast, [21.0, 22.0])
-    assert tuple(calls["init"]["order"]) == (1, 1, 1)
-    assert out.params_used["order"] == (1, 1, 1)
-    assert "auto_selected" not in out.params_used
+def test_arima_uses_a_fixed_order_by_default():
+    result = ea.ARIMAMethod().forecast(_prices(), horizon=2, seasonality=0, params={"q": None})
+    assert result.params_used == {"order": (1, 1, 1), "seasonal_order": (0, 0, 0, 0), "trend": "n"}
 
 
 def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
@@ -345,6 +161,8 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
             return FakePred()
 
     class FakeSarimax:
+        k_params = 2
+
         def __init__(self, vals, **kwargs):
             calls["init"] = {"vals": vals, **kwargs}
 
@@ -385,50 +203,35 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
     assert calls["ci_alpha"] == 0.1
 
 
-def test_sarima_auto_seasonal_order_when_missing(monkeypatch):
-    calls = []
+@pytest.mark.parametrize("params", [{}, {"P": 0, "D": 0, "Q": 0}, {"seasonal_order": (0, 0, 0, 0)}])
+def test_sarima_has_a_seasonal_part_by_default(params):
+    result = ea.SARIMAMethod().forecast(_prices(100), horizon=1, seasonality=6, params=params)
+    assert result.params_used["seasonal_order"] == (0, 1, 1, 6)
 
-    class FakePred:
-        predicted_mean = np.array([1.0], dtype=float)
 
-        def conf_int(self, alpha):
-            return pd.DataFrame({"l": [0.9], "u": [1.1]})
+def test_arima_without_weights_repeats_the_last_price():
+    prices = pd.Series(100 + np.cumsum(np.random.default_rng(2).normal(size=60)))
+    answer = ea.ARIMAMethod().forecast(prices, 4, 1, {"p": 0, "q": 0}, ci_alpha=0.05)
+    assert answer.forecast == pytest.approx([prices.iloc[-1]] * 4)
+    # The band widens with the square root of the time ahead.
+    half = (answer.ci_values[1] - answer.ci_values[0]) / 2
+    assert half / half[0] == pytest.approx(np.sqrt([1, 2, 3, 4]))
+    assert half[0] == pytest.approx(1.96 * np.sqrt(np.mean(np.diff(prices) ** 2)), rel=0.01)
 
-    class FakeRes:
-        def get_forecast(self, steps, exog=None):
-            return FakePred()
 
-    class FakeSarimax:
-        def __init__(self, vals, **kwargs):
-            calls.append(kwargs["seasonal_order"])
-
-        def fit(self, **kwargs):
-            return FakeRes()
-
-    monkeypatch.setattr(ea, "_SM_SARIMAX_AVAILABLE", True)
-    monkeypatch.setattr(ea, "_SARIMAX", FakeSarimax)
-
-    out_default = ea.SARIMAMethod().forecast(
-        pd.Series([1.0, 2.0, 3.0]),
-        horizon=1,
-        seasonality=6,
-        params={"order": (1, 1, 1), "P": 0, "D": 0, "Q": 0},
-    )
-    out_auto = ea.SARIMAMethod().forecast(
-        pd.Series([1.0, 2.0, 3.0]),
-        horizon=1,
-        seasonality=6,
-        params={"order": (1, 1, 1), "seasonal_order": (0, 0, 0, 0)},
-    )
-    assert np.allclose(out_default.forecast, [1.0])
-    assert np.allclose(out_auto.forecast, [1.0])
-    assert tuple(calls[0]) == (0, 1, 1, 6)
-    assert tuple(calls[1]) == (0, 1, 1, 6)
+def test_sarima_refuses_a_long_season_that_nobody_asked_for():
+    prices = pd.Series(100 + np.cumsum(np.random.default_rng(2).normal(size=60)))
+    with pytest.raises(ValueError, match="season of 96 bars takes minutes to fit. Give a shorter seasonality"):
+        ea.SARIMAMethod().forecast(prices, 3, 96, {})
+    # Asked for, it is tried. The other methods have no use for the season.
+    asked = {"seasonality": 30, "p": 0, "q": 0, "seasonal_order": (0, 1, 0, 30)}
+    assert ea.SARIMAMethod().forecast(prices, 3, 30, asked).params_used["seasonal_order"] == (0, 1, 0, 30)
+    assert np.isfinite(ea.ARIMAMethod().forecast(prices, 3, 96, {}).forecast).all()
 
 
 def test_arima_conf_int_errors_are_reported_in_metadata(monkeypatch):
     class FakePred:
-        predicted_mean = np.array([3.0], dtype=float)
+        predicted_mean = np.array([1.0], dtype=float)  # above the average of 2
 
         def conf_int(self, alpha):
             raise RuntimeError("no ci")
@@ -438,6 +241,8 @@ def test_arima_conf_int_errors_are_reported_in_metadata(monkeypatch):
             return FakePred()
 
     class FakeSarimax:
+        k_params = 2
+
         def __init__(self, vals, **kwargs):
             pass
 
@@ -485,3 +290,46 @@ def test_a_season_of_one_bar_means_no_season(method, seasonality):
     result = method().forecast(series, horizon=2, seasonality=seasonality, params={})
     assert result.params_used["seasonal_order"] == (0, 0, 0, 0)
     assert np.isfinite(result.forecast).all()
+
+
+@pytest.mark.parametrize("params", [{}, {"d": 0}, {"trend": "c"}])
+def test_arima_does_not_depend_on_the_size_of_prices(params):
+    # EURUSD moves by 0.001 and BTCUSD by 100, but the pattern can be the same.
+    expected = ea.ARIMAMethod().forecast(_prices(), horizon=5, seasonality=24, params=params)
+    for factor in (1e-3, 1e5):
+        result = ea.ARIMAMethod().forecast(_prices() * factor, horizon=5, seasonality=24, params=params)
+        assert result.forecast / factor == pytest.approx(expected.forecast)
+        assert np.divide(result.ci_values, factor) == pytest.approx(np.asarray(expected.ci_values))
+
+
+def test_arima_reaches_an_answer_for_small_prices():
+    # One in six of these fits used to give up.
+    for seed in range(20):
+        assert np.isfinite(ea.ARIMAMethod().forecast(_prices(100, seed), 5, 24, {}).forecast).all()
+
+
+@pytest.mark.parametrize(("params", "trend"), [
+    ({}, "n"), ({"trend": None}, "n"), ({"d": 0}, "c"), ({"order": [1, 0, 1]}, "c"), ({"d": 0, "trend": "n"}, "n"),
+    ({"trend": "c"}, "c"),
+])
+def test_arima_adds_a_constant_only_without_differences(params, trend):
+    assert ea.ARIMAMethod().forecast(_prices(), 2, 24, params).params_used["trend"] == trend
+
+
+def test_seasonal_differences_need_no_constant_either():
+    assert ea.SARIMAMethod().forecast(_prices(100), 2, 6, {"d": 0}).params_used["trend"] == "n"
+
+
+def test_arima_does_not_depend_on_the_size_of_its_inputs():
+    rng = np.random.default_rng(4)
+    volume = rng.normal(5.0, 1.0, 205)
+    prices = pd.Series(1.1 + 0.002 * volume[:200] + rng.normal(0, 0.0001, 200))
+    paths = [
+        ea.ARIMAMethod().forecast(
+            prices, 5, 0, {"p": 0, "d": 0, "q": 0}, exog_used=volume[:200, None] * factor,
+            exog_future=volume[200:, None] * factor,
+        ).forecast
+        for factor in (1.0, 1e6)
+    ]
+    assert paths[0] == pytest.approx(paths[1])
+    assert paths[0] == pytest.approx(1.1 + 0.002 * volume[200:], abs=0.0005)

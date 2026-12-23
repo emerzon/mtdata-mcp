@@ -13,6 +13,8 @@ from mtdata.forecast.methods.statsforecast import GenericStatsForecastMethod
 ])
 def test_unusable_or_unrelated_bands_preserve_the_selected_point_path(bounds):
     class Model:
+        models = (object(),)
+
         def predict(self, **kwargs):
             return pd.DataFrame({"pred": [10, 11], **bounds})
 

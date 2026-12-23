@@ -116,6 +116,7 @@ def _forecast_signal(  # noqa: C901
 ) -> pd.Series:
     """Compare the forecast at evenly spaced closes with the entry thresholds."""
     from ..forecast.forecast import execute_forecast
+    from ..forecast.forecast_engine import FEWEST_TRAINING_BARS
     from ..forecast.forecast_registry import QUICK_METHODS, ForecastRegistry
     from ..forecast.forecast_validation import forecast_parameter_error
 
@@ -137,13 +138,15 @@ def _forecast_signal(  # noqa: C901
         }
         return signal
     limit = _QUICK_FORECAST_LIMIT if method in QUICK_METHODS else _FORECAST_LIMIT
-    eligible = list(range(max(first_signal, model_lookback - 1), len(df) - candidate.horizon, candidate.horizon))
+    # Like a live forecast, one without a given lookback uses the history that there is.
+    fewest = model_lookback if "lookback" in candidate.params else min(model_lookback, FEWEST_TRAINING_BARS)
+    eligible = list(range(max(first_signal, fewest - 1), len(df) - candidate.horizon, candidate.horizon))
     if len(eligible) > limit:
         signal.attrs["anchor_limit"] = limit
         eligible = eligible[-limit:]
     for idx in eligible:
         # Prefetched history is used as supplied by the forecast engine.
-        history = df.iloc[idx + 1 - model_lookback: idx + 1].copy()
+        history = df.iloc[max(0, idx + 1 - model_lookback): idx + 1].copy()
         error_payload = None
         try:
             result = execute_forecast(

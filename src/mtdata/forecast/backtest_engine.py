@@ -35,7 +35,11 @@ from .common import fetch_history as _fetch_history
 from .common import log_returns_from_prices, resolve_forecast_symbol
 from .exceptions import BacktestRefused
 from .forecast import forecast
-from .forecast_engine import default_training_bars, feature_capability_error
+from .forecast_engine import (
+    FEWEST_TRAINING_BARS,
+    default_training_bars,
+    feature_capability_error,
+)
 from .forecast_registry import is_slow_method
 from .forecast_validation import (
     canonicalize_forecast_methods,
@@ -65,8 +69,6 @@ Wanted = Tuple[str, Params]
 DEFAULT_STEPS = 50
 # For methods that need about half a second or more per forecast.
 DEFAULT_SLOW_STEPS = 10
-# Least history of a test point, if no lookback says otherwise.
-_FEWEST_BARS = 50
 # Longer than any market stays closed.
 _LONGEST_CLOSURE = 10 * 86_400
 _VOLATILITY_BENCHMARK: Wanted = (str(BENCHMARKS["volatility"]["method"]), {})
@@ -239,7 +241,7 @@ class History:
 
 def _load_history(setup: BacktestSetup, training: int) -> History:
     """Load the bars to forecast and ``training`` bars before the first of them."""
-    fewest = setup.lookback or _FEWEST_BARS
+    fewest = setup.lookback or FEWEST_TRAINING_BARS
     horizon = setup.horizon
 
     def fetch(count: int, **bounds: Any) -> pd.DataFrame:
@@ -432,7 +434,7 @@ def _proxy_apart(params: Params) -> Dict[str, Any]:
 
 def _volatility_bars(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Dict[str, int]:
     """Bars that a single forecast needs at most, by timeframe."""
-    needed = {setup.timeframe: _FEWEST_BARS}
+    needed = {setup.timeframe: FEWEST_TRAINING_BARS}
     for method, params in (_VOLATILITY_BENCHMARK, *wanted):
         bars = volatility_bars_needed(
             symbol=setup.symbol, timeframe=setup.timeframe, horizon=setup.horizon, method=method, **_proxy_apart(params),

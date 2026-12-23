@@ -3156,7 +3156,7 @@ def test_forecast_conformal_intervals_success_and_errors(monkeypatch):
         },
     )
     def fake_forecast_impl(symbol, timeframe, method, horizon, params=None, denoise=None, lookback=None):
-        assert lookback == 300
+        assert lookback is None
         return {"forecast_price": [100.0, 101.0]}
 
     monkeypatch.setattr(cf, "_forecast_impl", fake_forecast_impl)
@@ -3431,7 +3431,7 @@ def test_run_forecast_conformal_intervals_compact_omits_technical_metadata():
     assert "insufficient_interval_calibration" in result["trust_blockers"]
     assert result["conformal"] == {
         "ci_alpha": 0.1,
-        "training_lookback_bars": 300,
+        "training_lookback_bars": 1000,
             "calibration_steps": 1,
             "calibration_spacing": 1,
             "calibration_anchor_tests_planned": 1,

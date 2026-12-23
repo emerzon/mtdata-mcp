@@ -1783,7 +1783,7 @@ class TestResolveParamKwargs:
             ("options_chain", "limit", "option contracts"),
             ("volume_profile_levels", "lookback", "Historical bar count"),
             ("patterns_detect", "lookback", "Historical bars to scan for patterns"),
-            ("forecast_generate", "lookback", "native theta/fourier_ols"),
+            ("forecast_generate", "lookback", "1,000 bars"),
             ("cointegration_test", "limit", "compact/summary output uses 10"),
             ("outliers_detect", "limit", "anomalous bars"),
             ("temporal_analyze", "limit", "time buckets"),

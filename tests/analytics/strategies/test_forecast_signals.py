@@ -56,11 +56,14 @@ def test_forecasts_are_as_far_apart_as_they_look_ahead(monkeypatch):
     assert signal[signal.notna()].index.tolist() == list(range(29, 95, 5))
 
 
-@pytest.mark.parametrize("method, timeframe, bars", [("naive", "H1", 100), ("theta", "H1", 300), ("seasonal_naive", "H1", 72)])
-def test_training_history_defaults_to_that_of_a_live_forecast(monkeypatch, method, timeframe, bars):
+@pytest.mark.parametrize("method", ["naive", "theta"])
+def test_training_history_defaults_to_that_of_a_live_forecast(monkeypatch, method):
     execute = _forecasting(monkeypatch, lambda **_: {"expected_return": 0.01})
-    _forecast_signal(_frame(), _candidate(method, horizon=HORIZON), "TEST", timeframe)
-    assert {len(call.kwargs["prefetched_df"]) for call in execute.call_args_list} == {bars}
+    _forecast_signal(_frame(1_100), _candidate(method, horizon=HORIZON), "TEST", "H1")
+    bars = [len(call.kwargs["prefetched_df"]) for call in execute.call_args_list]
+    # The first forecasts use the history that there is, if it has at least 50 bars.
+    assert bars == [min(1_000, 50 + HORIZON * number) for number in range(len(bars))]
+    assert bars[-1] == 1_000
 
 
 @pytest.mark.parametrize("path", [[101], [np.nan, 101], [[101, 102]], [100, 101, 102]])

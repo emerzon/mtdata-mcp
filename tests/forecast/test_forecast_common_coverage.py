@@ -535,34 +535,9 @@ class TestCalculateLookbackBars:
         result = _calculate_lookback_bars("analog", 12, None, 24, "H1", params={"window_size": 256})
         assert result >= 258
 
-    def test_seasonal_naive(self):
-        result = _calculate_lookback_bars("seasonal_naive", 12, None, 24, "H1")
-        assert result >= 3 * 24
-
-    def test_theta(self):
-        result = _calculate_lookback_bars("theta", 12, None, 24, "H1")
-        assert result >= 300
-
-    def test_fourier_ols(self):
-        result = _calculate_lookback_bars("fourier_ols", 12, None, 24, "H1")
-        assert result >= 300
-
-    def test_naive_default(self):
-        result = _calculate_lookback_bars("naive", 12, None, 24, "H1")
-        assert result >= 100
-
-    def test_drift(self):
-        result = _calculate_lookback_bars("drift", 12, None, 24, "H1")
-        assert result >= 100
-
     def test_lookback_zero_not_used(self):
         # lookback=0 is falsy, so should fall through to auto
-        result = _calculate_lookback_bars("naive", 12, 0, 24, "H1")
-        assert result >= 100
-
-    def test_seasonal_naive_large_horizon(self):
-        result = _calculate_lookback_bars("seasonal_naive", 200, None, 24, "H1")
-        assert result >= 200 + 24 + 2
+        assert _calculate_lookback_bars("naive", 12, 0, 24, "H1") == 1000
 
 
 # ===================================================================

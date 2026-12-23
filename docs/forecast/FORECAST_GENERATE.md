@@ -81,7 +81,7 @@ non-empty `--params` mapping.
 |-----------|---------|-------------|
 | `--timeframe` | `H1` | Candle timeframe |
 | `--horizon` | 12 | Available bars to forecast; closed equity-session intervals do not count |
-| `--lookback` | auto | Historical bars to use. Native theta/fourier_ols default to 300 bars. For analog forecasts this is a hard upper bound: `search_depth` is reduced to fit, or the request fails if `window_size` and `horizon` cannot fit. |
+| `--lookback` | auto | Historical bars to learn from: [1,000 for most methods](METHODS.md#how-much-history-a-forecast-learns-from). For analog forecasts this is a hard upper bound: `search_depth` is reduced to fit, or the request fails if `window_size` and `horizon` cannot fit. |
 | `--as-of` | now | Reference time (for backtesting) |
 | `--start` / `--end` | — | Bounded training range; use this range style instead of `--as-of` |
 
@@ -287,7 +287,7 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 | `theta` | Theta decomposition | — |
 | `naive` | Last value repeated | — |
 | `ses` | Simple exponential smoothing | `alpha=0.3` |
-| `holt` | Double exponential smoothing | `damped=true` |
+| `holt` | Recent trend, which fades out | `damped=false` |
 | `arima` | ARIMA(p,d,q) | `p=2 d=1 q=2` |
 | `sarima` | Seasonal ARIMA | `seasonality=24` |
 

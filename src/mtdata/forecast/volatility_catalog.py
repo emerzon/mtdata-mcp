@@ -97,12 +97,9 @@ _PROXY_DESCRIPTIONS = {
     "ets": "Exponential smoothing of a volatility proxy.",
     "theta": "Theta method applied to a volatility proxy.",
 }
-# Volatility returns to normal instead of following a trend, so these defaults differ from
-# those for prices. Seasons are off because the time of day is already allowed for.
-_ARIMA_TREND = _param("trend", "str", "n", "Constant and trend: n, c, t or ct. The default with d=0 is c.")
-_PROXY_TRENDS = {
-    "arima": _ARIMA_TREND, "sarima": _ARIMA_TREND, "ets": _param("trend", "str", "none", "Trend: add, mul or none."),
-}
+# Volatility returns to normal instead of following a trend. Seasons are off because the
+# time of day is already allowed for.
+_ETS_TREND = _param("trend", "str", "none", "Trend: auto, add, mul or none.")
 _SEASONALITY = _param(
     "seasonality", "int", None,
     "Bars after which a pattern repeats, or 0 for none. By default only a day, and only with time_of_day=false.",
@@ -165,7 +162,7 @@ def method_params(method: str) -> List[Dict[str, Any]]:
         # The alpha of ARIMA sets confidence bands, which volatility forecasts do not have.
         left_out = ("seasonality",) if method == "ets" else ("seasonality", "alpha")
         own = [
-            _PROXY_TRENDS[method] if param["name"] == "trend" else param
+            _ETS_TREND if method == "ets" and param["name"] == "trend" else param
             for param in ForecastRegistry.get(method).PARAMS if param["name"] not in left_out
         ]
         return [*own, *([] if method == "arima" else [_SEASONALITY]), _LOOKBACK, _TIME_OF_DAY]
@@ -249,11 +246,6 @@ def method_settings(method: str, given: Mapping[str, Any]) -> Dict[str, Any]:
     """
     settings = {param["name"]: param["default"] for param in method_params(method) if "default" in param}
     settings.update({key: value for key, value in given.items() if value is not None or key not in settings})
-    if method in ("arima", "sarima") and given.get("trend") is None:
-        order = settings.get("order")
-        differencing = order[1] if isinstance(order, (list, tuple)) and len(order) == 3 else settings.get("d", 1)
-        if finite_real(differencing) == 0:
-            settings["trend"] = "c"
     _check_values(method, settings)
     return settings
 

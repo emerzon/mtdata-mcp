@@ -263,6 +263,36 @@ def test_default_seasonality_uses_observed_session_bar_count() -> None:
 
     assert fc.default_seasonality("H1", sessions) == 7
 
+
+@pytest.mark.parametrize(
+    ("timeframe", "opens", "hours", "bars", "season"),
+    [
+        ("M5", "2026-01-05", 24, 300, 288),  # one day and an hour
+        ("M5", "2026-01-05 09:00", 24, 1000, 288),  # both ends cut a day
+        ("M15", "2026-01-05 23:00", 24, 100, 96),
+        ("M5", "2026-01-05 14:30", 6.5, 200, 78),  # a stock market
+        ("H1", "2026-01-05 01:00", 23, 100, 23),  # closed for an hour
+        ("M5", "2026-01-05", 24, 200, 288),  # less than a day: assume an open market
+    ],
+)
+def test_the_season_of_a_history_that_starts_and_ends_within_a_day(timeframe, opens, hours, bars, season) -> None:
+    minutes = pd.Timedelta(fc.pd_freq_from_timeframe(timeframe))
+    days = [pd.date_range(start, periods=round(pd.Timedelta(hours=hours) / minutes), freq=minutes, tz="UTC")
+            for start in pd.date_range(opens, periods=30)]
+    times = days[0].append(days[1:])[:bars]
+
+    assert fc.default_seasonality(timeframe, times) == season
+    assert fc.default_seasonality(timeframe, [time.timestamp() for time in times]) == season
+
+
+def test_a_weekend_does_not_change_the_season() -> None:
+    week = pd.date_range("2026-01-08 22:00", "2026-01-13 09:00", freq="5min", tz="UTC")
+    open_bars = week[~((week.dayofweek == 5) | ((week.dayofweek == 4) & (week.hour >= 21)) | ((week.dayofweek == 6) & (week.hour < 21)))]
+
+    assert fc.default_seasonality("M5", open_bars) == 288
+
+
+def test_times_and_frequencies_of_a_forecast() -> None:
     assert fc.next_times_from_last(100.0, 60, 3) == [160.0, 220.0, 280.0]
     assert fc.pd_freq_from_timeframe("H4") == "4h"
     assert fc.pd_freq_from_timeframe("x") == "D"

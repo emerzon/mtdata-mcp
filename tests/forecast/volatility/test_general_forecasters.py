@@ -90,6 +90,21 @@ def test_fits_are_limited_to_what_they_need(forecaster, method, params, returns)
     assert result["params_used"]["fit_bars"] == returns
 
 
+@pytest.mark.parametrize(("method", "params", "trend"), [
+    ("arima", {}, "n"), ("arima", {"trend": None}, "n"), ("arima", {"d": 0}, "c"), ("sarima", {"order": [1, 0, 1]}, "c"),
+    ("arima", {"d": 0, "trend": "n"}, "n"), ("ets", {}, None),
+])
+def test_no_lasting_trend_is_expected_in_volatility(method, params, trend):
+    result = PriceHistory(30).forecast(method=method, params=params)
+    assert result["success"] is True, result
+    assert result["params_used"]["trend"] == trend
+
+
+def test_ets_says_if_the_history_shows_no_season():
+    result = PriceHistory(30).forecast(method="ets", params={"seasonality": 24})
+    assert (result["params_used"]["seasonal"], result["params_used"]["seasonality"]) == (None, 0)
+
+
 def test_settings_of_the_tool_are_not_passed_to_the_forecaster(forecaster):
     result = PriceHistory(30).forecast(method="sarima", params={"p": 2, "lookback": 200, "seasonality": 6})
     passed = forecaster.call_args.kwargs

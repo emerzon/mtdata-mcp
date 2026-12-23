@@ -58,6 +58,35 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 
 ---
 
+## How much history a forecast learns from
+
+Without `--lookback`, a forecast learns from the latest **1,000 bars**. There are three
+exceptions:
+
+- Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
+- Methods with a season use at least three seasons, which matters below M5.
+- `analog` searches the latest 5,000 bars and a little more.
+
+A shorter history mostly teaches a method noise. We forecast 12 bars ahead at past points
+of 15 markets, from M15 to D1, and compared the errors with those of assuming that the
+price stays where it is (median, `-0.1%` means slightly smaller errors):
+
+| Method | 100 bars | 300 bars | 1,000 bars |
+|--------|----------|----------|------------|
+| `drift` | +5.0% | +2.2% | +0.4% |
+| `holt` | +3.5% | +0.7% | +0.2% |
+| `theta` | +2.5% | +2.8% | +0.2% |
+| `arima` | +1.0% | +0.1% | -0.1% |
+| `fourier_ols` | +0.4% | +0.5% | 0.0% |
+| `ses` | -0.1% | 0.0% | 0.0% |
+| `mlf_rf` | +13% | +10% | +4% |
+| `mlf_lightgbm` | +27% | +32% | +20% |
+
+More history stops most methods from being worse than the last price. It does not make
+them better than it, so [test a method](BACKTESTING.md) before you rely on it.
+
+---
+
 ## Baseline & classical (`native`)
 
 Fast, dependency-free references and solid intraday baselines.
@@ -81,16 +110,21 @@ mtdata-cli forecast_generate EURUSD --method fourier_ols --params "terms=2,trend
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `ses` | `alpha=auto` | Simple exponential smoothing |
-| `holt` | `damped=false`; `alpha`,`beta`=auto | Linear-trend smoothing |
-| `holt_winters_add` | `damped=false`; `alpha`,`beta`,`gamma`=auto; requires `seasonality` | Additive seasonality |
-| `holt_winters_mul` | `damped=false`; `alpha`,`beta`,`gamma`=auto; requires `seasonality` | Multiplicative seasonality |
-| `ets` | `trend=add`, `seasonal=auto`, `damped=false`; smoothing params auto | State-space ETS |
-| `arima` | `(p,d,q)=(1,1,1)`, `trend=c` when omitted | Non-seasonal ARIMA |
-| `sarima` | `(p,d,q)=(1,1,1)`; seasonal order defaults to `(0,1,1,m)` when `seasonality > 1` | Seasonal ARIMA |
+| `ses` | `alpha=auto` | Weighted average of past prices, usually close to the last one |
+| `holt` | `damped=true`; `alpha`,`beta`=auto | Continues the recent trend, which fades out |
+| `holt_winters_add` | `damped=true`; `alpha`,`beta`,`gamma`=auto; `seasonality` by timeframe | `holt` plus a repeating pattern of constant size. Needs two full seasons |
+| `holt_winters_mul` | the same | The pattern grows with the price |
+| `ets` | `trend=auto`, `seasonal=auto`, `damped=true`; `alpha`,`beta`,`gamma`=auto | Uses a trend and a season only if the history shows them |
+| `arima` | `(p,d,q)=(1,1,1)`; `trend=n`, or `c` if nothing is differenced | Non-seasonal ARIMA |
+| `sarima` | `(p,d,q)=(1,1,1)`, seasonal order `(0,1,1,m)`; `m` is `seasonality` | Seasonal ARIMA. A season of more than 24 bars takes minutes, so below H1 and on W1 you have to choose one |
+
+Weights that you give are kept, and the others are estimated. A trend fades out unless you
+set `damped=false`: prices rarely keep one up, and trends without an end made the errors of
+`holt` several percent larger in our tests.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --method ets --params "trend=add,damped=true"
+mtdata-cli forecast_generate EURUSD --method ets --params "trend=add,seasonal=none"
+mtdata-cli forecast_generate EURUSD --timeframe M15 --method sarima --params "seasonality=4"
 ```
 
 ---
@@ -201,9 +235,14 @@ separate reproducible training run.
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
 | `statsforecast` | `model_name=autoarima`, `season_length=auto` | Generic StatsForecast wrapper; pick the model |
-| `sf_*` | fixed model per alias (e.g. `sf_autoets`, `sf_theta`, `sf_garch`) | `season_length=auto` |
+| `sf_*` | fixed model per alias (e.g. `sf_autoets`, `sf_theta`, `sf_garch`) | `season_length=auto`: one day, or one year on W1 and MN1 |
 | `sktime` | `estimator=ThetaForecaster`, `estimator_params` pass-through | Generic sktime wrapper |
 | `skt_theta` / `skt_naive` / `skt_autoets` | fixed estimator per alias | Seasonality injected as `sp` when supported |
+
+`sf_autoarima`, `sf_autoets` and `sf_ets` need minutes for a long season. They leave a
+season of more than 24 bars out, unless you ask for it with `season_length`. `sf_autoarima`
+compares its candidate models by approximation, which was as accurate in our tests and
+about six times faster. Set `approximation=false` for the exact comparison.
 
 ```bash
 mtdata-cli forecast_generate EURUSD --method sf_autoets --params "season_length=24"

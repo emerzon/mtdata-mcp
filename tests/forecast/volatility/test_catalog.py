@@ -133,17 +133,6 @@ def test_general_volatility_methods_without_an_estimator_are_explained():
         assert unknown_method_error("prophet")["error_code"] == "unsupported_volatility_method"
 
 
-@pytest.mark.parametrize("given", [{}, {"trend": None}, {"p": 2}])
-def test_arima_expects_no_lasting_trend_in_volatility(given):
-    assert method_settings("arima", given)["trend"] == "n"
-
-
-@pytest.mark.parametrize("given", [{"d": 0}, {"order": (1, 0, 1)}, {"order": [1, 0, 1]}])
-def test_arima_without_differencing_needs_a_constant(given):
-    assert method_settings("sarima", given)["trend"] == "c"
-    assert method_settings("sarima", {**given, "trend": "n"})["trend"] == "n"
-
-
 @pytest.mark.parametrize("request_", [{"lookback": 2160}, {"params": {"lookback": 2160}}, {"params": {"lookback": None}}])
 def test_har_rv_measures_its_history_in_days(request_):
     result = _refused("har_rv", **request_)

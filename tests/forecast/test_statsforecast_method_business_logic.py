@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from types import ModuleType
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -58,7 +59,7 @@ def test_statsforecast_forecast_rejects_invalid_ci_alpha(monkeypatch):
 def test_statsforecast_forecast_requires_unique_id_rows(monkeypatch):
     class FakeStatsForecast:
         def __init__(self, models, freq):
-            pass
+            self.models = models
 
         def fit(self, Y_df, X_df=None):
             return None
@@ -90,7 +91,7 @@ def test_statsforecast_forecast_requires_unique_id_rows(monkeypatch):
 def test_statsforecast_forecast_records_ci_diagnostics_when_columns_missing(monkeypatch):
     class FakeStatsForecast:
         def __init__(self, models, freq):
-            pass
+            self.models = models
 
         def fit(self, Y_df, X_df=None):
             return None
@@ -143,6 +144,45 @@ def test_generic_statsforecast_get_model_wraps_constructor_type_errors(monkeypat
 
     with pytest.raises(ValueError, match="Invalid parameters for StatsForecast model NeedsArg"):
         method._get_model(1, {"model_name": "NeedsArg"})
+
+
+@pytest.mark.parametrize(
+    ("model", "day", "given", "season"),
+    [
+        ("AutoARIMA", 24, {}, 24),
+        ("AutoARIMA", 96, {}, 1),  # would take minutes
+        ("AutoARIMA", 96, {"season_length": 96}, 96),
+        ("AutoETS", 288, {}, 1),
+        ("HoltWinters", 288, {}, 288),
+        ("SeasonalNaive", 1_440, {}, 1_440),
+        ("AutoTheta", 0, {}, 1),
+    ],
+)
+def test_slow_models_leave_out_a_long_season_unless_it_is_given(model, day, given, season):
+    pytest.importorskip("statsforecast")
+    built = sfm.GenericStatsForecastMethod()._get_model(day, {"model_name": model, **given})
+    assert built.season_length == season
+
+
+def test_a_model_that_cannot_do_without_a_long_season_says_so():
+    pytest.importorskip("statsforecast")
+    with pytest.raises(ValueError, match="takes minutes with a season of 1440 bars. Give a shorter season_length"):
+        sfm.GenericStatsForecastMethod()._get_model(1_440, {"model_name": "HoltWinters"})
+
+
+@pytest.mark.parametrize(("given", "approximation"), [({}, True), ({"approximation": False}, False)])
+def test_auto_arima_compares_its_candidates_by_approximation(given, approximation):
+    pytest.importorskip("statsforecast")
+    assert sfm.GenericStatsForecastMethod()._get_model(1, given).approximation is approximation
+
+
+def test_the_answer_names_the_season_that_was_used():
+    pytest.importorskip("statsforecast")
+    prices = pd.Series(100 + np.cumsum(np.random.default_rng(1).normal(size=250)))
+    method = sfm.GenericStatsForecastMethod()
+    answer = method.forecast(prices, 3, 96, {"model_name": "AutoETS"})
+    assert answer.params_used == {"seasonality": 1, "model_name": "AutoETS"}
+    assert np.isfinite(answer.forecast).all()
 
 
 def test_statsforecast_legacy_wrapper_removed():

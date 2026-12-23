@@ -944,7 +944,9 @@ def _estimate_proxy(request: _Request, inputs: _Inputs) -> _Estimate:
             fields=["proxy_forecast", "forecast_variance_decimal_return_squared"],
             context={"method": method, "timeframe": request.timeframe},
         )
-    params.update(fit_bars=count, seasonality=season)
+    params["fit_bars"] = count
+    # ETS reports a season of 0 if the history does not show the one that it was offered.
+    params.setdefault("seasonality", season)
     return _Estimate(variances, count, params, evidence, details, warnings)
 
 

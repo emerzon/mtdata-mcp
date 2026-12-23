@@ -373,28 +373,25 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "unless --as-of or a historical range is set."
     ),
     ("forecast_generate", "lookback"): (
-        "Historical bars to train on. Omit for the method default "
-        "(native theta/fourier_ols: 300 bars)."
+        "Historical bars to learn from. "
+        "By default 1,000 bars, or five years of weekly or monthly bars."
     ),
     ("forecast_train", "lookback"): (
-        "Historical bars to train on. Omit for the method default "
-        "(native theta/fourier_ols: 300 bars)."
+        "Historical bars to learn from. "
+        "By default 1,000 bars, or five years of weekly or monthly bars."
     ),
     ("forecast_tune_optuna", "lookback"): (
-        "Fixed training bars for each trial. Omit for the method default "
-        "(native theta/fourier_ols: 300 bars)."
+        "Fixed training bars for each trial. Omit for the method default."
     ),
     ("forecast_tune_genetic", "lookback"): (
-        "Fixed training bars for each candidate. Omit for the method default "
-        "(native theta/fourier_ols: 300 bars)."
+        "Fixed training bars for each candidate. Omit for the method default."
     ),
     ("forecast_optimize_hints", "lookback"): (
-        "Fixed training bars matching forecast_generate. Omit for the method default "
-        "(native theta/fourier_ols: 300 bars)."
+        "Fixed training bars matching forecast_generate. Omit for the method default."
     ),
     ("forecast_conformal_intervals", "lookback"): (
-        "Historical bars used to fit conformal intervals. Omit for the method default "
-        "(native theta/fourier_ols: 300 bars)."
+        "Historical bars that each forecast learns from. "
+        "By default 1,000 bars, or five years of weekly or monthly bars."
     ),
     ("forecast_volatility_estimate", "lookback"): (
         "Closed bars to use. By default at least 2,000, and at least four weeks. "

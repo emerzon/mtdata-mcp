@@ -22,7 +22,10 @@ QUICK_METHODS = frozenset(
 # Methods that need about half a second or more per forecast, or load a large
 # model first.
 _SLOW_METHODS = frozenset(
-    {"sarima", "sf_autoarima", "sf_autotbats", "statsforecast", "mlforecast", "mlf_rf", "sktime"}
+    {
+        "sarima", "sf_autoarima", "sf_autoets", "sf_autotbats", "sf_ets",
+        "statsforecast", "mlforecast", "mlf_rf", "sktime",
+    }
 )
 _SLOW_CATEGORIES = frozenset({"neural", "pretrained"})
 

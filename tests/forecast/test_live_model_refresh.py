@@ -50,6 +50,8 @@ class _MlArtifact:
 
 
 class _StatsArtifact:
+    models = (object(),)
+
     def __init__(self) -> None:
         self.call: Dict[str, Any] | None = None
 

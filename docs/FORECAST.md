@@ -137,9 +137,9 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method arima --params "p=2 d=1 q=2"
 ```
 
-**ETS** — Exponential smoothing with optional trend/seasonality.
+**ETS** — Exponential smoothing. Uses a trend and a season only if the history shows them.
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method ets --params "seasonality=24"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method ets
 ```
 
 ### Foundation Models

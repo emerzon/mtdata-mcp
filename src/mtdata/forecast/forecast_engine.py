@@ -304,23 +304,23 @@ def _forecast_seasonality(params: Dict[str, Any], timeframe: str) -> int:
     return forecast_count("seasonality", params["seasonality"], minimum=0)
 
 
-def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int],
-                             seasonality: int, timeframe: str,
-                             params: Optional[Dict[str, Any]] = None) -> int:
-    """Calculate the number of bars needed for forecasting."""
+# Trends measured on fewer bars are mostly noise: forecasts from 100 bars are several
+# percent worse than forecasts from 1,000 (docs/forecast/METHODS.md). A thousand weekly
+# or monthly bars, however, would be decades of prices.
+_HISTORY_BARS = 1000
+_HISTORY_YEARS = 5
+_HISTORY_SEASONS = 3
+# Least history of a forecast of the past, if no lookback says otherwise.
+FEWEST_TRAINING_BARS = 50
+
+
+def _fewest_bars(method_l: str, horizon: int, seasonality: int, params: Dict[str, Any]) -> int:
+    """History below which a forecast is marked as unreliable."""
     if method_l == 'analog':
-        window_size, search_depth = analog_window(params or {})
-        overhead = analog_overhead_bars(window_size, horizon)
-        analog_history_bars = search_depth + overhead
-        if lookback is not None and lookback > 0:
-            return int(lookback)
-        return max(100, analog_history_bars)
-
-    if lookback is not None and lookback > 0:
-        return int(lookback)
-
+        window_size, search_depth = analog_window(params)
+        return max(100, search_depth + analog_overhead_bars(window_size, horizon))
     if method_l == 'ensemble':
-        p = dict(params or {})
+        p = params
         mode = str(p.get('mode', 'average')).lower().strip()
         if mode in ('rmse_weighted', 'stacking'):
             methods = p.get('methods')
@@ -337,10 +337,32 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
         return max(100, int(horizon) + 10)
     if method_l == 'seasonal_naive':
         return max(3 * seasonality, int(horizon) + seasonality + 2)
-    elif method_l in ('theta', 'fourier_ols'):
+    if method_l in ('theta', 'fourier_ols'):
         return max(300, int(horizon) + (2 * seasonality if seasonality else 50))
-    else:  # naive, drift and others
-        return max(100, int(horizon) + 10)
+    if method_l in ('holt_winters_add', 'holt_winters_mul'):
+        return max(100, int(horizon) + 2 * seasonality)
+    return max(100, int(horizon) + 10)
+
+
+def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int],
+                             seasonality: int, timeframe: str,
+                             params: Optional[Dict[str, Any]] = None) -> int:
+    """History that a forecast learns from: the given lookback, or the default."""
+    if lookback is not None and lookback > 0:
+        return int(lookback)
+    fewest = _fewest_bars(method_l, horizon, seasonality, params or {})
+    if method_l == 'analog':
+        return fewest
+    years = int(_HISTORY_YEARS * 365.25 * 86400 / TIMEFRAME_SECONDS[timeframe])
+    bars = max(fewest, min(_HISTORY_BARS, years))
+    seasons = _HISTORY_SEASONS * seasonality
+    return max(bars, seasons) if seasons > bars and _takes_season(method_l) else bars
+
+
+def _takes_season(method_l: str) -> bool:
+    from .forecast_methods import get_method_param_names
+
+    return not {"seasonality", "season_length"}.isdisjoint(get_method_param_names(method_l))
 
 
 def default_training_bars(
@@ -2283,14 +2305,7 @@ def forecast_engine(  # noqa: C901
             return {"error": str(ex)}
         if p.get("seasonality") is None and "time" in df.columns:
             seasonality = default_seasonality(timeframe, df["time"])
-        method_minimum_history_bars = _calculate_lookback_bars(
-            method_l,
-            horizon,
-            None,
-            seasonality,
-            timeframe,
-            params=p,
-        )
+        method_minimum_history_bars = _fewest_bars(method_l, horizon, seasonality, p)
         history_warnings = df.attrs.get("warnings")
         if not isinstance(history_warnings, list):
             history_warnings = []

@@ -100,10 +100,10 @@ def test_ensemble_adaptive_lookback_covers_requested_cv_window():
         params={
             "mode": "stacking",
             "methods": ["naive", "theta", "fourier_ols"],
-            "min_train_size": 300,
+            "min_train_size": 1_300,
             "cv_points": 50,
         },
-    ) == 364
+    ) == 1_364
 
     assert fe._calculate_lookback_bars("theta", horizon=4, lookback=10, seasonality=24, timeframe="H1") == 10
     assert fe._calculate_lookback_bars("analog", horizon=4, lookback=None, seasonality=24, timeframe="H1") == 5131
@@ -193,8 +193,30 @@ def test_explicit_range_is_capped_to_requested_lookback_for_prefetched_history()
 
     assert len(resolved) == 10
     assert resolved["close"].tolist() == list(np.arange(10, 20) + 100.0)
-    assert fe._calculate_lookback_bars("seasonal_naive", horizon=4, lookback=None, seasonality=12, timeframe="H1") == 36
-    assert fe._calculate_lookback_bars("fourier_ols", horizon=4, lookback=None, seasonality=24, timeframe="H1") >= 300
+
+
+@pytest.mark.parametrize("method", ["naive", "theta", "holt", "arima", "seasonal_naive", "mc_gbm", "ensemble", "chronos2"])
+def test_forecasts_learn_from_a_thousand_bars_by_default(method):
+    assert fe.default_training_bars(method, 12, "H1") == 1_000
+    assert fe.default_training_bars(method, 12, "D1") == 1_000
+
+
+def test_weekly_and_monthly_forecasts_do_not_ask_for_decades_of_prices():
+    # Five years, or what a method needs.
+    assert fe.default_training_bars("holt", 12, "W1") == 260
+    assert fe.default_training_bars("theta", 12, "W1") == 300
+    assert fe.default_training_bars("holt", 12, "MN1") == 100
+
+
+def test_methods_with_a_season_get_three_of_them():
+    assert fe.default_training_bars("fourier_ols", 12, "M1") == 3 * 1_440
+    assert fe.default_training_bars("holt_winters_add", 12, "M1") == 3 * 1_440
+    assert fe.default_training_bars("holt_winters_add", 12, "H1", {"seasonality": 500}) == 1_500
+    assert fe.default_training_bars("holt", 12, "M1") == 1_000
+
+
+def test_holt_winters_with_less_than_two_seasons_is_marked_as_short_of_history():
+    assert fe._fewest_bars("holt_winters_add", 12, 96, {}) == 2 * 96 + 12
 
 
 def test_forecast_history_sample_quality_flags_short_windows():
