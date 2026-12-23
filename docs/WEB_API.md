@@ -441,7 +441,7 @@ Omitted settings, or `null`, are chosen automatically, and costs are then the br
   "steps": null,
   "spacing": null,
   "methods": ["theta", "holt"],
-  "params_per_method": {"theta": {"seasonality": 24}},
+  "params_per_method": {"holt": {"damped": false}},
   "quantity": "price",
   "denoise": null,
   "params": null,

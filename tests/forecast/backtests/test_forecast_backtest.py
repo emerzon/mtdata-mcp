@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from mtdata.forecast import backtest
+from mtdata.forecast import backtest, backtest_engine
 from mtdata.forecast.forecast import forecast
 from mtdata.forecast.requests import ForecastBacktestRequest
 
@@ -18,7 +18,7 @@ def _rows(answer):
 
 def _refused(monkeypatch, **settings):
     market = hourly(monkeypatch, 300)
-    with patch.object(backtest, "forecast") as fit:
+    with patch.object(backtest_engine, "forecast") as fit:
         answer = market.test(**settings)
     fit.assert_not_called()
     assert answer["success"] is False
@@ -72,7 +72,7 @@ def test_a_method_forecasts_like_live_and_sees_nothing_that_came_later(monkeypat
         seen.append(settings)
         return forecast(**settings)
 
-    monkeypatch.setattr(backtest, "forecast", remember)
+    monkeypatch.setattr(backtest_engine, "forecast", remember)
     details = market.test(methods=["theta"], steps=2, spacing=20, horizon=5, detail="full")["results"]["theta"]["details"]
     bars = market.brokers["H1"].bars
     for call, row, anchor in zip(seen, details, (1_474, 1_494), strict=True):
@@ -143,7 +143,7 @@ def test_a_request_that_does_not_fit_is_refused_before_any_forecast(monkeypatch,
 
 def test_slow_methods_get_fewer_test_points_and_a_note(monkeypatch):
     market = hourly(monkeypatch)
-    with patch.object(backtest, "forecast", return_value={"forecast_price": [100.0] * 12}):
+    with patch.object(backtest_engine, "forecast", return_value={"forecast_price": [100.0] * 12}):
         answer = market.test(methods=["naive", "sarima"])
         chosen = market.test(methods=["sarima"], steps=20)
     assert answer["backtest_plan"]["steps"] == 10
@@ -168,6 +168,10 @@ def test_an_unknown_timeframe_is_refused():
     ({"methods": ["drift"], "quantity": "volatility"}, "Invalid method: drift"),
     ({"methods": ["theta", "THETA"]}, "Duplicate forecast method 'theta'"),
     ({"params_per_method": {"theta": {}, "THETA": {}}}, "Duplicate params_per_method key 'theta'"),
+    ({"methods": ["ses"], "params": {"alfa": 0.5}}, "'ses' key(s): alfa"),
+    ({"methods": ["ses", "theta"], "params": {"alpha": 0.5}}, "'theta' key(s): alpha"),
+    ({"params_per_method": {"theta": {"seasonality": 24}}}, "'theta' key(s): seasonality"),
+    ({"methods": ["ewma"], "quantity": "volatility", "params": {"lambda": 0.9}}, "Unknown ewma params key(s): lambda"),
     ({"dimred_method": "pca"}, "dimred_method requires features"),
     ({"denoise": {"method": "wavelet", "causality": "causal"}}, "does not support causality='causal'"),
 ])
@@ -184,21 +188,21 @@ def test_missing_history_is_explained(monkeypatch):
     answer = market.test(end="2001-01-01")
     assert answer["error_code"] == "history_unavailable"
     assert "No data is available" in answer["error"]
-    monkeypatch.setattr(backtest, "_fetch_history", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("busy")))
+    monkeypatch.setattr(backtest_engine, "_fetch_history", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("busy")))
     assert market.test() == {"success": False, "error": "busy", "error_code": "history_unavailable"}
 
 
 def test_parameters_of_one_method_replace_the_common_ones(monkeypatch):
     market = hourly(monkeypatch)
-    with patch.object(backtest, "forecast", return_value={"forecast_price": [100.0] * 12}) as fit:
+    with patch.object(backtest_engine, "forecast", return_value={"forecast_price": [100.0] * 12}) as fit:
         answer = market.test(
-            methods=["theta", "ses"], steps=1, params={"alpha": 0.2, "seasonality": 24},
-            params_per_method={"THETA": {"alpha": 0.7}, "holt": {"alpha": 0.1}},
+            methods=["holt", "ses"], steps=1, params={"alpha": 0.2},
+            params_per_method={"HOLT": {"alpha": 0.7, "damped": False}, "drift": {}},
         )
     assert {call.kwargs["method"]: call.kwargs["params"] for call in fit.call_args_list} == {
-        "theta": {"alpha": 0.7, "seasonality": 24}, "ses": {"alpha": 0.2, "seasonality": 24},
+        "holt": {"alpha": 0.7, "damped": False}, "ses": {"alpha": 0.2},
     }
-    assert answer["warnings"] == ["params_per_method has settings for holt, which the test does not include."]
+    assert answer["warnings"] == ["params_per_method has settings for drift, which the test does not include."]
 
 
 def test_returns_are_compared_with_an_unchanged_price(monkeypatch):
@@ -236,7 +240,7 @@ def _failing(times, answer=None):
 
 def test_a_method_with_failures_gets_no_rank(monkeypatch):
     market = hourly(monkeypatch)
-    with patch.object(backtest, "forecast", side_effect=_failing({0, 3})):
+    with patch.object(backtest_engine, "forecast", side_effect=_failing({0, 3})):
         answer = market.test(methods=["theta", "ses"], steps=5)
     assert answer["success"] is True
     assert answer["status"] == "partial"
@@ -252,7 +256,7 @@ def test_a_method_with_failures_gets_no_rank(monkeypatch):
 ])
 def test_no_usable_forecast_at_all_is_an_error(monkeypatch, bad):
     market = hourly(monkeypatch)
-    with patch.object(backtest, "forecast", return_value=bad):
+    with patch.object(backtest_engine, "forecast", return_value=bad):
         answer = market.test(methods=["theta", "ses"], steps=2, horizon=3)
     assert answer["success"] is False
     assert answer["status"] == "failed"
@@ -269,7 +273,7 @@ def test_a_method_that_crashes_does_not_stop_the_test(monkeypatch):
         return {"forecast_price": [100.0] * 12}
 
     market = hourly(monkeypatch)
-    with patch.object(backtest, "forecast", side_effect=respond):
+    with patch.object(backtest_engine, "forecast", side_effect=respond):
         rows = _rows(market.test(methods=["theta", "ses"], steps=2))
     assert (rows["theta"]["status"], rows["theta"]["error"]) == ("failed", "too large")
     assert rows["ses"]["status"] == "complete"
@@ -280,7 +284,7 @@ def test_bars_without_a_price_fail_for_every_method(monkeypatch):
     bars = market.brokers["H1"].bars
     whole = market.fetch("TEST", "H1", 160, end=None)
     whole.loc[whole["time"] == bars["time"].iloc[-3], "close"] = np.nan
-    monkeypatch.setattr(backtest, "_fetch_history", lambda *args, **kwargs: whole)
+    monkeypatch.setattr(backtest_engine, "_fetch_history", lambda *args, **kwargs: whole)
     answer = market.test(methods=["theta"], steps=5, detail="full")
     details = answer["results"]["theta"]["details"]
     assert [row["success"] for row in details] == [True, True, True, True, False]
@@ -289,7 +293,7 @@ def test_bars_without_a_price_fail_for_every_method(monkeypatch):
 
 def test_forecasts_that_end_early_are_named(monkeypatch):
     market = hourly(monkeypatch)
-    with patch.object(backtest, "forecast", return_value={"forecast_price": [100.0, 101.0]}):
+    with patch.object(backtest_engine, "forecast", return_value={"forecast_price": [100.0, 101.0]}):
         answer = market.test(methods=["theta"], steps=2)
     row = _rows(answer)["theta"]
     assert (row["status"], row["rank"]) == ("partial", None)
@@ -375,7 +379,7 @@ def test_trades_can_be_left_out(monkeypatch):
 
 def test_the_answer_names_the_brokers_spelling(monkeypatch):
     market = hourly(monkeypatch)
-    monkeypatch.setattr(backtest, "resolve_forecast_symbol", lambda symbol: ("TEST", symbol))
+    monkeypatch.setattr(backtest_engine, "resolve_forecast_symbol", lambda symbol: ("TEST", symbol))
     answer = backtest.forecast_backtest("te/st", methods=["naive"], steps=2, simulate_trades=False)
     assert (answer["symbol"], answer["symbol_requested"]) == ("TEST", "te/st")
     assert market.requests
@@ -388,7 +392,7 @@ def test_gaps_and_repeated_bars_are_reported(monkeypatch):
     quality = {"raw_bars_fetched": 301, "warnings": [warning]}
     loaded = market.fetch("TEST", "H1", 200, end=None)
     loaded.attrs = {"history_quality": quality, "warnings": [warning]}
-    monkeypatch.setattr(backtest, "_fetch_history", lambda *args, **kwargs: loaded)
+    monkeypatch.setattr(backtest_engine, "_fetch_history", lambda *args, **kwargs: loaded)
     answer = market.test(methods=["naive"], steps=2, detail="full")
     assert answer["history_quality"] == quality
     assert warning in answer["warnings"]
@@ -403,8 +407,8 @@ def test_gaps_and_repeated_bars_are_reported(monkeypatch):
 def test_graphics_memory_is_released_after_large_models(monkeypatch, settings, cleaned):
     market = hourly(monkeypatch)
     with (
-        patch.object(backtest, "forecast", return_value={"forecast_price": [100.0] * 12}),
-        patch.object(backtest, "cleanup_forecast_gpu_runtime") as cleanup,
+        patch.object(backtest_engine, "forecast", return_value={"forecast_price": [100.0] * 12}),
+        patch.object(backtest_engine, "cleanup_forecast_gpu_runtime") as cleanup,
         # The large models are not installed everywhere.
         patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
     ):

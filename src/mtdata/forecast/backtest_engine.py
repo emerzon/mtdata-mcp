@@ -1,0 +1,473 @@
+"""Make forecasts at past points in time, from the bars that were known then.
+
+Every method forecasts from the same past bars, sees nothing that came later, and
+gets the history that a live forecast would get.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from abc import ABC, abstractmethod
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from functools import cached_property
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+from ..services.data_service import NoHistory, history_with_warmup, too_many_bars
+from ..services.data_service.query import _parse_fetch_datetime_arg
+from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.validators import invalid_timeframe_error
+from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
+from ..utils.time import bar_close_epoch, format_epoch_utc
+from .backtest_anchors import (
+    find_explicit_anchors,
+    read_explicit_anchors,
+    rolling_anchors,
+)
+from .backtest_runs import FailedTest, MethodRun, forecast_path
+from .backtest_scores import BENCHMARKS
+from .common import fetch_history as _fetch_history
+from .common import log_returns_from_prices, resolve_forecast_symbol
+from .exceptions import BacktestRefused
+from .forecast import forecast
+from .forecast_engine import default_training_bars, feature_capability_error
+from .forecast_registry import is_slow_method
+from .forecast_validation import (
+    canonicalize_forecast_methods,
+    forecast_parameter_error,
+    remap_params_per_method,
+)
+from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
+from .requests import validate_backtest_spacing
+from .volatility import (
+    forecast_volatility,
+    loaded_volatility_bars,
+    volatility_bars_needed,
+)
+from .volatility_catalog import (
+    VOLATILITY_METHODS,
+    har_lookback_error,
+    listed_methods,
+    unknown_params_error,
+)
+
+Params = Dict[str, Any]
+# A method with its settings.
+Wanted = Tuple[str, Params]
+
+# With fewer test points, the best method of the test is often a worse choice
+# than assuming that the price stays where it is.
+DEFAULT_STEPS = 50
+# For methods that need about half a second or more per forecast.
+DEFAULT_SLOW_STEPS = 10
+# Least history of a test point, if no lookback says otherwise.
+_FEWEST_BARS = 50
+# Longer than any market stays closed.
+_LONGEST_CLOSURE = 10 * 86_400
+_VOLATILITY_BENCHMARK: Wanted = (str(BENCHMARKS["volatility"]["method"]), {})
+# What a price forecast says about its model and its history.
+_FORECAST_NOTES = ("params_used", "history_sample_ok", "recommended_history_bars")
+
+
+@dataclass(frozen=True)
+class BacktestSetup:
+    """What to test, after all settings were checked."""
+
+    symbol: str
+    timeframe: str
+    horizon: int
+    quantity: str
+    # Parameters of each method, in the order in which they were asked for.
+    params: Dict[str, Params]
+    # Text and epoch of each wanted test point.
+    anchors: Optional[Tuple[List[str], List[float]]]
+    denoise: Optional[Dict[str, Any]]
+    # What the caller named the symbol, if the broker has another name for it.
+    alias: Optional[str]
+    lookback: Optional[int]
+    steps: Optional[int]
+    spacing: Optional[int]
+    start: Optional[str]
+    end: Optional[str]
+    features: Optional[Dict[str, Any]]
+    dimred_method: Optional[str]
+    dimred_params: Optional[Dict[str, Any]]
+    # How often the automatic number of test points is needed.
+    rounds: int = 1
+    warnings: List[str] = field(default_factory=list)
+
+    @property
+    def slow_methods(self) -> List[str]:
+        if self.quantity == "volatility":
+            return []
+        return [
+            method for method, params in self.params.items()
+            if any(is_slow_method(name) for name in (method, *listed_methods(params.get("methods"))))
+        ]
+
+    @property
+    def default_steps(self) -> int:
+        """Automatic number of test points."""
+        return self.rounds * (DEFAULT_SLOW_STEPS if self.slow_methods else DEFAULT_STEPS)
+
+
+def read_setup(
+    symbol: str,
+    timeframe: str,
+    horizon: int,
+    quantity: str,
+    methods: List[str],
+    *,
+    params: Optional[Params] = None,
+    params_per_method: Optional[Dict[str, Params]] = None,
+    anchors: Optional[List[str]] = None,
+    denoise: Any = None,
+    **settings: Any,
+) -> BacktestSetup:
+    """Check everything that can be checked without prices."""
+    if timeframe not in TIMEFRAME_MAP:
+        raise BacktestRefused({"error": invalid_timeframe_error(timeframe, TIMEFRAME_MAP)})
+    if not anchors:
+        try:
+            validate_backtest_spacing(steps=settings["steps"], spacing=settings["spacing"], horizon=horizon)
+        except ValueError as exc:
+            raise BacktestRefused({"error": str(exc)}) from None
+
+    names = read_methods(methods, quantity)
+    own, error = remap_params_per_method(params_per_method, names)
+    if error is not None:
+        raise BacktestRefused(error)
+    warnings = []
+    if unused := sorted(set(own) - set(names)):
+        warnings.append(f"params_per_method has settings for {', '.join(unused)}, which the test does not include.")
+    by_method = {method: {**(params or {}), **(own.get(method) or {})} for method in names}
+    for method, values in by_method.items():
+        if quantity == "volatility":
+            _set_volatility_lookback(method, values, settings["lookback"])
+        check_params(method, values, quantity)
+
+    features = settings["features"]
+    if error := feature_capability_error(names, features=features):
+        raise BacktestRefused(error)
+    if settings["dimred_method"] and not features:
+        raise BacktestRefused({"error": "dimred_method requires features."})
+    try:
+        denoising = None if denoise is None else _normalize_denoise_spec(denoise, default_when="pre_ti")
+    except Exception as exc:
+        raise BacktestRefused({
+            "error": f"Invalid denoise configuration: {exc}",
+            "error_code": "denoise_invalid_configuration",
+            "remediation": (
+                "Run denoise_describe for the method and provide a supported causality; "
+                "non-causal methods require causality=zero_phase."
+            ),
+            "related_tools": ["denoise_describe"],
+        }) from exc
+    symbol, alias = resolve_forecast_symbol(symbol)
+    return BacktestSetup(
+        symbol=symbol, alias=alias, timeframe=timeframe, horizon=int(horizon), quantity=quantity, params=by_method,
+        anchors=read_explicit_anchors(anchors) if anchors else None, denoise=denoising, warnings=warnings, **settings,
+    )
+
+
+def read_methods(methods: List[str], quantity: str) -> List[str]:
+    """Return the methods as the registry spells them."""
+    names, error = canonicalize_forecast_methods(
+        list(methods), valid_methods=list(VOLATILITY_METHODS) if quantity == "volatility" else None,
+    )
+    if error and error["error_code"] == "unsupported_method" and error["method"] in VOLATILITY_METHODS:
+        error["error"] = f"{error['method']} forecasts volatility. Set quantity=volatility to test it."
+    if error is not None or not names:
+        raise BacktestRefused(error or {"error": "Name at least one method."})
+    return names
+
+
+def check_params(method: str, params: Mapping[str, Any], quantity: str) -> None:
+    """Refuse names that the method does not know, because most methods would ignore them."""
+    if quantity == "volatility":
+        error = unknown_params_error(method, {name: value for name, value in params.items() if name != "proxy"})
+    else:
+        error = forecast_parameter_error(method, dict(params))
+    if error:
+        raise BacktestRefused(error)
+
+
+def _set_volatility_lookback(method: str, params: Params, lookback: Optional[int]) -> None:
+    """Pass the common lookback on to a method, unless it has another way to limit its history."""
+    if error := har_lookback_error(method, params, lookback):
+        raise BacktestRefused(error)
+    if lookback is not None and params.setdefault("lookback", lookback) != lookback:
+        raise BacktestRefused({
+            "error": f"lookback={lookback} contradicts the lookback of {method}, which is {params['lookback']}.",
+            "error_code": "conflicting_lookback",
+        })
+
+
+@dataclass(frozen=True)
+class History:
+    """The bars of the test, and the positions of the last bar that each forecast may see."""
+
+    bars: pd.DataFrame
+    anchors: List[int]
+    spacing: Optional[int]
+    horizon: int
+    timeframe: str
+
+    def __post_init__(self) -> None:
+        for name in ("time", "close"):
+            object.__setattr__(self, f"{name}s", self.bars[name].to_numpy(dtype=float))
+
+    def label(self, bar: int) -> str:
+        return str(format_epoch_utc(self.times[bar]))
+
+    def cutoff(self, anchor: int) -> str:
+        """When the last bar that the forecast may see had closed."""
+        return str(format_epoch_utc(bar_close_epoch(self.times[anchor], self.timeframe)))
+
+    def path(self, anchor: int) -> np.ndarray:
+        """Closes from the last known bar to the end of the horizon."""
+        closes = self.closes[anchor:anchor + 1 + self.horizon]
+        if not np.isfinite(closes).all():
+            raise FailedTest("Non-finite actual values")
+        return closes
+
+
+def _load_history(setup: BacktestSetup, training: int) -> History:
+    """Load the bars to forecast and ``training`` bars before the first of them."""
+    fewest = setup.lookback or _FEWEST_BARS
+    horizon = setup.horizon
+
+    def fetch(count: int, **bounds: Any) -> pd.DataFrame:
+        return _fetch_history(setup.symbol, setup.timeframe, count, **bounds)
+
+    try:
+        if setup.anchors is not None:
+            count, end = _span_of_anchors(setup, setup.anchors[1])
+            bars, first = fetch(min(count + training, MAX_HISTORY_BARS), end=end), 0
+            if count > len(bars) >= MAX_HISTORY_BARS and bars["time"].iloc[0] > min(setup.anchors[1]):
+                raise too_many_bars("The period from the first to the last test point has")
+        else:
+            count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or horizon) + horizon
+            bars, first = history_with_warmup(
+                fetch, count, training, timeframe=setup.timeframe, start=setup.start, end=setup.end,
+            )
+    except (NoHistory, RuntimeError) as exc:
+        raise BacktestRefused({"error": str(exc), "error_code": "history_unavailable"}) from exc
+
+    spacing = None
+    if setup.anchors is not None:
+        times = bars["time"].to_numpy(dtype=float) if len(bars) else np.empty(0)
+        anchors = find_explicit_anchors(
+            *setup.anchors, times, horizon=horizon, timeframe=setup.timeframe, symbol=setup.symbol, fewest_bars=fewest,
+        )
+    else:
+        anchors, spacing = rolling_anchors(
+            max(first, fewest) - 1, len(bars) - 1 - horizon, horizon=horizon, steps=setup.steps,
+            spacing=setup.spacing, default_steps=setup.default_steps, fill=setup.start is not None,
+        )
+    return History(bars, anchors, spacing, horizon, setup.timeframe)
+
+
+def _span_of_anchors(setup: BacktestSetup, epochs: List[float]) -> Tuple[int, Optional[str]]:
+    """Most bars from the first wanted test point to the end of the last horizon, and that end."""
+    seconds = TIMEFRAME_SECONDS[setup.timeframe]
+    # A market can close for days, and stocks trade for only a few hours of the day.
+    until = min(max(epochs) + 6 * (setup.horizon + 1) * seconds + _LONGEST_CLOSURE, time.time())
+    end = format_epoch_utc(until)
+    if setup.end:
+        bound, problem = _parse_fetch_datetime_arg(setup.end, timeframe=setup.timeframe, end_bound=True)
+        if bound is None:
+            raise BacktestRefused({"error": str(problem)})
+        if bound.timestamp() < until:
+            until, end = bound.timestamp(), setup.end
+    return max(math.ceil((until - min(epochs)) / seconds), 0) + 1, end
+
+
+class PastForecasts(ABC):
+    """Lets any method forecast at the test points of a history."""
+
+    # The simplest forecast at every test point.
+    benchmark: MethodRun
+
+    def __init__(self, setup: BacktestSetup, history: History) -> None:
+        self.setup = setup
+        self.history = history
+
+    @abstractmethod
+    def _add(self, run: MethodRun, anchor: int, named: Dict[str, Any], method: str, params: Params) -> None:
+        """Forecast from one test point, and add the forecast to the run."""
+
+    def run(
+        self, method: str, params: Params, anchors: Optional[Iterable[int]] = None, *, until_failure: bool = False
+    ) -> MethodRun:
+        """Forecast from all test points, or from some of them."""
+        run = MethodRun()
+        for anchor in self.history.anchors if anchors is None else anchors:
+            named = {"anchor": self.history.label(anchor)}
+            try:
+                self._add(run, anchor, named, method, params)
+            except Exception as exc:  # a model that fails is a result, too
+                run.fail(anchor, named, exc)
+                if until_failure:
+                    break
+        return run
+
+
+@contextmanager
+def past_forecasts(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Iterator[PastForecasts]:
+    """Load the history that the wanted methods and settings need, once for all of them."""
+    wanted = list(wanted)
+    uses_gpu = any(forecast_methods_may_use_gpu([method], params=params) for method, params in wanted)
+    try:
+        if setup.quantity == "volatility":
+            needed = _volatility_bars(setup, wanted)
+            history = _load_history(setup, needed[setup.timeframe])
+            with loaded_volatility_bars(setup.symbol, _volatility_frames(setup, history, needed)):
+                yield _VolatilityForecasts(setup, history)
+        else:
+            try:
+                training = max(_training_bars(setup, method, params) for method, params in wanted)
+            except ValueError as exc:
+                raise BacktestRefused({"error": str(exc)}) from exc
+            yield _PriceForecasts(setup, _load_history(setup, training))
+    finally:
+        if uses_gpu:
+            cleanup_forecast_gpu_runtime(clear_model_cache=True)
+
+
+def _training_bars(setup: BacktestSetup, method: str, params: Params) -> int:
+    return setup.lookback or default_training_bars(method, setup.horizon, setup.timeframe, params)
+
+
+class _PriceForecasts(PastForecasts):
+    """Forecasts of prices or returns. The benchmark is the last price."""
+
+    def __init__(self, setup: BacktestSetup, history: History) -> None:
+        super().__init__(setup, history)
+        self.benchmark = MethodRun()
+        # What each forecast is compared with, or why the prices of a test point cannot be used.
+        self._targets: Dict[int, Any] = {}
+        returns = setup.quantity == "return"
+        for anchor in history.anchors:
+            named = {"anchor": history.label(anchor)}
+            try:
+                closes = history.path(anchor)
+                target = self._targets[anchor] = {
+                    "actual": log_returns_from_prices(closes) if returns else closes[1:],
+                    "times": [history.label(bar) for bar in range(anchor + 1, anchor + 1 + setup.horizon)],
+                    "last_close": closes[0],
+                    "returns": returns,
+                }
+                unchanged = np.zeros(setup.horizon) if returns else np.full(setup.horizon, closes[0])
+                self.benchmark.add_path(anchor, named, unchanged, **target)
+            except ValueError as exc:
+                self._targets[anchor] = exc
+                self.benchmark.fail(anchor, named, exc)
+
+    def _add(self, run: MethodRun, anchor: int, named: Dict[str, Any], method: str, params: Params) -> None:
+        setup, history = self.setup, self.history
+        known = history.bars.iloc[max(0, anchor + 1 - _training_bars(setup, method, params)):anchor + 1]
+        named["training_bars_used"] = len(known)
+        target = self._targets[anchor]
+        if isinstance(target, Exception):
+            raise target
+        result = forecast(
+            symbol=setup.symbol,
+            timeframe=setup.timeframe,  # type: ignore[arg-type]
+            method=method,  # type: ignore[arg-type]
+            horizon=setup.horizon,
+            lookback=setup.lookback,
+            as_of=history.cutoff(anchor),
+            params=params or None,
+            quantity=setup.quantity,  # type: ignore[arg-type]
+            denoise=setup.denoise,  # type: ignore[arg-type]
+            features=setup.features,
+            dimred_method=setup.dimred_method,
+            dimred_params=setup.dimred_params,
+            prefetched_df=known,
+            model_cache="ephemeral",
+        )
+        path = forecast_path(result, "forecast_return" if target["returns"] else "forecast_price", setup.horizon)
+        if setup.features:
+            named["feature_usage"] = run.check_features(result, setup.horizon)
+        named.update((key, result[key]) for key in _FORECAST_NOTES if key in result)
+        run.add_path(anchor, named, path, **target)
+
+
+class _VolatilityForecasts(PastForecasts):
+    """Forecasts of volatility. The benchmark is the default method as it comes."""
+
+    @cached_property
+    def benchmark(self) -> MethodRun:
+        as_it_comes = _VolatilityForecasts(replace(self.setup, denoise=None), self.history)
+        return super(_VolatilityForecasts, as_it_comes).run(*_VOLATILITY_BENCHMARK)
+
+    def run(
+        self, method: str, params: Params, anchors: Optional[Iterable[int]] = None, *, until_failure: bool = False
+    ) -> MethodRun:
+        if (method, params) == _VOLATILITY_BENCHMARK and anchors is None and self.setup.denoise is None:
+            return self.benchmark
+        return super().run(method, params, anchors, until_failure=until_failure)
+
+    def _add(self, run: MethodRun, anchor: int, named: Dict[str, Any], method: str, params: Params) -> None:
+        setup, history = self.setup, self.history
+        closes = history.path(anchor)
+        result = forecast_volatility(
+            symbol=setup.symbol, timeframe=setup.timeframe, horizon=setup.horizon,  # type: ignore[arg-type]
+            method=method, as_of=history.cutoff(anchor), denoise=setup.denoise, detail="full",  # type: ignore[arg-type]
+            **_proxy_apart(params),
+        )
+        run.add_volatility(anchor, named, result, closes, setup.horizon)
+
+
+def _proxy_apart(params: Params) -> Dict[str, Any]:
+    """A volatility forecast takes the proxy as a setting of its own."""
+    return {"proxy": params.get("proxy"), "params": {key: value for key, value in params.items() if key != "proxy"} or None}
+
+
+def _volatility_bars(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Dict[str, int]:
+    """Bars that a single forecast needs at most, by timeframe."""
+    needed = {setup.timeframe: _FEWEST_BARS}
+    for method, params in (_VOLATILITY_BENCHMARK, *wanted):
+        bars = volatility_bars_needed(
+            symbol=setup.symbol, timeframe=setup.timeframe, horizon=setup.horizon, method=method, **_proxy_apart(params),
+        )
+        for timeframe, count in bars.items():
+            needed[timeframe] = max(count, needed.get(timeframe, 0))
+    return needed
+
+
+def _volatility_frames(setup: BacktestSetup, history: History, needed: Mapping[str, int]) -> Dict[str, pd.DataFrame]:
+    """Load all bars once that the forecasts will ask for, by timeframe."""
+    frames = {setup.timeframe: history.bars}
+    first, last = (bar_close_epoch(history.times[history.anchors[end]], setup.timeframe) for end in (0, -1))
+    for timeframe, count in needed.items():
+        if timeframe == setup.timeframe:
+            continue
+        extra = int((last - first) // TIMEFRAME_SECONDS[timeframe]) + 2
+        try:
+            frames[timeframe] = _fetch_history(setup.symbol, timeframe, count + extra, end=format_epoch_utc(last))
+        except (NoHistory, RuntimeError):
+            continue  # every forecast then loads its own bars and reports what is wrong
+    return frames
+
+
+def automatic_steps_warnings(setup: BacktestSetup, history: History) -> List[str]:
+    """Explain an automatic number of test points that is lower than usual."""
+    if setup.anchors is not None or setup.steps is not None:
+        return []
+    count = len(history.anchors)
+    if count < setup.default_steps:
+        where = "into the test period" if setup.start else "into the available history"
+        return [f"Only {count} test points fit {where}. More of them would give a clearer result."]
+    if setup.slow_methods:
+        return [
+            f"Only {count} test points were used, because {', '.join(setup.slow_methods)} takes long. "
+            "Set steps for a clearer result."
+        ]
+    return []

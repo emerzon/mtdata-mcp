@@ -456,13 +456,15 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     params_per_method: Optional[Dict[str, Dict[str, Any]]] = Field(
         None,
         description=(
-            'Settings of single methods as {method: {name: value}}, such as {"theta": {"seasonality": 24}}. '
+            'Settings of single methods as {method: {name: value}}, such as {"fourier_ols": {"terms": 2}}. '
             "They replace the same settings in params."
         ),
     )
     quantity: Literal["price", "return", "volatility"] = "price"
     denoise: DenoiseSpecInput = None
-    params: Optional[Dict[str, Any]] = Field(None, description="Settings for all methods, as JSON or k=v pairs.")
+    params: Optional[Dict[str, Any]] = Field(
+        None, description="Settings that every tested method knows, as JSON or k=v pairs."
+    )
     features: Optional[Dict[str, Any]] = None
     dimred: Optional[DimensionalityReductionSpec] = None
     spread_bps: SpreadBps = None

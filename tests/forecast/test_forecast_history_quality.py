@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 import mtdata.forecast.backtest as backtest_module
+import mtdata.forecast.backtest_engine as backtest_engine
 from mtdata.forecast.forecast_engine import forecast_engine
 
 
@@ -64,12 +65,12 @@ def test_forecast_backtest_surfaces_gateway_history_quality(monkeypatch):
     frame.attrs["history_quality"] = history_quality
     frame.attrs["warnings"] = [warning]
     monkeypatch.setattr(
-        backtest_module,
+        backtest_engine,
         "resolve_forecast_symbol",
         lambda symbol: (symbol, None),
     )
     monkeypatch.setattr(
-        backtest_module,
+        backtest_engine,
         "_fetch_history",
         lambda *_args, **_kwargs: frame,
     )

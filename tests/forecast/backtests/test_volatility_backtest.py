@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from mtdata.forecast import backtest, volatility
+from mtdata.forecast import backtest_engine, volatility
 
 from ._market import HOUR, MONDAY, Market, at, bars_from, hourly, random_walk
 
@@ -30,7 +30,7 @@ def _with(monkeypatch, forecasts, **settings):
     def respond(**call):
         return {"volatility_horizon": 0.01} if call["method"] == "adaptive" else next(answers)
 
-    with patch.object(backtest, "forecast_volatility", side_effect=respond) as fit:
+    with patch.object(backtest_engine, "forecast_volatility", side_effect=respond) as fit:
         answer = market.test(quantity="volatility", **{"methods": ["ewma"], "horizon": 3, "detail": "full", **settings})
     return answer, [call.kwargs for call in fit.call_args_list if call.kwargs["method"] != "adaptive"]
 

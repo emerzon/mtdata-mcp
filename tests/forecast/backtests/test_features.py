@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from mtdata.forecast import backtest
+from mtdata.forecast import backtest_engine
 from mtdata.forecast.methods.classical import NaiveMethod
 from mtdata.forecast.methods.mlforecast import MLFLightGBM
 
@@ -38,7 +38,7 @@ def _changed(section, field, value):
 
 def _run(monkeypatch, *forecasts):
     market = hourly(monkeypatch, 300)
-    with patch.object(backtest, "forecast", side_effect=forecasts):
+    with patch.object(backtest_engine, "forecast", side_effect=forecasts):
         answer = market.test(
             methods=["mlf_lightgbm"], horizon=3, steps=len(forecasts), features=FEATURES, simulate_trades=False,
             detail="full",

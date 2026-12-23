@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
-from mtdata.forecast import backtest, volatility
+from mtdata.forecast import backtest, backtest_engine, volatility
 from mtdata.services.data_service import NoHistory, fetch_history_frame
 from mtdata.utils.time import format_epoch_utc
 from tests.analytics.strategies._broker import (  # noqa: F401
@@ -30,7 +30,7 @@ class Market:
     def __init__(self, monkeypatch, *, spread_bps: Any = 1.0, **bars: pd.DataFrame) -> None:
         self.brokers = {timeframe: Broker(frame, spread_bps) for timeframe, frame in bars.items()}
         self.requests: List[Dict[str, Any]] = []
-        monkeypatch.setattr(backtest, "_fetch_history", self.fetch)
+        monkeypatch.setattr(backtest_engine, "_fetch_history", self.fetch)
         monkeypatch.setattr(volatility, "fetch_history_frame", self.fetch)
 
     def fetch(self, symbol: str, timeframe: str, count: int, as_of: Any = None, **bounds: Any) -> pd.DataFrame:

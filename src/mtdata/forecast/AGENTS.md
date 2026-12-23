@@ -41,7 +41,8 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `volatility_catalog.py` | 307 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 920 | Monte Carlo price simulation |
-| `backtest.py` | 632 | Forecast backtest: request, history, answer. Trading rules are tested in `analytics/strategy_backtest.py` |
+| `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
+| `backtest_engine.py` | 473 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
 | `backtest_runs.py` | 232 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 205 | Errors, comparison with the benchmark, verdicts, recommendation |
