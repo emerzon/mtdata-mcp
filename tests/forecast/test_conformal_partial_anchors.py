@@ -197,8 +197,7 @@ def test_confirmed_interval_does_not_override_failed_history_policy():
 
 
 @pytest.mark.parametrize("top, method", [
-    ({"status": "partial"}, {}), ({"anchor_tests_failed": 1}, {}),
-    ({"anchor_tests_succeeded": 29}, {}), ({}, {"num_tests": 29}),
+    ({"status": "partial"}, {}), ({}, {"num_tests": 29}),
     ({}, {"failed_tests": 1}), ({}, {"successful_tests": 29}), ({}, {"complete_success": False}),
 ])
 def test_complete_looking_paths_cannot_override_failed_anchor_evidence(top, method):
@@ -212,6 +211,31 @@ def test_complete_looking_paths_cannot_override_failed_anchor_evidence(top, meth
     assert result["ci_available"] is False
     assert result["forecast_vs_last_price"]["direction_actionable"] is False
     assert "0 of 30" not in str(result["warnings"])
+
+
+@pytest.mark.parametrize("settings, used", [
+    # Test points that are closer together than the horizon would share bars.
+    ({"horizon": 24}, {"spacing": 24, "end": None}),
+    ({"horizon": 2, "spacing": 10}, {"spacing": 10, "end": None}),
+    ({"horizon": 2, "as_of": "2026-08-01T12:00:00Z"}, {"spacing": 2, "end": "2026-08-01T12:00:00Z"}),
+])
+def test_calibration_tests_the_forecasts_that_ended_before_the_requested_one(settings, used):
+    asked = {}
+
+    def backtest(**kwargs):
+        asked.update(kwargs)
+        path = [100.0] * settings["horizon"]
+        return {"results": {"theta": {"details": [{"forecast": path, "actual": path}]}}}
+
+    result = run_forecast_conformal_intervals(
+        ForecastConformalIntervalsRequest(symbol="EURUSD", steps=1, **settings),
+        backtest_impl=backtest,
+        forecast_impl=lambda **kwargs: {"forecast_price": [100.0] * settings["horizon"]},
+    )
+    assert {"spacing": asked["spacing"], "end": asked.get("end")} == used
+    assert result["conformal"]["calibration_spacing"] == used["spacing"]
+    # Only the errors are needed, not the trades.
+    assert asked["simulate_trades"] is False
 
 
 @pytest.mark.parametrize("count", [True, 30.1, "30.000000000000001", -1])

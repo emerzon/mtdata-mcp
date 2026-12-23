@@ -778,8 +778,8 @@ def test_genetic_search_limits_hints_after_multiple_generations(top_n):
 
 def test_hints_reuse_measured_candidates_and_gate_trading_metrics():
     backtest = {
-        "cost_assumptions": {"complete": False},
-        "results": {"naive": {"success": True, "avg_rmse": .2, "metrics": {"win_rate": .8}}},
+        "results": {"naive": {"success": True, "avg_rmse": .2, "metrics_available": False,
+                              "metrics_reason": "cost_model_unavailable"}},
     }
     with patch("mtdata.forecast.tune._eval_candidate", return_value=(.2, backtest)) as evaluate:
         out = genetic_search_optimize_hints(symbol="X", methods=["naive"], timeframes=["H1"],

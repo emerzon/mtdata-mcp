@@ -1,6 +1,7 @@
 """Performance figures of simulated trades."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from mtdata.analytics.trade_performance import (
@@ -66,6 +67,62 @@ def test_a_compact_answer_leaves_out_figures_from_too_few_trades():
     assert compact["trades_observed"] == 2
     assert compact["metrics_reliability"] == "low"
     assert compact_metrics(None) == {}
+
+
+def test_the_kelly_fraction_weighs_wins_against_losses():
+    metrics = performance_metrics([0.02, -0.01, 0.04, -0.02], "H1", 1, 0.0)
+    assert metrics["win_rate"] == 0.5
+    assert metrics["avg_win_return"] == pytest.approx(0.03)
+    assert metrics["avg_loss_return"] == -metrics["avg_loss_magnitude"] == pytest.approx(-0.015)
+    assert metrics["avg_loss_return_pct"] == pytest.approx(-1.5)
+    assert metrics["avg_win_loss_ratio"] == pytest.approx(2.0)
+    assert metrics["profit_factor"] == pytest.approx(2.0)
+    assert metrics["kelly_fraction"] == pytest.approx(0.25)
+    assert metrics["half_kelly_fraction"] == pytest.approx(0.125)
+
+
+def test_breakeven_trades_lower_the_win_rate_but_are_no_losses():
+    metrics = performance_metrics([0.02, 0, -0.01, 0], "H1", 1, 0.0)
+    assert metrics["breakeven_trades"] == 2
+    assert metrics["win_rate"] == 0.25
+    assert metrics["kelly_fraction"] == pytest.approx(0.25)
+
+
+def test_unusable_returns_are_skipped_and_a_total_loss_stays_a_number():
+    assert performance_metrics([None, np.inf, np.nan], "H1", 1, 0.0)["metrics_reliability"] == "empty"
+    assert performance_metrics([None, np.inf, 0.01], "H1", 1, 0.0)["trades_observed"] == 1
+    ruined = performance_metrics([0.01, -1.5, 0.03, -1.0], "H1", 1, 0.0)
+    assert ruined["avg_return_per_trade"] == pytest.approx(np.mean([0.01, -0.999, 0.03, -0.999]))
+    assert 0.0 <= ruined["max_drawdown"] <= 1.0
+
+
+def test_without_the_account_value_risk_ratios_use_the_closed_trades():
+    returns = np.array([-0.01, -0.02, 0.05, 0.03] * 15)
+    metrics = performance_metrics(returns, "H1", 1, 0.0)
+    yearly = np.sqrt(metrics["trades_per_year"])
+    downside = np.sqrt(np.mean(np.minimum(returns, 0.0) ** 2))
+    assert metrics["sortino_ratio"] == pytest.approx(returns.mean() / downside * yearly)
+    assert metrics["sharpe_ratio"] == pytest.approx(returns.mean() / returns.std(ddof=1) * yearly)
+    # Fewer trades per year make the yearly ratio smaller.
+    rarer = performance_metrics(returns, "H1", 1, 0.0, trade_spacing_bars=4)
+    assert metrics["sharpe_ratio"] / rarer["sharpe_ratio"] == pytest.approx(2.0)
+    assert performance_metrics(returns, "H9", 1, 0.0)["sharpe_ratio"] is None
+
+
+def test_a_year_has_the_bars_that_the_market_really_trades():
+    # A stock that trades for seven hours a day.
+    times = [
+        (day + pd.Timedelta(hours=14 + hour)).timestamp()
+        for day in pd.bdate_range("2025-01-02", periods=40, tz="UTC") for hour in range(7)
+    ]
+    metrics = performance_metrics([0.001, -0.0005] * 20, "H1", 12, 0.0, symbol="AAPL", observed_times=times)
+    assert metrics["bars_per_year"] == 252 * 7
+    assert metrics["trades_per_year"] == pytest.approx(252 * 7 / 12)
+    assert metrics["annualization_basis"] == "252_trading_days_observed_session"
+    whole_period = performance_metrics([0.001] * 40, "H1", 1, 0.0, symbol="EURUSD", evaluation_bars=5_000)
+    assert whole_period["annualization_method"] == "evaluation_duration"
+    assert whole_period["trades_per_year"] == pytest.approx(40 / (5_000 / 6_240))
+    assert whole_period["annual_return"] == pytest.approx(1.001 ** (40 / (5_000 / 6_240)) - 1.0)
 
 
 @pytest.mark.parametrize("value, outcome", [

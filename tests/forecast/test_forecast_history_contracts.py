@@ -4,8 +4,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.core import forecast as forecast_api
-from mtdata.forecast import backtest
 from mtdata.forecast.exceptions import ForecastResultError
 from mtdata.forecast.forecast_engine import _prepare_target_series_context
 from mtdata.forecast.requests import (
@@ -58,67 +56,6 @@ def test_custom_targets_keep_the_bar_clock(values, gap):
         target = prepare()
         assert target.index[-1] == 4
         assert target.iloc[-1] == pytest.approx(np.log(5))
-
-
-def _history(n):
-    close = np.linspace(10, 11, n)
-    start = pd.Timestamp("2024-01-01", tz="UTC").timestamp()
-    return pd.DataFrame({"time": start + np.arange(n) * 3600, "open": close, "close": close})
-
-
-@pytest.mark.parametrize("steps, spacing, lookback, need", [(4, 200, 100, 702), (2, 79, 118, 199)])
-@pytest.mark.parametrize("run", [backtest.execute_forecast_backtest, forecast_api._forecast_backtest_impl])
-def test_rolling_backtest_rejects_incomplete_plan_before_any_fit(
-    monkeypatch, steps, spacing, lookback, need, run,
-):
-    fit = Mock(return_value={"forecast_price": [10, 10]})
-    monkeypatch.setattr(backtest, "forecast", fit)
-    monkeypatch.setattr(backtest, "_fetch_history", lambda *a, **kw: _history(185))
-    kwargs = dict(symbol="EURUSD", steps=steps, spacing=spacing, horizon=2, lookback=lookback, methods=["drift"])
-    failed = run(**kwargs)
-    assert failed["complete_success"] is False
-    assert failed["required_history_bars"] == need
-    assert failed["history_shortfall_bars"] == need - 185
-    fit.assert_not_called()
-    monkeypatch.setattr(backtest, "_fetch_history", lambda *a, **kw: _history(need))
-    result = run(detail="full", **kwargs)
-    assert result["complete_success"] is True
-    assert [d["training_bars_used"] for d in result["results"]["drift"]["details"]] == [lookback] * steps
-
-
-def test_fixed_explicit_anchors_survive_later_evaluation_end(monkeypatch):
-    frame = _history(1100)
-
-    def fetch(symbol, timeframe, need, **kwargs):
-        end = pd.Timestamp(kwargs["end"]).timestamp()
-        return frame[frame.time < end].tail(need).reset_index(drop=True)
-
-    monkeypatch.setattr(backtest, "_fetch_history", fetch)
-    monkeypatch.setattr(backtest, "forecast", Mock(return_value={"forecast_price": [10, 10]}))
-    details = []
-    for end in ("2024-01-04T14:00Z", "2024-02-10T14:00Z"):
-        result = backtest.forecast_backtest(
-            "EURUSD", timeframe="H1", horizon=2, end=end, lookback=60,
-            anchors=["2024-01-03T12:00Z", "2024-01-04T07:00Z"], methods=["naive"], detail="full",
-        )
-        assert result["complete_success"] is True
-        details.append([
-            (row["anchor"], row["training_bars_used"], row["actual"], row["forecast"])
-            for row in result["results"]["naive"]["details"]
-        ])
-    assert details[0] == details[1]
-
-
-def test_explicit_anchor_after_distant_start_is_inside_first_page(monkeypatch):
-    frame = _history(1100)
-    monkeypatch.setattr(backtest, "_fetch_history", lambda s, tf, need, **kw: frame.head(need))
-    monkeypatch.setattr(backtest, "forecast", Mock(return_value={"forecast_price": [10, 10]}))
-    result = backtest.forecast_backtest(
-        "EURUSD", timeframe="H1", horizon=2, start="2024-01-01", lookback=60,
-        anchors=["2024-02-01T12:00Z"], methods=["naive"], detail="full",
-    )
-    assert result["complete_success"] is True
-    assert result["results"]["naive"]["details"][0]["training_bars_used"] == 60
 
 
 @pytest.mark.parametrize("method, lookback, expected", [

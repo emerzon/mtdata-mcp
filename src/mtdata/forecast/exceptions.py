@@ -39,6 +39,14 @@ class ForecastResultError(ForecastError):
     """Raised when a legacy forecast payload encodes an error dict."""
 
 
+class BacktestRefused(ForecastError):
+    """Raised when a backtest cannot run as asked. ``payload`` is the answer for the user."""
+
+    def __init__(self, payload: Dict[str, Any]) -> None:
+        super().__init__(str(payload["error"]))
+        self.payload = {"success": False, **payload}
+
+
 class ModelCompatibilityError(ForecastError):
     """Raised when a requested model ID has a different training identity."""
 

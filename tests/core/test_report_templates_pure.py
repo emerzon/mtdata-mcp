@@ -1060,7 +1060,7 @@ class TestTemplateBasic:
     @patch(f"{_BASIC_MODULE}.pick_best_forecast_method", return_value=None)
     @patch(f"{_BASIC_MODULE}.summarize_barrier_grid")
     @patch(f"{_BASIC_MODULE}.attach_multi_timeframes")
-    def test_basic_backtest_spacing_is_clamped_above_horizon(
+    def test_basic_backtest_lets_the_backtest_choose_its_test_points(
         self, mock_mtf, mock_sum_bar, mock_pick, mock_tail,
         mock_now, mock_raw,
     ):
@@ -1090,9 +1090,15 @@ class TestTemplateBasic:
         from mtdata.core.report_templates.basic import template_basic
 
         _ = template_basic("EURUSD", 12, None, {})
+        assert (backtest_calls[0]["steps"], backtest_calls[0]["spacing"]) == (None, None)
+        # Trades are not part of the report, so they are not simulated.
+        assert backtest_calls[0]["simulate_trades"] is False
 
-        assert backtest_calls[0]["steps"] == 25
-        assert backtest_calls[0]["spacing"] == 13
+        # Test points closer than the horizon would overlap.
+        for spacing, used in ((5, 12), (30, 30)):
+            backtest_calls.clear()
+            template_basic("EURUSD", 12, None, {"backtest_steps": 20, "backtest_spacing": spacing})
+            assert (backtest_calls[0]["steps"], backtest_calls[0]["spacing"]) == (20, used)
 
     @patch(f"{_BASIC_MODULE}._get_raw_result")
     @patch(f"{_BASIC_MODULE}.now_utc_iso", return_value="2024-01-15T00:00:00Z")
@@ -1556,7 +1562,7 @@ class TestTemplateBasic:
             {"methods": "theta"},
         )
 
-        assert not any(name == "forecast_backtest_run" for name, _kwargs in called)
+        assert not any(name == "forecast_backtest" for name, _kwargs in called)
         assert report["sections"]["backtest"]["reason"] == "single_method_direct_forecast"
         assert report["sections"]["forecast"]["method"] == "theta"
         forecast_call = next(kwargs for name, kwargs in called if name == "forecast_generate")

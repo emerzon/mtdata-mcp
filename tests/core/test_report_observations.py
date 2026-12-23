@@ -83,7 +83,7 @@ def test_unobserved_directional_accuracy_cannot_win_a_tie_or_meet_a_threshold(ac
 
 def _basic_report(monkeypatch, methods, results):
     def fake_call(func, **kwargs):
-        if func.__name__ == "forecast_backtest_run":
+        if func.__name__ == "forecast_backtest":
             return {"results": results}
         if func.__name__ == "forecast_generate":
             return {"forecast_price": [1, 2], "method": kwargs["method"]}

@@ -342,7 +342,7 @@ def test_template_basic_forwards_context_indicators_param() -> None:
             }
         if func_name == "forecast_generate":
             return {"forecast_price": [1.1070], "trend": "up"}
-        if func_name == "forecast_backtest_run":
+        if func_name == "forecast_backtest":
             return {"results": {}}
         if func_name == "forecast_barrier_optimize":
             return {"error": "barrier skipped"}

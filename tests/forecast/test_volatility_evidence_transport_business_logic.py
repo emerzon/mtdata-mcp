@@ -13,7 +13,6 @@ import pytest
 
 from mtdata.core.output_serialization import sanitize_json
 from mtdata.forecast import volatility as vol
-from mtdata.forecast.backtest import forecast_backtest
 from mtdata.forecast.volatility_evidence import (
     VOLATILITY_DIGEST_ALGORITHM,
     VOLATILITY_DIGEST_ENCODING,
@@ -185,56 +184,6 @@ def test_direct_nonfull_output_omits_full_only_attestation(detail: str) -> None:
         "params_used",
     ):
         assert key not in result
-
-
-@pytest.mark.parametrize("detail", ["compact", "standard", "summary"])
-def test_backtest_nonfull_output_omits_full_only_attestation(detail: str) -> None:
-    frame = _h1_frame(70)
-    anchor = (
-        datetime.fromtimestamp(
-            float(frame["time"].iloc[60]),
-            tz=timezone.utc,
-        )
-        .isoformat(timespec="seconds")
-        .replace("+00:00", "Z")
-    )
-    forecast = {
-        "success": True,
-        "volatility_horizon": 0.02,
-        "params_used": {"lookback": 60},
-        "denoise_used": {"method": "ema"},
-        "denoise_application": {"status": "applied"},
-        "input_evidence": {"source": {"row_count": 60}},
-        "fit_diagnostics": {"converged": True},
-    }
-    with (
-        patch(
-            "mtdata.forecast.backtest._fetch_history",
-            return_value=frame,
-        ),
-        patch(
-            "mtdata.forecast.backtest.forecast_volatility",
-            return_value=forecast,
-        ),
-    ):
-        result = forecast_backtest(
-            symbol="BTCUSD",
-            timeframe="H1",
-            horizon=3,
-            methods=["garch"],
-            anchors=[anchor],
-            quantity="volatility",
-            detail=detail,  # type: ignore[arg-type]
-        )
-    row = result["results"]["garch"]["details"][0]
-    for key in (
-        "input_evidence",
-        "fit_diagnostics",
-        "denoise_used",
-        "denoise_application",
-        "params_used",
-    ):
-        assert key not in row
 
 
 def test_denoised_har_readiness_failure_preserves_full_attestation() -> None:

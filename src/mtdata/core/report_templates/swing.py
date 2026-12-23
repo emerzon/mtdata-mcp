@@ -14,8 +14,6 @@ def template_swing(
     p = merge_params(params, {
         'context_limit': 400,
         'context_tail': 80,
-        'backtest_steps': 40,
-        'backtest_spacing': 20,
         'backtest_rmse_tolerance': 0.05,
         'patterns_limit': 250,
         'patterns_mode': 'classic',

@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-from mtdata.forecast.use_cases.backtest import (
-    _compact_backtest_result,
-    run_forecast_backtest,
-    run_strategy_backtest,
-)
 from mtdata.forecast.use_cases.barriers import (
     run_forecast_barrier_optimize,
     run_forecast_barrier_prob,
@@ -44,7 +39,6 @@ from mtdata.forecast.use_cases.tune import (
 )
 
 __all__ = [
-    "run_forecast_backtest",
     "run_forecast_barrier_optimize",
     "run_forecast_barrier_prob",
     "run_forecast_conformal_intervals",
@@ -53,12 +47,10 @@ __all__ = [
     "run_forecast_tune_genetic",
     "run_forecast_tune_optuna",
     "run_forecast_volatility_estimate",
-    "run_strategy_backtest",
     "_annotate_barrier_prob_context",
     "_apply_barrier_prob_detail",
     "_apply_conformal_intervals_detail",
     "_apply_forecast_generate_detail",
-    "_compact_backtest_result",
     "_discover_sktime_forecasters",
     "_forecast_anchor_freshness",
     "_forecast_generate_volatility_rows",

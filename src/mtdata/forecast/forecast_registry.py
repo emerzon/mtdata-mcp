@@ -19,6 +19,13 @@ QUICK_METHODS = frozenset(
     {"naive", "drift", "seasonal_naive", "fourier_ols", "theta", "ses", "holt", "mc_gbm"}
 )
 
+# Methods that need about half a second or more per forecast, or load a large
+# model first.
+_SLOW_METHODS = frozenset(
+    {"sarima", "sf_autoarima", "sf_autotbats", "statsforecast", "mlforecast", "mlf_rf", "sktime"}
+)
+_SLOW_CATEGORIES = frozenset({"neural", "pretrained"})
+
 
 class ForecastRegistry:
     """Registry for forecasting methods."""
@@ -379,10 +386,19 @@ def _ensure_registry_loaded() -> None:
         _LOADED_FORECAST_METHOD_MODULES.add(module_name)
 
 
+def is_slow_method(method: str) -> bool:
+    """Whether dozens of past forecasts with a method would take minutes."""
+    try:
+        return method in _SLOW_METHODS or ForecastRegistry.get(method).category in _SLOW_CATEGORIES
+    except ValueError:
+        return False
+
+
 __all__ = [
     "QUICK_METHODS",
     'ForecastRegistry',
     'get_available_forecast_methods',
     'get_forecast_methods_data',
     'get_forecast_method_availability_snapshot',
+    'is_slow_method',
 ]

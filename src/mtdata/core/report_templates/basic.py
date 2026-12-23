@@ -416,11 +416,9 @@ def template_basic(  # noqa: C901
         }
 
     # Backtest select best
-    steps = int(p.get('backtest_steps', 25))
-    requested_spacing = int(p.get('backtest_spacing', 10))
-    spacing = requested_spacing
-    if steps > 1 and spacing <= int(horizon):
-        spacing = int(horizon) + 1
+    steps, spacing = p.get('backtest_steps'), p.get('backtest_spacing')
+    if spacing is not None:
+        spacing = max(int(spacing), int(horizon))
     try:
         rmse_tol = float(p.get('backtest_rmse_tolerance', 0.05))
     except Exception:
@@ -435,9 +433,8 @@ def template_basic(  # noqa: C901
             min_dir_acc = None
         else:
             min_dir_acc = max(0.0, min(1.0, float(min_dir_acc)))
-    from ..forecast import forecast_backtest_run
-    methods = p.get('methods')
-    requested_methods = normalize_report_methods(methods)
+    from ...forecast.backtest import forecast_backtest
+    requested_methods = normalize_report_methods(p.get('methods'))
     single_method = requested_methods[0] if len(requested_methods) == 1 else None
     skip_backtest = bool(single_method) and min_dir_acc is None and report_section_enabled(p, 'forecast')
     bt = (
@@ -448,7 +445,7 @@ def template_basic(  # noqa: C901
         }
         if skip_backtest and report_section_enabled(p, 'backtest')
         else _get_raw_result(
-            forecast_backtest_run,
+            forecast_backtest,
             symbol=symbol,
             timeframe=tf,
             horizon=int(horizon),
@@ -456,8 +453,9 @@ def template_basic(  # noqa: C901
             spacing=spacing,
             start=start,
             end=end,
-            methods=methods,
+            methods=requested_methods or None,
             denoise=denoise,
+            simulate_trades=False,
             detail='full',
         )
         if report_section_enabled(p, 'backtest')
@@ -479,8 +477,20 @@ def template_basic(  # noqa: C901
         except Exception:
             pass
         topk = int(p.get('backtest_top_k', 3))
-        sec_bt = {'ranking': ranking[:max(1, topk)], 'horizon': int(horizon), 'steps': steps, 'spacing': spacing}
-        criteria_notes = 'Choose lowest RMSE; when methods are within tolerance of best RMSE, prefer higher directional accuracy.'
+        plan = bt.get('backtest_plan') or {}
+        sec_bt = {
+            'ranking': ranking[:max(1, topk)],
+            'horizon': int(horizon),
+            'steps': plan.get('steps'),
+            'spacing': plan.get('spacing_bars'),
+        }
+        for key in ('recommendation', 'benchmark'):
+            if bt.get(key):
+                sec_bt[key] = bt[key]
+        criteria_notes = (
+            'Choose the method that was reliably better than the benchmark. If there is none, choose the '
+            'lowest RMSE; when methods are within tolerance of best RMSE, prefer higher directional accuracy.'
+        )
         if min_dir_acc is not None:
             criteria_notes += f' Require directional accuracy >= {min_dir_acc:.2f}.'
         sec_bt['selection_criteria'] = {
@@ -627,6 +637,9 @@ def template_basic(  # noqa: C901
                 report['fallback_method'] = selected_method
             if fallback_notes:
                 report['sections']['forecast']['selection_warnings'] = fallback_notes
+            recommendation = bt.get('recommendation') or {}
+            if recommendation.get('beats_benchmark') is False:
+                report['sections']['forecast']['evidence_note'] = recommendation['explanation']
 
         best_method_payload: Dict[str, Any] = {
             'method': selected_method if selected_forecast is not None else best_name,

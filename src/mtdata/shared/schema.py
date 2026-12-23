@@ -253,8 +253,8 @@ PARAM_HINTS = {
         "Forecast horizon in bars, counted from the open of the current forming "
         "bar unless --as-of or a historical range is set."
     ),
-    "steps": "Number of backtest anchors or steps to run.",
-    "spacing": "Spacing between backtest anchors (in bars).",
+    "steps": "Number of past points in time to test.",
+    "spacing": "Bars from one test point to the next.",
     "methods": "One or more method names (comma-separated or space-separated).",
     "timeframes": "One or more MT5 timeframes to evaluate.",
     "alpha": "Alpha parameter for the selected method.",
@@ -455,7 +455,7 @@ PARAM_HINTS = {
     "crossover_rate": "Genetic crossover probability (0-1).",
     "mutation_rate": "Genetic mutation probability (0-1).",
     "seed": "Random seed for reproducibility.",
-    "trade_threshold": "Trade threshold for backtests.",
+    "trade_threshold": "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
     "slippage_bps": "Slippage in basis points per fill, charged on entry and exit.",
     "objective": "Optimization objective.",
     "return_grid": "Include full grid results in output.",

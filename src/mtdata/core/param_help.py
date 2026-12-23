@@ -17,12 +17,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "--wait false is rejected there. The flag only applies in interactive "
         "shell, MCP, and Web API sessions (those default: false)."
     ),
-    ("forecast_backtest_run", "slippage_bps"): (
-        "Per-side slippage in basis points (1 bp = 0.01%). Simulated trades "
-        "enter at the next bar's open and exit at the first close that reaches "
-        "the terminal forecast, otherwise at the horizon. There is no stop-loss; "
-        "compact results include execution_policy."
-    ),
     ("forecast_tune_optuna", "n_trials"): (
         "Optuna trial count. Each trial runs --steps rolling backtests; the "
         "defaults evaluate 40*5=200 rolling backtests."
@@ -381,29 +375,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_generate", "lookback"): (
         "Historical bars to train on. Omit for the method default "
         "(native theta/fourier_ols: 300 bars)."
-    ),
-    ("forecast_backtest_run", "lookback"): (
-        "Training bars per anchor; omit for an expanding window or pass N for a "
-        "fixed window. HAR-RV rejects lookback; use params.days and optionally "
-        "params.rv_timeframe."
-    ),
-    ("forecast_backtest_run", "horizon"): (
-        "Bars forecast after each backtest anchor. In rolling mode, --spacing "
-        "must be at least horizon when --steps is greater than 1."
-    ),
-    ("forecast_backtest_run", "steps"): (
-        "Number of rolling-origin anchors when --anchors is omitted. This value "
-        "does not select, truncate, or otherwise alter explicit anchors."
-    ),
-    ("forecast_backtest_run", "spacing"): (
-        "Bars between rolling-origin anchors when --anchors is omitted. This "
-        "value does not select or alter explicit anchors."
-    ),
-    ("forecast_backtest_run", "anchors"): (
-        "Optional explicit backtest anchors (1-200) in strictly increasing UTC "
-        "ISO order. Pass multiple values or a JSON array; values normalize to "
-        "second-precision ...Z form. When set, --steps and --spacing remain "
-        "rolling-mode settings and do not select or alter these anchors."
     ),
     ("forecast_train", "lookback"): (
         "Historical bars to train on. Omit for the method default "

@@ -14,8 +14,6 @@ def template_position(
     p = merge_params(params, {
         'context_limit': 500,
         'context_tail': 120,
-        'backtest_steps': 50,
-        'backtest_spacing': 30,
         'backtest_rmse_tolerance': 0.05,
         'patterns_limit': 300,
         'patterns_mode': 'classic',

@@ -14,8 +14,6 @@ def template_intraday(
     p = merge_params(params, {
         'context_limit': 300,
         'context_tail': 50,
-        'backtest_steps': 25,
-        'backtest_spacing': 10,
         'backtest_rmse_tolerance': 0.05,
         'patterns_limit': 150,
         'patterns_mode': 'candlestick',

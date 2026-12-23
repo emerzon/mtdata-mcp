@@ -180,7 +180,7 @@ class TrainingExecutionContext:
     exog_used: Optional[np.ndarray]
 
 
-def _feature_method_capability_error(
+def feature_capability_error(
     methods: List[str],
     *,
     features: Optional[Dict[str, Any]],
@@ -757,12 +757,8 @@ def build_training_context(
     dimred_error = _forecast_dimred_method_error(dimred_method)
     if dimred_error is not None:
         raise ValueError(str(dimred_error["error"]))
-    feature_capability_error = _feature_method_capability_error(
-        [method_l],
-        features=features,
-    )
-    if feature_capability_error is not None:
-        raise ValueError(str(feature_capability_error["error"]))
+    if feature_error := feature_capability_error([method_l], features=features):
+        raise ValueError(str(feature_error["error"]))
 
     p = _parse_kv_or_json(params)
     if method_l == "analog":
@@ -2227,12 +2223,8 @@ def forecast_engine(  # noqa: C901
         dimred_error = _forecast_dimred_method_error(dimred_method)
         if dimred_error is not None:
             return dimred_error
-        feature_capability_error = _feature_method_capability_error(
-            [method_l],
-            features=features,
-        )
-        if feature_capability_error is not None:
-            return feature_capability_error
+        if feature_error := feature_capability_error([method_l], features=features):
+            return feature_error
 
         # Parse method params
         p = _parse_kv_or_json(params)

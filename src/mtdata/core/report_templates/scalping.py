@@ -21,8 +21,6 @@ def template_scalping(
     p = merge_params(params, {
         'context_limit': 250,
         'context_tail': 40,
-        'backtest_steps': 6,
-        'backtest_spacing': 6,
         'backtest_rmse_tolerance': 0.10,
         'patterns_limit': 120,
         'patterns_mode': 'candlestick',

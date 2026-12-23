@@ -7,7 +7,7 @@ from fractions import Fraction
 from typing import Any, Dict, List, Optional
 
 from mtdata.forecast.backtest import (
-    execute_forecast_backtest as _forecast_backtest_impl,
+    forecast_backtest as _forecast_backtest_impl,
 )
 from mtdata.forecast.capabilities import resolve_capability_request
 from mtdata.forecast.exceptions import ForecastError, raise_if_error_result
@@ -645,17 +645,22 @@ def run_forecast_conformal_intervals(
     )
     try:
         window = _conformal_window(request, method)
+        spacing = int(request.spacing or request.horizon)
+        test_period = {key: value for key, value in window.items() if key != "as_of"}
+        if "as_of" in window:
+            test_period["end"] = window["as_of"]
         # 1) Rolling backtest to collect residuals.
         bt = raise_if_error_result(backtest_impl(
             symbol=request.symbol,
             timeframe=request.timeframe,
             horizon=int(request.horizon),
             steps=int(request.steps),
-            spacing=int(request.spacing),
-            **window,
+            spacing=spacing,
+            **test_period,
             methods=[method],
             denoise=request.denoise,
             params_per_method={method: dict(request.params or {})},
+            simulate_trades=False,
             detail="full",
         ))
         results = bt.get("results") if isinstance(bt, dict) else None
@@ -669,7 +674,6 @@ def run_forecast_conformal_intervals(
         fh = int(request.horizon)
         details = res["details"]
         declared = _declared_anchor_count(res, "num_tests", len(details))
-        planned = _declared_anchor_count(bt, "anchor_tests_planned", declared)
         (
             errs,
             calibration_anchor_tests_planned,
@@ -679,16 +683,14 @@ def run_forecast_conformal_intervals(
             details,
             horizon=fh,
             requested_steps=int(request.steps),
-            declared_tests=max(declared, planned),
+            declared_tests=declared,
         )
         calibration_complete = (
             calibration_anchor_tests_failed == 0
-            and calibration_anchor_tests_succeeded == request.steps == declared == planned
+            and calibration_anchor_tests_succeeded == request.steps == declared
             and has_complete_forecast_backtest_coverage(bt)
             and has_complete_forecast_backtest_coverage(res)
             and _declared_anchor_count(res, "successful_tests", declared) == declared
-            and _declared_anchor_count(bt, "anchor_tests_succeeded", planned) == planned
-            and _declared_anchor_count(bt, "anchor_tests_failed", 0) == 0
         )
         required_points = required_calibration_points(request.ci_alpha)
         import numpy as _np
@@ -762,7 +764,7 @@ def run_forecast_conformal_intervals(
             "ci_alpha": float(request.ci_alpha),
             "calibration_steps": int(request.steps),
             "training_lookback_bars": window["lookback"],
-            "calibration_spacing": int(request.spacing),
+            "calibration_spacing": spacing,
             "calibration_anchor_tests_planned": calibration_anchor_tests_planned,
             "calibration_anchor_tests_succeeded": calibration_anchor_tests_succeeded,
             "calibration_anchor_tests_failed": calibration_anchor_tests_failed,

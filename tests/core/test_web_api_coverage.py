@@ -86,9 +86,9 @@ class TestPydanticModels:
 
     def test_backtest_body_defaults(self):
         body = BacktestBody(symbol="EURUSD")
-        assert body.steps == 5
-        assert body.spacing == 20
-        assert body.slippage_bps == 0.0
+        # Omitted settings are chosen by the backtest.
+        assert (body.steps, body.spacing, body.lookback, body.methods) == (None, None, None, None)
+        assert body.slippage_bps == 0.2
         assert body.trade_threshold == 0.0
 
     def test_forecast_price_body_custom(self):

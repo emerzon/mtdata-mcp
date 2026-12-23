@@ -469,18 +469,10 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
         )
 
     if operation == "forecast_backtest_run":
-        request = ForecastBacktestRequest(**payload)
-        return run_forecast_backtest(
-            request,
-            backtest_impl=_forecast_backtest_impl,
-        )
+        return run_forecast_backtest(ForecastBacktestRequest(**payload))
 
     if operation == "strategy_backtest":
-        request = StrategyBacktestRequest(**payload)
-        return run_strategy_backtest(
-            request,
-            strategy_backtest_impl=_strategy_backtest_impl,
-        )
+        return _strategy_backtest_impl(StrategyBacktestRequest(**payload))
 
     if operation == "forecast_volatility_estimate":
         request = ForecastVolatilityEstimateRequest(**payload)
@@ -708,10 +700,11 @@ def _forecast_impl(**kwargs):
 
 
 def _forecast_backtest_impl(**kwargs):
-    module = _forecast_backtest_module()
-    # Backtest domain failures carry per-method diagnostics in their result
-    # payload. Preserve that structured contract at public boundaries.
-    return module.forecast_backtest(require_full_schedule=True, **kwargs)
+    return _forecast_backtest_module().forecast_backtest(**kwargs)
+
+
+def run_forecast_backtest(request):
+    return _forecast_backtest_module().run_forecast_backtest(request)
 
 
 def _strategy_backtest_impl(request):
@@ -801,14 +794,6 @@ def _resolve_sktime_forecaster(*args, **kwargs):
 
 def run_forecast_generate(*args, **kwargs):
     return _forecast_use_cases_module().run_forecast_generate(*args, **kwargs)
-
-
-def run_forecast_backtest(*args, **kwargs):
-    return _forecast_use_cases_module().run_forecast_backtest(*args, **kwargs)
-
-
-def run_strategy_backtest(*args, **kwargs):
-    return _forecast_use_cases_module().run_strategy_backtest(*args, **kwargs)
 
 
 def run_forecast_conformal_intervals(*args, **kwargs):
@@ -1012,13 +997,13 @@ def forecast_list_library_models(
 
 @mcp.tool()
 def forecast_backtest_run(request: ForecastBacktestRequest) -> Dict[str, Any]:
-    """Rolling-origin backtest over historical anchors using the forecast tool."""
-    def _execute() -> Dict[str, Any]:
-        return run_forecast_backtest(
-            request,
-            backtest_impl=_forecast_backtest_impl,
-        )
+    """Test forecast methods on past bars: their errors, and whether trading on them would have paid.
 
+    Every method forecasts from the same past points in time and is compared with
+    the simplest forecast, that the price stays where it is. The recommendation
+    names a method only if it was better than chance explains. Trades are charged
+    the broker's real costs.
+    """
     return _run_forecast_operation(
         "forecast_backtest_run",
         symbol=request.symbol,
@@ -1027,19 +1012,13 @@ def forecast_backtest_run(request: ForecastBacktestRequest) -> Dict[str, Any]:
         detail=request.detail,
         require_connection=True,
         process_payload=_model_payload(request),
-        func=_execute,
+        func=lambda: run_forecast_backtest(request),
     )
 
 
 @mcp.tool()
 def strategy_backtest(request: StrategyBacktestRequest) -> Dict[str, Any]:
     """Backtest a moving-average or RSI strategy on past bars at the broker's real trading costs."""
-    def _execute() -> Dict[str, Any]:
-        return run_strategy_backtest(
-            request,
-            strategy_backtest_impl=_strategy_backtest_impl,
-        )
-
     return _run_forecast_operation(
         "strategy_backtest",
         symbol=request.symbol,
@@ -1047,7 +1026,7 @@ def strategy_backtest(request: StrategyBacktestRequest) -> Dict[str, Any]:
         strategy=request.strategy,
         require_connection=True,
         process_payload=_model_payload(request),
-        func=_execute,
+        func=lambda: _strategy_backtest_impl(request),
     )
 
 

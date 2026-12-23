@@ -5,7 +5,6 @@ import logging
 import time
 from typing import Any, Dict, Iterable, List, Optional
 
-from mtdata.forecast.backtest import forecast_cost_assumptions
 from mtdata.forecast.forecast_methods import get_forecast_method_names
 from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.forecast_validation import (
@@ -192,6 +191,42 @@ def _validate_tuning_costs(request: Any) -> Optional[Dict[str, Any]]:
             "want a zero-cost assumption."
         ),
     }
+
+
+def forecast_cost_assumptions(
+    *,
+    slippage_bps: float = 0.0,
+    spread_bps: Optional[float] = None,
+    commission_bps_per_side: Optional[float] = None,
+    trade_threshold: Optional[float] = None,
+) -> Dict[str, Any]:
+    spread_modeled = spread_bps is not None
+    commission_modeled = commission_bps_per_side is not None
+    complete = spread_modeled and commission_modeled
+    if complete:
+        score_basis = "net_of_configured_costs"
+    elif spread_modeled or commission_modeled:
+        score_basis = "net_of_partial_costs"
+    elif float(slippage_bps or 0.0) > 0.0:
+        score_basis = "net_of_configured_slippage"
+    else:
+        score_basis = "gross_before_execution_costs"
+    out: Dict[str, Any] = {
+        "score_basis": score_basis,
+        "slippage_bps_per_side": float(slippage_bps or 0.0),
+        "spread_bps_round_trip": float(spread_bps) if spread_modeled else None,
+        "commission_bps_per_side": (
+            float(commission_bps_per_side) if commission_modeled else None
+        ),
+        "spread_and_commission": (
+            "modeled" if complete else "partially_modeled"
+            if spread_modeled or commission_modeled else "not_modeled"
+        ),
+        "complete": complete,
+    }
+    if trade_threshold is not None:
+        out["trade_threshold"] = float(trade_threshold)
+    return out
 
 
 def _attach_tuning_assumptions(

@@ -113,6 +113,14 @@ def test_check_requirements_marks_chronos_unavailable_on_runtime_mismatch(monkey
     assert reqs == ["chronos", "torch", "chronos-forecasting>=2.0.0"]
 
 
+@pytest.mark.parametrize("method, slow", [
+    ("theta", False), ("mlf_lightgbm", False), ("sarima", True), ("sf_autoarima", True), ("chronos2", True),
+    ("nonsense", False),
+])
+def test_methods_that_take_long_per_forecast_are_known(method, slow):
+    assert fr.is_slow_method(method) is slow
+
+
 def test_registry_get_method_info_loads_methods_on_demand():
     info = fr.ForecastRegistry.get_method_info("mlf_lightgbm")
 

@@ -59,9 +59,9 @@ MAX_BACKTEST_SPACING = 10_000
 MAX_BACKTEST_ANCHORS = 200
 
 
-def _validate_backtest_spacing(*, steps: int, spacing: int, horizon: int) -> None:
-    """Reject overlapping rolling validation windows before work begins."""
-    if steps > 1 and spacing < horizon:
+def validate_backtest_spacing(*, steps: Optional[int], spacing: Optional[int], horizon: int) -> None:
+    """Reject test points whose forecasts would overlap. None stands for an automatic value."""
+    if steps != 1 and spacing is not None and spacing < horizon:
         raise ValueError(
             "spacing must be greater than or equal to horizon when steps > 1 "
             f"(got spacing={spacing}, horizon={horizon}); try "
@@ -395,49 +395,33 @@ class ForecastGenerateRequest(_PublicForecastRequest):
 
 
 class _RollingWindowForecastRequest(_PublicForecastRequest):
-    steps: int
-    spacing: int
+    steps: Optional[int]
+    spacing: Optional[int]
     horizon: int
 
     @model_validator(mode="after")
     def _validate_rolling_spacing(self) -> "_RollingWindowForecastRequest":
         if getattr(self, "anchors", None) is None:
-            _validate_backtest_spacing(
-                steps=int(self.steps),
-                spacing=int(self.spacing),
-                horizon=int(self.horizon),
-            )
+            validate_backtest_spacing(steps=self.steps, spacing=self.spacing, horizon=self.horizon)
         return self
 
 
 class ForecastBacktestRequest(_RollingWindowForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(
-        12,
-        ge=1,
-        le=MAX_FORECAST_HORIZON,
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Bars that each forecast covers.")
+    steps: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_STEPS)]] = Field(
+        None,
         description=(
-            "Bars forecast after each backtest anchor. In rolling mode, spacing "
-            "must be at least this value when steps > 1."
+            "Number of past points in time to forecast from. Omit it for 50, or 10 if a method is "
+            "slow. Results from fewer than 50 are mostly luck."
         ),
     )
-    steps: int = Field(
-        5,
-        ge=1,
-        le=MAX_BACKTEST_STEPS,
+    spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
+        None,
         description=(
-            "Number of rolling-origin backtest anchors when anchors is omitted; "
-            "when greater than 1, spacing must be at least horizon."
-        ),
-    )
-    spacing: int = Field(
-        20,
-        ge=1,
-        le=MAX_BACKTEST_SPACING,
-        description=(
-            "Spacing in bars between rolling anchors when anchors is omitted; "
-            "must be greater than or equal to horizon when steps > 1."
+            "Bars from one test point to the next, at least horizon. Omit it to start each test "
+            "where the one before it ended, or to spread them over the whole period after start."
         ),
     )
     anchors: Optional[List[str]] = Field(
@@ -445,60 +429,51 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
         min_length=1,
         max_length=MAX_BACKTEST_ANCHORS,
         description=(
-            "Optional explicit backtest anchors (1-200), supplied in strictly "
-            "increasing order as timezone-aware UTC ISO timestamps. Values are "
-            "normalized to second-precision ...Z form. When provided, steps and "
-            "spacing are rolling-mode settings and do not select or alter anchors."
+            "Exact test points (1-200) in place of steps, spacing and start, oldest first: the UTC "
+            "opening time of the last bar that each forecast may see, such as 2026-03-02T10:00:00Z."
         ),
     )
-    start: Optional[str] = None
-    end: Optional[str] = None
+    start: Optional[str] = Field(
+        None,
+        description="First bar to forecast (UTC). The history that the methods learn from lies before it.",
+    )
+    end: Optional[str] = Field(None, description="End of the test period (UTC).")
     lookback: Optional[int] = Field(
         None,
         ge=1,
         description=(
-            "Requested-timeframe training bars available at each anchor. When "
-            "omitted, each origin trains on all available history up to that "
-            "anchor (expanding window). When set, validation uses a fixed "
-            "rolling window matching forecast_generate lookback. Specialized "
-            "volatility methods may define another fit window: HAR-RV rejects "
-            "lookback and uses params.days plus params.rv_timeframe instead."
+            "Bars that each forecast learns from. Omit it for the history that a live forecast with "
+            "the method would use. HAR-RV takes params.days instead."
         ),
     )
     methods: Optional[List[str]] = Field(
         None,
         description=(
-            "Forecast methods to compare. When omitted, price/return backtests use "
-            "the bounded baseline set [naive, drift, theta], while volatility "
-            "backtests use [adaptive, ewma]. Pass larger, neural, or foundation "
-            "method sweeps explicitly; they may run many fits, initialize large "
-            "models, or download model assets."
+            "Methods to compare. Omit it for drift, theta and ses (price), theta and ses (return), or "
+            "adaptive and ewma (volatility). The simplest forecast is always tested as benchmark."
         ),
     )
-    params_per_method: Optional[Dict[str, Any]] = None
+    params_per_method: Optional[Dict[str, Dict[str, Any]]] = Field(
+        None,
+        description=(
+            'Settings of single methods as {method: {name: value}}, such as {"theta": {"seasonality": 24}}. '
+            "They replace the same settings in params."
+        ),
+    )
     quantity: Literal["price", "return", "volatility"] = "price"
     denoise: DenoiseSpecInput = None
-    params: Optional[Dict[str, Any]] = None
+    params: Optional[Dict[str, Any]] = Field(None, description="Settings for all methods, as JSON or k=v pairs.")
     features: Optional[Dict[str, Any]] = None
     dimred: Optional[DimensionalityReductionSpec] = None
-    slippage_bps: FiniteFloat = Field(0.0, ge=0.0)
-    spread_bps: Optional[float] = Field(
-        None,
+    spread_bps: SpreadBps = None
+    slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
+    commission_bps_per_side: CommissionBps = None
+    include_financing: IncludeFinancing = True
+    trade_threshold: float = Field(
+        0.0,
         ge=0.0,
-        description=(
-            "Explicit round-trip spread in basis points deducted from every "
-            "simulated trade. Omit to leave spread unmodeled."
-        ),
+        description="Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
     )
-    commission_bps_per_side: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Explicit commission in basis points per side, deducted twice per "
-            "simulated round-trip. Omit to leave commission unmodeled."
-        ),
-    )
-    trade_threshold: float = Field(0.0, ge=0.0)
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
@@ -590,7 +565,9 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
         le=MAX_BACKTEST_STEPS,
         description="Number of rolling-origin calibration anchors; default 50 for stabler interval quantiles.",
     )
-    spacing: int = Field(20, ge=1, le=MAX_BACKTEST_SPACING, description="Bars between consecutive calibration anchors.")
+    spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
+        None, description="Bars between consecutive calibration anchors, at least horizon. Omit it for horizon."
+    )
     ci_alpha: float = Field(
         0.05,
         gt=0.0,
@@ -764,7 +741,7 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
 
     @model_validator(mode="after")
     def _validate_experiment(self) -> "ForecastBarrierBacktestRequest":
-        _validate_backtest_spacing(steps=self.steps, spacing=self.spacing or self.horizon, horizon=self.horizon)
+        validate_backtest_spacing(steps=self.steps, spacing=self.spacing, horizon=self.horizon)
         unknown = self.params.keys() - BARRIER_METHOD_SIM_PARAM_KEYS[self.method]
         if unknown:
             raise ValueError(f"Unknown params for {self.method}: {sorted(unknown)}")

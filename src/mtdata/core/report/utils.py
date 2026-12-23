@@ -580,6 +580,9 @@ def pick_best_forecast_method(
         entries.append((method, metrics["avg_rmse"], da, metrics["successful_tests"] or 0))
     if not entries:
         return None
+    recommendation = bt.get("recommendation") or {}
+    if recommendation.get("beats_benchmark") and recommendation["method"] in {row[0] for row in entries}:
+        return recommendation["method"], results[recommendation["method"]]
     limit = min(row[1] for row in entries) * (1.0 + tol)
     chosen = min(
         (row for row in entries if row[1] <= limit),

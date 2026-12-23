@@ -10,8 +10,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..utils.coercion import coerce_finite_float, exact_integer
 from ..utils.security import redact_url_credentials
-from .backtest import _backtest_units
 from .backtest import forecast_backtest as _forecast_backtest
+from .backtest_scores import backtest_units
 from .tuning_contract import (
     DEFAULT_FITNESS_WEIGHTS,
     FITNESS_COMPONENTS,
@@ -34,7 +34,7 @@ _NOISY_FORECAST_TUNE_LOGGERS = (
 
 
 def _tuning_units(metric: Any, quantity: Any) -> Dict[str, str]:
-    units = _backtest_units(str(quantity or "price"))
+    units = backtest_units(str(quantity or "price"))
     metric_key = str(metric or "").strip()
     metric_unit = units.get(metric_key, "dimensionless")
     units["best_score"] = metric_unit
@@ -51,20 +51,13 @@ def _copy_best_backtest_provenance(
     window = best_result.get("analysis_time_window")
     if isinstance(window, dict) and window:
         payload["analysis_time_window"] = dict(window)
-    plan = best_result.get("backtest_plan")
-    if not isinstance(plan, dict):
-        return
-    if plan.get("model_lookback_bars") is not None:
-        payload["model_lookback_bars"] = plan.get("model_lookback_bars")
-    if plan.get("history_bars_used") is not None:
-        payload["history_bars_used"] = plan.get("history_bars_used")
 
 
 def _optimization_fitness_unit(metric: Any) -> str:
     metric_key = str(metric or "").strip()
     if metric_key == "composite":
         return "dimensionless"
-    return _backtest_units("price").get(metric_key, "dimensionless")
+    return backtest_units("price").get(metric_key, "dimensionless")
 
 
 def _suppress_noisy_forecast_tune_loggers() -> None:
@@ -105,11 +98,6 @@ def _extract_method_backtest_metrics(
     for key in TRADING_TUNING_METRICS | {"avg_directional_accuracy", "avg_rmse", "avg_mae"}:
         if key in merged:
             merged[key] = _finite_metric(merged, key)
-    costs = backtest_res.get("cost_assumptions")
-    if isinstance(costs, dict) and costs.get("complete") is not True:
-        for key in TRADING_TUNING_METRICS:
-            merged.pop(key, None)
-        merged.update(metrics_available=False, metrics_reason="spread_and_commission_not_modeled")
     return merged
 
 
@@ -519,9 +507,8 @@ def _eval_candidate(
         steps=int(steps),
         spacing=int(spacing),
         quantity=str(quantity),
-        as_of=as_of,
         start=start,
-        end=end,
+        end=end or as_of,
         lookback=lookback,
         methods=[sel_method],
         params_per_method={sel_method: cand_only},

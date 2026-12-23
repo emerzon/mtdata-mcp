@@ -1,0 +1,162 @@
+"""Which past bars a backtest forecasts from."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mtdata.forecast.backtest_anchors import (
+    find_explicit_anchors,
+    read_explicit_anchors,
+    rolling_anchors,
+)
+from mtdata.forecast.exceptions import BacktestRefused
+
+from ._market import HOUR, MONDAY, at
+
+HOURS = MONDAY + HOUR * np.arange(120, dtype=float)
+
+
+def _rolling(first, last, *, horizon=12, steps=None, spacing=None, default_steps=50, fill=False):
+    return rolling_anchors(
+        first, last, horizon=horizon, steps=steps, spacing=spacing, default_steps=default_steps, fill=fill,
+    )
+
+
+def test_automatic_test_points_end_at_the_newest_bar_and_never_overlap():
+    anchors, spacing = _rolling(99, 987)
+    assert spacing == 12
+    assert len(anchors) == 50
+    assert anchors[-1] == 987
+    assert set(np.diff(anchors)) == {12}
+
+
+@pytest.mark.parametrize("room, count", [(0, 1), (11, 1), (12, 2), (35, 3), (587, 49), (588, 50), (5_000, 50)])
+def test_a_short_history_gets_as_many_test_points_as_fit(room, count):
+    anchors, _ = _rolling(100, 100 + room)
+    assert len(anchors) == count
+    assert anchors[0] >= 100
+
+
+def test_test_points_are_spread_over_a_given_period():
+    anchors, spacing = _rolling(200, 5_200, fill=True)
+    assert len(anchors) == 50
+    assert spacing == 5_000 // 49
+    # Every part of the period is tested, not only its end.
+    assert anchors[0] - 200 < spacing
+    # A period without room for all of them keeps the forecasts apart.
+    assert _rolling(200, 320, fill=True)[1] == 12
+
+
+def test_given_numbers_are_kept():
+    assert _rolling(0, 1_000, steps=3, spacing=100) == ([800, 900, 1_000], 100)
+    assert _rolling(0, 1_000, steps=1) == ([1_000], 12)
+    assert _rolling(0, 1_000, steps=2, fill=True) == ([0, 1_000], 1_000)
+
+
+@pytest.mark.parametrize("settings, missing", [
+    ({"steps": 5, "spacing": 100}, 300),
+    ({"steps": 60}, 608),
+    ({"steps": 2, "spacing": 101}, 1),
+])
+def test_numbers_that_do_not_fit_are_refused_with_the_missing_bars(settings, missing):
+    with pytest.raises(BacktestRefused) as refused:
+        _rolling(0, 100, **settings)
+    payload = refused.value.payload
+    assert payload["error_code"] == "forecast_backtest_insufficient_history"
+    assert payload["history_shortfall_bars"] == missing
+    assert payload["steps_requested"] == settings["steps"]
+    assert f"{missing} more are needed" in payload["error"]
+    # With that much more history, the same request works.
+    assert len(_rolling(0, 100 + missing, **settings)[0]) == settings["steps"]
+
+
+def test_a_history_without_any_room_is_refused():
+    with pytest.raises(BacktestRefused) as refused:
+        _rolling(49, 40)
+    assert refused.value.payload["history_shortfall_bars"] == 9
+    assert refused.value.payload["steps_possible"] == 0
+
+
+def _issues(refused):
+    payload = refused.value.payload
+    assert payload["error_code"] == "forecast_backtest_anchor_resolution_failed"
+    return payload["anchor_resolution_issues"]
+
+
+def test_wanted_times_are_read_as_utc_with_whole_seconds():
+    labels, epochs = read_explicit_anchors(["2024-01-03T06:00:00-06:00", "2024-01-03T13:00:00.7Z"])
+    assert labels == ["2024-01-03T12:00:00Z", "2024-01-03T13:00:00Z"]
+    assert epochs == [MONDAY + 60 * HOUR, MONDAY + 61 * HOUR]
+
+
+def test_unreadable_and_repeated_times_are_refused():
+    with pytest.raises(BacktestRefused) as refused:
+        read_explicit_anchors(["soon", at(60), "2024-01-03T06:00:00-06:00"])
+    assert _issues(refused) == [
+        {"position": 0, "requested_anchor": "soon", "reason": "invalid_timestamp"},
+        {"position": 2, "requested_anchor": at(60), "reason": "duplicate_resolution", "duplicates_position": 1},
+    ]
+    assert refused.value.payload["requested_anchors"] == ["soon", at(60), at(60)]
+
+
+def _find(wanted, times=HOURS, *, horizon=3, symbol="BTCUSD", fewest_bars=50):
+    labels, epochs = read_explicit_anchors(wanted)
+    return find_explicit_anchors(
+        labels, epochs, times, horizon=horizon, timeframe="H1", symbol=symbol, fewest_bars=fewest_bars,
+    )
+
+
+def test_wanted_bars_are_found_oldest_first():
+    assert _find([at(70), at(60), at(65)]) == [60, 65, 70]
+    # A forecast may start where the one before it ended.
+    assert _find([at(60), at(63)]) == [60, 63]
+
+
+@pytest.mark.parametrize("wanted, reason", [
+    ([at(60), "2024-01-03T13:01:00Z"], "missing_bar_open"),
+    ([at(48)], "insufficient_lookback"),
+    ([at(118)], "incomplete_horizon"),
+    ([at(60), at(62)], "validation_window_overlap"),
+])
+def test_wanted_bars_that_cannot_be_tested_are_refused(wanted, reason):
+    with pytest.raises(BacktestRefused) as refused:
+        _find(wanted)
+    assert [issue["reason"] for issue in _issues(refused)] == [reason]
+
+
+def test_a_missing_bar_does_not_move_the_test_point():
+    with pytest.raises(BacktestRefused) as refused:
+        _find([at(60), "2024-01-03T13:01:00Z"])
+    assert refused.value.payload["resolved_anchors"] == [at(60)]
+    assert refused.value.payload["requested_anchors"] == [at(60), "2024-01-03T13:01:00Z"]
+
+
+def test_a_bar_that_occurs_twice_is_refused():
+    with pytest.raises(BacktestRefused) as refused:
+        _find([at(60)], np.insert(HOURS, 60, HOURS[60]))
+    assert _issues(refused)[0]["matching_bar_indices"] == [60, 61]
+
+
+def test_a_gap_in_a_market_that_never_closes_is_refused():
+    times = HOURS.copy()
+    times[62:] += HOUR
+    with pytest.raises(BacktestRefused) as refused:
+        _find([at(60)], times)
+    assert _issues(refused) == [{
+        "position": 0,
+        "requested_anchor": at(60),
+        "reason": "target_timestamp_mismatch",
+        "target_step": 2,
+        "expected_target_timestamp": at(62),
+        "observed_target_timestamp": at(63),
+        "expected_bar_seconds": HOUR,
+        "expected_target_bars": 3,
+        "observed_target_bars": 3,
+    }]
+
+
+def test_the_weekend_of_a_currency_is_not_a_gap():
+    week = pd.date_range("2024-01-03T00:00Z", "2024-01-05T21:00Z", freq="h")
+    sunday = pd.date_range("2024-01-07T22:00Z", periods=3, freq="h")
+    times = np.array([bar.timestamp() for bar in (*week, *sunday)])
+    assert _find(["2024-01-05T21:00:00Z"], times, symbol="EURUSD") == [len(week) - 1]

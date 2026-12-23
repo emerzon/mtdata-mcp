@@ -1472,11 +1472,10 @@ def _build_epilog(functions: Dict[str, ToolInfo]) -> str:
     )
     lines.append("    --json")
     lines.append("")
-    lines.append("  # Rolling backtest for accuracy check")
+    lines.append("  # Would a forecast method have been better than guessing?")
     lines.append(
-        f"  {CLI_PROGRAM} forecast_backtest_run EURUSD --timeframe H1 --methods theta,seasonal_naive \\"
+        f"  {CLI_PROGRAM} forecast_backtest_run EURUSD --timeframe H1 --methods theta,holt --horizon 12"
     )
-    lines.append("    --steps 5 --horizon 12")
     return "\n".join(lines)
 
 
@@ -1487,8 +1486,8 @@ _EXTENDED_HELP_EXAMPLE_HINTS: Dict[str, Any] = {
     "methods": "theta naive",
     "horizon": "8",
     "lookback": "200",
-    "steps": "5",
-    "spacing": "20",
+    "steps": "50",
+    "spacing": "12",
     "quantity": "price",
     "ci_alpha": "0.1",
     "params": '"max_epochs=20"',
@@ -1589,6 +1588,10 @@ _COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
         f'{CLI_PROGRAM} labels_triple_barrier EURUSD --barrier '
         '"kind=tp_sl,unit=pct,take_profit=0.1,stop_loss=0.1"',
         None,
+    ),
+    "forecast_backtest_run": (
+        f"{CLI_PROGRAM} forecast_backtest_run EURUSD",
+        f"{CLI_PROGRAM} forecast_backtest_run EURUSD --methods theta,holt --horizon 24",
     ),
     "forecast_train": (
         f"{CLI_PROGRAM} forecast_train EURUSD --method skt_naive",

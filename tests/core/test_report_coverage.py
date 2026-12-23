@@ -407,7 +407,7 @@ def test_report_section_plan_schedules_all_work_before_actual_deadline() -> None
         "patterns",
         "confluence",
     ]
-    assert plan["estimated_runtime_seconds"] == 78.0
+    assert plan["estimated_runtime_seconds"] == 58.0
     assert plan["runtime_omitted"] == []
 
 
@@ -425,10 +425,10 @@ def test_report_section_plan_adds_conformal_backtest_dependency() -> None:
     assert plan["execution"] == ["backtest", "forecast_conformal"]
     assert plan["required_dependencies"] == {
         "forecast_conformal": [
-            {"section": "backtest", "estimated_runtime_seconds": 25.0}
+            {"section": "backtest", "estimated_runtime_seconds": 5.0}
         ]
     }
-    assert plan["selected_runtime_estimate_seconds"] == 50.0
+    assert plan["selected_runtime_estimate_seconds"] == 10.0
 
 
 def test_report_generate_request_template_choices_are_validated():
@@ -471,7 +471,7 @@ def test_basic_report_does_not_fallback_outside_rmse_gate(monkeypatch):
 
     def fake_raw_result(func, *args, **kwargs):
         name = getattr(func, "__name__", "")
-        if name == "forecast_backtest_run":
+        if name == "forecast_backtest":
             return {
                 "results": {
                     "theta": {
@@ -662,7 +662,7 @@ def test_run_report_generate_uses_actual_runtime_instead_of_estimate_cap():
         "total": 10,
     }
     assert result["runtime_plan"]["max_runtime_seconds"] == 10.0
-    assert result["runtime_plan"]["estimated_runtime_seconds"] == 78.0
+    assert result["runtime_plan"]["estimated_runtime_seconds"] == 58.0
     assert result["runtime_plan"]["estimate_policy"] == "advisory_only"
     assert result["runtime_plan"]["runtime_budget_exhausted"] is False
     assert result["execution_progress"]["omitted_sections"] == []
@@ -803,7 +803,7 @@ def test_conformal_only_report_executes_but_hides_backtest_dependency():
     assert result["sections_status"]["sections"] == {"forecast_conformal": "ok"}
     assert result["runtime_plan"]["required_dependencies"] == {
         "forecast_conformal": [
-            {"section": "backtest", "estimated_runtime_seconds": 25.0}
+            {"section": "backtest", "estimated_runtime_seconds": 5.0}
         ]
     }
 

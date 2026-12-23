@@ -17,6 +17,7 @@ from mtdata.shared.execution_logging import (
 from mtdata.shared.output_contract import normalize_output_detail
 
 from ...shared.constants import SANITY_BARS_TOLERANCE, TIMEFRAME_SECONDS
+from ...utils.coercion import round_significant
 from ...utils.time import bar_close_epoch, format_datetime_utc
 from .requests import ReportGenerateRequest, template_timeframe_compatibility
 from .utils import (
@@ -94,7 +95,7 @@ _REPORT_SECTION_RUNTIME_ESTIMATES = {
     "contexts_multi": 10.0,
     "pivot_multi": 5.0,
     "volatility": 4.0,
-    "backtest": 25.0,
+    "backtest": 5.0,
     "forecast": 5.0,
     "barriers": 12.0,
     "patterns": 4.0,
@@ -107,7 +108,7 @@ _REPORT_SECTION_RUNTIME_ESTIMATES = {
     "volume_profile": 8.0,
     "regime": 20.0,
     "volatility_har_rv": 15.0,
-    "forecast_conformal": 25.0,
+    "forecast_conformal": 5.0,
 }
 
 
@@ -803,17 +804,8 @@ _COMPACT_SUMMARY_METADATA_KEYS = frozenset(
 
 
 def _round_compact_summary_value(value: Any, *, significant_digits: int = 6) -> Any:
-    if isinstance(value, bool) or value is None:
-        return value
     if isinstance(value, float):
-        if not math.isfinite(value) or value == 0.0:
-            return value
-        decimals = (
-            int(significant_digits)
-            - int(math.floor(math.log10(abs(value))))
-            - 1
-        )
-        return round(value, decimals)
+        return round_significant(value, significant_digits)
     if isinstance(value, dict):
         return {
             key: _round_compact_summary_value(item, significant_digits=significant_digits)
@@ -2494,6 +2486,12 @@ def run_report_generate(  # noqa: C901
                             )
                             if stats.get(key) is not None
                         }
+                    recommendation = backtest_sec.get("recommendation")
+                    if isinstance(recommendation, dict):
+                        backtest_summary.update(
+                            (key, recommendation[key]) for key in ("beats_benchmark", "explanation")
+                        )
+                        summ.append(f"backtest: {recommendation['explanation']}")
                     if backtest_summary:
                         summary_structured["backtest"] = backtest_summary
             except Exception:
@@ -2714,6 +2712,9 @@ def run_report_generate(  # noqa: C901
                         )
                     else:
                         narrative_parts.append(f"Forecast method is {method_name}.")
+                backtest_summary = summary_structured.get("backtest")
+                if isinstance(backtest_summary, dict) and backtest_summary.get("beats_benchmark") is False:
+                    narrative_parts.append(backtest_summary["explanation"])
                 if isinstance(summary_structured.get("levels"), list) and summary_structured["levels"]:
                     strongest = summary_structured["levels"][0]
                     if isinstance(strongest, dict) and strongest.get("price") is not None:
