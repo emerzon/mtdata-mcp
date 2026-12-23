@@ -55,11 +55,8 @@ def test_fetch_history_frame_uses_canonical_fetch_and_closed_bar_policy(monkeypa
     assert frame["volume"].isna().all() if "volume" in frame else True
     assert captured["ready"][0] == "EURUSD"
     assert captured["fetch_args"][3:5] == (3, 0)
-    assert captured["fetch_kwargs"] == {
-        "include_incomplete": False,
-        "retry": False,
-        "sanity_check": False,
-    }
+    fetch_kwargs = captured["fetch_kwargs"]
+    assert [fetch_kwargs[name] for name in ("include_incomplete", "retry", "sanity_check")] == [False] * 3
 
 
 def test_fetch_history_frame_preserves_incomplete_tail_when_requested(monkeypatch):
@@ -275,3 +272,69 @@ def test_fetch_history_frame_reports_readiness_and_empty_data(monkeypatch):
     )
     with pytest.raises(ValueError, match="No data is available"):
         candles.fetch_history_frame("EURUSD", "H1", 5)
+
+
+_HOUR = 3600
+
+
+def _terminal(monkeypatch, *, last_bars, quote_bar=16, chart_mode=0):
+    """A terminal whose answers end at the given hours, one per request, then at the last one."""
+    today = pd.Timestamp("2026-12-23T00:00:00Z").timestamp()
+    answers, waits = iter(last_bars), []
+    clock = SimpleNamespace(
+        time=lambda: today + 16.5 * _HOUR, monotonic=lambda: sum(waits), sleep=waits.append,
+    )
+    monkeypatch.setattr(candles, "time", clock)
+    gateway = Mock()
+    gateway.symbols_get.return_value = [SimpleNamespace(name="GBPUSD")]
+    gateway.symbol_info.return_value = SimpleNamespace(visible=True, chart_mode=chart_mode)
+    gateway.symbol_info_tick.return_value = SimpleNamespace(time=today + quote_bar * _HOUR + 60, bid=1.0, ask=1.0)
+
+    def copy_rates_from(symbol, timeframe, to_date, count):
+        last = next(answers, last_bars[-1])
+        return [_rate(today + (last - age) * _HOUR, 100 + last - age) for age in range(count - 1, -1, -1)]
+
+    gateway.copy_rates_from.side_effect = copy_rates_from
+    return gateway, today, waits
+
+
+def test_history_waits_until_the_terminal_has_loaded_recent_bars(monkeypatch):
+    gateway, today, waits = _terminal(monkeypatch, last_bars=[7, 7, 16])
+    frame = candles.fetch_history_frame("GBPUSD", "H1", 5, include_incomplete=True, gateway=gateway)
+    # The terminal first repeats its local history, which ends nine hours ago.
+    assert frame["time"].iloc[-1] == today + 16 * _HOUR
+    assert len(frame) == 5
+    assert waits == [candles.HISTORY_SYNC_POLL] * 2
+    assert frame.attrs["warnings"] == []
+
+
+@pytest.mark.parametrize(("last_bar", "quote_bar", "chart_mode"), [
+    (16, 16, 0),  # up to date
+    (7, 7, 0),  # closed since 08:00, so the last quote belongs to the last bar
+    (7, 16, 1),  # bars from trades can pause while quotes go on
+])
+def test_complete_history_is_returned_without_waiting(monkeypatch, last_bar, quote_bar, chart_mode):
+    gateway, today, waits = _terminal(
+        monkeypatch, last_bars=[last_bar], quote_bar=quote_bar, chart_mode=chart_mode,
+    )
+    frame = candles.fetch_history_frame("GBPUSD", "H1", 5, include_incomplete=True, gateway=gateway)
+    assert frame["time"].iloc[-1] == today + last_bar * _HOUR
+    assert waits == []
+    assert frame.attrs["warnings"] == []
+
+
+def test_history_that_stays_behind_the_quotes_is_reported(monkeypatch):
+    gateway, today, waits = _terminal(monkeypatch, last_bars=[7])
+    frame = candles.fetch_history_frame("GBPUSD", "H1", 5, gateway=gateway)
+    assert frame["time"].iloc[-1] == today + 7 * _HOUR
+    assert sum(waits) == pytest.approx(candles.HISTORY_SYNC_TIMEOUT, abs=candles.HISTORY_SYNC_POLL)
+    (warning,) = frame.attrs["warnings"]
+    assert "2026-12-23T16:01" in warning and "2026-12-23T07:00" in warning
+    assert frame.attrs["history_quality"]["warnings"] == [warning]
+
+
+def test_history_before_a_past_date_does_not_ask_for_quotes(monkeypatch):
+    gateway, today, waits = _terminal(monkeypatch, last_bars=[7])
+    candles.fetch_history_frame("GBPUSD", "H1", 3, as_of="2026-12-23T08:00Z", gateway=gateway)
+    gateway.symbol_info_tick.assert_not_called()
+    assert waits == []

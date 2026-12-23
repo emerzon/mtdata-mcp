@@ -20,6 +20,8 @@ from ...shared.constants import (
     DEFAULT_ROW_LIMIT,
     FETCH_RETRY_ATTEMPTS,
     FETCH_RETRY_DELAY,
+    HISTORY_SYNC_POLL,
+    HISTORY_SYNC_TIMEOUT,
     SANITY_BARS_TOLERANCE,
     TI_NAN_WARMUP_FACTOR,
     TI_NAN_WARMUP_MIN_ADD,
@@ -88,6 +90,7 @@ from ...utils.mt5 import (
     describe_mt5_time_normalization,
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
+    mt5,
     resolve_broker_symbol_name,
 )
 from ...utils.mt5 import (
@@ -106,6 +109,7 @@ from ...utils.mt5 import (
     symbol_price_point as _symbol_price_point,
 )
 from ...utils.ohlcv import validate_and_clean_ohlcv_frame
+from ...utils.quote import tick_epoch
 from ...utils.simplify import _normalize_simplify_spec, _simplify_dataframe_rows_ext
 from ...utils.time import (
     _format_datetime_minute_explicit,
@@ -645,6 +649,29 @@ def _session_break_explains_latest_n_freshness(
     return True
 
 
+def _quote_after_last_bar(
+    symbol: str,
+    timeframe: TimeframeLiteral,
+    last_bar_open: Any,
+    *,
+    symbol_info: Any = None,
+    gateway: Any = None,
+) -> Optional[float]:
+    """Return the time of the latest quote if it is newer than the last bar.
+
+    MT5 answers from its local history and only then downloads missing bars, so its first
+    answer can end hours ago. Every quote belongs to a bar, so a later quote means that
+    bars are missing. In a closed market, quotes and bars stop together.
+    """
+    if _symbol_candle_price_basis(symbol_info) == "last_trade":
+        return None  # These bars come from trades, which can pause while quotes go on.
+    try:
+        quoted = tick_epoch((mt5 if gateway is None else gateway).symbol_info_tick(symbol))
+        return quoted if quoted is not None and quoted >= bar_close_epoch(last_bar_open, timeframe) else None
+    except Exception:
+        return None
+
+
 def _fetch_rates_with_warmup(  # noqa: C901
     symbol: str,
     mt5_timeframe: int,
@@ -975,6 +1002,21 @@ def _fetch_rates_with_warmup(  # noqa: C901
     )
     freshness_reference_ts = wall_clock_ts if live_range else expected_end_ts
 
+    def _fetch_synchronized() -> Any:
+        deadline = time.monotonic() + HISTORY_SYNC_TIMEOUT
+        while True:
+            rows = _fetch()
+            newer_quote = None
+            if retry and (live_range or not range_query) and rows is not None and len(rows) > 0:
+                newer_quote = _quote_after_last_bar(
+                    symbol, timeframe, rows[-1]["time"], symbol_info=symbol_info, gateway=gateway,
+                )
+            if diagnostics is not None:
+                diagnostics["newer_quote_epoch"] = newer_quote
+            if newer_quote is None or time.monotonic() >= deadline:
+                return rows
+            time.sleep(HISTORY_SYNC_POLL)
+
     attempts = FETCH_RETRY_ATTEMPTS if retry else 1
     rates = None
     stale_last_t: Optional[float] = None
@@ -982,7 +1024,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
     freshness_cutoff: Optional[float] = None
     for idx in range(attempts):
         try:
-            rates = _fetch()
+            rates = _fetch_synchronized()
         except _RateDataShapeError as exc:
             return None, exc.payload
         except OSError as exc:
@@ -2332,13 +2374,16 @@ def fetch_history_frame(  # noqa: C901
     ready_kwargs: Dict[str, Any] = {"info_before": info_before}
     if gateway is not None:
         ready_kwargs["gateway"] = gateway
-    with _symbol_ready_guard(resolved_symbol, **ready_kwargs) as (error, _info):
+    diagnostics: Dict[str, Any] = {}
+    with _symbol_ready_guard(resolved_symbol, **ready_kwargs) as (error, info):
         if error:
             raise RuntimeError(error)
         fetch_kwargs: Dict[str, Any] = {
             "include_incomplete": include_incomplete,
             "retry": retry,
             "sanity_check": False,
+            "diagnostics": diagnostics,
+            "symbol_info": info or info_before,
         }
         if gateway is not None:
             fetch_kwargs["gateway"] = gateway
@@ -2378,6 +2423,16 @@ def fetch_history_frame(  # noqa: C901
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
+    newer_quote, last_open = diagnostics.get("newer_quote_epoch"), float(rates[-1]["time"])
+    # A few missing bars are normal for a symbol that is quoted but rarely changes.
+    if newer_quote is not None and newer_quote - last_open > (
+        (SANITY_BARS_TOLERANCE + 1) * TIMEFRAME_SECONDS[timeframe]
+    ):
+        history_warnings.append(
+            f"MT5 has quotes for {resolved_symbol} up to {format_epoch_utc(newer_quote)}, but its latest "
+            f"{timeframe} bar opened at {format_epoch_utc(last_open)}. Recent bars may still be loading. "
+            "Try again in a few seconds."
+        )
 
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]

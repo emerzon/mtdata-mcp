@@ -190,6 +190,8 @@ from mtdata.utils.sessions import market_session_label
 
 @pytest.fixture(autouse=True)
 def _open_market_session(monkeypatch):
+    # The fake bars end before the fake quotes, which a real terminal would soon catch up on.
+    monkeypatch.setattr("mtdata.services.data_service.candles.HISTORY_SYNC_TIMEOUT", 0)
     monkeypatch.setattr(
         "mtdata.utils.freshness.closed_session_context",
         lambda *_args, **_kwargs: None,

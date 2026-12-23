@@ -44,6 +44,10 @@ DATA_READY_TIMEOUT = 3.0
 DATA_POLL_INTERVAL = 0.2
 FETCH_RETRY_ATTEMPTS = 3
 FETCH_RETRY_DELAY = 0.3
+# MT5 downloads missing bars only after the first request for them. This usually takes
+# less than 0.2 s, so look again often, but give up soon enough for scans of many symbols.
+HISTORY_SYNC_TIMEOUT = 1.0
+HISTORY_SYNC_POLL = 0.05
 SANITY_BARS_TOLERANCE = 3
 TI_NAN_WARMUP_FACTOR = 2
 TI_NAN_WARMUP_MIN_ADD = 50
