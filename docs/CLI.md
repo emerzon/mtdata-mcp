@@ -427,9 +427,9 @@ retrieval.
 | `strategy_backtest` | [Trade a simple rule on past prices](STRATEGY_TESTING.md) at real costs |
 | `forecast_conformal_intervals` | Generate calibrated confidence bands |
 | `forecast_volatility_estimate` | Forecast volatility |
-| `forecast_tune_genetic` | Optimize model parameters (genetic algorithm) |
-| `forecast_tune_optuna` | Optimize model parameters (Bayesian/Optuna) |
-| `forecast_optimize_hints` | Genetic search for top forecast configurations across timeframes, methods, and parameters |
+| `forecast_tune_optuna` | [Look for better settings](forecast/TUNING.md) of a method, and check them on later prices |
+| `forecast_optimize_hints` | The same search on several timeframes |
+| `forecast_tune_genetic` | The same with a genetic search, which rarely finds better ones |
 
 ### Async Training & Model Store
 | Command | Description |
@@ -711,8 +711,11 @@ mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --hor
 # Monte Carlo simulation
 mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000" --ci-alpha 0.05
 
-# Search timeframes + methods + params for the best starting configuration
-mtdata-cli forecast_optimize_hints EURUSD --timeframes H1 H4 D1 --methods theta ets --horizon 12 --steps 30 --top-n 5 --json
+# Would other settings have forecast better?
+mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols
+
+# Compare timeframes and methods
+mtdata-cli forecast_optimize_hints EURUSD --timeframes H1 H4 D1
 ```
 
 ### Backtest Trading Rules

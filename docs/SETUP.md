@@ -127,7 +127,7 @@ Feature notes:
 - Simplification accelerator: `tsdownsample` is included in the full package-index install path (`requirements.txt` / `[all]`; pin `>=0.1.5.1`) and remains optional for lean installs
 - Pattern-search accelerator: `hnswlib` is included in `[all]`; lean installs can use `[pattern-search-hnsw]` or the helper file below
 - Barrier option pricing & Heston calibration: `QuantLib`
-- Bayesian hyperparameter optimization: `optuna` (with `cmaes` for its CMA-ES sampler)
+- `sampler=cmaes` in `forecast_barrier_optimize`: `cmaes`
 - Neural network forecasters (`nhits`, `tft`, `patchtst`, `nbeatsx`): manual/nonstandard setup only; not included in `requirements.txt` or a package extra (blocked on Windows 3.14 by missing `ray` wheels)
 - TA-Lib: optional `pandas-ta` oracle backend. Indicators work without it; install `TA-Lib` if you want the C implementations
 

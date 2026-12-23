@@ -22,6 +22,7 @@ Jump straight to dense concepts that show up in tools and docs:
 | **Edge / EV** | Win-rate advantage vs dollar expectation | [Edge](#edge) · [EV](#ev-expected-value) |
 | **VaR / CVaR** | Statistical loss thresholds for open risk | [VaR](#var-value-at-risk) · [CVaR](#cvar-conditional-var--expected-shortfall) |
 | **EWMA / GARCH / HAR-RV** | How much price tends to move | [EWMA](#ewma-exponentially-weighted-moving-average) · [GARCH](#garch-generalized-autoregressive-conditional-heteroskedasticity) · [HAR-RV](#har-rv-heterogeneous-autoregressive-realized-volatility) |
+| **p-value / overfitting** | Is a good test result more than luck? | [p-value](#p-value) · [Overfitting](#overfitting) |
 | **Conformal intervals** | Bands from past forecast errors (not a normal-curve assumption) | [Conformal](#conformal-intervals) |
 | **GBM / Monte Carlo** | Random simulated price paths | [Monte Carlo](#monte-carlo-simulation) · [GBM](#gbm-geometric-brownian-motion) |
 | **ADF / KPSS** | Is the series stationary enough to model? | [Stationarity tests](#stationarity-tests-adf-kpss-phillipsperron) |
@@ -626,6 +627,27 @@ the forecast named: above or below.
 
 ---
 
+### p-value
+**Plain idea:** how often luck alone would give a result at least this good.
+
+**Example:** a method made 3% smaller errors, with a p-value of 0.30. If it were no better
+than the other one, luck would still give such a lead in 30% of tests. That proves nothing.
+
+**In mtdata:** a method or a setting is called better only up to a p-value of 0.05. The more of
+them you compare, the more likely one of them is lucky, so the p-value is raised for their number.
+
+---
+
+### Overfitting
+**Plain idea:** settings that suit the past prices of a test by luck, and not those that follow.
+
+The more settings you try, the better the best one looks, and the less that means.
+
+**In mtdata:** the [search for forecast settings](forecast/TUNING.md) checks the best settings at
+later test points, which the search did not see.
+
+---
+
 ## Monte Carlo Simulation Terms
 
 ### n_sims (Number of Simulations)
@@ -1063,9 +1085,11 @@ A stochastic volatility model where the asset price and its variance follow corr
 **When to use:** Pricing barrier options and exotic derivatives where constant-volatility (Black-Scholes) assumptions are inadequate.
 
 ### Optuna
-A Bayesian hyperparameter optimization framework supporting TPE, CMA-ES, and random sampling with pruning (early stopping of unpromising trials).
+**Plain idea:** a library that searches for good settings, and learns from earlier tries where better ones are likely.
 
-**In mtdata:** Used by `forecast_tune_optuna` for automated parameter tuning. See [FORECAST.md](FORECAST.md).
+Its sampler decides what to try next: TPE and CMA-ES learn from earlier results, and random does not.
+
+**In mtdata:** Used by the [search for forecast settings](forecast/TUNING.md) and by `forecast_barrier_optimize` with `optimizer=optuna`.
 
 ### Barrier Option
 A financial derivative whose payoff depends on whether the underlying asset's price reaches a specified barrier level. Types include knock-in (activated when barrier is hit) and knock-out (extinguished when barrier is hit).

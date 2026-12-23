@@ -68,6 +68,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [forecast/METHODS.md](forecast/METHODS.md) | Operator | Per-method keys, defaults, dependencies |
 | [forecast/FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md) | Operator | `forecast_generate` parameter reference |
 | [forecast/BACKTESTING.md](forecast/BACKTESTING.md) | User | Would a forecast method have been useful in the past? |
+| [forecast/TUNING.md](forecast/TUNING.md) | User | Would other settings have forecast better? |
 | [STRATEGY_TESTING.md](STRATEGY_TESTING.md) | User | Trade a rule on past prices and see whether it beat chance |
 | [forecast/VOLATILITY.md](forecast/VOLATILITY.md) | User | How much price tends to move |
 | [forecast/REGIMES.md](forecast/REGIMES.md) | User | Trending / ranging / transition; HMM/BOCPD states |
@@ -121,7 +122,6 @@ These are **not** tutorials. They track coverage and dependency work.
 | [DEPENDENCY_MIGRATION.md](DEPENDENCY_MIGRATION.md) | Python 3.14 package snapshot |
 | [PUBLISHING.md](PUBLISHING.md) | PyPI + Official MCP Registry publish sequence (emerzon) |
 | [STYLE.md](STYLE.md) | Docs persona and page contract |
-| [UNTANGLE_DECISIONS.md](UNTANGLE_DECISIONS.md) | Contributor: structural decisions and verification |
 
 ## Common workflows (recipes)
 

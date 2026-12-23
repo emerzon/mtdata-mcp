@@ -89,7 +89,7 @@ Treat forecast tools as **stages**, each answering one question:
 | 4. Trade levels | What TP/SL levels fit this horizon? | `forecast_barrier_optimize` |
 | 5. Probability check | How likely is a specific TP/SL pair? | `forecast_barrier_prob` |
 | 6. Validation | Did this method work historically? | `forecast_backtest_run` |
-| 7. Tuning | Can parameters improve validation metrics? | `forecast_tune_optuna` or `forecast_tune_genetic` |
+| 7. Tuning | Would other settings have forecast better? | `forecast_tune_optuna` |
 
 Keep `--symbol`, `--timeframe`, `--horizon`, and `--method` aligned across stages unless you are deliberately comparing alternatives.
 
@@ -244,9 +244,8 @@ shows what trading on each method would have earned after your broker's real cos
 See **[Test a forecast method on past prices](forecast/BACKTESTING.md)** for how to read the answer.
 
 Replayable analytics use the same time-window contract as point forecasts.
-`forecast_conformal_intervals`, both tuning tools, `forecast_optimize_hints`, and
-the barrier probability/optimization tools accept either `--as-of` or a
-`--start`/`--end` range. Historical runs use the final eligible candle close as
+`forecast_conformal_intervals` and the barrier probability/optimization tools
+accept either `--as-of` or a `--start`/`--end` range. Historical runs use the final eligible candle close as
 their reference and report `analysis_time_window`; they never mix in a live tick.
 
 ---
@@ -301,85 +300,30 @@ See [DENOISING.md](DENOISING.md) for available filters.
 
 ## Submodule Documentation
 
-- **[BACKTESTING.md](forecast/BACKTESTING.md)** — Rolling backtests and parameter optimization
+- **[BACKTESTING.md](forecast/BACKTESTING.md)** — Test a forecast method on past prices
+- **[TUNING.md](forecast/TUNING.md)** — Find better settings for a forecast method
 - **[FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md)** — Detailed `forecast_generate` reference
 - **[VOLATILITY.md](forecast/VOLATILITY.md)** — Volatility forecasting methods
 - **[REGIMES.md](forecast/REGIMES.md)** — Regime and change-point detection
 - **[UNCERTAINTY.md](forecast/UNCERTAINTY.md)** — Confidence and conformal intervals
 - **[PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md)** — Pattern detection and analog search
 
-## Parameter Optimization
+## Better settings
 
-Three tools are available for automated tuning and configuration search:
-
-All three accept `--lookback` as the fixed training bars available at every
-rolling-origin anchor. When it is omitted, there is no fixed 400-bar model
-window: the backtest fetch planner reserves 400 bars of pre-anchor history
-context (in addition to anchor spacing and horizon), and candidate fits use the
-history available at each expanding anchor. That fetch context is separate from
-the selected method's minimum history; native `theta` and `fourier_ols`, for
-example, require 300 bars.
-
-The default five-anchor accuracy searches are inexpensive exploratory runs.
-Results below 30 anchors are explicitly low-reliability and deployment-ineligible;
-use `--steps 30` or more for model-selection evidence. Zero-phase denoising is
-always labeled research-only throughout tuning and configuration hints.
-
-### Genetic Algorithm (`forecast_tune_genetic`)
-
-Evolutionary search through parameter space. Good for discrete/mixed search spaces.
+Many methods have settings, such as the number of bars after which a pattern repeats.
+`forecast_tune_optuna` tries up to 20 of them for each method at past moments, and then
+checks the best ones against the default settings at later moments:
 
 ```bash
-mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --horizon 12 --metric avg_rmse --mode auto --population 20 --generations 10 --max-search-time-seconds 300
+mtdata-cli forecast_tune_optuna EURUSD
 ```
 
-Population and generations are each capped at 100. When the optional wall-clock
-limit is reached, a run with at least one valid evaluation returns its best
-completed candidate and marks `timed_out: true`, with completed and planned
-evaluation counts. A timeout before any valid result is a failed search.
+The usual answer is to keep the default settings, because settings that look good in a
+search are rarely better afterwards. `forecast_optimize_hints` runs the same search on
+several timeframes.
 
-See [BACKTESTING.md](forecast/BACKTESTING.md) for full parameters and examples.
-
-### Optuna (`forecast_tune_optuna`)
-
-Bayesian optimization with TPE, CMA-ES, or random sampling. Supports parallel trials and persistent study storage. Each trial is an atomic rolling backtest, so trial pruning is not exposed.
-
-```bash
-mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols --horizon 12 --metric avg_rmse --mode auto --n-trials 40 --sampler tpe --json
-```
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--methods` | `fourier_ols` | Forecast methods to optimize |
-| `--lookback` | expanding | Optional fixed training window at each anchor |
-| `--n-trials` | 40 | Number of optimization trials |
-| `--sampler` | `tpe` | Sampling algorithm: `tpe`, `random`, `cmaes` |
-| `--timeout` | (none) | Max wall-clock seconds |
-| `--n-jobs` | 1 | Parallel trial workers |
-| `--study-name` | (auto) | Name for resumable study |
-| `--storage` | (none) | DB URL for persistence (e.g., `sqlite:///study.db`); URL credentials are redacted from results and shell-batch logs |
-| `--seed` | 42 | Random seed |
-
-*Requires: `pip install optuna`, plus `cmaes` for `--sampler cmaes`*
-
-### Configuration Search (`forecast_optimize_hints`)
-
-Broader than single-method tuning: `forecast_optimize_hints` runs a genetic search across **timeframes, methods, and method-specific parameters at once**, returning the top-N configurations ranked by forecast accuracy (`avg_rmse`) by default. Pass `--fitness-metric composite` for a multi-metric trading-fitness ranking. Composite fitness needs at least 30 rolling-origin anchors (`--steps 30`) and complete cost inputs so each candidate can produce a comparable trade sample. The default `--steps 5` is valid for `avg_rmse` and is rejected for `composite`. Pass `--lookback` to tune a fixed rolling window that matches `forecast_generate`. Use it to answer *"which timeframe/method/params should I even start from?"* before drilling in with `forecast_tune_genetic` / `forecast_tune_optuna`.
-
-```bash
-mtdata-cli forecast_optimize_hints EURUSD --timeframes H1 H4 D1 --methods theta ets arima --horizon 12 --steps 30 --top-n 5 --json
-```
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--timeframes` | `H1 H4 D1 W1` | Timeframes to search (space- or comma-separated) |
-| `--methods` | fast classical baselines | Methods to search; neural/foundation methods must be requested explicitly and may initialize or download large models |
-| `--horizon` | 12 | Bars forecast after each backtest anchor |
-| `--steps` | 5 | Rolling-origin backtest anchors per candidate; composite fitness requires 30 |
-| `--lookback` | unset | Optional fixed training window matching `forecast_generate` |
-| `--population` / `--generations` | 8 / 5 | Genetic search population and generation counts |
-| `--fitness-metric` | `avg_rmse` | Objective; `composite` is an explicit trading-metric mode that requires `--steps 30` (or greater) |
-| `--top-n` | 5 | Number of ranked configurations to return |
+See **[Find better settings for a forecast method](forecast/TUNING.md)** for how to read the
+answer, and for the methods that gain most from a search.
 
 ---
 
@@ -526,8 +470,8 @@ distinguish those causes.
 | Monte Carlo with a 95% simulation band | `mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000" --ci-alpha 0.05` |
 | Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
 | Conformal intervals | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
-| Tune (genetic) | `mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --metric avg_rmse` |
-| Tune (Optuna) | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols --metric avg_rmse --n-trials 40` |
+| Better settings | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols` |
+| Compare timeframes and methods | `mtdata-cli forecast_optimize_hints EURUSD` |
 
 ---
 

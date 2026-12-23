@@ -17,7 +17,7 @@ Plain-language method families: [Theta](../GLOSSARY.md#theta-method) · [ARIMA](
 > 20 methods; use `--limit 100` when you need the complete catalog.
 > Defaults below match the code; `"auto"` parameters are estimated from data unless you override them.
 
-**Related:** [Forecasting concepts](../FORECAST.md) · [Parameter optimization](../FORECAST.md#parameter-optimization) · [forecast_generate](FORECAST_GENERATE.md) · [Glossary](../GLOSSARY.md)
+**Related:** [Forecasting concepts](../FORECAST.md) · [Find better settings](TUNING.md) · [forecast_generate](FORECAST_GENERATE.md) · [Glossary](../GLOSSARY.md)
 
 ---
 
@@ -254,7 +254,7 @@ mtdata-cli forecast_list_methods --library statsforecast --limit 100 --json  # f
 ## See Also
 
 - [FORECAST.md](../FORECAST.md) — Concepts, workflow, reproducibility, and libraries
-- [FORECAST.md § Parameter Optimization](../FORECAST.md#parameter-optimization) — `forecast_tune_genetic`, `forecast_tune_optuna`, `forecast_optimize_hints`
+- [TUNING.md](TUNING.md) — Find better settings with `forecast_tune_optuna` and `forecast_optimize_hints`
 - [BACKTESTING.md](BACKTESTING.md) — Rolling backtests and metric selection
 - [UNCERTAINTY.md](UNCERTAINTY.md) — Confidence and conformal intervals
 

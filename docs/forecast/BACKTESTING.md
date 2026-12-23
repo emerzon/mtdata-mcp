@@ -8,7 +8,7 @@ and why the usual answer is "this method gives you no direction to trade".
 
 **Dense terms:** [Horizon](../GLOSSARY.md#horizon) · [RMSE](../GLOSSARY.md#rmse-root-mean-squared-error) · [Directional accuracy](../GLOSSARY.md#directional-accuracy) · [Spread](../GLOSSARY.md#spread) · [Drawdown](../GLOSSARY.md#drawdown)
 
-**Related:** [Forecasting](../FORECAST.md) · [Test a trading rule](../STRATEGY_TESTING.md) · [Volatility](VOLATILITY.md) · [Methods](METHODS.md) · [Limitations](../LIMITATIONS.md)
+**Related:** [Forecasting](../FORECAST.md) · [Find better settings](TUNING.md) · [Test a trading rule](../STRATEGY_TESTING.md) · [Volatility](VOLATILITY.md) · [Methods](METHODS.md) · [Limitations](../LIMITATIONS.md)
 
 ---
 
@@ -247,102 +247,10 @@ unusable is not scored.
 
 ---
 
-## Parameter Optimization
-
-### Genetic Search (`forecast_tune_genetic`)
-
-Automatically find optimal parameters for a forecasting method:
-
-```bash
-mtdata-cli forecast_tune_genetic EURUSD --timeframe H1 --methods fourier_ols --horizon 12 --steps 30 --spacing 12 --metric avg_rmse --mode auto --population 20 --generations 10
-```
-
-### Genetic Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--methods` / `--method` | `fourier_ols` | One or more methods to optimize |
-| `--metric` | `avg_rmse` | Metric to optimize |
-| `--mode` | `auto` | Uses the metric's standard direction; `min` or `max` explicitly overrides it |
-| `--lookback` | unset | Optional fixed training bars at each rolling-origin anchor. When unset, fits use expanding anchor history; the fetch planner reserves 400 pre-anchor context bars, while each method keeps its own minimum (native theta/fourier_ols: 300 bars). |
-| `--steps` | 5 | Rolling-origin anchors evaluated for every candidate |
-| `--spacing` | 20 | Bars between anchors; must be at least the horizon when steps is greater than 1 |
-| `--slippage-bps` | `0` | Execution slippage per side; always disclosed in tuning output |
-| `--spread-bps` | unset | Round-trip spread in basis points. Required with `--commission-bps-per-side` when optimizing a trading metric. |
-| `--commission-bps-per-side` | unset | Commission per side in basis points. Required with `--spread-bps` when optimizing a trading metric. Pass `0` for a zero-commission assumption. |
-| `--trade-threshold` | `0` | Minimum expected return required to enter a simulated trade |
-| `--population` | 12 | Population size per generation (minimum 2) |
-| `--generations` | 10 | Number of generations |
-| `--max-search-time-seconds` | (none) | Optional wall-clock limit; returns the best completed candidate and partial-search counts |
-| `--crossover-rate` | 0.6 | Probability of crossover |
-| `--mutation-rate` | 0.3 | Probability of mutation |
-| `--seed` | 42 | Random seed for reproducibility |
-
-### Available Metrics
-
-| Metric | Mode | Description |
-|--------|------|-------------|
-| `avg_mae` | min | Minimize mean absolute error |
-| `avg_rmse` | min | Minimize root mean squared error |
-| `avg_directional_accuracy` | max | Maximize direction accuracy |
-| `win_rate` | max | Maximize profitable trades |
-| `max_drawdown` | min | Minimize peak-to-trough loss magnitude |
-| `sharpe_ratio` | max | Maximize risk-adjusted return |
-| `calmar_ratio` | max | Maximize return/drawdown ratio |
-| `annual_return` | max | Maximize annualized return |
-| `avg_return_per_trade` | max | Maximize mean simulated trade return |
-| `avg_win_loss_ratio` | max | Maximize average win relative to average loss |
-| `kelly_fraction` | max | Maximize the estimated Kelly fraction |
-| `half_kelly_fraction` | max | Maximize the more conservative half-Kelly fraction |
-
-`sharpe_ratio`, `calmar_ratio`, and `annual_return` require at least 30
-rolling-origin anchors. Requests with fewer steps fail before the search starts
-instead of producing an annualized score from an undersized sample.
-
-Accuracy searches may use fewer than 30 anchors for cheap smoke tests, but the
-winner is labeled `selection_status: exploratory`, `selection_reliability: low`,
-and `deployment_eligible: false`. Use at least 30 anchors before treating tuned
-parameters as selection evidence. A zero-phase denoiser always makes every
-winner and configuration hint research-only because it uses future observations.
-
-### Custom Search Space
-
-Define which parameters to search:
-
-```bash
-mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --search-space '{"seasonality": {"type": "int", "min": 12, "max": 48}}'
-```
-
-**Search space format:**
-```json
-{
-  "param_name": {
-    "type": "int" | "float" | "categorical",
-    "min": 0,
-    "max": 100,
-    "log": false,          // For float: use log scale
-    "choices": [...]       // For categorical
-  }
-}
-```
-
-### Default Search Spaces
-
-Each method has sensible defaults. Examples:
-
-| Method | Parameters Searched |
-|--------|-------------------|
-| `theta` | none (the canonical native Theta model fits its own smoothing parameters) |
-| `arima` | p (0-3), d (0-2), q (0-3) |
-| `fourier_ols` | seasonality (8-96), terms (1-6), trend (true/false) |
-| `sf_autoarima` | seasonality, stepwise, d, D |
-| `mlf_lightgbm` | n_estimators, learning_rate, num_leaves, max_depth |
-
----
-
 ## See also
 
 - [FORECAST.md](../FORECAST.md): forecasting overview
+- [TUNING.md](TUNING.md): find better settings for a method
 - [STRATEGY_TESTING.md](../STRATEGY_TESTING.md): test trading rules at real costs
 - [METHODS.md](METHODS.md): all methods and their settings
 - [DENOISING.md](../DENOISING.md): smoothing filters

@@ -153,7 +153,6 @@ pip install arch                       # For GARCH
 pip install statsmodels                # For ARIMA/ETS + causal_discover_signals
 pip install -e ".[dimred-ext]"         # For UMAP dimred (Web UI / analysis); or: pip install umap-learn
 pip install QuantLib                   # For barrier option pricing & Heston calibration
-pip install optuna                     # For Bayesian hyperparameter tuning
 pip install neuralforecast torch       # For neural models; fails on Windows Python 3.14 (no ray win/cp314 wheel)
 pip install -e ".[forecast-timesfm]"   # From the repo root; installs TimesFM 3.x from PyPI (2.5 + 3.0 APIs)
 ```
@@ -415,13 +414,16 @@ On Windows, a pre-built wheel is available. On Linux, you may need build tools (
 
 **Note:** `finvizfinance` is a core dependency — it is installed automatically with `pip install -e .`. If you see an import error, your install may be incomplete; reinstall with `pip install -e .` or `pip install -r requirements.txt`. Finviz data is US equities only and delayed 15–20 minutes.
 
-### Optuna Not Available
+### Optuna or cmaes Not Available
 
-**Symptom:** `forecast_tune_optuna` fails with import error, or `sampler=cmaes` asks for `cmaes`.
+**Symptom:** `forecast_tune_optuna` fails because `optuna` is missing, or
+`forecast_barrier_optimize` with `sampler=cmaes` asks for `cmaes`.
 
-**Solution:**
+**Solution:** `optuna` is installed with mtdata. If it is missing, your installation is
+older than that change. Update it from the repository root:
 ```bash
-pip install optuna cmaes
+pip install -e .
+pip install cmaes  # only for sampler=cmaes
 ```
 
 ### Neural Forecast Models Unavailable
@@ -449,7 +451,7 @@ These models require PyTorch and a NeuralForecast dependency stack compatible wi
 | Command slow | Reduce `--limit`, use faster method |
 | QuantLib import error | `pip install QuantLib` |
 | Finviz empty data | Check network / firewall (finvizfinance is pre-installed) |
-| Optuna not found | `pip install optuna` |
+| Optuna not found | `pip install -e .` from the repository root |
 | Neural models unavailable | Use `forecast_list_methods --json`; NeuralForecast needs `ray` Windows cp314 wheels (not published yet) |
 
 ---
