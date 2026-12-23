@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
-  backtestDisplayRows,
-  backtestMethodStatus,
   backtestResultFeedback,
+  backtestVerdict,
   chartPriceFromCompactRow,
   computeAnchorForecastMetrics,
+  directionEvidence,
   forecastResultFeedback,
+  formatSignedPercent,
   mapCompactForecastToSeries,
   rowIntervalBounds,
 } from './compactForecast'
-import type { BacktestResult } from '../types'
+import type { BacktestMethodRow, BacktestResult } from '../types'
 
 describe('chartPriceFromCompactRow', () => {
   it('prefers price over value', () => {
@@ -125,112 +126,78 @@ describe('forecastResultFeedback', () => {
   })
 })
 
-describe('backtestDisplayRows', () => {
-  it('uses full results ordered by ranked_methods', () => {
-    const result: BacktestResult = {
-      symbol: 'EURUSD',
-      timeframe: 'H1',
-      horizon: 12,
-      steps: 5,
-      spacing: 20,
-      ranked_methods: [
-        { method: 'arima', avg_rmse: 0.01 },
-        { method: 'theta', avg_rmse: 0.02 },
-      ],
-      results: {
-        theta: { avg_mae: 0.2, avg_rmse: 0.02, avg_directional_accuracy: 0.55 },
-        arima: { avg_mae: 0.1, avg_rmse: 0.01, avg_directional_accuracy: 0.61 },
-      },
-    }
-    expect(backtestDisplayRows(result)).toEqual([
-      { method: 'arima', avg_mae: 0.1, avg_rmse: 0.01, avg_directional_accuracy: 0.61 },
-      { method: 'theta', avg_mae: 0.2, avg_rmse: 0.02, avg_directional_accuracy: 0.55 },
-    ])
-  })
+const row = (values: Partial<BacktestMethodRow> = {}): BacktestMethodRow => ({
+  rank: 1,
+  method: 'theta',
+  status: 'complete',
+  successful_tests: 50,
+  ...values,
+})
 
-  it('does not treat reduced ranked rows as the display source', () => {
-    const result: BacktestResult = {
-      symbol: 'EURUSD',
-      timeframe: 'H1',
-      horizon: 12,
-      steps: 5,
-      spacing: 20,
-      ranked_methods: [{ method: 'theta', avg_rmse: 0.02 }],
-      results: {
-        theta: { avg_mae: 0.2, avg_directional_accuracy: 0.55 },
-      },
-    }
-    const rows = backtestDisplayRows(result)
-    expect(rows[0].avg_mae).toBe(0.2)
-    expect(rows[0].avg_directional_accuracy).toBe(0.55)
-  })
+const backtest = (values: Partial<BacktestResult> = {}): BacktestResult => ({
+  symbol: 'EURUSD',
+  timeframe: 'H1',
+  status: 'complete',
+  recommendation: { method: 'theta', beats_benchmark: true, explanation: 'theta was better.' },
+  ...values,
+})
 
-  it('falls back to results map when ranking is absent', () => {
-    const result: BacktestResult = {
-      symbol: 'EURUSD',
-      timeframe: 'H1',
-      horizon: 12,
-      steps: 5,
-      spacing: 20,
-      results: {
-        theta: { avg_mae: 0.2 },
-      },
-    }
-    expect(backtestDisplayRows(result)).toEqual([{ method: 'theta', avg_mae: 0.2 }])
-  })
-
-  it('keeps ranking eligibility metadata while using full result metrics', () => {
-    const result: BacktestResult = {
-      symbol: 'EURUSD',
-      timeframe: 'H1',
-      horizon: 12,
-      steps: 2,
-      spacing: 20,
-      ranked_methods: [{ method: 'theta', ranking_status: 'unranked' }],
-      results: {
-        theta: {
-          status: 'partial',
-          avg_mae: 0.2,
-          successful_tests: 1,
-          failed_tests: 1,
-          num_tests: 2,
-        },
-      },
-    }
-    expect(backtestDisplayRows(result)[0]).toMatchObject({
-      method: 'theta',
-      ranking_status: 'unranked',
-      status: 'partial',
-      avg_mae: 0.2,
+describe('backtestResultFeedback', () => {
+  it('leads with the recommendation', () => {
+    expect(backtestResultFeedback(backtest())).toEqual({
+      tone: 'success',
+      summary: 'theta was better.',
+      details: [],
     })
+  })
+
+  it('warns when no method beats the simplest forecast', () => {
+    const feedback = backtestResultFeedback(
+      backtest({
+        recommendation: { method: 'naive', beats_benchmark: false, explanation: 'No method was better.' },
+      })
+    )
+    expect(feedback.tone).toBe('warning')
+    expect(feedback.summary).toBe('No method was better.')
+  })
+
+  it('warns about methods that missed test points', () => {
+    const feedback = backtestResultFeedback(
+      backtest({
+        status: 'partial',
+        warnings: ['ses missed 2 of 50 test points.', { code: 'data_warning', message: 'Gaps in the history.' }],
+      })
+    )
+    expect(feedback.tone).toBe('warning')
+    expect(feedback.details).toEqual(['ses missed 2 of 50 test points.', 'Gaps in the history.'])
+  })
+
+  it('does not call a failed backtest a success', () => {
+    const feedback = backtestResultFeedback(backtest({ status: 'failed', recommendation: undefined }))
+    expect(feedback).toEqual({ tone: 'error', summary: 'Backtest: failed', details: [] })
   })
 })
 
-describe('backtest status feedback', () => {
-  it('marks partial and failed method rows from compact diagnostics', () => {
-    expect(backtestMethodStatus({ complete_success: false, failed_tests: 1 })).toBe('partial')
-    expect(backtestMethodStatus({ success: false })).toBe('failed')
+describe('backtest table', () => {
+  it('writes verdicts in plain words', () => {
+    expect(backtestVerdict(row({ verdict: 'no_clear_difference' }))).toBe('no clear difference')
+    expect(backtestVerdict(row())).toBeNull()
   })
 
-  it('summarizes root partial status and anchor failures', () => {
-    const feedback = backtestResultFeedback({
-      symbol: 'EURUSD',
-      timeframe: 'H1',
-      horizon: 12,
-      steps: 2,
-      spacing: 20,
-      status: 'partial',
-      methods_partial: 1,
-      methods_failed: 1,
-      anchor_tests_planned: 4,
-      anchor_tests_succeeded: 2,
-      anchor_tests_failed: 2,
-      warnings: ['2 of 4 planned anchor tests failed.'],
-    })
-    expect(feedback.tone).toBe('warning')
-    expect(feedback.summary).toBe('Backtest: partial')
-    expect(feedback.details).toContain('1 method(s) completed only partially.')
-    expect(feedback.details).toContain('1 method(s) failed.')
-    expect(feedback.details).toContain('2/4 anchor tests succeeded; 2 failed.')
+  it('colours the direction only if chance does not explain it', () => {
+    const accuracy = (low: number, high: number) =>
+      directionEvidence(row({ directional_accuracy_low_95: low, directional_accuracy_high_95: high }))
+    expect(accuracy(0.4, 0.67)).toBe('unclear')
+    expect(accuracy(0.55, 0.8)).toBe('good')
+    expect(accuracy(0.2, 0.45)).toBe('bad')
+    expect(directionEvidence(row())).toBe('unclear')
+  })
+
+  it('shows signs, so that worse and better cannot be mixed up', () => {
+    expect(formatSignedPercent(3.47, 1)).toBe('+3.5%')
+    expect(formatSignedPercent(-0.0405, 3)).toBe('-0.041%')
+    expect(formatSignedPercent(0, 1)).toBe('0.0%')
+    expect(formatSignedPercent(null, 1)).toBe('-')
+    expect(formatSignedPercent(undefined, 1)).toBe('-')
   })
 })

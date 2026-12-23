@@ -6,7 +6,7 @@
 import { toUtcSec } from './time'
 import type {
   AnchorMetrics,
-  BacktestMethodResult,
+  BacktestMethodRow,
   BacktestResult,
   CompactForecastRow,
   ForecastPayload,
@@ -154,65 +154,33 @@ export function forecastResultFeedback(result: ForecastPayload): ResultFeedback 
   }
 }
 
-export type BacktestDisplayRow = BacktestMethodResult & { method: string }
-
-export function backtestMethodStatus(result: BacktestMethodResult): 'complete' | 'partial' | 'failed' {
-  const status = String(result.status || '').toLowerCase()
-  if (status === 'complete' || status === 'partial' || status === 'failed') return status
-  if (result.success === false) return 'failed'
-  if (result.complete_success === false || (result.failed_tests ?? 0) > 0) return 'partial'
-  return 'complete'
-}
-
+/** The outcome of a backtest: what it recommends, then what went wrong. */
 export function backtestResultFeedback(result: BacktestResult): ResultFeedback {
-  const status = String(
-    result.status || (result.complete_success === false ? 'partial' : 'complete')
-  ).toLowerCase()
-  const details: string[] = []
-  if (result.methods_partial) details.push(`${result.methods_partial} method(s) completed only partially.`)
-  if (result.methods_failed) details.push(`${result.methods_failed} method(s) failed.`)
-  if (result.anchor_tests_planned != null) {
-    const succeeded = result.anchor_tests_succeeded ?? 0
-    const failed = result.anchor_tests_failed ?? Math.max(0, result.anchor_tests_planned - succeeded)
-    details.push(`${succeeded}/${result.anchor_tests_planned} anchor tests succeeded; ${failed} failed.`)
-  }
-  const warningMessages = (result.warnings ?? []).map(outputWarningMessage)
-  details.push(...warningMessages)
-  const hasIncompleteEvidence =
-    status !== 'complete' ||
-    (result.methods_partial ?? 0) > 0 ||
-    (result.methods_failed ?? 0) > 0 ||
-    (result.anchor_tests_failed ?? 0) > 0 ||
-    warningMessages.length > 0
+  const { status = 'complete', recommendation } = result
+  const warnings = (result.warnings ?? []).map(outputWarningMessage)
+  // Without a method that beats the benchmark, no forecast is worth acting on.
+  const convincing = status === 'complete' && !warnings.length && recommendation?.beats_benchmark === true
   return {
-    tone: status === 'failed' ? 'error' : hasIncompleteEvidence ? 'warning' : 'success',
-    summary: `Backtest: ${humanizeStatus(status)}`,
-    details: [...new Set(details.filter(Boolean))],
+    tone: status === 'failed' ? 'error' : convincing ? 'success' : 'warning',
+    summary: recommendation?.explanation ?? `Backtest: ${humanizeStatus(status)}`,
+    details: [...new Set(warnings.filter(Boolean))],
   }
 }
 
-/**
- * Display rows from compact backtest `results`, ordered by `ranked_methods` when present.
- */
-export function backtestDisplayRows(result: BacktestResult | null | undefined): BacktestDisplayRow[] {
-  if (!result) return []
-  const results = result.results ?? {}
-  const ranked = result.ranked_methods ?? []
-  if (ranked.length) {
-    const rows: BacktestDisplayRow[] = []
-    const seen = new Set<string>()
-    for (const item of ranked) {
-      const method = item.method
-      if (!method || seen.has(method)) continue
-      seen.add(method)
-      const full = results[method]
-      if (full) rows.push({ ...item, ...full, method })
-    }
-    for (const [method, item] of Object.entries(results)) {
-      if (seen.has(method)) continue
-      rows.push({ method, ...item })
-    }
-    return rows
-  }
-  return Object.entries(results).map(([method, item]) => ({ method, ...item }))
+export function backtestVerdict(row: BacktestMethodRow): string | null {
+  return row.verdict ? humanizeStatus(row.verdict) : null
+}
+
+export function formatSignedPercent(value: number | null | undefined, digits: number): string {
+  if (value == null) return '-'
+  return `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`
+}
+
+export type Evidence = 'good' | 'bad' | 'unclear'
+
+/** A hit rate tells something only if chance (50%) lies outside its 95% range. */
+export function directionEvidence(row: BacktestMethodRow): Evidence {
+  if ((row.directional_accuracy_low_95 ?? 0) > 0.5) return 'good'
+  if ((row.directional_accuracy_high_95 ?? 1) < 0.5) return 'bad'
+  return 'unclear'
 }

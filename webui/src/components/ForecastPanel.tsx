@@ -15,11 +15,12 @@ import type {
   VolatilityPayload,
 } from '../types'
 import {
-  backtestDisplayRows,
-  backtestMethodStatus,
   backtestResultFeedback,
+  backtestVerdict,
+  directionEvidence,
   forecastResultFeedback,
-  outputWarningMessage,
+  formatSignedPercent,
+  type Evidence,
   type ResultFeedback,
 } from '../lib/compactForecast'
 import {
@@ -511,10 +512,11 @@ function BacktestTab({
 }) {
   const { methods, error: methodsError } = useForecastMethods()
 
-  const [selectedMethods, setSelectedMethods] = useState<string[]>(['theta'])
+  const [selectedMethods, setSelectedMethods] = useState<string[]>(['drift', 'theta', 'ses'])
   const [horizon, setHorizon] = useState(12)
-  const [steps, setSteps] = useState(5)
-  const [spacing, setSpacing] = useState(20)
+  // Blank leaves the choice to the backtest.
+  const [steps, setSteps] = useState<number | ''>('')
+  const [spacing, setSpacing] = useState<number | ''>('')
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [denoise, setDenoise] = useState<DenoiseSpecUI | undefined>()
   const [sharedParams, setSharedParams] = useState<Record<string, unknown>>({})
@@ -543,7 +545,6 @@ function BacktestTab({
   requestContractRef.current = requestContract
 
   const availableMethods = useMemo(() => methods.filter((method) => method.available), [methods])
-  const resultRows = useMemo(() => backtestDisplayRows(result), [result])
   const sharedParamDefs = useMemo(
     () => sharedBacktestParamDefs(selectedMethods, methods),
     [methods, selectedMethods]
@@ -576,8 +577,8 @@ function BacktestTab({
         symbol,
         timeframe,
         horizon,
-        steps,
-        spacing,
+        steps: steps === '' ? undefined : steps,
+        spacing: spacing === '' ? undefined : spacing,
         methods: selectedMethods,
         denoise,
         ...scopedParams,
@@ -610,13 +611,18 @@ function BacktestTab({
           />
         </div>
         <div>
-          <label className="text-xs text-slate-400 mb-1 block">Steps</label>
+          <label className="text-xs text-slate-400 mb-1 block">Test points</label>
           <input
             type="number"
             className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-2 py-2 border border-slate-700"
             value={steps}
-            onChange={(event) => setSteps(Number(event.target.value))}
+            onChange={(event) =>
+              setSteps(event.target.value === '' ? '' : Number(event.target.value))
+            }
             min={1}
+            max={200}
+            placeholder="Auto"
+            title="Past points in time to forecast from. Results from fewer than 50 are mostly luck."
           />
         </div>
         <div>
@@ -625,8 +631,12 @@ function BacktestTab({
             type="number"
             className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-2 py-2 border border-slate-700"
             value={spacing}
-            onChange={(event) => setSpacing(Number(event.target.value))}
+            onChange={(event) =>
+              setSpacing(event.target.value === '' ? '' : Number(event.target.value))
+            }
             min={1}
+            placeholder="Auto"
+            title="Bars from one test point to the next, at least the horizon."
           />
         </div>
       </div>
@@ -772,91 +782,7 @@ function BacktestTab({
 
       {result && <ResultFeedbackPanel feedback={backtestResultFeedback(result)} />}
 
-      {result && (
-        <div className="bg-slate-800/50 rounded-lg overflow-hidden">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-slate-400 border-b border-slate-700">
-                <th className="text-left px-2 py-2">Method</th>
-                <th className="text-right px-2 py-2">Anchors</th>
-                <th className="text-right px-2 py-2">MAE</th>
-                <th className="text-right px-2 py-2">Dir%</th>
-              </tr>
-            </thead>
-            <tbody>
-              {resultRows.map((item) => {
-                const method = item.method
-                const directionPercent = item.avg_directional_accuracy == null
-                  ? null
-                  : item.avg_directional_accuracy * 100
-                const status = backtestMethodStatus(item)
-                const warningMessages = (item.warnings ?? []).map(outputWarningMessage)
-                return (
-                <tr key={method} className="border-b border-slate-700/50">
-                  <td className="px-2 py-1.5 text-slate-200 align-top">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span>{method}</span>
-                      <span
-                        className={`rounded px-1 py-0.5 text-[10px] uppercase tracking-wide ${
-                          status === 'complete'
-                            ? 'bg-emerald-950 text-emerald-300'
-                            : status === 'partial'
-                              ? 'bg-amber-950 text-amber-300'
-                              : 'bg-rose-950 text-rose-300'
-                        }`}
-                      >
-                        {status}
-                      </span>
-                      {item.ranking_status && item.ranking_status !== 'ranked' && (
-                        <span className="text-[10px] text-slate-500">
-                          {item.ranking_status.replace(/_/g, ' ')}
-                        </span>
-                      )}
-                    </div>
-                    {status === 'partial' && (
-                      <div className="mt-0.5 text-[10px] text-amber-400">Metrics use an incomplete sample.</div>
-                    )}
-                    {item.error && (
-                      <div className="mt-0.5 max-w-48 truncate text-[10px] text-rose-300" title={item.error}>
-                        {item.error}
-                      </div>
-                    )}
-                    {warningMessages.map((message) => (
-                      <div key={message} className="mt-0.5 max-w-48 truncate text-[10px] text-amber-300" title={message}>
-                        {message}
-                      </div>
-                    ))}
-                  </td>
-                  <td className="text-right px-2 py-1.5 text-slate-400 font-mono align-top">
-                    {item.successful_tests ?? '-'}
-                    {item.num_tests != null ? `/${item.num_tests}` : ''}
-                    {(item.failed_tests ?? 0) > 0 && (
-                      <div className="text-[10px] text-rose-400">{item.failed_tests} failed</div>
-                    )}
-                  </td>
-                  <td className="text-right px-2 py-1.5 text-slate-300 font-mono">
-                    {item.avg_mae?.toFixed(4) ?? '-'}
-                  </td>
-                  <td
-                    className={`text-right px-2 py-1.5 font-mono ${
-                      directionPercent == null
-                        ? 'text-slate-500'
-                        : directionPercent >= 60
-                          ? 'text-emerald-400'
-                          : directionPercent >= 50
-                            ? 'text-amber-400'
-                            : 'text-rose-400'
-                    }`}
-                  >
-                    {directionPercent?.toFixed(0) ?? '-'}
-                  </td>
-                </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {result && <BacktestTable result={result} />}
 
       <DenoiseModal
         open={denoiseOpen}
@@ -868,6 +794,73 @@ function BacktestTab({
           onDenoiseOpenChange(false)
         }}
       />
+    </div>
+  )
+}
+
+const EVIDENCE_COLORS: Record<Evidence, string> = {
+  good: 'text-emerald-400',
+  bad: 'text-rose-400',
+  unclear: 'text-slate-300',
+}
+
+function BacktestTable({ result }: { result: BacktestResult }) {
+  return (
+    <div className="bg-slate-800/50 rounded-lg overflow-hidden">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-slate-400 border-b border-slate-700">
+            <th className="text-left px-2 py-2">Method</th>
+            <th className="text-right px-2 py-2">Tests</th>
+            <th className="text-right px-2 py-2">Error</th>
+            <th className="text-right px-2 py-2">Direction</th>
+            <th className="text-right px-2 py-2">Per trade</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(result.ranked_methods ?? []).map((row) => {
+            const verdict = backtestVerdict(row)
+            const errorColor =
+              row.verdict === 'better' ? 'good' : row.verdict === 'worse' ? 'bad' : 'unclear'
+            const tests = row.successful_tests + (row.failed_tests ?? 0)
+            const direction = row.avg_directional_accuracy
+            return (
+              <tr key={row.method} className="border-b border-slate-700/50 align-top">
+                <td className="px-2 py-1.5 text-slate-200">
+                  <div>{row.method}</div>
+                  {verdict && <div className="text-[10px] text-slate-500">{verdict}</div>}
+                  {row.error && (
+                    <div className="max-w-48 truncate text-[10px] text-rose-300" title={row.error}>
+                      {row.error}
+                    </div>
+                  )}
+                </td>
+                <td
+                  className={`text-right px-2 py-1.5 font-mono ${
+                    row.status === 'complete' ? 'text-slate-400' : 'text-amber-400'
+                  }`}
+                >
+                  {row.successful_tests}/{tests}
+                </td>
+                <td className={`text-right px-2 py-1.5 font-mono ${EVIDENCE_COLORS[errorColor]}`}>
+                  {formatSignedPercent(row.error_vs_benchmark_pct, 1)}
+                </td>
+                <td className={`text-right px-2 py-1.5 font-mono ${EVIDENCE_COLORS[directionEvidence(row)]}`}>
+                  {direction == null ? '-' : `${(direction * 100).toFixed(0)}%`}
+                </td>
+                <td className="text-right px-2 py-1.5 font-mono text-slate-300">
+                  {formatSignedPercent(row.avg_return_per_trade_pct, 3)}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p className="px-2 py-2 text-[10px] text-slate-500">
+        {result.benchmark && `Error is compared with this forecast: ${result.benchmark.meaning} `}
+        Direction is right 50% of the time by chance; it is coloured only if chance does not explain it. Per
+        trade is the average result after trading costs.
+      </p>
     </div>
   )
 }

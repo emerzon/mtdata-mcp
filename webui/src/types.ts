@@ -416,50 +416,47 @@ export type BacktestBody = {
   features?: Record<string, unknown>
   dimred?: DimensionalityReductionSpecUI
   slippage_bps?: number
+  spread_bps?: number
+  commission_bps_per_side?: number
   trade_threshold?: number
   detail?: 'compact' | 'full'
 }
 
+export type BacktestStatus = 'complete' | 'partial' | 'failed'
+
+export type BacktestVerdict = 'better' | 'worse' | 'no_clear_difference' | 'same_as_benchmark'
+
 export type BacktestResult = {
+  success?: boolean
+  status?: BacktestStatus
   symbol: string
   timeframe: string
-  horizon: number
-  steps: number
-  spacing: number
-  success?: boolean
-  complete_success?: boolean
-  status?: string
-  methods_total?: number
-  methods_succeeded?: number
-  methods_complete?: number
-  methods_partial?: number
-  methods_failed?: number
-  complete_methods?: string[]
-  partial_methods?: string[]
-  failed_methods?: string[]
-  anchor_tests_planned?: number
-  anchor_tests_succeeded?: number
-  anchor_tests_failed?: number
+  quantity?: 'price' | 'return' | 'volatility'
+  recommendation?: { method: string | null; beats_benchmark: boolean | null; explanation: string }
+  benchmark?: { method?: string; meaning: string }
+  ranked_methods?: BacktestMethodRow[]
+  backtest_plan?: { steps: number; horizon_bars: number; spacing_bars?: number }
+  trade_rule?: string
   warnings?: OutputWarningLike[]
-  results?: Record<string, BacktestMethodResult>
-  ranked_methods?: Array<BacktestMethodResult & { method: string }>
 }
 
-export type BacktestMethodResult = {
-  success?: boolean
-  complete_success?: boolean
-  status?: string
-  ranking_status?: string
-  rank?: number
-  avg_mae?: number
-  avg_rmse?: number
-  avg_directional_accuracy?: number
-  successful_tests?: number
-  failed_tests?: number
-  num_tests?: number
-  error?: string
-  error_code?: string
-  warnings?: OutputWarningLike[]
+/** One method. Fields without a value for any method are left out of the answer. */
+export type BacktestMethodRow = {
+  rank: number | null
+  method: string
+  status: BacktestStatus
+  successful_tests: number
+  failed_tests?: number | null
+  avg_rmse?: number | null
+  avg_mae?: number | null
+  error_vs_benchmark_pct?: number | null
+  verdict?: BacktestVerdict | null
+  avg_directional_accuracy?: number | null
+  directional_accuracy_low_95?: number | null
+  directional_accuracy_high_95?: number | null
+  trades_observed?: number | null
+  avg_return_per_trade_pct?: number | null
+  error?: string | null
 }
 
 export type TradeIdeaGate = {
