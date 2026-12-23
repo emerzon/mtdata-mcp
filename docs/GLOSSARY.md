@@ -979,7 +979,7 @@ The loss your positions are not expected to exceed over a holding period at a gi
 
 **Example:** One-bar 95% VaR = $120 means that, 95% of the time, you should not lose more than $120 over the next bar.
 
-**In mtdata:** Estimated for open positions by `trade_var_cvar_calculate` (historical or Gaussian). See [TRADING_RISK.md](TRADING_RISK.md).
+**In mtdata:** Estimated for open positions by `trade_var_cvar_calculate`. By default it replays past moves at today's volatility (*filtered historical simulation*). See [TRADING_RISK.md](TRADING_RISK.md#choosing-a-method).
 
 ### CVaR (Conditional VaR / Expected Shortfall)
 The average loss in the worst cases beyond the VaR threshold — a measure of **tail severity**. Also called **Expected Shortfall (ES)**.

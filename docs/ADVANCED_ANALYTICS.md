@@ -205,23 +205,36 @@ the same convention used by the backtest tools.
 
 ## Portfolio risk decomposition
 
-`portfolio_risk_decompose` maps current MT5 positions into account-currency
-filtered-historical scenarios. It returns multi-horizon VaR/CVaR,
-component CVaR, concentration, prescribed stresses, and optional proposed-trade
-incremental CVaR and margin. `ewma_half_life` applies only to
-`method=filtered_historical`; `bootstrap_historical` omits it from
-`model_context` and rejects a non-default supplied value. Both portfolio
-methods resample historical windows (`scenario_generation` is
-`ewma_filtered_bootstrap_windows` or `bootstrap_historical_windows`) and are
-not the empirical-quantile `historical` method on `trade_var_cvar_calculate`.
-Multi-bar log-return paths are converted to compounded simple returns before
-they are applied to account-currency position sensitivities.
-Each symbol needs at least 100 usable returns, which takes at least 101
-completed candles. Returns must share both their start and end times across
-symbols. A multi-bar path cannot jump over a missing return. Check
-`horizon_windows_available` to see how many paths could be sampled.
-`data_quality.aligned_coverage` measures the overlap of the available return
-histories before the calibration lookback is applied.
+`portfolio_risk_decompose` shows which positions drive your portfolio's risk. It
+returns VaR/CVaR for several holding periods, each symbol's share of CVaR,
+concentration, prescribed stresses, and optional proposed-trade incremental CVaR
+and margin.
+
+It uses the same scenarios as
+[`trade_var_cvar_calculate`](TRADING_RISK.md#trade_var_cvar_calculate). Both tools
+agree on the same book, apart from differences of a few percent between simulated
+paths:
+
+- `method=filtered_historical` (default) replays past moves at the volatility
+  expected now. `ewma_half_life` (default 30 bars) sets how quickly that volatility
+  follows recent bars. For more than one bar it simulates `simulations` paths
+  (default 20,000), and `seed` makes them repeatable.
+- `method=bootstrap_historical` uses every past window once, exactly as it was, like
+  `method=historical` in the other tool. `horizon_windows_available` says how many
+  windows there are. It ignores `simulations` and `seed`, and rejects a non-default
+  `ewma_half_life`.
+
+The default `lookback` of 2,000 shared returns supports estimates at 99%. Each
+symbol needs at least 100 usable returns, which takes at least 101 completed
+candles. Returns must share both their start and end times across symbols, so a
+symbol that trades around the clock is loaded further back until it covers the same
+period as the others. `data_quality.aligned_coverage` compares the shared returns
+with the symbol that has the fewest bars. A warning appears when a tail contains
+fewer than five independent observations.
+
+Exposures come from MT5's profit calculator. They are exact for the smallest
+volumes, and pairs that start with your account currency, such as USDJPY in a USD
+account, are converted at the new price.
 
 At 95% confidence, CVaR averages the worst 5% of simulated outcomes. When
 several scenarios tie at the cutoff, they share the remaining weight equally.
@@ -243,7 +256,7 @@ lacks sufficient returns is `unmodeled` with
 not reported as zero.
 
 ```bash
-mtdata-cli portfolio_risk_decompose --timeframe H1 --lookback 1000 --horizon-bars 1,5 --confidence 0.95,0.99 --json
+mtdata-cli portfolio_risk_decompose --timeframe H1 --horizon-bars 1,5 --confidence 0.95,0.99 --json
 ```
 
 The default fails closed if a material position cannot be priced safely. Use

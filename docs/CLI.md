@@ -929,14 +929,14 @@ Order-history `order_type` values use canonical uppercase tokens such as `BUY`
 and `SELL_LIMIT`; deal `fill_side` and `position_side` remain lower-case because
 they are separate fill-direction and economic-position enums.
 For Kelly sizing in `trade_risk_analyze`, provide a `--sizing` JSON object with
-`win_rate`, `avg_win`, and `avg_loss` derived from complete trade lifecycles whose
-returns are normalized consistently (for example, R-multiples). Do not map the
+`win_rate`, `avg_win`, and `avg_loss` derived from complete trade lifecycles, with
+wins and losses in R (multiples of the amount lost at the stop). Do not map the
 raw `trade_journal_analyze` PnL averages into those JSON fields.
 
 ### Estimate Portfolio Tail Risk
 ```bash
-mtdata-cli trade_var_cvar_calculate --timeframe H1 --lookback 500 --confidence 0.95 --json
-mtdata-cli trade_var_cvar_calculate --symbol EURUSD --method parametric --transform pct --lookback 300 --json
+mtdata-cli trade_var_cvar_calculate --json
+mtdata-cli trade_var_cvar_calculate --symbol EURUSD --horizon-bars 24 --confidence 0.99 --json
 ```
 
 ### Stress Open Positions

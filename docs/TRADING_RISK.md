@@ -59,27 +59,33 @@ or `blocked`, a structured `error_code` or `position_sizing_error`, and
 `portfolio_snapshot_status: available`; CLI callers receive a nonzero exit
 status. Suggested volume is clamped to the same symbol volume guardrails that
 `trade_place` enforces; when no compliant size exists,
-`recommendation_status` is `blocked` and the binding rule is included.
+`recommendation_status` is `blocked` and the binding rule is included. If free
+margin is too low for the suggested volume, `position_sizing_error` includes
+`affordable_volume`, a size that would fit.
 
 ### Kelly sizing
 
 Set `sizing.method=kelly` and supply edge statistics in the same JSON object:
 
 ```bash
-mtdata-cli trade_risk_analyze EURUSD --direction long --entry 1.0850 --stop-loss 1.0800 --sizing '{"method":"kelly","win_rate":0.55,"avg_win":0.012,"avg_loss":0.010,"fraction_multiplier":0.5,"max_risk_pct":2.0}' --json
+mtdata-cli trade_risk_analyze EURUSD --direction long --entry 1.0850 --stop-loss 1.0800 --sizing '{"method":"kelly","win_rate":0.55,"avg_win":1.4,"avg_loss":1.0,"fraction_multiplier":0.5,"max_risk_pct":2.0}' --json
 ```
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `sizing.win_rate` | — | Win probability as a fraction in `[0, 1]`. |
-| `sizing.avg_win` | — | Average winning return normalized to a consistent stake or unit of risk (for example, an R-multiple). |
-| `sizing.avg_loss` | — | Average losing return magnitude on the same normalized basis. |
+| `sizing.avg_win` | — | Average win in R, where 1R is the amount lost when the stop is hit. A win of twice that amount is `2.0`. |
+| `sizing.avg_loss` | — | Average loss in R, as a positive number. It is `1.0` when losers always exit at the stop, and higher when gaps or slippage make them worse. |
 | `sizing.fraction_multiplier` | `0.5` | Multiplier on the raw Kelly fraction (half-Kelly = `0.5`). |
 | `sizing.max_risk_pct` | `2.0` | Hard cap on account risk in percentage points (`1` means 1%); must be in `(0, 100]`. |
 
 The Kelly fraction is `win_rate − (1 − win_rate) / (avg_win / |avg_loss|)`, then scaled
 by `sizing.fraction_multiplier` and capped by `sizing.max_risk_pct`. On a non-positive edge the tool reports
 `status="kelly_no_edge"` and a suggested volume of `0.0`.
+
+That fraction is what an average loss should cost, while the volume is sized from
+the loss at the stop. If your losses average more than 1R, the risk is therefore
+divided by `avg_loss`. Losses that average less than 1R do not increase the size.
 
 `trade_journal_analyze` reports `avg_win` and `avg_loss` in account currency.
 Inspect `entry_cost_coverage` before interpreting them: matched entry commission
@@ -105,11 +111,17 @@ the `price_stoplimit` limit leg where a position can open, not the
 `price_open` stop trigger. Full output retains both prices and identifies the
 selected `entry_price_basis`.
 
-Currency risk uses the broker's positive loss-side tick value, with generic and
-profit-side fallbacks. Currency reward uses the positive profit-side value,
-with generic and loss-side fallbacks. The same resolver policy is used by
-position sizing and `trade_place` previews, so directional tick values do not
-produce conflicting reward/risk ratios.
+The money at risk at a stop, or gained at a target, comes from MT5's own profit
+calculator, which converts currency at that price. This matters when your account
+currency comes first in the pair. In a USD account, a long USDJPY position with a
+stop 5% away loses 5.26% of its value, not 5%, because the yen loss is converted
+at the lower USDJPY rate. The reported `risk_tick_value` and `reward_tick_value` are
+averages over the whole distance.
+
+`trade_place` previews and the wallet-risk guardrails use the same prices, so they
+agree with this tool. If MT5's calculator gives no answer, all of them fall back to
+the broker's published tick values: the loss-side value for risk and the
+profit-side value for reward, then any other positive one.
 
 Default compact output retains a per-position exposure summary, including the
 ticket, side, volume, current mark, stop/target, notional value, and stop-risk
@@ -139,69 +151,92 @@ across instruments with different quote currencies.
 
 Estimates Value at Risk (VaR) and Conditional VaR (CVaR, a.k.a. Expected
 Shortfall) for the current open positions — either the whole portfolio or a single
-symbol. The default holding period is one bar of the selected timeframe; pass
-`--horizon-bars` to scale the same return sample over multiple bars.
+symbol. VaR is a loss that should be exceeded only rarely, for example in 5% of
+cases at 95% confidence. CVaR is the average loss in those rare cases.
+
+The defaults suit most accounts: they look at the next bar and replay past moves
+at today's volatility.
 
 ```bash
-# Portfolio VaR/CVaR at 95% over one H1 bar
-mtdata-cli trade_var_cvar_calculate --timeframe H1 --lookback 500 --confidence 0.95 --json
+# How much could the portfolio lose over the next hour?
+mtdata-cli trade_var_cvar_calculate --json
 
-# Symbol-scoped, parametric/Gaussian, percentage returns
-mtdata-cli trade_var_cvar_calculate EURUSD --method parametric --transform pct --lookback 300 --json
+# The same over the next day (24 H1 bars), at 99% confidence
+mtdata-cli trade_var_cvar_calculate --horizon-bars 24 --confidence 0.99 --json
 
-# EWMA-weighted tail over a six-bar horizon, including the forming bar
-mtdata-cli trade_var_cvar_calculate EURUSD --method ewma --horizon-bars 6 --include-incomplete --json
+# One symbol, with past moves exactly as they were
+mtdata-cli trade_var_cvar_calculate EURUSD --method historical --json
 ```
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `symbol` | — | Restrict to one symbol's exposure; omit for the full portfolio. |
 | `timeframe` | `H1` | Return interval. Combined with `horizon_bars` this is the holding period. |
-| `lookback` | `500` | Historical bars used to build the return distribution. |
-| `horizon_bars` | `1` | Holding period in bars of `timeframe`. Default is one-bar VaR; pass `5` to match `portfolio_risk_decompose`. Multi-bar results scale the one-bar return sample rather than simulating a path. |
+| `lookback` | `2000` | Past bars to learn from. With several symbols, only bars they share count; busier symbols are loaded further back to cover the same period. |
+| `horizon_bars` | `1` | Holding period in bars of `timeframe`. Default is one-bar VaR; pass `5` to match `portfolio_risk_decompose`. |
 | `include_incomplete` | `false` | When true, the currently forming candle can enter the return series. Default uses only completed bars. |
 | `confidence` | `0.95` | Confidence fraction (`0.95`, `0.99`); must satisfy `0.5 < confidence < 1`. |
-| `method` | `historical` | `historical` (empirical tail of observed P&L), `parametric` (Gaussian), `cornish_fisher` (skew/kurtosis-adjusted Gaussian), or `ewma` (exponentially weighted historical). This empirical `historical` method is not the bootstrap used by `portfolio_risk_decompose method=bootstrap_historical`. |
-| `transform` | `log_return` | Return transform: `log_return` or `pct`. |
-| `min_observations` | `50` | Caller floor on aligned observations. Historical sample quality also requires at least five effective tail observations (`observations * (1 - confidence)`), so lowering this floor cannot make a thin high-confidence tail sufficient. EWMA and Cornish-Fisher report their method-specific sample diagnostics. |
+| `method` | `filtered_historical` | `filtered_historical` (past moves at today's volatility), `historical` (past moves as they were), `parametric` (Gaussian), `cornish_fisher` (Gaussian adjusted for skew and fat tails), or `ewma` (historical with more weight on recent bars). See [Choosing a method](#choosing-a-method). |
+| `ewma_decay` | `0.997` | For `method=ewma` only: weight kept per bar. The default halves a bar's weight after about 230 bars. |
+| `transform` | `log_return` | Return transform: `log_return` or `pct`. Both give the same P&L. |
+| `min_observations` | `50` | Fewest past observations to accept. `sample_quality` separately checks whether enough of them lie in the tail. |
 
 **Output** includes `var` and `cvar`, position/exposure counts, method/horizon provenance, and — by detail level —
 per-position and per-symbol exposure breakdowns. With no open positions, `--detail full`
 returns the legacy zero-filled arrays.
 
-VaR/CVaR converts percentage price shocks to account-currency P&L with each
-symbol's broker-provided tick value and tick size (`pnl_model` is
-`tick_value_linear_sensitivity`). Positions without usable tick economics are rejected
-rather than mixed into a portfolio in incompatible quote-currency units. The model is
-linearized and does not include gaps, spread changes, swaps, or nonlinear payoff effects.
+Each past move is converted to account currency with MT5's profit calculator, so
+moves in pairs such as USDJPY are converted at the new price. `pnl_model` is
+`broker_profit_calculator`, or `tick_value_linear_sensitivity` if the tool had to fall
+back to published tick values for a symbol. Spread changes, swaps, and option-like
+payoffs are not included.
+
 Every open position must have usable account-currency valuation and every
 included symbol must have usable history. The tool returns
 `portfolio_var_incomplete` instead of silently calculating a smaller portfolio
 when any position lacks valuation inputs or any symbol history is unavailable.
 
-Method notes:
+### Choosing a method
 
-- `historical` uses the empirical tail of equally weighted sample returns
-  (`scenario_generation=empirical_observed_pnl`). Thin samples for the chosen
-  confidence are marked `sample_quality=insufficient` and report
-  both the discrete `tail_observations` and probability-mass
-  `effective_tail_observations`, with their bases and the minimum effective
-  support. For example, 95% historical CVaR needs at least 100 observations to
-  supply five effective tail observations. The payload includes `data_start`,
-  `data_end`, and `as_of` for the exact return window.
-- `parametric` assumes Gaussian returns and uses sample mean/variance.
-- `cornish_fisher` starts from that Gaussian quantile and adjusts it with sample
-  skewness and excess kurtosis. It is most useful when the return sample is
-  clearly non-normal; small samples make the adjustment noisy.
-- `ewma` reweights the same historical returns with exponential decay so recent
-  observations dominate. Configure the decay with `ewma_decay` (default `0.94`).
-  The payload reports the decay, half-life, effective observations, and effective
-  tail observations used to grade sample quality.
-- `--horizon-bars N` treats the holding period as N times the selected
-  timeframe. It does not simulate intra-horizon barrier hits or path dependence.
-- `--include-incomplete` adds the in-progress bar to the return series. That can
-  make a live reading more current, but the last observation is then a partial
-  bar rather than a completed close.
+- **`filtered_historical`** is the default. Markets alternate between calm and
+  wild periods, so it divides each past move by the volatility expected just before
+  it and replays it at the volatility expected now. That expectation follows recent
+  bars (a bar's influence halves every 30 bars) and the usual rhythm of the day and
+  the weekend. For more than one bar it simulates 20,000 paths, always the same ones
+  for the same data. `worst_simulated_pnl` can therefore exceed any loss in the
+  history.
+- **`historical`** counts every past move equally and as it was. It is easy to
+  explain, but it reacts slowly when volatility changes.
+- **`ewma`** is `historical` with more weight on recent bars (`ewma_decay`).
+- **`parametric`** assumes a normal distribution and usually underestimates rare,
+  large losses.
+- **`cornish_fisher`** adjusts the normal distribution for skew and fat tails. The
+  adjustment only works for mild deviations. Outside that range the tool uses
+  `historical` and says so in `warnings`.
+
+We compared the default with the earlier one (`historical` over 500 bars) on mixed
+portfolios of forex, index, stock, and crypto symbols from one broker, on H1, H4,
+and D1. A 95% VaR should be exceeded 5% of the time. The new default was exceeded
+in 4.5–6.0% of cases and the earlier one in 5.3–9.3%. At 99%, the figures were
+0.8–1.6% and 0.8–3.3%. In the first bar after a night or weekend, losses still
+exceed the 95% VaR about 7–9% of the time.
+
+### Reading the sample checks
+
+- `sample_quality.status` is `insufficient` when too few observations lie in the
+  tail, and the warning says how long a `lookback` you need. At 95% confidence the
+  default method needs 100 past returns, and at 99% it needs 500.
+- For longer holding periods, `historical` compares overlapping windows, which mostly
+  repeat each other. `effective_observations` counts the independent ones. The
+  default method doesn't have this problem.
+- If your symbols trade at different hours, a warning says that only their shared
+  bars are used. One bar can then span a night or weekend, which is intended: those
+  gaps are part of the risk.
+- MT5 loads recent bars on demand. If they are still missing after a short wait, a
+  warning says so; run the command again.
+- `data_start`, `data_end`, and `as_of` give the exact history used.
+- `--include-incomplete` adds the bar in progress. The reading is more current, but
+  the last observation is then a partial bar.
 
 ---
 
@@ -228,9 +263,10 @@ mtdata-cli trade_stress_test --shocks '*=-3' --detail full --json
 `side`, `volume`, `shock_pct`, `current_price`, `shocked_price`, and `pnl_impact`, plus
 totals: `total_pnl_impact`, `positions_total`/`evaluated`/`shocked`, and — when account
 metadata is available — `equity_before`/`equity_after`/`impact_pct`.
-Directional profit/loss tick values are preferred for favorable/adverse shocks.
-A missing or non-positive directional value falls back to another positive
-broker tick value; a position is excluded only when no valid tick value exists.
+MT5's profit calculator converts each result at the shocked price. In a USD account,
+a 20% fall in USDJPY therefore costs a long position 25% of its value. If the
+calculator gives no answer, published tick values are used instead, and a position
+is left out only when it has no usable tick value either.
 
 ---
 
@@ -240,15 +276,15 @@ broker tick value; a position is excluded only when no valid tick value exists.
 - A `None` position/order response from MT5 is a failed snapshot, not an empty
   book. Snapshot-dependent analytics return a `*_snapshot_unavailable` error;
   empty tuples/lists remain valid empty books.
-- VaR/CVaR assume the recent return distribution persists over the requested
+- VaR/CVaR assume that future moves resemble past ones over the requested
   `horizon_bars` of the selected timeframe (default one bar); they are not a
   guarantee of maximum loss.
-- Stress shocks are deterministic and linear in price; they do not model spread
+- Stress shocks are fixed price moves. They do not model spread
   widening, gaps, swaps, or correlation breaks. A `-100` percent shock is not
   supported (exclusive minimum `-100`); use a near-total shock such as `-99.99`
   when you want almost complete loss of the shocked price.
-- Kelly sizing is only as good as its inputs — estimate `win_rate` and normalized
-  average win/loss returns from a sufficient out-of-sample track record.
+- Kelly sizing is only as good as its inputs — estimate `win_rate` and the average
+  win and loss in R from a sufficient out-of-sample track record.
 
 ## See also
 
