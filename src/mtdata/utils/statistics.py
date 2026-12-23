@@ -1,10 +1,10 @@
 """Scale-free numerical preparation for time-series statistics."""
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from decimal import Decimal
 from statistics import mean
-from typing import Optional
+from typing import List, Optional
 
 import numpy as np
 
@@ -59,6 +59,13 @@ def positive_mean_p_value(values: np.ndarray) -> Optional[float]:
     if spread == 0:
         return 0.0 if center > 0 else 1.0
     return float(t.sf(center * math.sqrt(len(values)) / spread, len(values) - 1))
+
+
+def holm_adjusted(p_values: Sequence[float]) -> List[float]:
+    """Raise p-values for the number of tests, among which some look good by luck."""
+    from statsmodels.stats.multitest import multipletests
+
+    return [float(value) for value in multipletests(p_values, method="holm")[1]] if len(p_values) else []
 
 
 def population_std(values: np.ndarray) -> float:

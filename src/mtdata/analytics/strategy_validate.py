@@ -17,7 +17,11 @@ from ..utils.barriers import (
     opening_barrier_order,
 )
 from ..utils.mt5 import resolve_broker_symbol_name
-from ..utils.statistics import mean_confidence_interval, positive_mean_p_value
+from ..utils.statistics import (
+    holm_adjusted,
+    mean_confidence_interval,
+    positive_mean_p_value,
+)
 from ..utils.strategy_execution import (
     MissingFillPrice,
     SimulatedTrade,
@@ -327,13 +331,9 @@ def _statistics(
 
 def _add_holm_p_values(results: Sequence[Dict[str, Any]]) -> None:
     """Raise the p-values for the number of candidates that were tried."""
-    from statsmodels.stats.multitest import multipletests
-
     tested = [item for item in results if item.get("mean_return_p_value") is not None]
-    if tested:
-        adjusted = multipletests([item["mean_return_p_value"] for item in tested], method="holm")[1]
-        for item, value in zip(tested, adjusted):
-            item["holm_adjusted_p_value"] = float(value)
+    for item, value in zip(tested, holm_adjusted([item["mean_return_p_value"] for item in tested]), strict=True):
+        item["holm_adjusted_p_value"] = value
 
 
 def _evidence(item: Dict[str, Any], request: StrategyValidateRequest, costs_complete: bool) -> Dict[str, Any]:
