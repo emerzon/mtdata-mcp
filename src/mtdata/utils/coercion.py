@@ -244,6 +244,11 @@ def safe_float(value: Any, default: Optional[float] = None) -> Optional[float]:
     return default if out is None else out
 
 
+def round_significant(value: float, digits: int = 6) -> float:
+    """Round to significant digits, so that small numbers keep their meaning."""
+    return float(f"{value:.{digits}g}")
+
+
 def round_finite(
     value: Any,
     digits: int,

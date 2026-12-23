@@ -287,6 +287,17 @@ If the broker uses a suffix, rerun the command with the exact symbol shown by `s
 2. Use faster methods: `theta` instead of `chronos2`
 3. Reduce simulation count: `--params "n_sims=2000"` instead of the barrier tools’ 10,000
 
+### MetaTrader Stops Answering After a Request for Old Bars
+
+**Cause:** The terminal keeps only the bars that somebody asked for before. For older ones it
+first downloads the missing years from the broker, for every program that uses the terminal.
+That can take several minutes, and new connections wait or fail in the meantime.
+
+**Solution:**
+- Wait until the download is complete. The next request for the same bars is fast.
+- Ask for a shorter period, or for larger bars such as `H1` instead of `M1`.
+- Load long histories while no trading program depends on the same terminal.
+
 ### Memory Error
 
 **Cause:** Large data or too many simulations.

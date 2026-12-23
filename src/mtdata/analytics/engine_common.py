@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
-from ..services.data_service import fetch_history_frame, fetch_tick_frame
+from ..services.data_service import (
+    NoHistory,
+    fetch_history_frame,
+    fetch_tick_frame,
+    history_with_warmup,
+)
+from ..utils.coercion import round_significant
 from ..utils.ohlcv import observed_real, paired_returns
 from ..utils.statistics import sample_mean, sample_median
-from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc, format_epoch_utc
+from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc
 from ..utils.utils import (
     _parse_end_datetime,
     _parse_start_datetime,
@@ -230,15 +237,7 @@ def _round_execution_stat(value: Any, *, significant_digits: int = 6) -> Any:
     if value is None:
         return None
     numeric = float(value)
-    if not math.isfinite(numeric):
-        return None
-    if numeric == 0.0:
-        return numeric
-    decimals = significant_digits - int(math.floor(math.log10(abs(numeric)))) - 1
-    try:
-        return round(numeric, decimals)
-    except OverflowError:
-        return numeric
+    return round_significant(numeric, significant_digits) if math.isfinite(numeric) else None
 
 
 
@@ -272,9 +271,7 @@ def _rates(
             include_incomplete=False,
             gateway=gateway,
         )
-    except ValueError as exc:
-        if "No data is available" not in str(exc):
-            raise
+    except NoHistory:
         return pd.DataFrame()
 
 
@@ -288,22 +285,7 @@ def _rates_with_warmup(
     start: Optional[str] = None,
     end: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, int]:
-    """Load bars to evaluate and up to ``warmup`` bars before them.
-
-    Returns the frame and the position of the first bar to evaluate. A start
-    without an end runs to the latest complete bar and ignores ``count``.
-    """
-    if not start:
-        frame = _rates(gateway, symbol, timeframe, count + warmup, end=end)
-        return frame, max(0, len(frame) - count)
-    frame = _rates(gateway, symbol, timeframe, count, start=start, end=end or format_datetime_utc(datetime.now(timezone.utc)))
-    if frame.empty:
-        return frame, 0
-    first = float(frame["time"].iloc[0])
-    earlier = _rates(gateway, symbol, timeframe, warmup, end=format_epoch_utc(first))
-    if earlier.empty:
-        return frame, 0
-    earlier = earlier[earlier["time"] < first]
-    joined = pd.concat([earlier, frame], ignore_index=True)
-    joined.attrs = dict(frame.attrs)
-    return joined, len(earlier)
+    """Load bars to evaluate and up to ``warmup`` bars before them."""
+    return history_with_warmup(
+        partial(_rates, gateway, symbol, timeframe), count, warmup, timeframe=timeframe, start=start, end=end,
+    )

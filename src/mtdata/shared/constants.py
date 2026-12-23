@@ -49,6 +49,9 @@ FETCH_RETRY_DELAY = 0.3
 HISTORY_SYNC_TIMEOUT = 1.0
 HISTORY_SYNC_POLL = 0.05
 SANITY_BARS_TOLERANCE = 3
+# Most bars that one request may load. For bars that it has not stored yet, the
+# terminal downloads years of minute data and answers no program until it is done.
+MAX_HISTORY_BARS = 100_000
 TI_NAN_WARMUP_FACTOR = 2
 TI_NAN_WARMUP_MIN_ADD = 50
 

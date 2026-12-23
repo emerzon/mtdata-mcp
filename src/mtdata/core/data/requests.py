@@ -18,7 +18,7 @@ from pydantic import (
 
 from mtdata.shared.output_contract import normalize_output_detail
 
-from ...shared.constants import TIMEFRAME_SECONDS
+from ...shared.constants import MAX_HISTORY_BARS, TIMEFRAME_SECONDS
 from ...shared.schema import (
     DenoiseSpecInput,
     DetailLiteral,
@@ -47,7 +47,7 @@ _MAGIC_NUMBER_DESCRIPTION = (
     "strategy trades. Use as a filter for one strategy; omit for all magic numbers."
 )
 DATA_FETCH_CANDLES_DEFAULT_LIMIT = 20
-DATA_FETCH_CANDLES_MAX_LIMIT = 100_000
+DATA_FETCH_CANDLES_MAX_LIMIT = MAX_HISTORY_BARS
 DATA_FETCH_TICKS_DEFAULT_LIMIT = 20
 DATA_FETCH_TICKS_MAX_LIMIT = 50_000
 

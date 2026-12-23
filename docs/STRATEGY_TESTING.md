@@ -170,7 +170,7 @@ and learns from as much history as a live forecast does. Set `horizon` or
 
 - **Bars.** `--lookback` counts the bars that are traded. The tools load extra bars before
   them, so that the indicators are ready at the first one. With `--start` the test runs from
-  that time to `--end`, or to the latest complete bar.
+  that time to `--end`, or to the latest complete bar. One test can use at most 100,000 bars.
 - **Who pays the spread.** Charts of most brokers show bid prices, at which you sell. A long
   trade therefore pays the spread when it opens and a short trade when it closes, and
   the tools read the spread at that moment.

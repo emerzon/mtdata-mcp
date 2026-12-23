@@ -6,6 +6,7 @@ from mtdata.utils.coercion import (
     parse_bool_like,
     parse_strict_bool,
     round_finite,
+    round_significant,
     safe_float,
     split_top_level_csv,
 )
@@ -74,6 +75,14 @@ def test_round_finite_rounds_and_rejects_invalid_values():
     assert round_finite(float("nan"), 2) is None
     assert round_finite("x", 2, on_invalid="passthrough") == "x"
     assert round_finite(1.23456, -3) == 1.0
+
+
+def test_round_significant_keeps_the_leading_digits_at_any_size():
+    assert round_significant(0.000123456789) == 0.000123457
+    assert round_significant(123456.789) == 123457.0
+    assert round_significant(1.5e-320) == 1.5e-320
+    assert round_significant(-1.23456e300, 3) == -1.23e300
+    assert round_significant(0.0) == 0.0
 
 
 def test_coerce_finite_float_accepts_numeric_and_string_values() -> None:

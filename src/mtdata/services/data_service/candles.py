@@ -7,7 +7,7 @@ import time
 import warnings
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -22,6 +22,7 @@ from ...shared.constants import (
     FETCH_RETRY_DELAY,
     HISTORY_SYNC_POLL,
     HISTORY_SYNC_TIMEOUT,
+    MAX_HISTORY_BARS,
     SANITY_BARS_TOLERANCE,
     TI_NAN_WARMUP_FACTOR,
     TI_NAN_WARMUP_MIN_ADD,
@@ -2306,6 +2307,73 @@ def _history_spacing_quality(
     }
 
 
+class NoHistory(ValueError):
+    """The broker has no bars in the requested range."""
+
+
+def too_many_bars(what: str) -> RuntimeError:
+    """Refuse a request for more bars than one test may load."""
+    return RuntimeError(
+        f"{what} more than {MAX_HISTORY_BARS:,} bars, the most that one test may load. "
+        "Use a shorter period or a longer timeframe."
+    )
+
+
+def _bars_between(
+    fetch: Callable[..., pd.DataFrame], timeframe: str, start: str, end: str
+) -> pd.DataFrame:
+    first, _ = _parse_fetch_datetime_arg(start, timeframe=timeframe, end_bound=False)
+    last, _ = _parse_fetch_datetime_arg(end, timeframe=timeframe, end_bound=True)
+    if first is None or last is None:
+        return fetch(1, start=start, end=end)  # says what is wrong with the date
+    if (last - first).total_seconds() <= MAX_HISTORY_BARS * TIMEFRAME_SECONDS[timeframe]:
+        return fetch(1, start=start, end=end)
+    # Markets close at night or on weekends, so the bars may still be few enough.
+    newest = fetch(MAX_HISTORY_BARS, end=end)
+    inside = newest["time"] >= first.timestamp() if len(newest) else pd.Series(dtype=bool)
+    if len(newest) >= MAX_HISTORY_BARS and inside.all():
+        raise too_many_bars("The period has")
+    frame = newest[inside].reset_index(drop=True)
+    frame.attrs = dict(newest.attrs)
+    return frame
+
+
+def history_with_warmup(
+    fetch: Callable[..., pd.DataFrame],
+    count: int,
+    warmup: int,
+    *,
+    timeframe: str,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+) -> Tuple[pd.DataFrame, int]:
+    """Load bars to evaluate and up to ``warmup`` bars before them.
+
+    ``fetch(count, start=..., end=...)`` loads closed bars. Returns the frame and
+    the position of the first bar to evaluate. A start without an end runs to the
+    latest complete bar and ignores ``count``.
+    """
+    if not start:
+        if count + warmup > MAX_HISTORY_BARS:
+            raise too_many_bars("The test needs")
+        frame = fetch(count + warmup, end=end)
+        return frame, max(0, len(frame) - count)
+    frame = _bars_between(fetch, timeframe, start, end or format_epoch_utc(time.time()))
+    if frame.empty:
+        return frame, 0
+    first = float(frame["time"].iloc[0])
+    try:
+        earlier = fetch(warmup, end=format_epoch_utc(first))
+    except NoHistory:
+        return frame, 0
+    if earlier.empty:
+        return frame, 0
+    earlier = earlier[earlier["time"] < first]
+    joined = pd.concat([earlier, frame], ignore_index=True)
+    joined.attrs = dict(frame.attrs)
+    return joined, len(earlier)
+
+
 def fetch_history_frame(  # noqa: C901
     symbol: str,
     timeframe: str,
@@ -2417,7 +2485,7 @@ def fetch_history_frame(  # noqa: C901
             _describe_rate_fetch_error(resolved_symbol, info_before=info_before)
         )
     if len(rates) < 1:
-        raise ValueError(
+        raise NoHistory(
             f"No data is available for {resolved_symbol} {timeframe} in the "
             "requested range. Widen or correct the historical range."
         )
