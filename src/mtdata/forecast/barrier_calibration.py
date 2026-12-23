@@ -20,6 +20,7 @@ from typing import Any, Optional
 import numpy as np
 
 from ..shared.constants import TIMEFRAME_SECONDS
+from ..utils.time_of_day import hour_slots, slot_profile, slots_ahead
 from .barrier_constants import GBM_VOLATILITY_KEYS
 from .common import (
     annualization_context,
@@ -31,8 +32,6 @@ GBM_METHODS = frozenset({"mc_gbm", "mc_gbm_bb"})
 DEFAULT_DRIFT_SHRINKAGE = 0.75
 # Weight of the previous estimate after each bar: an average age of 100 bars.
 ADAPTIVE_DECAY = 0.99
-# Bars' worth of the overall average mixed into each time-of-day estimate.
-_SLOT_PRIOR_BARS = 10
 
 
 def _garch_sigma(returns: np.ndarray) -> float:
@@ -59,19 +58,14 @@ def _time_of_day_slots(
     if epochs.size != count + 1 or not np.isfinite(epochs).all():
         return None
 
-    def slots(moments: Any) -> np.ndarray:
-        return (np.asarray(moments, dtype=float) % 86_400 // max(3600, seconds)).astype(int)
-
-    # The bars that followed the same moment last week already reflect this
-    # symbol's sessions, breaks and weekend, so repeat them where possible.
-    past = slots(epochs[1:])
-    start = int(np.searchsorted(epochs, epochs[-1] - 7 * 86_400, side="right"))
-    if 0 < start < epochs.size:
-        return past, np.resize(past[start - 1:], horizon)
-    return past, slots(next_times_from_last(
-        epochs[-1], seconds, horizon, timeframe=timeframe, symbol=symbol, observed_times=epochs,
-        skip_weekends=uses_standard_weekend_projection(symbol, seconds),
-    ))
+    past = hour_slots(epochs[1:], seconds)
+    future = slots_ahead(past, epochs[1:], horizon)
+    if future is None:
+        future = hour_slots(next_times_from_last(
+            epochs[-1], seconds, horizon, timeframe=timeframe, symbol=symbol, observed_times=epochs,
+            skip_weekends=uses_standard_weekend_projection(symbol, seconds),
+        ), seconds)
+    return past, future
 
 
 def adaptive_sigma(
@@ -94,9 +88,7 @@ def adaptive_sigma(
     slots = _time_of_day_slots(times, len(size), horizon, symbol, timeframe)
     if slots is not None:
         past, future = slots
-        count = 86_400 // 3600
-        totals = np.bincount(past, size, count) + _SLOT_PRIOR_BARS * average
-        profile = totals / ((np.bincount(past, minlength=count) + _SLOT_PRIOR_BARS) * average)
+        profile = slot_profile(size, past)
         size = size / profile[past]
         ahead = float(np.sqrt(np.mean(profile[future] ** 2)))
     weights = decay ** np.arange(len(size) - 1, -1, -1)
