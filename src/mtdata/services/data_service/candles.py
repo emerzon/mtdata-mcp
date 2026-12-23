@@ -793,7 +793,10 @@ def _fetch_rates_with_warmup(  # noqa: C901
             })
         return filtered
 
+    page_filled = False
+
     def _fetch_forward(candidate_end: datetime, upper: datetime, anchor: datetime):
+        nonlocal page_filled
         # A public page needs one actual lookahead bar. Analytical history
         # callers without pagination only need the requested sample.
         required = candles + int(diagnostics is not None)
@@ -808,7 +811,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
                     result, timeframe, start_datetime, end_datetime,
                     include_incomplete=include_incomplete, snapshot=snapshot,
                 )
-            if qualifying >= required or not bounded:
+            page_filled = qualifying >= required
+            if page_filled or not bounded:
                 if diagnostics is not None:
                     diagnostics["range_fetch"].update({
                         # Two-sided windows retain the full provider prefix;
@@ -1007,7 +1011,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
         while True:
             rows = _fetch()
             newer_quote = None
-            if retry and (live_range or not range_query) and rows is not None and len(rows) > 0:
+            # The first N bars after a start date are complete without the newest ones.
+            wants_newest = not page_filled and (live_range or not range_query)
+            if retry and wants_newest and rows is not None and len(rows) > 0:
                 newer_quote = _quote_after_last_bar(
                     symbol, timeframe, rows[-1]["time"], symbol_info=symbol_info, gateway=gateway,
                 )

@@ -338,3 +338,20 @@ def test_history_before_a_past_date_does_not_ask_for_quotes(monkeypatch):
     candles.fetch_history_frame("GBPUSD", "H1", 3, as_of="2026-12-23T08:00Z", gateway=gateway)
     gateway.symbol_info_tick.assert_not_called()
     assert waits == []
+
+
+@pytest.mark.parametrize(("since", "last_bar", "waits_for_more"), [
+    (-48, 16, False),  # the page is full two days before the newest bar
+    (4, 7, True),  # the page is not full, so newer bars may still arrive
+])
+def test_only_a_page_that_reaches_the_newest_bar_waits_for_it(monkeypatch, since, last_bar, waits_for_more):
+    gateway, today, waits = _terminal(monkeypatch, last_bars=[last_bar])
+    gateway.copy_rates_range.side_effect = lambda _symbol, _timeframe, first, last: [
+        _rate(today + hour * _HOUR, 100 + hour) for hour in range(-60, last_bar + 1)
+        if first.timestamp() <= today + hour * _HOUR <= last.timestamp()
+    ]
+    start = pd.Timestamp(today + since * _HOUR, unit="s", tz="UTC").isoformat()
+    frame = candles.fetch_history_frame("GBPUSD", "H1", 5, start=start, gateway=gateway)
+    assert frame["time"].iloc[0] == today + since * _HOUR
+    assert bool(waits) is waits_for_more
+    assert bool(frame.attrs["warnings"]) is waits_for_more
