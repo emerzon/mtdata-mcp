@@ -184,6 +184,7 @@ class FourierOLSMethod(ClassicalMethod):
         exog_future: Optional[pd.DataFrame] = None,
         **kwargs
     ) -> ForecastResult:
+        """Fit a trend plus seasonal waves and continue them from the last value."""
         vals = np.asarray(series.values, dtype=float)
         if not np.all(np.isfinite(vals)):
             raise ValueError("FourierOLS forecast requires all series values to be finite")
@@ -196,32 +197,29 @@ class FourierOLSMethod(ClassicalMethod):
             K_eff = min(3, max(1, (m_eff // 2) if m_eff else 2))
         else:
             K_eff = int(K)
-        if m_eff == 1 and K_eff > 0:
+        # Waves fitted to less than two full cycles copy the shape of the history
+        # instead of finding a pattern that repeats.
+        if m_eff == 1 or n < 2 * m_eff:
             K_eff = 0
-             
-        tt = np.arange(1, n + 1, dtype=float)
-        X_list = [np.ones(n)]
+
+        tt = np.arange(1, n + int(horizon) + 1, dtype=float)
+        columns = [np.ones(tt.size)]
         if trend:
-            X_list.append(tt)
+            columns.append(tt)
         for k in range(1, K_eff + 1):
             w = 2.0 * math.pi * k / float(m_eff if m_eff else max(2, n))
-            X_list.append(np.sin(w * tt))
-            X_list.append(np.cos(w * tt))
-        X = np.vstack(X_list).T
-        
-        coef, _, _, _ = np.linalg.lstsq(X, vals, rcond=None)
-        
-        tt_f = tt[-1] + np.arange(1, int(horizon) + 1, dtype=float)
-        Xf_list = [np.ones(int(horizon))]
-        if trend:
-            Xf_list.append(tt_f)
-        for k in range(1, K_eff + 1):
-            w = 2.0 * math.pi * k / float(m_eff if m_eff else max(2, n))
-            Xf_list.append(np.sin(w * tt_f))
-            Xf_list.append(np.cos(w * tt_f))
-        Xf = np.vstack(Xf_list).T
-        
-        f_vals = Xf @ coef
+            columns.append(np.sin(w * tt))
+            columns.append(np.cos(w * tt))
+        X = np.column_stack(columns)
+
+        coef, _, _, _ = np.linalg.lstsq(X[:n], vals, rcond=None)
+        curve = X @ coef
+        f_vals = curve[n:]
+        misses = vals - curve[:n]
+        # Prices wander away from any fitted curve, so the last miss carries over
+        # to the next bars. Returns scatter around it, and their last miss doesn't.
+        if n > 1 and np.mean(np.abs(np.diff(misses))) < np.mean(np.abs(misses)):
+            f_vals = f_vals + misses[-1]
         return ForecastResult(
             forecast=f_vals.astype(float, copy=False), 
             params_used={

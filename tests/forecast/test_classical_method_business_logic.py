@@ -153,8 +153,8 @@ def test_fourier_ols_default_and_custom_params():
     assert no_seasonality.params_used == {"seasonality": 0, "terms": 2, "trend": False}
     assert no_seasonality.forecast.shape == (2,)
 
-    custom = method.forecast(series, horizon=2, seasonality=24, params={"terms": 1, "trend": True})
-    assert custom.params_used == {"seasonality": 24, "terms": 1, "trend": True}
+    custom = method.forecast(series, horizon=2, seasonality=12, params={"terms": 1, "trend": True})
+    assert custom.params_used == {"seasonality": 12, "terms": 1, "trend": True}
     assert custom.forecast.shape == (2,)
 
     seasonality_one = method.forecast(series, horizon=2, seasonality=1, params={"terms": 3, "trend": True})
@@ -163,6 +163,42 @@ def test_fourier_ols_default_and_custom_params():
 
     with pytest.raises(ValueError, match="finite"):
         method.forecast(pd.Series([10.0, 11.0, np.nan, 13.0]), horizon=2, seasonality=2, params={})
+
+
+def test_fourier_ols_continues_a_price_from_its_last_value():
+    # The fitted curve ends far below a price that has moved to a new level.
+    prices = pd.Series([100.0] * 180 + [110.0] * 20)
+
+    out = cl.FourierOLSMethod().forecast(prices, horizon=5, seasonality=24, params={})
+
+    assert out.forecast == pytest.approx(np.full(5, 110.0), abs=1.0)
+
+
+def test_fourier_ols_does_not_repeat_the_last_return():
+    returns = np.random.default_rng(3).normal(0.0, 0.001, 240)
+    returns[-1] = 0.02
+
+    out = cl.FourierOLSMethod().forecast(pd.Series(returns), horizon=5, seasonality=24, params={})
+
+    assert np.max(np.abs(out.forecast)) < 0.002
+
+
+def test_fourier_ols_continues_a_seasonal_pattern():
+    t = np.arange(1, 109)
+    wave = 100.0 + 0.01 * t + np.sin(2.0 * np.pi * t / 24.0)
+
+    out = cl.FourierOLSMethod().forecast(pd.Series(wave[:96]), horizon=12, seasonality=24, params={})
+
+    assert out.forecast == pytest.approx(wave[96:], abs=1e-8)
+
+
+def test_fourier_ols_needs_two_full_cycles_for_a_seasonal_pattern():
+    prices = 100.0 + np.cumsum(np.random.default_rng(5).normal(0.0, 0.1, 60))
+
+    out = cl.FourierOLSMethod().forecast(pd.Series(prices), horizon=12, seasonality=288, params={"terms": 3})
+
+    assert out.params_used["terms"] == 0
+    assert np.max(np.abs(out.forecast - prices[-1])) < 1.0
 
 
 @pytest.mark.parametrize(
