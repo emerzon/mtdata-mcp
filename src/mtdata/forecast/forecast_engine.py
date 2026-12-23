@@ -430,7 +430,6 @@ def _prepare_target_series_context(
     df: pd.DataFrame,
     quantity_l: str,
     base_col: str,
-    features: Optional[Dict[str, Any]],
     target_spec: Optional[Dict[str, Any]],
 ) -> Tuple[pd.Series, str, str, Dict[str, Any]]:
     """Prepare the effective base column and target series consumed by forecasters."""
@@ -446,13 +445,6 @@ def _prepare_target_series_context(
                 raise ValueError(f"Forecast history requires positive prices in '{column}'.")
     base_col_initial = base_col
     base_col_prepared = _forecast_preprocessing._prepare_base_data(df, quantity_l, base_col)
-    base_col_prepared = _forecast_preprocessing._apply_features_and_target_spec(
-        df,
-        features,
-        target_spec,
-        base_col_prepared,
-        parse_kv_or_json=_parse_kv_or_json,
-    )
 
     target_info: Dict[str, Any] = {}
     if target_spec:
@@ -654,10 +646,23 @@ _RECONSTRUCTION_MODES = {
 }
 
 
+def _add_indicator_features(
+    df: pd.DataFrame, features: Optional[Dict[str, Any]], exog_used: Optional[np.ndarray]
+) -> List[str]:
+    """Add requested indicators to the bars, unless the caller supplies finished features."""
+    if exog_used is not None or not features:
+        return []
+    try:
+        return _forecast_preprocessing.add_indicator_features(df, features, parse_kv_or_json=_parse_kv_or_json)
+    except ValueError as exc:
+        raise ValueError(f"Requested features could not be prepared: {exc}") from exc
+
+
 def _prepare_feature_context(
     *,
     df: pd.DataFrame,
     features: Optional[Dict[str, Any]],
+    indicator_columns: List[str],
     exog_used: Optional[np.ndarray],
     exog_future: Optional[np.ndarray],
     tf_secs: int,
@@ -691,6 +696,7 @@ def _prepare_feature_context(
                 training_index=target_series.index,
                 dimred_method=dimred_method,
                 dimred_params=dimred_params,
+                indicator_columns=indicator_columns,
                 parse_kv_or_json=_parse_kv_or_json,
                 reducer_factory=_forecast_preprocessing._create_dimred_reducer,
             )
@@ -701,7 +707,7 @@ def _prepare_feature_context(
                 **exc.details(),
             }
         except Exception as exc:
-            logger.warning("Feature preparation failed; using univariate fallback: %s", exc)
+            logger.warning("Feature preparation failed: %s", exc)
             X, built_future_exog, feat_info = None, None, {'error': f"feature_build_error: {str(exc)}"}
         if future_exog is None:
             future_exog = built_future_exog
@@ -785,11 +791,11 @@ def build_training_context(
     )
     if p.get("seasonality") is None and "time" in df.columns:
         seasonality = default_seasonality(timeframe, df["time"])
+    indicator_columns = _add_indicator_features(df, features, exog_used)
     target_series, _, base_col, _ = _prepare_target_series_context(
         df=df,
         quantity_l=quantity_l,
         base_col=base_col,
-        features=features,
         target_spec=target_spec,
     )
     if len(target_series) < 3:
@@ -797,6 +803,7 @@ def build_training_context(
     X, _, feature_info = _prepare_feature_context(
         df=df,
         features=features,
+        indicator_columns=indicator_columns,
         exog_used=exog_used,
         exog_future=exog_future,
         tf_secs=int(tf_secs),
@@ -2297,13 +2304,16 @@ def forecast_engine(  # noqa: C901
             history_warnings = []
         denoise_warnings = consume_denoise_warnings(df)
 
+        try:
+            indicator_columns = _add_indicator_features(df, features, exog_used)
+        except ValueError as ex:
+            return {"error": str(ex), "error_code": "feature_build_error"}
         # Prepare target series, honoring target_spec if provided
         try:
             target_series, base_col_initial, base_col, target_info = _prepare_target_series_context(
                 df=df,
                 quantity_l=quantity_l,
                 base_col=base_col,
-                features=features,
                 target_spec=target_spec,
             )
         except Exception as ex:
@@ -2331,6 +2341,7 @@ def forecast_engine(  # noqa: C901
         X, future_exog, feature_info = _prepare_feature_context(
             df=df,
             features=features,
+            indicator_columns=indicator_columns,
             exog_used=exog_used,
             exog_future=exog_future,
             tf_secs=tf_secs,

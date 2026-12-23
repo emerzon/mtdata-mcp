@@ -9,7 +9,6 @@ import pytest
 from mtdata.forecast.forecast_preprocessing import (
     _add_technical_indicators,
     _apply_dimensionality_reduction,
-    _apply_features_and_target_spec,
     _build_calendar_features,
     _build_feature_arrays,
     _coerce_feature_config,
@@ -203,118 +202,6 @@ class TestAddTechnicalIndicators:
         assert cols == ["fx_sin_4", "fx_cos_4"]
         assert tf[0][0] == pytest.approx(0.0)
         assert tf[1][0] == pytest.approx(1.0)
-
-
-# ===== _apply_features_and_target_spec (lines 221-229, 241-245) ===========
-
-class TestApplyFeaturesAndTargetSpec:
-    def _df(self):
-        df = _make_df(20)
-        df["rsi"] = np.random.randn(20)
-        return df
-
-    def test_target_log_transform(self):
-        """Line 237-239."""
-        df = self._df()
-        col = _apply_features_and_target_spec(df, None, {"column": "close", "transform": "log"}, "close")
-        assert col == "__target_close"
-        assert "__target_close" in df.columns
-
-    def test_target_diff_transform(self):
-        """Lines 240-242."""
-        df = self._df()
-        col = _apply_features_and_target_spec(df, None, {"column": "close", "transform": "diff"}, "close")
-        assert col == "__target_close"
-
-    def test_target_pct_transform(self):
-        """Lines 243-245."""
-        df = self._df()
-        col = _apply_features_and_target_spec(df, None, {"column": "close", "transform": "pct"}, "close")
-        assert col == "__target_close"
-
-    def test_target_pct_change_alias(self):
-        df = self._df()
-        col = _apply_features_and_target_spec(df, None, {"column": "close", "transform": "pct_change"}, "close")
-        assert col == "__target_close"
-
-    def test_ti_with_target_column_override(self):
-        """Lines 221-231: parse ti, apply, and target column from ti_cols."""
-        df = self._df()
-        mock_parse = MagicMock(return_value=["rsi"])
-        mock_apply = MagicMock(return_value=["rsi"])
-        col = _apply_features_and_target_spec(
-            df,
-            {"ti": "rsi"},
-            {"column": "rsi"},
-            "close",
-            parse_ti_specs=mock_parse,
-            apply_ta_indicators=mock_apply,
-        )
-        assert col == "rsi"
-
-    def test_ti_apply_type_error_fallback(self):
-        """Lines 226-227: TypeError branch in apply."""
-        df = self._df()
-        call_count = [0]
-        def flaky_apply(df_, spec, **kw):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise TypeError("old sig")
-            return ["rsi"]
-        col = _apply_features_and_target_spec(
-            df, {"ti": "rsi"}, None, "close",
-            parse_ti_specs=MagicMock(return_value=["rsi"]),
-            apply_ta_indicators=flaky_apply,
-        )
-        assert col == "close"
-
-    def test_ti_apply_type_error_fallback_uses_fresh_copy(self):
-        df = self._df()
-        call_count = [0]
-        indicator_col = "retry_indicator"
-
-        def flaky_apply(df_, spec, **kw):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                df_[indicator_col] = 1.0
-                raise TypeError("old sig")
-            assert indicator_col not in df_.columns
-            df_[indicator_col] = 2.0
-            return [indicator_col]
-
-        col = _apply_features_and_target_spec(
-            df,
-            {"ti": "rsi"},
-            {"column": indicator_col},
-            "close",
-            parse_ti_specs=MagicMock(return_value=["rsi"]),
-            apply_ta_indicators=flaky_apply,
-        )
-
-        assert col == indicator_col
-        assert indicator_col in df.columns
-        assert float(df[indicator_col].iloc[0]) == 2.0
-
-    def test_ti_apply_generic_exception(self):
-        """Lines 228-229: generic Exception branch."""
-        df = self._df()
-        col = _apply_features_and_target_spec(
-            df, {"ti": "rsi"}, None, "close",
-            parse_ti_specs=MagicMock(return_value=["rsi"]),
-            apply_ta_indicators=MagicMock(side_effect=RuntimeError("boom")),
-        )
-        assert col == "close"
-
-    def test_target_column_different_from_base(self):
-        """Line 246-247: target_col in df.columns and != base_col."""
-        df = self._df()
-        col = _apply_features_and_target_spec(df, None, {"column": "rsi"}, "close")
-        assert col == "rsi"
-
-    def test_no_feature_cfg(self):
-        df = self._df()
-        col = _apply_features_and_target_spec(df, None, None, "close")
-        assert col == "close"
 
 
 # ===== _create_hour_features / _create_dow_features (282-283, 295-296) ====

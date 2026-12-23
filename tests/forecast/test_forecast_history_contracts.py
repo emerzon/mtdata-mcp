@@ -47,7 +47,7 @@ def test_custom_targets_keep_the_bar_clock(values, gap):
     def prepare():
         return _prepare_target_series_context(
             df=pd.DataFrame({"time": np.arange(5), "close": np.ones(5), "osc": values}),
-            quantity_l="price", base_col="close", features=None,
+            quantity_l="price", base_col="close",
             target_spec={"base": "osc", "transform": "log"},
         )[0]
 

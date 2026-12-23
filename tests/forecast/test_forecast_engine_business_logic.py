@@ -262,20 +262,6 @@ def test_preprocessing_helpers_and_output_format():
     assert base_col == "__squared_return"
     assert "__squared_return" in df.columns
 
-    calls = {"parse": 0, "apply": 0}
-    df["ema_10"] = np.linspace(1.0, 2.0, len(df))
-    out_col = fp._apply_features_and_target_spec(
-        df,
-        features={"ti": "ema:10"},
-        target_spec={"column": "ema_10", "transform": "log"},
-        base_col="close",
-        parse_ti_specs=lambda spec: calls.__setitem__("parse", calls["parse"] + 1) or [{"s": spec}],
-        apply_ta_indicators=lambda data, spec: calls.__setitem__("apply", calls["apply"] + 1) or ["ema_10"],
-    )
-    assert out_col == "__target_ema_10"
-    assert calls["parse"] == 1
-    assert calls["apply"] == 1
-
     forecast_values = np.array([0.01, 0.02, -0.01], dtype=float)
     reconstructed = np.array([101.0, 103.0, 102.0], dtype=float)
     ci = np.array([[0.0, 0.01, -0.02], [0.02, 0.03, 0.00]], dtype=float)
@@ -505,7 +491,7 @@ def test_weekend_projection_reports_unit_forecast_start_gap():
     assert result["forecast_start_gap_bars"] == 1.0
 
 
-def test_prepare_feature_context_surfaces_univariate_fallback(monkeypatch, caplog):
+def test_prepare_feature_context_reports_a_failure(monkeypatch, caplog):
     def _fail(*args, **kwargs):
         raise ValueError("missing requested column")
 
@@ -514,6 +500,7 @@ def test_prepare_feature_context_surfaces_univariate_fallback(monkeypatch, caplo
     X, future, info = fe._prepare_feature_context(
         df=_df(10),
         features={"columns": ["missing"]},
+        indicator_columns=[],
         exog_used=None,
         exog_future=None,
         tf_secs=3600,
@@ -527,7 +514,7 @@ def test_prepare_feature_context_surfaces_univariate_fallback(monkeypatch, caplo
     assert X is None
     assert future is None
     assert info == {"error": "feature_build_error: missing requested column"}
-    assert "using univariate fallback" in caplog.text
+    assert "Feature preparation failed: missing requested column" in caplog.text
 
 
 def test_prepare_feature_context_fail_closes_unknown_feature_column(monkeypatch, caplog):
@@ -541,6 +528,7 @@ def test_prepare_feature_context_fail_closes_unknown_feature_column(monkeypatch,
     X, future, info = fe._prepare_feature_context(
         df=_df(10),
         features={"include": "rsi_14"},
+        indicator_columns=[],
         exog_used=None,
         exog_future=None,
         tf_secs=3600,
@@ -556,7 +544,7 @@ def test_prepare_feature_context_fail_closes_unknown_feature_column(monkeypatch,
     assert info["error_code"] == "unknown_feature_column"
     assert info["unknown_columns"] == ["rsi_14"]
     assert "close" in info["available_columns"]
-    assert "using univariate fallback" not in caplog.text
+    assert "Feature preparation failed" not in caplog.text
 
 
 def test_forecast_engine_rejects_unknown_include_column(monkeypatch):

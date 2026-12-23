@@ -304,67 +304,17 @@ def _add_technical_indicators(
     return indicator_cols
 
 
-def _apply_features_and_target_spec(
+def add_indicator_features(
     df: pd.DataFrame,
-    features: Optional[Dict[str, Any]],
-    target_spec: Optional[Dict[str, Any]],
-    base_col: str,
+    features_cfg: Optional[Dict[str, Any]],
     *,
     parse_kv_or_json: ParseKvFn = _parse_kv_or_json,
-    parse_ti_specs: ParseTiFn = _parse_ti_specs_util,
-    apply_ta_indicators: ApplyTiFn = _apply_ta_indicators,
-) -> str:
-    """Apply requested indicators and lightweight target transforms."""
-    fcfg = _coerce_feature_config(features, parse_kv_or_json=parse_kv_or_json)
-    if fcfg:
-        ti_spec = fcfg.get("ti")
-        if ti_spec is None:
-            ti_spec = fcfg.get("indicators")
-        if ti_spec:
-            try:
-                ti_list = parse_ti_specs(ti_spec)
-            except Exception:
-                ti_list = None
-            if ti_list:
-                def _apply_ti_on_copy(spec_value: Any, **apply_kwargs: Any) -> List[str]:
-                    ti_df = df.copy()
-                    ti_cols_local = apply_ta_indicators(ti_df, spec_value, **apply_kwargs)
-                    if not ti_cols_local:
-                        return []
-                    for col in ti_cols_local:
-                        if col in ti_df.columns:
-                            df[col] = ti_df[col]
-                    return [str(col) for col in ti_cols_local]
+) -> List[str]:
+    """Add the indicators of a feature request to the bars, and return their columns.
 
-                try:
-                    ti_cols = _apply_ti_on_copy(ti_spec)
-                except TypeError:
-                    try:
-                        ti_cols = _apply_ti_on_copy(ti_list)
-                    except Exception:
-                        ti_cols = []
-                except Exception:
-                    ti_cols = []
-                if target_spec and isinstance(target_spec, dict) and target_spec.get("column") in ti_cols:
-                    base_col = str(target_spec.get("column"))
-
-    if target_spec and isinstance(target_spec, dict):
-        target_col = str(target_spec.get("column", base_col))
-        transform = str(target_spec.get("transform", "")).lower()
-
-        if transform == "log" and target_col in df.columns:
-            df[f"__target_{target_col}"] = np.log(df[target_col])
-            return f"__target_{target_col}"
-        if transform == "diff" and target_col in df.columns:
-            df[f"__target_{target_col}"] = df[target_col].diff()
-            return f"__target_{target_col}"
-        if transform in ("pct", "pct_change") and target_col in df.columns:
-            df[f"__target_{target_col}"] = df[target_col].pct_change()
-            return f"__target_{target_col}"
-        if target_col in df.columns and target_col != base_col:
-            return target_col
-
-    return base_col
+    The target can be one of them, so they have to exist before it is prepared.
+    """
+    return _add_technical_indicators(df, _coerce_feature_config(features_cfg, parse_kv_or_json=parse_kv_or_json))
 
 
 def _create_fourier_features(
@@ -793,19 +743,23 @@ def prepare_features(
     training_index: Optional[pd.Index] = None,
     dimred_method: Optional[str] = None,
     dimred_params: Optional[Dict[str, Any]] = None,
+    indicator_columns: Optional[List[str]] = None,
     parse_kv_or_json: ParseKvFn = _parse_kv_or_json,
     parse_ti_specs: ParseTiFn = _parse_ti_specs_util,
     apply_ta_indicators: ApplyTiFn = _apply_ta_indicators,
     reducer_factory: ReducerFactory = _create_dimred_reducer,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Dict[str, Any]]:
-    """Prepare aligned training and future exogenous features."""
+    """Prepare aligned training and future exogenous features.
+
+    ``indicator_columns`` names the requested indicators if ``df`` has them already.
+    """
     feat_info: Dict[str, Any] = {}
     fcfg = _coerce_feature_config(features_cfg, parse_kv_or_json=parse_kv_or_json)
     if not fcfg:
         return None, None, feat_info
 
     include_cols = _process_include_specification(df, fcfg)
-    ti_cols = _add_technical_indicators(
+    ti_cols = indicator_columns if indicator_columns is not None else _add_technical_indicators(
         df,
         fcfg,
         parse_ti_specs=parse_ti_specs,
@@ -912,7 +866,7 @@ def apply_preprocessing(
 __all__ = [
     "_create_dimred_reducer",
     "_prepare_base_data",
-    "_apply_features_and_target_spec",
+    "add_indicator_features",
     "_apply_dimensionality_reduction",
     "_process_include_specification",
     "_create_fourier_features",
