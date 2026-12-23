@@ -140,21 +140,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Denoise method to describe. Run denoise_list_methods to list methods "
         "available in this installation."
     ),
-    ("trade_var_cvar_calculate", "method"): (
-        "Tail-risk method: historical (empirical observed P&L quantile), "
-        "parametric (Gaussian VaR/CVaR), cornish_fisher (skew/kurtosis-adjusted "
-        "parametric VaR and expected shortfall), or ewma. Not the bootstrap "
-        "scenarios used by portfolio_risk_decompose method=bootstrap_historical."
-    ),
-    ("trade_var_cvar_calculate", "confidence"): (
-        "VaR/CVaR tail confidence as a fraction such as 0.95 or 0.99. "
-        "Must satisfy 0.5 < confidence < 1."
-    ),
-    ("portfolio_risk_decompose", "method"): (
-        "Scenario generator: filtered_historical or bootstrap_historical. "
-        "bootstrap_historical resamples historical windows; it is not the "
-        "empirical-quantile historical method on trade_var_cvar_calculate."
-    ),
     ("portfolio_risk_decompose", "confidence"): (
         "VaR/CVaR tail confidence levels. Each value must satisfy "
         "0.5 < confidence < 1."
@@ -162,18 +147,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("trade_var_cvar_calculate", "symbol"): (
         "Optional scope: calculate VaR/CVaR for currently open positions in this "
         "symbol. Omit it for the full open portfolio."
-    ),
-    ("trade_var_cvar_calculate", "transform"): (
-        "Return transform: log_return (aliases log_returns/log) or pct "
-        "(aliases pct_return/percent/simple_return)."
-    ),
-    ("trade_var_cvar_calculate", "horizon_bars"): (
-        "Holding period in bars of the requested timeframe. Default 1 is a "
-        "one-bar VaR; pass 5 to match portfolio_risk_decompose's 5-bar horizon."
-    ),
-    ("trade_var_cvar_calculate", "include_incomplete"): (
-        "Include the current forming candle in return history. Defaults to false "
-        "so VaR/CVaR uses completed bars only."
     ),
     ("data_fetch_candles", "indicators"): "Technical indicators. Catalog names come from indicators_list / indicators_describe (rsi, not rsi_14). On PowerShell, quote parenthesized specs such as --indicators \"rsi(14)\", or use shell-safe fetch specs rsi_14 / sma=20. JSON arrays like '[{\"name\":\"rsi\",\"params\":[14]}]' and named params like rsi(length=14) also work. Use params syntax, not sma,20. Output columns such as rsi_14 are backend-derived.",
     ("data_fetch_candles", "limit"): (
@@ -1113,9 +1086,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("portfolio_risk_decompose", "ewma_half_life"): (
         "EWMA volatility half-life in bars of the requested timeframe. "
         "Used only by method=filtered_historical; omit it for bootstrap_historical."
-    ),
-    ("portfolio_risk_decompose", "simulations"): (
-        "Monte Carlo scenario count used for portfolio tail-risk estimates."
     ),
     ("portfolio_risk_decompose", "proposed_trade"): (
         "Optional JSON trade object with symbol, buy/sell (or long/short) side, "

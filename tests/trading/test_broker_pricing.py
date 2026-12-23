@@ -13,6 +13,7 @@ from mtdata.core.trading.orders import _candidate_risk_preview_fields
 from mtdata.core.trading.requests import (
     TradeRiskAnalyzeRequest,
     TradeStressTestRequest,
+    TradeVarCvarRequest,
 )
 from mtdata.core.trading.safety import (
     TradeGuardrailsConfig,
@@ -28,6 +29,7 @@ from mtdata.core.trading.sizing import (
 from mtdata.core.trading.use_cases import (
     run_trade_risk_analyze,
     run_trade_stress_test,
+    run_trade_var_cvar_calculate,
 )
 
 _HOUR = 3600
@@ -262,3 +264,20 @@ def test_order_preview_agrees_with_the_risk_tool():
     assert priced["risk_currency"] == evaluation["risk_per_lot"] == pytest.approx(5_263.16)
     assert priced["reward_currency"] == evaluation["reward_per_lot"] == pytest.approx(9_090.91)
     assert preview(None)["basis"] == "tick_value_linear_sensitivity"
+
+
+def test_var_reports_the_notional_and_prices_losses_from_the_exposure():
+    def analyze(**position):
+        out = run_trade_var_cvar_calculate(
+            TradeVarCvarRequest(method="historical", detail="full"), gateway=_Broker([_position(**position)]),
+        )
+        assert out["success"] is True, out
+        return out["positions"][0], out["summary"]
+
+    fresh, new_summary = analyze()
+    aged, old_summary = analyze(opened=100.0)
+    assert fresh["signed_notional"] == aged["signed_notional"] == 100_000.0
+    assert new_summary["pnl_model"] == fresh["notional_model"] == "broker_profit_calculator"
+    # A third of the older position's value is yen profit, which offsets part of each move.
+    assert old_summary["var"] == pytest.approx(new_summary["var"] * 100 / 150, abs=0.01)
+    assert old_summary["worst_observed_pnl"] == pytest.approx(new_summary["worst_observed_pnl"] * 100 / 150, abs=0.01)

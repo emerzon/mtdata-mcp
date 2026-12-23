@@ -11,22 +11,36 @@ import pandas as pd
 
 from mtdata.analytics.requests import PortfolioRiskDecomposeRequest
 
+from ..core.trading.sizing import PriceSensitivity, price_sensitivity
 from ..core.trading.validation import snapshot_unavailable_error
+from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.coercion import finite_real
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.quote import (
     enforce_quote_execution_readiness,
+    positive_quote_value,
     resolve_quote_tick,
     tick_epoch,
     tick_value,
 )
 from ..utils.time import format_epoch_utc
 from .engine_common import (
-    _interval_log_returns,
     _mapping,
     _rates,
 )
+from .return_scenarios import (
+    MIN_TAIL_OBSERVATIONS,
+    FilteredHistory,
+    cover_same_period,
+    filter_history,
+    history_warnings,
+    shared_returns,
+    value_changes,
+    window_returns,
+)
 from .tail_risk import empirical_loss_tail, tail_average
+
+_MIN_RETURNS = 100
 
 
 def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -169,24 +183,6 @@ def _portfolio_model_context_for_detail(
 
 
 
-def _filtered_historical_returns(
-    returns: pd.DataFrame,
-    *,
-    alpha: float,
-) -> tuple[pd.DataFrame, pd.Series]:
-    """Standardize each return by volatility known before that return."""
-    ewma_std = returns.ewm(alpha=alpha, adjust=False).std()
-    current_vol = ewma_std.iloc[-1].replace(0, np.nan)
-    conditional_vol = ewma_std.shift(1).replace(0, np.nan)
-    standardized = (
-        returns.div(conditional_vol)
-        .replace([np.inf, -np.inf], np.nan)
-        .dropna()
-    )
-    return standardized, current_vol
-
-
-
 def _position_side(row: Dict[str, Any], gateway: Any) -> Optional[str]:
     value = row.get("type")
     normalized = str(value).strip().lower()
@@ -211,8 +207,8 @@ def _position_side(row: Dict[str, Any], gateway: Any) -> Optional[str]:
 
 
 def _position_sensitivity(
-    gateway: Any, row: Dict[str, Any], mark: Dict[str, Any],
-) -> Tuple[Optional[float], Optional[str]]:
+    gateway: Any, row: Dict[str, Any], mark: Dict[str, Any], symbol_info: Any = None,
+) -> Tuple[Optional[PriceSensitivity], Optional[str]]:
     try:
         symbol = str(row.get("symbol") or "")
         volume = finite_real(row.get("volume"))
@@ -222,51 +218,12 @@ def _position_sensitivity(
         price = finite_real(mark.get("bid" if side == "sell" else "ask"))
         if not symbol or volume is None or volume <= 0 or price is None or price <= 0:
             return None, "missing symbol, volume, or mark price"
-        action = getattr(gateway, "ORDER_TYPE_BUY", 0) if side == "buy" else getattr(gateway, "ORDER_TYPE_SELL", 1)
-        upper, lower = price * 1.0001, price * 0.9999
-        if not math.isfinite(upper) or not 0 < lower < price < upper:
-            return None, "mark cannot support a two-sided price shock"
-        up = finite_real(gateway.order_calc_profit(action, symbol, volume, price, upper))
-        down = finite_real(gateway.order_calc_profit(action, symbol, volume, price, lower))
-        if up is None or down is None:
-            return None, "order_calc_profit unavailable"
-        direction = 1 if side == "buy" else -1
-        if direction * up <= 0 or direction * down >= 0:
-            return None, "P&L response does not confirm the position direction"
-        up_sens = up / 0.0001
-        down_sens = down / -0.0001
-        if not math.isfinite(up_sens) or not math.isfinite(down_sens):
-            return None, "non-finite P&L response"
-        scale = max(abs(up_sens), abs(down_sens))
-        if abs(up_sens - down_sens) / scale > 0.05:
-            return None, "nonlinear or asymmetric P&L response"
-        return up_sens + (down_sens - up_sens) / 2, None
+        return price_sensitivity(
+            gateway, symbol, symbol_info, side=side.upper(), volume=volume, price=price,
+            opened=positive_quote_value(row.get("price_open")),
+        ), None
     except Exception as exc:
         return None, str(exc)
-
-
-def _bootstrap_window_sums(
-    values: np.ndarray,
-    starts: np.ndarray,
-    horizon: int,
-) -> np.ndarray:
-    """Return contiguous sampled window sums without per-sample slicing."""
-    matrix = np.ascontiguousarray(values, dtype=float)
-    if horizon == 1:
-        return matrix[starts]
-    # Prefix subtraction can erase small returns after a large earlier shock.
-    # The horizon is bounded at 50; sum each local view once before sampling.
-    windows = np.lib.stride_tricks.sliding_window_view(matrix, horizon, axis=0)
-    return windows.sum(axis=-1)[starts]
-
-
-def _contiguous_window_starts(intervals: pd.MultiIndex, horizon: int) -> np.ndarray:
-    """Keep only paths whose consecutive returns share a price observation."""
-    starts, ends = (intervals.get_level_values(level).to_numpy() for level in ("start", "end"))
-    runs = np.cumsum(np.r_[True, starts[1:] != ends[:-1]])
-    count = len(intervals) - horizon + 1
-    return np.flatnonzero(runs[:count] == runs[horizon - 1:])
-
 
 
 def _nearest_broker_volume(
@@ -395,15 +352,17 @@ def decompose_portfolio_risk(  # noqa: C901
         "holding_periods": holding_periods,
         "lookback_requested": request.lookback,
         "confidence_levels": list(request.confidence),
-        "simulations": request.simulations,
-        "random_seed": request.seed,
         "completion_policy": "allow_partial" if request.allow_partial else "fail_closed",
     }
     if request.method == "filtered_historical":
-        model_context["ewma_half_life"] = request.ewma_half_life
-        model_context["scenario_generation"] = "ewma_filtered_bootstrap_windows"
+        model_context.update(
+            scenario_generation="filtered_historical_simulation",
+            ewma_half_life=request.ewma_half_life,
+            simulations=request.simulations,
+            random_seed=request.seed,
+        )
     else:
-        model_context["scenario_generation"] = "bootstrap_historical_windows"
+        model_context["scenario_generation"] = "historical_windows"
     proposed = request.proposed_trade
     proposed_validated: Optional[Dict[str, Any]] = None
     if proposed is not None:
@@ -567,18 +526,29 @@ def decompose_portfolio_risk(  # noqa: C901
         }
     base_legs: Dict[str, List[float]] = {}
     proposed_sensitivity: Optional[Tuple[str, float]] = None
+    symbol_infos: Dict[str, Any] = {}
+    inverse_symbols: set[str] = set()
     failures = []
     for row in positions:
         symbol = str(row.get("symbol") or "")
-        sensitivity, error = _position_sensitivity(gateway, row, marks.get(symbol, {}))
+        if symbol and symbol not in symbol_infos:
+            try:
+                symbol_infos[symbol] = gateway.symbol_info(symbol)
+            except Exception:
+                symbol_infos[symbol] = None
+        sensitivity, error = _position_sensitivity(
+            gateway, row, marks.get(symbol, {}), symbol_infos.get(symbol),
+        )
         if error or sensitivity is None:
             failures.append({"symbol": symbol, "ticket": row.get("ticket"), "reason": error})
             continue
+        if sensitivity.inverse:
+            inverse_symbols.add(symbol)
         legs = base_legs.setdefault(symbol, [])
         if row is proposed_position:
-            proposed_sensitivity = (symbol, float(sensitivity))
+            proposed_sensitivity = (symbol, sensitivity.exposure)
         else:
-            legs.append(sensitivity)
+            legs.append(sensitivity.exposure)
     if failures and not request.allow_partial:
         return _portfolio_error(
             "One or more material positions could not be priced safely.",
@@ -597,13 +567,15 @@ def decompose_portfolio_risk(  # noqa: C901
         return _portfolio_error(
             "Combined position sensitivity exceeds the supported range.", "portfolio_pricing_incomplete",
         )
-    series = {}
+    histories: Dict[str, pd.DataFrame] = {}
     history_failures: List[Dict[str, Any]] = []
+
+    def load_history(symbol: str, count: int) -> pd.DataFrame:
+        return _rates(gateway, symbol, request.timeframe, count)
+
     for symbol in sensitivities:
-        # Warm up the filter on a fixed history. Adding another holding period
-        # must not change the EWMA state for an existing one.
         try:
-            bars = _rates(gateway, symbol, request.timeframe, request.lookback + 55)
+            bars = load_history(symbol, request.lookback + 1)
         except (RuntimeError, ValueError, OSError) as exc:
             history_failures.append({
                 "symbol": symbol,
@@ -611,17 +583,17 @@ def decompose_portfolio_risk(  # noqa: C901
                 "reason": f"completed history unavailable: {exc}",
             })
             continue
-        values = _interval_log_returns(bars, name=symbol)
-        if len(values) >= 100:
-            series[symbol] = values
+        returns_available = 0 if bars.empty else len(shared_returns({symbol: bars}))
+        if returns_available >= _MIN_RETURNS:
+            histories[symbol] = bars
         else:
             history_failures.append({
                 "symbol": symbol,
                 "stage": "return_history",
                 "bars_available": int(len(bars)),
-                "bars_required": 101,
-                "returns_available": len(values),
-                "returns_required": 100,
+                "bars_required": _MIN_RETURNS + 1,
+                "returns_available": returns_available,
+                "returns_required": _MIN_RETURNS,
                 "reason": "insufficient completed return history",
             })
     if history_failures and not request.allow_partial:
@@ -630,40 +602,37 @@ def decompose_portfolio_risk(  # noqa: C901
             "portfolio_pricing_incomplete",
             failures=history_failures,
         )
-    if not series:
+    if not histories:
         return _portfolio_error(
             "No aligned return history was available.",
             "insufficient_data",
             failures=[*mark_omissions, *failures, *history_failures],
         )
-    returns_available = pd.concat(series.values(), axis=1, join="inner").dropna()
-    if len(returns_available) < 100:
+    bar_seconds = TIMEFRAME_SECONDS[request.timeframe]
+    histories = cover_same_period(histories, request.lookback + 1, bar_seconds, load_history)
+    returns_available = shared_returns(histories)
+    if len(returns_available) < _MIN_RETURNS:
         return _portfolio_error(
-            "At least 100 aligned returns are required.",
+            f"At least {_MIN_RETURNS} aligned returns are required.",
             "insufficient_data",
             aligned_rows=len(returns_available),
         )
-    returns_available.columns = list(series)
-    # Extra leading observations are fetched only to warm up volatility and
-    # multi-bar calculations. The requested lookback is the stable calibration
-    # window and must not change when another horizon is added.
-    returns = returns_available.tail(int(request.lookback)).copy()
+    returns = returns_available.tail(request.lookback)
+    symbols = [str(symbol) for symbol in returns.columns]
+    history: Optional[FilteredHistory] = None
     if request.method == "filtered_historical":
-        alpha = -math.expm1(math.log(0.5) / request.ewma_half_life)
-        if 1.0 - alpha == 1.0:
-            return _portfolio_error(
-                "The requested EWMA half-life is too large to resolve a volatility update.",
-                "insufficient_data", ewma_half_life=request.ewma_half_life,
+        try:
+            history = filter_history(
+                returns, seconds=bar_seconds, half_life=request.ewma_half_life,
+                horizon=max(request.horizon_bars),
             )
-        standardized, current_vol = _filtered_historical_returns(returns_available, alpha=alpha)
-        standardized = standardized.loc[standardized.index.isin(returns.index)]
-    else:
-        standardized = returns
-        current_vol = pd.Series(1.0, index=returns.columns)
+        except ValueError as exc:
+            return _portfolio_error(str(exc), "insufficient_data", ewma_half_life=request.ewma_half_life)
+    calibration_observations = len(returns if history is None else history.shocks)
     proposed_modeled = bool(
         proposed_validated is not None
         and proposed_sensitivity is not None
-        and proposed_sensitivity[0] in standardized.columns
+        and proposed_sensitivity[0] in symbols
     )
     proposed_model_status_reason: Optional[str] = None
     if proposed_validated is not None and not proposed_modeled:
@@ -672,51 +641,51 @@ def decompose_portfolio_risk(  # noqa: C901
             if proposed_sensitivity is None
             else "insufficient_return_history"
         )
-    if len(standardized) <= max(request.horizon_bars) or not np.isfinite(current_vol).all():
+    if calibration_observations < 2:
         return _portfolio_error(
-            "Insufficient usable return windows for all requested horizons.",
+            "Prices did not move enough to estimate their risk.",
             "insufficient_data",
-            calibration_observations=len(standardized),
-            horizon_bars=request.horizon_bars,
+            calibration_observations=calibration_observations,
         )
     risk_rows = []
     worst_by_horizon: Dict[int, float] = {}
-    standardized_values = standardized.to_numpy(dtype=float)
-    sensitivity_vec = np.asarray(
-        [sensitivities[column] for column in standardized.columns],
-        dtype=float,
-    )
-    base_sensitivity_vec = np.asarray(
-        [base_sensitivities[column] for column in standardized.columns], dtype=float,
-    )
-    window_starts = {}
+    sensitivity_vec = np.asarray([sensitivities[symbol] for symbol in symbols], dtype=float)
+    base_sensitivity_vec = np.asarray([base_sensitivities[symbol] for symbol in symbols], dtype=float)
+    inverse = np.array([symbol in inverse_symbols for symbol in symbols])
+    horizon_volatility: Dict[int, np.ndarray] = {}
+    thin_tails: List[str] = []
     for horizon in request.horizon_bars:
-        available = _contiguous_window_starts(standardized.index, horizon)
-        if len(available) < 2:
-            return _portfolio_error(
-                "Insufficient contiguous return windows for the requested horizon.",
-                "insufficient_data", horizon_bars=horizon, horizon_windows_available=len(available),
+        window_fields: Dict[str, Any] = {}
+        if history is not None:
+            scenario_returns = history.scenarios(
+                horizon, simulations=request.simulations, seed=request.seed,
             )
-        window_starts[horizon] = available
-        rng = np.random.default_rng([request.seed, horizon - 1])
-        starts = available[rng.integers(0, len(available), size=request.simulations)]
-        scenario_returns = _bootstrap_window_sums(
-            standardized_values,
-            starts,
-            horizon,
-        )
+            horizon_volatility[horizon] = history.horizon_volatility(horizon)
+            independent = calibration_observations
+        else:
+            scenario_returns = window_returns(returns, horizon).to_numpy()
+            window_fields["horizon_windows_available"] = len(scenario_returns)
+            if len(scenario_returns) < 2:
+                return _portfolio_error(
+                    "Insufficient contiguous return windows for the requested horizon.",
+                    "insufficient_data", horizon_bars=horizon, **window_fields,
+                )
+            horizon_volatility[horizon] = scenario_returns.std(axis=0, ddof=1)
+            independent = len(scenario_returns) / horizon
         with np.errstate(over="ignore", invalid="ignore"):
-            scenario_returns = scenario_returns * current_vol.to_numpy(dtype=float)
-            scenario_simple_returns = np.expm1(scenario_returns)
-            component_pnl = scenario_simple_returns * sensitivity_vec
+            changes = value_changes(scenario_returns, inverse)
+            component_pnl = changes * sensitivity_vec
             pnl = component_pnl.sum(axis=1)
-            base_pnl = (scenario_simple_returns * base_sensitivity_vec).sum(axis=1)
+            base_pnl = (changes * base_sensitivity_vec).sum(axis=1)
         if not np.isfinite(pnl).all() or not np.isfinite(base_pnl).all():
             return _portfolio_error(
                 "Non-finite simulated portfolio P&L.", "portfolio_pricing_incomplete", horizon_bars=horizon,
             )
         worst_by_horizon[horizon] = float(np.min(pnl))
         for confidence in request.confidence:
+            tail_observations = independent * (1.0 - confidence)
+            if tail_observations < MIN_TAIL_OBSERVATIONS * (1.0 - 1e-9):
+                thin_tails.append(f"{confidence:.6g} over {horizon} bars ({tail_observations:.2g})")
             cutoff, after_es, tail_weights = empirical_loss_tail(pnl, confidence)
             # CVaR is a nonnegative loss. When the tail is profitable, the
             # floored risk has no loss to allocate to any component.
@@ -737,7 +706,7 @@ def decompose_portfolio_risk(  # noqa: C901
                         else {}
                     ),
                 }
-                for symbol, value in zip(standardized.columns, es_components)
+                for symbol, value in zip(symbols, es_components)
             ]
             risk_rows.append({
                 "horizon_bars": horizon,
@@ -746,8 +715,8 @@ def decompose_portfolio_risk(  # noqa: C901
                     f"bar{'s' if horizon != 1 else ''}"
                 ),
                 "confidence": confidence,
-                "calibration_observations": int(len(standardized)),
-                "horizon_windows_available": len(available),
+                "calibration_observations": calibration_observations,
+                **window_fields,
                 "var": var_value,
                 "cvar": after_es,
                 **(
@@ -780,19 +749,15 @@ def decompose_portfolio_risk(  # noqa: C901
         # diagonal. Preserve the symbol but expose the missing estimate as null.
         correlation = correlation.astype(object).where(np.isfinite(correlation), None)
     with np.errstate(over="ignore", invalid="ignore"):
-        historical_pnl = (np.expm1(returns.to_numpy()) * sensitivity_vec).sum(axis=1)
+        historical_pnl = (value_changes(returns.to_numpy(), inverse) * sensitivity_vec).sum(axis=1)
     # A missing scenario can change the minimum, so a partial minimum is not
     # a worst-case estimate.
     worst_historical = float(historical_pnl.min()) if np.isfinite(historical_pnl).all() else None
     perfect_correlation = []
     for horizon in request.horizon_bars:
-        if request.method == "filtered_historical":
-            horizon_vol = current_vol * math.sqrt(float(horizon))
-        else:
-            historical_windows = _bootstrap_window_sums(standardized_values, window_starts[horizon], horizon)
-            horizon_vol = pd.Series(historical_windows.std(axis=0, ddof=1), index=returns.columns)
+        horizon_vol = horizon_volatility[horizon]
         with np.errstate(over="ignore", invalid="ignore"):
-            signed_loading = finite_real(np.dot(sensitivity_vec, horizon_vol.to_numpy(dtype=float)))
+            signed_loading = finite_real(np.dot(sensitivity_vec, horizon_vol))
         shock_direction = None if signed_loading is None else (-1.0 if signed_loading >= 0.0 else 1.0)
         perfect_correlation.append({
             "horizon_bars": int(horizon),
@@ -800,8 +765,7 @@ def decompose_portfolio_risk(  # noqa: C901
             "common_factor_direction": shock_direction,
             "pnl": -abs(signed_loading) if signed_loading is not None else None,
             "marginal_volatility": {
-                str(symbol): float(value)
-                for symbol, value in horizon_vol.items()
+                symbol: float(value) for symbol, value in zip(symbols, horizon_vol)
             },
         })
     two_times_worst_simulated_loss = [
@@ -870,8 +834,7 @@ def decompose_portfolio_risk(  # noqa: C901
         }.items()
         if value is not None
     }
-    modeled_symbols = [str(column) for column in standardized.columns]
-    omitted_symbols = sorted(set(requested_symbols) - set(modeled_symbols))
+    omitted_symbols = sorted(set(requested_symbols) - set(symbols))
     warnings_out: List[str] = []
     if worst_historical is None or worst_two_times_loss is None or any(row["pnl"] is None for row in perfect_correlation):
         warnings_out.append("Some stress estimates exceeded the supported numeric range and are unavailable.")
@@ -907,13 +870,18 @@ def decompose_portfolio_risk(  # noqa: C901
             "The proposed trade could not be priced and was omitted from portfolio "
             "scenarios; incremental CVaR is unavailable."
         )
+    if thin_tails:
+        warnings_out.append(
+            "Too few independent observations lie in the tail for a reliable estimate at confidence "
+            f"{', '.join(thin_tails)}. At least {MIN_TAIL_OBSERVATIONS:g} are needed: use a longer "
+            "lookback, a lower confidence or a shorter horizon."
+        )
+    warnings_out.extend(history_warnings(histories, returns_available))
     data_start = format_epoch_utc(float(returns.index[0][1]))
     data_end = format_epoch_utc(float(returns.index[-1][1]))
     model_context.update(
         {
             "aligned_returns": len(returns),
-            "aligned_returns_available": len(returns_available),
-            "warmup_returns_discarded": int(len(returns_available) - len(returns)),
             "data_start": data_start,
             "data_end": data_end,
         }
@@ -929,7 +897,7 @@ def decompose_portfolio_risk(  # noqa: C901
             model_context, request.detail
         ),
         **account_context,
-        "summary": {"positions": base_position_count, "positions_after_proposed": total_position_count, "symbols": len(modeled_symbols), "symbols_requested": len(requested_symbols), "aligned_rows": len(returns), "concentration_hhi": float(np.sum(weights**2))},
+        "summary": {"positions": base_position_count, "positions_after_proposed": total_position_count, "symbols": len(symbols), "symbols_requested": len(requested_symbols), "aligned_rows": len(returns), "concentration_hhi": float(np.sum(weights**2))},
         "risk": risk_rows,
         "stresses": stresses,
         "proposed_trade": proposed_context,
@@ -939,9 +907,9 @@ def decompose_portfolio_risk(  # noqa: C901
             "mark_omissions": mark_omissions,
             "allow_partial": request.allow_partial,
             "symbols_requested": requested_symbols,
-            "symbols_modeled": modeled_symbols,
+            "symbols_modeled": symbols,
             "symbols_omitted": omitted_symbols,
-            "aligned_coverage": float(len(returns_available) / max(len(item) for item in series.values())),
+            "aligned_coverage": len(returns_available) / min(len(bars) - 1 for bars in histories.values()),
             **(
                 {"proposed_trade_modeled": proposed_modeled}
                 if proposed_validated is not None

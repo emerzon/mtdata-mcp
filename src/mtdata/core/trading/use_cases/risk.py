@@ -17,6 +17,7 @@ from mtdata.core.trading.requests import (
 )
 from mtdata.core.trading.safety import assess_margin_stress, resolve_volume_guardrail
 from mtdata.core.trading.sizing import (
+    PriceSensitivity,
     _floor_volume_steps,
     _resolve_reward_tick_value,
     _resolve_risk_tick_value,
@@ -24,6 +25,7 @@ from mtdata.core.trading.sizing import (
     broker_move_pnl,
     compute_kelly_sizing_context,
     move_tick_value,
+    price_sensitivity,
 )
 from mtdata.core.trading.use_cases.common import (
     _human_join,
@@ -31,8 +33,11 @@ from mtdata.core.trading.use_cases.common import (
     _round_optional_number,
     logger,
 )
-from mtdata.services.data_service.candles import _is_last_bar_forming
-from mtdata.shared.constants import BROKER_VOLUME_UNIT, TIMEFRAME_MAP
+from mtdata.services.data_service.candles import (
+    _is_last_bar_forming,
+    fetch_history_frame,
+)
+from mtdata.shared.constants import BROKER_VOLUME_UNIT, TIMEFRAME_SECONDS
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
@@ -42,8 +47,9 @@ from mtdata.shared.execution_logging import (
 from mtdata.shared.market_units import price_delta_ticks
 from mtdata.utils.barriers import normalize_trade_direction
 from mtdata.utils.coercion import exact_integer
-from mtdata.utils.mt5 import MT5ConnectionError, _normalize_times_in_struct
+from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
+from mtdata.utils.time import format_epoch_utc
 
 
 def _resolve_trade_risk_direction(
@@ -894,21 +900,6 @@ def _extract_trade_risk_kelly_inputs(
     return inputs, missing, "sizing" if sizing is not None else None
 
 
-_MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS = 5.0
-
-
-def _empirical_min_observations_for_confidence(confidence: float) -> int:
-    """Minimum n that supplies meaningful historical Expected Shortfall mass."""
-    alpha = 1.0 - float(confidence)
-    if alpha <= 0.0:
-        return 2
-    required = _MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS / alpha
-    nearest_integer = round(required)
-    if math.isclose(required, nearest_integer, rel_tol=1e-12, abs_tol=1e-12):
-        return max(2, int(nearest_integer))
-    return max(2, int(math.ceil(required)))
-
-
 def _historical_var_cvar_tail(
     pnl_values: List[float], confidence: float
 ) -> tuple[float, float, float]:
@@ -992,6 +983,18 @@ def _gaussian_var_cvar_tail(
     return var_value, cvar_value, threshold
 
 
+def _cornish_fisher_applies(skewness: float, excess_kurtosis: float) -> bool:
+    """Whether the expansion is a valid quantile function, one that never decreases.
+
+    Its slope is a parabola in the normal quantile, so this asks whether that parabola
+    stays at or above zero. Outside this range, the estimated losses are too small.
+    """
+    curvature = excess_kurtosis / 8.0 - skewness**2 / 6.0
+    tilt = skewness / 3.0
+    level = 1.0 - excess_kurtosis / 8.0 + 5.0 * skewness**2 / 36.0
+    return curvature >= 0.0 and level >= 0.0 and tilt**2 <= 4.0 * curvature * level
+
+
 def _cornish_fisher_var_cvar_tail(
     pnl_values: List[float], confidence: float, *, warnings_out: Optional[List[str]] = None
 ) -> tuple[float, float, float]:
@@ -1017,14 +1020,19 @@ def _cornish_fisher_var_cvar_tail(
     standardized = centered / std_pnl
     skewness = float(np.mean(standardized ** 3))
     excess_kurtosis = float(np.mean(standardized ** 4) - 3.0)
+    if not _cornish_fisher_applies(skewness, excess_kurtosis):
+        if warnings_out is not None:
+            warnings_out.append(
+                "Returns are too skewed or fat-tailed for the Cornish-Fisher expansion. "
+                "Using historical VaR and CVaR."
+            )
+        return _historical_var_cvar_tail(pnl_values, confidence)
     z_cf = (
         z_score
         + ((z_score**2 - 1.0) * skewness / 6.0)
         + ((z_score**3 - (3.0 * z_score)) * excess_kurtosis / 24.0)
         - (((2.0 * (z_score**3)) - (5.0 * z_score)) * (skewness**2) / 36.0)
     )
-    if not math.isfinite(z_cf):
-        return _gaussian_var_cvar_tail(pnl_values, confidence)
     threshold = mean_pnl + (std_pnl * z_cf)
     density = float(norm.pdf(z_score))
     standardized_tail_integral = (
@@ -1038,17 +1046,13 @@ def _cornish_fisher_var_cvar_tail(
         )
     )
     tail_mean = mean_pnl + (std_pnl * standardized_tail_integral / alpha)
-    if not math.isfinite(tail_mean) or tail_mean > threshold:
-        if warnings_out is not None:
-            warnings_out.append("Cornish-Fisher tail is inconsistent. Using historical VaR and CVaR.")
-        return _historical_var_cvar_tail(pnl_values, confidence)
     var_value = max(0.0, -float(threshold))
     cvar_value = max(0.0, -tail_mean)
     return var_value, cvar_value, float(threshold)
 
 
 def _ewma_var_cvar_tail(
-    pnl_values: List[float], confidence: float, *, decay: float = 0.94
+    pnl_values: List[float], confidence: float, *, decay: float
 ) -> tuple[float, float, float]:
     import numpy as np
 
@@ -1076,10 +1080,10 @@ def _calculate_var_cvar_from_pnl(
     *,
     confidence: float,
     method: str,
-    ewma_decay: float = 0.94,
+    ewma_decay: float = 0.997,
     warnings_out: Optional[List[str]] = None,
 ) -> tuple[float, float, float]:
-    if method == "historical":
+    if method in {"filtered_historical", "historical"}:
         return _historical_var_cvar_tail(pnl_values, confidence)
     if method in {"parametric", "gaussian"}:
         return _gaussian_var_cvar_tail(pnl_values, confidence)
@@ -1090,45 +1094,73 @@ def _calculate_var_cvar_from_pnl(
     raise ValueError(f"Unsupported VaR/CVaR method: {method}")
 
 
-def _extract_var_cvar_return_series(
+def _var_sample_quality(
     *,
-    symbol: str,
-    rates: Any,
-    transform: str,
-    pd_module: Any,
-    np_module: Any,
-) -> tuple[Any, Optional[str]]:
-    frame = pd_module.DataFrame(rates)
-    if frame.empty:
-        return None, f"No candle history returned for {symbol}"
-    if "time" not in frame.columns or "close" not in frame.columns:
-        return None, f"Candle history for {symbol} is missing time/close columns"
-    close = pd_module.to_numeric(frame["close"], errors="coerce")
-    timestamps = pd_module.to_datetime(
-        frame["time"], unit="s", utc=True, errors="coerce"
-    )
-    series = pd_module.Series(close.to_numpy(), index=timestamps, name=symbol)
-    series = series[~series.index.isna()]
-    series = series.replace([np_module.inf, -np_module.inf], np_module.nan).dropna()
-    series = series[~series.index.duplicated(keep="last")]
-    if len(series) < 2:
-        return None, f"Not enough candle history for {symbol}"
-    if transform == "log_return":
-        returns = np_module.log(series / series.shift(1))
+    method: str,
+    confidence: float,
+    horizon_bars: int,
+    observations: int,
+    min_observations: int,
+    tail_observations: Optional[int],
+    ewma_decay: float,
+) -> tuple[Dict[str, Any], Optional[str]]:
+    """Judge whether enough independent observations lie in the tail.
+
+    Overlapping holding periods share most of their bars, so 500 windows of 24 bars
+    carry only about 21 independent results.
+    """
+    from mtdata.analytics.return_scenarios import MIN_TAIL_OBSERVATIONS
+
+    tail_probability = 1.0 - confidence
+    overlapping = method != "filtered_historical" and horizon_bars > 1
+    if method == "ewma":
+        # Kish's effective size of exponentially decaying weights.
+        growth = (1.0 + ewma_decay) / (1.0 - ewma_decay)
+        aged = ewma_decay**observations
+        effective = growth * (1.0 - aged) / (1.0 + aged)
     else:
-        returns = series.pct_change()
-    returns = returns.replace([np_module.inf, -np_module.inf], np_module.nan).dropna()
-    if returns.empty:
-        return None, f"No usable returns produced for {symbol}"
-    return returns, None
-
-
-def _format_var_cvar_timestamp(value: Any) -> str:
-    try:
-        text = value.isoformat()
-    except Exception:
-        return str(value)
-    return text.replace("+00:00", "Z")
+        effective = float(observations)
+    if overlapping:
+        effective /= horizon_bars
+    empirical = method in {"filtered_historical", "historical"}
+    needed_in_tail = MIN_TAIL_OBSERVATIONS if empirical else 2.0 if method == "ewma" else 0.0
+    required = max(min_observations, 10 if not needed_in_tail else 0, math.ceil(
+        round(needed_in_tail / tail_probability, 6),
+    ))
+    # Half an observation of slack keeps binary rounding from failing exact samples.
+    sufficient = effective > required - 0.5
+    quality: Dict[str, Any] = {
+        "status": "ok" if sufficient else "insufficient",
+        "observations": observations,
+        "min_observations": min_observations,
+        "min_observations_for_confidence": required,
+    }
+    if tail_observations is not None:
+        quality["tail_observations"] = tail_observations
+        quality["tail_observations_basis"] = "discrete_values_at_or_below_var_threshold"
+    if overlapping or method == "ewma":
+        quality["effective_observations"] = round(effective, 4)
+    if needed_in_tail:
+        quality["effective_tail_observations"] = round(effective * tail_probability, 4)
+        quality["min_effective_tail_observations"] = needed_in_tail
+        quality["effective_tail_observations_basis"] = (
+            "observations_times_one_minus_confidence"
+            if "effective_observations" not in quality
+            else "effective_observations_times_one_minus_confidence"
+        )
+    if sufficient:
+        return quality, None
+    warning = (
+        f"Sample is insufficient for a reliable {confidence * 100.0:g}% {method} estimate: "
+        f"{effective:.4g} independent observations"
+    )
+    if needed_in_tail:
+        warning += f" leave {effective * tail_probability:.3g} effective tail observations"
+    warning += f", but {required} are needed"
+    if method == "ewma" and observations / (horizon_bars if overlapping else 1) >= required:
+        return quality, f"{warning}. Raise ewma_decay or lower the confidence."
+    bars = required * (horizon_bars if overlapping else 1) + horizon_bars
+    return quality, f"{warning}. Use a lookback of at least {bars} bars or a lower confidence."
 
 
 def _format_var_cvar_observation_error(
@@ -3503,7 +3535,17 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     gateway: Any,
 ) -> Dict[str, Any]:
     import numpy as np
-    import pandas as pd
+
+    from mtdata.analytics.return_scenarios import (
+        DEFAULT_SIMULATIONS,
+        DEFAULT_VOLATILITY_HALF_LIFE,
+        cover_same_period,
+        filter_history,
+        history_warnings,
+        shared_returns,
+        value_changes,
+        window_returns,
+    )
 
     started_at = time.perf_counter()
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace(
@@ -3554,6 +3596,14 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         "includes_current_forming_bar"
         if request.include_incomplete
         else "completed_bars_only"
+    )
+    filtered = method_value == "filtered_historical"
+    holding_period = f"{horizon_bars} {timeframe_value} bar{'s' if horizon_bars != 1 else ''}"
+    var_interpretation = (
+        f"One {timeframe_value} bar loss on the current position snapshot."
+        if horizon_bars == 1
+        else f"{horizon_bars} {timeframe_value} bar {'simulated' if filtered else 'overlapping'} "
+        "holding-period loss on the current position snapshot."
     )
 
     try:
@@ -3611,19 +3661,8 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             "transform": transform_value,
             "timeframe": timeframe_value,
             "horizon_bars": int(horizon_bars),
-            "holding_period": (
-                f"1 {timeframe_value} bar"
-                if horizon_bars == 1
-                else f"{horizon_bars} {timeframe_value} bars"
-            ),
-            "var_interpretation": (
-                f"{horizon_bars} {timeframe_value} bar loss on the current position snapshot."
-                if horizon_bars == 1
-                else (
-                    f"{horizon_bars} {timeframe_value} bar overlapping holding-period "
-                    "loss on the current position snapshot."
-                )
-            ),
+            "holding_period": holding_period,
+            "var_interpretation": var_interpretation,
             "lookback": int(lookback),
             "history_policy": history_policy,
             "forming_candle_status": "not_applicable",
@@ -3682,12 +3721,13 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             result["currency"] = summary["currency"]
         return _finish(result)
 
-    mt5_timeframe = TIMEFRAME_MAP[timeframe_value]
     symbol_info_cache: Dict[str, Any] = {}
     history_failures: List[Dict[str, Any]] = []
     valuation_failures: List[Dict[str, Any]] = []
     position_exposures: List[Dict[str, Any]] = []
     symbol_exposures: Dict[str, Dict[str, Any]] = {}
+    tick_value_symbols: set[str] = set()
+    inverse_symbols: set[str] = set()
 
     def _record_valuation_failure(
         position: Any,
@@ -3753,13 +3793,21 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 error="Unable to determine position side.",
             )
             continue
-        side_sign = 1.0 if side == "BUY" else -1.0
-        account_notional = _linearized_account_currency_notional(
-            volume=volume,
-            price=mark_price,
-            symbol_info=symbol_info,
-        )
-        if account_notional is None:
+        try:
+            sensitivity = price_sensitivity(
+                gateway, symbol, symbol_info, side=side, volume=volume, price=mark_price,
+                opened=positive_quote_value(getattr(position, "price_open", None)),
+            )
+        except Exception:
+            tick_value_symbols.add(symbol)
+            account_notional = _linearized_account_currency_notional(
+                volume=volume,
+                price=mark_price,
+                symbol_info=symbol_info,
+            )
+            linear = None if account_notional is None else account_notional * (1.0 if side == "BUY" else -1.0)
+            sensitivity = None if linear is None else PriceSensitivity(linear, linear, False)
+        if sensitivity is None:
             _record_valuation_failure(
                 position,
                 symbol=symbol,
@@ -3769,7 +3817,9 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 ),
             )
             continue
-        signed_notional = side_sign * account_notional
+        signed_notional = sensitivity.notional
+        if sensitivity.inverse:
+            inverse_symbols.add(symbol)
 
         position_exposures.append(
             {
@@ -3781,7 +3831,10 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 "valuation_basis": valuation_basis,
                 **_contract_observations(symbol_info, volume, mark_price),
                 "signed_notional": round(float(signed_notional), 2),
-                "notional_model": "tick_value_linear_sensitivity",
+                "notional_model": (
+                    "tick_value_linear_sensitivity"
+                    if symbol in tick_value_symbols else "broker_profit_calculator"
+                ),
                 "unrealized_profit": round(
                     validation._safe_float_attr(position, "profit", 0.0), 2
                 ),
@@ -3794,11 +3847,13 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 "symbol": symbol,
                 "signed_notional": 0.0,
                 "gross_notional": 0.0,
+                "pnl_exposure": 0.0,
                 "positions": 0,
             },
         )
         exposure["signed_notional"] += float(signed_notional)
         exposure["gross_notional"] += abs(float(signed_notional))
+        exposure["pnl_exposure"] += sensitivity.exposure
         exposure["positions"] += 1
 
     if valuation_failures:
@@ -3831,43 +3886,29 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             {"error": "No usable open positions available for VaR/CVaR calculation."}
         )
 
-    return_series: Dict[str, Any] = {}
+    histories: Dict[str, Any] = {}
     forming_candle_statuses: Dict[str, str] = {}
-    for symbol in list(symbol_exposures.keys()):
+
+    def load_history(symbol: str, count: int) -> Any:
+        # The extra bar makes up for a forming bar that is dropped.
+        bars = fetch_history_frame(
+            symbol, timeframe_value, count + 1, include_incomplete=True, gateway=gateway,
+        )
+        forming = _is_last_bar_forming(bars, timeframe_value)
+        forming_candle_statuses[symbol] = (
+            "none_detected" if not forming else "included" if request.include_incomplete else "excluded"
+        )
+        return (bars.iloc[:-1] if forming and not request.include_incomplete else bars).tail(count)
+
+    for symbol in symbol_exposures:
         try:
-            rates = gateway.copy_rates_from_pos(
-                symbol,
-                mt5_timeframe,
-                0,
-                lookback + (0 if request.include_incomplete else 1),
-            )
-            if rates is not None:
-                rates = _normalize_times_in_struct(rates)
-                forming = _is_last_bar_forming(rates, timeframe_value)
-                forming_candle_statuses[symbol] = (
-                    "included"
-                    if forming and request.include_incomplete
-                    else "excluded"
-                    if forming
-                    else "none_detected"
-                )
-                if forming and not request.include_incomplete:
-                    rates = rates[:-1]
-                rates = rates[-lookback:]
+            bars = load_history(symbol, lookback)
+            if shared_returns({symbol: bars}).empty:
+                raise ValueError(f"Not enough candle history for {symbol}")
         except Exception as exc:
             history_failures.append({"symbol": symbol, "error": str(exc)})
-            continue
-        returns, history_error = _extract_var_cvar_return_series(
-            symbol=symbol,
-            rates=rates,
-            transform=transform_value,
-            pd_module=pd,
-            np_module=np,
-        )
-        if history_error:
-            history_failures.append({"symbol": symbol, "error": history_error})
-            continue
-        return_series[symbol] = returns
+        else:
+            histories[symbol] = bars
 
     if history_failures:
         return _finish(
@@ -3894,85 +3935,54 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             }
         )
 
-    if not return_series:
-        result: Dict[str, Any] = {
-            "error": "Unable to build return series for any open-position symbols.",
-        }
-        if history_failures:
-            result["history_failures"] = history_failures
-        return _finish(result)
-
-    valid_symbols = set(return_series)
-    position_exposures = [
-        item for item in position_exposures if item["symbol"] in valid_symbols
-    ]
-    symbol_exposure_frame = {
-        symbol: data
-        for symbol, data in symbol_exposures.items()
-        if symbol in valid_symbols
-    }
-    if not position_exposures or not symbol_exposure_frame:
+    bar_seconds = TIMEFRAME_SECONDS[timeframe_value]
+    histories = cover_same_period(histories, lookback, bar_seconds, load_history)
+    returns_available = shared_returns(histories)
+    aligned_returns = returns_available.tail(lookback - 1)
+    if len(aligned_returns) < min_observations:
         return _finish(
-            {"error": "No open positions remained after filtering unavailable history."}
+            {
+                "error": _format_var_cvar_observation_error(
+                    observation_name="aligned return",
+                    available=len(aligned_returns),
+                    required=min_observations,
+                    lookback=lookback,
+                ),
+                "available_observations": int(len(aligned_returns)),
+                "min_observations": int(min_observations),
+                "lookback": int(lookback),
+            }
         )
 
-    aligned_returns = pd.concat(
-        [return_series[symbol].rename(symbol) for symbol in symbol_exposure_frame],
-        axis=1,
-        join="inner",
-    ).dropna(how="any")
-    if len(aligned_returns) < min_observations:
-        result = {
-            "error": _format_var_cvar_observation_error(
-                observation_name="aligned return",
-                available=len(aligned_returns),
-                required=min_observations,
-                lookback=lookback,
-            ),
-            "available_observations": int(len(aligned_returns)),
-            "min_observations": int(min_observations),
-            "lookback": int(lookback),
-        }
-        if history_failures:
-            result["history_failures"] = history_failures
-        return _finish(result)
-
-    exposure_vector = pd.Series(
-        {
-            symbol: float(data["signed_notional"])
-            for symbol, data in symbol_exposure_frame.items()
-        }
-    )
-    pnl_returns = aligned_returns[exposure_vector.index]
-    if horizon_bars > 1:
-        if transform_value == "log_return":
-            pnl_returns = np.expm1(
-                pnl_returns.rolling(window=horizon_bars).sum()
-            ).dropna()
-        else:
-            pnl_returns = (
-                (1.0 + pnl_returns)
-                .rolling(window=horizon_bars)
-                .apply(np.prod, raw=True)
-                .dropna()
-                - 1.0
-            )
-    elif transform_value == "log_return":
-        pnl_returns = np.expm1(pnl_returns)
-    portfolio_pnl = pnl_returns.mul(exposure_vector, axis=1).sum(axis=1)
-    pnl_values = [
-        float(value) for value in portfolio_pnl.tolist() if math.isfinite(float(value))
-    ]
-    if len(pnl_values) < min_observations:
+    exposures = np.array([symbol_exposures[symbol]["pnl_exposure"] for symbol in aligned_returns.columns])
+    if filtered:
+        history = filter_history(
+            aligned_returns, seconds=bar_seconds, half_life=DEFAULT_VOLATILITY_HALF_LIFE, horizon=horizon_bars,
+        )
+        observation_times = history.times
+        scenarios = (
+            history.scenarios(horizon_bars, simulations=DEFAULT_SIMULATIONS, seed=42)
+            if len(observation_times) else history.shocks
+        )
+    else:
+        windows = window_returns(aligned_returns, horizon_bars)
+        observation_times, scenarios = windows.index.to_numpy(), windows.to_numpy()
+    simulated = filtered and horizon_bars > 1
+    inverse = [symbol in inverse_symbols for symbol in aligned_returns.columns]
+    with np.errstate(over="ignore", invalid="ignore"):
+        pnl_values = value_changes(scenarios, inverse) @ exposures
+    observations = len(observation_times)
+    if observations < min_observations or not np.isfinite(pnl_values).all():
+        available = min(observations, int(np.isfinite(pnl_values).sum()))
         return _finish(
             {
                 "error": _format_var_cvar_observation_error(
                     observation_name="finite portfolio PnL",
-                    available=len(pnl_values),
+                    available=available,
                     required=min_observations,
                     lookback=lookback,
                 ),
-                "available_observations": int(len(pnl_values)),
+                "available_observations": available,
                 "min_observations": int(min_observations),
                 "lookback": int(lookback),
             }
@@ -3995,17 +4005,11 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     net_exposure = float(
         sum(float(item["signed_notional"]) for item in position_exposures)
     )
-    mean_pnl = float(sum(pnl_values) / len(pnl_values))
-    if len(pnl_values) > 1:
-        variance = sum((value - mean_pnl) ** 2 for value in pnl_values) / float(
-            len(pnl_values) - 1
-        )
-        volatility_pnl = math.sqrt(max(0.0, variance))
-    else:
-        volatility_pnl = 0.0
+    mean_pnl = float(pnl_values.mean())
+    volatility_pnl = float(pnl_values.std(ddof=1)) if len(pnl_values) > 1 else 0.0
 
     symbol_rows: List[Dict[str, Any]] = []
-    for symbol, data in symbol_exposure_frame.items():
+    for symbol, data in symbol_exposures.items():
         gross_notional = float(data["gross_notional"])
         symbol_rows.append(
             {
@@ -4022,138 +4026,38 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         key=lambda item: (-abs(float(item["signed_notional"])), item["symbol"])
     )
 
-    worst_bars = portfolio_pnl.nsmallest(min(5, len(portfolio_pnl)))
+    # Simulated paths mix shocks from many bars, so only single bars and windows have a time.
     worst_observations = [
         {
-            "time": _format_var_cvar_timestamp(timestamp),
-            "simulated_pnl": round(float(value), 2),
+            **({} if simulated else {"time": format_epoch_utc(observation_times[index])}),
+            "simulated_pnl": round(float(pnl_values[index]), 2),
         }
-        for timestamp, value in worst_bars.items()
+        for index in np.argsort(pnl_values, kind="stable")[:5]
     ]
-    aligned_start = _format_var_cvar_timestamp(aligned_returns.index[0])
-    aligned_end = _format_var_cvar_timestamp(aligned_returns.index[-1])
-    data_start = _format_var_cvar_timestamp(portfolio_pnl.index[0])
-    data_end = _format_var_cvar_timestamp(portfolio_pnl.index[-1])
+    return_ends = aligned_returns.index.get_level_values("end")
+    aligned_start, aligned_end = format_epoch_utc(return_ends[0]), format_epoch_utc(return_ends[-1])
+    data_start, data_end = format_epoch_utc(observation_times[0]), format_epoch_utc(observation_times[-1])
     as_of = data_end
-    tail_observations = sum(1 for value in pnl_values if value <= threshold)
-    historical_effective_tail_observations: Optional[float] = None
-    ewma_effective_observations: Optional[float] = None
-    ewma_effective_tail_observations: Optional[float] = None
-    if method_value == "historical":
-        historical_effective_tail_observations = float(
-            len(pnl_values) * (1.0 - confidence_value)
-        )
-        required_for_confidence = max(
-            int(min_observations),
-            _empirical_min_observations_for_confidence(confidence_value),
-        )
-        sample_sufficient = (
-            len(pnl_values) >= required_for_confidence
-            and (
-                historical_effective_tail_observations
-                >= _MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS
-                or math.isclose(
-                    historical_effective_tail_observations,
-                    _MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS,
-                    rel_tol=1e-12,
-                    abs_tol=1e-12,
-                )
-            )
-        )
-        scenario_generation = "empirical_observed_pnl"
-    elif method_value == "ewma":
-        ages = np.arange(len(pnl_values) - 1, -1, -1, dtype=float)
-        ewma_weights = (1.0 - ewma_decay) * np.power(ewma_decay, ages)
-        ewma_weights = ewma_weights / float(np.sum(ewma_weights))
-        ewma_effective_observations = float(
-            np.sum(ewma_weights) ** 2 / np.sum(ewma_weights**2)
-        )
-        ewma_effective_tail_observations = float(
-            ewma_effective_observations * (1.0 - confidence_value)
-        )
-        required_for_confidence = max(
-            int(min_observations),
-            int(math.ceil(2.0 / (1.0 - confidence_value))),
-        )
-        sample_sufficient = (
-            ewma_effective_observations >= float(required_for_confidence)
-            and ewma_effective_tail_observations >= 2.0
-        )
-        scenario_generation = "ewma_weighted_empirical"
-    else:
-        required_for_confidence = max(int(min_observations), 10)
-        sample_sufficient = len(pnl_values) >= required_for_confidence
-        scenario_generation = {
-            "parametric": "gaussian_parametric",
-            "gaussian": "gaussian_parametric",
-            "cornish_fisher": "cornish_fisher_quantile_expansion",
-            "ewma": "ewma_weighted_empirical",
-        }.get(method_value, method_value)
-    sample_quality: Dict[str, Any] = {
-        "status": "ok" if sample_sufficient else "insufficient",
-        "observations": int(len(pnl_values)),
-        "min_observations": int(min_observations),
-        "min_observations_for_confidence": int(required_for_confidence),
-        "tail_observations": int(tail_observations),
-        "min_tail_observations": (
-            int(_MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS)
-            if method_value == "historical"
-            else 1
-        ),
-    }
-    if method_value == "historical":
-        sample_quality.update(
-            {
-                "tail_observations_basis": (
-                    "discrete_values_at_or_below_var_threshold"
-                ),
-                "effective_tail_observations": round(
-                    float(historical_effective_tail_observations or 0.0),
-                    4,
-                ),
-                "min_effective_tail_observations": (
-                    _MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS
-                ),
-                "effective_tail_observations_basis": (
-                    "observations_times_one_minus_confidence"
-                ),
-            }
-        )
-    elif method_value == "ewma":
-        sample_quality.update(
-            {
-                "effective_observations": round(
-                    float(ewma_effective_observations or 0.0),
-                    4,
-                ),
-                "effective_tail_observations": round(
-                    float(ewma_effective_tail_observations or 0.0),
-                    4,
-                ),
-                "min_tail_observations": 2,
-            }
-        )
-    if not sample_sufficient:
-        warning = (
-            "Sample is insufficient for an unqualified "
-            f"{confidence_value * 100.0:g}% {method_value} VaR/CVaR estimate: "
-            f"observations={len(pnl_values)}, tail_observations={tail_observations}, "
-            f"need at least {required_for_confidence} observations"
-        )
-        if method_value == "historical":
-            warning += (
-                f" and {_MIN_EFFECTIVE_HISTORICAL_TAIL_OBSERVATIONS:g} effective "
-                "tail observations; "
-                f"effective_tail_observations="
-                f"{historical_effective_tail_observations or 0.0:.4g}."
-            )
-        elif method_value == "ewma":
-            warning += (
-                " on an effective-weight basis and 2 effective tail points."
-            )
-        else:
-            warning += "."
-        var_warnings.append(warning)
+    tail_observations = None if simulated else int((pnl_values <= threshold).sum())
+    scenario_generation = {
+        "filtered_historical": "filtered_historical_simulation",
+        "historical": "empirical_observed_pnl",
+        "ewma": "ewma_weighted_empirical",
+        "parametric": "gaussian_parametric",
+        "cornish_fisher": "cornish_fisher_quantile_expansion",
+    }[method_value]
+    sample_quality, sample_warning = _var_sample_quality(
+        method=method_value,
+        confidence=confidence_value,
+        horizon_bars=horizon_bars,
+        observations=observations,
+        min_observations=min_observations,
+        tail_observations=tail_observations,
+        ewma_decay=ewma_decay,
+    )
+    if sample_warning:
+        var_warnings.append(sample_warning)
+    var_warnings.extend(history_warnings(histories, returns_available))
 
     forming_candle_status = (
         "included"
@@ -4173,25 +4077,18 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         "transform": transform_value,
         "timeframe": timeframe_value,
         "horizon_bars": int(horizon_bars),
-        "holding_period": (
-            f"1 {timeframe_value} bar"
-            if horizon_bars == 1
-            else f"{horizon_bars} {timeframe_value} bars"
-        ),
-        "var_interpretation": (
-            f"One {timeframe_value} bar loss on the current position snapshot."
-            if horizon_bars == 1
-            else (
-                f"{horizon_bars} {timeframe_value} bar overlapping holding-period "
-                "loss on the current position snapshot."
-            )
-        ),
+        "holding_period": holding_period,
+        "var_interpretation": var_interpretation,
         "lookback": int(lookback),
         "history_policy": history_policy,
         "forming_candle_status": forming_candle_status,
         "min_observations": int(min_observations),
-        "observations": int(len(pnl_values)),
-        "tail_observations": int(tail_observations),
+        "observations": observations,
+        **(
+            {"simulations": len(pnl_values)}
+            if simulated
+            else {"tail_observations": tail_observations}
+        ),
         "scenario_generation": scenario_generation,
         "sample_quality": sample_quality,
         "data_start": data_start,
@@ -4201,15 +4098,17 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         "symbols": int(len(symbol_rows)),
         "gross_notional": round(total_abs_notional, 2),
         "net_exposure": round(net_exposure, 2),
-        "pnl_model": "tick_value_linear_sensitivity",
+        "pnl_model": (
+            "tick_value_linear_sensitivity" if tick_value_symbols else "broker_profit_calculator"
+        ),
         "pnl_unit": "account_currency",
         "var": round(float(var_value), 2),
         "cvar": round(float(cvar_value), 2),
         "tail_threshold": round(float(threshold), 2),
         "mean_pnl": round(mean_pnl, 2),
         "volatility_pnl": round(float(volatility_pnl), 2),
-        "worst_observed_pnl": round(min(pnl_values), 2),
-        "best_observed_pnl": round(max(pnl_values), 2),
+        f"worst_{'simulated' if filtered else 'observed'}_pnl": round(float(pnl_values.min()), 2),
+        f"best_{'simulated' if filtered else 'observed'}_pnl": round(float(pnl_values.max()), 2),
     }
     if equity is not None and equity > 0.0:
         summary["equity"] = round(float(equity), 2)
@@ -4217,7 +4116,9 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         summary["cvar_pct_of_equity"] = round((float(cvar_value) / equity) * 100.0, 4)
     if currency:
         summary["currency"] = currency
-    if method_value == "ewma":
+    if filtered:
+        summary["volatility_half_life_bars"] = DEFAULT_VOLATILITY_HALF_LIFE
+    elif method_value == "ewma":
         summary["ewma_decay"] = round(ewma_decay, 6)
         summary["ewma_half_life_bars"] = round(
             math.log(0.5) / math.log(ewma_decay),
@@ -4244,7 +4145,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             "aligned_return_start": aligned_start,
             "aligned_return_end": aligned_end,
             "aligned_returns": int(len(aligned_returns)),
-            "holding_period_observations": int(len(pnl_values)),
+            "holding_period_observations": observations,
         },
         "sample_quality": sample_quality,
         "summary": summary,
@@ -4259,8 +4160,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         result["portfolio_hint"] = (
             "Omit symbol to calculate VaR/CVaR for all open positions."
         )
-    if history_failures:
-        result["history_failures"] = history_failures
     result.update(
         _position_mark_freshness(
             gateway,

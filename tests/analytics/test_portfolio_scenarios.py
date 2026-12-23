@@ -41,6 +41,21 @@ def test_same_symbol_proposal_uses_one_resolved_snapshot(portfolio):
     assert portfolio.order_calc_margin.call_args.args[3] == price
 
 
+def test_problems_in_the_history_are_reported_with_their_symbol(portfolio, monkeypatch):
+    load = portfolio_risk._rates
+
+    def flawed(*args):
+        bars = load(*args)
+        bars.attrs["warnings"] = ["Removed 2 duplicate candle timestamp(s).", "EURUSD bars may still be loading."]
+        return bars
+
+    monkeypatch.setattr(portfolio_risk, "_rates", flawed)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+    assert result["warnings"][-2:] == [
+        "EURUSD: Removed 2 duplicate candle timestamp(s).", "EURUSD bars may still be loading.",
+    ]
+
+
 @pytest.mark.parametrize(("margin", "expected"), [
     (True, None), (-1, None), (np.inf, None), (np.nan, None), (0.0, 0.0), (250.0, 250.0),
 ])
@@ -86,7 +101,39 @@ def test_large_symmetric_sell_sensitivity_is_finite_and_negative(portfolio):
         portfolio, {"symbol": "EURUSD", "type": 1, "volume": 1.0}, {"bid": 1.1},
     )
     assert error is None
-    assert value == pytest.approx(-1e308)
+    assert value.exposure == pytest.approx(-1e308)
+    assert not value.inverse
+
+
+def test_smallest_positions_are_priced_despite_cent_rounding(portfolio):
+    """A 0.01% move of 0.01 lots is worth less than a cent for many cheap symbols."""
+    def risk(volume):
+        portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": volume}]
+        portfolio.symbol_info = lambda symbol: SimpleNamespace(trade_contract_size=100.0)
+        portfolio.order_calc_profit.side_effect = lambda side, symbol, volume, start, end: round(
+            (end - start) * volume * 100, 2,
+        )
+        result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(), portfolio)
+        assert result["success"], result
+        return result["risk"][0]["cvar"]
+
+    assert risk(0.01) == pytest.approx(risk(1_000.0) / 100_000, rel=1e-6)
+
+
+def test_inverse_symbols_lose_more_from_falls_than_they_gain_from_rises(portfolio):
+    portfolio.symbol_info = lambda symbol: SimpleNamespace(trade_contract_size=100_000.0)
+    outcomes = {}
+    for inverse in (False, True):
+        portfolio.order_calc_profit.side_effect = lambda side, symbol, volume, start, end: round(
+            (end - start) * volume * 100_000 / (end if inverse else start), 2,
+        )
+        result = portfolio_risk.decompose_portfolio_risk(
+            PortfolioRiskDecomposeRequest(method="bootstrap_historical", horizon_bars=[1]), portfolio,
+        )
+        outcomes[inverse] = -result["risk"][0]["worst_simulated_pnl"] / 100_000
+    # Both start with the same notional. A fall of x costs x, or x / (1 - x) when inverse.
+    assert outcomes[True] == pytest.approx(outcomes[False] / (1 - outcomes[False]), rel=1e-5)
+    assert outcomes[True] > outcomes[False] * 1.02
 
 
 def test_concentration_depends_on_relative_exposure_when_gross_sum_overflows(portfolio):
@@ -147,14 +194,6 @@ def test_hedged_position_order_does_not_change_residual_exposure(portfolio):
         return portfolio_risk.decompose_portfolio_risk(request, portfolio)["risk"][0]["cvar"]
 
     assert risk([1e16, 1, -1e16]) == pytest.approx(risk([1e16, -1e16, 1]))
-
-
-@pytest.mark.parametrize("horizon", [1, 2, 5])
-def test_sampled_returns_are_independent_of_an_earlier_extreme_shock(horizon):
-    values = np.array([[1e20, -1e20], *([[0.01, -0.001]] * 8)])
-    starts = np.array([1, 4, 2, 4])
-    sampled = portfolio_risk._bootstrap_window_sums(values, starts, horizon)
-    np.testing.assert_allclose(sampled, values[starts] * horizon)
 
 
 def test_profitable_tail_does_not_allocate_negative_cvar(portfolio, monkeypatch):
@@ -229,7 +268,7 @@ def test_unresolvable_ewma_decay_cannot_raise_or_substitute_an_unfiltered_model(
 
 
 def test_raw_bootstrap_is_independent_of_ewma_availability(portfolio, monkeypatch):
-    monkeypatch.setattr(portfolio_risk, "_filtered_historical_returns", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(portfolio_risk, "filter_history", Mock(side_effect=AssertionError))
     result = portfolio_risk.decompose_portfolio_risk(
         PortfolioRiskDecomposeRequest(method="bootstrap_historical"), portfolio,
     )
@@ -273,8 +312,7 @@ def test_portfolio_isolates_unusable_return_histories(portfolio, monkeypatch, pa
         assert failures[0]["returns_available"] == 99
 
 
-@pytest.mark.parametrize("method", ["bootstrap_historical", "filtered_historical"])
-def test_multi_asset_scenarios_match_both_clocks_and_never_bridge_omissions(portfolio, monkeypatch, method):
+def test_symbols_are_compared_over_the_same_time_when_one_did_not_trade(portfolio, monkeypatch):
     original = portfolio_risk._rates
     portfolio.positions_get = lambda: [{"symbol": symbol, "type": 0, "volume": 1} for symbol in ("A", "B")]
 
@@ -284,11 +322,13 @@ def test_multi_asset_scenarios_match_both_clocks_and_never_bridge_omissions(port
 
     monkeypatch.setattr(portfolio_risk, "_rates", history)
     result = portfolio_risk.decompose_portfolio_risk(
-        PortfolioRiskDecomposeRequest(lookback=200, method=method, horizon_bars=[1, 3], confidence=[0.95]), portfolio,
+        PortfolioRiskDecomposeRequest(
+            lookback=200, method="bootstrap_historical", horizon_bars=[1, 3], confidence=[0.95],
+        ), portfolio,
     )
-    # Neither the absent bar nor the mismatched interval immediately after it belongs in the join.
-    assert result["model_context"]["aligned_returns_available"] == 252
-    assert [row["horizon_windows_available"] for row in result["risk"]] == [200, 196]
+    # B has 200 of the 201 prices. The two hours around its missing bar are one return for both.
+    assert result["model_context"]["aligned_returns"] == 199
+    assert [row["horizon_windows_available"] for row in result["risk"]] == [199, 197]
 
 
 def test_portfolio_requires_contiguous_windows_despite_enough_individual_returns(portfolio, monkeypatch):

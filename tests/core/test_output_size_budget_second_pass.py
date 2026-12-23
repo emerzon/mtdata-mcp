@@ -383,7 +383,6 @@ def test_compact_portfolio_risk_hoists_calibration_and_keeps_failures() -> None:
             "data_start": "2025-08-01T00:00:00Z",
             "data_end": "2026-08-29T00:00:00Z",
             "aligned_returns": 250,
-            "warmup_returns_discarded": 1,
             "marks_evaluated": 3,
             "unusable_marks": 0,
             "requested_confidence_levels": [0.95],

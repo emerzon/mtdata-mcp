@@ -16,6 +16,11 @@ from pydantic import (
     model_validator,
 )
 
+from mtdata.analytics.return_scenarios import (
+    DEFAULT_LOOKBACK,
+    DEFAULT_SIMULATIONS,
+    DEFAULT_VOLATILITY_HALF_LIFE,
+)
 from mtdata.shared.schema import (
     DetailLiteral,
     TimeframeLiteral,
@@ -441,28 +446,37 @@ class ProposedTrade(BaseModel):
 
 class PortfolioRiskDecomposeRequest(BaseModel):
     timeframe: TimeframeLiteral = "H1"
-    lookback: _Count = Field(1_000, ge=100, le=20_000)
+    lookback: _Count = Field(
+        DEFAULT_LOOKBACK, ge=100, le=20_000,
+        description="Past returns to learn from, in bars that all symbols share.",
+    )
     horizon_bars: List[_Count] = Field(default_factory=lambda: [1, 5])
     confidence: List[_Real] = Field(default_factory=lambda: [0.95, 0.99])
     method: Literal["filtered_historical", "bootstrap_historical"] = Field(
         default="filtered_historical",
         description=(
-            "Scenario generator: filtered_historical rescales bootstrap windows "
-            "by current EWMA volatility; bootstrap_historical resamples raw "
-            "historical return windows. Neither is the empirical-quantile "
-            "historical method used by trade_var_cvar_calculate."
+            "Scenario generator: filtered_historical replays past moves at the "
+            "volatility expected now, given recent bars and the time of day; "
+            "bootstrap_historical replays every past window as it was. They match "
+            "filtered_historical and historical in trade_var_cvar_calculate."
         ),
     )
     ewma_half_life: _Real = Field(
-        60.0,
+        DEFAULT_VOLATILITY_HALF_LIFE,
         gt=1.0,
         description=(
             "EWMA volatility half-life in bars of the requested timeframe. "
             "Applies only to method=filtered_historical."
         ),
     )
-    simulations: _Count = Field(5_000, ge=500, le=50_000)
-    seed: _Count = Field(42, ge=0, le=4_294_967_295)
+    simulations: _Count = Field(
+        DEFAULT_SIMULATIONS, ge=500, le=50_000,
+        description=(
+            "Simulated paths for horizons beyond one bar with "
+            "method=filtered_historical. Other estimates use every past window once."
+        ),
+    )
+    seed: _Count = Field(42, ge=0, le=4_294_967_295, description="Makes simulated paths repeatable.")
     proposed_trade: Optional[ProposedTrade] = None
     allow_partial: bool = False
     detail: DetailLiteral = "compact"

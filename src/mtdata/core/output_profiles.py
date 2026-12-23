@@ -1725,7 +1725,6 @@ def _compact_portfolio_context(payload: MutableMapping[str, Any]) -> None:
         "unusable_marks",
         "valuation_basis",
         "valuation_time",
-        "warmup_returns_discarded",
     }
     compact_context = {
         key: value

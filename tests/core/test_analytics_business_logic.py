@@ -25,8 +25,6 @@ from mtdata.analytics.execution_quality import (
 )
 from mtdata.analytics.microstructure import _classify_trade_sides
 from mtdata.analytics.portfolio_risk import (
-    _bootstrap_window_sums,
-    _filtered_historical_returns,
     _portfolio_mark_context,
 )
 from mtdata.analytics.relative_strength import (
@@ -3211,18 +3209,6 @@ def test_portfolio_risk_rejects_unknown_position_side() -> None:
     ]
 
 
-def test_bootstrap_window_sums_match_contiguous_slice_sums() -> None:
-    values = np.arange(36, dtype=float).reshape(12, 3) / 10.0
-    starts = np.asarray([0, 4, 4, 7], dtype=int)
-
-    actual = _bootstrap_window_sums(values, starts, 3)
-    expected = np.stack(
-        [values[start : start + 3].sum(axis=0) for start in starts]
-    )
-
-    assert actual == pytest.approx(expected)
-
-
 def test_portfolio_mark_freshness_is_aggregated_by_symbol() -> None:
     gateway = FakeGateway()
     calls = []
@@ -3368,8 +3354,9 @@ def test_portfolio_risk_bootstrap_historical_omits_unused_ewma_half_life() -> No
 
     assert result["success"] is True
     assert result["method"] == "bootstrap_historical"
-    assert result["scenario_generation"] == "bootstrap_historical_windows"
-    assert "ewma_half_life" not in result["model_context"]
+    assert result["scenario_generation"] == "historical_windows"
+    # Every past window is used once, so neither filtering nor sampling applies.
+    assert not {"ewma_half_life", "simulations", "random_seed"} & set(result["model_context"])
 
 
 def test_portfolio_risk_bootstrap_historical_rejects_non_default_ewma_half_life() -> None:
@@ -3422,8 +3409,8 @@ def test_portfolio_risk_reconciles_component_expected_shortfall() -> None:
         "lookback_requested": 300,
         "confidence_levels": [0.95],
         "simulations": 500,
-        "ewma_half_life": 60.0,
-        "scenario_generation": "ewma_filtered_bootstrap_windows",
+        "ewma_half_life": 30.0,
+        "scenario_generation": "filtered_historical_simulation",
         "random_seed": 42,
         "completion_policy": "fail_closed",
         "valuation_time": result["model_context"]["valuation_time"],
@@ -3433,8 +3420,6 @@ def test_portfolio_risk_reconciles_component_expected_shortfall() -> None:
         "marks_evaluated": 2,
         "unusable_marks": [],
         "aligned_returns": result["summary"]["aligned_rows"],
-        "aligned_returns_available": result["model_context"]["aligned_returns_available"],
-        "warmup_returns_discarded": result["model_context"]["warmup_returns_discarded"],
         "data_start": result["model_context"]["data_start"],
         "data_end": result["model_context"]["data_end"],
     }
@@ -3613,21 +3598,6 @@ def test_portfolio_risk_converts_log_scenarios_to_simple_return_pnl() -> None:
     assert result["stresses"]["worst_historical_bar_pnl"] == pytest.approx(
         sensitivity * -0.01
     )
-
-
-def test_filtered_historical_shock_uses_pre_shock_volatility() -> None:
-    baseline = np.tile(np.array([-0.01, 0.01]), 60)
-    values = np.concatenate([baseline, np.array([0.20])])
-    returns = pd.DataFrame({"EURUSD": values})
-    alpha = 0.1
-
-    standardized, _ = _filtered_historical_returns(returns, alpha=alpha)
-    concurrent_vol = returns.ewm(alpha=alpha, adjust=False).std().iloc[-1, 0]
-
-    assert standardized.iloc[-1, 0] == pytest.approx(
-        values[-1] / returns.ewm(alpha=alpha, adjust=False).std().shift(1).iloc[-1, 0]
-    )
-    assert standardized.iloc[-1, 0] > values[-1] / concurrent_vol * 2.0
 
 
 def test_portfolio_risk_fails_closed_when_symbol_history_is_missing() -> None:

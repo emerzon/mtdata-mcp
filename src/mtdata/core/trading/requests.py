@@ -12,6 +12,7 @@ from pydantic import (
     model_validator,
 )
 
+from ...analytics.return_scenarios import DEFAULT_LOOKBACK
 from ...shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
 from ...utils.barriers import normalize_trade_direction_alias
 from ...utils.coercion import UNPARSED_BOOL, exact_integer, parse_strict_bool
@@ -666,7 +667,10 @@ class TradeVarCvarRequest(BaseModel):
         default="H1",
         description="Return interval and VaR/CVaR holding-period bar size.",
     )
-    lookback: TradeCount = Field(500, ge=2)
+    lookback: TradeCount = Field(
+        DEFAULT_LOOKBACK, ge=2,
+        description="Past bars to learn from. With several symbols, only bars they share count.",
+    )
     horizon_bars: TradeCount = Field(
         1,
         ge=1,
@@ -692,17 +696,19 @@ class TradeVarCvarRequest(BaseModel):
             "Values must satisfy 0.5 < confidence < 1."
         ),
     )
-    method: Literal["historical", "parametric", "cornish_fisher", "ewma"] = Field(
-        default="historical",
+    method: Literal[
+        "filtered_historical", "historical", "parametric", "cornish_fisher", "ewma"
+    ] = Field(
+        default="filtered_historical",
         description=(
-            "Tail-risk method: historical (empirical observed P&L quantile), "
-            "parametric (Gaussian VaR/CVaR), cornish_fisher (skew/kurtosis-adjusted "
-            "parametric VaR and expected shortfall), or ewma. Not the same estimator "
-            "as portfolio_risk_decompose method=bootstrap_historical."
+            "Tail-risk method: filtered_historical (past moves replayed at the volatility "
+            "expected now, given recent bars and the time of day), historical (past moves "
+            "as they were), parametric (Gaussian), cornish_fisher (Gaussian adjusted for "
+            "skew and fat tails), or ewma (historical with more weight on recent bars)."
         ),
     )
     ewma_decay: float = Field(
-        0.94,
+        0.997,
         gt=0.0,
         lt=1.0,
         description=(
@@ -713,17 +719,16 @@ class TradeVarCvarRequest(BaseModel):
     transform: Literal["log_return", "pct"] = Field(
         default="log_return",
         description=(
-            "Return transform: log_return or pct."
+            "Return transform: log_return or pct. Both give the same P&L."
         ),
     )
     min_observations: TradeCount = Field(
         50,
         ge=2,
         description=(
-            "Caller floor on aligned PnL observations. Historical VaR/CVaR also "
-            "requires at least five effective tail observation-equivalents "
-            "(observations * (1 - confidence)); the caller floor cannot waive "
-            "that confidence-specific sample-quality requirement."
+            "Fewest past observations to accept. Below it the tool returns an error. "
+            "Separately, sample_quality checks whether enough independent observations "
+            "lie in the tail for the requested confidence."
         ),
     )
     detail: DetailLiteral = Field(
