@@ -44,6 +44,7 @@ class TestBarrierOptimizeProfilesEnsemble(_BarrierTestBase):
                 method="mc_gbm",
                 direction="long",
                 mode="pct",
+                grid_style="fixed",
                 search_profile="long",
                 return_grid=True,
             )
@@ -51,7 +52,7 @@ class TestBarrierOptimizeProfilesEnsemble(_BarrierTestBase):
         self.assertEqual(result.get("search_profile"), "long")
         profile = result.get("compute_profile", {})
         self.assertEqual(profile.get("profile"), "long")
-        self.assertEqual(profile.get("n_sims"), 10000)
+        self.assertEqual(profile.get("n_sims"), 20000)
         self.assertEqual(profile.get("tp_steps"), 41)
         self.assertEqual(profile.get("sl_steps"), 51)
         self.assertEqual(profile.get("ratio_steps"), 24)
@@ -357,7 +358,7 @@ class TestBarrierOptimizeProfilesEnsemble(_BarrierTestBase):
     def test_ensemble_weights_change_common_candidate_selection(self):
         self._set_flat_history(1.0)
         gbm_paths = np.repeat(np.array([[1.0030, 0.9900]]), 4, axis=0)
-        bootstrap_paths = np.repeat(np.array([[1.0070, 1.0070]]), 4, axis=0)
+        bootstrap_paths = np.repeat(np.array([[1.0021, 1.0061]]), 4, axis=0)
 
         def run(weights):
             with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_gbm, \

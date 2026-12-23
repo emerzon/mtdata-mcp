@@ -1282,12 +1282,8 @@ class TestTemplateBasic:
             assert params["sl_min"] == 0.25
             assert params["sl_max"] == 2.5
             assert params["sl_steps"] == 9
-            assert params["vol_window"] == 250
-            assert params["vol_min_mult"] == 0.6
-            assert params["vol_max_mult"] == 2.2
-            assert params["vol_sl_multiplier"] == 1.7
-            assert params["vol_sl_steps"] == 9
-            assert params["vol_floor_pct"] == 0.2
+            # Volatility-grid settings come from the optimizer's own defaults.
+            assert not [key for key in params if key.startswith("vol_")]
             assert params["fast_defaults"] is True
             assert params["refine"] is False
             assert params["refine_radius"] == 0.3

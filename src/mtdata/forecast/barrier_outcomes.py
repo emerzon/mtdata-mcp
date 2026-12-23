@@ -29,6 +29,10 @@ class BarrierPathPayoffs:
     terminal_unresolved: np.ndarray
     realized_loss_units: np.ndarray
     active: np.ndarray
+    # Average fill distances behind the payoffs. They equal the barrier distances
+    # unless exits fill beyond the level, and drive every reward/risk metric.
+    mean_win: float
+    mean_loss: float
 
 
 def evaluate_barrier_path_outcomes(
@@ -77,16 +81,20 @@ def evaluate_barrier_path_outcomes(
     return classify_hit_masks(hit_tp, hit_sl)
 
 
+def first_hit_steps(hits: np.ndarray) -> np.ndarray:
+    """Zero-based step of each path's first hit, or the horizon when it never hits."""
+    first = hits.argmax(axis=1)
+    first[~hits.any(axis=1)] = hits.shape[1]
+    return first
+
+
 def classify_hit_masks(hit_tp: np.ndarray, hit_sl: np.ndarray) -> BarrierPathOutcomes:
     """Classify complete masks, including mutually exclusive joint-bridge exits."""
-    horizon = hit_tp.shape[1]
-    any_tp = hit_tp.any(axis=1)
-    any_sl = hit_sl.any(axis=1)
-    first_tp = hit_tp.argmax(axis=1)
-    first_sl = hit_sl.argmax(axis=1)
-    first_tp[~any_tp] = horizon
-    first_sl[~any_sl] = horizon
+    return classify_first_hits(first_hit_steps(hit_tp), first_hit_steps(hit_sl), hit_tp.shape[1])
 
+
+def classify_first_hits(first_tp: np.ndarray, first_sl: np.ndarray, horizon: int) -> BarrierPathOutcomes:
+    """Classify paths from their first TP and SL steps."""
     wins = first_tp < first_sl
     losses = first_sl < first_tp
     ties = (first_tp == first_sl) & (first_tp < horizon)
@@ -104,6 +112,18 @@ def classify_hit_masks(hit_tp: np.ndarray, hit_sl: np.ndarray) -> BarrierPathOut
     )
 
 
+def price_unit(
+    mode: str, *, entry_price: float, tick_size: Optional[float], pip_size: Optional[float],
+) -> float:
+    """Price change represented by one barrier distance unit."""
+    unit = {"pct": float(entry_price) / 100.0, "pips": pip_size, "ticks": tick_size}[mode]
+    unit = float(unit or 0.0)
+    if not np.isfinite(unit) or unit <= 0.0:
+        name = {"pct": "entry_price", "pips": "pip_size", "ticks": "tick_size"}[mode]
+        raise ValueError(f"{name} must be positive and finite in {mode} mode.")
+    return unit
+
+
 def barrier_path_payoffs(
     paths: np.ndarray,
     outcomes: BarrierPathOutcomes,
@@ -113,87 +133,73 @@ def barrier_path_payoffs(
     risk: float,
     direction: Literal["long", "short"],
     mode: Literal["pct", "ticks", "pips"],
-    tick_size: float,
+    tick_size: Optional[float],
     pip_size: Optional[float] = None,
     cost_per_trade: float,
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"],
     gap_aware_stops: bool = False,
+    fill_at_close: bool = False,
 ) -> BarrierPathPayoffs:
-    """Build path-level payoffs with optional adverse stop-gap realization."""
+    """Build path-level payoffs from the price at which each exit fills.
+
+    Paths observed only at bar closes notice a crossing after the price has moved
+    past the level, and miss touches that reverse within the bar. Filling such
+    exits at the level counts the missed touches as free and gives a fair game a
+    positive EV, mostly for tight stops with distant targets. ``fill_at_close``
+    values both exits at the close that revealed them, which keeps it fair.
+
+    ``gap_aware_stops`` is the conservative alternative: targets fill at their
+    level like a limit order, while stops take the adverse crossing price.
+    """
     eval_paths = np.asarray(paths, dtype=float)
-    gross = np.zeros(eval_paths.shape[0], dtype=float)
-    gross[outcomes.wins] = float(reward)
+    side = 1.0 if direction == "long" else -1.0
+    unit = price_unit(mode, entry_price=entry_price, tick_size=tick_size, pip_size=pip_size)
 
-    realized_loss = np.full(eval_paths.shape[0], float(risk), dtype=float)
-    loss_like = outcomes.losses
-    if gap_aware_stops and same_bar_policy == "sl_first":
-        loss_like = outcomes.losses | outcomes.ties
-    if gap_aware_stops and np.any(loss_like):
-        distance_increment = (
-            float(pip_size or 0.0)
-            if mode == "pips"
-            else float(tick_size)
-            if mode == "ticks"
-            else 0.0
-        )
-        can_measure = (
-            mode == "pct" and float(entry_price) > 0.0
-        ) or (
-            mode != "pct"
-            and np.isfinite(distance_increment)
-            and distance_increment > 0.0
-        )
-        if can_measure:
-            rows = np.flatnonzero(loss_like)
-            exits = eval_paths[rows, outcomes.first_sl[rows]]
-            signed_move = (
-                float(entry_price) - exits
-                if direction == "long"
-                else exits - float(entry_price)
-            )
-            if mode == "pct":
-                observed_loss = signed_move / float(entry_price) * 100.0
-            else:
-                observed_loss = signed_move / distance_increment
-            realized_loss[rows] = np.maximum(float(risk), observed_loss)
-    gross[outcomes.losses] = -realized_loss[outcomes.losses]
+    def moves(rows: np.ndarray, steps: np.ndarray) -> np.ndarray:
+        return side * (eval_paths[rows, steps] - float(entry_price)) / unit
 
+    win_like, loss_like = outcomes.wins, outcomes.losses
     if same_bar_policy == "tp_first":
-        gross[outcomes.ties] = float(reward)
-        active = outcomes.wins | outcomes.losses | outcomes.ties
+        win_like = win_like | outcomes.ties
     elif same_bar_policy == "sl_first":
-        gross[outcomes.ties] = -realized_loss[outcomes.ties]
-        active = outcomes.wins | outcomes.losses | outcomes.ties
-    else:
-        active = outcomes.wins | outcomes.losses
+        loss_like = loss_like | outcomes.ties
 
-    terminal = np.zeros(eval_paths.shape[0], dtype=float)
-    terminal_prices = eval_paths[:, -1]
-    signed_terminal_move = (
-        terminal_prices - float(entry_price)
-        if direction == "long"
-        else float(entry_price) - terminal_prices
+    realized_win = np.full(eval_paths.shape[0], float(reward), dtype=float)
+    if fill_at_close and not gap_aware_stops:
+        rows = np.flatnonzero(win_like)
+        realized_win[rows] = np.maximum(float(reward), moves(rows, outcomes.first_tp[rows]))
+    realized_loss = np.full(eval_paths.shape[0], float(risk), dtype=float)
+    if fill_at_close or gap_aware_stops:
+        rows = np.flatnonzero(loss_like)
+        realized_loss[rows] = np.maximum(float(risk), -moves(rows, outcomes.first_sl[rows]))
+
+    gross = np.zeros(eval_paths.shape[0], dtype=float)
+    gross[win_like] = realized_win[win_like]
+    gross[loss_like] = -realized_loss[loss_like]
+    terminal_unresolved = np.where(
+        outcomes.unresolved, side * (eval_paths[:, -1] - float(entry_price)) / unit, 0.0,
     )
-    if mode == "pct":
-        terminal = signed_terminal_move / float(entry_price) * 100.0
-    elif mode == "pips":
-        pip_increment = float(pip_size or 0.0)
-        if not np.isfinite(pip_increment) or pip_increment <= 0.0:
-            raise ValueError("pip_size must be positive and finite in pips mode.")
-        terminal = signed_terminal_move / pip_increment
-    else:
-        tick_increment = float(tick_size)
-        if not np.isfinite(tick_increment) or tick_increment <= 0.0:
-            raise ValueError("tick_size must be positive and finite in ticks mode.")
-        terminal = signed_terminal_move / tick_increment
-    terminal_unresolved = np.where(outcomes.unresolved, terminal, 0.0)
-    gross[outcomes.unresolved] = terminal[outcomes.unresolved]
-
-    net = gross - max(0.0, float(cost_per_trade))
+    gross[outcomes.unresolved] = terminal_unresolved[outcomes.unresolved]
     return BarrierPathPayoffs(
         gross=gross,
-        net=net,
+        net=gross - max(0.0, float(cost_per_trade)),
         terminal_unresolved=terminal_unresolved,
         realized_loss_units=realized_loss,
-        active=active,
+        active=win_like | loss_like,
+        mean_win=float(realized_win[win_like].mean()) if win_like.any() else float(reward),
+        mean_loss=float(realized_loss[loss_like].mean()) if loss_like.any() else float(risk),
     )
+
+
+def kelly_fractions(
+    prob_win: float, prob_loss: float, *, mean_win: float, mean_loss: float, cost: float = 0.0,
+) -> tuple[float, float]:
+    """Kelly score per order, and per resolved trade, from average net fills."""
+    active = prob_win + prob_loss
+    if active <= 0:
+        return 0.0, 0.0
+    net_win, net_loss = mean_win - max(0.0, cost), mean_loss + max(0.0, cost)
+    # When costs consume the whole target every resolved outcome loses. Score it
+    # as a certain loss so that it can never outrank a profitable pair.
+    kelly = prob_win - prob_loss * net_loss / net_win if net_win > 0 else -active
+    return float(kelly), float(kelly / active)

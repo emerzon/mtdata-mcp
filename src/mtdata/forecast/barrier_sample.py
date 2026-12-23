@@ -6,8 +6,12 @@ import numpy as np
 
 from ..utils.barriers import resolve_same_bar_probabilities
 from .barrier_bridge import bridge_mode, joint_hits, uses_joint
-from .barrier_calibration import gbm_inputs
-from .barrier_outcomes import classify_hit_masks, evaluate_barrier_path_outcomes
+from .barrier_calibration import path_inputs
+from .barrier_outcomes import (
+    barrier_path_payoffs,
+    classify_hit_masks,
+    evaluate_barrier_path_outcomes,
+)
 from .barriers_shared import (
     _brownian_bridge_hits,
     _prepare_brownian_bridge_draws,
@@ -25,13 +29,13 @@ def score_sample(
     long = tp > anchor
     if not min(tp, sl) < anchor < max(tp, sl) or min(tp, sl) <= 0:
         raise ValueError("Sample anchor must be between positive barriers.")
-    calibration = gbm_inputs(method, params, prices, symbol, timeframe, times)
+    calibration = path_inputs(method, params, prices, symbol, timeframe, times, horizon=horizon)
     bars_per_year = None
     if method == "heston":
         bars_per_year, _ = annualization_context(timeframe, symbol, observed_times=times, observed_timeframe=timeframe)
     sims = run_barrier_method_simulations(
         method, prices, horizon=horizon, n_sims=n_sims, seed=seed, params=params,
-        gbm_inputs=calibration, heston_bars_per_year=bars_per_year, seed_count=seed_count, antithetic=antithetic,
+        path_inputs=calibration, heston_bars_per_year=bars_per_year, seed_count=seed_count, antithetic=antithetic,
     )
     if not sims:
         raise ValueError(f"Unsupported sample method: {method}")
@@ -58,8 +62,10 @@ def score_sample(
         policy=same_bar_policy,
     )
     values = {k: probs[k] for k in ("prob_tp_first", "prob_sl_first", "prob_no_hit", "prob_same_bar")}
-    values["gross_ev_pct"] = (1 if long else -1) * 100 / anchor * (
-        (tp - anchor) * probs["prob_tp_first"] + (sl - anchor) * probs["prob_sl_first"]
-        + float((paths[outcomes.unresolved, -1] - anchor).sum()) / len(paths)
+    payoffs = barrier_path_payoffs(
+        paths, outcomes, entry_price=anchor, direction="long" if long else "short", mode="pct",
+        reward=100 * abs(tp / anchor - 1), risk=100 * abs(sl / anchor - 1), tick_size=None,
+        cost_per_trade=0.0, same_bar_policy=same_bar_policy, fill_at_close=not enabled,
     )
+    values["gross_ev_pct"] = float(payoffs.gross.mean())
     return values

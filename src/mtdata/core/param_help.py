@@ -316,10 +316,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_barrier_optimize", "params"): (
         "Optimizer extras as JSON or k=v. Grid bounds: tp_min, tp_max, sl_min, "
         "sl_max (percent points when --mode pct, ticks when --mode ticks, pips "
-        "when --mode pips), plus tp_steps and sl_steps. Tick/pips-mode "
-        "fixed/ratio defaults convert the implicit 0.25/1.5/0.25/2.5 percent "
-        "(intraday) grid into that distance unit. ticks is the broker trade "
-        "tick/point, not FX pips. "
+        "when --mode pips), plus tp_steps and sl_steps. Without bounds, the "
+        "default grid scales to the symbol's volatility over the horizon. "
+        "Fixed/ratio grids default to 0.25/1.5/0.25/2.5 percent, converted in "
+        "tick/pips mode. ticks is the broker trade tick/point, not FX pips. "
         'Example: --params "tp_min=20 tp_max=80 sl_min=20 sl_max=80".'
     ),
     ("forecast_barrier_prob", "barrier"): (

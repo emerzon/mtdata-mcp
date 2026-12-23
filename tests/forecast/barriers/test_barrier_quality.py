@@ -39,6 +39,6 @@ class TestCompactEvidence(_BarrierTestBase):
         out = forecast_barrier_optimize(
             "BTCUSD", viable_only=False, concise=True, search_profile="fast", as_of="2025-01-01",
         )
-        assert out["quality"]["paths_scored"] == 1200
+        assert out["quality"]["paths_scored"] == 5000
         assert "max_probability_ci95_width" in out["quality"]
         assert "costs_incomplete" in out["assessment"]["flags"]

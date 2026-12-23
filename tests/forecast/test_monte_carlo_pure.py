@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from mtdata.forecast.monte_carlo import (
+    _next_heston_variance,
     _normalize_probability_vector,
     _normalize_transition_matrix,
     _safe_log,
@@ -334,6 +335,35 @@ class TestSimulateHestonMc:
         assert result["params"]["param_time_unit"] == "per_bar"
         assert result["params"]["theta"] == pytest.approx(0.02)
 
+    @pytest.mark.parametrize("with_arch", [True, False])
+    @pytest.mark.parametrize("clustered", [False, True])
+    def test_simulated_variance_matches_history(self, monkeypatch, clustered, with_arch):
+        if with_arch:
+            pytest.importorskip("arch")
+        else:
+            monkeypatch.setitem(sys.modules, "arch", None)
+        rng = np.random.default_rng(8)
+        returns, variance = np.empty(2000), 1e-6
+        for bar in range(returns.size):
+            returns[bar] = np.sqrt(variance) * rng.normal()
+            if clustered:
+                variance = 5e-8 + 0.1 * returns[bar] ** 2 + 0.85 * variance
+        prices = 100.0 * np.exp(np.cumsum(returns))
+
+        result = simulate_heston_mc(prices, horizon=300, n_sims=1500, seed=1)
+
+        simulated = result["return_paths"][:, 150:]
+        assert simulated.var() / np.diff(np.log(prices)).var() == pytest.approx(1.0, abs=0.06)
+        kurtosis = np.mean(simulated**4) / np.mean(simulated**2) ** 2
+        assert kurtosis > 3.4 if clustered else kurtosis == pytest.approx(3.0, abs=0.1)
+
+    @pytest.mark.parametrize("start", [0.0, 0.05, 1.0, 4.0])
+    def test_variance_step_keeps_its_mean_without_going_negative(self, start):
+        shocks = np.random.default_rng(9).normal(size=200_000)
+        following = _next_heston_variance(np.full(shocks.size, start), shocks, kappa=0.3, theta=1.0, xi=0.8, dt=1.0)
+        assert following.min() >= 0.0
+        assert following.mean() == pytest.approx(1.0 + (start - 1.0) * np.exp(-0.3), rel=0.01)
+
 
 class TestSimulateJumpDiffusionMc:
     def _prices(self, n=200, seed=42):
@@ -462,6 +492,44 @@ class TestSimulateBootstrapMc:
         result = simulate_bootstrap_mc(self._prices(), horizon=5, n_sims=10, seed=1, block_size=5)
         assert int(result["block_size"]) == 5
 
+    def test_paths_are_blocks_of_history_from_few_resamples(self, monkeypatch):
+        pytest.importorskip("arch")
+        from arch.bootstrap import CircularBlockBootstrap
+
+        resamples = []
+
+        class _Counting(CircularBlockBootstrap):
+            def bootstrap(self, reps):
+                resamples.append(reps)
+                return super().bootstrap(reps)
+
+        monkeypatch.setattr("mtdata.forecast.monte_carlo._load_circular_block_bootstrap", lambda: _Counting)
+        prices = self._prices()
+        result = simulate_bootstrap_mc(prices, horizon=6, n_sims=500, seed=1, block_size=4)
+
+        history = np.diff(np.log(prices))
+        source = np.abs(result["return_paths"][..., None] - history).argmin(axis=2)
+        assert result["return_paths"].shape == (500, 6)
+        np.testing.assert_array_equal(source[:, 1:4], (source[:, :1] + [1, 2, 3]) % history.size)
+        np.testing.assert_array_equal(source[:, 5], (source[:, 4] + 1) % history.size)
+        assert len(np.unique(result["return_paths"], axis=0)) > 480
+        assert resamples == [21]
+
+    def test_default_blocks_are_as_long_as_the_serial_dependence(self):
+        pytest.importorskip("arch")
+        noise = np.random.default_rng(3).normal(0, 0.001, 2000)
+        trending = noise.copy()
+        for bar in range(1, noise.size):
+            trending[bar] += 0.6 * trending[bar - 1]
+
+        def block(returns):
+            prices = 100.0 * np.exp(np.cumsum(np.r_[0.0, returns]))
+            return int(simulate_bootstrap_mc(prices, horizon=5, n_sims=20, seed=1)["block_size"])
+
+        assert block(noise) <= 3
+        assert block(trending) >= 10
+        assert block(np.zeros(50)) == 1
+
     def test_short_bootstrap_generator_raises_instead_of_tiling(self, monkeypatch):
         class _ShortBootstrap:
             def __init__(self, block_size, rets, seed=None):
@@ -519,3 +587,18 @@ class TestGbmBarrierUpcrossProb:
     def test_extreme_drift_overflow_saturates_high_probability(self):
         p = gbm_single_barrier_upcross_prob(100.0, 101.0, 25.0, 0.01, 1.0)
         assert 0.9 <= p <= 1.0
+
+
+@pytest.mark.parametrize("simulate", [
+    simulate_gbm_mc, simulate_hmm_mc, simulate_garch_mc, simulate_heston_mc,
+    simulate_jump_diffusion_mc, simulate_bootstrap_mc,
+])
+def test_price_drift_sets_only_how_fast_the_average_price_grows(simulate):
+    prices = 100 * np.exp(np.cumsum(np.random.RandomState(3).standard_t(4, 400) * 0.01))
+    free = simulate(prices, horizon=8, n_sims=300, seed=2)
+    fixed = simulate(prices, horizon=8, n_sims=300, seed=2, price_drift=0.001)
+    paths = fixed["price_paths"]
+    np.testing.assert_allclose(paths.mean(axis=0), prices[-1] * np.exp(0.001 * np.arange(1, 9)))
+    np.testing.assert_allclose(prices[-1] * np.exp(np.cumsum(fixed["return_paths"], axis=1)), paths)
+    factor = paths / free["price_paths"]
+    np.testing.assert_allclose(factor, np.broadcast_to(factor[0], factor.shape))

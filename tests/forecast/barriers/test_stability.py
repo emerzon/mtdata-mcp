@@ -25,7 +25,7 @@ class TestStability(_BarrierTestBase):
         self._set_barrier_history(pd.DataFrame({"close": prices}))
         result = forecast_barrier_hit_probabilities(
             "BTCUSD", horizon=12, tp_pct=1, sl_pct=1, as_of="2025-01-01",
-            params={"calibration_windows": [100, 500], "n_sims": 400},
+            params={"calibration_windows": [100, 500], "n_sims": 400, "drift_mode": "historical"},
         )
         stability = result["stability"]
         self.assertFalse(stability["direction_consistent"])

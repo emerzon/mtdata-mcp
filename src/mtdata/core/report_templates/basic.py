@@ -733,18 +733,8 @@ def template_basic(  # noqa: C901
 
     # Barriers (grid)
     from ..forecast import forecast_barrier_optimize
-    # Dynamic defaults to keep levels realistic and adaptive
+    # The volatility grid already scales levels to the symbol and horizon.
     p.setdefault('grid_style', 'volatility')
-    p.setdefault('vol_window', 250)
-    p.setdefault('vol_min_mult', 0.6)
-    p.setdefault('vol_max_mult', 2.2)
-    p.setdefault('vol_sl_multiplier', 1.7)
-    p.setdefault('vol_sl_steps', 9)
-    # Set floors to avoid too-tight levels depending on mode
-    if str(p.get('mode', 'pct')) == 'pct':
-        p.setdefault('vol_floor_pct', 0.2)
-    else:
-        p.setdefault('vol_floor_ticks', 8.0)
     # Include trading costs to discourage too-tight levels in EV
     base_params = dict(p.get('params') or {})
     base_params.setdefault('spread_bps', 1.0)

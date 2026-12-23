@@ -8,9 +8,7 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import numpy as np
 
-from ..shared.constants import TIMEFRAME_SECONDS
 from ..shared.schema import DenoiseSpec, TimeframeLiteral
-from ..shared.symbols import is_probably_crypto_symbol
 from ..utils.barriers import (
     barrier_prices_are_valid as _barrier_prices_are_valid,
 )
@@ -40,6 +38,7 @@ from ..utils.time import (
     _use_client_tz,
 )
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
+from .barrier_calibration import GBM_METHODS, with_drift
 from .barrier_constants import BARRIER_MONTE_CARLO_METHODS
 from .barrier_robustness import ROBUST_OBJECTIVES
 from .barrier_stats import _confidence_interval_wilson_proportion
@@ -126,7 +125,7 @@ def run_barrier_method_simulations(
     params: Optional[Dict[str, Any]] = None,
     seed_count: int = 1,
     antithetic: Optional[bool] = None,
-    gbm_inputs: Optional[Dict[str, float]] = None,
+    path_inputs: Optional[Dict[str, float]] = None,
     heston_bars_per_year: Any = None,
     simulate_gbm: Any = _simulate_gbm_mc,
     simulate_hmm: Any = _simulate_hmm_mc,
@@ -140,11 +139,15 @@ def run_barrier_method_simulations(
     params = dict(params or {})
     simulations: List[Dict[str, Any]] = []
     offsets = range(max(1, int(seed_count)))
+    calibration = dict(path_inputs or {})
+    price_drift = calibration.get("price_drift")
+    if "mu" in calibration and method not in GBM_METHODS:
+        prices = with_drift(prices, calibration["mu"])
 
     for offset in offsets:
         sim_seed = offset_barrier_seed(seed, offset)
-        if method in {"mc_gbm", "mc_gbm_bb"}:
-            gbm_kwargs: Dict[str, Any] = dict(gbm_inputs or {})
+        if method in GBM_METHODS:
+            gbm_kwargs: Dict[str, Any] = dict(calibration)
             if antithetic is not None:
                 gbm_kwargs["antithetic"] = antithetic
             simulations.append(
@@ -162,6 +165,7 @@ def run_barrier_method_simulations(
                     prices,
                     horizon=horizon,
                     n_states=int(params.get("n_states", 2) or 2),
+                    price_drift=price_drift,
                     n_sims=int(n_sims),
                     seed=sim_seed,
                 )
@@ -175,6 +179,7 @@ def run_barrier_method_simulations(
                     seed=sim_seed,
                     p_order=int(params.get("p", 1)),
                     q_order=int(params.get("q", 1)),
+                    price_drift=price_drift,
                 )
             )
         elif method == "bootstrap":
@@ -188,6 +193,7 @@ def run_barrier_method_simulations(
                     n_sims=int(n_sims),
                     seed=sim_seed,
                     block_size=block_size,
+                    price_drift=price_drift,
                 )
             )
         elif method == "heston":
@@ -203,6 +209,7 @@ def run_barrier_method_simulations(
                     rho=params.get("rho"),
                     v0=params.get("v0"),
                     bars_per_year=heston_bars_per_year,
+                    price_drift=price_drift,
                 )
             )
         elif method == "jump_diffusion":
@@ -216,6 +223,7 @@ def run_barrier_method_simulations(
                     jump_mu=params.get("jump_mu"),
                     jump_sigma=params.get("jump_sigma"),
                     jump_threshold=float(params.get("jump_threshold", 3.0)),
+                    price_drift=price_drift,
                 )
             )
         else:
@@ -478,6 +486,28 @@ def _prepare_brownian_bridge_draws(
     return paths, True, bb_sigma, bb_log_paths, bb_uniform_tp, bb_uniform_sl
 
 
+_RANKED_OBJECTIVES = ROBUST_OBJECTIVES | {
+    "edge", "ev", "ev_cond", "ev_per_bar", "kelly", "kelly_cond", "min_loss_prob",
+    "prob_resolve", "prob_tp_first", "profit_factor", "utility",
+}
+
+
+def candidate_rank_value(row: Dict[str, Any], objective: str) -> float:
+    """Objective score where larger is always better and missing values rank last."""
+    if objective == "min_loss_prob":
+        loss = _safe_float(row.get("prob_loss"))
+        return float("-inf") if loss is None else -float(loss)
+    value = _safe_float(row.get(objective if objective in _RANKED_OBJECTIVES else "ev"))
+    if value is not None:
+        return float(value)
+    if objective == "profit_factor":
+        # The ratio is undefined without losses; that is the best case, not a gap.
+        wins, losses = _safe_float(row.get("prob_tp_first")), _safe_float(row.get("prob_sl_first"))
+        if wins is not None and wins > 0.0 and losses is not None and losses <= 0.0:
+            return float("inf")
+    return float("-inf")
+
+
 def _sort_candidate_results(res_list: List[Dict[str, Any]], objective_val: str) -> None:
     def _candidate_geometry(row: Dict[str, Any]) -> Tuple[float, ...]:
         """Provide a deterministic tie-break without changing grid-order semantics."""
@@ -488,57 +518,25 @@ def _sort_candidate_results(res_list: List[Dict[str, Any]], objective_val: str) 
 
         return tuple(_value(key) for key in ("tp", "sl", "tp_price", "sl_price"))
 
-    def _metric(key: str, *, descending: bool) -> Any:
-        default = float("-inf") if descending else float("inf")
-
-        def _resolve(row: Dict[str, Any]) -> float:
-            value = _safe_float(row.get(key))
-            return default if value is None else float(value)
-
-        return _resolve
-
     # Candidate evaluation is normally generated in ascending TP/SL grid order,
     # but parallel optimizers can return rows in completion order.  Establish the
     # same canonical geometry order first; the stable objective sort below then
     # preserves it whenever objective values tie.
     res_list.sort(key=_candidate_geometry)
+    res_list.sort(key=lambda row: candidate_rank_value(row, objective_val), reverse=True)
 
-    if objective_val == 'edge':
-        res_list.sort(key=_metric('edge', descending=True), reverse=True)
-    elif objective_val == 'ev' or objective_val in ROBUST_OBJECTIVES:
-        res_list.sort(key=_metric(objective_val, descending=True), reverse=True)
-    elif objective_val == 'ev_cond':
-        res_list.sort(key=_metric('ev_cond', descending=True), reverse=True)
-    elif objective_val == 'ev_per_bar':
-        res_list.sort(key=_metric('ev_per_bar', descending=True), reverse=True)
-    elif objective_val == 'kelly':
-        res_list.sort(key=_metric('kelly', descending=True), reverse=True)
-    elif objective_val == 'kelly_cond':
-        res_list.sort(key=_metric('kelly_cond', descending=True), reverse=True)
-    elif objective_val == 'prob_tp_first':
-        res_list.sort(key=_metric('prob_tp_first', descending=True), reverse=True)
-    elif objective_val == 'prob_resolve':
-        res_list.sort(key=_metric('prob_resolve', descending=True), reverse=True)
-    elif objective_val == 'profit_factor':
-        def _profit_factor_rank(row: Dict[str, Any]) -> float:
-            value = _safe_float(row.get('profit_factor'))
+
+def candidate_fill_distances(row: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+    """Average win and loss fills, falling back to the barrier distances."""
+
+    def _distance(side: str, key: str) -> Optional[float]:
+        for name in (f"realized_{side}_mean", f"{key}_effective", key):
+            value = _safe_float(row.get(name))
             if value is not None:
                 return float(value)
-            win_prob = _safe_float(row.get('prob_tp_first'))
-            loss_prob = _safe_float(row.get('prob_sl_first'))
-            reward = _safe_float(row.get('tp'))
-            if win_prob is not None and win_prob > 0.0 and reward is not None and reward > 0.0:
-                if loss_prob is not None and loss_prob <= 0.0:
-                    return float('inf')
-            return float('-inf')
+        return None
 
-        res_list.sort(key=_profit_factor_rank, reverse=True)
-    elif objective_val == 'min_loss_prob':
-        res_list.sort(key=_metric('prob_loss', descending=False))
-    elif objective_val == 'utility':
-        res_list.sort(key=_metric('utility', descending=True), reverse=True)
-    else:
-        res_list.sort(key=_metric('ev', descending=True), reverse=True)
+    return _distance("win", "tp"), _distance("loss", "sl")
 
 
 def _annotate_candidate_metrics(row: Optional[Dict[str, Any]], cost_per_trade: float = 0.0) -> Optional[Dict[str, Any]]:
@@ -552,8 +550,7 @@ def _annotate_candidate_metrics(row: Optional[Dict[str, Any]], cost_per_trade: f
     prob_sl_first = _safe_float(row.get("prob_sl_first"))
     prob_no_hit = _safe_float(row.get("prob_no_hit"))
     prob_resolve = _safe_float(row.get("prob_resolve"))
-    tp = _safe_float(row.get("tp"))
-    sl = _safe_float(row.get("sl"))
+    win, loss = candidate_fill_distances(row)
     cost = max(0.0, float(cost_per_trade))
     effective_prob_win = prob_tp_first if prob_tp_first is not None else prob_win
     effective_prob_loss = prob_sl_first if prob_sl_first is not None else prob_loss
@@ -565,21 +562,19 @@ def _annotate_candidate_metrics(row: Optional[Dict[str, Any]], cost_per_trade: f
         prob_no_hit = float(max(0.0, min(1.0, 1.0 - prob_resolve)))
         row["prob_no_hit"] = prob_no_hit
 
+    # Break-even follows the fills behind EV, so both always agree in sign.
     breakeven_win_rate: Optional[float] = None
-    if rr is not None and rr > 0.0:
+    if win is not None and loss is not None and win > 0.0 and loss > 0.0:
+        breakeven_win_rate = float(loss / (win + loss))
+    elif rr is not None and rr > 0.0:
         breakeven_win_rate = float(1.0 / (1.0 + rr))
+    if breakeven_win_rate is not None:
         row["breakeven_win_rate"] = breakeven_win_rate
 
     breakeven_win_rate_net: Optional[float] = None
-    if cost > 0.0 and tp is not None and sl is not None:
-        net_reward = tp - cost
-        net_risk = sl + cost
-        if net_reward > 0.0 and net_risk > 0.0:
-            breakeven_win_rate_net = float(net_risk / (net_reward + net_risk))
-            row["breakeven_win_rate_net"] = breakeven_win_rate_net
-        elif net_reward <= 0.0:
-            breakeven_win_rate_net = 1.0
-            row["breakeven_win_rate_net"] = breakeven_win_rate_net
+    if cost > 0.0 and win is not None and loss is not None:
+        breakeven_win_rate_net = float((loss + cost) / (win + loss)) if win > cost else 1.0
+        row["breakeven_win_rate_net"] = breakeven_win_rate_net
 
     edge_vs_breakeven: Optional[float] = None
     prob_win_resolved: Optional[float] = None
@@ -1010,118 +1005,14 @@ def _build_actionability_payload(  # noqa: C901
     if status != "ok":
         out["remediation"] = {
             "next_steps": [
-                "Retry with --search-profile long or a wider TP/SL grid.",
+                "Consider not trading. Average profit is roughly the assumed trend times the time "
+                "in trade, minus costs, so testing more TP/SL levels rarely helps.",
+                "Compare the other --direction or a longer --horizon, and relax any limits you set.",
                 "Run forecast_barrier_prob with explicit TP/SL levels to inspect hit probabilities.",
                 "Use --candidate-filter all only for diagnostics; keep non-tradable setups out of execution.",
             ]
         }
     return out
-
-
-def _auto_barrier_method(
-    symbol: str,
-    timeframe: str,
-    prices: np.ndarray,
-    horizon: Optional[int] = None,
-) -> Tuple[str, str]:
-    """Heuristically choose a barrier simulation method.
-
-    The thresholds in this selector are pragmatic heuristics (history length,
-    volatility clustering, tails/jumps) intended for robust defaults, not a
-    universal optimum.
-    """
-    tf_secs = TIMEFRAME_SECONDS.get(timeframe, 0) or 0
-    prices = np.asarray(prices, dtype=float)
-    prices = prices[np.isfinite(prices)]
-    horizon_val: Optional[int] = None
-    try:
-        horizon_val = int(horizon) if horizon is not None else None
-    except Exception:
-        horizon_val = None
-    prefer_bridge = horizon_val is not None and horizon_val <= 12
-    if prices.size < 10:
-        if prefer_bridge:
-            return "mc_gbm_bb", "auto: insufficient history; gbm_bb (short horizon)"
-        return "mc_gbm", "auto: insufficient history; gbm baseline"
-
-    rets = _log_returns_from_prices(prices)
-    rets = rets[np.isfinite(rets)]
-    if rets.size < 5:
-        if prefer_bridge:
-            return "mc_gbm_bb", "auto: insufficient returns; gbm_bb (short horizon)"
-        return "mc_gbm", "auto: insufficient returns; gbm baseline"
-    if rets.size < 30:
-        if prefer_bridge:
-            return "mc_gbm_bb", "auto: limited history; gbm_bb (short horizon)"
-        return "mc_gbm", "auto: limited history; gbm baseline"
-
-    mu = float(np.mean(rets))
-    sigma = float(np.std(rets, ddof=1)) + 1e-12
-    z = (rets - mu) / sigma
-    kurt = float(np.mean(z ** 4) - 3.0) if z.size > 0 else 0.0
-    jump_ratio = float(np.max(np.abs(rets - mu)) / sigma) if rets.size > 0 else 0.0
-    skew = float(np.mean(z ** 3)) if z.size > 0 else 0.0
-
-    r2 = (rets - mu) ** 2
-    if r2.size >= 6:
-        r2a = r2[1:]
-        r2b = r2[:-1]
-        denom = float(np.std(r2a) * np.std(r2b)) + 1e-12
-        if denom > 0:
-            try:
-                vol_corr = float(np.corrcoef(r2a, r2b)[0, 1])
-                if not np.isfinite(vol_corr):
-                    vol_corr = 0.0
-            except Exception:
-                vol_corr = 0.0
-        else:
-            vol_corr = 0.0
-    else:
-        vol_corr = 0.0
-
-    vol_ratio = 1.0
-    if rets.size >= 60:
-        short_n = min(50, rets.size)
-        long_n = min(200, rets.size)
-        short_std = float(np.std(rets[-short_n:], ddof=1)) + 1e-12
-        long_std = float(np.std(rets[-long_n:], ddof=1)) + 1e-12
-        vol_ratio = short_std / long_std
-
-    is_crypto = is_probably_crypto_symbol(symbol)
-    is_short_timeframe = bool(tf_secs and tf_secs <= 900)
-    if is_crypto or is_short_timeframe:
-        if kurt > 2.0 or jump_ratio > 4.0:
-            if is_crypto and is_short_timeframe:
-                reason = "auto: crypto short-timeframe with jumpy tails"
-            elif is_crypto:
-                reason = "auto: crypto with jumpy tails"
-            else:
-                reason = "auto: short-timeframe jumpy tails"
-            return "jump_diffusion", reason
-
-    if kurt > 3.5 or jump_ratio > 5.0:
-        return "jump_diffusion", "auto: heavy tails/jump risk"
-
-    if vol_ratio >= 1.6 or vol_ratio <= 0.65:
-        if rets.size >= 220:
-            return "hmm_mc", "auto: regime shift (volatility change)"
-
-    if vol_corr > 0.3 and r2.size >= 150:
-        try:
-            import arch  # noqa: F401
-            return "garch", "auto: strong volatility clustering (garch)"
-        except Exception:
-            return "heston", "auto: strong volatility clustering (heston fallback)"
-
-    if vol_corr > 0.15:
-        return "heston", "auto: volatility clustering"
-
-    if rets.size >= 400 and abs(skew) >= 0.7 and jump_ratio < 4.5:
-        return "bootstrap", "auto: non-normal returns; bootstrap"
-
-    if prefer_bridge:
-        return "mc_gbm_bb", "auto: mild tails; gbm with bridge correction"
-    return "mc_gbm", "auto: mild tails; gbm baseline"
 
 
 def _brownian_bridge_hits(

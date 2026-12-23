@@ -520,15 +520,16 @@ class TestBarrierOptimizeOutputGrid(_BarrierTestBase):
             self.assertAlmostEqual(entry["prob_no_hit"], 0.0, places=7)
             self.assertAlmostEqual(entry["prob_tp_first"], 0.0, places=7)
             self.assertAlmostEqual(entry["prob_sl_first"], 1.0, places=7)
-            expected_ev = -entry["sl"]
+            # Levels are rounded to tradable ticks, so results use those distances.
+            expected_ev = -entry["sl_effective"]
             self.assertAlmostEqual(entry["ev"], expected_ev, places=7)
             expected_kelly = entry["prob_tp_first"] - (entry["prob_sl_first"] / entry["rr"])
             self.assertAlmostEqual(entry["kelly"], expected_kelly, places=7)
             self.assertAlmostEqual(entry["ev_cond"], expected_ev, places=7)
             self.assertAlmostEqual(entry["kelly_cond"], expected_kelly, places=7)
             self.assertAlmostEqual(entry["profit_factor"], 0.0, places=7)
-            reward_frac = entry["tp"] / 100.0
-            risk_frac = entry["sl"] / 100.0
+            reward_frac = entry["tp_effective"] / 100.0
+            risk_frac = entry["sl_effective"] / 100.0
             expected_utility = (
                 entry["prob_tp_first"] * np.log1p(reward_frac)
                 + entry["prob_sl_first"] * np.log1p(-risk_frac)
@@ -666,7 +667,8 @@ class TestBarrierOptimizeOutputGrid(_BarrierTestBase):
         )
 
         steps = actionability["remediation"]["next_steps"]
-        self.assertTrue(any("--search-profile long" in step for step in steps))
+        self.assertTrue(any("--direction" in step and "--horizon" in step for step in steps))
+        self.assertFalse(any("wider" in step for step in steps))
         self.assertTrue(any("--candidate-filter all" in step for step in steps))
         self.assertFalse(any("search_profile=" in step for step in steps))
         self.assertFalse(any("viable_only=" in step for step in steps))

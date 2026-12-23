@@ -361,13 +361,14 @@ class TestBarrierOptimizeBasic(_BarrierTestBase):
                 direction="long",
                 mode="pct",
                 fast_defaults=True,
+                grid_style="fixed",
                 return_grid=True,
                 viable_only=False,
             )
         self.assertTrue(result.get("success"))
         self.assertTrue(result.get("fast_defaults"))
         profile = result.get("compute_profile", {})
-        self.assertEqual(profile.get("n_sims"), 1200)
+        self.assertEqual(profile.get("n_sims"), 5000)
         self.assertEqual(profile.get("tp_steps"), 4)
         self.assertEqual(profile.get("sl_steps"), 4)
         self.assertEqual(profile.get("ratio_steps"), 4)

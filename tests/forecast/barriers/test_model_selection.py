@@ -34,8 +34,9 @@ class TestModelSelection(_BarrierTestBase):
 
     def test_auto_uses_same_anchors_for_grid_and_pair(self):
         self.trending()
+        # Only a model that keeps the whole trend can predict this steady climb.
         args = dict(symbol="BTCUSD", method="auto", horizon=3, as_of="2025-01-01",
-                    params={"selection_mode": "walk_forward", "n_sims": 200})
+                    params={"selection_mode": "walk_forward", "n_sims": 200, "drift_mode": "historical"})
         pair = forecast_barrier_hit_probabilities(**args, tp_pct=0.4, sl_pct=0.4)
         grid = forecast_barrier_optimize(**args, tp_min=0.4, tp_max=0.4, sl_min=0.4, sl_max=0.4)
         for out in (pair, grid):
@@ -56,7 +57,7 @@ class TestModelSelection(_BarrierTestBase):
     def test_performance_ensemble_requires_complete_evidence(self):
         args = dict(symbol="BTCUSD", horizon=3, method="ensemble", as_of="2025-01-01",
                     tp_min=0.4, tp_max=0.4, sl_min=0.4, sl_max=0.4, viable_only=False,
-                    params={"ensemble_agg": "performance", "n_sims": 200})
+                    params={"ensemble_agg": "performance", "n_sims": 200, "drift_mode": "historical"})
         fallback = forecast_barrier_optimize(**args)
         assert fallback["ensemble"]["agg"] == "median"
         assert fallback["model_selection"]["status"] == "fallback"

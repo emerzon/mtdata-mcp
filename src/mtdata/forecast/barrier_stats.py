@@ -20,7 +20,9 @@ from ..utils.barriers import resolve_same_bar_probabilities
 from .barrier_outcomes import (
     BarrierPathOutcomes,
     BarrierPathPayoffs,
+    barrier_path_payoffs,
     evaluate_barrier_path_outcomes,
+    kelly_fractions,
 )
 
 BarrierPowerAnalysisValue = Union[float, int, str]
@@ -572,90 +574,68 @@ def bootstrap_metric_uncertainty(
         raise ValueError("path_outcomes must contain one outcome per simulated path.")
     if path_payoffs is not None and path_payoffs.net.shape[0] != n_sims:
         raise ValueError("path_payoffs must contain one payoff per simulated path.")
-    
+    cost = max(0.0, float(cost_per_trade or 0.0))
+    if path_payoffs is None:
+        tp_distance = abs(tp_trigger - anchor_price)
+        sl_distance = abs(sl_trigger - anchor_price)
+        in_units = reward is not None and risk is not None
+        gross_reward = float(reward) if in_units else tp_distance
+        gross_risk = float(risk) if in_units else sl_distance
+        path_payoffs = barrier_path_payoffs(
+            paths,
+            path_outcomes,
+            entry_price=anchor_price,
+            reward=gross_reward,
+            risk=gross_risk,
+            direction="long" if dir_long else "short",
+            mode="ticks",
+            tick_size=tp_distance / gross_reward if gross_reward > 0 else 1.0,
+            cost_per_trade=cost,
+            same_bar_policy=same_bar_policy,
+        )
+    net, active = path_payoffs.net, path_payoffs.active
+    unresolved_net = np.where(path_outcomes.unresolved, net, 0.0)
+
     for _ in range(n_bootstrap):
         indices = rng.choice(n_sims, size=n_sims, replace=True)
-        bootstrap_paths = paths[indices]
-        
-        wins = path_outcomes.wins[indices]
-        losses = path_outcomes.losses[indices]
-        ties = path_outcomes.ties[indices]
-        unresolved = path_outcomes.unresolved[indices]
-        
-        n_wins = wins.sum()
-        n_losses = losses.sum()
-        n_ties = ties.sum()
-        
-        prob_no_hit = unresolved.sum() / n_sims
         resolved = resolve_same_bar_probabilities(
-            tp_strict=n_wins / n_sims,
-            sl_strict=n_losses / n_sims,
-            same_bar=n_ties / n_sims,
-            no_hit=prob_no_hit,
+            tp_strict=path_outcomes.wins[indices].sum() / n_sims,
+            sl_strict=path_outcomes.losses[indices].sum() / n_sims,
+            same_bar=path_outcomes.ties[indices].sum() / n_sims,
+            no_hit=path_outcomes.unresolved[indices].sum() / n_sims,
             policy=same_bar_policy,
         )
-        prob_win = resolved["prob_tp_first"]
-        prob_loss = resolved["prob_sl_first"]
-        prob_same_bar = resolved["prob_same_bar"]
-        prob_tp_first = prob_win
-        prob_sl_first = prob_loss
-        prob_resolve = resolved["prob_resolve"]
-        
-        edge = prob_win - prob_loss
-
-        if reward is not None and risk is not None:
-            gross_reward = float(reward)
-            gross_risk = float(risk)
-        else:
-            gross_reward = abs(tp_trigger - anchor_price)
-            gross_risk = abs(sl_trigger - anchor_price)
-
-        cost = max(0.0, float(cost_per_trade or 0.0))
-        net_reward = gross_reward - cost
-        net_risk = gross_risk + cost
-        net_rr = net_reward / net_risk if net_risk > 0 else 0.0
-
-        unit_size = 1.0
-        if reward is not None and gross_reward > 0:
-            unit_size = abs(tp_trigger - anchor_price) / gross_reward
-        elif risk is not None and gross_risk > 0:
-            unit_size = abs(sl_trigger - anchor_price) / gross_risk
-        if not np.isfinite(unit_size) or unit_size <= 0:
-            unit_size = 1.0
-        terminal_pnl = (bootstrap_paths[:, -1] - anchor_price) / unit_size
-        if not dir_long:
-            terminal_pnl = -terminal_pnl
-        unresolved_mean_pnl = (
-            float(np.mean(terminal_pnl[unresolved])) if np.any(unresolved) else 0.0
+        prob_win, prob_loss = resolved["prob_tp_first"], resolved["prob_sl_first"]
+        # Gross fills of resolved trades: targets gain, stops lose.
+        fills = path_payoffs.gross[indices][active[indices]]
+        gains, losses = fills[fills > 0], fills[fills < 0]
+        kelly, kelly_cond = kelly_fractions(
+            prob_win,
+            prob_loss,
+            mean_win=float(gains.mean()) if gains.size else path_payoffs.mean_win,
+            mean_loss=float(-losses.mean()) if losses.size else path_payoffs.mean_loss,
+            cost=cost,
         )
-        ev_unresolved = prob_no_hit * (unresolved_mean_pnl - cost)
-        ev = prob_tp_first * net_reward - prob_sl_first * net_risk + ev_unresolved
-        if path_payoffs is not None:
-            sampled_net_payoffs = path_payoffs.net[indices]
-            ev = float(np.mean(sampled_net_payoffs))
-            ev_unresolved = float(
-                np.mean(np.where(unresolved, sampled_net_payoffs, 0.0))
-            )
-        kelly = prob_tp_first - (prob_sl_first / net_rr) if net_rr > 0 else 0.0
-
-        if prob_resolve > 0:
-            prob_win_c = prob_tp_first / prob_resolve
-            prob_loss_c = prob_sl_first / prob_resolve
-            ev_cond = prob_win_c * net_reward - prob_loss_c * net_risk
-            if path_payoffs is not None:
-                sampled_active = path_payoffs.active[indices]
-                if np.any(sampled_active):
-                    ev_cond = float(np.mean(sampled_net_payoffs[sampled_active]))
-            kelly_cond = prob_win_c - (prob_loss_c / net_rr) if net_rr > 0 else 0.0
-        else:
-            ev_cond = 0.0
-            kelly_cond = 0.0
-        
+        estimate = {
+            "prob_win": prob_win,
+            "prob_loss": prob_loss,
+            "prob_same_bar": resolved["prob_same_bar"],
+            "prob_tp_first": prob_win,
+            "prob_sl_first": prob_loss,
+            "prob_no_hit": resolved["prob_no_hit"],
+            "prob_resolve": resolved["prob_resolve"],
+            "edge": prob_win - prob_loss,
+            "ev": float(net[indices].mean()),
+            "ev_unresolved": float(unresolved_net[indices].mean()),
+            "ev_cond": float(net[indices][active[indices]].mean()) if fills.size else 0.0,
+            "kelly": kelly,
+            "kelly_cond": kelly_cond,
+        }
         for metric in metrics:
-            val = locals().get(metric)
-            if val is not None and np.isfinite(val):
-                bootstrap_estimates[metric].append(float(val))
-    
+            value = estimate.get(metric)
+            if value is not None and np.isfinite(value):
+                bootstrap_estimates[metric].append(float(value))
+
     results: Dict[str, Dict[str, float]] = {}
     for metric in metrics:
         values = bootstrap_estimates[metric]

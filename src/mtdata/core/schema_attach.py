@@ -432,7 +432,7 @@ def _patch_forecast_barrier_optimize_schema(schema: Dict[str, Any]) -> None:
             "then": {"required": ["preset"]},
         },
         {
-            "if": _explicit_enum("grid_style", ["fixed", "volatility", "ratio"]),
+            "if": _explicit_enum("grid_style", ["auto", "fixed", "volatility", "ratio"]),
             "then": _forbid_fields("preset"),
         },
     )

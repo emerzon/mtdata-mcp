@@ -1,5 +1,7 @@
+import math
 import warnings
 from dataclasses import dataclass, replace
+from importlib.util import find_spec
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import numpy as np
@@ -13,6 +15,7 @@ from ..utils.barriers import get_tick_size as _get_tick_size
 from ..utils.barriers import (
     normalize_same_bar_policy,
     normalize_trade_direction,
+    observed_exit,
     resolve_barrier_prices,
     resolve_same_bar_probabilities,
 )
@@ -21,13 +24,24 @@ from ..utils.coercion import coerce_finite_float as _optional_finite_float
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_analytic import reference_check
 from .barrier_bridge import bridge_mode, joint_hits, uses_joint
-from .barrier_constants import barrier_simulation_param_keys
+from .barrier_calibration import adaptive_sigma, path_inputs
+from .barrier_constants import (
+    AUTO_BARRIER_CANDIDATES,
+    AUTO_BARRIER_METHOD,
+    AUTO_BARRIER_REASON,
+    DEFAULT_ENSEMBLE_METHODS,
+    barrier_simulation_param_keys,
+)
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import (
     BarrierPathOutcomes,
+    BarrierPathPayoffs,
     barrier_path_payoffs,
+    classify_first_hits,
     classify_hit_masks,
-    evaluate_barrier_path_outcomes,
+    first_hit_steps,
+    kelly_fractions,
+    price_unit,
 )
 from .barrier_quality import with_quality
 from .barrier_robustness import (
@@ -64,7 +78,6 @@ from .barriers_shared import (
     LOW_PRACTICAL_WIN_PROB_THRESHOLD,
     _annotate_candidate_metrics,
     _apply_barrier_freshness_contract,
-    _auto_barrier_method,
     _barrier_exit_quote_reference,
     _binomial_se,
     _binomial_wilson_95,
@@ -85,6 +98,8 @@ from .barriers_shared import (
     _symbol_price_precision,
     barrier_anchor_is_unbreached,
     barrier_method_error,
+    candidate_fill_distances,
+    candidate_rank_value,
     normalize_barrier_method,
     normalize_barrier_seed,
     offset_barrier_seed,
@@ -112,10 +127,15 @@ from .monte_carlo import (
 from .monte_carlo import (
     simulate_jump_diffusion_mc as _simulate_jump_diffusion_mc,
 )
+from .monte_carlo import (
+    with_price_drift,
+)
 
+# The best of many noisy candidates always looks good. Enough paths keep that
+# noise small next to typical costs and still take well under a second.
 _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "fast": {
-        "n_sims": 1200,
+        "n_sims": 5000,
         "n_trials": 24,
         "tp_steps": 4,
         "sl_steps": 4,
@@ -124,7 +144,7 @@ _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "refine": False,
     },
     "medium": {
-        "n_sims": 4000,
+        "n_sims": 10000,
         "n_trials": 63,
         "tp_steps": 7,
         "sl_steps": 9,
@@ -133,7 +153,7 @@ _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "refine": False,
     },
     "long": {
-        "n_sims": 10000,
+        "n_sims": 20000,
         "n_trials": 600,
         "tp_steps": 41,
         "sl_steps": 51,
@@ -142,7 +162,7 @@ _BARRIER_SEARCH_PROFILE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "refine": True,
     },
     "robust": {
-        "n_sims": 2000, "n_trials": 36, "tp_steps": 6, "sl_steps": 6,
+        "n_sims": 5000, "n_trials": 36, "tp_steps": 6, "sl_steps": 6,
         "ratio_steps": 6, "vol_steps": 6, "refine": False,
     },
 }
@@ -237,12 +257,28 @@ _BARRIER_ENSEMBLE_PARAM_KEYS = {
     "ensemble_methods",
     "ensemble_weights",
 }
+# Decided once by the ensemble itself. A params entry outranks the matching
+# argument, so members must not inherit these from the original request.
+_BARRIER_ENSEMBLE_MEMBER_OVERRIDES: Dict[str, Any] = {
+    "boundary_expansion": 0.0,
+    "concise": False,
+    "enable_bootstrap": False,
+    "enable_convergence_check": False,
+    "enable_drift_stress": False,
+    "enable_oos_validation": False,
+    "enable_power_analysis": False,
+    "enable_sensitivity_analysis": False,
+    "enable_stability_analysis": False,
+    "optimizer": "grid",
+    "refine": False,
+    "statistical_robustness": False,
+    "tradable_only": False,
+    "viable_only": False,
+}
 
 
 def _barrier_optimizer_param_keys(method: str) -> set[str]:
-    method_keys = barrier_simulation_param_keys(
-        "auto" if method == "ensemble" else method
-    )
+    method_keys = barrier_simulation_param_keys(method)
     if method == "ensemble":
         method_keys |= _BARRIER_ENSEMBLE_PARAM_KEYS
     return _BARRIER_OPTIMIZER_PARAM_KEYS | method_keys
@@ -381,6 +417,8 @@ class _BarrierEvaluationContext:
     pip_size: Optional[float] = None
     path_anchor_price: Optional[float] = None
     bridge_mode: str = "independent"
+    # Set when hits are only seen at bar closes; see barrier_path_payoffs.
+    fill_at_close: bool = False
 
     def without_probability_filters(self) -> "_BarrierEvaluationContext":
         """Observed and stressed paths must not be censored by selection thresholds."""
@@ -406,6 +444,18 @@ class _BarrierBridgeInputs:
     log_paths: Optional[np.ndarray]
     uniform_tp: Optional[np.ndarray]
     uniform_sl: Optional[np.ndarray]
+
+
+@dataclass(frozen=True)
+class _ScoredCandidate:
+    """One barrier pair on one path set: the single source for its metrics."""
+
+    tp_price: float
+    sl_price: float
+    reward: float
+    risk: float
+    outcomes: BarrierPathOutcomes
+    payoffs: BarrierPathPayoffs
 
 
 def _coerce_barrier_bool_flag(value: Any, default: bool = False) -> bool:
@@ -454,7 +504,7 @@ def _barrier_search_config(
     ratio_min: float,
     ratio_max: float,
     ratio_steps: int,
-    vol_window: int,
+    vol_window: Optional[int],
     vol_min_mult: float,
     vol_max_mult: float,
     vol_steps: int,
@@ -495,7 +545,7 @@ def _barrier_search_config(
         out["ratio_range"] = [_safe_float(ratio_min), _safe_float(ratio_max)]
         out["ratio_steps"] = int(ratio_steps)
     if grid_style == "volatility":
-        out["vol_window"] = int(vol_window)
+        out["vol_window"] = int(vol_window) if vol_window is not None else "adaptive"
         out["vol_mult_range"] = [_safe_float(vol_min_mult), _safe_float(vol_max_mult)]
         out["vol_steps"] = int(vol_steps)
     return {key: value for key, value in out.items() if value is not None}
@@ -661,6 +711,38 @@ def _candidate_barrier_geometry_is_valid(
     )
 
 
+def _first_level_hits(
+    eval_paths: np.ndarray,
+    level: float,
+    *,
+    above: bool,
+    bridge_inputs: _BarrierBridgeInputs,
+    uniform: Optional[np.ndarray],
+    cache: Optional[Dict[Tuple[bool, float], np.ndarray]],
+) -> np.ndarray:
+    """First step at which each path touches one level.
+
+    A grid reuses each TP with every SL, so caching by level turns one path scan
+    per pair into one per distinct price without changing any result.
+    """
+    key = (above, level)
+    if cache is not None and key in cache:
+        return cache[key]
+    hits = eval_paths >= level if above else eval_paths <= level
+    if bridge_inputs.enabled and bridge_inputs.log_paths is not None and uniform is not None:
+        hits |= _brownian_bridge_hits(
+            bridge_inputs.log_paths,
+            float(np.log(max(1e-12, level))),
+            bridge_inputs.sigma,
+            direction="up" if above else "down",
+            uniform=uniform,
+        )
+    first = first_hit_steps(hits)
+    if cache is not None:
+        cache[key] = first
+    return first
+
+
 def _candidate_hit_arrays(
     eval_paths: np.ndarray,
     *,
@@ -668,53 +750,92 @@ def _candidate_hit_arrays(
     sl_trigger: float,
     context: _BarrierEvaluationContext,
     bridge_inputs: _BarrierBridgeInputs,
+    level_cache: Optional[Dict[Tuple[bool, float], np.ndarray]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    extra_tp_hits = None
-    extra_sl_hits = None
     if (
         bridge_inputs.enabled
         and bridge_inputs.log_paths is not None
         and bridge_inputs.uniform_tp is not None
-        and bridge_inputs.uniform_sl is not None
+        and uses_joint(context.bridge_mode, tp_trigger, sl_trigger, bridge_inputs.sigma)
     ):
-        if uses_joint(context.bridge_mode, tp_trigger, sl_trigger, bridge_inputs.sigma):
-            outcomes = classify_hit_masks(*joint_hits(
-                bridge_inputs.log_paths, tp_trigger, sl_trigger, bridge_inputs.sigma, bridge_inputs.uniform_tp,
-            ))
-            return outcomes.first_tp, outcomes.first_sl, outcomes.wins, outcomes.losses, outcomes.ties
-        tp_dir = "up" if context.dir_long else "down"
-        sl_dir = "down" if context.dir_long else "up"
-        tp_bridge = _brownian_bridge_hits(
-            bridge_inputs.log_paths,
-            float(np.log(max(1e-12, tp_trigger))),
-            bridge_inputs.sigma,
-            direction=tp_dir,
-            uniform=bridge_inputs.uniform_tp,
+        outcomes = classify_hit_masks(*joint_hits(
+            bridge_inputs.log_paths, tp_trigger, sl_trigger, bridge_inputs.sigma, bridge_inputs.uniform_tp,
+        ))
+    else:
+        outcomes = classify_first_hits(
+            _first_level_hits(
+                eval_paths, tp_trigger, above=context.dir_long,
+                bridge_inputs=bridge_inputs, uniform=bridge_inputs.uniform_tp, cache=level_cache,
+            ),
+            _first_level_hits(
+                eval_paths, sl_trigger, above=not context.dir_long,
+                bridge_inputs=bridge_inputs, uniform=bridge_inputs.uniform_sl, cache=level_cache,
+            ),
+            eval_paths.shape[1],
         )
-        sl_bridge = _brownian_bridge_hits(
-            bridge_inputs.log_paths,
-            float(np.log(max(1e-12, sl_trigger))),
-            bridge_inputs.sigma,
-            direction=sl_dir,
-            uniform=bridge_inputs.uniform_sl,
-        )
-        extra_tp_hits = tp_bridge
-        extra_sl_hits = sl_bridge
-    outcomes = evaluate_barrier_path_outcomes(
+    return outcomes.first_tp, outcomes.first_sl, outcomes.wins, outcomes.losses, outcomes.ties
+
+
+def _effective_distance(price: float, requested: float, context: _BarrierEvaluationContext) -> float:
+    """Distance actually traded after the level is rounded to the symbol's tick."""
+    unit = price_unit(
+        context.mode_val, entry_price=context.last_price,
+        tick_size=context.tick_size, pip_size=context.pip_size,
+    )
+    distance = abs(price - context.last_price) / unit
+    return float(requested) if math.isclose(distance, requested, rel_tol=1e-9) else distance
+
+
+def _score_candidate_paths(
+    tp_unit: float,
+    sl_unit: float,
+    eval_paths: np.ndarray,
+    *,
+    context: _BarrierEvaluationContext,
+    bridge_inputs: _BarrierBridgeInputs,
+    level_cache: Optional[Dict[Tuple[bool, float], np.ndarray]] = None,
+) -> Optional[_ScoredCandidate]:
+    """Resolve one pair to executable prices, outcomes and payoffs."""
+    tp_price, sl_price = _candidate_barrier_prices(tp_unit, sl_unit, context=context)
+    if not _candidate_barrier_geometry_is_valid(tp_price, sl_price, context=context):
+        return None
+    first_tp, first_sl, wins, losses, ties = _candidate_hit_arrays(
         eval_paths,
-        tp_trigger=tp_trigger,
-        sl_trigger=sl_trigger,
+        tp_trigger=tp_price,
+        sl_trigger=sl_price,
+        context=context,
+        bridge_inputs=bridge_inputs,
+        level_cache=level_cache,
+    )
+    horizon_total = int(eval_paths.shape[1])
+    outcomes = BarrierPathOutcomes(
+        first_tp=first_tp,
+        first_sl=first_sl,
+        wins=wins,
+        losses=losses,
+        ties=ties,
+        unresolved=~(wins | losses | ties),
+        time_in_trade=np.minimum(np.minimum(first_tp, first_sl) + 1, horizon_total),
+        horizon=horizon_total,
+    )
+    reward = _effective_distance(tp_price, tp_unit, context)
+    risk = _effective_distance(sl_price, sl_unit, context)
+    payoffs = barrier_path_payoffs(
+        eval_paths,
+        outcomes,
+        entry_price=context.last_price,
+        reward=reward,
+        risk=risk,
         direction="long" if context.dir_long else "short",
-        extra_tp_hits=extra_tp_hits,
-        extra_sl_hits=extra_sl_hits,
+        mode=context.mode_val,  # type: ignore[arg-type]
+        tick_size=context.tick_size,
+        pip_size=context.pip_size,
+        cost_per_trade=(context.ev_deduct_cost if context.has_trading_costs else 0.0),
+        same_bar_policy=context.same_bar_policy,  # type: ignore[arg-type]
+        gap_aware_stops=context.gap_aware_stops,
+        fill_at_close=context.fill_at_close,
     )
-    return (
-        outcomes.first_tp,
-        outcomes.first_sl,
-        outcomes.wins,
-        outcomes.losses,
-        outcomes.ties,
-    )
+    return _ScoredCandidate(tp_price, sl_price, reward, risk, outcomes, payoffs)
 
 
 def _candidate_resolution_timing(
@@ -745,22 +866,22 @@ def _evaluate_barrier_candidate(
     *,
     context: _BarrierEvaluationContext,
     bridge_inputs: _BarrierBridgeInputs,
+    level_cache: Optional[Dict[Tuple[bool, float], np.ndarray]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], bool]:
     sims_total, horizon_total = eval_paths.shape
     if sims_total <= 0 or horizon_total <= 0:
         return None, True
 
-    tp_price, sl_price = _candidate_barrier_prices(tp_unit, sl_unit, context=context)
-    if not _candidate_barrier_geometry_is_valid(tp_price, sl_price, context=context):
-        return None, True
-
-    first_tp, first_sl, wins, losses, ties = _candidate_hit_arrays(
-        eval_paths,
-        tp_trigger=tp_price,
-        sl_trigger=sl_price,
-        context=context,
-        bridge_inputs=bridge_inputs,
+    scored = _score_candidate_paths(
+        tp_unit, sl_unit, eval_paths,
+        context=context, bridge_inputs=bridge_inputs, level_cache=level_cache,
     )
+    if scored is None:
+        return None, True
+    tp_price, sl_price = scored.tp_price, scored.sl_price
+    payoffs = scored.payoffs
+    first_tp, first_sl = scored.outcomes.first_tp, scored.outcomes.first_sl
+    wins, losses, ties = scored.outcomes.wins, scored.outcomes.losses, scored.outcomes.ties
     n_wins = int(wins.sum())
     n_losses = int(losses.sum())
     n_ties = int(ties.sum())
@@ -782,47 +903,14 @@ def _evaluate_barrier_candidate(
     effective_prob_win = prob_tp_first
     effective_prob_loss = prob_sl_first
 
-    unresolved_mask = ~(wins | losses | ties)
-    path_outcomes = BarrierPathOutcomes(
-        first_tp=first_tp,
-        first_sl=first_sl,
-        wins=wins,
-        losses=losses,
-        ties=ties,
-        unresolved=unresolved_mask,
-        time_in_trade=np.minimum(
-            np.minimum(first_tp, first_sl) + 1,
-            horizon_total,
-        ),
-        horizon=int(horizon_total),
-    )
-
-    risk = sl_unit
-    reward = tp_unit
-    rr = reward / risk if risk > 0 else 0
-    if context.rr_min_val and rr < context.rr_min_val:
+    unresolved_mask = scored.outcomes.unresolved
+    rr = scored.reward / scored.risk if scored.risk > 0 else 0
+    # Tick rounding can move a requested ratio slightly past an inclusive limit.
+    if context.rr_min_val and rr < context.rr_min_val * 0.99:
         return None, False
-    if context.rr_max_val and rr > context.rr_max_val:
+    if context.rr_max_val and rr > context.rr_max_val * 1.01:
         return None, False
 
-    net_reward = reward - context.ev_deduct_cost if context.has_trading_costs else reward
-    net_risk = risk + context.ev_deduct_cost if context.has_trading_costs else risk
-    net_rr = net_reward / net_risk if net_risk > 0 else 0.0
-
-    payoffs = barrier_path_payoffs(
-        eval_paths,
-        path_outcomes,
-        entry_price=context.last_price,
-        reward=reward,
-        risk=risk,
-        direction="long" if context.dir_long else "short",
-        mode=context.mode_val,  # type: ignore[arg-type]
-        tick_size=context.tick_size,
-        pip_size=context.pip_size,
-        cost_per_trade=(context.ev_deduct_cost if context.has_trading_costs else 0.0),
-        same_bar_policy=context.same_bar_policy,  # type: ignore[arg-type]
-        gap_aware_stops=context.gap_aware_stops,
-    )
     ev_unresolved = float(np.sum(payoffs.terminal_unresolved) / sims_total)
     ev_unresolved_net = float(
         np.sum(
@@ -868,23 +956,14 @@ def _evaluate_barrier_candidate(
     tie_lo, tie_hi = _binomial_wilson_95(prob_same_bar, int(sims_total))
     no_hit_lo, no_hit_hi = _binomial_wilson_95(prob_no_hit, int(sims_total))
 
-    kelly_val = 0.0
-    if net_rr > 0:
-        kelly_val = effective_prob_win - (effective_prob_loss / net_rr)
-
-    active = effective_prob_win + effective_prob_loss
-    if active > 0 and np.any(payoffs.active):
-        prob_win_c = effective_prob_win / active
-        prob_loss_c = effective_prob_loss / active
-        ev_cond = float(
-            np.mean(
-                (payoffs.net if context.has_trading_costs else payoffs.gross)[payoffs.active]
-            )
-        )
-        kelly_cond = prob_win_c - (prob_loss_c / net_rr if net_rr > 0 else 0.0)
-    else:
-        ev_cond = 0.0
-        kelly_cond = 0.0
+    kelly_val, kelly_cond = kelly_fractions(
+        effective_prob_win,
+        effective_prob_loss,
+        mean_win=payoffs.mean_win,
+        mean_loss=payoffs.mean_loss,
+        cost=context.ev_deduct_cost if context.has_trading_costs else 0.0,
+    )
+    ev_cond = float(np.mean(selected_payoffs[payoffs.active])) if np.any(payoffs.active) else 0.0
 
     resolve_mask, time_in_trade = _candidate_resolution_timing(
         first_tp,
@@ -914,9 +993,7 @@ def _evaluate_barrier_candidate(
     # Realized resolved payoffs, not prob_win*net_TP / prob_loss*net_SL: this
     # respects gap-aware stop fills and the same-bar policy, and excludes
     # unresolved paths entirely.
-    active_payoffs = (
-        payoffs.net if context.has_trading_costs else payoffs.gross
-    )[payoffs.active]
+    active_payoffs = selected_payoffs[payoffs.active]
     gross_profit = float(np.sum(active_payoffs[active_payoffs > 0.0]))
     gross_loss = float(-np.sum(active_payoffs[active_payoffs < 0.0]))
     if gross_loss > 0:
@@ -925,26 +1002,11 @@ def _evaluate_barrier_candidate(
         profit_factor = None
         profit_factor_note = "Undefined: no simulated losses for this barrier pair."
 
-    if context.mode_val == 'pct':
-        unit_to_return = 0.01
-    elif (
-        context.mode_val == "pips"
-        and context.pip_size is not None
-        and context.pip_size > 0.0
-        and context.last_price > 0.0
-    ):
-        unit_to_return = float(context.pip_size) / float(context.last_price)
-    elif (
-        context.tick_size is not None
-        and context.tick_size > 0.0
-        and context.last_price > 0.0
-    ):
-        unit_to_return = float(context.tick_size) / float(context.last_price)
-    else:
-        unit_to_return = 0.0
-    path_returns = (
-        payoffs.net if context.has_trading_costs else payoffs.gross
-    ) * unit_to_return
+    unit_to_return = price_unit(
+        context.mode_val, entry_price=context.last_price,
+        tick_size=context.tick_size, pip_size=context.pip_size,
+    ) / context.last_price
+    path_returns = selected_payoffs * unit_to_return
     utility_val = float(np.mean(np.log1p(np.maximum(path_returns, -0.999999))))
 
     t_hit_tp = first_tp[wins | ties] + 1
@@ -955,6 +1017,8 @@ def _evaluate_barrier_candidate(
     result = {
         "tp": tp_unit,
         "sl": sl_unit,
+        "tp_effective": scored.reward,
+        "sl_effective": scored.risk,
         "rr": rr,
         "tp_price": float(tp_price),
         "sl_price": float(sl_price),
@@ -984,7 +1048,8 @@ def _evaluate_barrier_candidate(
         "ev_unresolved": ev_unresolved_net,
         "ev_unresolved_gross": ev_unresolved,
         "ev_unresolved_net": ev_unresolved_net,
-        "realized_loss_mean": None,
+        "realized_win_mean": payoffs.mean_win if effective_prob_win > 0 else None,
+        "realized_loss_mean": payoffs.mean_loss if effective_prob_loss > 0 else None,
         "gap_aware_stops": bool(context.gap_aware_stops),
         "ev_cond": ev_cond,
         "edge": edge,
@@ -1009,13 +1074,6 @@ def _evaluate_barrier_candidate(
     }
     if not context.accepts(result):
         return None, False
-    realized_loss_mask = losses | (
-        ties if context.same_bar_policy == "sl_first" else np.zeros_like(ties)
-    )
-    if np.any(realized_loss_mask):
-        result["realized_loss_mean"] = float(
-            np.mean(payoffs.realized_loss_units[realized_loss_mask])
-        )
     if profit_factor_note:
         result["profit_factor_note"] = profit_factor_note
     timeout_dominated = bool(
@@ -1044,6 +1102,132 @@ def _evaluate_barrier_candidate(
     return result, False
 
 
+# Objectives measured in distance units rather than as probabilities or ratios.
+_EV_OBJECTIVES = ROBUST_OBJECTIVES | {"ev", "ev_cond", "ev_per_bar"}
+
+
+def _objective_path_contributions(
+    scored: _ScoredCandidate, objective: str, *, context: _BarrierEvaluationContext,
+) -> Optional[Tuple[np.ndarray, str]]:
+    """Per-path contributions whose mean is the ranked metric reported for a pair.
+
+    Ratios such as profit factor are linearized around their estimate, so that
+    batch averages of the contributions measure its simulation error.
+    """
+    outcomes, payoffs = scored.outcomes, scored.payoffs
+    cost = context.ev_deduct_cost if context.has_trading_costs else 0.0
+    payoff = payoffs.net if context.has_trading_costs else payoffs.gross
+    active = payoffs.active.astype(float)
+    won = outcomes.wins.astype(float)
+    lost = outcomes.losses.astype(float)
+    if context.same_bar_policy == "tp_first":
+        won += outcomes.ties
+    elif context.same_bar_policy == "sl_first":
+        lost += outcomes.ties
+
+    event = f"selected_objective_{objective}"
+    top, bottom = payoff, np.ones_like(payoff)
+    if objective in ROBUST_OBJECTIVES:
+        # Scenario scores are not an average over the base paths. Monitor the
+        # underlying payoff, labeled as such.
+        event = "selected_pair_baseline_ev"
+    elif objective == "prob_tp_first":
+        top = won
+    elif objective == "min_loss_prob":
+        top = lost
+    elif objective == "prob_resolve":
+        top = active
+    elif objective == "edge":
+        top = won - lost
+    elif objective == "utility":
+        unit = price_unit(
+            context.mode_val, entry_price=context.last_price,
+            tick_size=context.tick_size, pip_size=context.pip_size,
+        ) / context.last_price
+        top = np.log1p(np.maximum(payoff * unit, -0.999999))
+    elif objective == "ev_cond":
+        top, bottom = payoff * active, active
+    elif objective == "ev_per_bar":
+        _, bars = _candidate_resolution_timing(
+            outcomes.first_tp, outcomes.first_sl, outcomes.wins, outcomes.losses, outcomes.ties,
+            horizon=outcomes.horizon, same_bar_policy=context.same_bar_policy,
+        )
+        bottom = bars.astype(float)
+    elif objective in {"kelly", "kelly_cond"}:
+        net_win, net_loss = payoffs.mean_win - cost, payoffs.mean_loss + cost
+        top = won - lost * net_loss / net_win if net_win > 0 else -(won + lost)
+        bottom = active if objective == "kelly_cond" else bottom
+    elif objective == "profit_factor":
+        top, bottom = np.maximum(payoff * active, 0.0), np.maximum(-payoff * active, 0.0)
+    scale = float(bottom.mean())
+    if not scale > 0:
+        return None
+    estimate = float(top.mean()) / scale
+    return estimate + (top - estimate * bottom) / scale, event
+
+
+def _observed_pair_result(
+    frame: Any,
+    entry_index: int,
+    horizon: int,
+    pair: Tuple[float, float],
+    *,
+    context: _BarrierEvaluationContext,
+) -> Optional[Dict[str, Any]]:
+    """Trade one pair over the bars that followed, on unfiltered market prices.
+
+    Uses each bar's open, high and low so that touches count as they would for a
+    working order, and falls back to closes when the history lacks valid OHLC.
+    """
+    window = frame.iloc[entry_index + 1:entry_index + 1 + horizon]
+    entry_close = float(frame["close"].iloc[entry_index])
+    anchor = context.path_anchor_price or context.last_price
+    tp_price, sl_price = _candidate_barrier_prices(*pair, context=context)
+    if len(window) != horizon or not entry_close > 0.0 or not _candidate_barrier_geometry_is_valid(
+        tp_price, sl_price, context=context,
+    ):
+        return None
+    scale = float(anchor) / entry_close
+    bars = None
+    if {"open", "high", "low"}.issubset(frame.columns):
+        bars = window[["open", "high", "low", "close"]].to_numpy(dtype=float) * scale
+        opening, high, low, close = bars.T
+        if (
+            not np.isfinite(bars).all() or (low <= 0).any()
+            or (high < np.maximum(opening, close)).any() or (low > np.minimum(opening, close)).any()
+        ):
+            bars = None
+    if bars is None:
+        path = window["close"].to_numpy(dtype=float)[None, :] * scale
+        row, _ = _evaluate_barrier_candidate(
+            *pair, path,
+            context=replace(context.without_probability_filters(), fill_at_close=True),
+            bridge_inputs=_BarrierBridgeInputs(False, 0.0, None, None, None),
+        )
+        if row is None:
+            return None
+        outcome = "tp" if row["prob_tp_first"] == 1.0 else "sl" if row["prob_sl_first"] == 1.0 else "unresolved"
+        return {
+            "realized_ev": row["ev"], "realized_outcome": outcome,
+            "realized_no_hit": row["prob_no_hit"], "path_basis": "historical_close_only",
+        }
+    label, exit_price, ambiguous, _ = observed_exit(
+        bars, anchor=context.last_price, tp=tp_price, sl=sl_price, policy=context.same_bar_policy,
+    )
+    unit = price_unit(
+        context.mode_val, entry_price=context.last_price,
+        tick_size=context.tick_size, pip_size=context.pip_size,
+    )
+    moved = (exit_price - context.last_price) * (1.0 if context.dir_long else -1.0) / unit
+    return {
+        "realized_ev": float(moved - (context.ev_deduct_cost if context.has_trading_costs else 0.0)),
+        "realized_outcome": label if label in {"tp", "sl"} else "unresolved",
+        "realized_no_hit": float(label == "timeout"),
+        "ambiguous_bar": bool(ambiguous),
+        "path_basis": "historical_ohlc",
+    }
+
+
 def _evaluate_barrier_bucket(
     bucket: List[Tuple[float, float]],
     eval_paths: np.ndarray,
@@ -1054,6 +1238,7 @@ def _evaluate_barrier_bucket(
 ) -> Tuple[List[Dict[str, Any]], int]:
     rows: List[Dict[str, Any]] = []
     invalid_candidates = 0
+    level_cache: Dict[Tuple[bool, float], np.ndarray] = {}
     for tp_unit, sl_unit in bucket:
         row, is_invalid = _evaluate_barrier_candidate(
             tp_unit,
@@ -1061,52 +1246,13 @@ def _evaluate_barrier_bucket(
             eval_paths,
             context=context,
             bridge_inputs=bridge_inputs,
+            level_cache=level_cache,
         )
         if row is not None:
             rows.append(row)
         elif count_invalid and is_invalid:
             invalid_candidates += 1
     return rows, invalid_candidates
-
-
-def _rounded_ranked_barrier_value(value: Any, decimals: int = 6) -> Any:
-    try:
-        if value is None:
-            return None
-        num = float(value)
-        if not np.isfinite(num):
-            return str(value)
-        return round(num, decimals)
-    except Exception:
-        return value
-
-
-def _dedupe_ranked_barrier_candidates(
-    ranked_candidates: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    deduped_ranked: List[Dict[str, Any]] = []
-    seen_ranked: Set[Tuple[Any, ...]] = set()
-    for row in ranked_candidates:
-        if not isinstance(row, dict):
-            continue
-
-        row_key = (
-            _rounded_ranked_barrier_value(row.get("tp"), 6),
-            _rounded_ranked_barrier_value(row.get("sl"), 6),
-            _rounded_ranked_barrier_value(row.get("tp_price"), 6),
-            _rounded_ranked_barrier_value(row.get("sl_price"), 6),
-            _rounded_ranked_barrier_value(row.get("ev"), 6),
-            _rounded_ranked_barrier_value(row.get("edge"), 6),
-            _rounded_ranked_barrier_value(row.get("kelly"), 6),
-            _rounded_ranked_barrier_value(row.get("prob_tp_first"), 6),
-            _rounded_ranked_barrier_value(row.get("prob_sl_first"), 6),
-            _rounded_ranked_barrier_value(row.get("prob_no_hit"), 6),
-        )
-        if row_key in seen_ranked:
-            continue
-        seen_ranked.add(row_key)
-        deduped_ranked.append(row)
-    return deduped_ranked
 
 
 def _select_barrier_candidate_views(
@@ -1123,7 +1269,6 @@ def _select_barrier_candidate_views(
     return_grid: bool,
     output_mode: str,
 ) -> Dict[str, Any]:
-    ranked_candidates = _dedupe_ranked_barrier_candidates(ranked_candidates)
     ranked_before_thresholds = len(ranked_candidates)
     if tradable_only_val or min_ev_val is not None or min_edge_val is not None or min_kelly_val is not None:
         ranked_candidates = [
@@ -1178,6 +1323,7 @@ def _select_barrier_candidate_views(
 
     return {
         "ranked_candidates": ranked_candidates,
+        "evaluated_count": ranked_before_thresholds,
         "viable_candidates": viable_candidates,
         "candidates": candidates,
         "grid_out": grid_out,
@@ -1265,6 +1411,11 @@ def _compact_barrier_candidate(row: Any) -> Any:
         if value is None or value == [] or value == {}:
             continue
         compact[key] = value
+    for key in ("tp", "sl"):
+        requested = _optional_finite_float(row.get(key))
+        effective = _optional_finite_float(row.get(f"{key}_effective"))
+        if requested and effective and abs(effective / requested - 1.0) > 0.01:
+            compact[f"{key}_effective"] = effective
     return compact
 
 
@@ -1276,6 +1427,7 @@ def _resolved_barrier_output_mode(*, output_mode: str, concise_val: bool) -> str
 
 def _minimal_barrier_diagnostics(
     *,
+    evaluated_count: int,
     ranked_candidates: Optional[List[Dict[str, Any]]],
     viable_candidates: Optional[List[Dict[str, Any]]],
     candidates: Optional[List[Dict[str, Any]]],
@@ -1283,7 +1435,7 @@ def _minimal_barrier_diagnostics(
     ranked = ranked_candidates or []
     best_any = ranked[0] if ranked and isinstance(ranked[0], dict) else {}
     return {
-        "candidates_evaluated": len(ranked),
+        "candidates_evaluated": evaluated_count,
         "candidates_viable": len(viable_candidates or []),
         "candidates_returned": len(candidates or []),
         "best_ev": _safe_float(best_any.get("ev")) if best_any else None,
@@ -1311,6 +1463,8 @@ def _finalize_barrier_output(
         concise_val=concise_val,
     )
     out["output_mode"] = resolved_mode
+    # Threshold filters shorten the ranked list, so prefer the original count.
+    evaluated_count = int(out.get("candidates_evaluated", len(ranked_candidates or [])))
     with_quality(out)
     if viable_only_val:
         out["viable_only"] = True
@@ -1320,7 +1474,7 @@ def _finalize_barrier_output(
     if resolved_mode == "full":
         diagnostics_payload: Dict[str, Any] = {
             "candidate_counts": {
-                "candidates_evaluated": len(ranked_candidates or []),
+                "candidates_evaluated": evaluated_count,
                 "candidates_viable": len(viable_candidates or []),
                 "candidates_returned": len(candidates or []),
                 "grid_total": len(grid_out or []),
@@ -1364,6 +1518,7 @@ def _finalize_barrier_output(
                 out.pop(key, None)
     if out.get("status") != "ok":
         out["diagnostics"] = _minimal_barrier_diagnostics(
+            evaluated_count=evaluated_count,
             ranked_candidates=ranked_candidates,
             viable_candidates=viable_candidates,
             candidates=candidates,
@@ -1433,19 +1588,12 @@ def _cohere_ensemble_probability_row(
     row["prob_win"] = resolved["prob_tp_first"]
     row["prob_loss"] = resolved["prob_sl_first"]
     row["edge"] = float(resolved["prob_tp_first"] - resolved["prob_sl_first"])
-    tp_unit = _optional_finite_float(row.get("tp"))
-    sl_unit = _optional_finite_float(row.get("sl"))
-    cost = max(0.0, float(cost_per_trade))
-    if tp_unit is not None and sl_unit is not None and sl_unit + cost > 0.0:
-        net_rr = (tp_unit - cost) / (sl_unit + cost) if cost > 0.0 else (
-            tp_unit / sl_unit if sl_unit > 0.0 else 0.0
+    win, loss = candidate_fill_distances(row)
+    if win is not None and loss is not None:
+        row["kelly"], row["kelly_cond"] = kelly_fractions(
+            resolved["prob_tp_first"], resolved["prob_sl_first"],
+            mean_win=win, mean_loss=loss, cost=cost_per_trade,
         )
-        if net_rr > 0.0:
-            row["kelly"] = float(
-                resolved["prob_tp_first"] - (resolved["prob_sl_first"] / net_rr)
-            )
-        else:
-            row["kelly"] = 0.0
     return row
 
 
@@ -1528,11 +1676,11 @@ def forecast_barrier_optimize(  # noqa: C901
     method: Literal['mc_gbm','mc_gbm_bb','hmm_mc','garch','bootstrap','heston','jump_diffusion','auto','ensemble'] = 'mc_gbm_bb',
     direction: Literal['long','short'] = 'long',
     mode: Literal['pct','ticks','pips'] = 'pct',
-    tp_min: float = 0.25,
-    tp_max: float = 1.5,
+    tp_min: Optional[float] = None,
+    tp_max: Optional[float] = None,
     tp_steps: Optional[int] = None,
-    sl_min: float = 0.25,
-    sl_max: float = 2.5,
+    sl_min: Optional[float] = None,
+    sl_max: Optional[float] = None,
     sl_steps: Optional[int] = None,
     params: Optional[Dict[str, Any]] = None,
     denoise: Optional[DenoiseSpec] = None,
@@ -1558,14 +1706,14 @@ def forecast_barrier_optimize(  # noqa: C901
     output_mode: Literal['full','summary'] = 'summary',
     viable_only: bool = True,
     concise: bool = False,
-    grid_style: Literal['fixed','volatility','ratio','preset'] = 'fixed',
+    grid_style: Literal['auto','fixed','volatility','ratio','preset'] = 'auto',
     preset: Optional[str] = None,
-    vol_window: int = 250,
+    vol_window: Optional[int] = None,
     vol_min_mult: float = 0.5,
-    vol_max_mult: float = 4.0,
+    vol_max_mult: float = 2.0,
     vol_steps: Optional[int] = None,
-    vol_sl_multiplier: float = 1.8,
-    vol_floor_pct: float = 0.15,
+    vol_sl_multiplier: float = 4.0,
+    vol_floor_pct: Optional[float] = None,
     vol_floor_ticks: Optional[float] = None,
     ratio_min: float = 0.5,
     ratio_max: float = 4.0,
@@ -1591,6 +1739,7 @@ def forecast_barrier_optimize(  # noqa: C901
     enable_sensitivity_analysis: bool = False,
     sensitivity_params: Optional[List[str]] = None,
     _prefetched_history: Optional[Any] = None,
+    _market_snapshot: Optional[Dict[str, Any]] = None,
     entry: Optional[dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Optimize TP/SL barriers over a grid of candidate levels.
@@ -1603,7 +1752,11 @@ def forecast_barrier_optimize(  # noqa: C901
       params.
 
     Grid styles:
-    - fixed/volatility generate tp/sl directly in the selected `mode`.
+    - auto uses `fixed` when any tp/sl bound is supplied and `volatility`
+      otherwise, so distances fit the symbol, timeframe and horizon.
+    - volatility spans TP 0.5-2.0 and SL 0.4-1.6 times the volatility expected
+      over the horizon. Without `vol_window` that estimate is the same one GBM
+      methods simulate with. No distance starts below twice the trading costs.
     - preset ranges are defined in pct terms and converted when `mode="ticks"`.
     - ratio treats `ratio_min/max` as reward/risk = tp/sl (TP distance divided
       by SL distance), with SL sampled from `sl_min/max`.
@@ -1728,6 +1881,10 @@ def forecast_barrier_optimize(  # noqa: C901
             objective_val = 'ev'
         objective_changed = objective_val != objective_requested
 
+        # min_loss_prob is the one objective named after its goal, not its metric.
+        maximize_objective = objective_val != 'min_loss_prob'
+        ranked_metric = objective_val if maximize_objective else 'prob_loss'
+
         optimizer_val = str(params_dict.get('optimizer', 'grid')).strip().lower()
         robust = objective_val in ROBUST_OBJECTIVES
         if robust and (optimizer_val != "grid" or method_name not in {"mc_gbm", "mc_gbm_bb", "bootstrap"}):
@@ -1810,8 +1967,12 @@ def forecast_barrier_optimize(  # noqa: C901
             top_k_val = None
 
         grid_style_val = str(params_dict.get('grid_style', grid_style)).lower()
-        if grid_style_val not in {'fixed', 'volatility', 'ratio', 'preset'}:
-            grid_style_val = 'fixed'
+        if grid_style_val not in {'auto', 'fixed', 'volatility', 'ratio', 'preset'}:
+            grid_style_val = 'auto'
+        if grid_style_val == 'auto':
+            bounds = {'tp_min': tp_min, 'tp_max': tp_max, 'sl_min': sl_min, 'sl_max': sl_max}
+            supplied = any(params_dict.get(key, value) is not None for key, value in bounds.items())
+            grid_style_val = 'fixed' if supplied else 'volatility'
         preset_candidate = params_dict.get('grid_preset', params_dict.get('preset', preset))
         preset_val = str(preset_candidate).lower() if isinstance(preset_candidate, str) and preset_candidate else None
         if grid_style_val == 'preset' and preset_val is None:
@@ -1825,7 +1986,7 @@ def forecast_barrier_optimize(  # noqa: C901
             params_dict,
             _barrier_optimizer_param_keys(method_name),
             subject=f"barrier optimizer params for method '{method_name}'"
-            + (" (GBM calibration requires mc_gbm or mc_gbm_bb)" if method_name == "auto" else ""),
+            + (" (volatility settings require mc_gbm or mc_gbm_bb)" if method_name == "auto" else ""),
         )
         if parameter_error is not None:
             if "return_grid" in parameter_error["unknown_keys"]:
@@ -1882,7 +2043,10 @@ def forecast_barrier_optimize(  # noqa: C901
                 "ratio_min and ratio_max were swapped so the search range is low-to-high."
             )
 
-        vol_window_val = int(params_dict.get('vol_window', vol_window))
+        vol_window_raw = params_dict.get('vol_window', vol_window)
+        vol_window_val = None if vol_window_raw is None else int(vol_window_raw)
+        if vol_window_val is not None and vol_window_val < 2:
+            return {"error": "vol_window must be at least 2 bars."}
         vol_min_mult_val = float(params_dict.get('vol_min_mult', vol_min_mult))
         vol_max_mult_val = float(params_dict.get('vol_max_mult', vol_max_mult))
         vol_steps_default = int(
@@ -1890,18 +2054,16 @@ def forecast_barrier_optimize(  # noqa: C901
                 params_dict,
                 profile_cfg,
                 param_key='vol_steps',
-                arg_value=vol_steps,
+                # A requested number of steps applies whichever grid is in use.
+                arg_value=vol_steps if vol_steps is not None else params_dict.get('tp_steps', tp_steps),
             )
         )
-        vol_steps_val = max(2, int(params_dict.get('vol_steps', vol_steps_default)))
+        vol_steps_val = max(1, vol_steps_default)
         vol_sl_multiplier_val = float(params_dict.get('vol_sl_multiplier', vol_sl_multiplier))
-        vol_sl_steps_val = max(vol_steps_val, int(params_dict.get('vol_sl_steps', vol_steps_val + 2)))
-        vol_floor_pct_val = float(params_dict.get('vol_floor_pct', vol_floor_pct))
-        vol_floor_ticks_raw = params_dict.get(
-            'vol_floor_ticks',
-            vol_floor_ticks if vol_floor_ticks is not None else 8.0,
-        )
-        vol_floor_ticks_val = float(vol_floor_ticks_raw)
+        vol_sl_steps_raw = params_dict.get('vol_sl_steps', params_dict.get('sl_steps', sl_steps))
+        vol_sl_steps_val = max(1, int(vol_steps_val + 2 if vol_sl_steps_raw is None else vol_sl_steps_raw))
+        vol_floor_pct_val = _optional_finite_float(params_dict.get('vol_floor_pct', vol_floor_pct))
+        vol_floor_ticks_val = _optional_finite_float(params_dict.get('vol_floor_ticks', vol_floor_ticks))
 
         # Optional risk/reward filter applied across all grid styles
         rr_min_val = params_dict.get('rr_min')
@@ -1967,8 +2129,12 @@ def forecast_barrier_optimize(  # noqa: C901
             # intentional override.
             min_prob_resolve_val = DEGENERATE_OBJECTIVE_MIN_RESOLVE
 
-        tp_min_val = float(params_dict.get('tp_min', tp_min))
-        tp_max_val = float(params_dict.get('tp_max', tp_max))
+        def _grid_bound(key: str, argument: Optional[float]) -> float:
+            value = params_dict.get(key, argument)
+            return float(_IMPLICIT_FIXED_GRID_PCT[key] if value is None else value)
+
+        tp_min_val = _grid_bound('tp_min', tp_min)
+        tp_max_val = _grid_bound('tp_max', tp_max)
         tp_steps_default = int(
             _resolve_profile_param(
                 params_dict,
@@ -1978,8 +2144,8 @@ def forecast_barrier_optimize(  # noqa: C901
             )
         )
         tp_steps_val = max(1, int(params_dict.get('tp_steps', tp_steps_default)))
-        sl_min_val = float(params_dict.get('sl_min', sl_min))
-        sl_max_val = float(params_dict.get('sl_max', sl_max))
+        sl_min_val = _grid_bound('sl_min', sl_min)
+        sl_max_val = _grid_bound('sl_max', sl_max)
         sl_steps_default = int(
             _resolve_profile_param(
                 params_dict,
@@ -1989,7 +2155,9 @@ def forecast_barrier_optimize(  # noqa: C901
             )
         )
         sl_steps_val = max(1, int(params_dict.get('sl_steps', sl_steps_default)))
-        
+        if grid_style_val == 'volatility':
+            tp_steps_val, sl_steps_val = vol_steps_val, vol_sl_steps_val
+
         statistical_robustness_requested = _coerce_barrier_bool_flag(
             params_dict.get('statistical_robustness', statistical_robustness),
             default=bool(statistical_robustness),
@@ -2052,13 +2220,25 @@ def forecast_barrier_optimize(  # noqa: C901
             params_dict.get('enable_oos_validation', False),
             default=False,
         )
-        if enable_oos_validation_val and grid_style_val == 'volatility':
-            return {
-                "error": (
-                    "Walk-forward OOS validation currently requires fixed, ratio, "
-                    "or preset grids so candidate generation cannot use holdout volatility."
-                )
-            }
+        # Asking for one check is enough to run it. statistical_robustness adds the
+        # standard set and enough paths for the target interval.
+        individual_checks = {
+            "oos_validation": enable_oos_validation_val,
+            "bootstrap": enable_bootstrap_val,
+            "drift_stress": enable_drift_stress_val,
+            "sensitivity_analysis": enable_sensitivity_analysis_val,
+            "power_analysis": enable_power_analysis_val,
+            "convergence_check": enable_convergence_check_val and (
+                statistical_robustness_requested or 'enable_convergence_check' in params_dict
+            ),
+            "cross_seed_stability": (
+                statistical_robustness_requested or 'n_seeds_stability' in params_dict
+            ),
+        }
+        checks_requested = statistical_robustness_requested or any(individual_checks.values())
+        boundary_expansion_val = _optional_finite_float(params_dict.get("boundary_expansion", 0.0))
+        if boundary_expansion_val is None or not 0 <= boundary_expansion_val <= 0.5:
+            return {"error": "boundary_expansion must be between 0 and 0.5."}
         oos_folds_val = max(2, min(10, int(params_dict.get('oos_folds', 5))))
         oos_sims_requested = max(100, int(params_dict.get('oos_n_sims', 1000)))
         oos_holdout_bars_val = max(
@@ -2084,27 +2264,40 @@ def forecast_barrier_optimize(  # noqa: C901
             timeframe,
             symbol=symbol,
         )
-        use_live_price_raw = params_dict.get('use_live_price', params_dict.get('live_price', True))
-        if isinstance(use_live_price_raw, str):
-            use_live_price = use_live_price_raw.strip().lower() not in {"0", "false", "no", "off"}
-        else:
-            use_live_price = bool(use_live_price_raw)
-        if as_of or start or end or entry:
-            use_live_price = False
-        last_price_close, last_price, last_price_source, _price_warning, price_error = _resolve_reference_prices(
-            df['close'].astype(float).to_numpy(),
-            symbol=symbol,
-            direction=direction_norm,
-            use_live_price=use_live_price,
-            live_price_getter=_get_live_reference_price,
-        )
-        if price_error:
-            return {"error": price_error}
-        reference_context = (
-            _live_reference_time_context(symbol, timeframe)
-            if str(last_price_source or "").startswith("live_tick")
-            else {}
-        )
+        if _market_snapshot is None:
+            use_live_price_raw = params_dict.get('use_live_price', params_dict.get('live_price', True))
+            if isinstance(use_live_price_raw, str):
+                use_live_price = use_live_price_raw.strip().lower() not in {"0", "false", "no", "off"}
+            else:
+                use_live_price = bool(use_live_price_raw)
+            if as_of or start or end or entry:
+                use_live_price = False
+            last_price_close, last_price, last_price_source, _price_warning, price_error = _resolve_reference_prices(
+                df['close'].astype(float).to_numpy(),
+                symbol=symbol,
+                direction=direction_norm,
+                use_live_price=use_live_price,
+                live_price_getter=_get_live_reference_price,
+            )
+            if price_error:
+                return {"error": price_error}
+            _market_snapshot = {
+                "last_price_close": last_price_close,
+                "last_price": last_price,
+                "last_price_source": last_price_source,
+                "reference_context": (
+                    _live_reference_time_context(symbol, timeframe)
+                    if str(last_price_source or "").startswith("live_tick")
+                    else {}
+                ),
+            }
+        # Ensemble members reuse the parent's quote. One tick between separate
+        # requests would otherwise give each member different distances and
+        # leave no candidate in common.
+        last_price_close = _market_snapshot["last_price_close"]
+        last_price = _market_snapshot["last_price"]
+        last_price_source = _market_snapshot["last_price_source"]
+        reference_context = _market_snapshot["reference_context"]
         simulation_reference_price = _barrier_exit_quote_reference(
             last_price,
             direction=direction_norm,
@@ -2113,7 +2306,7 @@ def forecast_barrier_optimize(  # noqa: C901
         order = BarrierEntry.model_validate(entry) if entry else None
         expiry = order.expiry_bars if order else 0
         pending = {}
-        if expiry and (method_name == "ensemble" or robust or statistical_robustness_requested or calibration_windows(params_dict)):
+        if expiry and (method_name == "ensemble" or robust or checks_requested or calibration_windows(params_dict)):
             return {"error": "Pending optimization needs a single model without extra scenario or holdout checks."}
         if entry is not None:
             last_price, simulation_reference_price = assumed_quotes(entry, direction_norm)
@@ -2132,22 +2325,30 @@ def forecast_barrier_optimize(  # noqa: C901
                 )
             }
 
-        base_col = 'close'
-        if denoise:
-            try:
-                normalized = _denoise_api.normalize_denoise_spec(denoise, default_when='pre_ti') or denoise
-                added = _denoise_api.apply_denoise(df, normalized)
-                base_col = _denoise_api.effective_denoise_base_col(
-                    df,
-                    normalized if isinstance(normalized, dict) else denoise,
-                    base_col='close',
-                    added_columns=added,
-                )
-            except Exception as ex:
-                contract_warnings.append(
-                    f"Denoise request failed; using raw close prices instead: {ex}"
-                )
-        prices = df[base_col].astype(float).to_numpy()
+        def _model_prices(frame: Any, spec: Any) -> np.ndarray:
+            """Closes used for fitting, filtered with nothing beyond ``frame``."""
+            if not spec:
+                return frame['close'].astype(float).to_numpy()
+            filtered = frame.copy()
+            normalized = _denoise_api.normalize_denoise_spec(spec, default_when='pre_ti') or spec
+            added = _denoise_api.apply_denoise(filtered, normalized)
+            base_col = _denoise_api.effective_denoise_base_col(
+                filtered,
+                normalized if isinstance(normalized, dict) else spec,
+                base_col='close',
+                added_columns=added,
+            )
+            return filtered[base_col].astype(float).to_numpy()
+
+        denoise_applied = denoise
+        try:
+            prices = _model_prices(df, denoise_applied)
+        except Exception as ex:
+            contract_warnings.append(
+                f"Denoise request failed; using raw close prices instead: {ex}"
+            )
+            denoise_applied = None
+            prices = _model_prices(df, None)
 
         sims_default = int(profile_cfg['n_sims'])
         raw_sims = params_dict.get('n_sims', params_dict.get('sims', None))
@@ -2164,13 +2365,13 @@ def forecast_barrier_optimize(  # noqa: C901
         if n_seeds <= 0:
             return {"error": f"Invalid n_seeds: {n_seeds}. Must be >= 1."}
         
+        min_sims_recommended = _min_sims_for_ci(
+            target_width=target_ci_width_val,
+            expected_prob=0.5,
+            confidence=0.95,
+            conservative=True,
+        )
         if statistical_robustness_requested:
-            min_sims_recommended = _min_sims_for_ci(
-                target_width=target_ci_width_val,
-                expected_prob=0.5,
-                confidence=0.95,
-                conservative=True,
-            )
             if sims * n_seeds < min_sims_recommended:
                 sims = int(np.ceil(min_sims_recommended / n_seeds))
         oos_sims_val = min(int(sims), int(oos_sims_requested))
@@ -2411,26 +2612,149 @@ def forecast_barrier_optimize(  # noqa: C901
             )
         )
 
+        eval_context = _BarrierEvaluationContext(
+            mode_val=mode_val,
+            dir_long=dir_long,
+            last_price=float(last_price),
+            tick_size=_optional_finite_float(tick_size),
+            rr_min_val=rr_min_val,
+            rr_max_val=rr_max_val,
+            has_trading_costs=has_trading_costs,
+            ev_deduct_cost=float(ev_deduct_cost),
+            cost_per_trade=float(cost_per_trade),
+            min_prob_win_val=min_prob_win_val,
+            max_prob_no_hit_val=max_prob_no_hit_val,
+            min_prob_resolve_val=min_prob_resolve_val,
+            max_median_time_val=max_median_time_val,
+            same_bar_policy=same_bar_policy_value,
+            gap_aware_stops=_coerce_barrier_bool_flag(
+                params_dict.get('gap_aware_stops', False),
+                default=False,
+            ),
+            pip_size=_optional_finite_float(pip_size),
+            path_anchor_price=_optional_finite_float(simulation_reference_price),
+            bridge_mode=bridge_mode(params_dict),
+        )
+
         method_requested = method_name
         auto_reason = None
         selection = None
 
+        def _bar_times(frame: Any) -> Optional[np.ndarray]:
+            return frame["time"].to_numpy(dtype=float) if "time" in frame else None
+
+        def _linspace(a: float, b: float, n: int) -> np.ndarray:
+            try:
+                return np.linspace(float(a), float(b), int(max(1, n)))
+            except Exception:
+                return np.array([float(a)])
+
+        def _trade_key(tp_unit: float, sl_unit: float) -> Tuple[float, ...]:
+            """Executable prices of a pair; nearby distances can round to the same trade."""
+            levels = _candidate_barrier_prices(tp_unit, sl_unit, context=eval_context)
+            return tuple(round(level / float(last_price), 9) for level in levels)
+
+        def _distinct_trades(rows: List[Dict[str, Any]]) -> Dict[Tuple[float, ...], Dict[str, Any]]:
+            """First row of each trade; copies were scored on the same paths and are identical."""
+            distinct: Dict[Tuple[float, ...], Dict[str, Any]] = {}
+            for row in rows:
+                distinct.setdefault(_trade_key(row['tp'], row['sl']), row)
+            return distinct
+
+        def _push(tp_unit: float, sl_unit: float, bucket: List[Tuple[float, float]], known: Set[Tuple[float, ...]]) -> None:
+            try:
+                tp_val = float(tp_unit)
+                sl_val = float(sl_unit)
+            except (TypeError, ValueError):
+                return
+            if not np.isfinite(tp_val) or not np.isfinite(sl_val):
+                return
+            if tp_val <= 0 or sl_val <= 0:
+                return
+            if tp_val < min_barrier_distance or sl_val < min_barrier_distance:
+                return
+            key = _trade_key(tp_val, sl_val)
+            if key in known:
+                return
+            known.add(key)
+            bucket.append((tp_val, sl_val))
+
+        def _add_fixed(
+            bucket: List[Tuple[float, float]], known: Set[Tuple[float, ...]],
+            tp_a: float, tp_b: float, tp_n: int, sl_a: float, sl_b: float, sl_n: int,
+        ) -> None:
+            for tp_val in _linspace(tp_a, tp_b, tp_n):
+                for sl_val in _linspace(sl_a, sl_b, sl_n):
+                    _push(tp_val, sl_val, bucket, known)
+
+        def _build_grid(
+            grid_prices: np.ndarray, grid_times: Any, known: Set[Tuple[float, ...]],
+        ) -> List[Tuple[float, float]]:
+            """Candidate pairs, using only the supplied history for scaling."""
+            bucket: List[Tuple[float, float]] = []
+            unit = price_unit(
+                mode_val, entry_price=float(last_price), tick_size=tick_size, pip_size=pip_size,
+            )
+            pct_to_mode = float(last_price) / 100.0 / unit
+            if grid_style_val == 'preset':
+                cfg = BARRIER_GRID_PRESETS[str(preset_val)]
+                _add_fixed(
+                    bucket, known,
+                    cfg['tp_min'] * pct_to_mode, cfg['tp_max'] * pct_to_mode, int(cfg['tp_steps']),
+                    cfg['sl_min'] * pct_to_mode, cfg['sl_max'] * pct_to_mode, int(cfg['sl_steps']),
+                )
+            elif grid_style_val == 'volatility':
+                if vol_window_val is None:
+                    vol_per_bar = adaptive_sigma(
+                        grid_prices, grid_times, horizon_val, symbol=symbol, timeframe=timeframe,
+                    )
+                else:
+                    rets = _log_returns_from_prices(grid_prices)
+                    rets = rets[np.isfinite(rets)][-vol_window_val:]
+                    vol_per_bar = float(np.std(rets, ddof=1)) if rets.size > 1 else 0.0
+                # Work in mode units with one floor, so that the same request
+                # searches the same price distances in every mode.
+                scale = vol_per_bar * float(np.sqrt(horizon_val)) * 100.0 * pct_to_mode
+                tick_to_mode = float(tick_size) / unit if tick_size else 0.0
+                floor = max(
+                    min_barrier_distance,
+                    2.0 * tick_to_mode,
+                    (vol_floor_pct_val or 0.0) * pct_to_mode,
+                    (vol_floor_ticks_val or 0.0) * tick_to_mode,
+                )
+                tp_start = max(floor, scale * vol_min_mult_val)
+                tp_end = max(tp_start * 1.1, scale * vol_max_mult_val)
+                sl_start = max(floor, scale * vol_min_mult_val * 0.8)
+                sl_end = max(sl_start * 1.1, scale * vol_min_mult_val * 0.8 * vol_sl_multiplier_val)
+                _add_fixed(
+                    bucket, known, tp_start, tp_end, tp_steps_val, sl_start, sl_end, sl_steps_val,
+                )
+            elif grid_style_val == 'ratio':
+                # Fixed SL grid, TP derived from ratios
+                for sl_val in _linspace(sl_min_val, sl_max_val, sl_steps_val):
+                    for r in _linspace(ratio_min_val, ratio_max_val, ratio_steps_val):
+                        _push(sl_val * r, sl_val, bucket, known)
+            else: # fixed
+                _add_fixed(bucket, known, tp_min_val, tp_max_val, tp_steps_val, sl_min_val, sl_max_val, sl_steps_val)
+            return bucket
+
         def selection_experiment() -> dict[str, Any]:
-            if grid_style_val != "fixed" or expiry or denoise or enable_oos_validation_val:
-                raise ValueError("Performance selection needs an unfiltered, immediate-entry fixed grid without OOS reuse.")
+            if expiry or denoise or enable_oos_validation_val:
+                raise ValueError("Performance selection needs unfiltered history and immediate entry, without OOS reuse.")
+            pairs = _build_grid(prices, _bar_times(df), set())
+            if not pairs:
+                raise ValueError("Performance selection found no TP/SL distance above the minimum.")
+            tp_mid, sl_mid = ((min(side) + max(side)) / 2 for side in zip(*pairs))
             return {
                 "symbol": symbol, "timeframe": timeframe, "direction": direction_norm,
                 "horizon": horizon_val, "params": params_dict, "same_bar_policy": same_bar_policy_value,
-                "barrier": {"unit": mode_val, "take_profit": (tp_min_val + tp_max_val) / 2,
-                            "stop_loss": (sl_min_val + sl_max_val) / 2},
+                "barrier": {"unit": mode_val, "take_profit": tp_mid, "stop_loss": sl_mid},
             }
         supported_member_methods = ['mc_gbm', 'mc_gbm_bb', 'hmm_mc', 'garch', 'bootstrap', 'heston', 'jump_diffusion', 'auto']
 
         if method_name == 'ensemble':
             performance = params_dict.get("ensemble_agg") == "performance"
-            default_members = ["mc_gbm_bb", "bootstrap", "mc_gbm"] if performance else [
-                "hmm_mc", "garch", "heston", "jump_diffusion",
-            ]
+            default_members = list(AUTO_BARRIER_CANDIDATES if performance else DEFAULT_ENSEMBLE_METHODS)
             ensemble_methods_raw = params_dict.get('ensemble_methods', default_members)
             ensemble_methods: List[str] = []
             if isinstance(ensemble_methods_raw, str):
@@ -2485,19 +2809,31 @@ def forecast_barrier_optimize(  # noqa: C901
                 else:
                     ensemble_agg = "median"
 
-            member_params = dict(params_dict)
-            for extra_key in (
-                'ensemble_methods',
-                'ensemble_agg',
-                'ensemble_weights',
-                'ensemble_top_k',
-                'ensemble_vote_metric',
-                'tradable_only',
-                'min_ev',
-                'min_edge',
-                'min_kelly',
-            ):
-                member_params.pop(extra_key, None)
+            unavailable_checks = sorted(name for name, wanted in individual_checks.items() if wanted)
+            if unavailable_checks and not statistical_robustness_requested:
+                contract_warnings.append(
+                    "Ensembles compare member models but do not run: "
+                    f"{', '.join(unavailable_checks)}. Use one model for these checks."
+                )
+            # Members searching their own points would share too few of them, so
+            # the comparison needs one common grid.
+            unused = [
+                option for option, requested in (
+                    ("optimizer=optuna", optimizer_val == "optuna"),
+                    ("refine", _coerce_barrier_bool_flag(params_dict.get("refine", refine))),
+                ) if requested
+            ]
+            if unused:
+                contract_warnings.append(
+                    f"Ensemble members are compared on a shared grid. Not used: {', '.join(unused)}."
+                )
+            optimizer_val, refine_flag = "grid", False
+            member_params = {
+                key: value for key, value in params_dict.items()
+                if key not in _BARRIER_ENSEMBLE_PARAM_KEYS
+                and key not in {"min_ev", "min_edge", "min_kelly", "n_seeds_stability"}
+            }
+            member_params.update(_BARRIER_ENSEMBLE_MEMBER_OVERRIDES)
 
             member_runs: List[Dict[str, Any]] = []
             member_errors: List[Dict[str, Any]] = []
@@ -2549,18 +2885,8 @@ def forecast_barrier_optimize(  # noqa: C901
                     fast_defaults=bool(search_profile_val == 'fast'),
                     search_profile=search_profile_val,  # type: ignore[arg-type]
                     statistical_robustness=False,
-                    target_ci_width=target_ci_width_val,
-                    n_seeds_stability=n_seeds_stability_val,
-                    enable_bootstrap=bool(enable_bootstrap_val),
-                    n_bootstrap=n_bootstrap_val,
-                    enable_convergence_check=bool(enable_convergence_check_val),
-                    convergence_window=convergence_window_val,
-                    convergence_threshold=convergence_threshold_val,
-                    enable_power_analysis=bool(enable_power_analysis_val),
-                    power_effect_size=power_effect_size_val,
-                    enable_sensitivity_analysis=bool(enable_sensitivity_analysis_val),
-                    sensitivity_params=sensitivity_params_requested,
                     _prefetched_history=member_frame,
+                    _market_snapshot=_market_snapshot,
                 )
                 if not isinstance(member_out, dict) or not member_out.get('success'):
                     err_msg = None
@@ -2604,6 +2930,7 @@ def forecast_barrier_optimize(  # noqa: C901
                 'ev_unresolved_gross', 'ev_unresolved_net',
                 'ev_resolved_contribution', 'timeout_mtm_contribution',
                 'same_bar_contribution', 'ev_cond', 'edge',
+                'realized_win_mean', 'realized_loss_mean',
                 'kelly', 'kelly_cond',
                 'ev_per_bar', 'profit_factor', 'utility',
                 't_hit_tp_median', 't_hit_sl_median',
@@ -2667,6 +2994,8 @@ def forecast_barrier_optimize(  # noqa: C901
                 aggregate_row: Dict[str, Any] = {
                     'tp': float(first_row['tp']),
                     'sl': float(first_row['sl']),
+                    'tp_effective': first_row.get('tp_effective'),
+                    'sl_effective': first_row.get('sl_effective'),
                     'rr': float(first_row['rr']),
                     'tp_price': float(first_row['tp_price']),
                     'sl_price': float(first_row['sl_price']),
@@ -2767,22 +3096,6 @@ def forecast_barrier_optimize(  # noqa: C901
             grid_out = ensemble_views['grid_out']
             summary_results = ensemble_views['summary_results']
 
-            member_prices = [
-                float(r.get('output', {}).get('last_price'))
-                for r in member_runs
-                if isinstance(r.get('output', {}).get('last_price'), (int, float))
-            ]
-            member_close_prices = [
-                float(r.get('output', {}).get('last_price_close'))
-                for r in member_runs
-                if isinstance(r.get('output', {}).get('last_price_close'), (int, float))
-            ]
-            out_last_price = float(np.median(np.asarray(member_prices, dtype=float))) if member_prices else float(last_price)
-            out_last_price_close = (
-                float(np.median(np.asarray(member_close_prices, dtype=float)))
-                if member_close_prices else float(last_price_close)
-            )
-
             viability_filtered_out = bool(ensemble_views['viability_filtered_out'])
             ensemble_warning = ensemble_views.get('warning')
             selected_best = candidates[0] if candidates else None
@@ -2835,9 +3148,9 @@ def forecast_barrier_optimize(  # noqa: C901
                 "mode": mode_val,
                 "distance_unit": mode_val,
                 "optimizer": optimizer_val,
-                "last_price": out_last_price,
-                "last_price_close": out_last_price_close,
-                "last_price_source": "ensemble_members_median",
+                "last_price": float(last_price),
+                "last_price_close": float(last_price_close),
+                "last_price_source": last_price_source,
                 "simulation_reference_price": simulation_reference_price,
                 "simulation_quote_side": "bid" if direction_norm == "long" else "ask",
                 "objective": objective_val,
@@ -2905,7 +3218,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     } if statistical_robustness_requested else None,
                 },
                 "results": summary_results,
-                "candidates_evaluated": len(ranked_candidates),
+                "candidates_evaluated": ensemble_candidates_evaluated,
                 "candidates_viable": candidates_viable,
                 "candidates_returned": len(candidates),
                 "best": selected_best,
@@ -3071,13 +3384,9 @@ def forecast_barrier_optimize(  # noqa: C901
         stability_prices = prices
         calibration_frame = df
         if method_name == 'auto':
-            method_name, auto_reason = _auto_barrier_method(
-                symbol, timeframe, prices, horizon=horizon_val
-            )
+            method_name, auto_reason = AUTO_BARRIER_METHOD, AUTO_BARRIER_REASON
             if params_dict.get("selection_mode", "heuristic") != "heuristic":
-                method_name, auto_reason, selection = select_auto(
-                    df, fallback=(method_name, auto_reason), **selection_experiment(),
-                )
+                method_name, auto_reason, selection = select_auto(df, **selection_experiment())
                 if selection and selection.get("selected"):
                     prices = prices[-selection["lookback"]:]
                     calibration_frame = df.iloc[-len(prices):]
@@ -3109,7 +3418,7 @@ def forecast_barrier_optimize(  # noqa: C901
         )
         optuna_seed = normalize_barrier_seed(request_seed_base)
         hmm_sim_meta_records: List[Dict[str, int]] = []
-        base_gbm = {}
+        base_calibration: Dict[str, float] = {}
 
         def _simulate_paths_for_seed_range(
             seed_base: Optional[int],
@@ -3149,16 +3458,14 @@ def forecast_barrier_optimize(  # noqa: C901
                 heston_bars_per_year, _ = _annualization_context(
                     timeframe, symbol, observed_times=times, observed_timeframe=timeframe,
                 )
-            from .barrier_calibration import gbm_inputs
-
-            calibration = gbm_inputs(
-                method_name if selection else method, params_dict, calibration_prices, symbol, timeframe,
-                times,
+            calibration = path_inputs(
+                method_name, params_dict, calibration_prices, symbol, timeframe, times,
+                horizon=horizon_val + expiry,
             )
             simulations = run_barrier_method_simulations(
                 method_name,
                 calibration_prices,
-                gbm_inputs=calibration,
+                path_inputs=calibration,
                 horizon=horizon_val + expiry,
                 n_sims=local_sims,
                 seed=local_seed_base,
@@ -3173,8 +3480,8 @@ def forecast_barrier_optimize(  # noqa: C901
                 simulate_heston=_simulate_heston_mc,
                 simulate_jump_diffusion=_simulate_jump_diffusion_mc,
             )
-            if history_prices is None and not base_gbm and method_name in {"mc_gbm", "mc_gbm_bb"} and simulations:
-                base_gbm.update({k: float(simulations[0][k]) for k in ("mu", "sigma") if k in simulations[0]})
+            if history_prices is None and not base_calibration:
+                base_calibration.update(calibration)
             if not simulations:
                 raise ValueError(
                     f"Unsupported method: {method}. Use 'mc_gbm', 'mc_gbm_bb', "
@@ -3231,83 +3538,9 @@ def forecast_barrier_optimize(  # noqa: C901
                 local_bb_uniform_sl,
             )
 
-        def _linspace(a: float, b: float, n: int) -> np.ndarray:
-            try:
-                return np.linspace(float(a), float(b), int(max(1, n)))
-            except Exception:
-                return np.array([float(a)])
-
-        seen: Set[Tuple[int, int]] = set()
-        base_candidates: List[Tuple[float, float]] = []
-
-        def _push(tp_unit: float, sl_unit: float, bucket: List[Tuple[float, float]]) -> None:
-            try:
-                tp_val = float(tp_unit)
-                sl_val = float(sl_unit)
-            except (TypeError, ValueError):
-                return
-            if not np.isfinite(tp_val) or not np.isfinite(sl_val):
-                return
-            if tp_val <= 0 or sl_val <= 0:
-                return
-            if tp_val < min_barrier_distance or sl_val < min_barrier_distance:
-                return
-            key = (int(round(tp_val * 1e6)), int(round(sl_val * 1e6)))
-            if key in seen:
-                return
-            seen.add(key)
-            bucket.append((tp_val, sl_val))
-
-        def _add_fixed(bucket: List[Tuple[float, float]], tp_a: float, tp_b: float, tp_n: int, sl_a: float, sl_b: float, sl_n: int) -> None:
-            for tp_val in _linspace(tp_a, tp_b, tp_n):
-                for sl_val in _linspace(sl_a, sl_b, sl_n):
-                    _push(tp_val, sl_val, bucket)
-
-        if grid_style_val == 'preset':
-            preset_key = str(preset_val)
-            cfg = BARRIER_GRID_PRESETS[preset_key]
-            if mode_val == 'pct':
-                _add_fixed(base_candidates, cfg['tp_min'], cfg['tp_max'], int(cfg['tp_steps']), cfg['sl_min'], cfg['sl_max'], int(cfg['sl_steps']))
-            else:
-                increment = float(pip_size) if mode_val == "pips" else float(tick_size)
-                scale = (float(last_price) / increment) / 100.0
-                _add_fixed(base_candidates, cfg['tp_min'] * scale, cfg['tp_max'] * scale, int(cfg['tp_steps']), cfg['sl_min'] * scale, cfg['sl_max'] * scale, int(cfg['sl_steps']))
-
-        elif grid_style_val == 'volatility':
-            # Calculate simple volatility over window
-            rets = _log_returns_from_prices(prices)
-            rets = rets[np.isfinite(rets)]
-            if rets.size > vol_window_val:
-                rets = rets[-vol_window_val:]
-            vol_per_bar = float(np.std(rets, ddof=1)) if rets.size > 1 else 0.0
-            vol_horizon = vol_per_bar * np.sqrt(horizon_val)
-
-            # Convert to percentage space for baseline
-            vol_pct = vol_horizon * 100.0
-
-            if mode_val == 'pct':
-                tp_start = max(vol_floor_pct_val, vol_pct * vol_min_mult_val)
-                tp_end = max(tp_start * 1.1, vol_pct * vol_max_mult_val)
-                sl_start = max(vol_floor_pct_val, vol_pct * vol_min_mult_val * 0.8)
-                _add_fixed(base_candidates, tp_start, tp_end, vol_steps_val, sl_start, sl_start * vol_sl_multiplier_val, vol_sl_steps_val)
-            else:
-                increment = float(pip_size) if mode_val == "pips" else float(tick_size)
-                vol_distance = (vol_pct / 100.0) * (last_price / increment)
-                tp_start = max(vol_floor_ticks_val, vol_distance * vol_min_mult_val)
-                tp_end = max(tp_start * 1.1, vol_distance * vol_max_mult_val)
-                sl_start = max(vol_floor_ticks_val, vol_distance * vol_min_mult_val * 0.8)
-                _add_fixed(base_candidates, tp_start, tp_end, vol_steps_val, sl_start, sl_start * vol_sl_multiplier_val, vol_sl_steps_val)
-
-        elif grid_style_val == 'ratio':
-            # Fixed SL grid, TP derived from ratios
-            sl_start = sl_min_val
-            sl_end = sl_max_val
-            for sl_val in _linspace(sl_start, sl_end, sl_steps_val):
-                for r in _linspace(ratio_min_val, ratio_max_val, ratio_steps_val):
-                    _push(sl_val * r, sl_val, base_candidates)
-
-        else: # fixed
-            _add_fixed(base_candidates, tp_min_val, tp_max_val, tp_steps_val, sl_min_val, sl_max_val, sl_steps_val)
+        seen: Set[Tuple[float, ...]] = set()
+        bar_times = _bar_times(calibration_frame)
+        base_candidates = _build_grid(prices, bar_times, seen)
 
         if mode_val in {'ticks', 'pips'} and not base_candidates:
             return _tick_grid_below_min_distance_error(
@@ -3343,31 +3576,7 @@ def forecast_barrier_optimize(  # noqa: C901
         # Evaluate candidates
         results: List[Dict[str, Any]] = []
         optuna_meta: Optional[Dict[str, Any]] = None
-        dir_long = direction_norm == 'long'
         invalid_barrier_candidates = 0
-        eval_context = _BarrierEvaluationContext(
-            mode_val=mode_val,
-            dir_long=dir_long,
-            last_price=float(last_price),
-            tick_size=_optional_finite_float(tick_size),
-            rr_min_val=rr_min_val,
-            rr_max_val=rr_max_val,
-            has_trading_costs=has_trading_costs,
-            ev_deduct_cost=float(ev_deduct_cost),
-            cost_per_trade=float(cost_per_trade),
-            min_prob_win_val=min_prob_win_val,
-            max_prob_no_hit_val=max_prob_no_hit_val,
-            min_prob_resolve_val=min_prob_resolve_val,
-            max_median_time_val=max_median_time_val,
-            same_bar_policy=same_bar_policy_value,
-            gap_aware_stops=_coerce_barrier_bool_flag(
-                params_dict.get('gap_aware_stops', False),
-                default=False,
-            ),
-            pip_size=_optional_finite_float(pip_size),
-            path_anchor_price=_optional_finite_float(simulation_reference_price),
-            bridge_mode=bridge_mode(params_dict),
-        )
 
         def _evaluate(
             bucket: List[Tuple[float, float]],
@@ -3384,10 +3593,15 @@ def forecast_barrier_optimize(  # noqa: C901
             seed_replay: bool = False,
         ) -> List[Dict[str, Any]]:
             nonlocal invalid_barrier_candidates
+            relaxed = replace(
+                eval_context.without_probability_filters(), fill_at_close=not eval_bb_enabled,
+            )
             rows, invalid_count = _evaluate_barrier_bucket(
                 bucket,
                 eval_paths,
-                context=eval_context.without_probability_filters() if fixed_outcome or seed_replay else eval_context,
+                context=relaxed if fixed_outcome or seed_replay else replace(
+                    eval_context, fill_at_close=not eval_bb_enabled,
+                ),
                 bridge_inputs=_BarrierBridgeInputs(
                     enabled=eval_bb_enabled,
                     sigma=float(eval_bb_sigma),
@@ -3404,7 +3618,6 @@ def forecast_barrier_optimize(  # noqa: C901
                     raise ValueError("Use at most 4096 candidates for robust ranking.")
                 # Keep the original selection constraints on baseline probabilities.
                 # Stressed paths must contribute even when they violate those constraints.
-                relaxed = eval_context.without_probability_filters()
                 pairs = [(r["tp"], r["sl"]) for r in rows]
                 scenarios = {}
 
@@ -3416,17 +3629,16 @@ def forecast_barrier_optimize(  # noqa: C901
                     )
                     scenarios[name] = sample_rows
 
-                log_moves = np.log(eval_paths / simulation_reference_price)
-                drift = float(np.mean(log_moves[:, -1])) / horizon_val
-                trend = np.arange(1, horizon_val + 1) * drift
-                for name, moves, scale in (
-                    ("zero_drift", log_moves - trend, 1.0),
-                    ("high_volatility", trend + (log_moves - trend) * 1.25, 1.25),
+                start = simulation_reference_price
+                price_drift = float(np.log(eval_paths[:, -1].mean() / start)) / horizon_val
+                for name, scale, scenario_drift in (
+                    ("zero_drift", 1.0, 0.0), ("high_volatility", 1.25, price_drift),
                 ):
+                    stressed = with_price_drift(start * (eval_paths / start) ** scale, start, scenario_drift)
                     logs = None
                     if eval_bb_enabled:
-                        logs = np.log(simulation_reference_price) + np.pad(moves, ((0, 0), (1, 0)))
-                    measure(name, simulation_reference_price * np.exp(moves), eval_bb_enabled,
+                        logs = np.log(np.pad(stressed, ((0, 0), (1, 0)), constant_values=start))
+                    measure(name, stressed, eval_bb_enabled,
                             eval_bb_sigma * scale, logs, eval_bb_uniform_tp, eval_bb_uniform_sl)
                 windows = calibration_windows(params_dict) or [max(10, len(train) // 2)]
                 for i, w in enumerate(windows):
@@ -3444,183 +3656,15 @@ def forecast_barrier_optimize(  # noqa: C901
                 )
             return rows
 
-        def _objective_convergence_inputs(
-            eval_paths: np.ndarray,
-            *,
-            best_row: Dict[str, Any],
-        ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[str]]:
-            _, horizon_total = eval_paths.shape
-            tp_trigger = _safe_float(best_row.get('tp_price'))
-            sl_trigger = _safe_float(best_row.get('sl_price'))
-            reward = _safe_float(best_row.get('tp'))
-            risk = _safe_float(best_row.get('sl'))
-            if tp_trigger is None or sl_trigger is None or reward is None or risk is None:
-                return None, None, None
-
-            first_tp, first_sl, wins_mask, losses_mask, ties_mask = _candidate_hit_arrays(
-                eval_paths,
-                tp_trigger=tp_trigger,
-                sl_trigger=sl_trigger,
-                context=eval_context,
+        def _score_selected_pair(row: Dict[str, Any]) -> Optional[_ScoredCandidate]:
+            return _score_candidate_paths(
+                float(row["tp"]), float(row["sl"]), paths,
+                context=replace(eval_context, fill_at_close=not bb_enabled),
                 bridge_inputs=_BarrierBridgeInputs(
-                    enabled=bb_enabled,
-                    sigma=float(bb_sigma),
-                    log_paths=bb_log_paths,
-                    uniform_tp=bb_uniform_tp,
-                    uniform_sl=bb_uniform_sl,
+                    enabled=bb_enabled, sigma=float(bb_sigma), log_paths=bb_log_paths,
+                    uniform_tp=bb_uniform_tp, uniform_sl=bb_uniform_sl,
                 ),
             )
-            unresolved_mask = ~(wins_mask | losses_mask | ties_mask)
-
-            wins = wins_mask.astype(float)
-            losses = losses_mask.astype(float)
-            ties = ties_mask.astype(float)
-
-            trials = np.arange(1, eval_paths.shape[0] + 1, dtype=float)
-            cum_wins = np.cumsum(wins)
-            cum_losses = np.cumsum(losses)
-            cum_ties = np.cumsum(ties)
-
-            if same_bar_policy_value == "tp_first":
-                prob_tp_first_series = (cum_wins + cum_ties) / trials
-                prob_sl_first_series = cum_losses / trials
-                active_counts = cum_wins + cum_losses + cum_ties
-            elif same_bar_policy_value == "neutral":
-                prob_tp_first_series = cum_wins / trials
-                prob_sl_first_series = cum_losses / trials
-                active_counts = cum_wins + cum_losses
-            else:
-                prob_tp_first_series = cum_wins / trials
-                prob_sl_first_series = (cum_losses + cum_ties) / trials
-                active_counts = cum_wins + cum_losses + cum_ties
-            prob_win_series = prob_tp_first_series
-            prob_loss_series = prob_sl_first_series
-            prob_resolve_series = active_counts / trials
-
-            net_reward = reward - cost_per_trade if has_trading_costs else reward
-            net_risk = risk + cost_per_trade if has_trading_costs else risk
-            net_rr = net_reward / net_risk if net_risk > 0 else 0.0
-
-            convergence_outcomes = BarrierPathOutcomes(
-                first_tp=first_tp,
-                first_sl=first_sl,
-                wins=wins_mask,
-                losses=losses_mask,
-                ties=ties_mask,
-                unresolved=unresolved_mask,
-                time_in_trade=np.minimum(
-                    np.minimum(first_tp, first_sl) + 1,
-                    horizon_total,
-                ),
-                horizon=int(horizon_total),
-            )
-            convergence_payoffs = barrier_path_payoffs(
-                eval_paths,
-                convergence_outcomes,
-                entry_price=last_price,
-                reward=reward,
-                risk=risk,
-                direction="long" if dir_long else "short",
-                mode=mode_val,  # type: ignore[arg-type]
-                tick_size=float(tick_size) if tick_size else 0.0,
-                pip_size=float(pip_size) if pip_size else None,
-                cost_per_trade=(cost_per_trade if has_trading_costs else 0.0),
-                same_bar_policy=same_bar_policy_value,
-                gap_aware_stops=eval_context.gap_aware_stops,
-            )
-            path_payoff = (
-                convergence_payoffs.net
-                if has_trading_costs
-                else convergence_payoffs.gross
-            )
-            cumulative_payoff = np.cumsum(path_payoff)
-            if mode_val == 'pct':
-                unit_to_return = 0.01
-            elif mode_val == 'pips':
-                unit_to_return = float(pip_size) / float(last_price)
-            else:
-                unit_to_return = float(tick_size) / float(last_price)
-            path_utility = np.log1p(
-                np.maximum(path_payoff * unit_to_return, -0.999999)
-            )
-
-            event = f"selected_objective_{objective_val}"
-            if objective_val == 'prob_tp_first':
-                estimate_series = prob_tp_first_series
-            elif objective_val == 'prob_resolve':
-                estimate_series = prob_resolve_series
-            elif objective_val == 'min_loss_prob':
-                estimate_series = prob_loss_series
-            elif objective_val == 'edge':
-                estimate_series = prob_win_series - prob_loss_series
-            elif objective_val in ROBUST_OBJECTIVES:
-                # Scenario scores are not a cumulative statistic of the base
-                # paths alone. Monitor the underlying payoff, labeled as such.
-                event = "selected_pair_baseline_ev"
-                estimate_series = cumulative_payoff / trials
-            elif objective_val == 'ev':
-                estimate_series = cumulative_payoff / trials
-            elif objective_val == 'ev_per_bar':
-                time_in_trade = np.minimum(np.minimum(first_tp, first_sl) + 1, horizon_total).astype(float)
-                mean_time_series = np.cumsum(time_in_trade) / trials
-                ev_series = cumulative_payoff / trials
-                estimate_series = np.divide(
-                    ev_series,
-                    mean_time_series,
-                    out=np.zeros_like(ev_series),
-                    where=mean_time_series > 0,
-                )
-            elif objective_val == 'kelly':
-                estimate_series = (
-                    prob_tp_first_series - (prob_sl_first_series / net_rr)
-                    if net_rr > 0 else np.zeros_like(prob_tp_first_series)
-                )
-            elif objective_val == 'ev_cond':
-                active_mask = active_counts > 0
-                estimate_series = np.zeros_like(prob_tp_first_series)
-                if np.any(active_mask):
-                    active_payoff = np.where(
-                        convergence_payoffs.active,
-                        path_payoff,
-                        0.0,
-                    )
-                    estimate_series[active_mask] = (
-                        np.cumsum(active_payoff)[active_mask]
-                        / active_counts[active_mask]
-                    )
-            elif objective_val == 'kelly_cond':
-                active_mask = active_counts > 0
-                estimate_series = np.zeros_like(prob_tp_first_series)
-                if np.any(active_mask) and net_rr > 0:
-                    win_c = np.divide(
-                        prob_tp_first_series * trials,
-                        active_counts,
-                        out=np.zeros_like(active_counts, dtype=float),
-                        where=active_mask,
-                    )
-                    loss_c = np.divide(
-                        prob_sl_first_series * trials,
-                        active_counts,
-                        out=np.zeros_like(active_counts, dtype=float),
-                        where=active_mask,
-                    )
-                    estimate_series[active_mask] = (
-                        win_c[active_mask] - (loss_c[active_mask] / net_rr)
-                    )
-            elif objective_val == 'profit_factor':
-                cumulative_profit = np.cumsum(np.maximum(path_payoff, 0.0))
-                denom = np.cumsum(np.maximum(-path_payoff, 0.0))
-                estimate_series = np.zeros_like(prob_tp_first_series)
-                valid = denom > 0
-                estimate_series[valid] = cumulative_profit[valid] / denom[valid]
-                positive_no_loss = (~valid) & (cumulative_profit > 0)
-                estimate_series[positive_no_loss] = 1e9
-            elif objective_val == 'utility':
-                estimate_series = np.cumsum(path_utility) / trials
-            else:
-                estimate_series = prob_resolve_series
-
-            return estimate_series * trials, trials, event
 
         pareto_front: Optional[List[Dict[str, Any]]] = None
         if optimizer_val == 'optuna':
@@ -3659,6 +3703,12 @@ def forecast_barrier_optimize(  # noqa: C901
                 if optuna_pareto_val:
                     sampler_name = 'nsga2'
                     sampler_obj = optuna.samplers.NSGAIISampler(seed=optuna_seed)
+                elif find_spec("cmaes") is None:
+                    return {
+                        "error": "sampler=cmaes needs the cmaes package. Install it with: pip install cmaes",
+                        "error_code": "missing_dependency",
+                        "remediation": "Install cmaes, or use sampler=tpe or sampler=random.",
+                    }
                 else:
                     sampler_obj = optuna.samplers.CmaEsSampler(seed=optuna_seed)
             else:
@@ -3776,22 +3826,22 @@ def forecast_barrier_optimize(  # noqa: C901
                     front.append(pareto_row)
 
                 if front:
+                    # Ties follow the grid order used to pick `best`, so the
+                    # truncated front cannot leave that pair out.
                     front.sort(
-                        key=lambda row: tuple(
+                        key=lambda row: (*(
                             -_metric_value(row, metric_name, direction_name)
                             if direction_name == 'maximize'
                             else _metric_value(row, metric_name, direction_name)
                             for metric_name, direction_name in pareto_objectives
-                        )
+                        ), row['tp'], row['sl'])
                     )
-                pareto_rows_full = list(front)
-                pareto_front = front[:int(pareto_limit_val)]
+                pareto_rows_full = list(_distinct_trades(front).values())
+                pareto_front = pareto_rows_full[:int(pareto_limit_val)]
             else:
-                maximize = objective_val != 'min_loss_prob'
-                direction = 'maximize' if maximize else 'minimize'
                 with warnings.catch_warnings():
                     _suppress_optuna_experimental_warnings()
-                    study = optuna.create_study(direction=direction, sampler=sampler_obj, pruner=pruner_obj)
+                    study = optuna.create_study(direction='maximize', sampler=sampler_obj, pruner=pruner_obj)
 
                 def _objective_trial(trial: Any) -> float:
                     if grid_style_val == 'ratio':
@@ -3812,24 +3862,15 @@ def forecast_barrier_optimize(  # noqa: C901
                         bb_uniform_sl,
                     )
                     if not rows:
-                        return -1e18 if maximize else 1e18
+                        return -1e18
                     row = rows[0]
                     sampled_rows.append(row)
                     trial_rows[int(trial.number)] = row
                     trial.set_user_attr('tp', float(row.get('tp', tp_unit)))
                     trial.set_user_attr('sl', float(row.get('sl', sl_unit)))
-                    if objective_val == 'min_loss_prob':
-                        objective_value = float(row.get('prob_loss', 1.0))
-                    elif objective_val == 'profit_factor' and row.get('profit_factor') is None:
-                        prob_win = _safe_float(row.get('prob_tp_first'))
-                        prob_loss = _safe_float(row.get('prob_sl_first'))
-                        objective_value = (
-                            1e18
-                            if prob_win is not None and prob_win > 0.0 and prob_loss == 0.0
-                            else -1e18
-                        )
-                    else:
-                        objective_value = float(row.get(objective_val, row.get('ev', -1e18)))
+                    # Optuna needs finite scores: no losses at all ranks first and a
+                    # missing metric ranks last.
+                    objective_value = float(np.clip(candidate_rank_value(row, objective_val), -1e18, 1e18))
                     trial.report(objective_value, step=0)
                     if trial.should_prune():
                         raise optuna.TrialPruned()
@@ -3850,25 +3891,10 @@ def forecast_barrier_optimize(  # noqa: C901
                         "error_type": "optuna_failure",
                     }
 
-            dedup: Dict[Tuple[int, int], Dict[str, Any]] = {}
-            source_rows = pareto_rows_full if optuna_pareto_val else sampled_rows
-            for row in source_rows:
-                try:
-                    key = (int(round(float(row.get('tp', 0.0)) * 1e6)), int(round(float(row.get('sl', 0.0)) * 1e6)))
-                except Exception:
-                    continue
-                cur = dedup.get(key)
-                if cur is None:
-                    dedup[key] = row
-                    continue
-                if objective_val == 'min_loss_prob':
-                    if float(row.get('prob_loss', 1.0)) < float(cur.get('prob_loss', 1.0)):
-                        dedup[key] = row
-                else:
-                    if float(row.get(objective_val, -1e18)) > float(cur.get(objective_val, -1e18)):
-                        dedup[key] = row
-
-            results.extend(dedup.values())
+            tried = _distinct_trades(pareto_rows_full if optuna_pareto_val else sampled_rows)
+            results.extend(tried.values())
+            # The grid only set the search range, so refinement may still try its pairs.
+            seen = set(tried)
             optuna_meta = {
                 "n_trials": int(optuna_trials_val),
                 "completed_trials": int(len(study.trials)),
@@ -3941,12 +3967,13 @@ def forecast_barrier_optimize(  # noqa: C901
                 ratio_b = min(ratio_max_val, ratio_c * (1.0 + refine_radius_val))
                 for sl_refined in _linspace(sl_a, sl_b, refine_steps_val):
                     for ratio_refined in _linspace(ratio_a, ratio_b, refine_steps_val):
-                        _push(sl_refined * ratio_refined, sl_refined, refine_candidates)
+                        _push(sl_refined * ratio_refined, sl_refined, refine_candidates, seen)
             else:
                 tp_a = max(tp_floor, tp_c * (1.0 - refine_radius_val))
                 tp_b = min(tp_ceiling, tp_c * (1.0 + refine_radius_val))
                 _add_fixed(
                     refine_candidates,
+                    seen,
                     tp_a,
                     tp_b,
                     refine_steps_val,
@@ -4015,6 +4042,10 @@ def forecast_barrier_optimize(  # noqa: C901
             "method": method_name,
             "intra_bar_hit_detection": (
                 "brownian_bridge" if bb_enabled else "simulated_bar_close"
+            ),
+            "exit_fill_basis": (
+                "stops_at_adverse_crossing" if eval_context.gap_aware_stops
+                else "barrier_level" if bb_enabled else "crossing_close"
             ),
             "horizon": horizon_val,
             "direction": direction_norm,
@@ -4099,14 +4130,14 @@ def forecast_barrier_optimize(  # noqa: C901
                     "sensitivity_analysis_enabled": bool(enable_sensitivity_analysis_val),
                     "drift_stress_enabled": bool(enable_drift_stress_val),
                     "oos_validation_enabled": bool(enable_oos_validation_val),
-                } if statistical_robustness_requested else None,
+                } if checks_requested else None,
             },
             "simulation_seed": int(request_seed_base),
             "simulation_seed_source": (
                 "params" if seed_provided else "derived_from_request"
             ),
             "results": summary_results,
-            "candidates_evaluated": len(ranked_candidates),
+            "candidates_evaluated": int(candidate_views["evaluated_count"]),
             "candidates_viable": candidates_viable,
             "candidates_returned": len(candidates),
             "best": best,
@@ -4139,7 +4170,7 @@ def forecast_barrier_optimize(  # noqa: C901
             out["warnings"] = list(contract_warnings)
         
         statistical_analysis: Dict[str, Any] = {}
-        if statistical_robustness_requested and isinstance(best, dict) and len(candidates) > 0:
+        if checks_requested and isinstance(best, dict):
             statistical_analysis = {
                 "minimum_simulations": {
                     "recommended": int(min_sims_recommended),
@@ -4150,7 +4181,7 @@ def forecast_barrier_optimize(  # noqa: C901
                 }
             }
 
-            if enable_power_analysis_val and best.get('prob_win') is not None:
+            if individual_checks["power_analysis"] and best.get('prob_win') is not None:
                 prob_win_val = float(best['prob_win'])
                 power_result = _power_analysis(
                     base_prob=prob_win_val,
@@ -4160,23 +4191,44 @@ def forecast_barrier_optimize(  # noqa: C901
                 )
                 if 'error' not in power_result:
                     statistical_analysis['power_analysis'] = power_result
-            
-            if enable_convergence_check_val and isinstance(best, dict):
-                cumulative_metric, cumulative_trials, convergence_event = _objective_convergence_inputs(
-                    paths,
-                    best_row=best,
+
+            scored_best = (
+                _score_selected_pair(best)
+                if individual_checks["convergence_check"] or individual_checks["bootstrap"]
+                else None
+            )
+            if individual_checks["convergence_check"] and scored_best is not None:
+                contributions = _objective_path_contributions(
+                    scored_best, objective_val, context=eval_context,
                 )
-                if (
-                    cumulative_metric is not None
-                    and cumulative_trials is not None
-                    and convergence_event is not None
-                ):
+                if contributions is None:
+                    statistical_analysis['convergence_diagnostic'] = {
+                        "converged": False,
+                        "objective": objective_val,
+                        "recommendation": (
+                            f"{objective_val} is undefined for this pair, so its precision cannot be checked."
+                        ),
+                    }
+                else:
+                    values, convergence_event = contributions
+                    # The threshold is stated in percent of price per trade, or as a
+                    # plain number for probabilities and ratios, whatever the mode.
+                    threshold = convergence_threshold_val
+                    if objective_val in _EV_OBJECTIVES:
+                        threshold *= float(last_price) / 100.0 / price_unit(
+                            mode_val, entry_price=float(last_price), tick_size=tick_size, pip_size=pip_size,
+                        )
+                    elif objective_val == "utility":
+                        threshold /= 100.0
+                    if objective_val == "ev_per_bar":
+                        threshold /= float(best["t_hit_resolve_mean_all"])
                     convergence_result = _mc_convergence(
-                        cumulative_metric,
-                        cumulative_trials,
+                        np.cumsum(values),
+                        np.arange(1, values.size + 1, dtype=float),
                         window_size=convergence_window_val,
-                        threshold=convergence_threshold_val,
+                        threshold=threshold,
                     )
+                    convergence_result["threshold"] = float(threshold)
                     convergence_result["event"] = convergence_event
                     convergence_result["objective"] = "ev" if robust else objective_val
                     if robust:
@@ -4184,97 +4236,35 @@ def forecast_barrier_optimize(  # noqa: C901
                     convergence_result["tp_price"] = float(best.get('tp_price'))
                     convergence_result["sl_price"] = float(best.get('sl_price'))
                     statistical_analysis['convergence_diagnostic'] = convergence_result
-            
-            if enable_bootstrap_val:
+
+            if individual_checks["bootstrap"] and scored_best is not None:
                 try:
-                    tp_trigger = float(best.get('tp_price', 0))
-                    sl_trigger = float(best.get('sl_price', 0))
-                    if tp_trigger > 0 and sl_trigger > 0:
-                        (
-                            bootstrap_first_tp,
-                            bootstrap_first_sl,
-                            bootstrap_wins,
-                            bootstrap_losses,
-                            bootstrap_ties,
-                        ) = _candidate_hit_arrays(
-                            paths,
-                            tp_trigger=tp_trigger,
-                            sl_trigger=sl_trigger,
-                            context=eval_context,
-                            bridge_inputs=_BarrierBridgeInputs(
-                                enabled=bb_enabled,
-                                sigma=float(bb_sigma),
-                                log_paths=bb_log_paths,
-                                uniform_tp=bb_uniform_tp,
-                                uniform_sl=bb_uniform_sl,
-                            ),
-                        )
-                        bootstrap_unresolved = ~(
-                            bootstrap_wins | bootstrap_losses | bootstrap_ties
-                        )
-                        bootstrap_outcomes = BarrierPathOutcomes(
-                            first_tp=bootstrap_first_tp,
-                            first_sl=bootstrap_first_sl,
-                            wins=bootstrap_wins,
-                            losses=bootstrap_losses,
-                            ties=bootstrap_ties,
-                            unresolved=bootstrap_unresolved,
-                            time_in_trade=np.minimum(
-                                np.minimum(bootstrap_first_tp, bootstrap_first_sl) + 1,
-                                paths.shape[1],
-                            ),
-                            horizon=int(paths.shape[1]),
-                        )
-                        bootstrap_payoffs = barrier_path_payoffs(
-                            paths,
-                            bootstrap_outcomes,
-                            entry_price=last_price,
-                            reward=float(best.get('tp', 0.0)),
-                            risk=float(best.get('sl', 0.0)),
-                            direction=direction_norm,
-                            mode=mode_val,
-                            tick_size=float(tick_size) if tick_size else 0.0,
-                            pip_size=float(pip_size) if pip_size else None,
-                            cost_per_trade=float(cost_per_trade),
-                            same_bar_policy=same_bar_policy_value,
-                            gap_aware_stops=eval_context.gap_aware_stops,
-                        )
-                        bootstrap_result = _bootstrap_uncertainty(
-                            paths=paths,
-                            tp_trigger=tp_trigger,
-                            sl_trigger=sl_trigger,
-                            direction=direction_norm,
-                            entry_price=last_price,
-                            reward=float(best.get('tp', 0.0)),
-                            risk=float(best.get('sl', 0.0)),
-                            cost_per_trade=float(cost_per_trade),
-                            same_bar_policy=same_bar_policy_value,
-                            n_bootstrap=n_bootstrap_val,
-                            seed=request_seed_base,
-                            path_outcomes=bootstrap_outcomes,
-                            path_payoffs=bootstrap_payoffs,
-                        )
-                        if bootstrap_result:
-                            statistical_analysis['bootstrap_uncertainty'] = bootstrap_result
-                except Exception:
-                    pass
-            
-            if n_seeds_stability_val > 1:
+                    statistical_analysis['bootstrap_uncertainty'] = _bootstrap_uncertainty(
+                        paths=paths,
+                        tp_trigger=scored_best.tp_price,
+                        sl_trigger=scored_best.sl_price,
+                        direction=direction_norm,
+                        entry_price=last_price,
+                        reward=scored_best.reward,
+                        risk=scored_best.risk,
+                        cost_per_trade=float(cost_per_trade),
+                        same_bar_policy=same_bar_policy_value,
+                        n_bootstrap=n_bootstrap_val,
+                        seed=request_seed_base,
+                        path_outcomes=scored_best.outcomes,
+                        path_payoffs=scored_best.payoffs,
+                    )
+                except ValueError as exc:
+                    statistical_analysis['bootstrap_uncertainty'] = {"error": str(exc)}
+
+            if individual_checks["cross_seed_stability"]:
                 results_by_seed: Dict[int, Dict[str, Any]] = {}
                 selection_counts: Dict[Tuple[int, int], int] = {}
                 selected_pair_key = (
                     int(round(float(best.get('tp', 0.0)) * 1e9)),
                     int(round(float(best.get('sl', 0.0)) * 1e9)),
                 )
-                stability_candidates = _dedupe_ranked_barrier_candidates(
-                    [dict(row) for row in results if isinstance(row, dict)]
-                )
-                stability_pairs = [
-                    (float(row['tp']), float(row['sl']))
-                    for row in stability_candidates
-                    if row.get('tp') is not None and row.get('sl') is not None
-                ]
-                holdout_selected_row: Optional[Dict[str, Any]] = None
+                stability_pairs = [(float(row['tp']), float(row['sl'])) for row in results]
                 holdout_seed_origin = max(1, int(n_seeds))
                 for seed_offset in range(
                     holdout_seed_origin,
@@ -4311,8 +4301,6 @@ def forecast_barrier_optimize(  # noqa: C901
                     )
                     if selected_pair_row is not None:
                         results_by_seed[seed_key] = selected_pair_row
-                        if holdout_selected_row is None:
-                            holdout_selected_row = selected_pair_row
                     seed_rows = [row for row in seed_rows if eval_context.accepts(row)]
                     if seed_rows:
                         _sort_candidate_results(seed_rows, objective_val)
@@ -4386,27 +4374,33 @@ def forecast_barrier_optimize(  # noqa: C901
                         "seeds_succeeded": int(len(results_by_seed)),
                         "recommendation": "Retry with a supported stochastic method or fewer failure-prone seeds.",
                     }
-                if holdout_selected_row is not None:
-                    selected_objective = _safe_float(best.get(objective_val))
-                    holdout_objective = _safe_float(
-                        holdout_selected_row.get(objective_val)
-                    )
+                if results_by_seed:
+                    def _holdout_mean(metric: str) -> Optional[float]:
+                        values = [
+                            value for value in (
+                                _optional_finite_float(row.get(metric)) for row in results_by_seed.values()
+                            ) if value is not None
+                        ]
+                        return float(np.mean(values)) if values else None
+
+                    selected_objective = _safe_float(best.get(ranked_metric))
+                    holdout_objective = _holdout_mean(ranked_metric)
                     statistical_analysis['post_selection_evaluation'] = {
                         "source": "independent_seed",
-                        "seed": next(iter(results_by_seed)),
+                        "seeds": list(results_by_seed),
                         "tp": float(best.get('tp')),
                         "sl": float(best.get('sl')),
                         "objective": objective_val,
                         "selection_estimate": selected_objective,
                         "holdout_estimate": holdout_objective,
                         "optimism": (
-                            float(selected_objective - holdout_objective)
+                            float(selected_objective - holdout_objective) * (1.0 if maximize_objective else -1.0)
                             if selected_objective is not None
                             and holdout_objective is not None
                             else None
                         ),
                         "metrics": {
-                            key: holdout_selected_row.get(key)
+                            key: _holdout_mean(key)
                             for key in (
                                 'ev', 'edge', 'prob_tp_first', 'prob_sl_first',
                                 'prob_no_hit', 'kelly', 'utility',
@@ -4414,15 +4408,18 @@ def forecast_barrier_optimize(  # noqa: C901
                         },
                     }
 
-            if enable_drift_stress_val and drift_multipliers_val:
+            if individual_checks["drift_stress"] and drift_multipliers_val:
                 historical_returns = _log_returns_from_prices(prices)
                 historical_returns = historical_returns[np.isfinite(historical_returns)]
+                # Trend of the average price, so that a multiplier of 0 favors neither direction.
                 historical_drift = (
-                    float(np.mean(historical_returns))
+                    float(np.log1p(np.expm1(historical_returns).mean()))
                     if historical_returns.size else 0.0
                 )
-                stress_drift = base_gbm.get("mu", historical_drift)
                 steps = np.arange(1, paths.shape[1] + 1, dtype=float)
+                stress_drift = base_calibration.get("price_drift")
+                if stress_drift is None:  # the simulator set its own
+                    stress_drift = float(np.log(paths[:, -1].mean() / simulation_reference_price)) / len(steps)
                 drift_scenarios: List[Dict[str, Any]] = []
                 for multiplier in drift_multipliers_val:
                     adjustment = np.exp(
@@ -4479,7 +4476,7 @@ def forecast_barrier_optimize(  # noqa: C901
                         "best_ev": max(finite_evs) if finite_evs else None,
                     }
 
-            if enable_oos_validation_val:
+            if individual_checks["oos_validation"]:
                 last_entry = int(len(prices) - horizon_val - 1)
                 first_entry = max(50, int(len(prices) - oos_holdout_bars_val - 1))
                 if last_entry >= first_entry:
@@ -4487,26 +4484,20 @@ def forecast_barrier_optimize(  # noqa: C901
                     # requested. Retain the latest complete horizon in that case.
                     count = min(oos_folds_val, 1 + (last_entry - first_entry) // horizon_val)
                     fold_entries = np.linspace(last_entry, first_entry, count, dtype=int)[::-1].tolist()
-                    walk_forward_pairs = list(base_candidates)
                     fold_results: List[Dict[str, Any]] = []
                     for fold_index, entry_index in enumerate(fold_entries):
-                        training_prices = np.asarray(
-                            prices[:entry_index + 1],
-                            dtype=float,
-                        )
+                        fold_seed = offset_barrier_seed(request_seed_base, 100 + fold_index)
                         try:
-                            (
-                                fold_paths,
-                                fold_bb_enabled,
-                                fold_bb_sigma,
-                                fold_bb_log_paths,
-                                fold_bb_uniform_tp,
-                                fold_bb_uniform_sl,
-                            ) = _simulate_paths_for_seed_range(
-                                seed_base=offset_barrier_seed(
-                                    request_seed_base,
-                                    100 + fold_index,
-                                ),
+                            training_prices = _model_prices(
+                                calibration_frame.iloc[:entry_index + 1], denoise_applied,
+                            )
+                            fold_pairs = _build_grid(
+                                training_prices,
+                                bar_times[:entry_index + 1] if bar_times is not None else None,
+                                set(),
+                            )
+                            fold_sample = _simulate_paths_for_seed_range(
+                                seed_base=fold_seed,
                                 seed_count=1,
                                 history_prices=training_prices,
                                 sims_override=oos_sims_val,
@@ -4514,16 +4505,11 @@ def forecast_barrier_optimize(  # noqa: C901
                         except (ValueError, RuntimeError, np.linalg.LinAlgError):
                             continue
                         fold_rows = _evaluate(
-                            walk_forward_pairs,
-                            fold_paths,
-                            fold_bb_enabled,
-                            fold_bb_sigma,
-                            fold_bb_log_paths,
-                            fold_bb_uniform_tp,
-                            fold_bb_uniform_sl,
+                            fold_pairs,
+                            *fold_sample,
                             count_invalid=False,
                             training=training_prices,
-                            scenario_seed=offset_barrier_seed(request_seed_base, 100 + fold_index),
+                            scenario_seed=fold_seed,
                         )
                         fold_rows = [row for row in fold_rows if _candidate_passes_threshold_filters(
                             row, cost_per_trade=cost_per_trade, tradable_only_val=viable_only_val or tradable_only_val,
@@ -4533,43 +4519,20 @@ def forecast_barrier_optimize(  # noqa: C901
                             continue
                         _sort_candidate_results(fold_rows, objective_val)
                         fold_best = fold_rows[0]
-                        entry_price_actual = float(prices[entry_index])
-                        future_actual = np.asarray(
-                            prices[entry_index + 1:entry_index + 1 + horizon_val],
-                            dtype=float,
+                        realized = _observed_pair_result(
+                            calibration_frame, entry_index, horizon_val,
+                            (float(fold_best['tp']), float(fold_best['sl'])),
+                            context=eval_context,
                         )
-                        if future_actual.size != horizon_val or entry_price_actual <= 0.0:
+                        if realized is None:
                             continue
-                        actual_path = (
-                            future_actual / entry_price_actual * float(simulation_reference_price)
-                        )[None, :]
-                        actual_rows = _evaluate(
-                            [(float(fold_best['tp']), float(fold_best['sl']))],
-                            actual_path,
-                            False,
-                            0.0,
-                            None,
-                            None,
-                            None,
-                            count_invalid=False,
-                            fixed_outcome=True,
-                        )
-                        if not actual_rows:
-                            continue
-                        actual_row = actual_rows[0]
                         fold_results.append({
                             "entry_index": int(entry_index),
                             "training_bars": int(entry_index + 1),
                             "tp": float(fold_best['tp']),
                             "sl": float(fold_best['sl']),
-                            "selection_objective": fold_best.get(objective_val),
-                            "realized_ev": actual_row.get('ev'),
-                            "realized_outcome": (
-                                "tp" if actual_row.get('prob_tp_first') == 1.0
-                                else "sl" if actual_row.get('prob_sl_first') == 1.0
-                                else "unresolved"
-                            ),
-                            "realized_no_hit": actual_row.get('prob_no_hit'),
+                            "selection_objective": fold_best.get(ranked_metric),
+                            **realized,
                         })
                     if fold_results:
                         realized_values = np.asarray(
@@ -4585,9 +4548,17 @@ def forecast_barrier_optimize(  # noqa: C901
                             "holdout_bars": int(oos_holdout_bars_val),
                             "n_sims_per_fold": int(oos_sims_val),
                             "mean_realized_ev": float(np.mean(realized_values)),
+                            "realized_ev_se": (
+                                float(np.std(realized_values, ddof=1) / np.sqrt(realized_values.size))
+                                if realized_values.size > 1 else None
+                            ),
                             "positive_fold_rate": float(np.mean(realized_values > 0.0)),
                             "candidate_space": "request_grid_without_refinement",
-                            "path_basis": "historical_close_only",
+                            "path_basis": (
+                                "historical_ohlc"
+                                if all(row["path_basis"] == "historical_ohlc" for row in fold_results)
+                                else "historical_close_only"
+                            ),
                             "folds": fold_results,
                         }
                     else:
@@ -4601,7 +4572,7 @@ def forecast_barrier_optimize(  # noqa: C901
                         "error": "Insufficient history for the requested holdout and horizon.",
                     }
 
-            if enable_sensitivity_analysis_val and sensitivity_params_requested:
+            if individual_checks["sensitivity_analysis"] and sensitivity_params_requested:
                 base_result = {"best": best}
                 sensitivity_results: Dict[str, Any] = {}
 
@@ -4743,11 +4714,12 @@ def forecast_barrier_optimize(  # noqa: C901
             if not joint:
                 out["warnings"] = [*(out.get("warnings") or []), BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING]
         out["trading_costs"] = dict(trading_costs_payload)
-        if best and len(base_gbm) == 2:
-            out["analytic_reference"] = reference_check(
-                best, simulation_reference_price, base_gbm["mu"], base_gbm["sigma"], horizon_val,
-            )
-            out["calibration"] = {"per_bar": base_gbm, "returns": len(prices) - 1}
+        if best:
+            out["calibration"] = {"per_bar": base_calibration, "returns": len(prices) - 1}
+            if "sigma" in base_calibration:
+                out["analytic_reference"] = reference_check(
+                    best, simulation_reference_price, base_calibration["mu"], base_calibration["sigma"], horizon_val,
+                )
         if entry is not None:
             out["entry"] = entry
             out["analysis_mode"] = "conditional_on_assumed_fill"
@@ -4755,11 +4727,8 @@ def forecast_barrier_optimize(  # noqa: C901
                 out.update(entry_report(pending, best))
                 if best:
                     out["ev_per_order"] = best["ev"] * pending["prob_fill"]
-        expansion = float(params_dict.get("boundary_expansion", 0))
-        if not 0 <= expansion <= 0.5:
-            return {"error": "boundary_expansion must be between 0 and 0.5."}
         if best and base_candidates:
-            flags, probes = boundary_check(best, base_candidates, expansion)
+            flags, probes = boundary_check(best, base_candidates, boundary_expansion_val)
             if probes and grid_style_val != "ratio":
                 probe_rows = _evaluate(
                     [(t, s) for t, s in probes if min(t, s) >= min_barrier_distance],

@@ -6,7 +6,7 @@ This module provides two primary helpers:
   and simulate regime-switching returns forward.
 - simulate_garch_mc: Fit a GARCH(1,1) model (requires 'arch' package) and simulate.
 - simulate_bootstrap_mc: Circular block bootstrap from historical returns.
-- simulate_heston_mc: Heston stochastic volatility simulation (Euler).
+- simulate_heston_mc: Heston stochastic volatility simulation.
 - simulate_jump_diffusion_mc: Merton-style jump diffusion simulation.
 
 This module relies on numpy/pandas plus sklearn (GaussianMixture), hmmlearn
@@ -15,11 +15,13 @@ This module relies on numpy/pandas plus sklearn (GaussianMixture), hmmlearn
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
+from scipy.special import gammaincinv, ndtr
 from sklearn.mixture import GaussianMixture
 
 try:
@@ -55,6 +57,18 @@ def _load_circular_block_bootstrap():
     except ImportError as ex:
         raise RuntimeError("simulate_bootstrap_mc requires the 'arch' package.") from ex
     return CircularBlockBootstrap
+
+
+def _dependence_block_length(rets: np.ndarray) -> int:
+    """Politis-White block length: long enough for the serial dependence, no longer.
+
+    Longer blocks replay chance runs from the history, which then look like an edge.
+    """
+    from arch.bootstrap import optimal_block_length
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        length = float(optimal_block_length(rets)["circular"].iloc[0])
+    return max(1, round(length)) if math.isfinite(length) else 1
 
 
 def _normalize_probability_vector(
@@ -125,8 +139,33 @@ def _prepare_simulation_history(prices: np.ndarray, method: str) -> tuple[np.nda
     )
 
 
-def _reconstruct_price_paths(last_price: float, return_paths: np.ndarray) -> np.ndarray:
-    return float(last_price) * np.exp(np.cumsum(np.asarray(return_paths, dtype=float), axis=1))
+def _growth_correction(price_paths: np.ndarray, start: float, price_drift: float) -> np.ndarray:
+    """Log factor per bar that makes the average price grow by ``price_drift`` per bar.
+
+    Applying it is known as empirical martingale simulation (Duan and Simonato, 1998).
+    Paths keep their volatility and tails, but lose any trend that the simulator, or a
+    limited number of draws, created by itself. Standard errors that treat paths as
+    independent are then slightly too large, never too small.
+    """
+    bars = np.arange(1, price_paths.shape[1] + 1)
+    return price_drift * bars - np.log(price_paths.mean(axis=0) / start)
+
+
+def with_price_drift(price_paths: np.ndarray, start: float, price_drift: float) -> np.ndarray:
+    """Rescale simulated prices so that their average grows by ``price_drift`` per bar."""
+    return price_paths * np.exp(_growth_correction(price_paths, start, price_drift))
+
+
+def _simulated_paths(
+    last_price: float, return_paths: np.ndarray, price_drift: Optional[float],
+) -> Dict[str, np.ndarray]:
+    """Turn log returns into the paths a simulator reports, with a given trend if any."""
+    price_paths = float(last_price) * np.exp(np.cumsum(return_paths, axis=1))
+    if price_drift is not None:
+        correction = _growth_correction(price_paths, last_price, price_drift)
+        price_paths = price_paths * np.exp(correction)
+        return_paths = return_paths + np.diff(correction, prepend=0.0)
+    return {'price_paths': price_paths, 'return_paths': return_paths}
 
 
 def _gaussian_mixture_init_kwargs(x: np.ndarray, n_states: int) -> Dict[str, np.ndarray | str]:
@@ -435,6 +474,7 @@ def simulate_hmm_mc(
     n_states: int = 2,
     n_sims: int = 500,
     seed: Optional[int] = 42,
+    price_drift: Optional[float] = None,
 ) -> Dict[str, HmmSimulationValue]:
     """Fit a regime model to log-returns and simulate future price paths.
 
@@ -475,12 +515,8 @@ def simulate_hmm_mc(
         if n_k > 0:
             ret_paths[idx] = rng.normal(loc=mu[k], scale=max(sigma[k], 1e-12), size=n_k)
 
-    # Build price paths from last observed price
-    price_paths = _reconstruct_price_paths(last_price, ret_paths)
-
     return {
-        'price_paths': price_paths,
-        'return_paths': ret_paths,
+        **_simulated_paths(last_price, ret_paths, price_drift),
         'state_paths': states,
         'mu': mu,
         'sigma': sigma,
@@ -500,10 +536,13 @@ def simulate_gbm_mc(
     antithetic: bool = True,
     mu: Optional[float] = None,
     sigma: Optional[float] = None,
+    price_drift: Optional[float] = None,
 ) -> Dict[str, np.ndarray]:
     """Calibrate GBM from historical log-returns and simulate forward paths.
 
     Returns dict with keys 'price_paths', 'return_paths', 'mu', and 'sigma'.
+    ``price_drift`` sets the growth of the average price per bar exactly, which removes
+    the sampling noise that otherwise shifts every path-based profit estimate.
     """
     rng = np.random.RandomState(seed)
     _, rets, last_price = _prepare_simulation_history(prices, "gbm")
@@ -527,10 +566,8 @@ def simulate_gbm_mc(
         )[:sims_i]
     else:
         ret_paths = rng.normal(loc=mu, scale=sigma, size=(sims_i, horizon_i))
-    price_paths = _reconstruct_price_paths(last_price, ret_paths)
     out: Dict[str, np.ndarray] = {
-        'price_paths': price_paths,
-        'return_paths': ret_paths,
+        **_simulated_paths(last_price, ret_paths, price_drift),
         'mu': float(mu),
         'sigma': float(sigma),
     }
@@ -577,6 +614,73 @@ def _annual_heston_to_per_bar(
     return converted
 
 
+def _variance_dynamics(rets: np.ndarray) -> Tuple[float, float, float]:
+    """Estimate how variance moves, relative to its historical average.
+
+    Returns the per-bar persistence, the long-run variance of variance, and the
+    variance expected for the next bar.
+
+    Squared returns are mostly noise around the variance that produced them.
+    Treating their swings as variance moves gave simulations up to four times the
+    historical variance, so a GARCH(1,1) fit separates the two. Without ``arch``,
+    or with little history, their autocorrelations give a rougher separation.
+    """
+    average = float(np.var(rets, ddof=1))
+    if not average > 0.0:
+        return 0.5, 0.0, 1.0
+    scaled = (rets - rets.mean()) / math.sqrt(average)
+    try:
+        from arch import arch_model
+    except ImportError:
+        arch_model = None
+    if arch_model is not None and scaled.size >= 100:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fit = arch_model(scaled, mean="Zero", p=1, q=1, rescale=False).fit(
+                disp="off", show_warning=False,
+            )
+            latest = float(fit.forecast(horizon=1, reindex=False).variance.to_numpy()[-1, 0])
+        alpha = float(fit.params["alpha[1]"])
+        persistence = float(np.clip(alpha + fit.params["beta[1]"], 0.05, 0.995))
+        kurtosis = float(np.mean((scaled / np.asarray(fit.conditional_volatility)) ** 4))
+        shock = alpha**2 * max(kurtosis - 1.0, 0.0)
+        room = 1.0 - persistence**2 - shock
+        spread = min(shock / room, 1.0) if room > 0.0 else 1.0
+        return persistence, spread, latest
+
+    latest = float(np.var(rets[-50:], ddof=1)) / average
+    excess = scaled**2 - np.mean(scaled**2)
+    lags = min(20, excess.size // 10)
+    noise = float(np.mean(excess**2))
+    if lags < 2 or noise <= 0.0:
+        return 0.5, 0.0, latest
+    acov = np.array([excess[:-lag] @ excess[lag:] for lag in range(1, lags + 1)]) / excess.size
+    if acov.sum() < 2.0 * math.sqrt(lags / excess.size) * noise:
+        return 0.5, 0.0, latest  # no clustering beyond chance
+    persistence = float(np.clip(acov[1:] @ acov[:-1] / (acov[:-1] @ acov[:-1]), 0.05, 0.995))
+    decay = persistence ** np.arange(1, lags + 1)
+    return persistence, float(np.clip(acov @ decay / (decay @ decay), 0.0, 1.0)), latest
+
+
+def _next_heston_variance(
+    variance: np.ndarray, shock: np.ndarray, *, kappa: float, theta: float, xi: float, dt: float,
+) -> np.ndarray:
+    """Draw the next variance from standard normal shocks.
+
+    Clipping a negative Euler step at zero raises the average variance. Wherever a
+    step could turn negative, the shock instead selects a quantile of the gamma
+    distribution with the same mean and variance, which is what the exact process
+    resembles there.
+    """
+    mean = theta + (variance - theta) * math.exp(-kappa * dt)
+    spread = xi * np.sqrt(variance * dt)
+    following = np.maximum(mean + spread * shock, 0.0)
+    near_zero = (mean < 5.0 * spread) & (mean > 0.0)
+    scale = spread[near_zero] ** 2 / mean[near_zero]
+    following[near_zero] = scale * gammaincinv(mean[near_zero] / scale, ndtr(shock[near_zero]))
+    return following
+
+
 def simulate_heston_mc(
     prices: np.ndarray,
     horizon: int,
@@ -589,14 +693,20 @@ def simulate_heston_mc(
     v0: Optional[float] = None,
     dt: float = 1.0,
     bars_per_year: Optional[float] = None,
+    price_drift: Optional[float] = None,
 ) -> Dict[str, np.ndarray]:
-    """Simulate a Heston stochastic volatility model using Euler discretization."""
+    """Simulate a Heston stochastic volatility model.
+
+    Parameters that are not supplied are calibrated so that simulated paths keep
+    the historical average variance, start from the latest variance, and cluster
+    like the observed returns.
+    """
     rng = np.random.RandomState(seed)
     _, rets, last_price = _prepare_simulation_history(prices, "heston")
 
     mu_log = float(np.mean(rets))
     ret_var = float(np.var(rets, ddof=1))
-    ret_var = max(ret_var, 1e-10)
+    persistence, variance_spread, latest_variance = _variance_dynamics(rets)
 
     annual_overrides = _annual_heston_to_per_bar(
         kappa=kappa,
@@ -610,39 +720,17 @@ def simulate_heston_mc(
         if annual_overrides is not None and "theta" in annual_overrides
         else float(theta) if theta is not None else ret_var
     )
-    mu_price = float(mu_log + 0.5 * theta_val)
+    mu_price = float(mu_log + 0.5 * theta_val) if price_drift is None else float(price_drift)
     v0_val = (
         float(annual_overrides["v0"])
         if annual_overrides is not None and "v0" in annual_overrides
-        else float(v0) if v0 is not None else float(np.var(rets[-50:], ddof=1) if rets.size >= 50 else ret_var)
+        else float(v0) if v0 is not None else latest_variance * ret_var
     )
-    rv = np.clip(rets * rets, 1e-12, None)
-    kappa_emp = 2.0
-    if rv.size >= 3:
-        x_prev = rv[:-1]
-        x_next = rv[1:]
-        sx = float(np.std(x_prev))
-        sy = float(np.std(x_next))
-        if sx > 0.0 and sy > 0.0:
-            phi = float(np.corrcoef(x_prev, x_next)[0, 1])
-            if np.isfinite(phi):
-                phi = float(np.clip(phi, 1e-4, 0.9999))
-                kappa_emp = float(max(1e-6, -np.log(phi) / max(float(dt), 1e-12)))
-
-    xi_emp = max(1e-6, 0.5 * np.sqrt(theta_val))
-    if rv.size >= 4:
-        d_rv = np.diff(rv)
-        if d_rv.size >= 2:
-            d_std = float(np.std(d_rv, ddof=1))
-        else:
-            d_std = float(np.std(d_rv))
-        if np.isfinite(d_std):
-            xi_emp = float(np.clip(d_std / max(np.sqrt(theta_val), 1e-8), 1e-6, 3.0))
 
     rho_emp = -0.3
     if rets.size >= 20:
         r_prev = rets[:-1]
-        rv_next = rv[1:]
+        rv_next = rets[1:] ** 2
         sr = float(np.std(r_prev))
         sv = float(np.std(rv_next))
         if sr > 0.0 and sv > 0.0:
@@ -653,25 +741,24 @@ def simulate_heston_mc(
     kappa_val = (
         float(annual_overrides["kappa"])
         if annual_overrides is not None and "kappa" in annual_overrides
-        else float(kappa) if kappa is not None else kappa_emp
+        else float(kappa) if kappa is not None else -math.log(persistence) / float(dt)
     )
+    kappa_val = float(max(1e-6, kappa_val))
     xi_val = (
         float(annual_overrides["xi"])
         if annual_overrides is not None and "xi" in annual_overrides
-        else float(xi) if xi is not None else xi_emp
+        else float(xi) if xi is not None
+        # The volatility of variance that sustains the observed spread at this reversion speed.
+        else math.sqrt(-variance_spread * theta_val * math.expm1(-2.0 * kappa_val * dt) / dt)
     )
     rho_val = float(rho) if rho is not None else rho_emp
-    kappa_val = float(max(1e-6, kappa_val))
-    # Empirical estimates already have a floor. Explicit per-bar values can be much smaller.
     xi_val = float(max(0.0, xi_val))
     rho_val = float(np.clip(rho_val, -0.99, 0.99))
 
-    price_paths = np.zeros((int(n_sims), int(horizon)), dtype=float)
-    ret_paths = np.zeros_like(price_paths, dtype=float)
-    vol_paths = np.zeros_like(price_paths, dtype=float)
+    ret_paths = np.zeros((int(n_sims), int(horizon)), dtype=float)
+    vol_paths = np.zeros_like(ret_paths)
 
-    cur = np.full(int(n_sims), last_price, dtype=float)
-    v = np.full(int(n_sims), max(v0_val, 1e-10), dtype=float)
+    v = np.full(int(n_sims), max(v0_val, 0.0), dtype=float)
     sqrt_dt = float(np.sqrt(dt))
 
     for t in range(int(horizon)):
@@ -679,23 +766,17 @@ def simulate_heston_mc(
         z2 = rng.normal(size=int(n_sims))
         z2 = rho_val * z1 + np.sqrt(max(1.0 - rho_val * rho_val, 0.0)) * z2
 
-        v_pos = np.clip(v, 0.0, None)
-        dv = kappa_val * (theta_val - v_pos) * dt + xi_val * np.sqrt(v_pos) * sqrt_dt * z2
-        v = np.clip(v_pos + dv, 1e-10, None)
-
-        ret = (mu_price - 0.5 * v_pos) * dt + np.sqrt(v_pos) * sqrt_dt * z1
-        cur = cur * np.exp(ret)
+        ret = (mu_price - 0.5 * v) * dt + np.sqrt(v) * sqrt_dt * z1
+        v = _next_heston_variance(v, z2, kappa=kappa_val, theta=theta_val, xi=xi_val, dt=float(dt))
 
         ret_paths[:, t] = ret
-        price_paths[:, t] = cur
         vol_paths[:, t] = v
 
     return {
-        'price_paths': price_paths,
-        'return_paths': ret_paths,
+        **_simulated_paths(last_price, ret_paths, price_drift),
         'vol_paths': vol_paths,
         'params': {
-            'mu': mu_log,
+            'mu': mu_price - 0.5 * theta_val,
             'price_drift': mu_price,
             'kappa': kappa_val,
             'theta': theta_val,
@@ -726,6 +807,7 @@ def simulate_jump_diffusion_mc(
     jump_sigma: Optional[float] = None,
     jump_threshold: float = 3.0,
     dt: float = 1.0,
+    price_drift: Optional[float] = None,
 ) -> Dict[str, np.ndarray]:
     """Simulate a Merton jump-diffusion model."""
     rng = np.random.RandomState(seed)
@@ -764,24 +846,17 @@ def simulate_jump_diffusion_mc(
     jump_log_mean = lambda_val * mu_j
     drift = mu - jump_log_mean
 
-    price_paths = np.zeros((int(n_sims), int(horizon)), dtype=float)
-    ret_paths = np.zeros_like(price_paths, dtype=float)
-
-    cur = np.full(int(n_sims), last_price, dtype=float)
+    ret_paths = np.zeros((int(n_sims), int(horizon)), dtype=float)
     sqrt_dt = float(np.sqrt(dt))
 
     for t in range(int(horizon)):
         z = rng.normal(size=int(n_sims))
         n_j = rng.poisson(lam=lambda_val * dt, size=int(n_sims))
         jump = mu_j * n_j + sigma_j * np.sqrt(n_j.astype(float)) * rng.normal(size=int(n_sims))
-        ret = drift * dt + sigma * sqrt_dt * z + jump
-        cur = cur * np.exp(ret)
-        ret_paths[:, t] = ret
-        price_paths[:, t] = cur
+        ret_paths[:, t] = drift * dt + sigma * sqrt_dt * z + jump
 
     return {
-        'price_paths': price_paths,
-        'return_paths': ret_paths,
+        **_simulated_paths(last_price, ret_paths, price_drift),
         'params': {
             'mu': mu,
             'sigma': sigma,
@@ -804,6 +879,7 @@ def simulate_garch_mc(
     seed: Optional[int] = 42,
     p_order: int = 1,
     q_order: int = 1,
+    price_drift: Optional[float] = None,
 ) -> Dict[str, np.ndarray]:
     """Fit GARCH(p,q) model and simulate forward paths.
     
@@ -859,12 +935,8 @@ def simulate_garch_mc(
     # Unscale
     sim_rets = sim_rets_scaled / scale
     
-    # Reconstruct prices
-    price_paths = _reconstruct_price_paths(last_price, sim_rets)
-    
     return {
-        'price_paths': price_paths,
-        'return_paths': sim_rets,
+        **_simulated_paths(last_price, sim_rets, price_drift),
         'model_summary': str(res.summary()),
     }
 
@@ -874,25 +946,24 @@ def simulate_bootstrap_mc(
     horizon: int,
     n_sims: int = 500,
     seed: Optional[int] = 42,
-    block_size: Optional[int] = None
+    block_size: Optional[int] = None,
+    price_drift: Optional[float] = None,
 ) -> Dict[str, np.ndarray]:
     """Circular Block Bootstrap simulation."""
     _, rets, last_price = _prepare_simulation_history(prices, "bootstrap")
     n = len(rets)
     
-    if block_size is None:
-        # Politis & White rule of thumb approx n^(1/3)
-        block_size = int(max(1, n ** (1.0/3.0)))
-    
-    block_size = max(1, int(block_size))
     CircularBlockBootstrap = _load_circular_block_bootstrap()
+    block_size = _dependence_block_length(rets) if block_size is None else max(1, int(block_size))
     bs = CircularBlockBootstrap(block_size, rets, seed=seed)
     horizon_i = int(horizon)
     sims_i = int(n_sims)
-    sampled_paths: list[np.ndarray] = []
-    for s_idx, boot in enumerate(bs.bootstrap(int(n_sims))):
-        if s_idx >= sims_i:
-            break
+    # A resample is a run of independent blocks as long as the history, so cutting
+    # it where blocks end gives many independent paths instead of one.
+    path_span = math.ceil(horizon_i / block_size) * block_size
+    paths_per_resample = max(1, n // path_span)
+    pieces: list[np.ndarray] = []
+    for boot in bs.bootstrap(math.ceil(sims_i / paths_per_resample)):
         sample = np.asarray(boot[0][0], dtype=float).reshape(-1)
         if sample.size < horizon_i:
             raise RuntimeError(
@@ -900,22 +971,12 @@ def simulate_bootstrap_mc(
                 f"({sample.size} < {horizon_i}); refusing to tile returns "
                 "without an explicit continuation policy."
             )
-        sampled_paths.append(sample[:horizon_i].astype(float, copy=False))
-    if not sampled_paths:
-        raise RuntimeError("Bootstrap simulation produced no return paths")
-    if len(sampled_paths) < sims_i:
-        rng = np.random.RandomState(seed)
-        existing = np.asarray(sampled_paths, dtype=float)
-        extra_idx = rng.choice(existing.shape[0], size=(sims_i - len(sampled_paths)), replace=True)
-        for idx in extra_idx.tolist():
-            sampled_paths.append(existing[int(idx)].copy())
-    sim_rets = np.asarray(sampled_paths[:sims_i], dtype=float)
+        rows = max(1, sample.size // path_span)
+        pieces.append(sample[:rows * path_span].reshape(rows, -1)[:, :horizon_i])
+    sim_rets = np.concatenate(pieces)[:sims_i]
 
-    price_paths = _reconstruct_price_paths(last_price, sim_rets)
-    
     return {
-        'price_paths': price_paths,
-        'return_paths': sim_rets,
+        **_simulated_paths(last_price, sim_rets, price_drift),
         'block_size': np.array(block_size) # store as array for consistency
     }
 

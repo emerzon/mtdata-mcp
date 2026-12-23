@@ -808,8 +808,9 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     barrier: ForecastBarrierSpec
     entry: Optional[BarrierEntry] = Field(None, description="Assumed fill or pending order with price, spread and expiry_bars.")
     params: Optional[Dict[str, Any]] = Field(None, description=(
-        "Simulation settings, e.g. seed, n_sims, calibration_windows, drift_mode, volatility_mode, "
-        "bridge_mode (independent, adaptive, joint) or selection_mode=walk_forward for auto."
+        "Simulation settings, e.g. seed, n_sims, calibration_windows, drift_mode (default shrunk), "
+        "volatility_mode (default adaptive), bridge_mode (default adaptive, or independent, joint) or "
+        "selection_mode=walk_forward for auto."
     ))
     denoise: DenoiseSpecInput = None
     mu: Optional[FiniteFloat] = Field(
@@ -1040,10 +1041,10 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
         description=(
             "Optimizer extras as JSON or k=v. Grid bounds: tp_min, tp_max, sl_min, "
             "sl_max (percent points when mode=pct, ticks when mode=ticks, pips "
-            "when mode=pips), plus tp_steps and sl_steps. Tick/pips-mode "
-            "fixed/ratio defaults convert the implicit 0.25/1.5/0.25/2.5 percent "
-            "(intraday) grid into that distance unit. ticks is the broker trade "
-            "tick/point, not FX pips. "
+            "when mode=pips), plus tp_steps and sl_steps. Without bounds, the "
+            "default grid scales to the symbol's volatility over the horizon. "
+            "Fixed/ratio grids default to 0.25/1.5/0.25/2.5 percent, converted "
+            "in tick/pips mode. ticks is the broker trade tick/point, not FX pips. "
             "Example: tp_min=20 tp_max=80 sl_min=20 sl_max=80."
         ),
     )
@@ -1058,7 +1059,13 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     min_ev: Optional[FiniteFloat] = None
     min_edge: Optional[FiniteFloat] = None
     min_kelly: Optional[FiniteFloat] = None
-    grid_style: Literal["fixed", "volatility", "ratio", "preset"] = "fixed"
+    grid_style: Literal["auto", "fixed", "volatility", "ratio", "preset"] = Field(
+        "auto",
+        description=(
+            "How TP/SL candidates are generated. auto uses fixed when params set "
+            "tp/sl bounds and volatility otherwise."
+        ),
+    )
     preset: Optional[str] = None
     search_profile: Literal["fast", "medium", "long", "robust"] = Field(
         "medium", description="Search intensity: fast, medium, long, or robust for scenario ranking and holdouts."

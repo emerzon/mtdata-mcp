@@ -119,7 +119,6 @@ def template_advanced(
     start = p.get('start')
     end = p.get('end')
     p['timeframe'] = tf
-    p.setdefault('barrier_method', 'hmm_mc')
     p.setdefault('search_profile', 'medium')
     p.setdefault('forecast_ci_alpha', 0.1)
     p.setdefault('patterns_mode', 'classic')

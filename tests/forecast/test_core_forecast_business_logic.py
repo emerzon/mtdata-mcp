@@ -6292,7 +6292,7 @@ def test_forecast_barrier_optimize_routes_profile_args(monkeypatch):
     assert out["fast_defaults_param"] is True
     assert out["search_profile"] == "long"
     assert called["params"]["fast_defaults"] is True
-    assert called["fast_defaults"] is False
+    assert "fast_defaults" not in called
     assert called["search_profile"] == "long"
 
 
@@ -6327,7 +6327,7 @@ def test_forecast_barrier_optimize_routes_statistical_robustness_args(monkeypatc
         )
     )
     assert out["ok"] is True
-    assert called["statistical_robustness"] is False
+    assert "statistical_robustness" not in called
     assert called["params"]["statistical_robustness"] is True
     assert called["params"]["target_ci_width"] == 0.02
     assert called["params"]["n_seeds_stability"] == 4
@@ -6362,7 +6362,8 @@ def test_forecast_barrier_optimize_routes_advanced_grid_params(monkeypatch):
 
     assert out["ok"] is True
     assert called["params"]["vol_sl_multiplier"] == 2.1
-    assert called["vol_sl_multiplier"] == 1.8
+    # Grid defaults live in the optimizer; a copy here could drift from them.
+    assert not {"tp_min", "sl_max", "vol_window", "vol_sl_multiplier", "vol_floor_ticks"} & set(called)
 
 
 def test_forecast_barrier_optimize_keeps_grid_default_path(monkeypatch):

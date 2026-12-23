@@ -99,7 +99,7 @@ class TestRobustGrid(_BarrierTestBase):
         result = forecast_barrier_optimize(
             "BTCUSD", horizon=6, as_of="2025-01-01", viable_only=False, min_prob_win=0.5,
             params={"seed": 32, "n_sims": 100, "tp_steps": 2, "sl_steps": 2,
-                    "tp_min": 1.1, "tp_max": 1.15, "sl_min": 0.5, "sl_max": 0.8,
+                    "tp_min": 1.1, "tp_max": 1.15, "sl_min": 0.5, "sl_max": 0.8, "drift_mode": "historical",
                     "statistical_robustness": True, "enable_oos_validation": True,
                     "target_ci_width": 0.2, "oos_folds": 2},
         )

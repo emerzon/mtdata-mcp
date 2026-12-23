@@ -51,20 +51,31 @@ BARRIER_PROB_METHODS: tuple[BarrierProbMethodLiteral, ...] = (
 BARRIER_COMMON_SIM_PARAM_KEYS = frozenset({
     "n_sims", "seed", "sims", "enable_stability_analysis", "calibration_windows", "stability_thresholds",
 })
-GBM_CALIBRATION_KEYS = frozenset({
-    "mu", "sigma", "drift_mode", "volatility_mode", "drift_shrinkage", "ewma_lambda",
-})
+# Every simulator accepts a drift assumption. The others model volatility
+# themselves, so only GBM takes it from outside.
+BARRIER_DRIFT_KEYS = frozenset({"mu", "drift_mode", "drift_shrinkage", "ewma_lambda"})
+GBM_VOLATILITY_KEYS = frozenset({"sigma", "volatility_mode"})
 BARRIER_METHOD_SIM_PARAM_KEYS = {
-    "mc_gbm": GBM_CALIBRATION_KEYS,
-    "mc_gbm_bb": GBM_CALIBRATION_KEYS | {"bridge_mode"},
-    "hmm_mc": frozenset({"n_states"}),
-    "garch": frozenset({"p", "q"}),
-    "bootstrap": frozenset({"block_size"}),
-    "heston": frozenset({"kappa", "rho", "theta", "v0", "xi"}),
-    "jump_diffusion": frozenset(
-        {"jump_lambda", "jump_mu", "jump_sigma", "jump_threshold", "lambda"}
-    ),
+    method: BARRIER_DRIFT_KEYS | keys
+    for method, keys in {
+        "mc_gbm": GBM_VOLATILITY_KEYS,
+        "mc_gbm_bb": GBM_VOLATILITY_KEYS | {"bridge_mode"},
+        "hmm_mc": {"n_states"},
+        "garch": {"p", "q"},
+        "bootstrap": {"block_size"},
+        "heston": {"kappa", "rho", "theta", "v0", "xi"},
+        "jump_diffusion": {"jump_lambda", "jump_mu", "jump_sigma", "jump_threshold", "lambda"},
+    }.items()
 }
+# Scored on forex, index, crypto and stock history from M5 to D1, the bridged GBM
+# was the most accurate simulator or level with the best one at every timeframe.
+AUTO_BARRIER_METHOD = "mc_gbm_bb"
+AUTO_BARRIER_REASON = "auto: most accurate simulator in historical tests"
+# In the same tests, averaging it with a changing-volatility model was as accurate.
+# Every larger combination was worse.
+DEFAULT_ENSEMBLE_METHODS = ("mc_gbm_bb", "heston")
+# Models compared when selection_mode=walk_forward or ensemble_agg=performance.
+AUTO_BARRIER_CANDIDATES = ("mc_gbm_bb", "bootstrap", "mc_gbm")
 
 BARRIER_SAMPLING_CI_METHODS = frozenset(
     {
@@ -81,21 +92,23 @@ BARRIER_SAMPLING_CI_METHODS = frozenset(
 BARRIER_SAMPLING_CI_METHOD = "simulation_sampling_interval"
 
 
+def _method_param_keys(method: str) -> set[str]:
+    # auto and ensemble may run models that ignore an outside volatility.
+    if method == "auto":
+        candidates = (BARRIER_METHOD_SIM_PARAM_KEYS[name] for name in AUTO_BARRIER_CANDIDATES)
+        return {"selection_mode"}.union(*candidates) - GBM_VOLATILITY_KEYS
+    if method == "ensemble":
+        return set().union(*BARRIER_METHOD_SIM_PARAM_KEYS.values()) - GBM_VOLATILITY_KEYS
+    return set(BARRIER_METHOD_SIM_PARAM_KEYS.get(method, ()))
+
+
 def barrier_simulation_param_keys(method: str) -> set[str]:
     """Return simulator parameter names accepted by one barrier method."""
-    if method == "auto":
-        method_keys = {"selection_mode"}.union(*BARRIER_METHOD_SIM_PARAM_KEYS.values()) - GBM_CALIBRATION_KEYS
-    else:
-        method_keys = set(BARRIER_METHOD_SIM_PARAM_KEYS.get(method, ()))
-    return set(BARRIER_COMMON_SIM_PARAM_KEYS) | method_keys
+    return set(BARRIER_COMMON_SIM_PARAM_KEYS) | _method_param_keys(method)
 
 
 def _barrier_param_rows(method: str) -> list[dict[str, str]]:
-    if method == "auto":
-        keys = {"selection_mode"}.union(*BARRIER_METHOD_SIM_PARAM_KEYS.values()) - GBM_CALIBRATION_KEYS
-    else:
-        keys = set(BARRIER_METHOD_SIM_PARAM_KEYS.get(method, ()))
-    return [{"name": key, "type": "any"} for key in sorted(keys)]
+    return [{"name": key, "type": "any"} for key in sorted(_method_param_keys(method))]
 
 
 def barrier_method_catalog_rows() -> list[dict[str, Any]]:
@@ -103,8 +116,8 @@ def barrier_method_catalog_rows() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     descriptions = {
         "auto": (
-            "Select closed_form for single_price barriers, otherwise a "
-            "simulation engine from history diagnostics."
+            "Select closed_form for single_price barriers, otherwise mc_gbm_bb. "
+            "selection_mode=walk_forward compares models on recent history first."
         ),
         "closed_form": (
             "Analytic GBM single-barrier hit probability. Requires "

@@ -72,7 +72,7 @@ def test_forecast_requests_reject_overlapping_rolling_windows(model) -> None:
     assert request.spacing == 1
 
 
-@pytest.mark.parametrize("grid_style", ["fixed", "volatility", "ratio"])
+@pytest.mark.parametrize("grid_style", ["auto", "fixed", "volatility", "ratio"])
 def test_barrier_optimize_request_rejects_preset_with_other_grid_styles(
     grid_style,
 ) -> None:

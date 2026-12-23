@@ -500,7 +500,7 @@ class TestBarrierOptimizationWithStats(_BarrierOptimizationPatchMixin, unittest.
             base = float(prices[-1])
             win_path = np.full((1, horizon), base * 1.01)
             loss_path = np.full((1, horizon), base * 0.99)
-            win_ratio = {42: 0.8, 43: 0.2}.get(int(seed), 0.5)
+            win_ratio = {42: 0.8, 43: 0.2}.get(int(seed), 0.55)
             win_count = max(1, min(n_sims - 1, int(round(n_sims * win_ratio))))
             loss_count = max(1, n_sims - win_count)
             paths = np.vstack(
@@ -557,7 +557,7 @@ class TestBarrierOptimizationWithStats(_BarrierOptimizationPatchMixin, unittest.
             if int(seed) == 42:
                 path = np.array([base * 1.003, base * 0.990])
             else:
-                path = np.array([base * 1.007, base * 1.007])
+                path = np.array([base * 1.0021, base * 1.0061])
             return {'price_paths': np.repeat(path[None, :], n_sims, axis=0)}
 
         with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc', side_effect=fake_sim):
@@ -643,7 +643,10 @@ class TestBarrierOptimizationWithStats(_BarrierOptimizationPatchMixin, unittest.
                 )
 
         self.assertTrue(result['success'])
-        self.assertAlmostEqual(float(captured['successes'][-1] / captured['trials'][-1]), 0.08, places=12)
+        # 40 targets first seen at a 0.6% gain, 60 timeouts at a 0.2% loss.
+        running_estimate = float(captured['successes'][-1] / captured['trials'][-1])
+        self.assertAlmostEqual(running_estimate, result['best']['ev'], places=12)
+        self.assertAlmostEqual(running_estimate, 0.12, places=9)
         self.assertEqual(int(captured['trials'][-1]), 100)
         conv = result['statistical_robustness']['convergence_diagnostic']
         self.assertEqual(conv['event'], 'selected_objective_ev')

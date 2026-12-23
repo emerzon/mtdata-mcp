@@ -1398,7 +1398,8 @@ def forecast_barrier_prob(
         - "heston": Heston stochastic-volatility Monte Carlo
         - "jump_diffusion": Merton jump-diffusion Monte Carlo
         - "closed_form": Analytical solution (faster, simpler assumptions)
-        - "auto": Auto-select a Monte Carlo engine
+        - "auto": mc_gbm_bb, or the best model on recent outcomes with
+          params.selection_mode=walk_forward
 
     direction : str, optional (default="long")
         Trade direction: "long" / "short"
@@ -1423,8 +1424,9 @@ def forecast_barrier_prob(
     params : dict, optional
         Monte Carlo controls such as seed and n_sims. If seed is omitted, a
         deterministic seed is derived from the request inputs and returned.
-        Compare trailing calibration_windows, or use bridge_mode=joint with
-        mc_gbm_bb for continuous first-exit ordering.
+        By default 10,000 paths keep a quarter of the historical drift; change
+        that with drift_mode. Compare trailing calibration_windows to see how
+        much the history length matters.
 
     entry : object, optional
         Research a hypothetical fill or a pending limit/stop. For a pending

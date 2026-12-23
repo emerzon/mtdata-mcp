@@ -32,7 +32,8 @@ def template_scalping(
         'tp_min': 2.0, 'tp_max': 15.0, 'tp_steps': 3,
         'sl_min': 4.0, 'sl_max': 30.0, 'sl_steps': 3,
         'top_k': 3,
-        'barrier_method': 'mc_gbm',
+        # Tight levels are often touched and left within a bar.
+        'barrier_method': 'mc_gbm_bb',
         'search_profile': 'fast',
         'fast_defaults': True,
         # Barrier optimization defaults

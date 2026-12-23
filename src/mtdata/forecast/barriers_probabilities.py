@@ -27,6 +27,7 @@ from ..utils.barriers import (
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .barrier_analytic import reference_check
 from .barrier_bridge import bridge_mode, joint_hits, uses_joint
+from .barrier_calibration import path_inputs
 from .barrier_constants import barrier_simulation_param_keys
 from .barrier_entries import BarrierEntry, assumed_quotes, entry_report, pending_paths
 from .barrier_outcomes import classify_hit_masks, evaluate_barrier_path_outcomes
@@ -38,7 +39,6 @@ from .barriers_shared import (
     BROWNIAN_BRIDGE_DUAL_BARRIER_MODEL,
     BROWNIAN_BRIDGE_DUAL_BARRIER_WARNING,
     _apply_barrier_freshness_contract,
-    _auto_barrier_method,
     _barrier_exit_quote_reference,
     _binomial_se,
     _binomial_wilson_95,
@@ -59,7 +59,6 @@ from .barriers_shared import (
 )
 from .common import annualization_context as _annualization_context
 from .common import fetch_history as _fetch_history
-from .common import log_returns_from_prices as _log_returns_from_prices
 from .common import resolve_forecast_symbol
 from .monte_carlo import gbm_single_barrier_upcross_prob as _gbm_upcross_prob
 from .monte_carlo import simulate_bootstrap_mc as _simulate_bootstrap_mc
@@ -179,7 +178,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             p,
             barrier_simulation_param_keys(method_key),
             subject=f"barrier params for method '{method_key}'"
-            + (" (GBM calibration requires mc_gbm or mc_gbm_bb)" if method_key == "auto" else ""),
+            + (" (volatility settings require mc_gbm or mc_gbm_bb)" if method_key == "auto" else ""),
         )
         if parameter_error is not None:
             return parameter_error
@@ -328,7 +327,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         # Simulate paths
         raw_sims = p.get('n_sims', p.get('sims', None))
         if raw_sims is None:
-            sims = 2000
+            sims = 10_000
         else:
             try:
                 sims = int(raw_sims)
@@ -343,8 +342,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             if p.get("selection_mode") == "walk_forward" and (expiry or denoise):
                 return {"error": "Walk-forward selection requires unfiltered history and immediate entry."}
             method_key, auto_reason, selection = select_auto(
-                df, fallback=_auto_barrier_method(symbol, timeframe, prices, horizon=horizon_val),
-                params=p, symbol=symbol, timeframe=timeframe, direction=direction_norm, horizon=horizon_val,
+                df, params=p, symbol=symbol, timeframe=timeframe, direction=direction_norm, horizon=horizon_val,
                 same_bar_policy=same_bar_policy_value, barrier={
                     "unit": "pct", "take_profit": 100 * abs(tp_price / simulation_reference_price - 1),
                     "stop_loss": 100 * abs(sl_price / simulation_reference_price - 1),
@@ -405,15 +403,14 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                     observed_times=df.get("time"),
                     observed_timeframe=timeframe,
                 )
-            from .barrier_calibration import gbm_inputs
-
-            calibration = gbm_inputs(
-                method_key if selection else method_requested, p, prices, symbol, timeframe, calibration_frame.get("time"),
+            calibration = path_inputs(
+                method_key, p, prices, symbol, timeframe, calibration_frame.get("time"),
+                horizon=horizon_val + expiry,
             )
             simulations = run_barrier_method_simulations(
                 method_key,
                 prices,
-                gbm_inputs=calibration,
+                path_inputs=calibration,
                 horizon=horizon_val + expiry,
                 antithetic=False if expiry else None,
                 n_sims=int(sims),
@@ -757,6 +754,7 @@ def forecast_barrier_closed_form(  # noqa: C901
             timeframe,
             symbol=symbol,
         )
+        raw_closes = df['close'].astype(float).to_numpy(copy=True)
         base_col = 'close'
         denoise_applied = False
         denoise_error: Optional[str] = None
@@ -780,7 +778,8 @@ def forecast_barrier_closed_form(  # noqa: C901
             except Exception as exc:
                 denoise_error = str(exc)
         prices = np.asarray(df[base_col].astype(float).to_numpy(), dtype=float)
-        prices = prices[np.isfinite(prices)]
+        usable = np.isfinite(prices)
+        prices = prices[usable]
         if prices.size < 5:
             return {"error": "Insufficient prices"}
         (
@@ -790,7 +789,7 @@ def forecast_barrier_closed_form(  # noqa: C901
             price_warning,
             price_error,
         ) = _resolve_reference_prices(
-            prices,
+            raw_closes,  # filters inform the estimates, not where price is now
             symbol=symbol,
             direction=direction_norm,
             use_live_price=not bool(as_of or start or end),
@@ -815,17 +814,16 @@ def forecast_barrier_closed_form(  # noqa: C901
             return {"error": unsupported_timeframe_seconds_error(timeframe)}
         T = float(int(horizon)) / float(bars_per_year_value)
         if mu is None or sigma is None:
-            with np.errstate(divide='ignore', invalid='ignore'):
-                r = _log_returns_from_prices(prices)
-            r = r[np.isfinite(r)]
-            if r.size < 5:
+            if prices.size < 6:
                 return {"error": "Insufficient returns for calibration"}
-            mu_hat = float(np.mean(r)) * float(bars_per_year_value)
-            sigma_hat = float(np.std(r, ddof=1)) * float(bars_per_year_value) ** 0.5
-            if mu is None:
-                mu = mu_hat
+            estimated = path_inputs(
+                "mc_gbm", {}, prices, symbol, timeframe,
+                df["time"].to_numpy()[usable] if "time" in df else None, horizon=int(horizon),
+            )
             if sigma is None:
-                sigma = sigma_hat
+                sigma = estimated["sigma"] * float(bars_per_year_value) ** 0.5
+            if mu is None:
+                mu = estimated["price_drift"] * float(bars_per_year_value) - 0.5 * float(sigma) ** 2
         log_drift = float(mu)
         sigma_val = float(sigma)
         if sigma_val <= 0:

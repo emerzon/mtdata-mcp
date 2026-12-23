@@ -21,14 +21,7 @@ def template_intraday(
         'patterns_mode': 'candlestick',
         'patterns_last_n_bars': 5,
         'mode': 'pct',
-        # Dynamic defaults for volatility grid
         'grid_style': 'volatility',
-        'vol_window': 250,
-        'vol_min_mult': 0.6,
-        'vol_max_mult': 2.2,
-        'vol_sl_multiplier': 1.7,
-        'vol_sl_steps': 9,
-        'vol_floor_pct': 0.2,
         # Risk/reward filter defaults
         'rr_min': 0.8,
         'rr_max': 2.0,

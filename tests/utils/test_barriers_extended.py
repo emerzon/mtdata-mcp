@@ -1,6 +1,6 @@
 """Tests for forecast barrier shared helpers beyond utils.barriers pure suite.
 
-Covers: _auto_barrier_method, _brownian_bridge_hits, crypto symbol hints,
+Covers: _brownian_bridge_hits, crypto symbol hints,
 and barrier grid preset constants. Pure logic – no MT5 calls.
 """
 
@@ -12,36 +12,9 @@ import pytest
 
 from mtdata.forecast.barriers_shared import (
     BARRIER_GRID_PRESETS,
-    _auto_barrier_method,
     _brownian_bridge_hits,
 )
 from mtdata.shared.symbols import is_probably_crypto_symbol
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-def _price_series(n: int, seed: int = 42, start: float = 100.0) -> np.ndarray:
-    rng = np.random.RandomState(seed)
-    return start + np.cumsum(rng.randn(n) * 0.5)
-
-
-def _jumpy_price_series(n: int, seed: int = 7) -> np.ndarray:
-    """Create a price series with heavy tails / jumps."""
-    rng = np.random.RandomState(seed)
-    rets = rng.standard_t(df=3, size=n) * 0.02
-    prices = 100.0 * np.exp(np.cumsum(rets))
-    return prices
-
-
-def _regime_switch_prices(n: int, seed: int = 10) -> np.ndarray:
-    """Low vol then high vol regime."""
-    rng = np.random.RandomState(seed)
-    half = n // 2
-    r1 = rng.randn(half) * 0.002
-    r2 = rng.randn(n - half) * 0.02
-    rets = np.concatenate([r1, r2])
-    return 100.0 * np.exp(np.cumsum(rets))
 
 
 # ===================================================================
@@ -63,89 +36,6 @@ class TestIsCryptoSymbol:
     )
     def test_crypto_symbol_matrix(self, symbol, expected):
         assert is_probably_crypto_symbol(symbol) is expected
-
-
-# ===================================================================
-# _auto_barrier_method
-# ===================================================================
-class TestAutoBarrierMethod:
-    def test_insufficient_history(self):
-        prices = np.array([100.0, 101.0, 99.0])
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method == "mc_gbm"
-        assert "insufficient" in reason
-
-    def test_insufficient_history_short_horizon(self):
-        prices = np.array([100.0, 101.0, 99.0])
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices, horizon=5)
-        assert method == "mc_gbm_bb"
-
-    def test_limited_history(self):
-        prices = _price_series(20, seed=1)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method == "mc_gbm"
-        assert "limited" in reason
-
-    def test_limited_history_short_horizon(self):
-        prices = _price_series(20, seed=1)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices, horizon=10)
-        assert method == "mc_gbm_bb"
-
-    def test_mild_tails_gbm(self):
-        prices = _price_series(500, seed=2)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method in ("mc_gbm", "mc_gbm_bb", "heston", "bootstrap")
-        assert "auto:" in reason
-
-    def test_mild_tails_bridge_short_horizon(self):
-        prices = _price_series(500, seed=2)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices, horizon=5)
-        assert "auto:" in reason
-
-    def test_heavy_tails_jump_diffusion(self):
-        prices = _jumpy_price_series(500, seed=3)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method in ("jump_diffusion", "heston", "bootstrap", "mc_gbm")
-
-    def test_crypto_jumpy(self):
-        prices = _jumpy_price_series(500, seed=4)
-        method, reason = _auto_barrier_method("BTCUSD", "M15", prices)
-        # M15 = 900 seconds, crypto symbol with jumps => jump_diffusion expected
-        assert method in ("jump_diffusion", "heston")
-
-    def test_regime_shift(self):
-        prices = _regime_switch_prices(500, seed=5)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method in ("hmm_mc", "heston", "mc_gbm", "mc_gbm_bb", "bootstrap", "jump_diffusion")
-
-    def test_insufficient_returns(self):
-        # Constant price => all returns zero => std=0 => insufficient finite returns
-        prices = np.full(15, 100.0)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert "mc_gbm" in method
-
-    def test_non_finite_prices_filtered(self):
-        prices = np.array([100.0, np.nan, 101.0, np.inf, 99.0, 100.5, 102.0, 98.0, 101.0, 100.0])
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method == "mc_gbm"
-
-    def test_very_long_normal_series(self):
-        prices = _price_series(600, seed=99)
-        method, reason = _auto_barrier_method("EURUSD", "H4", prices)
-        assert "auto:" in reason
-
-    def test_vol_clustering_heston(self):
-        """Construct a series with strong vol clustering."""
-        rng = np.random.RandomState(77)
-        n = 400
-        rets = np.zeros(n)
-        vol = 0.01
-        for i in range(n):
-            vol = 0.0001 + 0.85 * vol + 0.12 * rets[i - 1] ** 2 if i > 0 else 0.01
-            rets[i] = rng.randn() * np.sqrt(vol)
-        prices = 100.0 * np.exp(np.cumsum(rets))
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert method in ("heston", "garch", "jump_diffusion", "bootstrap", "mc_gbm", "mc_gbm_bb")
 
 
 # ===================================================================
@@ -234,32 +124,3 @@ class TestBarrierGridPresets:
             assert required.issubset(cfg.keys()), f"Preset {name} missing keys"
             assert cfg["tp_min"] < cfg["tp_max"]
             assert cfg["sl_steps"] > 0
-
-
-# ===================================================================
-# Additional edge cases for coverage depth
-# ===================================================================
-class TestAutoBarrierEdgeCases:
-    def test_five_returns_insufficient(self):
-        """Only 6 prices => 5 returns => limited history branch."""
-        prices = np.array([100, 101, 102, 100, 99, 101], dtype=float)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices)
-        assert "mc_gbm" in method
-
-    def test_skewed_returns_bootstrap(self):
-        """Long history with skewed returns."""
-        rng = np.random.RandomState(33)
-        rets = rng.exponential(0.01, size=500) - 0.005
-        prices = 100.0 * np.exp(np.cumsum(rets))
-        method, reason = _auto_barrier_method("EURUSD", "D1", prices)
-        assert method in ("bootstrap", "jump_diffusion", "heston", "mc_gbm", "mc_gbm_bb")
-
-    def test_horizon_none(self):
-        prices = _price_series(100, seed=8)
-        method, reason = _auto_barrier_method("EURUSD", "H1", prices, horizon=None)
-        assert "auto:" in reason
-
-    def test_timeframe_not_in_seconds_map(self):
-        prices = _price_series(100, seed=9)
-        method, reason = _auto_barrier_method("EURUSD", "UNKNOWN_TF", prices)
-        assert "auto:" in reason

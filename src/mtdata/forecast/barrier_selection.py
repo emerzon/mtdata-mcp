@@ -6,7 +6,12 @@ import numpy as np
 import pandas as pd
 
 from .barrier_backtest import volatility_regime, walk_forward
-from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS
+from .barrier_constants import (
+    AUTO_BARRIER_CANDIDATES,
+    AUTO_BARRIER_METHOD,
+    AUTO_BARRIER_REASON,
+    BARRIER_METHOD_SIM_PARAM_KEYS,
+)
 from .barrier_metrics import probability_scores
 from .requests import ForecastBarrierBacktestRequest
 
@@ -71,19 +76,20 @@ def compare_models(
 
 
 def select_auto(
-    frame: pd.DataFrame, *, fallback: tuple[str, str], params: dict[str, Any], **experiment: Any,
+    frame: pd.DataFrame, *, params: dict[str, Any], **experiment: Any,
 ) -> tuple[str, str, dict[str, Any] | None]:
+    """Model for ``method=auto``, the reason for it, and any walk-forward evidence."""
     mode = params.get("selection_mode", "heuristic")
     if mode == "heuristic":
-        return *fallback, None
+        return AUTO_BARRIER_METHOD, AUTO_BARRIER_REASON, None
     if mode != "walk_forward":
         raise ValueError("selection_mode must be heuristic or walk_forward.")
     evidence = compare_models(
-        frame, params=params, methods=["mc_gbm_bb", "bootstrap", "mc_gbm"], **experiment,
+        frame, params=params, methods=list(AUTO_BARRIER_CANDIDATES), **experiment,
     )
     if evidence.get("selected"):
         return evidence["selected"], "auto: lowest penalized walk-forward loss", evidence
-    return *fallback, evidence
+    return AUTO_BARRIER_METHOD, AUTO_BARRIER_REASON, evidence
 
 
 def performance_weights(evidence: dict[str, Any]) -> dict[str, float]:
