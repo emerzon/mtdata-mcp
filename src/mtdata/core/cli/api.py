@@ -1137,7 +1137,7 @@ def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
         ),
         choices=["squared_return", "abs_return", "log_r2"],
         default=None,
-        help="Volatility proxy when quantity=volatility.",
+        help="Volatility proxy when quantity=volatility (default: abs_return).",
     )
 
     group_uncertainty = cmd_parser.add_argument_group("Uncertainty")
@@ -1517,8 +1517,8 @@ _COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
         f"{CLI_PROGRAM} outliers_detect EURUSD --method zscore --threshold 3",
     ),
     "forecast_volatility_estimate": (
-        f"{CLI_PROGRAM} forecast_volatility_estimate EURUSD --method ewma",
-        f"{CLI_PROGRAM} forecast_volatility_estimate EURUSD --method rolling_std --horizon 8",
+        f"{CLI_PROGRAM} forecast_volatility_estimate EURUSD",
+        f"{CLI_PROGRAM} forecast_volatility_estimate EURUSD --method har_rv --horizon 24",
     ),
     "equity_profile": (
         f"{CLI_PROGRAM} equity_profile AAPL",

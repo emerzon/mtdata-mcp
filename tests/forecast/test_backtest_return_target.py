@@ -402,12 +402,16 @@ def test_backtest_har_rv_explicit_anchors_expose_bounded_fit_windows() -> None:
     def fetch_rates(
         _symbol,
         _mt5_timeframe,
-        _count,
+        count,
         *,
         timeframe,
+        end,
         **_kwargs,
     ):
-        return (m5, None) if timeframe == "M5" else (h1, None)
+        """Return the latest bars that were closed at ``end``, as the history loader does."""
+        frame, seconds = (m5, 300.0) if timeframe == "M5" else (h1, 3600.0)
+        cutoff = datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()
+        return frame[frame["time"] + seconds <= cutoff].iloc[-count:], None
 
     with patch(
         "mtdata.forecast.backtest._fetch_history",
@@ -445,24 +449,15 @@ def test_backtest_har_rv_explicit_anchors_expose_bounded_fit_windows() -> None:
         anchor_epoch = datetime.fromisoformat(
             detail["anchor"].replace("Z", "+00:00")
         ).timestamp()
-        cutoff_epoch = bar_close_epoch(anchor_epoch, "H1")
-        start_epoch = cutoff_epoch - 40 * 86400
+        last_bar = bar_close_epoch(anchor_epoch, "H1") - 300
         assert bool(detail["success"]) is True
-        assert detail["training_bars_used"] == 40 * 24 * 12
+        # Forty days of returns need one bar more.
+        assert detail["training_bars_used"] == 40 * 24 * 12 + 1
         assert detail["training_window"] == {
-            "start": _format_time_minimal(start_epoch),
-            "end": _format_time_minimal(cutoff_epoch - 300),
+            "start": _format_time_minimal(last_bar - 40 * 86400),
+            "end": _format_time_minimal(last_bar),
         }
-        params_used = detail["params_used"]
-        assert params_used["days"] == 40
-        assert params_used["days_semantics"] == (
-            "maximum_trailing_calendar_days"
-        )
-        assert params_used["history_cutoff_epoch"] == cutoff_epoch
-        assert params_used["history_start_bound_epoch"] == start_epoch
-        assert params_used["history_window_policy"] == (
-            "trailing_calendar_days_intersect_requested_start"
-        )
+        assert detail["params_used"]["days"] == 40
 
 
 def test_execute_entrypoint_preserves_har_rv_lookback_failure() -> None:

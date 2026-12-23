@@ -73,17 +73,14 @@ def test_documented_web_backtest_body_validates():
 
 
 def test_sample_ewma_parameters_are_supported():
-    from mtdata.forecast.volatility import _volatility_allowed_param_keys
-    from mtdata.shared.validators import unknown_mapping_keys_error
+    from mtdata.forecast.volatility_catalog import unknown_params_error
 
     text = _read("docs/SAMPLE-TRADE.md")
     row = next(line for line in text.splitlines() if "`method=ewma`" in line)
     match = re.search(r"`params=(\{.*?\})`", row)
     assert match is not None
     params = json.loads(match.group(1))
-    assert unknown_mapping_keys_error(
-        params, _volatility_allowed_param_keys("ewma"), subject="ewma params"
-    ) is None
+    assert unknown_params_error("ewma", params) is None
 
 
 def _sample_number(text: str, label: str) -> float:

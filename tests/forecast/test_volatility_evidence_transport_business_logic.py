@@ -206,8 +206,6 @@ def test_backtest_nonfull_output_omits_full_only_attestation(detail: str) -> Non
         "denoise_application": {"status": "applied"},
         "input_evidence": {"source": {"row_count": 60}},
         "fit_diagnostics": {"converged": True},
-        "daily_rv": [],
-        "daily_rv_quality": {"convergence": {"forecast_ready": True}},
     }
     with (
         patch(
@@ -235,22 +233,20 @@ def test_backtest_nonfull_output_omits_full_only_attestation(detail: str) -> Non
         "denoise_used",
         "denoise_application",
         "params_used",
-        "daily_rv",
-        "daily_rv_quality",
     ):
         assert key not in row
 
 
 def test_denoised_har_readiness_failure_preserves_full_attestation() -> None:
     full = _forecast_har(
-        15,
+        8,
         denoise={"method": "ema", "params": {"span": 5}},
     )
     assert full["success"] is False
-    assert full["error_code"] == "har_rv_insufficient_daily_rv"
+    assert full["error_code"] == "insufficient_history"
     assert full["denoise_used"]["method"] == "ema"
     assert full["denoise_application"]["status"] == "applied"
-    assert full["input_evidence"]["denoise_application"] == full["denoise_application"]
+    assert full["data_window"]["bars_used"] == 8 * 288
 
 
 def test_ewma_evidence_binds_the_exact_trailing_rows_and_return_pairs() -> None:
@@ -265,7 +261,7 @@ def test_ewma_evidence_binds_the_exact_trailing_rows_and_return_pairs() -> None:
             "H1",
             3,
             method="ewma",
-            params={"lookback": 20},
+            params={"lookback": 20, "time_of_day": False},
             end="2024-02-01T00:00:00Z",
             detail="full",
         )
@@ -286,26 +282,24 @@ def test_ewma_evidence_binds_the_exact_trailing_rows_and_return_pairs() -> None:
         domain="volatility_source_timestamps",
         context={**source_context, "fields": ["time"]},
     )
-    return_operation = (
-        "adjacent_rows_log_return_exactly_one_requested_timeframe_apart"
-    )
     assert evidence["returns"]["pair_sha256"] == volatility_array_sha256(
         np.column_stack((timestamps[:-1], timestamps[1:], returns)),
         domain="volatility_effective_return_pairs",
         context={
             "method": "ewma",
             "timeframe": "H1",
-            "operation": return_operation,
-            "timestamp_policy": ("exact_requested_timeframe_interval_only"),
+            "operation": "log_return_between_neighbouring_bars",
+            "timestamp_policy": "price_gaps_between_bars_included",
             "fields": ["previous_time", "current_time", "return"],
         },
     )
 
 
-@pytest.mark.parametrize("scale", [1e-200, 1e200, 1e307])
-def test_proxy_horizon_aggregation_is_stable_at_extreme_scales(scale):
+@pytest.mark.parametrize("size", [1e-200, 1e200, 1e307])
+def test_absurd_proxy_forecasts_are_never_presented_as_usable(size):
+    # The proxy has an average near one, so none of these can be a sensible forecast.
     model = MagicMock()
-    model.forecast.return_value = SimpleNamespace(forecast=[scale, scale], params_used={})
+    model.forecast.return_value = SimpleNamespace(forecast=[size, size], params_used={})
     with (
         patch.object(vol.ForecastRegistry, "get", return_value=model),
         patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(_h1_frame(100), None)),
@@ -313,12 +307,12 @@ def test_proxy_horizon_aggregation_is_stable_at_extreme_scales(scale):
         result = vol.forecast_volatility(
             "BTCUSD", "H1", 2, method="theta", proxy="abs_return", end="2024-02-01T00:00:00Z",
         )
-    if scale == 1e307:
+    if size > 1:
         assert result["error_code"] == "volatility_proxy_forecast_not_ready"
-        assert result["fit_diagnostics"]["error_stage"] == "proxy_forecast_aggregation"
+        assert result["fit_diagnostics"]["error_stage"] == "proxy_forecast_back_transform"
     else:
-        assert result["volatility_horizon"] / scale == pytest.approx(np.sqrt(np.pi))
-        assert result.get("trust_level") != "unusable"
+        assert result["volatility_horizon"] == 0
+        assert result["trust_level"] == "unusable"
 
 
 @pytest.mark.parametrize(
@@ -333,12 +327,13 @@ def test_proxy_horizon_aggregation_is_stable_at_extreme_scales(scale):
         np.asarray([0.1, 0.2j, 0.3]),
         np.ma.array([0.1, 0.2, 0.3], mask=[False, True, False]),
         [[0.1, 0.2], [0.3]],
-        _ArrayConversionFailure(),
+        pytest.param(_ArrayConversionFailure(), id="raises"),
     ],
 )
 def test_proxy_forecast_path_validation_fails_closed(
     forecast_path: object,
 ) -> None:
+    raises = isinstance(forecast_path, _ArrayConversionFailure)
     forecaster = MagicMock()
     forecaster.forecast.return_value = SimpleNamespace(
         forecast=forecast_path,
@@ -372,7 +367,8 @@ def test_proxy_forecast_path_validation_fails_closed(
     full = run("full")
     compact = run("compact")
     assert full["success"] is False
-    assert full["error_code"] == "volatility_proxy_forecast_not_ready"
+    assert full["error_code"] == f"volatility_proxy_forecast_{'error' if raises else 'not_ready'}"
+    assert ("array conversion failed" in full["error"]) is raises
     assert full["input_evidence"]["transformed_input"]["shape"] == [19]
     assert full["fit_diagnostics"]["forecast_ready"] is False
     for key in ("input_evidence", "fit_diagnostics", "params_used"):
@@ -384,7 +380,7 @@ def test_proxy_forecast_path_validation_fails_closed(
     [
         (
             {"method": "ema", "params": {"span": 5}, "keep_original": True},
-            ["high_dn", "low_dn"],
+            ["open_dn", "high_dn", "low_dn", "close_dn"],
             {"open_dn", "high_dn", "low_dn", "close_dn"},
         ),
         (
@@ -394,7 +390,7 @@ def test_proxy_forecast_path_validation_fails_closed(
                 "columns": ["close"],
                 "keep_original": True,
             },
-            ["high", "low"],
+            ["open", "high", "low", "close_dn"],
             {"close_dn"},
         ),
     ],

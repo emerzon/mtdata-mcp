@@ -34,6 +34,14 @@ from .tuning_contract import FitnessWeights, TuningMetricLiteral, TuningModeLite
 
 VOLATILITY_PROXY_VALUES = ("squared_return", "abs_return", "log_r2")
 VolatilityProxyLiteral = Literal["squared_return", "abs_return", "log_r2"]
+DEFAULT_VOLATILITY_PROXY = "abs_return"
+# General forecasters, which predict a proxy of volatility.
+VOLATILITY_PROXY_METHODS = ("arima", "sarima", "ets", "theta")
+VOLATILITY_METHODS = (
+    "adaptive", "ewma", "parkinson", "gk", "rs", "yang_zhang", "rolling_std", "realized_kernel", "har_rv",
+    "garch", "egarch", "gjr_garch", "garch_t", "egarch_t", "gjr_garch_t", "figarch",
+    *VOLATILITY_PROXY_METHODS, "ensemble",
+)
 
 MAX_FORECAST_HORIZON = 500
 MAX_BACKTEST_STEPS = 200
@@ -1158,19 +1166,20 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     timeframe: TimeframeLiteral = "H1"
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     method: str = Field(
-        "ewma",
+        "adaptive",
         description=(
-            "Volatility estimator (for example ewma, rolling_std, har_rv, "
-            "garch, arima, theta, or ensemble). Use forecast_list_methods "
-            "with detail=standard and search_term to inspect the full namespace."
+            "Volatility method. The default, adaptive, suits most uses and leaves "
+            "nothing to tune. Others include har_rv, garch, ewma, yang_zhang, arima "
+            "and ensemble. Use forecast_list_methods with detail=standard and "
+            "search_term to see them all."
         ),
     )
     proxy: Optional[VolatilityProxyLiteral] = Field(
         None,
         description=(
-            "Required for general methods (arima, sarima, ets, theta). "
-            "Choices: squared_return, abs_return, log_r2. Omit for direct "
-            "estimators such as ewma, har_rv, and garch."
+            "What the general methods (arima, sarima, ets, theta) predict: "
+            "abs_return (default), squared_return or log_r2. Omit for direct "
+            "estimators such as adaptive, har_rv, and garch."
         ),
     )
     params: Optional[Dict[str, Any]] = None
@@ -1178,10 +1187,10 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
         None,
         ge=1,
         description=(
-            "Historical bars to use. Mapped into the estimator where applicable "
-            "(for example EWMA lookback). Conflicts with params.lookback when "
-            "the two values disagree. HAR-RV rejects lookback; use params.days "
-            "and optionally params.rv_timeframe for its intraday fit window."
+            "Closed bars to use. By default at least 2,000, and at least four "
+            "weeks. Conflicts with params.lookback when the two values disagree. "
+            "HAR-RV rejects lookback; use params.days and optionally "
+            "params.rv_timeframe for its intraday fit window."
         ),
     )
     as_of: Optional[str] = None

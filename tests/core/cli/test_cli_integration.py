@@ -3904,7 +3904,7 @@ def test_help_search_indexes_reviewed_examples():
     ("command", "required_text", "forbidden_text"),
     [
         ("outliers_detect", "--method mad", "theta"),
-        ("forecast_volatility_estimate", "--method ewma", "theta"),
+        ("forecast_volatility_estimate", "--method har_rv", "theta"),
         ("equity_profile", "AAPL", "EURUSD"),
         ("news", "AAPL", "EURUSD"),
         ("options_chain", "AAPL", "EURUSD"),

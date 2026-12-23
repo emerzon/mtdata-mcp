@@ -10,11 +10,15 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import sys
 from datetime import datetime, timezone
 from typing import Any, Iterable, Sequence
 
 import numpy as np
 import pandas as pd
+
+from ..utils.coercion import exact_integer, finite_real
+from .forecast_validation import finite_forecast_array
 
 VOLATILITY_INPUT_EVIDENCE_SCHEMA_VERSION = 1
 VOLATILITY_DIGEST_ALGORITHM = "sha256"
@@ -430,3 +434,115 @@ def build_array_evidence(
         fields=fields,
         context=context,
     )
+
+
+def _status_code(value: Any) -> int | None:
+    try:
+        code = exact_integer(value)
+    except ValueError:
+        return None
+    return code if abs(code) <= sys.maxsize else None
+
+
+def _optimizer_report(result: Any) -> tuple[dict[str, Any], str | None]:
+    """Read how the ARCH optimizer ended, and why that is not good enough, if so."""
+    report = getattr(result, "optimization_result", None)
+    flag = _status_code(getattr(result, "convergence_flag", None))
+    status = _status_code(getattr(report, "status", None))
+    success = getattr(report, "success", None)
+    message = getattr(report, "message", None)
+    if isinstance(message, bytes):
+        message = message.decode("utf-8", errors="replace")
+    summary = {
+        "convergence_flag": flag,
+        "optimizer": {
+            "success": bool(success) if isinstance(success, (bool, np.bool_)) else None,
+            "status": status,
+            "message": message[:500] if isinstance(message, str) else None,
+            "iterations": _status_code(getattr(report, "nit", None)),
+            "objective": finite_real(getattr(report, "fun", None)),
+        },
+    }
+    if flag is None:
+        return summary, "GARCH convergence_flag is unavailable."
+    if flag != 0:
+        return summary, f"GARCH optimizer did not converge (convergence_flag={flag})."
+    if status not in (None, 0):
+        return summary, f"GARCH optimizer reported failure status={status}."
+    if success is None or summary["optimizer"]["success"] is True:
+        return summary, None
+    if summary["optimizer"]["success"] is None:
+        return summary, "GARCH optimizer success flag is invalid."
+    return summary, "GARCH optimizer reported success=false."
+
+
+def _fitted_coefficients(result: Any) -> tuple[list[dict[str, Any]], str | None]:
+    params = getattr(result, "params", None)
+    if isinstance(params, (pd.Series, dict)):
+        items = list(params.items())
+    elif isinstance(params, (tuple, list, np.ndarray)) and np.ndim(params) == 1:
+        items = [(f"parameter_{index}", value) for index, value in enumerate(params)]
+    else:
+        items = []
+    if not items:
+        return [], "GARCH fitted coefficients are unavailable."
+    rows = [{"name": str(name), "value": finite_real(value)} for name, value in items]
+    if any(row["value"] is None for row in rows):
+        return [], "GARCH fitted coefficients contain a non-finite or non-real value."
+    names = [row["name"] for row in rows]
+    if any(not name.strip() for name in names) or len(names) != len(set(names)):
+        return [], "GARCH fitted coefficient names are invalid."
+    return rows, None
+
+
+def garch_fit_diagnostics(
+    result: Any, path: Any, *, method: str, timeframe: str, fit_returns: int, scale: float, horizon: int,
+) -> tuple[dict[str, Any], np.ndarray | None, str | None]:
+    """Check a GARCH fit and its forecast before anything relies on them.
+
+    ``path`` holds the forecast variances of returns that were multiplied by ``scale``.
+    Returns the diagnostics, the variances in decimal returns, and the first problem.
+    """
+    summary, optimizer_problem = _optimizer_report(result)
+    coefficients, coefficient_problem = _fitted_coefficients(result)
+    context = {"method": method, "timeframe": timeframe}
+    diagnostics: dict[str, Any] = {
+        "converged": optimizer_problem is None,
+        **summary,
+        "fit_return_count": int(fit_returns),
+        "model_input_scale": float(scale),
+        "coefficients_finite": coefficient_problem is None,
+    }
+    if coefficients:
+        diagnostics["coefficients"] = coefficients
+        diagnostics["coefficient_evidence"] = build_array_evidence(
+            np.asarray([[row["value"] for row in coefficients]], dtype=float),
+            domain="volatility_garch_fitted_coefficients",
+            operation="ordered_arch_native_fitted_coefficients",
+            fields=[row["name"] for row in coefficients],
+            context=context,
+        )
+    shape = np.shape(path)
+    count = shape[0] if len(shape) == 1 else 0
+    variances = finite_forecast_array(path, (count,))
+    if variances is not None:
+        variances = variances / scale**2
+    usable = variances is not None and count == horizon and bool(np.all(variances > 0))
+    diagnostics.update(
+        expected_horizon=int(horizon), forecast_variance_path_count=int(count), forecast_variance_path_usable=usable,
+    )
+    if variances is not None and count:
+        diagnostics["forecast_variance_path"] = variances.tolist()
+        diagnostics["forecast_variance_path_evidence"] = build_array_evidence(
+            variances,
+            domain="volatility_garch_forecast_variance_path",
+            operation="arch_forecast_variance_divided_by_squared_input_scale",
+            fields=["forecast_variance_decimal_return_squared"],
+            context=context,
+        )
+    path_problem = None if usable else (
+        "GARCH forecast variance path must match the requested horizon and contain only finite positive values."
+    )
+    problem = coefficient_problem or path_problem or optimizer_problem
+    diagnostics["fit_ready"] = problem is None
+    return diagnostics, variances if usable else None, problem

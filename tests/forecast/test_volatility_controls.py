@@ -45,7 +45,7 @@ def test_volatility_lookback_cannot_be_truncated_away_at_any_entrypoint(nested):
     ("garch", "fit_bars", 99), ("garch", "fit_bars", 0), ("garch", "mean", "unknown"),
     ("garch", "p", False), ("egarch", "q", -1), ("gjr_garch", "o", 1.2),
     ("har_rv", "window_m", 5), ("har_rv", "window_w", 1), ("har_rv", "window_w", 2.2),
-    ("har_rv", "days", "30.000000000000001"), ("har_rv", "maximum_missing_bars_per_gap", True),
+    ("har_rv", "days", "30.000000000000001"),
 ])
 def test_estimator_controls_cannot_silently_change_the_fit(method, key, value):
     with patch.object(vol, "_ARCH_AVAILABLE", True), patch.object(vol, "_fetch_mt5_rates_guarded") as fetch:
@@ -63,18 +63,18 @@ def _history(count):
 
 
 @pytest.mark.parametrize("method", ["rolling_std", "realized_kernel"])
-@pytest.mark.parametrize("frame", [_history(20), _history(60).drop(index=56)])
-def test_rolling_estimate_requires_complete_latest_window(method, frame):
-    with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(frame, None)):
+def test_rolling_estimate_requires_complete_latest_window(method):
+    # Twenty bars have only nineteen returns.
+    with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(_history(20), None)):
         result = vol.forecast_volatility("TEST", method=method, params={"window": 20})
-    assert "error" in result
+    assert result["error_code"] == "insufficient_history"
     assert "volatility_horizon" not in result
 
 
 def test_nested_lookback_drives_the_same_fetch_as_top_level():
     with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(_history(200), None)) as fetch:
-        result = vol.forecast_volatility("TEST", method="rolling_std", params={"lookback": 150})
-        assert fetch.call_args.args[2] >= 150
+        result = vol.forecast_volatility("TEST", method="rolling_std", params={"lookback": 150, "window": 149})
+        assert fetch.call_args.args[2] == 150
         assert result["data_window"]["bars_used"] == 150
 
 
@@ -84,7 +84,7 @@ def test_rolling_standard_deviation_is_independent_of_outliers_before_the_window
     with patch.object(vol, "_fetch_mt5_rates_guarded", return_value=(frame, None)):
         result = vol.forecast_volatility("TEST", method="rolling_std", params={"window": 20})
     closes = frame.close.to_numpy()[-21:]
-    assert result["volatility_per_bar"] == pytest.approx(np.std(np.diff(closes) / closes[:-1]))
+    assert result["volatility_per_bar"] == pytest.approx(np.std(np.diff(np.log(closes)), ddof=1))
 
 
 @pytest.mark.parametrize("method", ["egarch", "egarch_t"])
@@ -98,4 +98,4 @@ def test_egarch_forecast_path(method, horizon):
     assert result.get("success"), result.get("error")
     assert 0 < result["volatility_horizon"] < np.inf
     if horizon > 1:
-        assert result["params_used"]["forecast_method"] == "simulation"
+        assert result["params_used"]["forecast_method"] == "bootstrap"

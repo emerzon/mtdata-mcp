@@ -127,8 +127,7 @@ def test_forecast_volatility_quantity_rejects_known_non_volatility_method(monkey
     monkeypatch.setattr(fv, "TIMEFRAME_MAP", {"H1": 1})
     monkeypatch.setattr(fv, "TIMEFRAME_SECONDS", {"H1": 3600})
     monkeypatch.setattr(
-        fv,
-        "_forecast_method_supports",
+        "mtdata.forecast.forecast_methods.get_method_supports",
         lambda method: {
             "price": True,
             "return": False,

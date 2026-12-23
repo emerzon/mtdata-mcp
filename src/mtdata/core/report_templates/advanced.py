@@ -172,7 +172,6 @@ def template_advanced(
             method='har_rv',
             start=start,
             end=end,
-            params={'rv_timeframe': 'M5', 'days': 150, 'window_w': 5, 'window_m': 22},
             denoise=denoise,
         )
         sigma = report_volatility_value(har, ('volatility_horizon', 'horizon_sigma_price'), horizon=horizon)

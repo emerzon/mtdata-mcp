@@ -1,0 +1,135 @@
+"""HAR-RV: a forecast for longer bars from the realized variance of short ones."""
+
+import math
+from datetime import datetime
+
+import numpy as np
+import pytest
+
+from mtdata.forecast import volatility as vol
+
+from ._helpers import DAY, PriceHistory
+
+
+@pytest.fixture(scope="module")
+def market():
+    return PriceHistory(100)
+
+
+@pytest.mark.parametrize(("timeframe", "short"), [("H1", "M5"), ("D1", "M5"), ("M5", "M5")])
+def test_short_bars_are_chosen_to_fit_the_timeframe(market, timeframe, short):
+    result = market.forecast(timeframe, 2, "har_rv")
+    assert result["params_used"]["rv_timeframe"] == short
+    assert result["timeframe"] == timeframe
+    # The forecast needs M5 bars, and the last bar of the requested timeframe.
+    assert {call["timeframe"] for call in market.calls} == {short, timeframe}
+    market.calls.clear()
+
+
+def test_one_minute_forecasts_use_one_minute_bars():
+    history = PriceHistory(40, seconds=60, size=1e-4)
+    assert history.forecast("M1", 5, "har_rv")["params_used"]["rv_timeframe"] == "M1"
+
+
+def test_answer_describes_the_short_bars_and_the_mix(market):
+    result = market.forecast("H1", 6, "har_rv")
+    used = result["params_used"]
+    assert (used["bars_per_day"], used["short_bars_ahead"]) == (288, 72)
+    assert list(used["average_weights"]) == [
+        "latest_12_bars", "latest_288_bars", "latest_1440_bars", "latest_6336_bars", "all_bars",
+    ]
+    assert sum(used["average_weights"].values()) == pytest.approx(1)
+    assert min(used["average_weights"].values()) >= 0
+    assert result["data_window"]["observed_timeframe"] == "M5"
+    assert result["forecast_window"]["timeframe"] == "H1"
+    assert result["forecast_window"]["bars"] == 6
+    evidence = result["input_evidence"]
+    assert evidence["timeframe"] == "M5"
+    assert evidence["returns"]["count"] == result["data_window"]["returns_used"]
+    assert evidence["transformed_input"]["shape"][1] == 6
+
+
+def test_days_limit_the_history(market):
+    for start in (None, "2024-01-05"):
+        result = market.forecast(horizon=2, method="har_rv", start=start, params={"days": 40})
+        assert result["data_window"]["returns_used"] == 40 * 288
+    # A wild start of the history must not matter once it is older than the window.
+    wild = PriceHistory(100, size=lambda times: np.where(times < times[-1] - 41 * DAY, 1e-2, 1e-3))
+    found = wild.forecast(horizon=2, method="har_rv", params={"days": 40})["volatility_per_bar"]
+    assert found == pytest.approx(1e-3 * math.sqrt(12), rel=0.2)
+
+
+def test_a_later_start_shortens_the_history(market):
+    result = market.forecast(horizon=2, method="har_rv", start="2024-02-15", params={"days": 90})
+    assert result["data_window"]["start"] == "2024-02-15T00:00Z"
+
+
+def test_bid_ask_bounce_does_not_inflate_the_forecast():
+    history = PriceHistory(100)
+    noise = np.random.default_rng(9).normal(0, 1e-3, len(history.frame))
+    history.frame["close"] *= np.exp(noise)
+    # Five-minute returns have three times the variance of the real moves, hourly ones 1.17 times.
+    found = history.usual_volatility("H1", 1, "har_rv", forecasts=6)
+    assert found == pytest.approx(math.sqrt(14e-6), rel=0.1)
+
+
+def test_too_few_days_are_explained():
+    result = PriceHistory(20).forecast(horizon=2, method="har_rv")
+    assert result["error_code"] == "insufficient_history"
+    assert result["details"]["returns_used"] < result["details"]["required_minimum_returns"]
+    assert "Use more days" in result["remediation"]
+    assert result["data_window"]["observed_timeframe"] == "M5"
+    compact = PriceHistory(20).forecast(horizon=2, method="har_rv", detail="compact")
+    assert "input_evidence" not in compact
+
+
+def test_the_forecast_starts_at_the_next_bar_even_if_the_last_minutes_had_no_trades(market):
+    history = PriceHistory(100)
+    history.frame = history.frame.iloc[:-5]  # the last hour ends with 25 minutes without a bar
+    window = history.forecast(horizon=2, method="har_rv")["forecast_window"]
+    assert window == {
+        **market.forecast(horizon=2, method="har_rv")["forecast_window"], "input_data_as_of": "2024-04-09T23:30Z",
+    }
+    assert (window["start"], window["forecast_start_gap_bars"]) == ("2024-04-10T00:00Z", 1.0)
+
+
+@pytest.mark.parametrize(("timeframe", "opened", "targets"), [
+    ("H1", "2024-04-09T23:00", ("2024-04-10T00:00Z", "2024-04-10T02:00Z")),
+    ("H4", "2024-04-09T21:00", ("2024-04-10T01:00Z", "2024-04-10T09:00Z")),
+])
+def test_the_forecast_follows_the_brokers_candle_grid(market, monkeypatch, timeframe, opened, targets):
+    # Many brokers start their days at 21:00 or 22:00 UTC, so four-hour bars don't start at midnight.
+    epoch = datetime.fromisoformat(opened + "+00:00").timestamp()
+    monkeypatch.setattr(vol, "_requested_timeframe_grid_anchor", lambda *_args, **_kwargs: (epoch, None))
+    window = market.forecast(timeframe, 3, "har_rv")["forecast_window"]
+    assert (window["start"], window["end"]) == targets
+    assert window["anchor"] == opened + "Z"
+    assert window["alignment_basis"] == "mt5_requested_timeframe_candle_grid"
+
+
+def test_the_last_bar_of_the_requested_timeframe_is_the_newest_closed_one():
+    history = PriceHistory(10)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(vol, "fetch_history_frame", history.fetch)
+        opened, problem = vol._requested_timeframe_grid_anchor(
+            "BTCUSD", vol.TIMEFRAME_MAP["H4"], timeframe="H4", as_of="2024-01-05T10:00Z",
+        )
+        assert (opened, problem) == (datetime.fromisoformat("2024-01-05T04:00+00:00").timestamp(), None)
+        assert vol._requested_timeframe_grid_anchor(
+            "BTCUSD", vol.TIMEFRAME_MAP["H4"], timeframe="H4", as_of="2023-01-05",
+        ) == (None, "MT5 returned no usable H4 bars.")
+
+
+def test_missing_bars_of_the_requested_timeframe_are_explained(market, monkeypatch):
+    monkeypatch.setattr(vol, "_requested_timeframe_grid_anchor", lambda *_args, **_kwargs: (None, "no H1 bars"))
+    result = market.forecast(horizon=2, method="har_rv")
+    assert result["error_code"] == "forecast_grid_unavailable"
+    assert "no H1 bars" in result["error"]
+
+
+def test_short_bars_that_end_long_ago_are_not_used(market, monkeypatch):
+    late = float(market.frame["time"].iloc[-1]) + 9 * DAY
+    monkeypatch.setattr(vol, "_requested_timeframe_grid_anchor", lambda *_args, **_kwargs: (late, None))
+    result = market.forecast(horizon=2, method="har_rv")
+    assert result["error_code"] == "insufficient_history"
+    assert "ends too early" in result["error"]

@@ -356,9 +356,9 @@ function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timefram
     queryFn: getVolatilityMethods,
   })
 
-  const [method, setMethod] = useState('ewma')
+  const [method, setMethod] = useState('adaptive')
   const [horizon, setHorizon] = useState(12)
-  const [proxy, setProxy] = useState('squared_return')
+  const [proxy, setProxy] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<VolatilityPayload | null>(null)
@@ -433,7 +433,7 @@ function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timefram
         </select>
       </div>
 
-      <div className={`grid gap-3 ${selectedMethod?.requires_proxy ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      <div className={`grid gap-3 ${effectiveProxy ? 'grid-cols-2' : 'grid-cols-1'}`}>
         <div>
           <label className="text-xs text-slate-400 mb-1 block">Horizon</label>
           <input
@@ -444,15 +444,15 @@ function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timefram
             min={1}
           />
         </div>
-        {selectedMethod?.requires_proxy && (
+        {effectiveProxy && (
           <div>
             <label className="text-xs text-slate-400 mb-1 block">Proxy</label>
             <select
               className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-              value={effectiveProxy ?? ''}
+              value={effectiveProxy}
               onChange={(event) => setProxy(event.target.value)}
             >
-              {(selectedMethod.valid_proxies ?? []).map((value) => (
+              {(selectedMethod?.valid_proxies ?? []).map((value) => (
                 <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>
               ))}
             </select>
@@ -475,7 +475,7 @@ function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timefram
       <button
         className="w-full bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
         onClick={run}
-        disabled={!symbol || !selectedMethod?.available || isLoading || (selectedMethod.requires_proxy && !effectiveProxy)}
+        disabled={!symbol || !selectedMethod?.available || isLoading}
       >
         {isLoading ? 'Running...' : 'Run Volatility Forecast'}
       </button>

@@ -295,7 +295,7 @@ export type VolatilityMethodInfo = {
   requires: string[]
   description?: string
   params: ParamDef[]
-  requires_proxy?: boolean
+  default_proxy?: string
   valid_proxies?: string[]
 }
 

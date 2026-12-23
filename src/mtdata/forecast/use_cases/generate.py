@@ -26,7 +26,10 @@ from mtdata.forecast.observations import (
     forecast_timestamp,
 )
 from mtdata.forecast.requests import (
+    DEFAULT_VOLATILITY_PROXY,
     MAX_BACKTEST_STEPS,
+    VOLATILITY_PROXY_METHODS,
+    VOLATILITY_PROXY_VALUES,
     ForecastConformalIntervalsRequest,
     ForecastGenerateRequest,
     ForecastVolatilityEstimateRequest,
@@ -66,9 +69,7 @@ from mtdata.utils.coercion import exact_integer
 
 logger = logging.getLogger("mtdata.forecast.use_cases")
 
-_VOLATILITY_PROXY_METHODS = {"arima", "sarima", "ets", "theta"}
 _PRETRAINED_FORECAST_METHODS = ("chronos2", "chronos_bolt", "timesfm", "timesfm3")
-_DEFAULT_VOLATILITY_PROXY = "squared_return"
 
 
 def _forecast_method_dependency_or_unknown_error(
@@ -523,9 +524,9 @@ def run_forecast_generate(  # noqa: C901
                     params.pop("proxy", None)
             if (
                 proxy_value is None
-                and str(resolved_method).strip().lower() in _VOLATILITY_PROXY_METHODS
+                and str(resolved_method).strip().lower() in VOLATILITY_PROXY_METHODS
             ):
-                proxy_value = _DEFAULT_VOLATILITY_PROXY
+                proxy_value = DEFAULT_VOLATILITY_PROXY
                 proxy_defaulted = True
 
         parameter_error = forecast_parameter_error(str(resolved_method), params)
@@ -564,9 +565,10 @@ def run_forecast_generate(  # noqa: C901
             warnings_out = out.get("warnings")
             if not isinstance(warnings_out, list):
                 warnings_out = []
+            others = " or ".join(name for name in VOLATILITY_PROXY_VALUES if name != DEFAULT_VOLATILITY_PROXY)
             default_warning = (
-                "quantity=volatility defaulted proxy=squared_return; set proxy "
-                "explicitly to use abs_return or log_r2."
+                f"quantity=volatility defaulted proxy={DEFAULT_VOLATILITY_PROXY}; set proxy "
+                f"explicitly to use {others}."
             )
             if default_warning not in warnings_out:
                 warnings_out.append(default_warning)

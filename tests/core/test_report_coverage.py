@@ -460,7 +460,7 @@ def test_basic_report_volatility_failure_keeps_method_errors(monkeypatch):
     volatility = out["sections"]["volatility"]
     assert volatility["error"] == "Volatility estimation failed."
     assert volatility["hint"].startswith("Run forecast_volatility_estimate")
-    assert volatility["errors"][0]["method"] == "yang_zhang"
+    assert volatility["errors"][0]["method"] == "adaptive"
     assert "unavailable" in volatility["errors"][0]["error"]
 
 

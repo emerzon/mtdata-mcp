@@ -118,14 +118,14 @@ def test_report_normalizes_distinct_horizons_in_request_order():
 ] + [{"success": False, "volatility_horizon": 1}, {"horizon": 1, "volatility_horizon": 1}])
 def test_report_sigma_requires_a_valid_estimate_for_the_requested_horizon(monkeypatch, bad):
     def estimator(func, **kwargs):
-        return {"volatility_horizon": 0} if kwargs["method"] == "rolling_std" else bad
+        return {"volatility_horizon": 0} if kwargs["method"] == "adaptive" else bad
 
     monkeypatch.setattr("mtdata.core.report_templates.basic._get_raw_result", estimator)
     sections = template_basic("EURUSD", 2, None, {
-        "_report_execution_sections": ["volatility"],
+        "_report_execution_sections": ["volatility"], "vol_method": "garch",
     }, include_default_timeframes=False)["sections"]
     row = sections["volatility"]["matrix"][0]
-    assert row["avg"] == 0 and row["avg_method"] == "rolling_std_proxy"
+    assert row["avg"] == 0 and row["avg_method"] == "adaptive_fallback"
     monkeypatch.setattr(advanced, "template_basic", lambda *args: {"sections": {}})
     monkeypatch.setattr(advanced, "_get_raw_result", estimator)
     har = advanced.template_advanced("EURUSD", 2, None, {

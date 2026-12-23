@@ -1985,17 +1985,13 @@ def _forecast_list_full_row(
             row[capability_key] = bool(item.get(capability_key))
     if row.get("supports_training") is True and item.get("training_category") not in (None, ""):
         row["training_category"] = item.get("training_category")
-    if item.get("requires_proxy") is True:
-        row["requires_proxy"] = True
     valid_proxies = item.get("valid_proxies")
     if isinstance(valid_proxies, list) and valid_proxies:
         row["valid_proxies"] = [str(value) for value in valid_proxies if str(value).strip()]
+        row["default_proxy"] = item.get("default_proxy")
     barrier_kinds = item.get("barrier_kinds")
     if isinstance(barrier_kinds, list) and barrier_kinds:
         row["barrier_kinds"] = [str(value) for value in barrier_kinds if str(value).strip()]
-    sample_gates = item.get("sample_gates")
-    if isinstance(sample_gates, dict) and sample_gates:
-        row["sample_gates"] = sample_gates
     if params:
         row["params"] = params
     if item.get("tool") not in (None, ""):
@@ -2047,14 +2043,10 @@ def _auxiliary_method_catalog_rows() -> List[Dict[str, Any]]:
                 "namespace": "volatility",
                 "category": "volatility",
             }
-            if item.get("requires_proxy") is True:
-                row["requires_proxy"] = True
             valid_proxies = item.get("valid_proxies")
             if isinstance(valid_proxies, list) and valid_proxies:
                 row["valid_proxies"] = list(valid_proxies)
-            sample_gates = item.get("sample_gates")
-            if isinstance(sample_gates, dict) and sample_gates:
-                row["sample_gates"] = sample_gates
+                row["default_proxy"] = item.get("default_proxy")
             rows.append(row)
     except Exception:
         pass
@@ -2396,11 +2388,10 @@ def _forecast_list_methods_impl(  # noqa: C901
             ):
                 if isinstance(item.get(capability_key), bool):
                     row[capability_key] = bool(item.get(capability_key))
-            if item.get("requires_proxy") is True:
-                row["requires_proxy"] = True
             valid_proxies = item.get("valid_proxies")
             if detail_value == "standard" and isinstance(valid_proxies, list) and valid_proxies:
                 row["valid_proxies"] = list(valid_proxies)
+                row["default_proxy"] = item.get("default_proxy")
             barrier_kinds = item.get("barrier_kinds")
             if isinstance(barrier_kinds, list) and barrier_kinds:
                 row["barrier_kinds"] = list(barrier_kinds)
@@ -2408,9 +2399,6 @@ def _forecast_list_methods_impl(  # noqa: C901
                 params = item.get("params")
                 if isinstance(params, list):
                     row["params_count"] = len(params)
-                sample_gates = item.get("sample_gates")
-                if isinstance(sample_gates, dict) and sample_gates:
-                    row["sample_gates"] = sample_gates
             unavailable_reason = _catalog_unavailable_reason(item)
             if unavailable_reason:
                 row["unavailable_reason"] = unavailable_reason
@@ -2468,7 +2456,7 @@ def _forecast_list_methods_impl(  # noqa: C901
                     "mtdata-cli forecast_generate SYMBOL --method theta",
                     "mtdata-cli forecast_generate SYMBOL --method analog",
                     "mtdata-cli forecast_generate SYMBOL --method mc_gbm",
-                    "mtdata-cli forecast_volatility_estimate SYMBOL --method ewma",
+                    "mtdata-cli forecast_volatility_estimate SYMBOL",
                 ]
         if profile_auto_expanded:
             out["profile"] = "all"

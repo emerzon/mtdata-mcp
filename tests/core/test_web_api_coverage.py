@@ -81,7 +81,7 @@ class TestPydanticModels:
     def test_forecast_vol_body_defaults(self):
         body = ForecastVolBody(symbol="EURUSD")
         assert body.timeframe == "H1"
-        assert body.method == "ewma"
+        assert body.method == "adaptive"
         assert body.horizon == 12
 
     def test_backtest_body_defaults(self):

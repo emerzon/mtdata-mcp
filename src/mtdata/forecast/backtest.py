@@ -68,11 +68,8 @@ from .forecast_validation import (
 )
 from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
 from .target_builder import _log_return_array
-from .volatility import (
-    _har_rv_lookback_error,
-    _har_rv_lookback_requested,
-    forecast_volatility,
-)
+from .volatility import forecast_volatility
+from .volatility_catalog import har_lookback_error
 
 _BREAKEVEN_RETURN_EPS = 1e-12
 _ANCHOR_RESOLUTION_ERROR_CODE = "forecast_backtest_anchor_resolution_failed"
@@ -2746,7 +2743,7 @@ def forecast_backtest(  # noqa: C901
         methods_defaulted = not methods
         if methods_defaulted:
             if quantity == 'volatility':
-                methods = ['ewma', 'parkinson']
+                methods = ['adaptive', 'ewma']
             else:
                 methods_info = get_forecast_methods_data()
                 avail = [m['method'] for m in methods_info.get('methods', []) if m.get('available')]
@@ -2773,12 +2770,8 @@ def forecast_backtest(  # noqa: C901
                 method_params = params_map.get(method)
                 if isinstance(method_params, dict):
                     effective_params.update(method_params)
-                if _har_rv_lookback_requested(
-                    method,
-                    effective_params,
-                    lookback_supplied=lookback is not None,
-                ):
-                    return _har_rv_lookback_error()
+                if lookback_error := har_lookback_error(method, effective_params, lookback):
+                    return lookback_error
         feature_capability_error = _feature_method_capability_error(
             methods,
             features=features,
@@ -3200,9 +3193,6 @@ def forecast_backtest(  # noqa: C901
                                     "trust_level",
                                     "history_policy_ok",
                                     "clipped_forecast_steps",
-                                    "daily_rv",
-                                    "daily_rv_quality",
-                                    "final_daily_aggregate",
                                     "fit_diagnostics",
                                     "input_evidence",
                                     "warnings",
@@ -3280,9 +3270,6 @@ def forecast_backtest(  # noqa: C901
                             "clipped_forecast_steps",
                             "input_evidence",
                             "fit_diagnostics",
-                            "daily_rv",
-                            "daily_rv_quality",
-                            "final_daily_aggregate",
                             "warnings",
                             "warning",
                             "data_window",
@@ -3366,9 +3353,6 @@ def forecast_backtest(  # noqa: C901
                             "trust_level",
                             "history_policy_ok",
                             "clipped_forecast_steps",
-                            "daily_rv",
-                            "daily_rv_quality",
-                            "final_daily_aggregate",
                             "warnings",
                             "warning",
                             "data_window",

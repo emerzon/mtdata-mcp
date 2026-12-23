@@ -24,10 +24,8 @@ export function volatilityProxyForMethod(
   methodInfo: VolatilityMethodInfo | undefined,
   selectedProxy: string
 ): string | undefined {
-  if (methodInfo?.requires_proxy !== true) return undefined
-  const valid = methodInfo.valid_proxies ?? []
-  if (!valid.length || valid.includes(selectedProxy)) return selectedProxy
-  return valid[0]
+  const valid = methodInfo?.valid_proxies ?? []
+  return valid.includes(selectedProxy) ? selectedProxy : methodInfo?.default_proxy ?? valid[0]
 }
 
 export function buildVolatilityRequest({

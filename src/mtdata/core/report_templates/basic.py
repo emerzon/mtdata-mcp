@@ -293,7 +293,7 @@ def template_basic(  # noqa: C901
             _fetch_cache=_fetch_cache,
         )
 
-    # Volatility (EWMA)
+    # Volatility
     from ..forecast import forecast_volatility_estimate
     try:
         base_h = int(horizon)
@@ -314,7 +314,7 @@ def template_basic(  # noqa: C901
             vol_horizons.append(max(1, base_h))
 
     # Build method x horizon matrix (Horizon σ); keep per-bar for potential future use
-    vol_method = str(p.get('vol_method') or 'yang_zhang').strip() or 'yang_zhang'
+    vol_method = str(p.get('vol_method') or 'adaptive').strip() or 'adaptive'
     methods = [vol_method]
     matrix_rows: List[Dict[str, Any]] = []
     vol_errors: List[Dict[str, Any]] = []
@@ -328,7 +328,6 @@ def template_basic(  # noqa: C901
                 timeframe=tf,
                 horizon=int(hh),
                 method=m,
-                params={'lambda_': 0.94} if m == 'ewma' else None,
                 start=start,
                 end=end,
                 denoise=denoise,
@@ -365,26 +364,26 @@ def template_basic(  # noqa: C901
                 row[m + '_bar'] = sb
             elif any(vres.get(key) is not None for key in ('volatility_per_bar', 'sigma_bar_price')):
                 row[m + '_bar_err'] = 'invalid bar sigma value'
-        if not contributors and 'rolling_std' not in methods:
-            proxy_res = _get_raw_result(
+        if not contributors and 'adaptive' not in methods:
+            fallback = _get_raw_result(
                 forecast_volatility_estimate,
                 symbol=symbol,
                 timeframe=tf,
                 horizon=int(hh),
-                method='rolling_std',
+                method='adaptive',
                 start=start,
                 end=end,
                 denoise=denoise,
                 detail='full',
             )
-            proxy_float = report_volatility_value(
-                proxy_res, ('volatility_horizon', 'horizon_sigma_price'), horizon=hh,
+            fallback_value = report_volatility_value(
+                fallback, ('volatility_horizon', 'horizon_sigma_price'), horizon=hh,
             )
-            if proxy_float is not None:
-                row['rolling_std_proxy'] = proxy_float
+            if fallback_value is not None:
+                row['adaptive_fallback'] = fallback_value
                 contributors.append({
-                    'method': 'rolling_std_proxy',
-                    'value': proxy_float,
+                    'method': 'adaptive_fallback',
+                    'value': fallback_value,
                     'weight': 1.0,
                     'provenance': 'fallback_when_all_requested_estimators_unavailable',
                 })

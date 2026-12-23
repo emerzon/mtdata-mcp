@@ -11,6 +11,7 @@ import re
 from typing import Any, Callable, Dict, Iterable
 
 from ..forecast.barrier_constants import BARRIER_MONTE_CARLO_METHODS
+from ..forecast.requests import VOLATILITY_METHODS
 from ..shared.schema import PARAM_HINTS
 from ..shared.schema import (
     apply_param_hints as _apply_param_hints,
@@ -84,11 +85,7 @@ def server_shared_defs(shared_enums: Dict[str, Any]) -> Dict[str, Any]:
         "PivotMethod": {"type": "string", "enum": list(shared_enums.get("PIVOT_METHODS", []))},
         "ForecastMethod": {"type": "string", "enum": list(shared_enums.get("FORECAST_METHODS", []))},
         "QuantitySpec": {"type": "string", "enum": ["price", "return", "volatility"]},
-        "VolatilityMethod": {"type": "string", "enum": [
-            "ewma", "parkinson", "gk", "rs", "yang_zhang", "rolling_std",
-            "garch", "egarch", "gjr_garch",
-            "arima", "sarima", "ets", "theta",
-        ]},
+        "VolatilityMethod": {"type": "string", "enum": list(VOLATILITY_METHODS)},
         "WhenSpec": {"type": "string", "enum": ["pre_ti", "post_ti"]},
         "CausalitySpec": {"type": "string", "enum": ["causal", "zero_phase"]},
         "TargetSpec": {"type": "string", "enum": ["price", "return"]},

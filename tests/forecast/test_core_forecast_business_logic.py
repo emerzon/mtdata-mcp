@@ -2100,8 +2100,8 @@ def test_run_forecast_generate_defaults_general_volatility_proxy():
     )
 
     assert result["success"] is True
-    assert captured["proxy"] == "squared_return"
-    assert any("defaulted proxy=squared_return" in item for item in result["warnings"])
+    assert captured["proxy"] == "abs_return"
+    assert any("defaulted proxy=abs_return" in item for item in result["warnings"])
 
 
 def test_run_forecast_volatility_routes_date_range_to_impl():

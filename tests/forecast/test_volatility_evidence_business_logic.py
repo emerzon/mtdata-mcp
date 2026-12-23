@@ -244,9 +244,9 @@ def test_evidence_helpers_reject_ambiguous_or_nonfinite_contracts() -> None:
     ("method", "params", "source_rows", "returns", "transformed_shape"),
     [
         ("ewma", {"lookback": 20}, 20, 19, [19, 2]),
-        ("parkinson", {"window": 7}, 7, 0, [7]),
-        ("gk", {"window": 7}, 7, 0, [7]),
-        ("rs", {"window": 7}, 7, 0, [7]),
+        ("parkinson", {"window": 7}, 8, 0, [7]),
+        ("gk", {"window": 7}, 8, 0, [7]),
+        ("rs", {"window": 7}, 8, 0, [7]),
         ("yang_zhang", {"window": 7}, 8, 0, [7, 3]),
         ("rolling_std", {"window": 7}, 8, 7, [7]),
         ("realized_kernel", {"window": 9}, 10, 9, [9]),
@@ -259,7 +259,8 @@ def test_direct_method_evidence_matches_exact_effective_tail(
     returns: int,
     transformed_shape: list[int],
 ) -> None:
-    result = _forecast_with_frame(_h1_frame(), method=method, params=params)
+    # Allowing for the time of day would make every loaded bar part of the estimate.
+    result = _forecast_with_frame(_h1_frame(), method=method, params={**params, "time_of_day": False})
     assert result["success"] is True
     evidence = result["input_evidence"]
     assert evidence["method"] == method
@@ -271,20 +272,23 @@ def test_direct_method_evidence_matches_exact_effective_tail(
     assert len(evidence["source"]["raw_value_sha256"]) == 64
     assert len(evidence["source"]["effective_value_sha256"]) == 64
     assert "_mtdata_volatility_raw" not in str(evidence)
+    assert evidence["returns"]["timestamp_policy"] == "price_gaps_between_bars_included"
     if returns:
-        assert evidence["returns"]["timestamp_policy"] == (
-            "exact_requested_timeframe_interval_only"
-        )
-        assert "exactly_one_requested_timeframe" in evidence["returns"]["operation"]
+        assert evidence["returns"]["operation"] == "log_return_between_neighbouring_bars"
         assert len(evidence["returns"]["pair_sha256"]) == 64
-    if method == "yang_zhang":
-        assert evidence["returns"]["timestamp_policy"] == (
-            "yang_zhang_overnight_component_uses_adjacent_observed_rows_"
-            "no_time_gap_filter"
-        )
+    else:
+        assert evidence["returns"]["operation"] == "not_used"
 
 
-def test_ewma_excludes_returns_that_bridge_missing_h1_candles() -> None:
+@pytest.mark.parametrize("method", ["adaptive", "parkinson", "rolling_std"])
+def test_time_of_day_adjustment_makes_every_loaded_bar_part_of_the_evidence(method) -> None:
+    evidence = _forecast_with_frame(_h1_frame(), method=method)["input_evidence"]
+    assert evidence["source"]["row_count"] == 2000
+    assert evidence["returns"]["count"] == 1999
+    assert evidence["transformed_input"]["operation"].endswith("_after_dividing_by_usual_size_at_that_hour")
+
+
+def test_ewma_includes_returns_that_bridge_missing_h1_candles() -> None:
     frame = _h1_frame(30).drop(index=10).reset_index(drop=True)
 
     result = _forecast_with_frame(
@@ -294,16 +298,9 @@ def test_ewma_excludes_returns_that_bridge_missing_h1_candles() -> None:
     )
 
     assert result["success"] is True
-    assert result["return_interval_filter"] == {
-        "policy": "exact_requested_timeframe_interval_only",
-        "expected_interval_seconds": 3600.0,
-        "excluded_gap_returns": 1,
-    }
     evidence = result["input_evidence"]["returns"]
-    assert evidence["count"] == 27
-    assert evidence["timestamp_policy"] == (
-        "exact_requested_timeframe_interval_only"
-    )
+    assert evidence["count"] == len(frame) - 1 == 28
+    assert evidence["timestamp_policy"] == "price_gaps_between_bars_included"
 
 
 def test_proxy_evidence_hashes_the_exact_model_series(monkeypatch) -> None:
@@ -333,17 +330,13 @@ def test_proxy_evidence_hashes_the_exact_model_series(monkeypatch) -> None:
         context={
             "method": "theta",
             "timeframe": "H1",
-            "operation": "square_log_return",
+            "operation": "scale_squared_return_to_an_average_near_one",
             "fields": ["squared_return"],
         },
     )
     assert result["fit_diagnostics"]["forecast_ready"] is True
-    assert evidence["forecast_output"]["raw_proxy_forecast"]["shape"] == [3]
-    assert evidence["forecast_output"]["per_step_sigma"]["shape"] == [3]
-    assert evidence["forecast_output"]["horizon_aggregation"]["shape"] == [
-        1,
-        2,
-    ]
+    # The forecast itself, and the variance that it stands for, of every step.
+    assert evidence["forecast_output"]["shape"] == [3, 2]
 
 
 @pytest.mark.parametrize("keep_original", [True, False])
@@ -404,8 +397,9 @@ def test_garch_evidence_exposes_strict_fit_and_variance_path() -> None:
     }
     assert diagnostics["coefficients_finite"] is True
     assert diagnostics["coefficient_evidence"]["shape"] == [1, 3]
+    scale = diagnostics["model_input_scale"]
     assert diagnostics["forecast_variance_path"] == pytest.approx(
-        [0.00005, 0.00006, 0.00007]
+        [0.5 / scale**2, 0.6 / scale**2, 0.7 / scale**2]
     )
     assert diagnostics["forecast_variance_path_evidence"]["shape"] == [3]
 
@@ -520,92 +514,16 @@ def test_garch_exception_is_structured_and_keeps_full_input() -> None:
     )
 
 
-def test_har_full_evidence_contains_daily_ledgers_fit_and_boundary() -> None:
+def test_har_full_evidence_covers_every_short_bar_and_the_regression() -> None:
     result = _forecast_har(_m5_frame(40))
     assert result["success"] is True
-    quality = result["daily_rv_quality"]
     evidence = result["input_evidence"]
-
-    assert len(result["daily_rv"]) == 40
-    assert result["daily_rv"][0]["realized_variance"] is None
-    assert len(quality["daily_aggregates"]) == 40
-    assert "daily_rv" not in quality
-    assert quality["daily_rv_vector_evidence"]["null_positions"] == [0]
-    assert "final_boundary_authorization" in quality
-    assert "convergence" in quality
+    assert evidence["timeframe"] == "M5"
     assert evidence["source"]["row_count"] == 40 * 288
-    assert evidence["returns"]["count"] == 40 * 287
-    assert evidence["exact_return_ledger"]["shape"] == [40 * 287, 5]
-    assert evidence["eligible_return_ledger"]["shape"] == [39 * 287, 5]
-    assert evidence["transformed_input"]["shape"][1] == 5
-    assert evidence["forecast_lag_input"]["shape"] == [1, 4]
-    assert evidence["forecast_output"]["shape"] == [1, 7]
-
-    compact = _forecast_har(_m5_frame(40), detail="compact")
-    for key in ("daily_rv", "daily_rv_quality", "input_evidence"):
-        assert key not in compact
-
-
-def test_har_readiness_failure_keeps_base_evidence_only_in_full() -> None:
-    full = _forecast_har(_m5_frame(15), detail="full")
-    compact = _forecast_har(_m5_frame(15), detail="compact")
-    assert full["success"] is False
-    assert full["error_code"] == "har_rv_insufficient_daily_rv"
-    assert full["input_evidence"]["source"]["row_count"] == 15 * 288
-    assert full["input_evidence"]["returns"]["count"] == 15 * 287
-    assert "daily_rv_quality" in full
-    assert "input_evidence" not in compact
-    assert "daily_rv_quality" not in compact
-
-
-def test_har_discloses_whole_day_absence_without_claiming_ineligibility() -> None:
-    frame = _m5_frame(20)
-    missing_day_start = datetime(2024, 1, 10, tzinfo=timezone.utc).timestamp()
-    frame = frame.loc[
-        ~frame["time"].between(
-            missing_day_start,
-            missing_day_start + 86400.0,
-            inclusive="left",
-        )
-    ]
-    _daily, _returns, quality = vol._har_daily_realized_variance(
-        frame,
-        expected_bar_seconds=300,
-    )
-    assert quality["absent_observed_utc_days"] == ["2024-01-10"]
-    candidate = next(
-        row
-        for row in quality["calendar_day_candidates"]
-        if row["utc_day"] == "2024-01-10"
-    )
-    assert candidate["classification"] == "unknown_without_session_calendar"
-
-
-def test_har_requested_boundary_discloses_absent_last_closable_day() -> None:
-    frame = _m5_frame(10)
-    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
-
-    daily, _returns, quality = vol._har_daily_realized_variance(
-        frame,
-        expected_bar_seconds=300,
-        history_start_epoch=start.timestamp(),
-        history_cutoff_epoch=(start + timedelta(days=10, hours=12)).timestamp(),
-    )
-    assert len(daily) == 10
-    assert quality["calendar_candidate_scope"] == (
-        "requested_history_bounds_through_last_closable_bar"
-    )
-    assert quality["calendar_candidate_end"] == "2024-01-11"
-    assert quality["absent_requested_boundary_utc_days"] == ["2024-01-11"]
-
-    _daily, _returns, midnight_quality = vol._har_daily_realized_variance(
-        frame,
-        expected_bar_seconds=300,
-        history_start_epoch=start.timestamp(),
-        history_cutoff_epoch=(start + timedelta(days=10)).timestamp(),
-    )
-    assert midnight_quality["calendar_candidate_end"] == "2024-01-10"
-    assert midnight_quality["absent_requested_boundary_utc_days"] == []
+    assert evidence["returns"]["count"] == 40 * 288 - 1
+    # Averages over an hour, a day, a week, a month and all bars, then what followed them.
+    assert evidence["transformed_input"]["shape"][1] == 6
+    assert "input_evidence" not in _forecast_har(_m5_frame(40), detail="compact")
 
 
 def test_har_denoise_failure_is_structured_and_never_falls_back() -> None:
@@ -615,7 +533,7 @@ def test_har_denoise_failure_is_structured_and_never_falls_back() -> None:
             denoise={"method": "ema", "params": {"span": 5}},
         )
     assert full["success"] is False
-    assert full["error_code"] == "har_rv_denoise_failed"
+    assert full["error_code"] == "volatility_denoise_failed"
     assert "bad filter" in full["error"]
     assert full["denoise_used"]["method"] == "ema"
     assert full["denoise_application"]["status"] == "not_attested"
@@ -643,13 +561,7 @@ def test_backtest_full_deepcopies_all_volatility_evidence_per_anchor() -> None:
         "history_policy_ok": True,
         "clipped_forecast_steps": 1,
         "input_evidence": {"source": {"row_sha256": "a" * 64}},
-        "fit_diagnostics": {"converged": True},
-        "daily_rv": [{"utc_day": "2024-01-01", "realized_variance": 0.1}],
-        "daily_rv_quality": {
-            "convergence": {"forecast_ready": True},
-            "final_boundary_authorization": {"authorized": False},
-        },
-        "final_daily_aggregate": {"utc_day": "2024-01-01"},
+        "fit_diagnostics": {"converged": True, "optimizer": {"success": True}},
         "warnings": ["bounded warning"],
         "warning": "one component failed",
         "components": [{"method": "ewma", "input_evidence": {"n": 1}}],
@@ -683,9 +595,6 @@ def test_backtest_full_deepcopies_all_volatility_evidence_per_anchor() -> None:
         "trust_level",
         "history_policy_ok",
         "clipped_forecast_steps",
-        "daily_rv",
-        "daily_rv_quality",
-        "final_daily_aggregate",
         "warnings",
         "warning",
         "components",
@@ -693,9 +602,9 @@ def test_backtest_full_deepcopies_all_volatility_evidence_per_anchor() -> None:
         "data_window",
     ):
         assert details[0][key] == shared[key]
-    details[0]["daily_rv_quality"]["convergence"]["forecast_ready"] = False
-    assert details[1]["daily_rv_quality"]["convergence"]["forecast_ready"] is True
-    assert shared["daily_rv_quality"]["convergence"]["forecast_ready"] is True
+    details[0]["fit_diagnostics"]["optimizer"]["success"] = False
+    assert details[1]["fit_diagnostics"]["optimizer"]["success"] is True
+    assert shared["fit_diagnostics"]["optimizer"]["success"] is True
 
 
 def test_backtest_failure_preserves_structured_full_only_evidence() -> None:
@@ -711,10 +620,10 @@ def test_backtest_failure_preserves_structured_full_only_evidence() -> None:
     failure = {
         "success": False,
         "error": "not ready",
-        "error_code": "har_rv_recent_daily_quality_gap",
-        "remediation": "repair history",
+        "error_code": "garch_fit_not_ready",
+        "remediation": "use another method",
         "input_evidence": {"source": {"row_count": 100}},
-        "daily_rv_quality": {"convergence": {"forecast_ready": False}},
+        "fit_diagnostics": {"optimizer": {"success": False}},
     }
 
     def run(detail: str) -> dict:
@@ -743,7 +652,7 @@ def test_backtest_failure_preserves_structured_full_only_evidence() -> None:
     assert full_row["error_code"] == failure["error_code"]
     assert full_row["remediation"] == failure["remediation"]
     assert full_row["input_evidence"] == failure["input_evidence"]
-    assert full_row["daily_rv_quality"] == failure["daily_rv_quality"]
+    assert full_row["fit_diagnostics"] == failure["fit_diagnostics"]
     assert compact_row == {
         "anchor": anchor,
         "success": False,

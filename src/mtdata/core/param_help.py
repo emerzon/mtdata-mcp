@@ -313,10 +313,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "symbol/timeframe annualization basis."
     ),
     ("forecast_volatility_estimate", "method"): (
-        "Volatility estimator, such as ewma, rolling_std, har_rv, garch, "
-        "arima, theta, or ensemble. Run forecast_list_methods --detail full "
-        "--search-term NAME to inspect parameters for volatility and barrier "
-        "methods as well as general forecast methods."
+        "Volatility method. The default, adaptive, suits most uses; others "
+        "include har_rv, garch, ewma, yang_zhang, arima and ensemble. Run "
+        "forecast_list_methods --detail full --search-term NAME to inspect "
+        "parameters for volatility and barrier methods as well as general "
+        "forecast methods."
     ),
     ("volatility_term_structure", "horizons"): (
         "Comma-separated realized-volatility horizons in bars, for example 1,5,20."
@@ -430,9 +431,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "(native theta/fourier_ols: 300 bars)."
     ),
     ("forecast_volatility_estimate", "lookback"): (
-        "Historical bars used where applicable; HAR-RV rejects lookback, so set "
-        "params.days and optionally params.rv_timeframe for its intraday fit "
-        "window."
+        "Closed bars to use. By default at least 2,000, and at least four weeks. "
+        "HAR-RV rejects lookback, so set params.days and optionally "
+        "params.rv_timeframe for its intraday fit window."
     ),
     ("outliers_detect", "limit"): "Max anomalous bars to return.",
     ("temporal_analyze", "limit"): (

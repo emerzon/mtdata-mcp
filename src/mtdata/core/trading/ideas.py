@@ -1083,7 +1083,7 @@ def _default_call_section(name: str, kwargs: Dict[str, Any]) -> Any:
             "symbol": kwargs["symbol"],
             "timeframe": kwargs["timeframe"],
             "horizon": kwargs["horizon"],
-            "method": "ewma",
+            "method": "adaptive",
             "detail": "compact",
         }
         if kwargs.get("as_of"):

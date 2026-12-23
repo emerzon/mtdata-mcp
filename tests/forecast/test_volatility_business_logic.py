@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.forecast import volatility as vol
+from mtdata.forecast import volatility_models as models
 from mtdata.forecast.common import bars_per_year
 from mtdata.forecast.requests import ForecastVolatilityEstimateRequest
 from mtdata.forecast.use_cases import run_forecast_volatility_estimate
@@ -97,7 +98,7 @@ def test_volatility_rates_cache_preserves_invalid_window_validation(monkeypatch)
     assert error == "as_of cannot be combined with start/end."
 
 
-def test_volatility_metadata_and_helper_functions(monkeypatch):
+def test_volatility_metadata_and_annualization(monkeypatch):
     monkeypatch.setattr(vol, "_ARCH_AVAILABLE", False)
     methods = vol.get_volatility_methods_data()["methods"]
     by_name = {m["method"]: m for m in methods}
@@ -106,14 +107,13 @@ def test_volatility_metadata_and_helper_functions(monkeypatch):
     assert by_name["garch"]["available"] is False
     assert "arch" in by_name["garch"]["requires"]
     assert by_name["theta"]["available"] is True
-    assert by_name["theta"]["requires_proxy"] is True
+    assert by_name["theta"]["default_proxy"] == "abs_return"
     assert by_name["theta"]["valid_proxies"] == [
         "squared_return",
         "abs_return",
         "log_r2",
     ]
-    assert by_name["har_rv"]["sample_gates"]["aligned_rows_required"] == 20
-    assert "requires_proxy" not in by_name["ewma"]
+    assert "valid_proxies" not in by_name["ewma"]
 
     assert bars_per_year("H1") == 6048.0
     assert math.isnan(bars_per_year("BAD"))
@@ -135,22 +135,6 @@ def test_volatility_metadata_and_helper_functions(monkeypatch):
         6048.0,
         "252_trading_days_assumed_24h",
     )
-
-    assert vol._kernel_weight("bartlett", 1, 4) > 0
-    assert vol._kernel_weight("parzen", 1, 4) > 0
-    assert vol._kernel_weight("tukey_hanning", 1, 4) > 0
-
-    assert math.isnan(vol._realized_kernel_variance(np.array([0.1, 0.2]), bandwidth=None))
-    rk = vol._realized_kernel_variance(np.array([0.1, -0.2, 0.05, 0.03, -0.01]), bandwidth=2, kernel="bartlett")
-    assert math.isfinite(rk)
-    assert rk >= 0.0
-
-    p = vol._parkinson_sigma_sq(np.array([2.0, 3.0]), np.array([1.0, 1.5]))
-    gk = vol._garman_klass_sigma_sq(np.array([1.2, 2.0]), np.array([2.0, 3.0]), np.array([1.0, 1.5]), np.array([1.8, 2.8]))
-    rs = vol._rogers_satchell_sigma_sq(np.array([1.2, 2.0]), np.array([2.0, 3.0]), np.array([1.0, 1.5]), np.array([1.8, 2.8]))
-    assert np.all(np.isfinite(p))
-    assert np.all(np.isfinite(gk))
-    assert np.all(np.isfinite(rs))
 
 
 def test_finalize_volatility_output_compact_omits_explanatory_fields():
@@ -216,12 +200,11 @@ def test_unknown_volatility_params_are_rejected_before_fetch(monkeypatch):
 
 def test_har_rv_and_ewma_share_completed_bar_horizon_window(monkeypatch):
     h4_09 = datetime(2026, 8, 20, 9, 0, tzinfo=timezone.utc).timestamp()
-    h4_13 = datetime(2026, 8, 20, 13, 0, tzinfo=timezone.utc).timestamp()
     m5_last = datetime(2026, 8, 20, 13, 50, tzinfo=timezone.utc).timestamp()
+    # The history loader leaves out the bar from 13:00, which is still running.
     h4_rates = [
         {"time": datetime(2026, 8, 20, 5, 0, tzinfo=timezone.utc).timestamp()},
         {"time": h4_09},
-        {"time": h4_13},
     ]
     monkeypatch.setattr(
         vol,
@@ -233,7 +216,6 @@ def test_har_rv_and_ewma_share_completed_bar_horizon_window(monkeypatch):
         "EURUSD",
         object(),
         timeframe="H4",
-        observed_last_epoch=m5_last,
     )
     assert error is None
     assert anchor == h4_09
@@ -366,8 +348,7 @@ def test_forecast_volatility_rejects_known_non_volatility_method(monkeypatch):
     monkeypatch.setattr(vol, "TIMEFRAME_MAP", {"H1": 1})
     monkeypatch.setattr(vol, "TIMEFRAME_SECONDS", {"H1": 3600})
     monkeypatch.setattr(
-        vol,
-        "_forecast_method_supports",
+        "mtdata.forecast.forecast_methods.get_method_supports",
         lambda method: {
             "price": True,
             "return": False,
@@ -388,16 +369,14 @@ def test_forecast_volatility_rejects_known_non_volatility_method(monkeypatch):
     assert out["supported_quantities"] == ["price"]
 
 
-def test_forecast_volatility_general_theta_and_proxy_errors(monkeypatch):
+def test_forecast_volatility_general_theta_and_proxies(monkeypatch):
     monkeypatch.setattr(vol, "TIMEFRAME_MAP", {"H1": 1})
     monkeypatch.setattr(vol, "TIMEFRAME_SECONDS", {"H1": 3600})
     monkeypatch.setattr(vol, "fetch_history_frame", lambda *args, **kwargs: _rates(360))
 
     out = vol.forecast_volatility(symbol="EURUSD", timeframe="H1", method="theta", proxy=None)
-    assert "--proxy" in out["error"]
-    assert out["error_code"] == "volatility_proxy_required"
-    assert out["valid_proxies"] == ["squared_return", "abs_return", "log_r2"]
-    assert "--proxy squared_return" in out["remediation"]
+    assert out["success"] is True
+    assert out["proxy"] == "abs_return"
 
     out = vol.forecast_volatility(symbol="EURUSD", timeframe="H1", method="theta", proxy="bad_proxy")  # type: ignore[arg-type]
     assert "Unsupported proxy" in out["error"]
@@ -410,6 +389,7 @@ def test_forecast_volatility_general_theta_and_proxy_errors(monkeypatch):
         horizon=4,
         method="theta",
         proxy="squared_return",
+        params={"time_of_day": False},
     )
     assert out["success"] is True
     assert out["method"] == "theta"
@@ -436,32 +416,6 @@ def test_forecast_volatility_rejects_proxy_for_direct_method():
     )
 
     assert "does not accept proxy" in out["error"]
-
-
-def test_har_rv_sample_error_includes_counts_and_days_recommendation():
-    out = vol._har_rv_sample_error(
-        error="Insufficient samples after alignment for HAR-RV (12 aligned rows, 20 required).",
-        error_code="har_rv_insufficient_aligned_samples",
-        daily_rv_observed=28,
-        daily_rv_required=30,
-        aligned_rows_observed=12,
-        aligned_rows_required=20,
-        window_m=22,
-        window_w=5,
-        days_requested=30,
-    )
-
-    assert out["error_code"] == "har_rv_insufficient_aligned_samples"
-    assert out["daily_rv_observed"] == 28
-    assert out["daily_rv_required"] == 30
-    assert out["aligned_rows_observed"] == 12
-    assert out["aligned_rows_required"] == 20
-    assert out["window_m"] == 22
-    assert out["days_requested"] == 30
-    assert out["days_recommended"] >= 120
-    assert f"days={out['days_recommended']}" in out["remediation"]
-    assert vol._har_rv_recommended_days(window_m=22, days_requested=30) == 120
-    assert vol._har_rv_recommended_days(window_m=22, days_requested=120) > 120
 
 
 def test_forecast_volatility_estimate_request_proxy_choices():
@@ -565,7 +519,7 @@ def test_forecast_volatility_uses_observed_session_density(monkeypatch):
         symbol="AAPL",
         timeframe="H1",
         method="ewma",
-        params={"lookback": 200},
+        params={"lookback": 200, "time_of_day": False},
     )
 
     assert out["success"] is True
@@ -587,7 +541,8 @@ def test_forecast_volatility_uses_observed_session_density(monkeypatch):
 
     monkeypatch.setattr(vol, "fetch_history_frame", lambda *args, **kwargs: _rates(5))
     out = vol.forecast_volatility(symbol="EURUSD", timeframe="H1", method="ewma")
-    assert "Insufficient returns" in out["error"]
+    assert out["error_code"] == "insufficient_history"
+    assert (out["observed_bars"], out["minimum_bars"]) == (5, 6)
 
 
 def test_forecast_volatility_compact_includes_input_window(monkeypatch):
@@ -816,8 +771,8 @@ def test_forecast_volatility_yang_zhang_weights_overnight_variance(monkeypatch):
     )
     window = 4
     k = 0.34 / (1.34 + (window + 1) / (window - 1))
-    oc_var = float(np.var(oc[-window:], ddof=0))
-    co_var = float(np.var(co[-window:], ddof=0))
+    oc_var = float(np.var(oc[-window:], ddof=1))
+    co_var = float(np.var(co[-window:], ddof=1))
     rs_mean = float(np.mean(rs[-window:]))
     expected_sigma2 = oc_var + k * co_var + (1 - k) * rs_mean
     wrong_sigma2 = co_var + k * oc_var + (1 - k) * rs_mean
@@ -833,8 +788,8 @@ def test_parkinson_aggregates_the_requested_range_window(monkeypatch):
     monkeypatch.setattr(vol, "TIMEFRAME_SECONDS", {"H1": 3600})
 
     bars = []
-    for idx in range(20):
-        half_range = 2.0 if idx < 19 else 0.01
+    for idx in range(21):  # the gap before each of the 20 bars counts too, so one more is needed
+        half_range = 2.0 if idx < 20 else 0.01
         bars.append(
             {
                 "time": float(1_700_000_000 + idx * 3600),
@@ -856,10 +811,10 @@ def test_parkinson_aggregates_the_requested_range_window(monkeypatch):
         params={"window": 20},
     )
 
-    variance = vol._parkinson_sigma_sq(
-        np.asarray([bar["high"] for bar in bars]),
-        np.asarray([bar["low"] for bar in bars]),
+    variance = models.range_variances(
+        "parkinson", *(np.asarray([bar[key] for bar in bars]) for key in ("open", "high", "low", "close")),
     )
+    assert len(variance) == 20
     assert out["success"] is True
     assert out["volatility_per_bar"] == pytest.approx(math.sqrt(float(np.mean(variance))))
     assert out["volatility_per_bar"] > math.sqrt(float(variance[-1])) * 10.0
@@ -898,13 +853,10 @@ def test_forecast_volatility_ensemble_aggregates_component_methods(monkeypatch):
     )
     expected_bpy = bars_per_year("H1", "EURUSD")
     assert ensemble["volatility_annualized"] == pytest.approx(
-        ensemble["volatility_per_bar"] * math.sqrt(expected_bpy)
+        (float(ewma["volatility_annualized"]) + float(rolling_std["volatility_annualized"])) / 2.0
     )
     assert ensemble["volatility_horizon_annualized"] == pytest.approx(
         ensemble["volatility_horizon"] * math.sqrt(expected_bpy / 5)
-    )
-    assert ensemble["volatility_horizon_annualized"] == pytest.approx(
-        ensemble["volatility_annualized"], rel=1e-6
     )
     assert ensemble["data_window"] == ewma["data_window"]
 
@@ -955,5 +907,5 @@ def test_short_rolling_window_reports_insufficient_data(monkeypatch):
         end="2025-01-02",
     )
 
-    assert "error" in out
-    assert "no finite rolling estimate" in out["error"]
+    assert out["error_code"] == "insufficient_history"
+    assert "rolling_std needs at least 20 returns, but only 9 are available" in out["error"]
