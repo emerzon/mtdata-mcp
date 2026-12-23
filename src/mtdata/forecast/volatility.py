@@ -12,12 +12,16 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 
 import numpy as np
 import pandas as pd
 
 from ..services.data_service.candles import fetch_history_frame
+from ..services.data_service.query import (
+    _parse_fetch_datetime_arg,
+    bar_completion_cutoff,
+)
 from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
 from ..shared.validators import (
@@ -110,9 +114,16 @@ _SEASONAL_SARIMA_RETURNS = 300
 _DEFAULT_SARIMA_SEASON = 24
 _LONGEST_SARIMA_SEASON = 60
 
+# Bars of the requested timeframe that HAR-RV reads to find where the forecast starts.
+_GRID_BARS = 3
+
 _RATES_CACHE: ContextVar[
     Optional[Dict[tuple[Any, ...], tuple[int, Any]]]
 ] = ContextVar("mtdata_volatility_rates_cache", default=None)
+# Bars by symbol and timeframe.
+_LOADED_BARS: ContextVar[Optional[Mapping[tuple[str, str], pd.DataFrame]]] = ContextVar(
+    "mtdata_volatility_loaded_bars", default=None
+)
 
 
 @contextmanager
@@ -126,6 +137,38 @@ def volatility_rates_cache() -> Iterator[None]:
         yield
     finally:
         _RATES_CACHE.reset(token)
+
+
+@contextmanager
+def loaded_volatility_bars(symbol: str, frames: Mapping[str, pd.DataFrame]) -> Iterator[None]:
+    """Let forecasts as of a past time use bars that are already loaded, by timeframe.
+
+    Repeated forecasts spend nearly all of their time on loading the same bars. A
+    forecast that needs earlier bars than these still loads its own.
+    """
+    token = _LOADED_BARS.set({(symbol, timeframe): frame for timeframe, frame in frames.items()})
+    try:
+        yield
+    finally:
+        _LOADED_BARS.reset(token)
+
+
+def _loaded_bars_until(symbol: str, timeframe: str, as_of: str, count: int) -> Optional[pd.DataFrame]:
+    """The newest ``count`` loaded bars that had closed by then, or None if fewer are loaded."""
+    frame = (_LOADED_BARS.get() or {}).get((symbol, timeframe))
+    parsed = None if frame is None else _parse_fetch_datetime_arg(as_of, timeframe=timeframe, end_bound=True)[0]
+    if frame is None or parsed is None:
+        return None
+    cutoff = bar_completion_cutoff(as_of, parsed).timestamp()
+    times = frame["time"].to_numpy(dtype=float)
+    closed = int(np.searchsorted(times, cutoff))
+    if closed and bar_close_epoch(times[closed - 1], timeframe) > cutoff:
+        closed -= 1
+    if closed < count:
+        return None
+    bars = frame.iloc[closed - count:closed].reset_index(drop=True)
+    bars.attrs = {key: value for key, value in frame.attrs.items() if key == "warnings"}
+    return bars
 
 
 def get_volatility_methods_data() -> Dict[str, Any]:
@@ -360,6 +403,8 @@ def _fetch_mt5_rates_guarded(
         return None, "as_of cannot be combined with start/end."
     if problem := _range_error(start, end):
         return None, problem
+    if as_of and (loaded := _loaded_bars_until(symbol, str(timeframe), as_of, count)) is not None:
+        return loaded, None
     cache = _RATES_CACHE.get()
     key = tuple(str(part or "") for part in (symbol, mt5_timeframe, as_of, start, end, timeframe))
     cached = cache.get(key) if cache is not None else None
@@ -388,7 +433,7 @@ def _requested_timeframe_grid_anchor(
 ) -> tuple[Optional[float], Optional[str]]:
     """Find when the last closed bar of the requested timeframe opened."""
     rates, problem = _fetch_mt5_rates_guarded(
-        symbol, mt5_timeframe, 3, as_of=as_of, end=end, timeframe=timeframe,
+        symbol, mt5_timeframe, _GRID_BARS, as_of=as_of, end=end, timeframe=timeframe,
     )
     if problem:
         return None, problem
@@ -507,6 +552,36 @@ def _bars_to_load(request: _Request, timeframe: str) -> int:
         return settings["lookback"]
     returns = max(settings.get("window") or 0, settings.get("fit_bars") or 0, _bootstrap_returns(request))
     return max(history_bars(seconds), returns + 1)
+
+
+def volatility_bars_needed(
+    *, symbol: str, timeframe: str, horizon: int, method: str, proxy: Optional[str] = None,
+    params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, int]:
+    """Bars of each timeframe that one forecast loads. Empty if it would be refused."""
+    context = {
+        "symbol": symbol, "timeframe": timeframe, "horizon": horizon, "lookback": None, "as_of": None,
+        "start": None, "end": None, "denoise": None, "detail": "compact",
+    }
+    needed: Dict[str, int] = {}
+    try:
+        whole = _read_request(method=method, proxy=proxy, params=params, **context)
+        parts = [whole]
+        if whole.method == "ensemble":
+            parts = [
+                _read_request(method=name, proxy=_component_proxy(whole, name), params=own, **context)
+                for name, own in _ensemble_components(whole).items()
+            ]
+        for part in parts:
+            read = {part.timeframe: _bars_to_load(part, part.timeframe)}
+            if part.method == "har_rv":
+                source = _har_timeframe(part)
+                read = {part.timeframe: _GRID_BARS, source: _bars_to_load(part, source)}
+            for name, count in read.items():
+                needed[name] = max(count, needed.get(name, 0))
+    except _Failure:
+        return {}
+    return needed
 
 
 def _bootstrap_returns(request: _Request) -> int:
@@ -1246,6 +1321,10 @@ def _ensemble_weights(
     return dict(zip(names, weights, strict=True))
 
 
+def _component_proxy(request: _Request, name: str) -> Optional[str]:
+    return request.proxy if name in VOLATILITY_PROXY_METHODS else None
+
+
 def _run_component(request: _Request, name: str, params: Dict[str, Any]) -> Any:
     denoise = deepcopy(request.denoise)
     if denoise and not request.denoise_columns_given:
@@ -1253,7 +1332,7 @@ def _run_component(request: _Request, name: str, params: Dict[str, Any]) -> Any:
     try:
         return forecast_volatility(
             symbol=request.symbol, timeframe=request.timeframe, horizon=request.horizon, method=name,
-            proxy=request.proxy if name in VOLATILITY_PROXY_METHODS else None, params=params or None,
+            proxy=_component_proxy(request, name), params=params or None,
             as_of=request.as_of, start=request.start, end=request.end, denoise=denoise, detail="full",
         )
     except Exception as exc:
@@ -1321,31 +1400,37 @@ def _default_ensemble(request: _Request) -> List[str]:
     return ["adaptive", *(["har_rv"] if request.settings["lookback"] is None else []), *(["egarch"] if _ARCH_AVAILABLE else [])]
 
 
-def _ensemble(request: _Request) -> Dict[str, Any]:
-    """Combine the forecasts of several methods."""
+def _ensemble_components(request: _Request) -> Dict[str, Dict[str, Any]]:
+    """Names of the methods to combine, with the parameters of each."""
     settings = request.settings
     names = listed_methods(settings["methods"]) if "methods" in request.given else _default_ensemble(request)
     if unknown := sorted(name for name in names if name == "ensemble" or name not in VOLATILITY_METHODS):
         raise _failure(f"Unknown ensemble component method(s): {', '.join(unknown)}")
     if not names:
         raise _failure("Ensemble requires at least one valid component method.")
-    aggregator = str(settings["aggregator"]).strip().lower()
-    if aggregator not in ("mean", "median", "weighted"):
-        raise _failure(f"Unknown ensemble aggregator '{aggregator}'. Use mean, median, or weighted.")
-    weights = _ensemble_weights(request, names, aggregator)
     own = settings["method_params"]
     if not isinstance(own, dict) or any(not isinstance(params, dict) for params in own.values()):
         raise _failure("Ensemble method_params must hold one set of parameters for each method name.")
     if unused := sorted(set(own) - set(names)):
         raise _failure(f"Ensemble method_params names methods that are not combined: {', '.join(unused)}")
-
     shared = {key: settings[key] for key in ("lookback", "time_of_day") if key in request.given}
+    return {name: {**shared, **own.get(name, {})} for name in names}
+
+
+def _ensemble(request: _Request) -> Dict[str, Any]:
+    """Combine the forecasts of several methods."""
+    components = _ensemble_components(request)
+    names = list(components)
+    aggregator = str(request.settings["aggregator"]).strip().lower()
+    if aggregator not in ("mean", "median", "weighted"):
+        raise _failure(f"Unknown ensemble aggregator '{aggregator}'. Use mean, median, or weighted.")
+    weights = _ensemble_weights(request, names, aggregator)
     rows: List[Dict[str, Any]] = []
     results: List[Dict[str, Any]] = []
     problems: List[Dict[str, Any]] = []
     with volatility_rates_cache():
-        for name in names:
-            result = _run_component(request, name, {**shared, **own.get(name, {})})
+        for name, params in components.items():
+            result = _run_component(request, name, params)
             if problem := _component_problem(request, name, result):
                 problems.append(problem)
             else:
