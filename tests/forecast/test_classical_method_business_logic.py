@@ -145,16 +145,16 @@ def test_fourier_ols_default_and_custom_params():
     series = pd.Series(np.linspace(10.0, 20.0, 24))
 
     default = method.forecast(series, horizon=3, seasonality=12, params={})
-    assert default.params_used == {"seasonality": 12, "terms": 3, "trend": True}
+    assert default.params_used == {"seasonality": 12, "terms": 1, "trend": False}
     assert default.forecast.shape == (3,)
     assert np.issubdtype(default.forecast.dtype, np.floating)
 
-    no_seasonality = method.forecast(series, horizon=2, seasonality=0, params={"terms": None, "trend": False})
-    assert no_seasonality.params_used == {"seasonality": 0, "terms": 2, "trend": False}
-    assert no_seasonality.forecast.shape == (2,)
+    no_seasonality = method.forecast(series, horizon=2, seasonality=0, params={"terms": 2, "trend": None})
+    assert no_seasonality.params_used == {"seasonality": 0, "terms": 0, "trend": False}
+    assert no_seasonality.forecast == pytest.approx([20.0, 20.0])
 
-    custom = method.forecast(series, horizon=2, seasonality=12, params={"terms": 1, "trend": True})
-    assert custom.params_used == {"seasonality": 12, "terms": 1, "trend": True}
+    custom = method.forecast(series, horizon=2, seasonality=12, params={"terms": 9, "trend": "true"})
+    assert custom.params_used == {"seasonality": 12, "terms": 6, "trend": True}
     assert custom.forecast.shape == (2,)
 
     seasonality_one = method.forecast(series, horizon=2, seasonality=1, params={"terms": 3, "trend": True})
@@ -163,6 +163,8 @@ def test_fourier_ols_default_and_custom_params():
 
     with pytest.raises(ValueError, match="finite"):
         method.forecast(pd.Series([10.0, 11.0, np.nan, 13.0]), horizon=2, seasonality=2, params={})
+    with pytest.raises(ValueError, match="trend must be true or false"):
+        method.forecast(series, horizon=2, seasonality=12, params={"trend": "maybe"})
 
 
 def test_fourier_ols_continues_a_price_from_its_last_value():
@@ -183,11 +185,11 @@ def test_fourier_ols_does_not_repeat_the_last_return():
     assert np.max(np.abs(out.forecast)) < 0.002
 
 
-def test_fourier_ols_continues_a_seasonal_pattern():
+def test_fourier_ols_continues_a_trend_and_a_seasonal_pattern():
     t = np.arange(1, 109)
     wave = 100.0 + 0.01 * t + np.sin(2.0 * np.pi * t / 24.0)
 
-    out = cl.FourierOLSMethod().forecast(pd.Series(wave[:96]), horizon=12, seasonality=24, params={})
+    out = cl.FourierOLSMethod().forecast(pd.Series(wave[:96]), horizon=12, seasonality=24, params={"trend": True})
 
     assert out.forecast == pytest.approx(wave[96:], abs=1e-8)
 

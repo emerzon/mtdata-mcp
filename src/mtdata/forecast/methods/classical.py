@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 from statsmodels.tsa.forecasting.theta import ThetaModel
 
+from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
 
@@ -166,9 +167,9 @@ class ThetaMethod(ClassicalMethod):
 @ForecastRegistry.register("fourier_ols")
 class FourierOLSMethod(ClassicalMethod):
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "seasonality", "type": "int", "description": "Seasonal period (m)."},
-        {"name": "terms", "type": "int", "description": "Number of Fourier harmonics (default: 3)."},
-        {"name": "trend", "type": "bool", "description": "Include linear trend (default: True)."},
+        {"name": "seasonality", "type": "int", "description": "Bars after which the pattern repeats, or 0 for none."},
+        {"name": "terms", "type": "int", "description": "Number of waves in the pattern (default: 1)."},
+        {"name": "trend", "type": "bool", "description": "Continue the straight trend of the history (default: False)."},
     ]
 
     @property
@@ -184,30 +185,30 @@ class FourierOLSMethod(ClassicalMethod):
         exog_future: Optional[pd.DataFrame] = None,
         **kwargs
     ) -> ForecastResult:
-        """Fit a trend plus seasonal waves and continue them from the last value."""
+        """Fit seasonal waves, and a trend if wanted, and continue them from the last value.
+
+        One wave without a trend made the smallest errors in tests on past prices of
+        many markets. More waves and a trend mostly repeat the noise of the history.
+        """
         vals = np.asarray(series.values, dtype=float)
         if not np.all(np.isfinite(vals)):
             raise ValueError("FourierOLS forecast requires all series values to be finite")
         n = int(vals.size)
-        m_eff = int(seasonality) if seasonality > 0 else 0
-        K = params.get('terms')
-        trend = params.get('trend', True)
-        
-        if K is None:
-            K_eff = min(3, max(1, (m_eff // 2) if m_eff else 2))
-        else:
-            K_eff = int(K)
+        period = max(int(seasonality), 0)
+        terms = 1 if params.get('terms') is None else max(int(params['terms']), 0)
+        trend = parse_bool_like(params.get('trend'), allow_none=True)
+        if trend is UNPARSED_BOOL:
+            raise ValueError("fourier_ols trend must be true or false.")
         # Waves fitted to less than two full cycles copy the shape of the history
         # instead of finding a pattern that repeats.
-        if m_eff == 1 or n < 2 * m_eff:
-            K_eff = 0
+        waves = min(terms, period // 2) if n >= 2 * period else 0
 
         tt = np.arange(1, n + int(horizon) + 1, dtype=float)
         columns = [np.ones(tt.size)]
         if trend:
             columns.append(tt)
-        for k in range(1, K_eff + 1):
-            w = 2.0 * math.pi * k / float(m_eff if m_eff else max(2, n))
+        for k in range(1, waves + 1):
+            w = 2.0 * math.pi * k / period
             columns.append(np.sin(w * tt))
             columns.append(np.cos(w * tt))
         X = np.column_stack(columns)
@@ -223,8 +224,8 @@ class FourierOLSMethod(ClassicalMethod):
         return ForecastResult(
             forecast=f_vals.astype(float, copy=False), 
             params_used={
-                "seasonality": m_eff,
-                "terms": K_eff,
+                "seasonality": period,
+                "terms": waves,
                 "trend": bool(trend),
             },
         )

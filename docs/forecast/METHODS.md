@@ -68,11 +68,11 @@ Fast, dependency-free references and solid intraday baselines.
 | `drift` | — | Last value plus average drift |
 | `seasonal_naive` | requires `seasonality` | Repeats the last seasonal cycle |
 | `theta` | — (no user-settable method parameters) | Robust, fast general-purpose baseline; fitted alpha is reported in `params_used` |
-| `fourier_ols` | `terms=auto` (≈`min(3, m/2)`), `trend=true` | Trend plus repeating seasonal waves, continued from the last value; the waves need at least two full cycles of history |
+| `fourier_ols` | `terms=1`, `trend=false`, `seasonality` by timeframe | Repeating seasonal waves, and a straight trend if you ask for it, continued from the last value. The waves need at least two full cycles of history |
 
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
-mtdata-cli forecast_generate EURUSD --method fourier_ols --params "terms=4,trend=true"
+mtdata-cli forecast_generate EURUSD --method fourier_ols --params "terms=2,trend=true"
 ```
 
 ---
