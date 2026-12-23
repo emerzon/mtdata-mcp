@@ -70,7 +70,8 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
    least 2000 bars, and its default costs. Apply the shared
    minimum sample, net return, profit factor, and metric gates.
 8. Use `forecast_backtest_run` only if a forecast will be part of daily
-   decision support. Select methods from `forecast_list_methods`; never choose
+   decision support. Select methods from `forecast_list_methods`, and use one
+   for direction only if `recommendation.beats_benchmark` is true. Never choose
    a method because today's output agrees with the preferred direction.
 9. Call `temporal_analyze` when session/hour behavior can change entry timing or
    the mandatory flat time.

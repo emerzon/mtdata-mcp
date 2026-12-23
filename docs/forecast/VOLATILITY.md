@@ -175,10 +175,12 @@ bars, the default of 0.98 did better. `adaptive` needs no such choice.
 
 To install `arch`, run `pip install -e ".[forecast-classical]"`.
 
-To see which method works best for your symbol, test them on its history:
+To see whether another method works better for your symbol, test it on past prices. The
+`recommendation` in the answer names it only if it was [reliably better](BACKTESTING.md#volatility)
+than `adaptive`:
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "adaptive har_rv ewma" --steps 30
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "har_rv garch ewma"
 ```
 
 ---

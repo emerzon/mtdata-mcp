@@ -613,16 +613,15 @@ No-hit paths count for the full requested horizon in the denominator.
 ---
 
 ### Directional Accuracy
-**What it measures:** How often the forecast predicts the correct terminal
-horizon direction (up/down) from the forecast anchor. Backtest path-directional
-accuracy is a separate diagnostic for step-to-step shape agreement.
+**What it measures:** How often the price ended on the side of the last known price that
+the forecast named: above or below.
 
 **Example:** Directional accuracy = 0.58 means 58% of forecasts got the direction right.
 
 **Interpretation:**
-- 0.50 is the balanced binary-chance reference when realized directions are
-  non-flat; flat outcomes and class imbalance change the empirical baseline
-- 0.55+ is generally useful for trading
+- Guessing gets about half of them right (0.50)
+- A few forecasts prove little: 29 right out of 50 (0.58) leaves anything from 0.44 to 0.71
+  open. [Backtests](forecast/BACKTESTING.md#read-the-answer) show this range.
 - High directional accuracy with high MAE: right direction, wrong magnitude
 
 ---

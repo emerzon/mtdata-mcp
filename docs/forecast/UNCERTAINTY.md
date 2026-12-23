@@ -79,7 +79,7 @@ Residual-quantile calibration builds intervals from rolling backtest residuals, 
 ### Usage
 
 ```bash
-mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12 --steps 50 --spacing 20 --json
+mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12 --json
 ```
 
 **Parameters:**
@@ -88,7 +88,7 @@ mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --h
 | `--method` | Forecasting method | theta |
 | `--horizon` | Forecast horizon | 12 |
 | `--steps` | Number of calibration anchors (default 50 for stabler quantiles) | 50 |
-| `--spacing` | Bars between calibration anchors | 20 |
+| `--spacing` | Bars between calibration anchors | same as `--horizon` |
 | `--ci-alpha` | Miscoverage rate (0.05 = 95% interval; 0.1 = 90%) | 0.05 |
 
 > When `--steps > 1`, `--spacing` must be `>= --horizon` so calibration windows do not overlap; otherwise the request is rejected.

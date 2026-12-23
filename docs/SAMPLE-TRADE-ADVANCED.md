@@ -176,13 +176,13 @@ standard sample, while `--detail full` returns the complete labeled series.
 1) Rolling backtest for chosen forecast method(s)
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --steps 50 --spacing 12 --methods "theta fourier_ols" --json
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods "theta fourier_ols" --json
 ```
 
-This compares forecast methods. Its trading metrics use next-bar-open entry,
-forecast-target-or-horizon exit, and no stop-loss; they do not validate the
-TP/SL strategy above. Supply spread, commission, and slippage assumptions before
-describing its returns as net of modeled costs.
+Use a method for direction only if `recommendation.beats_benchmark` is `true`. The
+trades in this test start at the next bar's open, pay your broker's real costs and
+end after 12 bars without a stop loss, so they do not validate the TP/SL strategy
+above. See [Test a forecast method](forecast/BACKTESTING.md).
 
 2) Stress-test entry thresholds
 - Choose thresholds on the development sample, then validate the fixed rule

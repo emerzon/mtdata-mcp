@@ -155,9 +155,10 @@ Before enabling a profile for a symbol and broker day:
    symbol.
 3. Do not tune the proxy on the same window used for approval. A favorable
    proxy does not prove the richer live rule.
-4. If a forecast affects the decision, select it using rolling-origin
-   `forecast_backtest_run`; do not choose it because the current forecast agrees
-   with the desired trade.
+4. If a forecast affects the decision, select its method with
+   `forecast_backtest_run`, and use it for direction only if
+   `recommendation.beats_benchmark` is true. Do not choose a method because its
+   current forecast agrees with the desired trade.
 5. Revalidate after a material regime shift, cost change, contract change, or
    broker-day boundary.
 

@@ -171,10 +171,11 @@ mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method hmm -
 
 ## 8) Quick backtest (sanity check)
 
-Run a rolling-origin backtest to compare a few methods:
+Would any of these methods have been better than assuming that the price stays where it is?
+The `recommendation` in the answer tells you (see [Backtesting](forecast/BACKTESTING.md)):
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --steps 50 --spacing 12 --methods "theta sf_autoarima analog" --json
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods "theta sf_autoets analog" --json
 ```
 
 ---

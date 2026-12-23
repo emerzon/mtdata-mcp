@@ -98,7 +98,7 @@ mtdata-cli forecast_list_methods
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --horizon 12 --method theta
 mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --direction long
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods theta --steps 20 --spacing 12
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods theta
 ```
 
 ### Reproducibility notes
@@ -231,23 +231,17 @@ resolve directly.
 
 ## Backtesting
 
-Validate forecast accuracy with rolling-origin backtests.
+Would a method have been useful in the past? This lets several methods forecast from 50 past
+moments and compares them with the simplest forecast, that the price stays where it is:
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods "theta sf_autoarima analog" --steps 20 --spacing 12
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods "theta holt sf_autoets"
 ```
 
-**Parameters:**
-- `--steps`: Number of historical test points
-- `--spacing`: Bars between test points
-- `--methods`: Space-separated list of models to compare
+The `recommendation` names a method only if it was better than luck explains. The answer also
+shows what trading on each method would have earned after your broker's real costs.
 
-**Output includes:**
-- MAE (Mean Absolute Error)
-- RMSE (Root Mean Squared Error)
-- Directional accuracy
-
-See **[BACKTESTING.md](forecast/BACKTESTING.md)** for complete guide including parameter optimization.
+See **[Test a forecast method on past prices](forecast/BACKTESTING.md)** for how to read the answer.
 
 Replayable analytics use the same time-window contract as point forecasts.
 `forecast_conformal_intervals`, both tuning tools, `forecast_optimize_hints`, and
@@ -530,7 +524,7 @@ distinguish those causes.
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta` |
 | Foundation method | `mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24` |
 | Monte Carlo with a 95% simulation band | `mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000" --ci-alpha 0.05` |
-| Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog" --steps 20` |
+| Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
 | Conformal intervals | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Tune (genetic) | `mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --metric avg_rmse` |
 | Tune (Optuna) | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols --metric avg_rmse --n-trials 40` |

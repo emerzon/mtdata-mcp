@@ -429,7 +429,8 @@ tools use `error_code=tool_not_found`. Invalid parameters are 422, not-found cod
 around a failed domain result.
 
 #### `POST /api/backtest`
-Run a rolling-origin backtest.
+[Test forecast methods on past prices](forecast/BACKTESTING.md). Only `symbol` is required.
+Omitted settings, or `null`, are chosen automatically, and costs are then the broker's real ones.
 
 **Body (JSON):**
 ```json
@@ -437,23 +438,25 @@ Run a rolling-origin backtest.
   "symbol": "EURUSD",
   "timeframe": "H1",
   "horizon": 12,
-  "steps": 20,
-  "spacing": 12,
-  "methods": ["theta", "naive"],
-  "params_per_method": null,
+  "steps": null,
+  "spacing": null,
+  "methods": ["theta", "holt"],
+  "params_per_method": {"theta": {"seasonality": 24}},
   "quantity": "price",
   "denoise": null,
   "params": null,
   "features": null,
   "dimred": null,
-  "slippage_bps": 0.0,
+  "spread_bps": null,
+  "slippage_bps": 0.2,
+  "commission_bps_per_side": null,
   "trade_threshold": 0.0,
   "detail": "compact"
 }
 ```
 
-Compact response shape is the default. Use `detail=full` when you need richer
-sections such as per-anchor detail records and diagnostics.
+The compact answer has the `recommendation` and one row for each method in `ranked_methods`.
+Use `detail=full` for every forecast and trade in `results`.
 
 ## Running the Server
 

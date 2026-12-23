@@ -1,417 +1,249 @@
-# Backtesting
+# Test a forecast method on past prices
 
 **Audience:** User
 
-Ask “**did this method work historically on this symbol and timeframe?**” before you trust a live forecast. Covers rolling-origin evaluation, metrics, and parameter search.
+Before you act on a forecast, find out what the same method would have said in the past,
+and how that turned out. This page shows how to run such a test, how to read the answer,
+and why the usual answer is "this method gives you no direction to trade".
 
-**Dense terms:** [MAE](../GLOSSARY.md#mae-mean-absolute-error) · [RMSE](../GLOSSARY.md#rmse-root-mean-squared-error) · [Directional accuracy](../GLOSSARY.md#directional-accuracy) · [Horizon](../GLOSSARY.md#horizon) · [Lookback](../GLOSSARY.md#lookback) · [Sharpe](../GLOSSARY.md#sharpe-ratio)
+**Dense terms:** [Horizon](../GLOSSARY.md#horizon) · [RMSE](../GLOSSARY.md#rmse-root-mean-squared-error) · [Directional accuracy](../GLOSSARY.md#directional-accuracy) · [Spread](../GLOSSARY.md#spread) · [Drawdown](../GLOSSARY.md#drawdown)
 
-**Related:** [Glossary](../GLOSSARY.md) · [Forecasting](../FORECAST.md) · [forecast_generate](FORECAST_GENERATE.md) · [Volatility](VOLATILITY.md) · [Methods](METHODS.md)
-
----
-
-## Key concepts
-
-### What is backtesting?
-
-Backtesting answers: *"How well would this forecast method have performed on past data?"*
-
-Instead of testing on the same data used for training (overfitting), backtesting:
-1. Picks historical "anchor" points
-2. At each anchor, generates a forecast using only data available at that time
-3. Compares the forecast to what actually happened
-4. Aggregates error metrics across all test points
-
-### Rolling-Origin Backtest
-
-The standard backtesting approach in mtdata:
-
-```
-Timeline: [----history----][forecast horizon]
-                          ^
-                       anchor
-```
-
-**Parameters:**
-- **steps**: Number of anchor points to test
-- **spacing**: Bars between anchor points; when `steps > 1`, this must be at least `horizon`
-- **horizon**: How far ahead each forecast predicts
-
-**Example:** `steps=20, spacing=12, horizon=12` creates 20 test points, each 12 bars apart, each forecasting 12 bars ahead.
-
-### Exact explicit anchors
-
-Use `--anchors` when an experiment must evaluate a preregistered timestamp grid
-instead of letting the rolling scheduler work backward from the latest bar. Pass
-1–200 strictly increasing UTC ISO timestamps, either as separate values or as a
-JSON array:
-
-```bash
-mtdata-cli forecast_backtest_run BTCUSD --timeframe H1 --horizon 24 \
-  --lookback 720 --start 2022-06-01 --end 2022-12-31 \
-  --anchors '["2022-07-04T00:00:00Z","2022-07-11T00:00:00Z"]' \
-  --methods mlf_lightgbm --quantity return --detail full
-```
-
-An anchor timestamp is the candle's **open time**. With an H1 anchor at
-`00:00Z`, that input candle completes at `01:00Z`; only then is its forecast
-actionable. The built-in trade simulation enters at the next candle open, also
-`01:00Z` when the feed is continuous.
-
-Explicit mode resolves each timestamp to that exact MT5 candle open. A missing
-or duplicate bar, insufficient prior history, incomplete future horizon,
-target timestamp that differs from the forecast's market-calendar projection,
-or overlapping validation window fails the entire request before any model is
-fit. It never substitutes a nearby candle or drops an origin. `--start` is the
-history floor, not the first scored origin, and `--end` must include every
-realized target candle. `--steps` and `--spacing` remain rolling-mode settings
-and do not alter an explicit list.
-
-Successful output records the canonical list in
-`backtest_plan.requested_anchors` and `resolved_anchors`, with
-`anchor_resolution=exact_bar_open` and
-`target_resolution=forecast_calendar_projection_exact`. Full detail also
-includes each forecast's `actual_timestamps`; preserve those fields when
-matching results across methods or horizons.
+**Related:** [Forecasting](../FORECAST.md) · [Test a trading rule](../STRATEGY_TESTING.md) · [Volatility](VOLATILITY.md) · [Methods](METHODS.md) · [Limitations](../LIMITATIONS.md)
 
 ---
 
-## Quick Start
-
-### Compare Forecasting Methods
+## Quick start
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods "theta sf_autoarima analog" --steps 20 --spacing 12
+mtdata-cli forecast_backtest_run EURUSD
 ```
 
-### Single Method with Custom Parameters
+This only reads prices and takes a few seconds. It goes back to 50 past moments, lets three
+simple methods forecast the next 12 hours from each of them, and compares every forecast
+with what the price really did. No method sees anything that came later.
+
+To test other methods, or a longer forecast, add them:
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods ses --params "alpha=0.3" --steps 30
-```
-
-### Volatility Backtest
-
-```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "adaptive ewma garch" --steps 20
+mtdata-cli forecast_backtest_run EURUSD --methods theta,holt,sf_autoarima --horizon 24
 ```
 
 ---
 
-## Command Reference
+## Read the answer
 
-```bash
-mtdata-cli forecast_backtest_run <SYMBOL> [OPTIONS]
-```
+**`recommendation` comes first, because it is the answer.** On EURUSD it often says:
 
-### Core Parameters
+> No method was reliably better than assuming that the price stays where it is, so none of
+> them gives a direction worth trading.
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `symbol` | (required) | Trading symbol (e.g., EURUSD) |
-| `--timeframe` | H1 | Candle timeframe |
-| `--horizon` | 12 | Bars to forecast at each anchor |
-| `--steps` | 5 | Number of test anchors |
-| `--spacing` | 20 | Bars between anchors; must be `>= --horizon` when `--steps > 1` |
-| `--anchors` | unset | Exact UTC candle-open timestamps (1–200); replaces rolling anchor selection |
-| `--methods` | auto | Space or comma-separated method names |
-| `--lookback` | unset | Expanding: all available history up to each anchor. Pass `--lookback N` for a fixed N-bar window at every origin. HAR-RV rejects this option and uses `params.days` plus `params.rv_timeframe`. |
+That is not a fault of the test. Prices over hours and days are close to unpredictable. We
+ran this test 360 times with six fast methods, on 15 markets and bars from 15 minutes to one
+day, and not once was a method reliably better. If `beats_benchmark` is `true`, one was in
+your test, and it is named.
 
-### Method Parameters
+**`ranked_methods` has one row for each method**, with the smallest error first. A typical
+answer for EURUSD on H1 (one-hour) bars, with the most important columns:
 
-| Parameter | Description |
-|-----------|-------------|
-| `--params` | Parameters applied to all methods (JSON or `k=v`) |
-| `--params-per-method` | Per-method parameters: `{"fourier_ols": {"seasonality": 24, "terms": 3}}` |
+| `method` | `error_vs_benchmark_pct` | `verdict` | `avg_directional_accuracy` | `avg_return_per_trade_pct` |
+|----------|------|------|------|------|
+| ses | +0.47 | no_clear_difference | 0.52 (0.39 to 0.65) | −0.040 |
+| theta | +3.47 | no_clear_difference | 0.54 (0.40 to 0.67) | −0.019 |
+| drift | +4.19 | no_clear_difference | 0.50 (0.37 to 0.63) | −0.019 |
 
-**Example with per-method params:**
-```bash
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods "fourier_ols arima" --params-per-method '{"fourier_ols": {"seasonality": 24, "terms": 3}, "arima": {"p": 2, "d": 1, "q": 2}}'
-```
+| Column | Meaning |
+|--------|---------|
+| `error_vs_benchmark_pct` | How much larger the errors were than those of the simplest possible forecast: the price stays at the last close. Negative is better. |
+| `verdict` | `better` or `worse` than the simplest forecast, or `no_clear_difference` if the test cannot tell |
+| `p_value` | The chance of such a lead if the method were no better. It is raised for the number of methods you tried, because one of many always looks good. |
+| `avg_directional_accuracy` | Share of forecasts that got the direction right. Guessing gets half of them right. |
+| `directional_accuracy_low_95`, `…_high_95` | The range that this many forecasts leave open. If it includes 0.5, guessing explains the result. |
+| `avg_return_per_trade_pct` | Average result of trading each forecast, [after costs](#would-trading-on-it-have-paid) |
+| `avg_rmse`, `avg_mae` | The errors themselves, in the unit of the price |
+| `successful_tests`, `status` | Methods that missed a test point are `partial` and get no rank, because the others had a harder task |
+| `training_bars` | How many bars each forecast learned from |
 
-### Quantity
+A method is called `better` only if its errors at the same test points were at least 1%
+smaller *and* luck rarely explains that (a p-value of at most 0.05).
 
-| Parameter | Options | Description |
-|-----------|---------|-------------|
-| `--quantity` | `price`, `return`, `volatility` | What to forecast |
+### Why not simply take the best row?
 
-Notes:
-- `return` uses **log returns** (`ln(close_t / close_{t-1})`), which is often more stationary than prices.
-- `volatility` backtests compare predicted volatility vs realized volatility; use volatility methods like `adaptive`, `har_rv`, `garch`.
-- Without `--lookback`, each volatility method learns from its own default amount of
-  history, as described in [VOLATILITY.md](VOLATILITY.md#settings). For HAR-RV, omit
-  `--lookback` and set `--params-per-method
-  '{"har_rv":{"days":120}}'`. Full-detail
-  `training_window` and `training_bars_used` describe the prepared or available
-  per-anchor window; they are not proof of the rows mathematically consumed by
-  range, kernel, GARCH, proxy, or HAR-RV estimators. Use
-  `input_evidence.source`, `input_evidence.returns`, and
-  `input_evidence.transformed_input` for exact fit-input evidence.
+Because the best row is often there by luck. We let the test choose a method, and then
+watched how that method did on the next prices, compared with the last price as forecast:
 
-**Examples:**
-```bash
-# Forecast returns instead of prices
-mtdata-cli forecast_backtest_run EURUSD --quantity return
+| Test points | Chosen method was worse later | Its later errors |
+|-------------|------|------|
+| 5 | in 68% of cases | 10.7% larger |
+| 20 | in 56% | 1.7% larger |
+| 50 (default) | in 44% | 0.4% larger |
+| 100 | in 37% | 0.2% larger |
 
-# Backtest volatility methods
-mtdata-cli forecast_backtest_run EURUSD --quantity volatility --methods "adaptive garch"
-```
-
-### Trade Simulation
-
-The built-in strategy is a forecast-target exit heuristic, not a TP/SL
-backtest. A long exits at the first realized bar at or above the terminal
-forecast price; a short exits at the first bar at or below it. If the target is
-never reached, the trade exits at the forecast horizon. There is no stop-loss,
-so losing trades remain open to the horizon. In return mode, the equivalent
-rule is applied to cumulative log returns.
-
-Each forecast is formed after its anchor bar completes. A non-flat signal enters
-at the next bar's open (`signal_timing=completed_bar_close`,
-`execution_timing=next_bar_open`), so overnight and weekend gaps are included in
-the simulated return. Compact results with trading metrics also expose this as
-machine-readable `execution_policy`:
-`entry=next_bar_open`,
-`exit=first_close_reaching_terminal_forecast_else_horizon`,
-`target_fill=forecast_target`, `marketable_at_entry_fill=entry_open`,
-`horizon_fill=horizon_close`,
-`stop_loss=none`. The final anchor is used only when that next open and the
-full realized horizon are available.
-
-If the next open has already crossed the terminal target, the target is
-marketable immediately and the simulation exits at that opening price. This
-models price improvement without crediting a gap that occurred before entry;
-the gross trade return is zero before configured costs. The same rule applies
-to long and short positions and to price and cumulative-return targets.
-
-If a model returns fewer steps than requested, its available points still
-contribute to MAE and RMSE. The shortened forecast cannot trigger a trade or
-a directional score, and the method is marked `partial` and excluded from
-ranking and tuning.
-
-Every detail level includes `analysis_time_window`. It records requested
-`start`/`end` cutoffs, the effective source-history bounds, first and last
-anchors, and the first/last evaluated target bar in UTC. These timestamps use
-candle open times; `input_bar_policy=closed_bars_only` states that each anchor's
-inputs were available only after that candle completed. Keep this block with
-persisted scores so results from different historical periods are not compared
-as though they covered the same sample.
-
-Consequently, `win_rate`, Sharpe, drawdown, and return metrics describe this
-specific take-profit-only heuristic. They are not directly comparable to a
-hold-to-horizon or dual-barrier strategy.
-`win_rate` counts all trades, including break-even trades. The two-outcome
-Kelly estimate uses only wins and losses, since a zero return leaves capital
-unchanged at any stake. It requires at least one win and one loss.
-
-Annualized metrics use the median number of bars in complete observed sessions
-for session-limited instruments. Full metric output includes `bars_per_year`
-and `annualization_basis`; a basis ending in `assumed_24h` identifies the
-timestamp-free generic fallback.
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--slippage-bps` | 0.0 | Execution slippage in basis points per side (not a complete transaction-cost model) |
-| `--spread-bps` | unset | Explicit round-trip spread in basis points. Omit to leave spread unmodeled. |
-| `--commission-bps-per-side` | unset | Explicit commission in basis points per side, deducted twice per round-trip. Omit to leave commission unmodeled. |
-| `--trade-threshold` | 0.0 | Minimum expected return to trigger a trade |
-
-Trading returns deduct each configured cost. Supplying just one of
-`--spread-bps` and `--commission-bps-per-side` gives
-`cost_assumptions.spread_and_commission=partially_modeled`. Supply both for
-a complete cost model; an explicit `0` counts as a modeled zero.
-
-**Example with trading costs:**
-```bash
-# 2 bps slippage per side, 1 bp round-trip spread, 0 commission
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods theta --slippage-bps 2 --spread-bps 1 --commission-bps-per-side 0 --trade-threshold 0.0005
-```
-
-### Preprocessing Options
-
-| Parameter | Description |
-|-----------|-------------|
-| `--denoise` | Denoising method (e.g., `ema`, `kalman`) |
-| `--denoise-params` | Denoising parameters |
-| `--features` | Feature engineering spec |
-| `--dimred` | Dimensionality-reduction method and parameters as JSON |
-
-Dimred methods supported by the forecasting pipeline include `pca` and
-`selectkbest` (requires `scikit-learn`). t-SNE is analysis-only because it
-cannot transform forecast prediction rows after fitting.
-
-Feature-bearing backtests require a method whose catalog row reports both
-`supports_historical_exog=true` and `supports_future_exog=true`. Observed
-features are lagged one bar. For horizons greater than one, explicitly choose
-`observed_future_policy=carry_forward`; this freezes the latest observed value
-over the forecast horizon and is not a known-future indicator path.
-
-Use full detail to audit the selected columns and actual fit/predict consumption:
-
-```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 \
-  --methods mlf_lightgbm --detail full \
-  --features '{"indicators":"rsi(14),roc(12)","future_covariates":["hour","dow"],"observed_future_policy":"carry_forward"}'
-```
-
-Require `complete_success=true`, per-anchor `feature_usage.status=consumed`,
-and `feature_usage.anchors_verified` equal to the planned anchor count. Run raw
-or univariate controls in separate commands without `--features`.
-
-**Example with denoising:**
-```bash
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods theta --denoise ema --denoise-params "alpha=0.2"
-```
+So use at least 50 test points, and follow the `recommendation` instead of the first row.
 
 ---
 
-## Understanding Output
+## Would trading on it have paid?
 
-### Aggregate Metrics
+The test also trades each forecast. `trade_rule` says how, for example:
 
-```json
-{
-  "units": {
-    "forecast_error": "price",
-    "avg_mae": "price",
-    "avg_rmse": "price",
-    "avg_directional_accuracy": "fraction"
-  },
-  "directional_accuracy_reference": {
-    "value": 0.5,
-    "basis": "balanced_binary_chance"
-  },
-  "ranked_methods": [
-    {
-      "method": "theta",
-      "success": true,
-      "avg_mae": 0.00142,
-      "avg_rmse": 0.00186,
-      "avg_directional_accuracy": 0.583,
-      "win_rate": 0.625,
-      "successful_tests": 20,
-      "num_tests": 20
-    }
-  ]
-}
-```
+> Buy at the next bar's open if the forecast ends above the last close, sell if it ends
+> below, and close the trade after 12 bars.
 
-| Metric | Description | Good Value |
-|--------|-------------|------------|
-| `avg_mae` | Mean Absolute Error (average) | Lower is better |
-| `avg_rmse` | Root Mean Squared Error (average) | Lower is better |
-| `avg_directional_accuracy` | Fraction of terminal horizon moves called in the correct direction from the anchor price | > 0.55 |
-| `avg_path_directional_accuracy` | Diagnostic agreement between forecast and realized step-to-step path directions | context-dependent |
-| `win_rate` | % of profitable forecast-target/horizon trades | > 0.50 |
-| `successful_tests` | Tests that completed without error | = num_tests |
+Every trade pays what it would have cost at your broker: the real spread at that moment,
+slippage, your usual commission and overnight financing.
+[Test a trading rule](../STRATEGY_TESTING.md#what-the-trades-cost) explains these costs and
+how to change them. `cost_model` in the answer lists what was charged.
 
-MAE and RMSE use the forecast target's native space: symbol price for
-`quantity=price`, log return for `quantity=return`, and return fraction for
-`quantity=volatility`. The 0.5 directional reference assumes balanced, non-flat
-binary outcomes; flat observations and class imbalance change the empirical
-baseline, so a below-reference result is not automatically invertible.
+`trading_result` says what the average trade proves:
 
-### Trading Performance Metrics
+- `positive`: it gained more than chance explains.
+- `negative`: it lost more than chance explains.
+- `inconclusive`: it could be luck, or there were fewer than 30 trades.
 
-When `slippage-bps`, `spread-bps`, `commission-bps-per-side`, or
-`trade-threshold` is set:
+Many forecasts expect only a tiny move, and trading them costs more than they can earn. To
+trade only forecasts of more than 0.1%, add `--trade-threshold 0.001`.
 
-```json
-{
-  "metrics": {
-    "avg_return_per_trade": 0.00082,
-    "win_rate": 0.625,
-    "sharpe_ratio": 1.45,
-    "max_drawdown": 0.034,
-    "calmar_ratio": 2.12,
-    "cumulative_return": 0.0164,
-    "annual_return": 0.087,
-    "num_trades": 20,
-    "trades_per_year": 365
-  }
-}
-```
-
-| Metric | Description | Good Value |
-|--------|-------------|------------|
-| `sharpe_ratio` | Risk-adjusted return under the built-in exit heuristic | > 1.0 |
-| `max_drawdown` | Largest peak-to-trough decline | < 0.10 (10%) |
-| `calmar_ratio` | Annual return / max drawdown | > 1.0 |
-| `cumulative_return` | Total return over test period | > 0 |
-| `win_rate` | Fraction of profitable forecast-target/horizon trades | > 0.50 |
-
-### Per-Anchor Details
-
-Use `detail=full` to include individual test results:
-
-```json
-{
-  "details": [
-    {
-      "anchor": "2025-12-15 14:00",
-      "success": true,
-      "mae": 0.00128,
-      "rmse": 0.00165,
-      "directional_accuracy": 0.636,
-      "params_used": {"season_length": 24},
-      "forecast": [1.0542, 1.0545, ...],
-      "actual": [1.0540, 1.0548, ...],
-      "entry_price": 1.0538,
-      "exit_price": 1.0552,
-      "expected_return": 0.00094,
-      "position": "long",
-      "trade_return": 0.00133
-    }
-  ]
-}
-```
-
-`params_used` contains the effective parameters returned by the underlying
-forecaster after defaults and normalization. It is included for successful
-price, return, and volatility anchors at full detail and can vary by anchor.
-
-For volatility backtests, every full-detail row deep-copies the evidence
-created by the estimator. This includes `input_evidence`, GARCH
-`fit_diagnostics`, denoise application metadata, and proxy trust flags.
-Structured failed anchors retain the same available evidence in full detail. A
-proxy forecast marked `trust_level=unusable` or `history_policy_ok=false` is not
-scored.
-Compact, standard, and summary output keeps bounded error information but omits
-the full evidence blocks.
+There is no stop loss in these trades. To test targets and stops, use
+[`strategy_validate`](../STRATEGY_TESTING.md#fixed-targets-and-stops) or the
+[barrier tools](../BARRIER_FUNCTIONS.md#validate-probabilities-on-history).
 
 ---
 
-## Method Comparison
+## Common changes
 
-### Default Methods
+| You want to | Add |
+|-------------|-----|
+| forecast further ahead | `--horizon 24` |
+| test a certain period | `--start 2026-01-01 --end 2026-06-30` |
+| get a clearer result | `--steps 100` (at most 200) |
+| change the settings of one method | `--params-per-method '{"theta": {"seasonality": 24}}'` |
+| change a setting of all methods | `--params "seasonality=24"` |
+| let every method learn from the last 1,000 bars | `--lookback 1000` |
+| see each forecast and trade | `--detail full --json` |
+| forecast how far the price moves, not where | [`--quantity volatility`](#volatility) |
 
-If `--methods` is not specified, price and return backtests use the bounded
-baseline set `naive`, `drift`, and `theta`. Volatility backtests use `adaptive` and
-`ewma`. Optional methods are never added automatically; pass `--methods`
-explicitly to compare `seasonal_naive`, `fourier_ols`, StatsForecast, ML, or
-foundation methods.
+`--start` is the first bar to forecast. The methods learn from the bars before it, and the
+test points are spread over the whole period.
 
-### Comparing Categories
+### What is chosen for you
 
-**Fast baselines:**
+| Setting | Automatic choice |
+|---------|------------------|
+| `--methods` | `drift`, `theta` and `ses` for prices, `theta` and `ses` for returns, `adaptive` and `ewma` for volatility |
+| `--steps` | 50 test points. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
+| `--spacing` | As many bars as the horizon, so that no bar is forecast twice |
+| `--lookback` | The history that a live forecast with the method would use |
+| Costs | The real ones of your broker |
+
+If you set `--steps` or `--spacing` yourself and they don't fit into the available history,
+the test is refused and says how many bars are missing.
+
+---
+
+## Volatility
+
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods "naive drift theta seasonal_naive" --steps 30
+mtdata-cli forecast_backtest_run EURUSD --quantity volatility --methods adaptive,har_rv,garch
 ```
 
-**Statistical models:**
-```bash
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods "sf_autoarima sf_autoets sf_theta" --steps 30
+Here the question is how far the price moves, in either direction. Methods can answer it
+much better than the question of direction. They are compared with `adaptive`, the default
+of [`forecast_volatility_estimate`](VOLATILITY.md), so use another method only if the
+`recommendation` names it.
+
+The rank follows `avg_qlike`, a score that is 0 for perfect forecasts. It punishes a
+forecast that was too low more than one that was too high, and the few wildest days don't
+decide it alone. No trades are simulated.
+
+`--lookback` applies to all methods except `har_rv`, which takes its own setting:
+`--params-per-method '{"har_rv": {"days": 120}}'`.
+
+---
+
+## Deeper detail
+
+### How the test points are chosen
+
+```text
+[----- history that the method may see -----][ next bars: forecast and reality ]
+                                            ^
+                                       test point
 ```
 
-**ML models:**
+A test point is a completed bar, and in the answer it is called an *anchor*. The last
+forecast ends with the newest completed bar, or at `--end`. The others lie `--spacing` bars
+apart before it. `analysis_time_window` shows the first and last anchor and the first and
+last forecast bar. All times are the UTC opening times of bars.
+
+### Exact test points
+
+Researchers who have to repeat a fixed list of moments can pass 1 to 200 of them, oldest
+first:
+
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods "mlf_lightgbm mlf_rf" --steps 20
+mtdata-cli forecast_backtest_run BTCUSD --horizon 24 --lookback 720 --methods mlf_lightgbm --quantity return --detail full --anchors '["2026-07-06T00:00:00Z","2026-07-13T00:00:00Z"]'
 ```
 
-**Foundation models:**
+Each value is the opening time of the last bar that the forecast may see. A bar that opened
+at 00:00 on H1 is complete at 01:00, so the forecast is made then, and the trade starts at
+the next bar's open.
+
+`--steps`, `--spacing` and `--start` have no effect with `--anchors`. The test never
+replaces a missing bar by a neighbour. If a bar is missing, a forecast window is incomplete,
+two windows overlap, or the following bars are not those that a live forecast would name, the
+whole test is refused before any forecast. The answer then lists each problem in
+`anchor_resolution_issues`.
+
+### Returns instead of prices
+
+`--quantity return` forecasts the logarithmic change of each bar instead of the price
+itself. The simplest forecast is then a change of zero, which means the same as an unchanged
+price.
+
+### Features
+
+Some methods can learn from more than past prices. The test needs a method whose row in
+`forecast_list_methods` has `supports_historical_exog` and `supports_future_exog`:
+
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --horizon 24 --methods "chronos2 chronos_bolt" --steps 15 --spacing 24
+mtdata-cli forecast_backtest_run EURUSD --methods mlf_lightgbm --detail full --features '{"indicators":"rsi(14),roc(12)","future_covariates":["hour","dow"],"observed_future_policy":"carry_forward"}'
 ```
+
+Indicators are one bar late, so that they contain nothing from the future. For a horizon of
+more than one bar, `carry_forward` keeps their last value, because their future is unknown.
+A forecast counts only if the method confirms that it used the features. With
+`--detail full`, `feature_usage` shows which ones, and `anchors_verified` for how many test
+points.
+
+### Smoothed prices
+
+`--denoise ema` smooths the prices before each forecast. Run the same test without it to
+see whether that helps. A filter with `causality=zero_phase` looks at later prices, which a
+live forecast cannot do. Its results are marked as research only, and there is no
+recommendation.
+
+### All fields with `--detail full`
+
+| Field | Meaning |
+|-------|---------|
+| `results.<method>.details` | One entry for each test point: `anchor`, `forecast`, `actual`, `actual_timestamps`, `mae`, `rmse`, `expected_return`, `direction_correct`, the settings in `params_used`, and the trade with its `entry_price`, `exit_price`, `cost_bps` and `trade_return` |
+| `results.<method>.metrics` | All trading figures. Yearly ones need at least 30 trades. |
+| `results.<method>.evidence` | The 95% range of the average trade |
+| `history_quality` | Bars that were removed from the history, and why |
+
+Volatility entries have `forecast_sigma` and `realized_sigma` instead of the two paths, and
+the evidence that the method gives about its inputs. A forecast that the method itself calls
+unusable is not scored.
+
+### If a method fails
+
+| What you see | Meaning |
+|--------------|---------|
+| `status: partial` and a warning | Some forecasts of a method failed or ended early. It gets no rank, and the warning quotes the first problem. |
+| `status: failed`, `forecast_backtest_no_successful_methods` | No method made a usable forecast. `error` quotes the first problem. |
+| `forecast_backtest_insufficient_history` | The wanted test points don't fit. `history_shortfall_bars` says how many bars are missing, and `steps_possible` how many points would fit. |
+| `unsupported_method` | The method does not exist. The message suggests a similar name. |
+| "used less history than recommended" | The forecasts are less reliable. Move `--start` later or raise `--lookback`. |
 
 ---
 
@@ -508,154 +340,10 @@ Each method has sensible defaults. Examples:
 
 ---
 
-## Practical Examples
+## See also
 
-### Example 1: Find Best Method for Scalping
-
-```bash
-# Short horizon, tight spacing
-mtdata-cli forecast_backtest_run EURUSD --timeframe M5 --horizon 6 --methods "naive theta fourier_ols sf_autoarima" --steps 50 --spacing 12 --slippage-bps 1 --spread-bps 1 --commission-bps-per-side 0 --trade-threshold 0.0003
-```
-
-**What to look for:**
-- Highest `win_rate` with positive `avg_return_per_trade`
-- Low `max_drawdown`
-- `sharpe_ratio` > 1.0
-
-### Example 2: Optimize Fourier Seasonality for Swing Trading
-
-```bash
-# Step 1: Find an optimal Fourier period
-mtdata-cli forecast_tune_genetic EURUSD --timeframe H4 --methods fourier_ols --horizon 48 --steps 30 --spacing 48 --metric sharpe_ratio --mode auto --slippage-bps 2 --spread-bps 1 --commission-bps-per-side 0 --population 20 --generations 15
-
-# Step 2: Backtest with optimal params
-mtdata-cli forecast_backtest_run EURUSD --timeframe H4 --horizon 48 --methods fourier_ols --params "seasonality=48 terms=3" --steps 50 --spacing 48 --slippage-bps 2 --spread-bps 1 --commission-bps-per-side 0
-```
-
-### Example 3: Compare Volatility Methods
-
-```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "adaptive ewma garch har_rv" --steps 30 --spacing 24
-```
-
-**Output interpretation:**
-- `forecast_sigma`: Predicted volatility
-- `realized_sigma`: Actual volatility that occurred
-- `mae`: Error between forecast and realized
-
-### Example 4: Robust Testing with Denoising
-
-```bash
-# Test if denoising improves accuracy
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods theta --steps 30 --denoise ema --denoise-params "alpha=0.3"
-
-# Compare to non-denoised
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods theta --steps 30
-```
-
-### Example 5: Walk-Forward Optimization
-
-Simulate real-world model updates:
-
-```bash
-# Period 1: Optimize on first 6 months
-mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --horizon 12 --steps 50 --spacing 24 --metric avg_rmse
-
-# Record best params, then test on next 3 months with those params
-mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods fourier_ols --params "seasonality=24 terms=3" --steps 30 --spacing 24
-
-# Repeat: re-optimize, test out-of-sample
-```
-
----
-
-## Interpreting Results
-
-### Good Results Checklist
-
-✅ `avg_rmse` is small relative to price volatility
-✅ `avg_directional_accuracy` > 0.55 (better than random)
-✅ `win_rate` > 0.50 with positive `avg_return_per_trade`
-✅ `sharpe_ratio` > 1.0
-✅ `max_drawdown` < 10-15%
-✅ Results consistent across different `spacing` values
-
-### Warning Signs
-
-⚠️ Very high accuracy on backtests but poor live results → overfitting
-⚠️ `successful_tests` << `num_tests` → method fails frequently
-⚠️ `avg_rmse` much larger than `avg_mae` → outlier errors
-⚠️ `max_drawdown` > 20% → high risk
-⚠️ Results vary wildly with small parameter changes → unstable
-⚠️ `history_sample_ok=false` or `forecast_reliability=low` → one or more
-anchors trained on fewer than the method's recommended history bars; increase
-the available history or the explicit `--lookback` before relying on the result
-
-### Avoiding Overfitting
-
-1. **Use enough test points:** start with `steps` ≥ 20 for accuracy checks;
-   trading metrics (`win_rate`, Sharpe, drawdown, Kelly, and annualized
-   returns) require at least 30 observed trades, so `steps` must be ≥ 30
-   before the search starts
-2. **Test across timeframes:** Method should work on H1, H4, D1
-3. **Test across symbols:** Don't optimize for a single pair
-4. **Out-of-sample validation:** Reserve recent data for final test
-5. **Realistic costs:** Include `slippage-bps`, `spread-bps`,
-   `commission-bps-per-side`, and `trade-threshold`. Trading-metric searches
-   require the spread and commission fields even when they are zero.
-
----
-
-## Performance Tips
-
-### Speed Optimization
-
-1. **Reduce steps for initial screening:**
-   ```bash
-   --steps 10 --spacing 30  # Quick check
-   --steps 50 --spacing 12  # Full validation
-   ```
-
-2. **Use fast methods first:**
-   - `naive`, `theta`, `seasonal_naive` are instant
-   - `sf_autoarima`, `chronos2` are slower
-
-3. **Limit genetic search:**
-   ```bash
-   --population 15 --generations 8  # Quick
-   --population 30 --generations 20 # Thorough
-   ```
-
-### Parallelization
-
-Run multiple backtests in parallel (different terminals):
-
-```bash
-# Terminal 1
-mtdata-cli forecast_backtest_run EURUSD --methods theta --steps 30
-
-# Terminal 2
-mtdata-cli forecast_backtest_run GBPUSD --methods theta --steps 30
-```
-
----
-
-## Quick Reference
-
-| Task | Command |
-|------|---------|
-| Compare methods | `mtdata-cli forecast_backtest_run EURUSD --methods "theta arima analog" --steps 20` |
-| With trading costs | `--slippage-bps 2 --spread-bps 1 --commission-bps-per-side 0 --trade-threshold 0.0005` |
-| Volatility backtest | `--quantity volatility --methods "adaptive garch"` |
-| With denoising | `--denoise ema --denoise-params "alpha=0.2"` |
-| Optimize params | `mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --metric avg_rmse` |
-| JSON output | `--json` |
-
----
-
-## See Also
-
-- [GLOSSARY.md](../GLOSSARY.md) — MAE, RMSE, Sharpe ratio definitions
-- [FORECAST.md](../FORECAST.md) — Forecasting methods overview
-- [FORECAST_GENERATE.md](FORECAST_GENERATE.md) — Forecast generation options
-- [DENOISING.md](../DENOISING.md) — Preprocessing options
+- [FORECAST.md](../FORECAST.md): forecasting overview
+- [STRATEGY_TESTING.md](../STRATEGY_TESTING.md): test trading rules at real costs
+- [METHODS.md](METHODS.md): all methods and their settings
+- [DENOISING.md](../DENOISING.md): smoothing filters
+- [GLOSSARY.md](../GLOSSARY.md#backtesting-metrics): how the errors are defined

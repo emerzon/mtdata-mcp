@@ -423,7 +423,7 @@ retrieval.
 | `forecast_generate` | Generate price forecasts |
 | `forecast_list_methods` | List available forecasting methods |
 | `forecast_list_library_models` | List models in a specific library |
-| `forecast_backtest_run` | Run rolling-origin backtest |
+| `forecast_backtest_run` | [Test forecast methods on past prices](forecast/BACKTESTING.md) |
 | `strategy_backtest` | [Trade a simple rule on past prices](STRATEGY_TESTING.md) at real costs |
 | `forecast_conformal_intervals` | Generate calibrated confidence bands |
 | `forecast_volatility_estimate` | Forecast volatility |

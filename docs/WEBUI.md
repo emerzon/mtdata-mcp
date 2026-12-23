@@ -87,7 +87,10 @@ Three tabs:
 
 - **Price** — “where might the next bars go?” Start with method `theta`.
 - **Volatility** — “how large are typical swings?” Start with `adaptive`.
-- **Backtest** — “would this method have been useful on recent history?”
+- **Backtest** — “would this method have been useful in the past?” Leave **Test points**
+  and **Spacing** blank. The first line of the result says whether any method was reliably
+  better than assuming that the price stays where it is. Usually none was
+  ([why](forecast/BACKTESTING.md#read-the-answer)).
 
 Leave Advanced options closed until you need another library or a stored model.
 Forecasts are estimates, not guarantees. Pair them with [barriers](BARRIER_FUNCTIONS.md)

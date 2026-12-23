@@ -67,7 +67,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [REPORTS.md](REPORTS.md) | User | Packaged market summaries |
 | [forecast/METHODS.md](forecast/METHODS.md) | Operator | Per-method keys, defaults, dependencies |
 | [forecast/FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md) | Operator | `forecast_generate` parameter reference |
-| [forecast/BACKTESTING.md](forecast/BACKTESTING.md) | User | Rolling backtests |
+| [forecast/BACKTESTING.md](forecast/BACKTESTING.md) | User | Would a forecast method have been useful in the past? |
 | [STRATEGY_TESTING.md](STRATEGY_TESTING.md) | User | Trade a rule on past prices and see whether it beat chance |
 | [forecast/VOLATILITY.md](forecast/VOLATILITY.md) | User | How much price tends to move |
 | [forecast/REGIMES.md](forecast/REGIMES.md) | User | Trending / ranging / transition; HMM/BOCPD states |

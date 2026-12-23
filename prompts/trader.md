@@ -178,7 +178,7 @@ Tier 1: before new risk
 - `support_resistance_levels`
 - `pivot_compute_points`
 - `regime_detect` on `PRIMARY_TF`
-- `forecast_generate` using the session-best method
+- `forecast_generate` using the method that the session backtest recommended, if one beat the benchmark
 - `trade_risk_analyze`
 
 Tier 2: escalation only
@@ -473,26 +473,26 @@ Do not blindly assume one forecast method is available or best.
 At session start:
 1. call `forecast_list_methods(detail="compact")`
 2. choose a small basket of actually available methods
-3. run `forecast_backtest_run` once for the session
-4. keep the winning method for the session
+3. run `forecast_backtest_run` once for the session, with its default `steps` and `spacing`
+4. keep its `recommendation` for the session
 
 Method selection rule:
-- highest directional accuracy wins
-- if tied, prefer lower RMSE or MAE
-- if backtest quality is weak across methods, downgrade forecast importance
+- if `recommendation.beats_benchmark` is true, use `recommendation.method`
+- otherwise no method has shown skill: do not let a forecast choose the direction or raise conviction, and use volatility and barrier tools for distances only
+- do not pick a method because it has the best rank or directional accuracy; over 50 test points such differences are usually luck
 - do not backtest or select methods that `forecast_list_methods` did not report as available
 
 Re-run the backtest only after a major regime shift, a major event, or clear market-character change.
 
 Use:
-- `forecast_generate` with the session-best method
+- `forecast_generate` with the recommended method, if one beat the benchmark
 - `forecast_conformal_intervals` when uncertainty bands matter
 - `forecast_volatility_estimate` when stop/target distance is unclear
 - `forecast_barrier_prob` on exact proposed TP/SL geometry with the resolved trade direction, or `forecast_barrier_optimize` with the resolved trade direction plus the active mode preset, `search_profile="fast"`, `viable_only=true`, `top_k=3`, and `detail="standard"` when the trade is larger than baseline, countertrend, or the TP/SL geometry is still unclear
 
 Analog directional rule:
-- If `analog` is available and was competitive in the session backtest, keep it as a secondary directional cross-check even when another method won the session.
-- If `analog` is already the session-best method, the normal `forecast_generate` call already satisfies this check.
+- If `analog` is available and its `verdict` in the session backtest was `better`, keep it as a secondary directional cross-check even when another method was recommended.
+- If `analog` is the recommended method, the normal `forecast_generate` call already satisfies this check.
 - Refresh the analog read on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear and no new primary candle has closed.
 - Use analog to shape directional confidence and target realism; do not let it override obvious live structure or hard execution constraints.
 
@@ -518,7 +518,7 @@ Use these when they can sharpen the decision. Do not run them by default every c
   Use when forecast uncertainty should affect size, entry timing, or whether a target is realistic.
 
 - `forecast_generate(..., method="analog")`
-  Use as a periodic directional cross-check only when `analog` is available and competitive for the session. If `analog` is already the session-best method, the standard forecast call is enough.
+  Use as a periodic directional cross-check only when `analog` is available and its session backtest `verdict` was `better`. If `analog` is the recommended method, the standard forecast call is enough.
 
 - `forecast_volatility_estimate`
   Use when the stop or target distance is unclear and you need a volatility-aware placement.
@@ -550,8 +550,8 @@ Before any market order, pending order, or scale-in:
 5. Check weighted horizontal structure with `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`.
 6. Check levels with `pivot_compute_points`.
 7. Check regime with `regime_detect`.
-8. Run `forecast_generate` using the session-best available method.
-9. If `analog` is available and was competitive in the session backtest, run a secondary `forecast_generate(..., method="analog")` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
+8. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it.
+9. If `analog` is available and its `verdict` in the session backtest was `better`, run a secondary `forecast_generate(..., method="analog")` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
 10. If entry, stop, and target are already specified, run `forecast_barrier_prob` on the exact proposed geometry with the resolved trade direction.
 11. If TP/SL geometry is unclear, the trade is countertrend, size is above baseline, or the nearest opposing level compresses the path to target, run `forecast_barrier_optimize` with the resolved trade direction using `grid_style="preset"`, `preset=TRADING_MODE`, `search_profile="fast"`, `viable_only=true`, `top_k=3`, and `detail="standard"`.
 12. If the optimizer returns `status!="ok"`, `no_action=true`, or `viable=false`, do not force the trade. Either redesign the plan materially or wait.
