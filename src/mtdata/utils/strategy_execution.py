@@ -2,7 +2,7 @@
 
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Literal, Optional
 
 import numpy as np
 
@@ -17,13 +17,26 @@ class MissingFillPrice(ValueError):
 
 
 @dataclass(frozen=True)
-class ReversalTrade:
+class SimulatedTrade:
+    """One round trip that starts at a bar's open."""
+
     direction: int
     entry_idx: int
     exit_idx: int
     entry_price: float
     exit_price: float
     exit_reason: str
+    # Where in the exit bar the trade ends.
+    exit_at: Literal["open", "inside", "close"] = "open"
+
+    @property
+    def gross_return(self) -> float:
+        return self.direction * (self.exit_price - self.entry_price) / self.entry_price
+
+    @property
+    def bars_held(self) -> int:
+        """Bars during which the position was open, counting a partial exit bar."""
+        return self.exit_idx - self.entry_idx + (self.exit_at != "open")
 
 
 def reversal_trades(
@@ -33,7 +46,7 @@ def reversal_trades(
     *,
     start_signal_idx: int = 0,
     max_hold_bars: Optional[int] = None,
-) -> list[ReversalTrade]:
+) -> list[SimulatedTrade]:
     """Execute state changes at the next open and liquidate at the final close."""
     trades = []
     direction = blocked = 0
@@ -57,7 +70,7 @@ def reversal_trades(
             raise MissingFillPrice("open", idx)
         if direction:
             reason = "max_hold" if blocked else "signal_reversal" if desired else "signal_flat"
-            trades.append(ReversalTrade(direction, entry_idx, idx, entry_price, price, reason))
+            trades.append(SimulatedTrade(direction, entry_idx, idx, entry_price, price, reason))
         direction = desired
         entry_idx, entry_price = idx, price
 
@@ -65,5 +78,5 @@ def reversal_trades(
         price = float(closes[-1])
         if not math.isfinite(price) or price <= 0:
             raise MissingFillPrice("close", len(closes) - 1)
-        trades.append(ReversalTrade(direction, entry_idx, len(closes) - 1, entry_price, price, "end_of_data"))
+        trades.append(SimulatedTrade(direction, entry_idx, len(closes) - 1, entry_price, price, "end_of_data", "close"))
     return trades

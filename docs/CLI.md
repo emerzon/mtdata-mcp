@@ -424,7 +424,7 @@ retrieval.
 | `forecast_list_methods` | List available forecasting methods |
 | `forecast_list_library_models` | List models in a specific library |
 | `forecast_backtest_run` | Run rolling-origin backtest |
-| `strategy_backtest` | Backtest simple indicator-driven trading strategies |
+| `strategy_backtest` | [Trade a simple rule on past prices](STRATEGY_TESTING.md) at real costs |
 | `forecast_conformal_intervals` | Generate calibrated confidence bands |
 | `forecast_volatility_estimate` | Forecast volatility |
 | `forecast_tune_genetic` | Optimize model parameters (genetic algorithm) |
@@ -571,7 +571,7 @@ Full examples: [FINVIZ.md](FINVIZ.md) (User). Everyday headlines: [NEWS.md](NEWS
 | Command | Description |
 |---------|-------------|
 | `market_microstructure_analyze` | Analyze tick liquidity and feed-appropriate order-flow proxies |
-| `strategy_validate` | Run anchored fixed-candidate OOS validation with horizon-safe barrier outcomes and costs |
+| `strategy_validate` | [Check whether trading rules beat chance](STRATEGY_TESTING.md) after real costs |
 | `portfolio_risk_decompose` | Decompose filtered-historical VaR/CVaR and proposed-trade risk |
 | `market_relative_strength` | Rank a bounded MT5 universe by robust factor-adjusted momentum and breadth |
 
@@ -717,37 +717,18 @@ mtdata-cli forecast_optimize_hints EURUSD --timeframes H1 H4 D1 --methods theta 
 
 ### Backtest Trading Rules
 ```bash
-mtdata-cli strategy_backtest EURUSD --timeframe H1 --strategy sma_cross --fast-period 10 --slow-period 30 --lookback 300 --cost-model fixed --spread-bps 1.2 --commission-bps-per-side 0.25 --json
+# Trade a rule on the last 2,000 hourly bars at your broker's real costs
+mtdata-cli strategy_backtest EURUSD --strategy sma_cross
 
-mtdata-cli strategy_backtest EURUSD --timeframe H1 --strategy rsi_reversion --rsi-length 14 --oversold 30 --overbought 70 --position-mode long_only --cost-model fixed --spread-bps 1.2 --commission-bps-per-side 0.25 --json
+# Your own settings, long trades only, and a fixed spread of 1.2 bps per round trip
+mtdata-cli strategy_backtest EURUSD --strategy rsi_reversion --rsi-length 14 --oversold 25 --overbought 75 --position-mode long_only --spread-bps 1.2
 
-# For a controlled constant instead of historical bar spreads:
-mtdata-cli strategy_backtest EURUSD --cost-model fixed --spread-bps 1.2 --json
+# Is the result more than luck?
+mtdata-cli strategy_validate EURUSD --strategy ema_cross
 ```
 
-The runnable examples use a fixed 1.2 bps round-trip assumption; replace it with
-a defensible value for the instrument and venue. By default,
-`strategy_backtest` uses `cost_model=auto`: complete historical bar spreads
-when coverage is full, otherwise a disclosed conservative fixed estimate from
-available spread stats or the current broker quote. It never silently uses
-zero costs. `historical_bar_spread` still fails closed unless every required
-bar has a usable spread. The `fixed` model requires an explicit `spread_bps`;
-it never substitutes a current quote into historical trades unless you chose
-`auto`.
-Both `strategy_backtest` and `strategy_validate` name commission
-`commission_bps_per_side` and deduct it twice per round trip. Their default
-commission is zero and their default slippage is 1 bps per fill side. Barrier
-and tuning searches require explicit costs when the objective uses trading
-metrics, so an omitted search cost is not silently replaced with these defaults.
-`strategy_validate` may evaluate with at least some historical
-spread observations, but coverage below 90% prevents a positive evidence
-classification. Select `fixed` with an explicit spread for controlled
-comparisons.
-Annualized strategy
-metrics use the full evaluation duration, require at least 30 trades, and return
-compact `sample_guidance` when the lookback produces too few trades. Full-detail
-`drawdown_periods` are consolidated peak-to-recovery episodes rather than one
-row per underwater observation.
+See [Test a trading rule on past prices](STRATEGY_TESTING.md) for the rules, the costs and
+how to read the answers.
 
 ### Analyze Risk
 ```bash

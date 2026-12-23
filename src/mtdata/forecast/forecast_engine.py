@@ -343,6 +343,17 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
         return max(100, int(horizon) + 10)
 
 
+def default_training_bars(
+    method: str, horizon: int, timeframe: str, params: Optional[Dict[str, Any]] = None
+) -> int:
+    """History that a live forecast fits when no lookback is given."""
+    params = params or {}
+    return _calculate_lookback_bars(
+        str(method).strip().lower(), int(horizon), None,
+        _forecast_seasonality(params, timeframe), timeframe, params=params,
+    )
+
+
 def _resolve_history_context(
     *,
     symbol: str,

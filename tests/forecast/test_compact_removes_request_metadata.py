@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from mtdata.forecast.backtest import forecast_backtest, strategy_backtest
+from mtdata.forecast.backtest import forecast_backtest
 from mtdata.forecast.use_cases import _compact_backtest_result
 from mtdata.utils.time import _format_time_minimal
 
@@ -79,75 +79,6 @@ def test_forecast_backtest_full_excludes_request_metadata() -> None:
     assert "resolved_request" not in res_full, "full mode should not include 'resolved_request'"
     assert res_full["success"] is True
     assert res_full["units"]["forecast_error"] == "price"
-
-
-def test_strategy_backtest_compact_excludes_request_metadata() -> None:
-    """Test that strategy_backtest with detail='compact' doesn't echo request/resolved_request."""
-    times = np.arange(1700000000, 1700000000 + 100 * 3600, 3600, dtype=float)
-    close = np.linspace(100.0, 120.0, 100, dtype=float)
-    high = close + 0.5
-    low = close - 0.5
-    open_ = np.roll(close, 1)
-    df = pd.DataFrame(
-        {"time": times, "open": open_, "high": high, "low": low, "close": close}
-    )
-
-    with patch("mtdata.forecast.backtest._fetch_history", return_value=df):
-        res_compact = strategy_backtest(
-            symbol="EURUSD",
-            timeframe="H1",
-            strategy="sma_cross",
-            lookback=50,
-            cost_model="fixed",
-            spread_bps=0.0,
-            detail="compact",
-        )
-
-    # In compact mode, request should NOT be present
-    assert "request" not in res_compact, "compact mode should not include 'request'"
-    assert "resolved_request" not in res_compact, "compact mode should not include 'resolved_request'"
-    # But the response should still contain results
-    assert res_compact["success"] is True
-    assert res_compact["units"]["returns"] == "return_fraction"
-    assert "drawdown" not in res_compact["units"]
-    assert "summary" in res_compact
-    assert res_compact["parameters"]["fast_period"] == 10
-    assert res_compact["parameters"]["slow_period"] == 30
-    assert "sample_warning" not in res_compact.get("metrics", {})
-    if res_compact.get("metrics"):
-        assert "sample_notice" not in res_compact["metrics"]
-        assert res_compact["metrics"]["metrics_reliability"] == "low"
-        assert res_compact["summary"]["sample_status"] == "insufficient_trades"
-        assert "trades_per_year" not in res_compact["metrics"]
-
-
-def test_strategy_backtest_full_includes_request_metadata() -> None:
-    """Test that strategy_backtest with detail='full' includes request/resolved_request."""
-    times = np.arange(1700000000, 1700000000 + 100 * 3600, 3600, dtype=float)
-    close = np.linspace(100.0, 120.0, 100, dtype=float)
-    high = close + 0.5
-    low = close - 0.5
-    open_ = np.roll(close, 1)
-    df = pd.DataFrame(
-        {"time": times, "open": open_, "high": high, "low": low, "close": close}
-    )
-
-    with patch("mtdata.forecast.backtest._fetch_history", return_value=df):
-        res_full = strategy_backtest(
-            symbol="EURUSD",
-            timeframe="H1",
-            strategy="sma_cross",
-            lookback=50,
-            detail="full",
-            cost_model="fixed",
-            spread_bps=1.0,
-        )
-
-    # In full mode, request SHOULD be present
-    assert "request" in res_full, "full mode should include 'request'"
-    assert res_full["request"]["symbol"] == "EURUSD"
-    assert res_full["request"]["strategy"] == "sma_cross"
-    assert res_full["request"]["lookback"] == 50
 
 
 def test_compact_backtest_preserves_integer_count_serialization() -> None:

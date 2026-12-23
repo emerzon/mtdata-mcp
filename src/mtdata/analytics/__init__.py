@@ -5,7 +5,9 @@ Implementation is split by engine:
 - ``engine_common`` — shared frames, windows, ticks, rates
 - ``microstructure`` — ``analyze_microstructure``
 - ``execution_quality`` — ``analyze_execution_quality``
-- ``strategy_validate`` — ``validate_strategies``
+- ``strategy_backtest`` — ``strategy_backtest``, one rule trade by trade
+- ``strategy_validate`` — ``validate_strategies``, does a rule beat chance
+- ``strategy_signals``, ``trade_costs``, ``trade_performance`` — shared by both
 - ``portfolio_risk`` — ``decompose_portfolio_risk``
 - ``relative_strength`` — ``rank_relative_strength``
 

@@ -67,7 +67,7 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
 6. Run `regime_detect(method="rule_based")` on H1 or M15. Escalate to HMM or a
    change-point method only if ambiguity can change permission.
 7. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M15"`, at
-   least 2000 bars, and nonzero spread-inclusive slippage. Apply the shared
+   least 2000 bars, and its default costs. Apply the shared
    minimum sample, net return, profit factor, and metric gates.
 8. Use `forecast_backtest_run` only if a forecast will be part of daily
    decision support. Select methods from `forecast_list_methods`; never choose

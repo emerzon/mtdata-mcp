@@ -13,6 +13,12 @@ from typing import Any, Dict, List, Tuple, Type
 
 from .interface import ForecastMethod
 
+# Methods that need at most a few hundredths of a second per forecast, so that
+# hundreds of historical forecasts stay affordable.
+QUICK_METHODS = frozenset(
+    {"naive", "drift", "seasonal_naive", "fourier_ols", "theta", "ses", "holt", "mc_gbm"}
+)
+
 
 class ForecastRegistry:
     """Registry for forecasting methods."""
@@ -374,6 +380,7 @@ def _ensure_registry_loaded() -> None:
 
 
 __all__ = [
+    "QUICK_METHODS",
     'ForecastRegistry',
     'get_available_forecast_methods',
     'get_forecast_methods_data',

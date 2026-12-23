@@ -991,7 +991,7 @@ The average loss in the worst cases beyond the VaR threshold — a measure of **
 ### Sharpe ratio
 Return per unit of volatility (often excess return / σ). Higher is “more reward per risk unit” under strong assumptions; sensitive to sample and path.
 
-**In mtdata:** Appears in some backtest / strategy validation summaries. See [forecast/BACKTESTING.md](forecast/BACKTESTING.md).
+**In mtdata:** Appears in some backtest / strategy validation summaries. See [forecast/BACKTESTING.md](forecast/BACKTESTING.md) and [STRATEGY_TESTING.md](STRATEGY_TESTING.md).
 
 ### Dry-run
 A **preview** of a trading request: validation and routing checks **without** sending the order to MT5. Clean dry-runs are necessary but not sufficient (broker margin/stops still apply live).

@@ -88,10 +88,10 @@ _FIELD_OWNERSHIP: Dict[RequestSurface, Dict[str, ContractOwner]] = {
         "oversold": "strategy",
         "overbought": "strategy",
         "max_hold_bars": "strategy",
-        "cost_model": "evaluation",
         "spread_bps": "evaluation",
-        "commission_bps_per_side": "evaluation",
         "slippage_bps": "evaluation",
+        "commission_bps_per_side": "evaluation",
+        "include_financing": "evaluation",
     },
     "forecast_optimize_hints": {
         "symbol": "data_preparation",

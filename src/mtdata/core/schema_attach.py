@@ -851,17 +851,6 @@ def _patch_stationarity_schema(schema: Dict[str, Any]) -> None:
     )
 
 
-def _patch_cost_model_schema(schema: Dict[str, Any]) -> None:
-    _append_schema_rules(
-        schema,
-        {
-            "if": _explicit_value("cost_model", "fixed"),
-            "then": {"required": ["spread_bps"]},
-            "else": _forbid_fields("spread_bps"),
-        },
-    )
-
-
 def _patch_asset_performance_schema(schema: Dict[str, Any]) -> None:
     _append_schema_rules(
         schema,
@@ -1352,7 +1341,6 @@ def _patch_strategy_validate_schema(schema: Dict[str, Any]) -> None:
         ]
     _append_schema_rules(
         schema,
-        {"dependentRequired": {"start": ["end"], "end": ["start"]}},
         {
             "if": {"required": ["strategy"]},
             "then": {"properties": {"candidates": {"maxItems": 0}}},
@@ -1395,7 +1383,6 @@ def _patch_strategy_validate_schema(schema: Dict[str, Any]) -> None:
             },
         },
     )
-    _patch_cost_model_schema(schema)
 
 
 def _patch_nonblank_method_items(schema: Dict[str, Any]) -> None:
@@ -1550,7 +1537,6 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "forecast_tune_optuna": (_patch_forecast_tuning_schema,),
     "forecast_volatility_estimate": (_patch_as_of_range_schema,),
     "forecast_backtest_run": (_patch_nonblank_method_items,),
-    "strategy_backtest": (_patch_cost_model_schema,),
     "strategy_validate": (_patch_strategy_validate_schema,),
     "indicators_list": (_patch_indicators_list_schema,),
     "indicators_describe": (_patch_indicators_describe_schema,),

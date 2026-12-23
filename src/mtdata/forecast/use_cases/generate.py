@@ -602,18 +602,12 @@ def run_forecast_generate(  # noqa: C901
 
 def _conformal_window(request: ForecastConformalIntervalsRequest, method: str) -> Dict[str, Any]:
     """Resolve the point method's lookback once for all calibration fits."""
-    from mtdata.forecast.forecast_engine import (
-        _calculate_lookback_bars,
-        _forecast_seasonality,
-    )
+    from mtdata.forecast.forecast_engine import default_training_bars
 
     window = _analysis_time_kwargs(request)
     if "lookback" not in window:
-        params = request.params or {}
-        window["lookback"] = _calculate_lookback_bars(
-            method.lower(), int(request.horizon), None,
-            _forecast_seasonality(params, request.timeframe),
-            request.timeframe, params=params,
+        window["lookback"] = default_training_bars(
+            method, request.horizon, request.timeframe, request.params
         )
     return window
 

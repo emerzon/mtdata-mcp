@@ -13,14 +13,24 @@ from pydantic import (
     model_validator,
 )
 
+from ..shared.constants import (
+    DEFAULT_FAST_PERIOD,
+    DEFAULT_SLIPPAGE_BPS,
+    DEFAULT_SLOW_PERIOD,
+)
 from ..shared.schema import (
     BarrierPairSpec,
+    CommissionBps,
     DenoiseSpecInput,
     DetailLiteral,
     DimensionalityReductionSpec,
     ForecastLibraryLiteral,
+    IncludeFinancing,
+    SlippageBps,
+    SpreadBps,
     TimeframeLiteral,
     normalize_required_symbol,
+    reject_removed_cost_model,
     reject_removed_field,
     validate_as_of_time_window,
 )
@@ -460,7 +470,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
         description=(
             "Forecast methods to compare. When omitted, price/return backtests use "
             "the bounded baseline set [naive, drift, theta], while volatility "
-            "backtests use [ewma, parkinson]. Pass larger, neural, or foundation "
+            "backtests use [adaptive, ewma]. Pass larger, neural, or foundation "
             "method sweeps explicitly; they may run many fits, initialize large "
             "models, or download model assets."
         ),
@@ -521,61 +531,41 @@ class StrategyBacktestRequest(_PublicForecastRequest):
     timeframe: TimeframeLiteral = "H1"
     strategy: Literal["sma_cross", "ema_cross", "rsi_reversion"] = "sma_cross"
     lookback: int = Field(
-        500,
+        2_000,
         ge=5,
         description=(
-            "Historical evaluation bars. Annualized metrics require at least 30 "
-            "simulated trades; increase lookback when sample_status is insufficient_trades."
+            "Complete bars to trade on, ending now or at end. Bars that only start the "
+            "indicators are added on top. Ignored when start is given."
         ),
     )
-    start: Optional[str] = None
-    end: Optional[str] = None
+    start: Optional[str] = Field(
+        None, description="First bar to trade on (UTC). Without end, the test runs to the latest complete bar."
+    )
+    end: Optional[str] = Field(None, description="End of the test period (UTC).")
     detail: DetailLiteral = "compact"
     position_mode: Literal["long_only", "long_short"] = "long_short"
-    fast_period: int = Field(10, ge=1)
-    slow_period: int = Field(30, ge=2)
+    fast_period: int = Field(DEFAULT_FAST_PERIOD, ge=1)
+    slow_period: int = Field(DEFAULT_SLOW_PERIOD, ge=2)
     rsi_length: int = Field(14, ge=1)
     oversold: float = Field(30.0, gt=0.0, lt=100.0)
     overbought: float = Field(70.0, gt=0.0, lt=100.0)
     max_hold_bars: Optional[int] = Field(None, ge=1)
-    cost_model: Literal["auto", "historical_bar_spread", "fixed"] = Field(
-        "auto",
-        description=(
-            "Transaction-cost spread source. auto uses complete historical bar "
-            "spreads when coverage is full, otherwise a disclosed conservative "
-            "fixed estimate from available spread stats or the current broker "
-            "quote. historical_bar_spread fails closed unless coverage is "
-            "complete. fixed requires an explicit spread_bps."
-        ),
-    )
-    spread_bps: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Explicit round-trip spread assumption for the fixed model. Omit it "
-            "when using auto or historical_bar_spread."
-        ),
-    )
-    commission_bps_per_side: FiniteFloat = Field(
-        0.0,
-        ge=0.0,
-        description=(
-            "Commission in basis points per fill side, deducted twice per "
-            "simulated round-trip. The default 0 means no commission."
-        ),
-    )
-    slippage_bps: FiniteFloat = Field(1.0, ge=0.0)
+    spread_bps: SpreadBps = None
+    slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
+    commission_bps_per_side: CommissionBps = None
+    include_financing: IncludeFinancing = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_removed_cost_model(cls, values: Any) -> Any:
+        return reject_removed_cost_model(values)
 
     @model_validator(mode="after")
     def _validate_strategy_thresholds(self) -> "StrategyBacktestRequest":
         if self.strategy in {"sma_cross", "ema_cross"} and self.fast_period >= self.slow_period:
-            raise ValueError("fast_period must be less than slow_period")
+            raise ValueError(f"fast_period must be less than slow_period, got {self.fast_period} and {self.slow_period}")
         if self.oversold >= self.overbought:
             raise ValueError("oversold must be less than overbought")
-        if self.cost_model in {"historical_bar_spread", "auto"} and self.spread_bps is not None:
-            raise ValueError("--spread-bps is only valid with --cost-model fixed")
-        if self.cost_model == "fixed" and self.spread_bps is None:
-            raise ValueError("--spread-bps is required with --cost-model fixed")
         return self
 
 

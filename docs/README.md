@@ -68,6 +68,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [forecast/METHODS.md](forecast/METHODS.md) | Operator | Per-method keys, defaults, dependencies |
 | [forecast/FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md) | Operator | `forecast_generate` parameter reference |
 | [forecast/BACKTESTING.md](forecast/BACKTESTING.md) | User | Rolling backtests |
+| [STRATEGY_TESTING.md](STRATEGY_TESTING.md) | User | Trade a rule on past prices and see whether it beat chance |
 | [forecast/VOLATILITY.md](forecast/VOLATILITY.md) | User | How much price tends to move |
 | [forecast/REGIMES.md](forecast/REGIMES.md) | User | Trending / ranging / transition; HMM/BOCPD states |
 | [TIME_SERIES_DIAGNOSTICS.md](TIME_SERIES_DIAGNOSTICS.md) | User | Stationarity, seasonality, outliers |

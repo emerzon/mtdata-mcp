@@ -186,7 +186,7 @@ describing its returns as net of modeled costs.
 
 2) Stress-test entry thresholds
 - Choose thresholds on the development sample, then validate the fixed rule
-  chronologically with costs (see [strategy validation](ADVANCED_ANALYTICS.md#fixed-candidate-chronological-validation)).
+  chronologically with costs (see [Test a trading rule](STRATEGY_TESTING.md)).
   Do not describe a winning in-sample sweep as walk-forward evidence.
 
 ---

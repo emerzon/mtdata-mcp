@@ -4,6 +4,7 @@ import math
 from collections.abc import Iterable
 from decimal import Decimal
 from statistics import mean
+from typing import Optional
 
 import numpy as np
 
@@ -33,6 +34,31 @@ def sample_median(values: np.ndarray) -> float:
     left, right = (len(values) - 1) // 2, len(values) // 2
     middle = np.partition(values, (left, right))[left:right + 1]
     return sample_mean(middle)
+
+
+def mean_confidence_interval(
+    values: np.ndarray, confidence: float = 0.95
+) -> Optional[tuple[float, float]]:
+    """Student t interval for the mean of independent observations."""
+    from scipy.stats import t
+
+    if len(values) < 2:
+        return None
+    center = sample_mean(values)
+    margin = t.ppf((1.0 + confidence) / 2.0, len(values) - 1) * np.std(values, ddof=1) / math.sqrt(len(values))
+    return float(center - margin), float(center + margin)
+
+
+def positive_mean_p_value(values: np.ndarray) -> Optional[float]:
+    """One-sided t-test: how likely is a mean this high if the true mean is zero."""
+    from scipy.stats import t
+
+    if len(values) < 2:
+        return None
+    center, spread = sample_mean(values), float(np.std(values, ddof=1))
+    if spread == 0:
+        return 0.0 if center > 0 else 1.0
+    return float(t.sf(center * math.sqrt(len(values)) / spread, len(values) - 1))
 
 
 def population_std(values: np.ndarray) -> float:

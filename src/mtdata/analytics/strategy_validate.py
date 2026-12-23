@@ -1,4 +1,4 @@
-"""Statistical engines for the advanced MT5-native analytics tools."""
+"""Check whether fixed trading rules earned more than chance after real costs."""
 
 from __future__ import annotations
 
@@ -11,163 +11,115 @@ from scipy.stats import kurtosis, norm, skew
 
 from mtdata.analytics.requests import StrategyCandidate, StrategyValidateRequest
 
-from ..utils.barriers import normalize_same_bar_policy, observed_exit
-from ..utils.quote import quote_spread_bps, symbol_info_spread_bps
-from ..utils.strategy_execution import MissingFillPrice, reversal_trades
-from ..utils.time import bar_close_epoch, format_epoch_utc
-from .engine_common import (
-    _bootstrap_mean_ci,
-    _circular_block_bootstrap_means,
-    _finite,
-    _rates,
+from ..utils.barriers import (
+    normalize_same_bar_policy,
+    observed_exit,
+    opening_barrier_order,
 )
-
-
-def _block_bootstrap_positive_mean_p_value(
-    values: Sequence[float], samples: int, seed: int = 42
-) -> Optional[float]:
-    """One-sided p-value for positive mean under a centered block-bootstrap null."""
-    arr = np.asarray(values, dtype=float)
-    arr = arr[np.isfinite(arr)]
-    if len(arr) < 5:
-        return None
-    observed = float(np.mean(arr))
-    centered = arr - observed
-    means = _circular_block_bootstrap_means(
-        centered,
-        samples,
-        seed,
-        min_block_size=2,
-    )
-    if means is None:
-        return None
-    exceed = int(np.count_nonzero(means >= observed))
-    return float((exceed + 1) / (int(samples) + 1))
-
-
+from ..utils.mt5 import resolve_broker_symbol_name
+from ..utils.statistics import mean_confidence_interval, positive_mean_p_value
+from ..utils.strategy_execution import (
+    MissingFillPrice,
+    SimulatedTrade,
+    reversal_trades,
+)
+from ..utils.time import bar_close_epoch, format_epoch_utc
+from .engine_common import _rates_with_warmup
+from .strategy_signals import StrategyRules, entry_events
+from .trade_costs import PricedTrades, SpreadUnavailable, TradeCostModel
+from .trade_performance import MIN_ANNUALIZATION_TRADES
 
 _STATE_REVERSAL_STRATEGIES = {"sma_cross", "ema_cross"}
-_EVENT_BARRIER_STRATEGIES = {"sma_cross_event", "ema_cross_event"}
-_MA_CROSS_STRATEGIES = _STATE_REVERSAL_STRATEGIES | _EVENT_BARRIER_STRATEGIES
-_LOOKAHEAD_PAD_BARS = 5
+_MIN_BARS = 200
+_MIN_TRADES_PER_FOLD = 5
+# Older returns matter less for the typical move; the last 50 bars make up most of it.
+_TYPICAL_MOVE_WEIGHT = 0.04
+_TYPICAL_MOVE_BARS = 100
+
+# Forecasts made per candidate. Slow methods take seconds for each one.
+_FORECAST_LIMIT = 200
+_QUICK_FORECAST_LIMIT = 500
 
 
-def _moving_average_pair(
-    close: pd.Series,
-    candidate: StrategyCandidate,
-) -> tuple[pd.Series, pd.Series]:
-    params = candidate.params
-    fast = int(params.get("fast_period", 10))
-    slow = int(params.get("slow_period", 30))
-    if fast >= slow:
-        raise ValueError("fast_period must be less than slow_period")
-    strategy = str(candidate.strategy or "")
-    if strategy in {"sma_cross", "sma_cross_event"}:
-        fast_ma = close.rolling(fast, min_periods=fast).mean()
-        slow_ma = close.rolling(slow, min_periods=slow).mean()
-    else:
-        fast_ma = close.ewm(span=fast, adjust=False, min_periods=fast).mean()
-        slow_ma = close.ewm(span=slow, adjust=False, min_periods=slow).mean()
-    return fast_ma, slow_ma
+def _rules(candidate: StrategyCandidate) -> StrategyRules:
+    settings = {name: value for name, value in candidate.params.items() if name != "max_hold_bars"}
+    return StrategyRules(strategy=str(candidate.strategy).removesuffix("_event"), **settings)
 
 
 def _builtin_signal(close: pd.Series, candidate: StrategyCandidate) -> pd.Series:
-    params = candidate.params
-    if candidate.strategy in _MA_CROSS_STRATEGIES:
-        a, b = _moving_average_pair(close, candidate)
-        valid = a.notna() & b.notna()
-        if candidate.strategy in _EVENT_BARRIER_STRATEGIES:
-            previous_valid = valid.shift(1, fill_value=False)
-            crossed_above = valid & previous_valid & (a > b) & (a.shift(1) <= b.shift(1))
-            crossed_below = valid & previous_valid & (a < b) & (a.shift(1) >= b.shift(1))
-            return pd.Series(
-                np.where(crossed_above, 1.0, np.where(crossed_below, -1.0, 0.0)),
-                index=close.index,
-            ).where(valid)
-        return pd.Series(
-            np.where(a > b, 1.0, np.where(a < b, -1.0, 0.0)),
-            index=close.index,
-        ).where(valid)
-    length = int(params.get("rsi_length", 14))
-    oversold = float(params.get("oversold", 30.0))
-    overbought = float(params.get("overbought", 70.0))
-    delta = close.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
-    rsi = 100 - 100 / (1 + gain / loss.replace(0, np.nan))
-    rsi = rsi.where(loss != 0.0, 100.0)
-    rsi = rsi.where(~((gain == 0.0) & (loss == 0.0)), 50.0)
-    valid = rsi.notna()
-    previous = rsi.shift(1)
-    entered_oversold = valid & previous.notna() & (rsi < oversold) & (previous >= oversold)
-    entered_overbought = valid & previous.notna() & (rsi > overbought) & (previous <= overbought)
-    return pd.Series(
-        np.where(entered_oversold, 1.0, np.where(entered_overbought, -1.0, 0.0)),
-        index=close.index,
-    ).where(valid)
-
+    """Wanted position of reversal strategies, entry signals of the others."""
+    positions = _rules(candidate).positions(close)
+    return positions if candidate.strategy in _STATE_REVERSAL_STRATEGIES else entry_events(positions)
 
 
 def _candidate_signal_definition(candidate: StrategyCandidate) -> str:
     if candidate.type == "forecast_threshold":
         return "forecast_threshold_anchor"
-    if candidate.strategy in _EVENT_BARRIER_STRATEGIES:
-        return "cross_event"
     if candidate.strategy in _STATE_REVERSAL_STRATEGIES:
         return "state_reversal"
-    return "zone_entry_event"
+    return "zone_entry_event" if candidate.strategy == "rsi_reversion" else "cross_event"
 
 
+def _forecast_params(candidate: StrategyCandidate) -> Dict[str, Any]:
+    return {key: value for key, value in candidate.params.items() if key != "lookback"}
 
-def _candidate_result_identity(
-    candidate: StrategyCandidate,
-    *,
-    include_effective_parameters: bool = True,
-) -> Dict[str, Any]:
-    identity: Dict[str, Any] = {
+
+def _training_bars(candidate: StrategyCandidate, timeframe: str) -> Any:
+    """History behind each forecast: the given one or that of a live forecast."""
+    from ..forecast.forecast_engine import default_training_bars
+
+    if "lookback" in candidate.params:
+        return candidate.params["lookback"]
+    return default_training_bars(str(candidate.method), candidate.horizon, timeframe, _forecast_params(candidate))
+
+
+def _warmup_bars(candidate: StrategyCandidate, timeframe: str) -> int:
+    """Bars to load before the evaluation so that the first signal is ready."""
+    if candidate.type == "builtin_strategy":
+        reverses = candidate.strategy in _STATE_REVERSAL_STRATEGIES
+        return max(_rules(candidate).settled_bars, 0 if reverses else _TYPICAL_MOVE_BARS)
+    try:
+        return max(0, int(_training_bars(candidate, timeframe)))
+    except (TypeError, ValueError):
+        # Reported as a configuration error when the candidate is evaluated.
+        return 0
+
+
+def _candidate_result_identity(candidate: StrategyCandidate, timeframe: str) -> Dict[str, Any]:
+    if candidate.type == "builtin_strategy":
+        settings = {**_rules(candidate).parameters, **candidate.params}
+        return {"id": candidate.id, "type": candidate.type, "strategy": candidate.strategy, "effective_parameters": settings}
+    try:
+        training_bars = _training_bars(candidate, timeframe)
+    except ValueError:
+        training_bars = None
+    return {
         "id": candidate.id,
         "type": candidate.type,
+        "method": candidate.method,
+        "effective_parameters": {
+            **_forecast_params(candidate),
+            "lookback": training_bars,
+            "horizon": candidate.horizon,
+            "long_above": candidate.long_above,
+            "short_below": candidate.short_below,
+        },
     }
-    effective = dict(candidate.params)
-    if candidate.type == "builtin_strategy":
-        identity["strategy"] = candidate.strategy
-        if candidate.strategy in _MA_CROSS_STRATEGIES:
-            effective.setdefault("fast_period", 10)
-            effective.setdefault("slow_period", 30)
-        else:
-            effective.setdefault("rsi_length", 14)
-            effective.setdefault("oversold", 30.0)
-            effective.setdefault("overbought", 70.0)
-    else:
-        identity["method"] = candidate.method
-        effective.setdefault("lookback", 200)
-        effective.update(
-            {
-                "horizon": int(candidate.horizon),
-                "long_above": float(candidate.long_above),
-                "short_below": float(candidate.short_below),
-            }
-        )
-    if include_effective_parameters:
-        identity["effective_parameters"] = effective
-    return identity
 
 
-
-_MAX_FORECAST_SIGNAL_ANCHORS = 200
-
-
-
-def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str, timeframe: str) -> pd.Series:
+def _forecast_signal(  # noqa: C901
+    df: pd.DataFrame, candidate: StrategyCandidate, symbol: str, timeframe: str, first_signal: int = 0
+) -> pd.Series:
+    """Compare the forecast at evenly spaced closes with the entry thresholds."""
     from ..forecast.forecast import execute_forecast
-    from ..forecast.forecast_registry import ForecastRegistry
+    from ..forecast.forecast_registry import QUICK_METHODS, ForecastRegistry
     from ..forecast.forecast_validation import forecast_parameter_error
 
     signal = pd.Series(np.nan, index=df.index, dtype=float)
-    params = {key: value for key, value in candidate.params.items() if key != "lookback"}
+    params = _forecast_params(candidate)
     method = str(candidate.method).strip().lower()
     try:
-        model_lookback = candidate.params.get("lookback", 200)
+        model_lookback = _training_bars(candidate, timeframe)
         if isinstance(model_lookback, bool) or not isinstance(model_lookback, int) or model_lookback < 1:
             raise ValueError("lookback must be a positive integer")
         ForecastRegistry.get_class(method)
@@ -180,9 +132,11 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
             "first_error": error, "failure_stage": "configuration", "failed_anchor_count": 0,
         }
         return signal
-    eligible = list(range(model_lookback, len(df) - candidate.horizon, max(1, candidate.horizon)))
-    if len(eligible) > _MAX_FORECAST_SIGNAL_ANCHORS:
-        eligible = eligible[-_MAX_FORECAST_SIGNAL_ANCHORS:]
+    limit = _QUICK_FORECAST_LIMIT if method in QUICK_METHODS else _FORECAST_LIMIT
+    eligible = list(range(max(first_signal, model_lookback - 1), len(df) - candidate.horizon, candidate.horizon))
+    if len(eligible) > limit:
+        signal.attrs["anchor_limit"] = limit
+        eligible = eligible[-limit:]
     for idx in eligible:
         # Prefetched history is used as supplied by the forecast engine.
         history = df.iloc[idx + 1 - model_lookback: idx + 1].copy()
@@ -226,7 +180,8 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
                     "error": (error_payload or {}).get("error") or str(exc),
                 },
                 "failure_stage": "forecast_execution", "failed_anchor_count": 1,
-                "failed_anchor_bar": int(idx), "eligible_anchor_count": len(eligible),
+                "failed_anchor_time": format_epoch_utc(float(df["time"].iloc[idx])),
+                "eligible_anchor_count": len(eligible),
                 "anchors_completed_before_failure": int(signal.notna().sum()),
                 "remaining_anchors_skipped": sum(anchor > idx for anchor in eligible),
             }
@@ -234,247 +189,175 @@ def _forecast_signal(df: pd.DataFrame, candidate: StrategyCandidate, symbol: str
     return signal
 
 
-
-def _walk_forward_windows(
-    start_bar: int,
-    end_bar: int,
-    *,
-    n_splits: int,
-    embargo: int,
-) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
-    edges = np.linspace(
-        int(start_bar),
-        max(int(start_bar), int(end_bar) + 1),
-        int(n_splits) + 2,
-        dtype=int,
-    )
-    fold_windows: List[Tuple[int, int]] = []
-    embargo_intervals: List[Tuple[int, int]] = []
-    for fold in range(int(n_splits)):
-        block_start = int(edges[fold + 1])
-        test_start = block_start + int(embargo)
-        test_end = int(edges[fold + 2]) - 1
-        if embargo > 0:
-            embargo_intervals.append((block_start, min(test_start - 1, test_end)))
-        fold_windows.append((test_start, test_end))
-    return fold_windows, embargo_intervals
+def _typical_move_pct(close: pd.Series, horizon: int) -> pd.Series:
+    """Standard deviation of the move over ``horizon`` bars, as known at each close."""
+    squared = np.log(close.astype(float)).diff() ** 2
+    return 100.0 * np.sqrt(horizon * squared.ewm(alpha=_TYPICAL_MOVE_WEIGHT).mean())
 
 
-
-def _barrier_returns(
+def _barrier_trades(
     df: pd.DataFrame,
     signal: pd.Series,
     horizon: int,
-    tp_pct: float,
-    sl_pct: float,
+    tp_pct: Optional[float] = None,
+    sl_pct: Optional[float] = None,
     same_bar_policy: str = "sl_first",
-) -> Tuple[np.ndarray, np.ndarray]:
-    indices: List[int] = []
-    outcomes: List[float] = []
-    tp = float(tp_pct) / 100.0
-    sl = float(sl_pct) / 100.0
+    first_signal: int = 0,
+) -> List[SimulatedTrade]:
+    """Enter at the open after a signal and leave at a barrier or after ``horizon`` bars.
+
+    A barrier without a distance is placed one typical move away from the entry.
+    """
     ohlc = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
-    next_eligible_signal = 0
-    for idx in range(len(df) - horizon):
-        if idx < next_eligible_signal:
+    typical = _typical_move_pct(df["close"], horizon).to_numpy()
+    wanted = np.sign(signal.fillna(0.0).to_numpy(dtype=float)).astype(int)
+    trades: List[SimulatedTrade] = []
+    next_signal = first_signal
+    for idx in np.flatnonzero(wanted[: max(0, len(df) - horizon)]):
+        if idx < next_signal:
             continue
-        direction = float(signal.iloc[idx]) if pd.notna(signal.iloc[idx]) else 0.0
-        if direction == 0:
+        direction, entry_idx = int(wanted[idx]), int(idx) + 1
+        entry = float(ohlc[entry_idx, 0])
+        target_pct, stop_pct = (typical[idx] if pct is None else pct for pct in (tp_pct, sl_pct))
+        if not (math.isfinite(entry) and entry > 0.0 and target_pct > 0.0 and stop_pct > 0.0):
             continue
-        entry_idx = idx + 1
-        future = ohlc[entry_idx:entry_idx + horizon]
-        entry = float(future[0, 0])
-        if not math.isfinite(entry) or entry <= 0.0:
-            continue
-        target = entry + direction * entry * tp
-        stop = entry - direction * entry * sl
-        outcome, fill, _, _ = observed_exit(
-            future, anchor=entry, tp=target, sl=stop, policy=same_bar_policy,
+        target = entry * (1.0 + direction * target_pct / 100.0)
+        stop = entry * (1.0 - direction * stop_pct / 100.0)
+        outcome, fill, _, step = observed_exit(
+            ohlc[entry_idx:entry_idx + horizon], anchor=entry, tp=target, sl=stop, policy=same_bar_policy,
         )
-        result = direction * (fill - entry) / entry
-        if outcome == "tp":
-            result = tp
-        elif outcome == "sl" and fill == stop:
-            result = -sl
-        indices.append(idx)
-        outcomes.append(float(result))
-        # A persistent state is one position, not a fresh overlapping trade on
-        # every bar.  The next entry may be considered only after this
-        # position's full outcome window has ended.
-        next_eligible_signal = idx + int(horizon)
-    return np.asarray(indices, dtype=int), np.asarray(outcomes, dtype=float)
+        exit_idx = entry_idx + step - 1
+        gapped = opening_barrier_order(float(ohlc[exit_idx, 0]), target, stop) is not None
+        where = "close" if outcome == "timeout" else "open" if gapped else "inside"
+        trades.append(SimulatedTrade(direction, entry_idx, exit_idx, entry, float(fill), outcome, where))
+        # The close of the exit bar can already give the next signal.
+        next_signal = exit_idx
+    return trades
 
 
-def _position_reversal_returns(
-    df: pd.DataFrame,
-    signal: pd.Series,
-    max_hold_bars: Optional[int] = None,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Always-in state/reversal trades matching strategy_backtest ema_cross."""
-    trades = reversal_trades(
-        signal.to_numpy(dtype=float), df["open"].to_numpy(dtype=float),
-        df["close"].to_numpy(dtype=float), max_hold_bars=max_hold_bars,
+def _candidate_trades(
+    request: StrategyValidateRequest, candidate: StrategyCandidate, df: pd.DataFrame, signal: pd.Series, first_signal: int
+) -> Tuple[str, List[SimulatedTrade]]:
+    """Trades of a candidate and the way in which they end."""
+    if _candidate_signal_definition(candidate) == "state_reversal":
+        return "position_reversal", reversal_trades(
+            signal.to_numpy(dtype=float),
+            df["open"].to_numpy(dtype=float),
+            df["close"].to_numpy(dtype=float),
+            start_signal_idx=first_signal,
+            max_hold_bars=candidate.params.get("max_hold_bars"),
+        )
+    barrier = request.barrier
+    return "barrier", _barrier_trades(
+        df,
+        signal,
+        barrier.horizon,
+        barrier.tp_pct,
+        barrier.sl_pct,
+        normalize_same_bar_policy(barrier.same_bar_policy),
+        first_signal,
     )
-    return (
-        np.asarray([t.entry_idx - 1 for t in trades], dtype=int),
-        np.asarray([t.exit_idx for t in trades], dtype=int),
-        np.asarray([t.direction * (t.exit_price - t.entry_price) / t.entry_price for t in trades], dtype=float),
-    )
 
 
-
-_MIN_HISTORICAL_SPREAD_COVERAGE = 0.9
-
-
-
-def _current_spread_bps(gateway: Any, symbol: str) -> Optional[float]:
-    try:
-        tick = gateway.symbol_info_tick(symbol)
-        return quote_spread_bps(getattr(tick, "bid", 0.0), getattr(tick, "ask", 0.0))
-    except Exception:
+def _deflated_sharpe_probability(returns: np.ndarray, trials: int) -> Optional[float]:
+    """Chance that the true Sharpe ratio beats the best of ``trials`` worthless rules."""
+    count, spread = len(returns), float(np.std(returns, ddof=1))
+    if count < 4 or spread <= 1e-12:
         return None
+    sharpe = float(returns.mean()) / spread
+    luck = 0.0
+    if trials > 1:
+        euler = 0.5772156649015329
+        luck = (1.0 - euler) * norm.ppf(1.0 - 1.0 / trials) + euler * norm.ppf(1.0 - 1.0 / (trials * math.e))
+        luck /= math.sqrt(count)
+    skewness, tails = float(skew(returns, bias=False)), float(kurtosis(returns, fisher=False, bias=False))
+    variance = max(1e-12, 1.0 - skewness * sharpe + (tails - 1.0) / 4.0 * sharpe**2)
+    return float(norm.cdf((sharpe - luck) * math.sqrt(count - 1) / math.sqrt(variance)))
 
 
-def _symbol_info_spread_bps(
-    gateway: Any,
-    symbol: str,
-    frame: pd.DataFrame,
-) -> Optional[float]:
-    try:
-        info = gateway.symbol_info(symbol)
-        fallback = None
-        if "close" in frame.columns and len(frame):
-            fallback = frame["close"].iloc[-1]
-        return symbol_info_spread_bps(
-            spread_points=getattr(info, "spread", 0.0),
-            point=getattr(info, "point", 0.0),
-            bid=getattr(info, "bid", 0.0),
-            ask=getattr(info, "ask", 0.0),
-            fallback_mid=fallback,
-        )
-    except Exception:
-        return None
-
-
-def _conservative_spread_bps(
-    request: StrategyValidateRequest,
-    gateway: Any,
-    frame: pd.DataFrame,
-    historical_spread_bps: Optional[np.ndarray],
-) -> Tuple[Optional[float], str]:
-    candidates: List[Tuple[float, str]] = []
-    if historical_spread_bps is not None and len(historical_spread_bps):
-        candidates.append(
-            (
-                float(np.percentile(historical_spread_bps, 75)),
-                "mt5_historical_bar_spread_p75",
-            )
-        )
-    current = _current_spread_bps(gateway, request.symbol)
-    if current is not None:
-        candidates.append((float(current), "current_bid_ask_snapshot"))
-    symbol_spread = _symbol_info_spread_bps(gateway, request.symbol, frame)
-    if symbol_spread is not None:
-        candidates.append((float(symbol_spread), "mt5_symbol_info_spread"))
-    if not candidates:
-        return None, "unavailable"
-    value, source = max(candidates, key=lambda item: item[0])
-    return round(float(value), 4), source
-
-
-def _observed_spread_bps(
-    request: StrategyValidateRequest,
-    gateway: Any,
-    frame: pd.DataFrame,
-) -> Tuple[Optional[float], str, bool, Dict[str, Any]]:
-    if request.cost_model == "fixed":
-        return (
-            float(request.spread_bps),
-            "explicit",
-            True,
-            {"basis": "request"},
-        )
-    spread_points = _finite(frame.get("spread", pd.Series(dtype=float)))
-    close = _finite(frame.get("close", pd.Series(dtype=float)))
-    try:
-        point = float(getattr(gateway.symbol_info(request.symbol), "point", 0.0) or 0.0)
-    except Exception:
-        point = 0.0
-    valid_mask = (
-        np.isfinite(spread_points)
-        & (spread_points > 0.0)
-        & np.isfinite(close)
-        & (close > 0.0)
-    )
-    observations = int(valid_mask.sum())
-    total_bars = int(len(frame))
-    coverage = float(observations / total_bars) if total_bars else 0.0
-    window = {
-        "basis": "historical_bar_spread",
-        "start": (
-            format_epoch_utc(float(frame["time"].iloc[0]))
-            if total_bars and "time" in frame
-            else None
-        ),
-        "end": (
-            format_epoch_utc(float(frame["time"].iloc[-1]))
-            if total_bars and "time" in frame
-            else None
-        ),
-        "observations": observations,
-        "bars": total_bars,
-        "coverage_pct": round(coverage * 100.0, 2),
-        "minimum_complete_coverage_pct": round(
-            _MIN_HISTORICAL_SPREAD_COVERAGE * 100.0,
-            2,
-        ),
+def _group(returns: np.ndarray) -> Dict[str, Any]:
+    return {
+        "trades": len(returns),
+        "net_expectancy": float(returns.mean()) if len(returns) else None,
+        "win_rate": float((returns > 0).mean()) if len(returns) else None,
     }
-    historical_values: Optional[np.ndarray] = None
-    historical_median: Optional[float] = None
-    if observations and math.isfinite(point) and point > 0.0:
-        historical_values = (
-            spread_points[valid_mask] * point / close[valid_mask] * 10_000.0
-        )
-        historical_median = float(np.median(historical_values))
-    historical_complete = bool(
-        historical_median is not None
-        and coverage >= _MIN_HISTORICAL_SPREAD_COVERAGE
-    )
-    if historical_complete:
-        window["selection_reason"] = "complete_historical_spread_coverage"
-        return (
-            historical_median,
-            "mt5_historical_bar_spread_median",
-            True,
-            window,
-        )
-    if request.cost_model == "historical_bar_spread":
-        return (
-            historical_median,
-            "mt5_historical_bar_spread_median" if historical_median is not None else "unavailable",
-            False,
-            window,
-        )
-    estimate, estimate_source = _conservative_spread_bps(
-        request,
-        gateway,
-        frame,
-        historical_values,
-    )
-    if estimate is None:
-        return None, "unavailable", False, window
-    window = dict(window)
-    window["basis"] = "auto_conservative_estimate"
-    window["selection_reason"] = "incomplete_historical_spread_coverage"
-    return estimate, estimate_source, True, window
 
 
-
-def validate_strategies(  # noqa: C901
-    request: StrategyValidateRequest, gateway: Any
+def _statistics(
+    priced: PricedTrades, df: pd.DataFrame, first: int, edges: np.ndarray, trials: int
 ) -> Dict[str, Any]:
+    """Result per trade, how sure it is, and how it held up over time."""
+    returns = priced.net_returns
+    spread = float(np.std(returns, ddof=1))
+    sharpe = float(returns.mean()) / spread if spread > 1e-12 else None
+    equity = np.concatenate(([1.0], priced.equity_at_closes(df["close"].to_numpy(dtype=float), first)))
+    fold_of = np.searchsorted(edges, [trade.entry_idx for trade in priced.trades], side="right") - 1
+    times = df["time"].to_numpy(dtype=float)
+    folds = [
+        {
+            "fold": number + 1,
+            "start": format_epoch_utc(times[edges[number]]),
+            "end": format_epoch_utc(times[edges[number + 1] - 1]),
+            **_group(returns[fold_of == number]),
+        }
+        for number in range(len(edges) - 1)
+    ]
+    long = np.array([trade.direction > 0 for trade in priced.trades])
+    losses = returns[returns < 0]
+    interval = mean_confidence_interval(returns)
+    return {
+        "trades": len(returns),
+        "net_expectancy": float(returns.mean()),
+        "expectancy_ci_95": None if interval is None else list(interval),
+        "gross_expectancy": float(priced.gross_returns.mean()),
+        "win_rate": float((returns > 0).mean()),
+        "profit_factor": float(returns[returns > 0].sum() / -losses.sum()) if len(losses) else None,
+        "sharpe": sharpe,
+        "mean_return_t_stat": None if sharpe is None else sharpe * math.sqrt(len(returns)),
+        "mean_return_p_value": positive_mean_p_value(returns),
+        "deflated_sharpe_probability": _deflated_sharpe_probability(returns, trials),
+        "max_drawdown": float(1.0 - (equity / np.maximum.accumulate(equity)).min()),
+        "round_trip_cost_bps": round(float(priced.cost_bps.mean()), 4),
+        "by_direction": {"long": _group(returns[long]), "short": _group(returns[~long])},
+        "folds_with_trades": sum(fold["trades"] > 0 for fold in folds),
+        "positive_fold_share": sum((fold["net_expectancy"] or 0.0) > 0 for fold in folds) / len(folds),
+        "folds": folds,
+    }
+
+
+def _add_holm_p_values(results: Sequence[Dict[str, Any]]) -> None:
+    """Raise the p-values for the number of candidates that were tried."""
+    from statsmodels.stats.multitest import multipletests
+
+    tested = [item for item in results if item.get("mean_return_p_value") is not None]
+    if tested:
+        adjusted = multipletests([item["mean_return_p_value"] for item in tested], method="holm")[1]
+        for item, value in zip(tested, adjusted):
+            item["holm_adjusted_p_value"] = float(value)
+
+
+def _evidence(item: Dict[str, Any], request: StrategyValidateRequest, costs_complete: bool) -> Dict[str, Any]:
+    low, high = item["expectancy_ci_95"] or (-math.inf, math.inf)
+    adjusted = item.get("holm_adjusted_p_value")
+    criteria = {
+        "cost_model_complete": costs_complete,
+        "enough_trades": item["trades"] >= MIN_ANNUALIZATION_TRADES,
+        "expectancy_ci_above_zero": low > 0.0,
+        "holm_adjusted_p_at_most_alpha": adjusted is not None and adjusted <= request.significance_alpha,
+        "positive_fold_share_at_least_minimum": item["positive_fold_share"] >= request.min_positive_fold_share,
+    }
+    return {
+        "classification": "positive" if all(criteria.values()) else "negative" if high < 0.0 else "inconclusive",
+        "criteria": criteria,
+        "minimum_trades": MIN_ANNUALIZATION_TRADES,
+        "significance_alpha": request.significance_alpha,
+        "minimum_positive_fold_share": request.min_positive_fold_share,
+    }
+
+
+def _symbol_error(request: StrategyValidateRequest, gateway: Any) -> Optional[Dict[str, Any]]:
     try:
-        symbol_info = gateway.symbol_info(request.symbol)
+        info = gateway.symbol_info(resolve_broker_symbol_name(request.symbol, gateway=gateway))
     except Exception as exc:
         return {
             "success": False,
@@ -484,578 +367,237 @@ def validate_strategies(  # noqa: C901
             "remediation": "Check the MT5 connection and retry the symbol lookup.",
             "related_tools": ["symbols_list"],
         }
-    if symbol_info is None:
+    if info is None:
         return {
             "success": False,
             "error": f"Symbol '{request.symbol}' was not found by MT5.",
             "error_code": "symbol_not_found",
             "symbol": request.symbol,
-            "remediation": (
-                "Use symbols_list to find the broker's exact symbol name and suffix."
-            ),
+            "remediation": "Use symbols_list to find the broker's exact symbol name and suffix.",
             "related_tools": ["symbols_list"],
         }
-    explicit_range = bool(request.start and request.end)
-    outcome_tail_bars = int(request.barrier.horizon)
-    fetch_bars_requested = int(request.lookback + outcome_tail_bars + _LOOKAHEAD_PAD_BARS)
-    df = _rates(
+    return None
+
+
+def _barrier_error(request: StrategyValidateRequest) -> Optional[Dict[str, Any]]:
+    reversals = [
+        candidate.id for candidate in request.candidates
+        if _candidate_signal_definition(candidate) == "state_reversal"
+    ]
+    if not reversals or (request.barrier.tp_pct is None and request.barrier.sl_pct is None):
+        return None
+    return {
+        "success": False,
+        "error": (
+            "barrier tp_pct/sl_pct cannot be used with state-reversal strategies "
+            f"({', '.join(reversals)}). Those strategies exit on the next "
+            "opposite signal, so TP/SL barriers are ignored. Omit tp_pct/sl_pct, "
+            "or use sma_cross_event/ema_cross_event for barrier outcomes."
+        ),
+        "error_code": "incompatible_barrier_for_state_reversal",
+        "incompatible_candidates": reversals,
+        "outcome_model": "position_reversal",
+        "remediation": (
+            "Remove barrier.tp_pct and barrier.sl_pct, or switch the candidate "
+            "to sma_cross_event/ema_cross_event."
+        ),
+    }
+
+
+def _insufficient_reason(signal: np.ndarray) -> str:
+    if not np.isfinite(signal).any():
+        return "no_signal_in_the_evaluated_bars"
+    return "too_few_non_overlapping_trades" if np.nan_to_num(signal).any() else "threshold_not_crossed"
+
+
+def _signal_counts(signal: np.ndarray) -> Dict[str, int]:
+    return {
+        "long": int((signal > 0).sum()),
+        "short": int((signal < 0).sum()),
+        "neutral": int((signal == 0).sum()),
+    }
+
+
+def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[str, Any]:
+    """Trade every candidate on the same bars and judge the results after costs."""
+    error = _symbol_error(request, gateway) or _barrier_error(request)
+    if error is not None:
+        return error
+    df, warmup = _rates_with_warmup(
         gateway,
         request.symbol,
         request.timeframe,
-        fetch_bars_requested,
+        request.lookback,
+        max(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates),
         start=request.start,
         end=request.end,
     )
-    if len(df) < 200:
+    if len(df) - warmup < _MIN_BARS:
         return {
             "success": False,
-            "error": "At least 200 completed bars are required.",
+            "error": f"At least {_MIN_BARS} completed bars are required.",
             "error_code": "insufficient_data",
         }
-    spread_bps, spread_source, complete, spread_window = _observed_spread_bps(
-        request,
-        gateway,
-        df,
-    )
-    if spread_bps is None:
-        return {
-            "success": False,
-            "error": (
-                "Transaction-cost spread is unavailable for the requested evaluation window. "
-                "Provide --spread-bps with --cost-model fixed or use a window whose "
-                "completed bars include historical spread observations."
-            ),
-            "error_code": "cost_model_unavailable",
-            "cost_model": {
-                "source": spread_source,
-                "spread_bps": None,
-                "window": spread_window,
-                "complete": False,
-            },
-        }
-    barrier_fields = set(getattr(request.barrier, "model_fields_set", set()) or set())
-    state_reversal_ids = [
-        candidate.id
-        for candidate in request.candidates
-        if _candidate_signal_definition(candidate) == "state_reversal"
-    ]
-    explicit_tp_sl = bool(
-        barrier_fields.intersection({"tp_pct", "sl_pct"})
-        and (request.barrier.tp_pct is not None or request.barrier.sl_pct is not None)
-    )
-    if state_reversal_ids and explicit_tp_sl:
-        return {
-            "success": False,
-            "error": (
-                "barrier tp_pct/sl_pct cannot be used with state-reversal strategies "
-                f"({', '.join(state_reversal_ids)}). Those strategies exit on the next "
-                "opposite signal, so TP/SL barriers are ignored. Omit tp_pct/sl_pct, "
-                "or use sma_cross_event/ema_cross_event for barrier outcomes."
-            ),
-            "error_code": "incompatible_barrier_for_state_reversal",
-            "incompatible_candidates": state_reversal_ids,
-            "outcome_model": "position_reversal",
-            "remediation": (
-                "Remove barrier.tp_pct and barrier.sl_pct, keep horizon for walk-forward "
-                "windows, or switch the candidate to sma_cross_event/ema_cross_event."
-            ),
-        }
-    round_trip_bps = spread_bps + 2.0 * (
-        request.commission_bps_per_side + request.slippage_bps
-    )
-    purge = int(request.purge_bars or 0)
-    embargo = int(
-        request.embargo_bars
-        if request.embargo_bars is not None
-        else request.barrier.horizon
-    )
-    labelable_end = len(df) - int(request.barrier.horizon) - 1
+    # The close before the first evaluated bar decides the first trade.
     signals = {
         candidate.id: (
             _builtin_signal(df["close"], candidate) if candidate.type == "builtin_strategy"
-            else _forecast_signal(df, candidate, request.symbol, request.timeframe)
+            else _forecast_signal(df, candidate, request.symbol, request.timeframe, max(warmup - 1, 0))
         )
         for candidate in request.candidates
     }
-    common_start = max((
-        int(np.flatnonzero(signal.notna().to_numpy())[0])
-        for signal in signals.values()
-        if not signal.attrs.get("forecast_failure") and signal.notna().any()
-    ), default=0)
-    fold_windows, embargo_intervals = _walk_forward_windows(
-        common_start, labelable_end, n_splits=request.n_splits, embargo=embargo,
-    )
-    results = []
-    for candidate in request.candidates:
-        signal_definition = _candidate_signal_definition(candidate)
-        signal = signals[candidate.id]
-        if signal.attrs.get("forecast_failure"):
-            results.append({
-                **_candidate_result_identity(candidate),
-                "evaluation_status": "failed",
-                "signal_definition": signal_definition,
-                **signal.attrs["forecast_failure"],
-            })
-            continue
-        valid_signal_bars = np.flatnonzero(signal.notna().to_numpy())
-        signal_coverage = {
-            "anchors_computed": int(len(valid_signal_bars)),
-            "first_bar": int(valid_signal_bars[0]) if len(valid_signal_bars) else None,
-            "last_bar": int(valid_signal_bars[-1]) if len(valid_signal_bars) else None,
-            "anchor_limit": (
-                _MAX_FORECAST_SIGNAL_ANCHORS
-                if candidate.type == "forecast_threshold"
-                else None
-            ),
-        }
-        valid_signal_values = signal.iloc[valid_signal_bars].to_numpy(dtype=float)
-        signal_counts = {
-            "long": int(np.sum(valid_signal_values > 0.0)),
-            "short": int(np.sum(valid_signal_values < 0.0)),
-            "neutral": int(np.sum(valid_signal_values == 0.0)),
-            "non_finite_or_unavailable": int(len(signal) - len(valid_signal_bars)),
-        }
-        same_bar_policy = normalize_same_bar_policy(request.barrier.same_bar_policy)
-        if signal_definition == "state_reversal":
-            max_hold = candidate.params.get("max_hold_bars")
-            try:
-                indices, exit_indices, gross = _position_reversal_returns(
-                    df, signal, None if max_hold in (None, "") else int(max_hold),
-                )
-            except MissingFillPrice as exc:
-                results.append({
-                    **_candidate_result_identity(candidate),
-                    "evaluation_status": "failed",
-                    "signal_definition": signal_definition,
-                    "error_code": "missing_fill_price",
-                    "failure_stage": "trade_execution",
-                    "first_error": {"error": str(exc), "bar": exc.index, "field": exc.field},
-                })
-                continue
-            outcome_end = exit_indices
-            outcome_model = "position_reversal"
-        else:
-            tp_pct = (
-                0.5 if request.barrier.tp_pct is None else float(request.barrier.tp_pct)
-            )
-            sl_pct = (
-                0.5 if request.barrier.sl_pct is None else float(request.barrier.sl_pct)
-            )
-            indices, gross = _barrier_returns(
-                df,
-                signal,
-                request.barrier.horizon,
-                tp_pct,
-                sl_pct,
-                same_bar_policy,
-            )
-            outcome_end = indices + int(request.barrier.horizon)
-            outcome_model = "barrier"
-        if len(indices) < request.n_splits * 5:
-            if not len(valid_signal_bars):
-                insufficient_reason = "forecast_unavailable_for_all_anchors"
-            elif signal_counts["long"] + signal_counts["short"] == 0:
-                insufficient_reason = "threshold_not_crossed"
-            else:
-                insufficient_reason = "too_few_non_overlapping_trades"
-            results.append({
-                "id": candidate.id,
-                "evaluation_status": "insufficient_data",
-                "signal_definition": signal_definition,
-                "outcome_model": outcome_model,
-                "trades": int(len(indices)),
-                "minimum_trades_required": int(request.n_splits * 5),
-                "insufficient_data_reason": insufficient_reason,
-                "signal_coverage": signal_coverage,
-                "signal_counts": signal_counts,
-            })
-            continue
-        fold_rows = []
-        skipped_folds: List[Dict[str, Any]] = []
-        all_net = []
-        calibrated_probabilities: List[float] = []
-        calibrated_labels: List[int] = []
-        calibration_available = True
-        for fold, (test_start, test_end) in enumerate(fold_windows):
-            if test_start > test_end:
-                skipped_folds.append({"fold": fold + 1, "reason": "empty_test_window"})
-                continue
-            test_mask = (
-                (indices >= test_start)
-                & (outcome_end <= test_end)
-            )
-            test_indices = indices[test_mask]
-            test_gross = gross[test_mask]
-            if not len(test_indices):
-                skipped_folds.append({"fold": fold + 1, "reason": "no_test_trades"})
-                continue
-            test = test_gross - round_trip_bps / 10_000.0
-            train_mask = outcome_end < int(test_start) - purge
-            embargo_excluded = np.zeros(len(indices), dtype=bool)
-            for gap_start, gap_end in embargo_intervals:
-                if gap_start >= test_start:
-                    break
-                embargo_excluded |= (indices >= gap_start) & (indices <= gap_end)
-            train_mask &= ~embargo_excluded
-            train_count = int(np.sum(train_mask))
-            if train_count < 5:
-                skipped_folds.append({
-                    "fold": fold + 1,
-                    "reason": "insufficient_training_trades",
-                    "train_trades": train_count,
-                })
-                continue
-            all_net.extend(test.tolist())
-            if train_count >= 100:
-                try:
-                    from sklearn.linear_model import LogisticRegression
+    first_signal = max([
+        max(warmup - 1, 0),
+        *(
+            int(np.flatnonzero(signal.notna().to_numpy())[0])
+            for signal in signals.values()
+            if not signal.attrs.get("forecast_failure") and signal.notna().any()
+        ),
+    ])
+    edges = np.linspace(first_signal + 1, len(df), request.n_splits + 1, dtype=int)
+    minimum_trades = request.n_splits * _MIN_TRADES_PER_FOLD
 
-                    train_x = signal.iloc[indices[train_mask]].to_numpy(dtype=float).reshape(-1, 1)
-                    train_net = gross[train_mask] - round_trip_bps / 10_000.0
-                    train_y = (train_net > 0).astype(int)
-                    test_x = signal.iloc[test_indices].to_numpy(dtype=float).reshape(-1, 1)
-                    if len(np.unique(train_y)) > 1 and np.all(np.isfinite(train_x)) and np.all(np.isfinite(test_x)):
-                        calibrator = LogisticRegression(random_state=42).fit(train_x, train_y)
-                        calibrated_probabilities.extend(calibrator.predict_proba(test_x)[:, 1].tolist())
-                        calibrated_labels.extend((test > 0).astype(int).tolist())
-                except ImportError:
-                    calibration_available = False
-                except Exception:
-                    calibration_available = False
-            fold_rows.append({
-                "fold": fold + 1,
-                "train_trades": train_count,
-                "test_trades": int(len(test)),
-                "test_start_bar": int(test_indices[0]),
-                "test_end_bar": int(test_indices[-1]),
-                "test_window_start_bar": int(test_start),
-                "test_window_end_bar": int(test_end),
-                "horizon_tail_excluded": int(request.barrier.horizon),
-                "embargo_bars_excluded": int(embargo),
-                "extra_purge_bars": int(purge),
-                "net_expectancy": float(np.mean(test)),
-                "win_rate": float(np.mean(test > 0)),
-            })
-        arr = np.asarray(all_net, dtype=float)
-        if not len(arr):
-            results.append({
-                **_candidate_result_identity(candidate),
-                "evaluation_status": "insufficient_data",
-                "signal_definition": signal_definition,
-                "outcome_model": outcome_model,
-                "trades": 0,
-                "minimum_trades_required": int(request.n_splits * 5),
-                "insufficient_data_reason": "no_evaluable_oos_folds",
-                "signal_coverage": signal_coverage,
-                "signal_counts": signal_counts,
-                "skipped_folds": skipped_folds,
-            })
-            continue
-        equity = np.concatenate(
-            ([1.0], np.cumprod(1.0 + np.clip(arr, -0.999, None)))
-        )
-        peaks = np.maximum.accumulate(equity)
-        drawdown = equity / peaks - 1.0
-        std = float(np.std(arr, ddof=1)) if len(arr) > 1 else 0.0
-        per_trade_sharpe = float(np.mean(arr) / std) if std > 0 else 0.0
-        sharpe = per_trade_sharpe if std > 0 else None
-        mean_return_t_stat = (
-            float(per_trade_sharpe * math.sqrt(len(arr))) if std > 0 else None
-        )
-        trials = max(1, len(request.candidates))
-        gamma = 0.5772156649015329
-        expected_max = 0.0
-        if trials > 1:
-            expected_max = (1.0 - gamma) * norm.ppf(1.0 - 1.0 / trials) + gamma * norm.ppf(1.0 - 1.0 / (trials * math.e))
-            expected_max /= math.sqrt(max(1, len(arr)))
-        moment_scale = float(np.std(arr))
-        skewness = float(skew(arr, bias=False)) if len(arr) > 2 and moment_scale > 1e-12 else 0.0
-        kurt = float(kurtosis(arr, fisher=False, bias=False)) if len(arr) > 3 and moment_scale > 1e-12 else 3.0
-        psr_denom = math.sqrt(max(1e-12, 1.0 - skewness * per_trade_sharpe + ((kurt - 1.0) / 4.0) * per_trade_sharpe**2))
-        deflated_probability = float(norm.cdf((per_trade_sharpe - expected_max) * math.sqrt(max(1, len(arr) - 1)) / psr_denom))
-        expectancy_ci = _bootstrap_mean_ci(
-            arr.tolist(), request.bootstrap_samples, request.seed
-        )
-        mean_return_p_value = _block_bootstrap_positive_mean_p_value(
-            arr.tolist(), request.bootstrap_samples, request.seed
-        )
-        fold_expectancies = [item["net_expectancy"] for item in fold_rows]
-        folds_evaluated = int(len(fold_rows))
-        fold_coverage = float(folds_evaluated / request.n_splits)
-        fold_stability = float(
-            np.sum(np.asarray(fold_expectancies) > 0) / request.n_splits
-        ) if fold_expectancies else 0.0
-        base_rate_stability = {"status": "insufficient_data", "observations": len(calibrated_labels)}
-        if not calibration_available:
-            base_rate_stability = {
-                "status": "calibration_unavailable",
-                "observations": len(calibrated_labels),
-                "calibration_available": False,
-            }
-        if calibrated_labels:
-            probs = np.asarray(calibrated_probabilities, dtype=float)
-            labels = np.asarray(calibrated_labels, dtype=float)
-            distinct_probabilities = int(len(np.unique(np.round(probs, 12))))
-            base_rate_stability = {
-                "status": "available",
-                "observations": len(labels),
-                "method": "direction_group_train_base_rate",
-                "base_rate_brier_score": float(np.mean((probs - labels) ** 2)),
-                "weighted_base_rate_gap": float(abs(np.mean(probs) - np.mean(labels))),
-                "distinct_probabilities": distinct_probabilities,
-                "label_basis": "net_return_after_costs_positive",
-                "interpretation": "Long/short win-rate stability across folds; not continuous-score calibration.",
-            }
-        results.append({
-            **_candidate_result_identity(candidate),
-            "evaluation_status": (
-                "complete" if folds_evaluated == request.n_splits else "partial"
-            ),
-            "signal_definition": signal_definition,
-            "outcome_model": outcome_model,
-            "trades": int(len(arr)),
-            "net_expectancy": float(np.mean(arr)),
-            "expectancy_ci_95": expectancy_ci,
-            "win_rate": float(np.mean(arr > 0)),
-            "profit_factor": float(arr[arr > 0].sum() / abs(arr[arr < 0].sum())) if np.any(arr < 0) else None,
-            "sharpe": sharpe,
-            "mean_return_t_stat": mean_return_t_stat,
-            "deflated_sharpe_probability": deflated_probability,
-            "mean_return_p_value": mean_return_p_value,
-            "max_drawdown": abs(float(np.min(drawdown))),
-            "fold_stability": fold_stability,
-            "folds_requested": int(request.n_splits),
-            "folds_evaluated": folds_evaluated,
-            "fold_coverage": fold_coverage,
-            "signal_coverage": signal_coverage,
-            "signal_counts": signal_counts,
-            "skipped_folds": skipped_folds,
-            **({"same_bar_policy": same_bar_policy} if outcome_model == "barrier" else {}),
-            "direction_base_rate_stability": base_rate_stability,
-            **({"folds": fold_rows} if request.detail == "full" else {}),
-        })
-    eligible_p = sorted(
-        [(idx, float(item["mean_return_p_value"])) for idx, item in enumerate(results) if item.get("mean_return_p_value") is not None],
-        key=lambda pair: pair[1],
-    )
-    running = 0.0
-    for rank, (idx, p_value) in enumerate(eligible_p):
-        adjusted = min(1.0, p_value * (len(eligible_p) - rank))
-        running = max(running, adjusted)
-        results[idx]["holm_adjusted_p_value"] = running
-    for item in results:
-        if item.get("evaluation_status") not in {"complete", "partial"}:
-            continue
-        ci = item.get("expectancy_ci_95")
-        fold_share = float(item.get("fold_stability") or 0.0)
-        adjusted_p = item.get("holm_adjusted_p_value")
-        criteria = {
-            "cost_model_complete": bool(complete),
-            "all_requested_folds_evaluated": bool(
-                int(item.get("folds_evaluated") or 0) == request.n_splits
-            ),
-            "expectancy_ci_above_zero": bool(ci and float(ci[0]) > 0.0),
-            "holm_adjusted_p_at_most_alpha": bool(
-                adjusted_p is not None
-                and float(adjusted_p) <= request.significance_alpha
-            ),
-            "positive_fold_share_at_least_minimum": bool(
-                fold_share >= request.min_positive_fold_share
-            ),
+    results: List[Dict[str, Any]] = []
+    traded: List[Tuple[Dict[str, Any], List[SimulatedTrade]]] = []
+    for candidate in request.candidates:
+        signal = signals[candidate.id]
+        row = {
+            **_candidate_result_identity(candidate, request.timeframe),
+            "signal_definition": _candidate_signal_definition(candidate),
         }
-        if all(criteria.values()):
-            classification = "positive"
-        elif ci and float(ci[1]) < 0.0:
-            classification = "negative"
-        else:
-            classification = "inconclusive"
-        item["evidence"] = {
-            "classification": classification,
-            "criteria": criteria,
-            "provisional_positive_before_complete_costs": bool(
-                not complete
-                and all(
-                    value
-                    for name, value in criteria.items()
-                    if name != "cost_model_complete"
-                )
-            ),
-            "significance_alpha": float(request.significance_alpha),
-            "minimum_positive_fold_share": float(request.min_positive_fold_share),
-        }
-    ranked = sorted(
-        results,
-        key=lambda item: item["net_expectancy"] if item.get("net_expectancy") is not None else -math.inf,
-        reverse=True,
-    )
-    warnings_out: List[str] = []
-    candidate_counts = {
-        "requested": int(len(results)),
-        "failed": sum(item.get("evaluation_status") == "failed" for item in results),
-        "complete": int(
-            sum(1 for item in results if item.get("evaluation_status") == "complete")
-        ),
-        "partial": int(
-            sum(1 for item in results if item.get("evaluation_status") == "partial")
-        ),
-        "insufficient_data": int(
-            sum(
-                1
-                for item in results
-                if item.get("evaluation_status") == "insufficient_data"
+        results.append(row)
+        if signal.attrs.get("forecast_failure"):
+            row.update(evaluation_status="failed", **signal.attrs["forecast_failure"])
+            continue
+        try:
+            outcome_model, trades = _candidate_trades(request, candidate, df, signal, first_signal)
+        except MissingFillPrice as exc:
+            row.update(
+                evaluation_status="failed",
+                error_code="missing_fill_price",
+                failure_stage="trade_execution",
+                first_error={"error": str(exc), "bar": exc.index, "field": exc.field},
             )
-        ),
+            continue
+        used = signal.to_numpy(dtype=float)[first_signal:]
+        row.update(outcome_model=outcome_model, signal_counts=_signal_counts(used))
+        if signal.attrs.get("anchor_limit"):
+            row["forecast_limit"] = signal.attrs["anchor_limit"]
+        if len(trades) < minimum_trades:
+            row.update(
+                evaluation_status="insufficient_data",
+                trades=len(trades),
+                minimum_trades_required=minimum_trades,
+                insufficient_data_reason=_insufficient_reason(used),
+            )
+            continue
+        row["evaluation_status"] = "complete"
+        traded.append((row, trades))
+
+    costs = TradeCostModel(
+        request.symbol,
+        request.timeframe,
+        df,
+        spread_bps=request.spread_bps,
+        slippage_bps=request.slippage_bps,
+        commission_bps_per_side=request.commission_bps_per_side,
+        include_financing=request.include_financing,
+        gateway=gateway,
+    )
+    try:
+        priced = costs.price(*(trades for _, trades in traded))
+    except SpreadUnavailable as exc:
+        return exc.payload
+    for (row, _), batch in zip(traded, priced):
+        row.update(_statistics(batch, df, first_signal + 1, edges, len(request.candidates)))
+        if request.detail != "full":
+            row.pop("folds")
+    evaluated = [row for row, _ in traded]
+    _add_holm_p_values(evaluated)
+    for row in evaluated:
+        row["evidence"] = _evidence(row, request, costs.complete(*priced))
+    return _report(request, df, results, costs, priced, first_signal)
+
+
+def _report(
+    request: StrategyValidateRequest,
+    df: pd.DataFrame,
+    results: List[Dict[str, Any]],
+    costs: TradeCostModel,
+    priced: Sequence[PricedTrades],
+    first_signal: int,
+) -> Dict[str, Any]:
+    counts = {
+        status: sum(row["evaluation_status"] == status for row in results)
+        for status in ("complete", "insufficient_data", "failed")
     }
-    evaluable = int(candidate_counts["complete"] + candidate_counts["partial"])
-    if not complete:
-        warnings_out.append(
-            "Historical spread coverage is below 90%; positive classification "
-            "is disabled. Use --cost-model auto or --cost-model fixed with an "
-            "explicit --spread-bps for a controlled complete-cost comparison."
+    notes = list(df.attrs.get("warnings", ()))
+    evaluated = len(df) - first_signal - 1
+    if evaluated < request.lookback and request.start is None:
+        limits = [str(row["forecast_limit"]) for row in results if "forecast_limit" in row]
+        reason = (
+            f"a candidate makes at most {limits[0]} forecasts and all candidates share the same bars"
+            if limits else "the broker has no earlier bars"
         )
-    elif (
-        request.cost_model == "auto"
-        and spread_window.get("selection_reason")
-        == "incomplete_historical_spread_coverage"
-    ):
-        warnings_out.append(
-            "Historical bar spread coverage was incomplete "
-            f"({spread_window.get('coverage_pct')}%); auto used a conservative "
-            f"fixed spread estimate from {spread_source} "
-            f"({spread_bps:g} bps round-trip)."
-        )
-    for item in results:
-        folds_evaluated = int(item.get("folds_evaluated") or 0)
-        if item.get("evaluation_status") == "failed":
-            warnings_out.append(f"Candidate {item.get('id')} failed: {item['first_error']['error']}")
-        if item.get("evaluation_status") == "partial":
-            warnings_out.append(
-                f"Candidate {item.get('id')} evaluated {folds_evaluated} of "
-                f"{request.n_splits} requested folds; positive classification is disabled."
-            )
-        elif item.get("evaluation_status") == "insufficient_data" and evaluable:
-            warnings_out.append(
-                f"Candidate {item.get('id')} was not evaluable: "
-                f"{item.get('insufficient_data_reason') or 'insufficient_data'}."
-            )
-    uses_barrier_outcomes = any(
-        item.get("outcome_model") == "barrier"
-        or (
-            item.get("signal_definition") not in {None, "state_reversal"}
-            and item.get("outcome_model") != "position_reversal"
-        )
-        for item in results
-    )
-    uses_reversal_outcomes = any(
-        item.get("outcome_model") == "position_reversal"
-        or item.get("signal_definition") == "state_reversal"
-        for item in results
-    )
+        notes.append(f"Only {evaluated} of the {request.lookback} requested bars were tested, because {reason}.")
+    for row in results:
+        if row["evaluation_status"] == "failed":
+            notes.append(f"Candidate {row['id']} failed: {row['first_error']['error']}")
+        elif row["evaluation_status"] == "insufficient_data" and counts["complete"]:
+            notes.append(f"Candidate {row['id']} was not evaluable: {row['insufficient_data_reason']}.")
+    outcome_models = {row.get("outcome_model") for row in results} - {None}
     validation: Dict[str, Any] = {
-        "protocol": "anchored_expanding_fixed_candidate_oos",
+        "protocol": "fixed_rules_on_consecutive_periods",
         "n_splits": request.n_splits,
-        "outcome_horizon_bars": int(request.barrier.horizon),
-        "extra_purge_bars": purge,
-        "embargo_bars": embargo,
+        "evaluation_start": format_epoch_utc(float(df["time"].iloc[first_signal + 1])),
+        "evaluation_end": format_epoch_utc(float(df["time"].iloc[-1])),
+        "bar_timestamp_basis": "open_time",
+        "bars_evaluated": evaluated,
+        "bars_before_evaluation": first_signal + 1,
         "candidate_parameters_reestimated": False,
-        "comparison_calendar": "shared_after_candidate_warmup",
-        "common_start_bar": common_start,
-        "fold_windows": [
-            {"fold": idx + 1, "test_window_start_bar": start, "test_window_end_bar": end}
-            for idx, (start, end) in enumerate(fold_windows)
-        ],
-        "forecast_models_refit_per_anchor": any(
-            item.type == "forecast_threshold" for item in request.candidates
-        ),
-        "forecast_signal_anchor_limit": _MAX_FORECAST_SIGNAL_ANCHORS,
+        "forecast_models_refit_per_anchor": any(item.type == "forecast_threshold" for item in request.candidates),
         "completed_candles_only": True,
         "signal_timing": "completed_bar_close",
         "execution_timing": "next_bar_open",
     }
-    if uses_barrier_outcomes:
-        validation["same_bar_policy"] = request.barrier.same_bar_policy
-        validation["barrier_window"] = "entry_bar_through_horizon"
-        validation["outcome_model"] = (
-            "barrier" if not uses_reversal_outcomes else "mixed"
-        )
-    elif uses_reversal_outcomes:
-        validation["outcome_model"] = "position_reversal"
-    payload = {
+    if outcome_models:
+        validation["outcome_model"] = outcome_models.pop() if len(outcome_models) == 1 else "mixed"
+    if any(row.get("outcome_model") == "barrier" for row in results):
+        barrier = request.barrier
+        validation["barrier"] = barrier.model_dump()
+        if barrier.tp_pct is None or barrier.sl_pct is None:
+            typical = _typical_move_pct(df["close"], barrier.horizon).iloc[first_signal:]
+            validation["barrier"]["typical_move_pct"] = round(float(typical.median()), 4)
+    payload: Dict[str, Any] = {
         "success": True,
         "symbol": request.symbol,
         "timeframe": request.timeframe,
-        "rankings": ranked,
-        "candidate_counts": candidate_counts,
+        "rankings": sorted(results, key=lambda row: row.get("net_expectancy", -math.inf), reverse=True),
+        "candidate_counts": {"requested": len(results), **counts},
         "validation": validation,
-        "bootstrap_samples": int(request.bootstrap_samples),
-        "bootstrap_seed": int(request.seed),
-        "seed_source": (
-            "request"
-            if "seed" in getattr(request, "model_fields_set", set())
-            else "deterministic_default"
-        ),
-        "cost_model": {
-            "requested_type": request.cost_model,
-            "source": spread_source,
-            "spread_bps": spread_bps,
-            "commission_bps_per_side": request.commission_bps_per_side,
-            "slippage_bps_per_side": request.slippage_bps,
-            "round_trip_bps": round_trip_bps,
-            "window": spread_window,
-            "complete": complete,
-            **(
-                {"selection_reason": spread_window.get("selection_reason")}
-                if spread_window.get("selection_reason")
-                else {}
-            ),
-        },
-        "data_quality": {
-            "bars": len(df),
-            "cost_model_complete": complete,
-            "history_selection": {
-                "mode": (
-                    "explicit_range"
-                    if explicit_range
-                    else "latest_lookback"
-                ),
-                "lookback_bars_requested": int(request.lookback),
-                "lookback_applied": not explicit_range,
-                "fetch_bars_requested": None if explicit_range else int(fetch_bars_requested),
-                "fetch_bars": int(len(df)),
-                "evaluation_bars": (
-                    int(len(df))
-                    if explicit_range
-                    else int(max(0, len(df) - outcome_tail_bars - _LOOKAHEAD_PAD_BARS))
-                ),
-                "outcome_tail_bars": int(outcome_tail_bars),
-                "warmup_bars": 0 if explicit_range else int(_LOOKAHEAD_PAD_BARS),
-                "bars_used": int(len(df)),
-                "requested_start": request.start,
-                "requested_end": request.end,
-                "first_bar_open": format_epoch_utc(float(df["time"].iloc[0])),
-                "last_bar_close": format_epoch_utc(
-                    bar_close_epoch(float(df["time"].iloc[-1]), request.timeframe)
-                ),
-            },
-        },
+        "cost_model": costs.describe(*priced),
         "units": {
+            "trades": "non_overlapping_positions",
             "net_expectancy": "return_fraction_per_trade",
+            "gross_expectancy": "return_fraction_per_trade",
+            "expectancy_ci_95": "return_fraction_per_trade",
+            "win_rate": "fraction",
+            "positive_fold_share": "fraction",
             "max_drawdown": "nonnegative_return_fraction",
             "sharpe": "mean_net_return_per_trade_divided_by_per_trade_standard_deviation",
             "mean_return_t_stat": "dimensionless_test_statistic",
-            "trades": "non_overlapping_positions",
+            "round_trip_cost_bps": "basis_points",
         },
-        "warnings": warnings_out,
     }
-    if results and evaluable == 0:
+    if notes := [*notes, *costs.warnings(*priced)]:
+        payload["warnings"] = notes
+    if not counts["complete"]:
         payload["success"] = False
-        payload["error"] = (
-            "No strategy candidates produced an evaluable out-of-sample result."
-        )
+        payload["error"] = "No strategy candidates produced an evaluable result."
         payload["error_code"] = "strategy_validation_no_evaluable_candidates"
         payload["remediation"] = (
             "Correct the candidate errors in rankings before retrying."
-            if candidate_counts["failed"] else
+            if counts["failed"] else
             "Increase --lookback, reduce --n-splits or barrier horizon, or choose a less sparse signal."
         )
     return payload

@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.analytics.trade_performance import performance_metrics
 from mtdata.forecast.backtest import (
-    _compute_performance_metrics,
     _forecast_direction_metrics,
     forecast_backtest,
 )
@@ -325,7 +325,7 @@ class TestAnnualizationCadence:
         ]
         returns = list(np.random.default_rng(42).normal(0.001, 0.01, 50))
 
-        metrics = _compute_performance_metrics(
+        metrics = performance_metrics(
             returns,
             "H1",
             12,
@@ -341,15 +341,15 @@ class TestAnnualizationCadence:
     def test_metrics_with_trade_spacing_differs_from_horizon(self):
         """When trade_spacing_bars != horizon, trades_per_year changes."""
         rets = list(np.random.default_rng(42).normal(0.001, 0.01, 50))
-        m_horizon = _compute_performance_metrics(rets, "H1", 12, 0.0)
-        m_spaced = _compute_performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=20)
+        m_horizon = performance_metrics(rets, "H1", 12, 0.0)
+        m_spaced = performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=20)
         # With spacing=20 > horizon=12, trades_per_year should be lower
         assert m_spaced["trades_per_year"] < m_horizon["trades_per_year"]
 
     def test_strategy_metrics_use_full_evaluation_duration(self):
         returns = [0.001] * 40
 
-        metrics = _compute_performance_metrics(
+        metrics = performance_metrics(
             returns,
             "H1",
             1,
@@ -370,8 +370,8 @@ class TestAnnualizationCadence:
     def test_metrics_trade_spacing_none_uses_horizon(self):
         """Default (no spacing) falls back to horizon."""
         rets = list(np.random.default_rng(42).normal(0.001, 0.01, 50))
-        m1 = _compute_performance_metrics(rets, "H1", 12, 0.0)
-        m2 = _compute_performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=None)
+        m1 = performance_metrics(rets, "H1", 12, 0.0)
+        m2 = performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=None)
         assert m1["trades_per_year"] == m2["trades_per_year"]
 
     @patch("mtdata.forecast.backtest._fetch_history")
@@ -427,8 +427,8 @@ class TestAnnualizationCadence:
     def test_metrics_sharpe_scales_with_cadence(self):
         """Sharpe ratio should be sqrt-proportional to cadence change."""
         rets = list(np.random.default_rng(42).normal(0.002, 0.01, 50))
-        m12 = _compute_performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=12)
-        m48 = _compute_performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=48)
+        m12 = performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=12)
+        m48 = performance_metrics(rets, "H1", 12, 0.0, trade_spacing_bars=48)
         if m12["sharpe_ratio"] is not None and m48["sharpe_ratio"] is not None:
             # Sharpe scales with sqrt(trades_per_year), so ratio ~ sqrt(48/12) = 2
             ratio = m12["sharpe_ratio"] / m48["sharpe_ratio"]

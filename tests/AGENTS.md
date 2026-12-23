@@ -53,6 +53,7 @@ Large modules use subdirectories for organization:
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
 | `tests/forecast/barriers/` | 8 focused barrier test files | `test_forecast_barriers.py` (2,723 lines) |
 | `tests/forecast/volatility/` | 9 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
+| `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
 
 ## CONFTEST FIXTURES
 

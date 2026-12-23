@@ -10,9 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast.backtest import (
-    _compute_performance_metrics,
-)
+from mtdata.analytics.trade_performance import performance_metrics
 
 # ---------------------------------------------------------------------------
 # Imports under test
@@ -864,71 +862,71 @@ class TestBarsPerYear:
 
 
 # ===================================================================
-# 13. _compute_performance_metrics
+# 13. performance_metrics
 # ===================================================================
 class TestComputePerformanceMetrics:
     def test_empty_returns(self):
-        metrics = _compute_performance_metrics([], "H1", 1, 0.0)
+        metrics = performance_metrics([], "H1", 1, 0.0)
 
         assert metrics["trades_observed"] == 0
         assert metrics["win_rate"] == 0.0
         assert metrics["metrics_reliability"] == "empty"
 
     def test_single_return(self):
-        m = _compute_performance_metrics([0.05], "H1", 1, 0.0)
+        m = performance_metrics([0.05], "H1", 1, 0.0)
         assert m["avg_return_per_trade"] == pytest.approx(0.05)
 
     def test_positive_sharpe(self):
         rets = list(RS.normal(0.01, 0.005, 100))
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         assert m["sharpe_ratio"] > 0
 
     def test_win_rate(self):
         rets = [0.01, -0.01, 0.02, -0.005, 0.03]
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         assert 0.0 <= m["win_rate"] <= 1.0
         assert m["win_rate"] == pytest.approx(3 / 5)
         assert "win_rate_display" not in m
 
     def test_max_drawdown_nonnegative(self):
         rets = [0.01, -0.05, 0.02, -0.03, 0.01]
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         assert m["max_drawdown"] >= 0.0
 
     def test_cumulative_return(self):
         rets = [0.1, 0.1]
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         # cumulative_return is now tracked in summary, not in metrics
         # Verify the metrics are still calculated correctly by checking avg_return_per_trade.
         assert m["avg_return_per_trade"] == pytest.approx(0.1, rel=1e-6)
 
     def test_slippage_stored(self):
-        m = _compute_performance_metrics([0.01], "H1", 1, 5.0)
+        m = performance_metrics([0.01], "H1", 1, 5.0)
         assert m["slippage_bps"] == 5.0
 
     def test_none_values_filtered(self):
         rets = [0.01, None, 0.02, None]
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         # num_trades is now only in summary, not in metrics
         # Verify metrics are calculated properly
         assert "avg_return_per_trade" in m
 
     def test_all_nan_returns_empty(self):
-        m = _compute_performance_metrics([float("nan"), float("nan")], "H1", 1, 0.0)
+        m = performance_metrics([float("nan"), float("nan")], "H1", 1, 0.0)
         assert m["trades_observed"] == 0
         assert m["sample_notice"]["code"] == "no_valid_trades"
 
     def test_calmar_ratio_defined_when_enough_data(self):
         # Need at least 30 trades and 0.25 years
         rets = list(RS.normal(0.005, 0.02, 100))
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         # Calmar may or may not be finite depending on returns, but key should exist
         assert "calmar_ratio" in m
 
     def test_horizon_affects_trades_per_year(self):
         rets = [0.01] * 50
-        m1 = _compute_performance_metrics(rets, "H1", 1, 0.0)
-        m2 = _compute_performance_metrics(rets, "H1", 12, 0.0)
+        m1 = performance_metrics(rets, "H1", 1, 0.0)
+        m2 = performance_metrics(rets, "H1", 12, 0.0)
         assert m1["trades_per_year"] > m2["trades_per_year"]
 
 

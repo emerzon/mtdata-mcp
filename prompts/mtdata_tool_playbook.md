@@ -146,11 +146,13 @@ idempotency.
 
 Before enabling a profile for a symbol and broker day:
 
-1. Run its specified `strategy_backtest` proxy with a nonzero slippage value
-   that includes the current round-trip spread estimate.
+1. Run its specified `strategy_backtest` proxy with the default costs. They are
+   the broker's real spreads, so do not add the spread to `slippage_bps`. Check
+   `cost_quality`; set `spread_bps` yourself if it is `estimated`.
 2. Require at least 30 trades, positive net return, profit factor greater than
-   1.10, and usable drawdown/risk metrics. Otherwise the profile remains in
-   observe-only mode for that symbol.
+   1.10, usable drawdown/risk metrics, and an `evidence.classification` other
+   than `negative`. Otherwise the profile remains in observe-only mode for that
+   symbol.
 3. Do not tune the proxy on the same window used for approval. A favorable
    proxy does not prove the richer live rule.
 4. If a forecast affects the decision, select it using rolling-origin

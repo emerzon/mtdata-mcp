@@ -65,7 +65,7 @@ def trade_execution_quality(request: TradeExecutionQualityRequest) -> Dict[str, 
 
 @mcp.tool()
 def strategy_validate(request: StrategyValidateRequest) -> Dict[str, Any]:
-    """Run anchored fixed-candidate OOS validation with horizon-safe outcomes."""
+    """Check whether fixed trading rules earned more than chance after real costs, period by period."""
     return _run("strategy_validate", request, validate_strategies)
 
 

@@ -105,103 +105,29 @@ provenance, data-quality counts, and warnings. Standard detail adds breakdowns,
 metric definitions, units, session definitions, and full history diagnostics;
 full detail also includes individual fill rows.
 
-## Fixed-candidate chronological validation
+## Did a trading rule beat chance?
 
-`strategy_validate` evaluates predeclared built-in or forecast-threshold
-candidates with anchored expanding chronological folds. Outcomes must finish
-inside their test fold; prior calibration samples are horizon-purged and
-embargo bars are excluded. Evidence uses block-bootstrap expectancy tests with
-Holm correction and reports `positive`, `negative`, or `inconclusive`.
+`strategy_validate` trades one or more fixed rules on past bars, charges your broker's real
+costs and says whether the result is more than luck:
 
 ```bash
-mtdata-cli strategy_validate EURUSD --strategy ema_cross --json
-
-mtdata-cli strategy_validate EURUSD --timeframe H1 --lookback 3000 --candidates '[{"id":"fast-cross","type":"builtin_strategy","strategy":"ema_cross","params":{"fast_period":10,"slow_period":30}}]' --barrier '{"horizon":12}' --json
+mtdata-cli strategy_validate EURUSD --strategy ema_cross
 ```
 
-Use `--strategy` for a single built-in strategy with default parameters. Use
-the JSON `--candidates` form for parameterized built-ins, forecast-threshold
-candidates, or multi-candidate validation.
+[Test a trading rule on past prices](STRATEGY_TESTING.md) explains the answer, the costs and
+how to compare several rules or forecasts.
 
-A forecast-threshold candidate compares each forecast's expected simple return
-`(forecast_price - last_close) / last_close` with `long_above` and
-`short_below`. Those thresholds are fractions: `0.005` means 0.5%. Barrier
-`tp_pct`/`sl_pct` stay in percentage points (`0.5` means 0.5%), so the two
-objects in the same request use different numeric conventions.
+## Fractions and percentages
 
-`volatility_term_structure` reports decimal fractions (`0.0465` = 4.65%).
-Multiply that decimal by 100 before feeding percent-point barrier tools such as
-`labels_triple_barrier` and `forecast_barrier_prob` (`unit=pct`).
+Some tools report fractions of the price and others percentages. Convert before you copy a
+number from one to the other:
 
 | Source | Example value | Meaning | Convert for `unit=pct` barriers |
 |--------|---------------|---------|----------------------------------|
 | `volatility_term_structure` | `0.0465` | 4.65% annualized decimal vol | `4.65` percent-points |
 | `labels_triple_barrier` / `forecast_barrier_prob` | `0.5` | 0.5% | already percent-points |
-| `strategy_validate` forecast thresholds | `0.005` | 0.5% | already a fraction, not percent-points |
-
-```bash
-mtdata-cli strategy_validate EURUSD --timeframe H1 --lookback 200 --candidates '[{"id":"drift-half","type":"forecast_threshold","method":"drift","params":{"lookback":30},"horizon":1,"long_above":0.005,"short_below":-0.005}]' --barrier '{"horizon":1,"tp_pct":0.5,"sl_pct":0.5}' --json
-```
-
-If every candidate reports `evaluation_status=insufficient_data`, the command
-fails with `strategy_validation_no_evaluable_candidates` instead of a top-level
-success. Mixed requests stay successful and count omitted candidates.
-
-Candidate parameters are fixed before validation; this tool does not optimize
-and validate on the same sample. Candidate IDs are trimmed, case-insensitively
-unique within the request, and remain the stable correlation key after ranking.
-Every ranking also echoes the concrete built-in strategy or forecast method;
-full detail includes the effective parameters after defaults are applied.
-
-Built-in `sma_cross` and `ema_cross` use the same always-in state/reversal
-contract as `strategy_backtest`: the position is long while the fast average
-is above the slow average, short while it is below, and a reverse cross exits
-then immediately enters the opposite side. Barrier `tp_pct`/`sl_pct` do not
-apply to these named strategies. For the older one-bar cross event plus
-horizon barrier, use `sma_cross_event` or `ema_cross_event`.
-`rsi_reversion` still enters only when RSI crosses into an oversold or
-overbought zone. Each ranking exposes this contract in `signal_definition`
-(`state_reversal`, `cross_event`, `zone_entry_event`, or
-`forecast_threshold_anchor`).
-Event and forecast-threshold barrier outcomes enter at the next bar open. If a
-later bar opens beyond the stop, the realized loss uses that opening fill
-rather than capping the result at the requested stop percentage.
-
-Lookback accounting reports `evaluation_bars`, `warmup_bars`,
-`outcome_tail_bars`, and `fetch_bars` separately. Fetching
-`lookback + horizon + 5` bars does not mean 217 evaluation bars were requested
-when `lookback=200`.
-
-Forecast-threshold candidates execute at most the latest 200 eligible forecast
-anchors to keep validation bounded. Their folds partition that computed signal
-window rather than empty earlier history. Each candidate reports signal range,
-requested/evaluated folds, skipped-fold reasons, and fold coverage; incomplete
-coverage uses `evaluation_status=partial` and cannot receive a positive evidence
-classification. `evaluation_status=complete` is reserved for candidates that
-evaluate every requested fold.
-
-The default `auto` cost model uses complete historical bar spreads when
-coverage is sufficient. If coverage is below 90%, `auto` substitutes a
-disclosed conservative fixed estimate and still marks the cost model complete.
-`historical_bar_spread` is stricter: incomplete coverage is disclosed and
-prevents a positive evidence classification. Use `fixed` with an explicit
-`spread_bps` for a controlled constant-cost comparison. An insufficient
-forecast-threshold candidate reports the
-required trade count, computed-anchor coverage, long/short/neutral counts, and
-a reason distinguishing unavailable forecasts from an uncrossed threshold.
-
-`strategy_backtest` also defaults to `cost_model=auto`. When you want a
-controlled constant instead, pass `--cost-model fixed --spread-bps <value>`
-to either tool. Both strategy tools accept `commission_bps_per_side`, deducted
-on entry and exit, and default to zero commission plus 1 bps slippage per side.
-The explicit `historical_bar_spread` policy does not run a backtest unless
-historical spread coverage is complete. `strategy_backtest` reports
-`cost_quality=observed`, `imputed`, or `user_assumption` beside its result
-status so an auto-selected fixed spread cannot look like observed history.
-
-Same-bar TP/SL touches default to `sl_first` and are echoed in the result.
-`max_drawdown` is always the non-negative peak-to-trough return magnitude, in
-the same convention used by the backtest tools.
+| `strategy_validate` barrier `tp_pct` / `sl_pct` | `0.5` | 0.5% | already percent-points |
+| `strategy_validate` forecast thresholds | `0.005` | 0.5% | `0.5` percent-points |
 
 ## Portfolio risk decomposition
 
@@ -349,22 +275,3 @@ filter was applied.
   even when `volume_real` is present.
 - The focused FastAPI/Web UI does not expose these tools in v1; use MCP or the
   dynamic CLI.
-
-Built-in strategy-validation candidates reject unknown parameter names. Moving
-averages accept positive integer `fast_period` and `slow_period` with fast less
-than slow; state-reversal variants also accept `max_hold_bars`. RSI accepts a
-positive integer `rsi_length` and `0 < oversold < overbought < 100`. Parameters
-reported as effective have been validated and used.
-
-Forecast-threshold candidates validate method/parameter names before fitting.
-A configuration or forecast error returns `evaluation_status=failed`, its
-`failure_stage`, `first_error`, and failed-anchor count. Evaluation stops on the
-first failed fit so skipped failures cannot bias a candidate's score. Other
-candidates still run. `insufficient_data` is reserved for sample or signal
-shortages, including thresholds that were never crossed.
-
-A strategy-validation comparison uses one shared out-of-sample calendar after
-all successfully prepared candidates have completed their warmup. Inspect
-`validation.fold_windows` for the common boundaries. Model lookbacks and signal
-frequencies can change trade counts, but no longer silently change the periods
-assigned to each fold. Failed or unavailable candidates do not set the calendar.

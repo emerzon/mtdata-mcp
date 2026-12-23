@@ -1,10 +1,11 @@
 import math
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -103,6 +104,11 @@ _QUOTE_UPDATE_COUNT_EVENT_BASIS = "records_with_bid_or_ask_update_flag"
 
 
 _INCOMPLETE_TICK_WARNING_RATIO = 0.50
+
+
+# This many bars in a row without a tick mean that the stored ticks end here.
+_MAX_MISSED_QUOTES = 3
+_SLOW_QUOTE_SECONDS = 2.0
 
 
 _TICK_PRICE_COLUMNS = frozenset({"bid", "ask", "mid", "spread", "last"})
@@ -390,6 +396,61 @@ def fetch_tick_frame(
     )
     frame.attrs["resolved_symbol"] = resolved_symbol
     return frame.reset_index(drop=True), truncated
+
+
+def fetch_first_quotes(
+    symbol: str,
+    windows: Iterable[Tuple[float, float]],
+    *,
+    gateway: Any = None,
+    time_limit_seconds: float = 8.0,
+) -> Dict[float, Tuple[float, float]]:
+    """Read the first real bid and ask inside each ``(start, end)`` UTC window.
+
+    Returns ``{start: (bid, ask)}`` for the windows that hold a quote. They are
+    read newest first, until the time limit or the start of the stored ticks. A
+    single answer can take many seconds if the terminal has to download the ticks.
+    """
+    pending = sorted(set(windows), reverse=True)
+    if not pending:
+        return {}
+    source = mt5 if gateway is None else gateway
+    flags = getattr(source, "COPY_TICKS_INFO", 1)
+    resolved_symbol = resolve_broker_symbol_name(symbol, gateway=source)
+    info = _symbol_info_from_source(source, resolved_symbol)
+    # A symbol shown in Market Watch needs no selection, so the terminal-wide
+    # lock doesn't have to keep other readers waiting during the lookups.
+    ready = (
+        nullcontext((None, info))
+        if getattr(info, "visible", False) is True
+        else _symbol_ready_guard(resolved_symbol, info_before=info, gateway=source)
+    )
+    deadline = time.monotonic() + time_limit_seconds
+    quotes: Dict[float, Tuple[float, float]] = {}
+    with ready as (error, _info):
+        if error:
+            return {}
+        missed = 0
+        for start, end in pending:
+            asked = time.monotonic()
+            rows = source.copy_ticks_from(
+                resolved_symbol, datetime.fromtimestamp(start, tz=dt_timezone.utc), 1, flags
+            )
+            answered = time.monotonic()
+            tick = rows[0] if rows is not None and len(rows) else {}
+            epoch = tick_epoch(tick)
+            bid = positive_quote_value(_tick_field_value(tick, "bid"))
+            ask = positive_quote_value(_tick_field_value(tick, "ask"))
+            if epoch is not None and start <= epoch < end and bid and ask and ask >= bid:
+                quotes[start] = (bid, ask)
+                missed = 0
+            else:
+                missed += 1
+            # The terminal searches for a long time where the broker has no ticks.
+            nothing_older = missed and answered - asked > _SLOW_QUOTE_SECONDS
+            if nothing_older or missed >= _MAX_MISSED_QUOTES or answered > deadline:
+                break
+    return quotes
 
 
 def _fetch_recent_ticks_backwards(

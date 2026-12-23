@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast.backtest import _compute_performance_metrics, forecast_backtest
+from mtdata.analytics.trade_performance import performance_metrics
+from mtdata.forecast.backtest import forecast_backtest
 from mtdata.utils.time import format_epoch_utc
 
 
@@ -100,7 +101,7 @@ def test_shuffled_explicit_anchors_preserve_equity_path_and_window():
 
 
 def test_breakeven_trades_reduce_win_rate_without_becoming_kelly_losses():
-    metrics = _compute_performance_metrics([0.02, 0, -0.01, 0], "H1", 1, 0.0)
+    metrics = performance_metrics([0.02, 0, -0.01, 0], "H1", 1, 0.0)
     assert metrics["breakeven_trades"] == 2
     assert metrics["win_rate"] == 0.25
     assert metrics["kelly_fraction"] == pytest.approx(0.25)

@@ -7,9 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.analytics.trade_performance import compact_metrics, performance_metrics
 from mtdata.forecast.backtest import (
-    _compact_metrics_payload,
-    _compute_performance_metrics,
     execute_forecast_backtest,
     forecast_backtest,
 )
@@ -673,7 +672,7 @@ def test_backtest_fills_gap_through_targets_at_entry_open(
 
 
 def test_performance_metrics_skip_annualization_for_short_samples() -> None:
-    metrics = _compute_performance_metrics(
+    metrics = performance_metrics(
         returns=[0.01, -0.02, 0.015, -0.005, 0.01, 0.0],
         timeframe="M15",
         horizon=12,
@@ -688,14 +687,14 @@ def test_performance_metrics_skip_annualization_for_short_samples() -> None:
 
 
 def test_compact_metrics_suppresses_low_sample_trading_ratios() -> None:
-    metrics = _compute_performance_metrics(
+    metrics = performance_metrics(
         returns=[0.01, -0.02],
         timeframe="M15",
         horizon=12,
         slippage_bps=0.0,
     )
 
-    compact = _compact_metrics_payload(metrics)
+    compact = compact_metrics(metrics)
 
     assert compact["metrics_reliability"] == "low"
     assert compact["trades_observed"] == 2
@@ -705,7 +704,7 @@ def test_compact_metrics_suppresses_low_sample_trading_ratios() -> None:
 
 
 def test_performance_metrics_clamps_total_loss_returns() -> None:
-    metrics = _compute_performance_metrics(
+    metrics = performance_metrics(
         returns=[0.01, -1.5, 0.03, -1.0],
         timeframe="H1",
         horizon=1,
@@ -760,7 +759,7 @@ def test_backtest_price_target_trade_returns_vary_by_forecast_implied_exit() -> 
 
 def test_performance_metrics_annualize_over_full_evaluation_window() -> None:
     returns = [0.001, -0.0005] * 20
-    metrics = _compute_performance_metrics(
+    metrics = performance_metrics(
         returns=returns,
         timeframe="H1",
         horizon=12,

@@ -21,11 +21,21 @@ from mtdata.analytics.return_scenarios import (
     DEFAULT_SIMULATIONS,
     DEFAULT_VOLATILITY_HALF_LIFE,
 )
+from mtdata.shared.constants import (
+    DEFAULT_FAST_PERIOD,
+    DEFAULT_SLIPPAGE_BPS,
+    DEFAULT_SLOW_PERIOD,
+)
 from mtdata.shared.schema import (
+    CommissionBps,
     DetailLiteral,
+    IncludeFinancing,
+    SlippageBps,
+    SpreadBps,
     TimeframeLiteral,
     normalize_optional_symbol,
     normalize_required_symbol,
+    reject_removed_cost_model,
     reject_removed_field,
     validate_complete_time_window,
 )
@@ -185,13 +195,13 @@ class TradeExecutionQualityRequest(BaseModel):
 
 class _MovingAverageParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    fast_period: StrictInt = Field(10, ge=1)
-    slow_period: StrictInt = Field(30, ge=1)
+    fast_period: StrictInt = Field(DEFAULT_FAST_PERIOD, ge=1)
+    slow_period: StrictInt = Field(DEFAULT_SLOW_PERIOD, ge=1)
 
     @model_validator(mode="after")
     def _ordered(self) -> "_MovingAverageParams":
         if self.fast_period >= self.slow_period:
-            raise ValueError("fast_period must be less than slow_period")
+            raise ValueError(f"fast_period must be less than slow_period, got {self.fast_period} and {self.slow_period}")
         return self
 
 
@@ -227,11 +237,17 @@ class StrategyCandidate(BaseModel):
     ] = None
     method: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict)
-    horizon: _Count = Field(1, ge=1, le=100)
+    horizon: Optional[Annotated[int, Field(ge=1, le=200), BeforeValidator(exact_integer)]] = Field(
+        None,
+        description=(
+            "Bars ahead that a forecast_threshold candidate forecasts. Omit it to use the "
+            "barrier horizon, the longest time that a trade is held."
+        ),
+    )
     long_above: _Real = Field(
         0.0,
         description=(
-            "Long when expected return is at or above this simple-return "
+            "Long when the expected return is above this simple-return "
             "fraction. 0.005 means 0.5%; this is not the same unit as "
             "barrier tp_pct."
         ),
@@ -239,7 +255,7 @@ class StrategyCandidate(BaseModel):
     short_below: _Real = Field(
         0.0,
         description=(
-            "Short when expected return is at or below this simple-return "
+            "Short when the expected return is below this simple-return "
             "fraction. -0.005 means -0.5%; this is not the same unit as "
             "barrier sl_pct."
         ),
@@ -276,26 +292,50 @@ class BarrierSpec(BaseModel):
     tp_pct: Optional[_PositiveReal] = Field(
         None,
         description=(
-            "Take-profit percent for barrier outcomes. Omit for sma_cross/ema_cross "
-            "state-reversal strategies. Defaults to 0.5 for event/threshold strategies."
+            "Take-profit distance in percent of the entry price. Omit it to use one typical "
+            "move over the horizon, measured on the bars before each trade. Not allowed for "
+            "sma_cross and ema_cross, which exit when the signal reverses."
         ),
     )
     sl_pct: Optional[_PositiveReal] = Field(
         None,
         description=(
-            "Stop-loss percent for barrier outcomes. Omit for sma_cross/ema_cross "
-            "state-reversal strategies. Defaults to 0.5 for event/threshold strategies."
+            "Stop-loss distance in percent of the entry price. Omit it to use one typical "
+            "move over the horizon, measured on the bars before each trade. Not allowed for "
+            "sma_cross and ema_cross, which exit when the signal reverses."
         ),
     )
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
 
 
+_REMOVED_VALIDATION_FIELDS = {
+    **dict.fromkeys(
+        ("purge_bars", "embargo_bars"),
+        "the rules are fixed and nothing is trained on earlier bars, so no bars have to be left out",
+    ),
+    **dict.fromkeys(
+        ("bootstrap_samples", "seed"),
+        "the confidence interval comes from a t distribution instead of random resampling",
+    ),
+}
+
+
 class StrategyValidateRequest(BaseModel):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    lookback: _Count = Field(3_000, ge=200, le=50_000)
-    start: Optional[str] = None
-    end: Optional[str] = None
+    lookback: _Count = Field(
+        3_000,
+        ge=200,
+        le=50_000,
+        description=(
+            "Complete bars to test the candidates on, ending now or at end. Bars that only "
+            "prepare the signals are added on top. Ignored when start is given."
+        ),
+    )
+    start: Optional[str] = Field(
+        None, description="First bar to trade on (UTC). Without end, the test runs to the latest complete bar."
+    )
+    end: Optional[str] = Field(None, description="End of the test period (UTC).")
     candidates: List[StrategyCandidate] = Field(default_factory=list, max_length=10)
     strategy: Optional[
         Literal[
@@ -312,46 +352,38 @@ class StrategyValidateRequest(BaseModel):
             "parameterized or mixed validation sets."
         ),
     )
-    n_splits: _Count = Field(5, ge=2, le=10)
+    n_splits: _Count = Field(
+        5,
+        ge=2,
+        le=10,
+        description=(
+            "Equal, consecutive periods to look at separately. A real edge should "
+            "show up in most of them."
+        ),
+    )
     barrier: BarrierSpec = Field(default_factory=BarrierSpec)
-    purge_bars: Optional[_NonnegativeCount] = None
-    embargo_bars: Optional[_NonnegativeCount] = None
-    cost_model: Literal["auto", "historical_bar_spread", "fixed"] = Field(
-        "auto",
-        description=(
-            "Transaction-cost spread source. auto uses complete historical bar "
-            "spreads when coverage is sufficient, otherwise a disclosed conservative "
-            "fixed estimate. historical_bar_spread uses completed validation bars and "
-            "coverage below 90% prevents a positive evidence classification. Fixed "
-            "requires an explicit spread_bps."
-        ),
-    )
-    spread_bps: Optional[_NonnegativeReal] = Field(
-        None,
-        description="Required round-trip spread assumption when cost_model is fixed.",
-    )
-    commission_bps_per_side: _NonnegativeReal = Field(
-        0.0,
-        description=(
-            "Commission in basis points per fill side, deducted twice per "
-            "simulated round-trip."
-        ),
-    )
-    slippage_bps: _NonnegativeReal = 1.0
-    bootstrap_samples: _Count = Field(500, ge=100, le=5_000)
-    seed: _Count = Field(42, ge=0, le=4_294_967_295)
+    spread_bps: SpreadBps = None
+    slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
+    commission_bps_per_side: CommissionBps = None
+    include_financing: IncludeFinancing = True
     significance_alpha: _Real = Field(0.05, gt=0.0, lt=0.5)
-    min_positive_fold_share: _Real = Field(0.8, ge=0.0, le=1.0)
+    min_positive_fold_share: _Real = Field(
+        0.8,
+        ge=0.0,
+        le=1.0,
+        description="Share of the periods (0 to 1) that must be profitable for positive evidence.",
+    )
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_removed_commission_field(cls, values: Any) -> Any:
-        return reject_removed_field(
-            values,
-            field_name="commission_bps",
-            replacement="commission_bps_per_side",
-        )
+    def _reject_removed_fields(cls, values: Any) -> Any:
+        reject_removed_cost_model(values)
+        reject_removed_field(values, field_name="commission_bps", replacement="commission_bps_per_side")
+        for name, reason in _REMOVED_VALIDATION_FIELDS.items():
+            if isinstance(values, dict) and name in values:
+                raise ValueError(f"{name} was removed: {reason}")
+        return values
 
     @field_validator("symbol")
     @classmethod
@@ -360,7 +392,7 @@ class StrategyValidateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _window(self) -> "StrategyValidateRequest":
-        validate_complete_time_window(self.start, self.end)
+        _validate_ordered_utc_window(self.start, self.end, allow_open=True)
         if self.strategy is not None and self.candidates:
             raise ValueError("strategy and candidates cannot be combined")
         if self.strategy is not None:
@@ -396,25 +428,12 @@ class StrategyValidateRequest(BaseModel):
                 "candidate ids must be unique after trimming and case normalization; "
                 f"duplicates: {duplicate_text}"
             )
-        if self.cost_model in {"historical_bar_spread", "auto"} and self.spread_bps is not None:
-            raise ValueError("--spread-bps is only valid with --cost-model fixed")
-        if self.cost_model == "fixed" and self.spread_bps is None:
-            raise ValueError("--spread-bps is required with --cost-model fixed")
-        state_reversal = {
-            str(candidate.strategy or "")
+        self.candidates = [
+            candidate.model_copy(update={"horizon": self.barrier.horizon})
+            if candidate.type == "forecast_threshold" and candidate.horizon is None
+            else candidate
             for candidate in self.candidates
-            if str(candidate.strategy or "") in {"sma_cross", "ema_cross"}
-        }
-        barrier_fields = set(getattr(self.barrier, "model_fields_set", set()) or set())
-        explicit_tp_sl = bool(
-            barrier_fields.intersection({"tp_pct", "sl_pct"})
-            and (self.barrier.tp_pct is not None or self.barrier.sl_pct is not None)
-        )
-        if state_reversal and not explicit_tp_sl:
-            self.barrier = BarrierSpec(
-                horizon=self.barrier.horizon,
-                same_bar_policy=self.barrier.same_bar_policy,
-            )
+        ]
         return self
 
 

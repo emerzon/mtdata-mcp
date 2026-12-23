@@ -275,12 +275,6 @@ SCHEMA_CONTRACT_CASES = [
         },
     ),
     (
-        "strategy-backtest-cost-model",
-        "strategy_backtest",
-        {"symbol": "EURUSD", "cost_model": "fixed", "spread_bps": 1},
-        {"symbol": "EURUSD", "cost_model": "auto", "spread_bps": 1},
-    ),
-    (
         "strategy-validate-source",
         "strategy_validate",
         {"symbol": "EURUSD", "strategy": "sma_cross"},

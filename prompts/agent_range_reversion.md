@@ -64,7 +64,7 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
    Mixed or non-stationary price evidence weakens the range but stationary
    returns alone do not validate mean reversion.
 8. Run `strategy_backtest` with `strategy="rsi_reversion"`, `timeframe="M5"`,
-   at least 2000 bars, and nonzero spread-inclusive slippage. Apply the shared
+   at least 2000 bars, and its default costs. Apply the shared
    30-trade, positive-net, profit-factor, and risk-metric standard.
 9. Use `temporal_analyze` to reject session/hour buckets with weak liquidity or
    poor historical range behavior.

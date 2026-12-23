@@ -9,7 +9,7 @@ from mtdata.analytics.requests import StrategyCandidate, StrategyValidateRequest
     ("ema_cross", {"fast_period": 0}, "greater than or equal to 1"),
     ("sma_cross", {"fast_period": 2.5}, "integer"),
     ("sma_cross", {"fast_period": True}, "integer"),
-    ("ema_cross", {"fast_period": 30}, "less than slow_period"),
+    ("ema_cross", {"fast_period": 60}, "less than slow_period, got 60 and 50"),
     ("ema_cross_event", {"max_hold_bars": 5}, "max_hold_bars"),
     ("rsi_reversion", {"rsi_length": 0}, "greater than or equal to 1"),
     ("rsi_reversion", {"oversold": 70, "overbought": 30}, "less than overbought"),

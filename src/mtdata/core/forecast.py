@@ -692,6 +692,7 @@ def _lazy_module(module_name: str):
 
 _forecast_module = _lazy_module("mtdata.forecast.forecast")
 _forecast_backtest_module = _lazy_module("mtdata.forecast.backtest")
+_strategy_backtest_module = _lazy_module("mtdata.analytics.strategy_backtest")
 _forecast_use_cases_module = _lazy_module("mtdata.forecast.use_cases")
 _forecast_registry_module = _lazy_module("mtdata.forecast.forecast_registry")
 _forecast_methods_module = _lazy_module("mtdata.forecast.forecast_methods")
@@ -713,8 +714,8 @@ def _forecast_backtest_impl(**kwargs):
     return module.forecast_backtest(require_full_schedule=True, **kwargs)
 
 
-def _strategy_backtest_impl(**kwargs):
-    return _forecast_backtest_module().strategy_backtest(**kwargs)
+def _strategy_backtest_impl(request):
+    return _strategy_backtest_module().strategy_backtest(request)
 
 
 def _forecast_volatility_impl(**kwargs):
@@ -1032,7 +1033,7 @@ def forecast_backtest_run(request: ForecastBacktestRequest) -> Dict[str, Any]:
 
 @mcp.tool()
 def strategy_backtest(request: StrategyBacktestRequest) -> Dict[str, Any]:
-    """Backtest simple indicator-driven trading strategies on MT5 candle history."""
+    """Backtest a moving-average or RSI strategy on past bars at the broker's real trading costs."""
     def _execute() -> Dict[str, Any]:
         return run_strategy_backtest(
             request,

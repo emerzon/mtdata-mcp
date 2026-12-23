@@ -139,9 +139,10 @@ for candle-close-anchored research with no spread embedded in the geometry.
 
 The two historical tools anchor on the completed bar close and model no spread in
 the barrier geometry, so their hit rates are systematically more optimistic than a
-live-quoted forecast at the same distances. `strategy_validate` additionally
-enforces one position at a time, which makes its trade count far lower than the
-label count from `labels_triple_barrier` over the same history.
+live-quoted forecast at the same distances. `strategy_validate` charges the
+spread and the other costs to each trade's result instead. It also holds one
+position at a time, which makes its trade count far lower than the label count
+from `labels_triple_barrier` over the same history.
 
 Both `labels_triple_barrier` and the forecast tools expose `same_bar_policy` for
 bars that touch both barriers, but only when intrabar extremes are in play.

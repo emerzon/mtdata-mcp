@@ -33,10 +33,10 @@ def test_numeric_controls_reject_flags_nonfinite_values_and_inexact_counts(model
 
 @pytest.mark.parametrize("fields", [
     {"slippage_bps": True},
-    {"cost_model": "fixed", "spread_bps": float("inf")},
+    {"spread_bps": float("inf")},
     {"barrier": {"tp_pct": float("inf")}},
     {"barrier": {"horizon": True}},
-    {"embargo_bars": False},
+    {"n_splits": True},
     {"min_positive_fold_share": True},
 ])
 def test_strategy_controls_require_observed_numbers(fields):

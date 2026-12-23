@@ -374,11 +374,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("outliers_detect", "lookback"): (
         "Historical bars scored for anomalous return, volume, and range."
     ),
-    ("strategy_validate", "lookback"): (
-        "Evaluation bars for strategy candidates. Fetch also includes the "
-        "barrier outcome tail plus 5 warmup bars; see fetch_bars and "
-        "evaluation_bars in the result."
-    ),
     ("forecast_generate", "horizon"): (
         "Bars to forecast. Counts from the open of the current forming bar "
         "unless --as-of or a historical range is set."
@@ -558,19 +553,20 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "'[{\"id\":\"cross\",\"type\":\"builtin_strategy\","
         "\"strategy\":\"ema_cross\"}]'. Forecast-threshold example: "
         "'[{\"id\":\"drift-half\",\"type\":\"forecast_threshold\","
-        "\"method\":\"drift\",\"params\":{\"lookback\":30},\"horizon\":1,"
+        "\"method\":\"drift\",\"params\":{\"lookback\":300},"
         "\"long_above\":0.005,\"short_below\":-0.005}]'. long_above and "
         "short_below are simple-return fractions (0.005 = 0.5%), not "
-        "percentage points. Candidate types are builtin_strategy and "
-        "forecast_threshold."
+        "percentage points. Forecasts look as far ahead as the barrier horizon "
+        "unless a candidate sets its own. Candidate types are builtin_strategy "
+        "and forecast_threshold."
     ),
     ("strategy_validate", "barrier"): (
         "JSON next-open execution barrier for strategy P&L (not labels_triple_barrier). "
         "Uses horizon, tp_pct, sl_pct, and same_bar_policy; tp_pct/sl_pct are "
-        "percent values (0.5 means 0.5%). Entry is the next bar's open; timeout "
-        "is mark-to-market return, not a 0 label. sma_cross/ema_cross are "
-        "position-reversal strategies and reject tp_pct/sl_pct; use "
-        "sma_cross_event/ema_cross_event for barrier outcomes."
+        "percent values (0.5 means 0.5%) and default to one typical move over the "
+        "horizon. Entry is the next bar's open; timeout is mark-to-market return, "
+        "not a 0 label. sma_cross/ema_cross are position-reversal strategies and "
+        "reject tp_pct/sl_pct; use sma_cross_event/ema_cross_event for barrier outcomes."
     ),
     ("options_chain", "symbol"): (
         "Underlying symbol for listed options, e.g. AAPL or SPX. SPX resolves "
@@ -1102,44 +1098,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("seasonality_detect", "min_cycles"): (
         "Minimum complete cycles required for a candidate seasonal period."
     ),
-    ("strategy_backtest", "cost_model"): (
-        "Spread source: auto (default) uses complete historical bar spreads "
-        "when coverage is full, otherwise a disclosed conservative fixed "
-        "estimate. historical_bar_spread fails closed unless coverage is "
-        "complete; fixed requires spread_bps."
-    ),
-    ("strategy_backtest", "spread_bps"): (
-        "Fixed round-trip spread cost in basis points; required when "
-        "cost_model=fixed and invalid with auto or historical_bar_spread."
-    ),
-    ("strategy_backtest", "commission_bps_per_side"): (
-        "Commission per fill side in basis points, deducted twice per simulated "
-        "round trip; defaults to zero."
-    ),
     ("strategy_validate", "strategy"): (
         "Single built-in strategy shortcut. Use candidates for parameterized or "
         "mixed validation sets."
-    ),
-    ("strategy_validate", "n_splits"): (
-        "Number of chronological walk-forward validation folds."
-    ),
-    ("strategy_validate", "purge_bars"): (
-        "Bars removed between training and validation folds to prevent outcome-window "
-        "leakage; omit to derive it from the barrier horizon."
-    ),
-    ("strategy_validate", "embargo_bars"): (
-        "Bars withheld after each validation fold before later training data may be "
-        "used; omit to derive it from the barrier horizon."
-    ),
-    ("strategy_validate", "cost_model"): (
-        "Spread source: auto (default) uses complete historical bar spreads when "
-        "coverage is sufficient, otherwise a disclosed conservative fixed estimate. "
-        "historical_bar_spread uses completed validation bars and disables positive "
-        "evidence below 90% coverage; fixed requires spread_bps."
-    ),
-    ("strategy_validate", "spread_bps"): (
-        "Fixed round-trip spread cost in basis points; required when "
-        "cost_model=fixed and invalid with auto or historical_bar_spread."
     ),
     ("labels_triple_barrier", "start"): (
         "Optional UTC start of the labeled history window. Combine with end; "
@@ -1153,19 +1114,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("labels_triple_barrier", "as_of"): (
         "Point-in-time cutoff for labeled history. Cannot be combined with start/end."
     ),
-    ("strategy_validate", "commission_bps_per_side"): (
-        "Commission per fill side in basis points; validation applies it twice per "
-        "round trip."
-    ),
-    ("strategy_validate", "bootstrap_samples"): (
-        "Bootstrap resample count used for expectancy and win-rate confidence intervals."
-    ),
     ("strategy_validate", "significance_alpha"): (
-        "Maximum multiple-testing-adjusted p-value accepted as statistically significant."
-    ),
-    ("strategy_validate", "min_positive_fold_share"): (
-        "Minimum fraction from 0 to 1 of walk-forward folds that must have positive "
-        "net expectancy."
+        "Largest chance of a false alarm to accept, after correcting for the number "
+        "of candidates."
     ),
     ("tools_list", "include_related"): (
         "Include related-tool recommendations in each catalog row."

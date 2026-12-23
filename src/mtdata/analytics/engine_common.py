@@ -12,7 +12,7 @@ import pandas as pd
 from ..services.data_service import fetch_history_frame, fetch_tick_frame
 from ..utils.ohlcv import observed_real, paired_returns
 from ..utils.statistics import sample_mean, sample_median
-from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc
+from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc, format_epoch_utc
 from ..utils.utils import (
     _parse_end_datetime,
     _parse_start_datetime,
@@ -276,3 +276,34 @@ def _rates(
         if "No data is available" not in str(exc):
             raise
         return pd.DataFrame()
+
+
+def _rates_with_warmup(
+    gateway: Any,
+    symbol: str,
+    timeframe: str,
+    count: int,
+    warmup: int,
+    *,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+) -> Tuple[pd.DataFrame, int]:
+    """Load bars to evaluate and up to ``warmup`` bars before them.
+
+    Returns the frame and the position of the first bar to evaluate. A start
+    without an end runs to the latest complete bar and ignores ``count``.
+    """
+    if not start:
+        frame = _rates(gateway, symbol, timeframe, count + warmup, end=end)
+        return frame, max(0, len(frame) - count)
+    frame = _rates(gateway, symbol, timeframe, count, start=start, end=end or format_datetime_utc(datetime.now(timezone.utc)))
+    if frame.empty:
+        return frame, 0
+    first = float(frame["time"].iloc[0])
+    earlier = _rates(gateway, symbol, timeframe, warmup, end=format_epoch_utc(first))
+    if earlier.empty:
+        return frame, 0
+    earlier = earlier[earlier["time"] < first]
+    joined = pd.concat([earlier, frame], ignore_index=True)
+    joined.attrs = dict(frame.attrs)
+    return joined, len(earlier)

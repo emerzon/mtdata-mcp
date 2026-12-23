@@ -20,8 +20,8 @@ _mt5_mock.TIMEFRAME_H12 = 16396; _mt5_mock.TIMEFRAME_D1 = 16408
 _mt5_mock.TIMEFRAME_W1 = 32769; _mt5_mock.TIMEFRAME_MN1 = 49153
 sys.modules["MetaTrader5"] = _mt5_mock
 
+from mtdata.analytics.trade_performance import performance_metrics
 from mtdata.forecast.backtest import (
-    _compute_performance_metrics,
     _net_forecast_trade_return,
     forecast_backtest,
     forecast_cost_assumptions,
@@ -75,18 +75,18 @@ class TestBarsPerYear:
         assert math.isnan(result)
 
 
-# ── _compute_performance_metrics  (lines 55-117) ────────────────────────────
+# ── performance_metrics  (lines 55-117) ────────────────────────────
 
 class TestComputePerformanceMetrics:
     def test_empty_returns(self):
-        metrics = _compute_performance_metrics([], "H1", 12, 0.0)
+        metrics = performance_metrics([], "H1", 12, 0.0)
 
         assert metrics["trades_observed"] == 0
         assert metrics["win_rate"] == 0.0
         assert metrics["metrics_reliability"] == "empty"
 
     def test_all_none_returns(self):
-        metrics = _compute_performance_metrics([None, None], "H1", 12, 0.0)
+        metrics = performance_metrics([None, None], "H1", 12, 0.0)
 
         assert metrics["trades_observed"] == 0
         assert metrics["avg_return_per_trade"] == 0.0
@@ -94,7 +94,7 @@ class TestComputePerformanceMetrics:
 
     def test_basic_returns(self):
         rets = [0.01, -0.005, 0.02, 0.015, -0.01]
-        m = _compute_performance_metrics(rets, "H1", 12, 0.0)
+        m = performance_metrics(rets, "H1", 12, 0.0)
         assert "avg_return_per_trade" in m
         assert "win_rate" in m
         assert "win_rate_display" not in m
@@ -102,7 +102,7 @@ class TestComputePerformanceMetrics:
         assert "max_drawdown" in m
 
     def test_kelly_metrics_from_win_loss_returns(self):
-        m = _compute_performance_metrics([0.02, -0.01, 0.04, -0.02], "H1", 12, 0.0)
+        m = performance_metrics([0.02, -0.01, 0.04, -0.02], "H1", 12, 0.0)
 
         assert m["win_rate"] == 0.5
         assert m["avg_win_return"] == pytest.approx(0.03)
@@ -115,7 +115,7 @@ class TestComputePerformanceMetrics:
         assert m["avg_loss_magnitude_pct"] == pytest.approx(1.5)
 
     def test_single_return(self):
-        m = _compute_performance_metrics([0.05], "H1", 12, 0.0)
+        m = performance_metrics([0.05], "H1", 12, 0.0)
         # Annualized risk metrics are intentionally suppressed on tiny samples.
         assert m.get("sharpe_ratio") is None
         assert "sample_warning" in m
@@ -125,36 +125,36 @@ class TestComputePerformanceMetrics:
     def test_large_dataset_annualization(self):
         np.random.seed(42)
         rets = list(np.random.normal(0.001, 0.01, 100))
-        m = _compute_performance_metrics(rets, "H1", 1, 0.0)
+        m = performance_metrics(rets, "H1", 1, 0.0)
         assert "annual_return" in m
         assert "calmar_ratio" in m
 
     def test_invalid_timeframe(self):
-        m = _compute_performance_metrics([0.01, 0.02], "INVALID", 12, 0.0)
+        m = performance_metrics([0.01, 0.02], "INVALID", 12, 0.0)
         assert m.get("sharpe_ratio") is None
 
     def test_with_slippage(self):
-        m = _compute_performance_metrics([0.01, 0.02], "H1", 12, 5.0)
+        m = performance_metrics([0.01, 0.02], "H1", 12, 5.0)
         assert m["slippage_bps"] == 5.0
 
     def test_negative_equity(self):
         """Test with returns that would cause negative equity."""
-        m = _compute_performance_metrics([-0.5, -0.5], "H1", 12, 0.0)
+        m = performance_metrics([-0.5, -0.5], "H1", 12, 0.0)
         assert "max_drawdown" in m
         assert m["max_drawdown"] == pytest.approx(0.75)
 
     def test_first_trade_loss_is_included_in_max_drawdown(self):
-        m = _compute_performance_metrics([-0.01], "H1", 1, 0.0)
+        m = performance_metrics([-0.01], "H1", 1, 0.0)
         assert m["cumulative_return"] == pytest.approx(-0.01)
         assert m["max_drawdown"] == pytest.approx(0.01)
 
     def test_single_positive_return_has_zero_drawdown(self):
-        m = _compute_performance_metrics([0.01], "H1", 1, 0.0)
+        m = performance_metrics([0.01], "H1", 1, 0.0)
         assert m["cumulative_return"] == pytest.approx(0.01)
         assert m["max_drawdown"] == pytest.approx(0.0)
 
     def test_inf_filtered(self):
-        m = _compute_performance_metrics([float("inf"), 0.01], "H1", 12, 0.0)
+        m = performance_metrics([float("inf"), 0.01], "H1", 12, 0.0)
         # Verify inf values are filtered correctly; check for other metrics
         assert "slippage_bps" in m
 
@@ -775,10 +775,9 @@ class TestForecastBacktest:
 def test_performance_metrics_include_sortino_and_profit_factor():
     import numpy as np
 
-    from mtdata.forecast.backtest import _compute_performance_metrics
     np.random.seed(1)
     returns = list(np.random.normal(0.001, 0.02, 60))
-    m = _compute_performance_metrics(returns, 'H1', 1, 0.0)
+    m = performance_metrics(returns, 'H1', 1, 0.0)
     assert 'sortino_ratio' in m and m['sortino_ratio'] is not None
     assert 'profit_factor' in m and m['profit_factor'] is not None
     assert m['profit_factor'] > 0
@@ -787,10 +786,9 @@ def test_performance_metrics_include_sortino_and_profit_factor():
 
 
 def test_performance_metrics_sortino_uses_full_sample_downside_deviation():
-    from mtdata.forecast.backtest import _compute_performance_metrics
 
     returns = [-0.01, -0.02, 0.05, 0.03] * 15
-    metrics = _compute_performance_metrics(returns, "H1", 1, 0.0)
+    metrics = performance_metrics(returns, "H1", 1, 0.0)
     downside_deviation = float(np.sqrt(np.mean(np.minimum(returns, 0.0) ** 2)))
     expected = (
         float(np.mean(returns))

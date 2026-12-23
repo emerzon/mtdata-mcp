@@ -668,26 +668,7 @@ def run_strategy_backtest(
         lookback=request.lookback,
     )
     try:
-        result = strategy_backtest_impl(
-            symbol=request.symbol,
-            timeframe=request.timeframe,
-            strategy=request.strategy,
-            lookback=request.lookback,
-            start=request.start,
-            end=request.end,
-            detail=request.detail,
-            position_mode=request.position_mode,
-            fast_period=request.fast_period,
-            slow_period=request.slow_period,
-            rsi_length=request.rsi_length,
-            oversold=request.oversold,
-            overbought=request.overbought,
-            max_hold_bars=request.max_hold_bars,
-            cost_model=request.cost_model,
-            spread_bps=request.spread_bps,
-            commission_bps_per_side=request.commission_bps_per_side,
-            slippage_bps=request.slippage_bps,
-        )
+        result = strategy_backtest_impl(request)
     except Exception as exc:
         log_operation_exception(
             logger,

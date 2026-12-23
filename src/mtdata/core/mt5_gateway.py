@@ -45,6 +45,7 @@ _MT5_CONSTANT_NAMES = frozenset(
         "DEAL_TYPE_BUY",
         "DEAL_TYPE_SELL",
         "COPY_TICKS_ALL",
+        "COPY_TICKS_INFO",
         "SYMBOL_FILLING_FOK",
         "SYMBOL_FILLING_IOC",
         "SYMBOL_FILLING_RETURN",

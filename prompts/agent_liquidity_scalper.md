@@ -70,8 +70,8 @@ At boot, reconnect, broker-day change, or ownership ambiguity:
 8. Call `temporal_analyze` by hour/session when at least several weeks of
    comparable M1/M5 data exist. Avoid historically thin buckets.
 9. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M1"`, at
-   least 1500 bars, and nonzero slippage bps that includes the observed
-   round-trip spread. Require the shared research standard before live mode.
+   least 1500 bars, and its default costs, which are the broker's real spreads.
+   Require the shared research standard before live mode.
 10. Build a current M5 support/resistance map and M1/M5 volatility estimate.
 
 Cache daily research. Re-run it only after a broker-day change, material cost

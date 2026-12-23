@@ -41,7 +41,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `volatility_catalog.py` | 307 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 920 | Monte Carlo price simulation |
-| `backtest.py` | 2201 | Rolling forecast backtesting |
+| `backtest.py` | 2285 | Rolling forecast backtesting. Trading rules are tested in `analytics/strategy_backtest.py` |
 | `tune.py` | 1351 | Hyperparameter tuning (Optuna) |
 | `quantlib_tools.py` | 617 | QuantLib barrier pricing, Heston calibration |
 

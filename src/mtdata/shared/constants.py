@@ -55,6 +55,13 @@ TI_NAN_WARMUP_MIN_ADD = 50
 DEFAULT_TIMEFRAME = "H1"
 DEFAULT_ROW_LIMIT = 50
 
+# Simulated fills: about half a second of ordinary price movement, always
+# against the trader.
+DEFAULT_SLIPPAGE_BPS = 0.2
+# Averages of 10 and 30 bars trade almost twice as often, which costs more than it earns.
+DEFAULT_FAST_PERIOD = 20
+DEFAULT_SLOW_PERIOD = 50
+
 SIMPLIFY_DEFAULT_METHOD = "lttb"
 SIMPLIFY_DEFAULT_MODE = "select"
 SIMPLIFY_DEFAULT_POINTS_RATIO_FROM_LIMIT = 0.10

@@ -23,9 +23,65 @@ from typing import (
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from typing_extensions import TypedDict
 
+from ..utils.coercion import finite_real
 from .annotations import get_runtime_annotations, get_runtime_signature
 from .constants import TIMEFRAME_MAP
 from .parameter_contracts import PARAMETER_HELP
+
+
+def _finite_cost(value: Any) -> Any:
+    number = finite_real(value)
+    if value is not None and number is None:
+        raise ValueError("Expected a finite real number.")
+    return number
+
+
+_Cost = Annotated[float, Field(ge=0.0)]
+# Trading costs mean the same in every tool that simulates trades.
+SpreadBps = Annotated[
+    Optional[_Cost],
+    BeforeValidator(_finite_cost),
+    Field(
+        description=(
+            "Fixed round-trip spread in basis points (1 bp = 0.01%) for every trade. "
+            "Omit it to charge the broker's real spread at the time of each trade."
+        )
+    ),
+]
+SlippageBps = Annotated[
+    _Cost,
+    BeforeValidator(_finite_cost),
+    Field(
+        description=(
+            "Slippage in basis points per fill. It always works against the trade and "
+            "is charged on entry and exit."
+        )
+    ),
+]
+CommissionBps = Annotated[
+    Optional[_Cost],
+    BeforeValidator(_finite_cost),
+    Field(
+        description=(
+            "Commission in basis points per fill, charged on entry and exit. Omit it to "
+            "use the average of your account's own past deals in the symbol."
+        )
+    ),
+]
+IncludeFinancing = Annotated[
+    bool,
+    Field(description="Charge the broker's current overnight rates for each night a trade is held."),
+]
+_REMOVED_COST_MODEL = (
+    "cost_model was removed. Trades are charged the broker's real spreads by default; "
+    "set spread_bps to charge a fixed spread instead"
+)
+
+
+def reject_removed_cost_model(values: Any) -> Any:
+    if isinstance(values, dict) and "cost_model" in values:
+        raise ValueError(_REMOVED_COST_MODEL)
+    return values
 
 
 class DimensionalityReductionSpec(BaseModel):
@@ -305,14 +361,8 @@ PARAM_HINTS = {
         "Opaque continuation token from pagination.next_cursor. Reuse it with "
         "the same filters."
     ),
-    "spread_bps": (
-        "Round-trip spread in basis points deducted from every simulated trade. "
-        "Required with commission_bps_per_side for trading-metric searches."
-    ),
-    "commission_bps_per_side": (
-        "Commission in basis points per side, deducted twice per simulated "
-        "round-trip. Required with spread_bps for trading-metric searches."
-    ),
+    "spread_bps": "Round-trip spread in basis points (1 bp = 0.01%), charged to every simulated trade.",
+    "commission_bps_per_side": "Commission in basis points per fill, charged on entry and exit.",
     "min_strike": "Minimum option strike to include before pagination.",
     "max_strike": "Maximum option strike to include before pagination.",
     "min_moneyness_pct": (
@@ -406,7 +456,7 @@ PARAM_HINTS = {
     "mutation_rate": "Genetic mutation probability (0-1).",
     "seed": "Random seed for reproducibility.",
     "trade_threshold": "Trade threshold for backtests.",
-    "slippage_bps": "Backtest slippage per fill side in basis points; see the command-specific default.",
+    "slippage_bps": "Slippage in basis points per fill, charged on entry and exit.",
     "objective": "Optimization objective.",
     "return_grid": "Include full grid results in output.",
     "candidate_filter": "Barrier candidates to return: all or mathematically viable.",
