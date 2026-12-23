@@ -348,31 +348,31 @@ A measure of how much price typically moves. Higher volatility = larger price sw
 | **Forecasted** | How much we expect it *will* move |
 | **Implied** | Market's expectation (from options prices) |
 
-### EWMA (Exponentially Weighted Moving Average)
-A volatility estimator that gives more weight to recent observations — a fast “how wild has it been lately?” gauge.
-
-**Parameter:** `lambda` / `lambda_` near **0.94** is a common RiskMetrics-style default. Higher = slower adaptation; lower = reacts faster.
-
-**Example:**
+**Example:** How far may EURUSD move in the next 12 hours?
 ```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ewma --params "lambda_=0.94"
+mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12
 ```
 
-**Interpretation:** If output is `volatility_per_bar: 0.0006`, expect hourly returns to have ~0.06% standard deviation.
+**Interpretation:** `volatility_horizon: 0.0016` means that a normal move over the whole 12 hours is 0.16% of the price. The default method gives recent bars more weight and allows for the time of day. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
+
+### EWMA (Exponentially Weighted Moving Average)
+An average in which each older value counts a fixed percentage less. Applied to squared returns, it is a fast “how wild has it been lately?” gauge.
+
+**Parameter:** `lambda_` is the weight of each older bar relative to the next one. Higher = slower and steadier; lower = reacts faster. The RiskMetrics standard for daily bars is **0.94**, and values from 0.94 to 0.96 also did best on daily bars in our tests. On shorter bars, mtdata's default of **0.98** did better.
 
 **In mtdata:** `forecast_volatility_estimate --method ewma`. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
 
 ### GARCH (Generalized Autoregressive Conditional Heteroskedasticity)
 Models **volatility clustering** — quiet periods follow quiet periods, wild follows wild. Variants add fat tails (`garch_t`), asymmetry (`egarch`, `gjr_garch`), or long memory (`figarch`).
 
-**When to use:** When big moves cluster; slower than EWMA but richer for multi-step vol forecasts and some barrier sims.
+**When to use:** When you want a separate forecast for every coming bar, or simulated price paths. In our tests, `egarch` and `figarch` came close to the default volatility method, but were not better.
 
-**In mtdata:** `forecast_volatility_estimate` GARCH family methods; barrier method `garch`. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
+**In mtdata:** `forecast_volatility_estimate` GARCH family methods (need the `arch` package); barrier method `garch`. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
 
 ### HAR-RV (Heterogeneous AutoRegressive Realized Volatility)
-Uses realized volatility at **multiple horizons** (e.g. daily / weekly / monthly components) to forecast future vol — “slow and fast traders” intuition.
+Mixes how much the price moved in the last hour, day, week and month to forecast how much it will move next. The idea: fast and slow traders react to different spans of time. *Realized* means measured with short bars, such as M5.
 
-**When to use:** When you can build RV from denser bars (e.g. M5) for an H1 decision horizon.
+**When to use:** For horizons from an hour to a few days, if your broker has months of M5 history.
 
 **In mtdata:** `forecast_volatility_estimate --method har_rv`. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
 

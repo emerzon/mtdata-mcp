@@ -157,7 +157,7 @@ mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --direction 
 
 ```powershell
 $symbols = "EURUSD","GBPUSD","USDJPY"
-$symbols | % { mtdata-cli forecast_volatility_estimate $_ --timeframe H1 --horizon 12 --method ewma --json }
+$symbols | % { mtdata-cli forecast_volatility_estimate $_ --timeframe H1 --horizon 12 --json }
 ```
 
 ## Troubleshooting

@@ -36,7 +36,7 @@ The composer **reuses existing tools**. It does not invent new forecast or barri
 | Session + quote | `trade_session_context` | live only | live only |
 | Structure | `confluence_levels` | no | yes (and may snap TP/SL toward nearby zones before probability analysis) |
 | Price path | `forecast_conformal_intervals` (Theta) for auto; `forecast_generate` for an explicit side | yes | yes |
-| Typical movement | `forecast_volatility_estimate` (EWMA) | yes | yes |
+| Typical movement | `forecast_volatility_estimate` (default method) | yes | yes |
 | One TP/SL pair | `forecast_barrier_prob` (0.40% / 0.60%) | yes | yes |
 | Size | `trade_risk_analyze` (fixed-fraction) | live only | live only |
 | Preview | `trade_place` with `dry_run=true` | live only | live only |

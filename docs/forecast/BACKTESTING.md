@@ -93,7 +93,7 @@ mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods se
 ### Volatility Backtest
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "ewma parkinson garch" --steps 20
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "adaptive ewma garch" --steps 20
 ```
 
 ---
@@ -137,10 +137,11 @@ mtdata-cli forecast_backtest_run EURUSD --horizon 12 --methods "fourier_ols arim
 
 Notes:
 - `return` uses **log returns** (`ln(close_t / close_{t-1})`), which is often more stationary than prices.
-- `volatility` backtests compare predicted volatility vs realized volatility; use volatility methods like `ewma`, `garch`, `har_rv`.
-- Volatility methods can own method-specific fit windows. For HAR-RV, omit
+- `volatility` backtests compare predicted volatility vs realized volatility; use volatility methods like `adaptive`, `har_rv`, `garch`.
+- Without `--lookback`, each volatility method learns from its own default amount of
+  history, as described in [VOLATILITY.md](VOLATILITY.md#settings). For HAR-RV, omit
   `--lookback` and set `--params-per-method
-  '{"har_rv":{"days":120,"rv_timeframe":"M5"}}'`. Full-detail
+  '{"har_rv":{"days":120}}'`. Full-detail
   `training_window` and `training_bars_used` describe the prepared or available
   per-anchor window; they are not proof of the rows mathematically consumed by
   range, kernel, GARCH, proxy, or HAR-RV estimators. Use
@@ -153,7 +154,7 @@ Notes:
 mtdata-cli forecast_backtest_run EURUSD --quantity return
 
 # Backtest volatility methods
-mtdata-cli forecast_backtest_run EURUSD --quantity volatility --methods "ewma garch"
+mtdata-cli forecast_backtest_run EURUSD --quantity volatility --methods "adaptive garch"
 ```
 
 ### Trade Simulation
@@ -371,10 +372,10 @@ price, return, and volatility anchors at full detail and can vary by anchor.
 
 For volatility backtests, every full-detail row deep-copies the evidence
 created by the estimator. This includes `input_evidence`, GARCH
-`fit_diagnostics`, denoise application metadata, proxy trust flags, and HAR-RV
-`daily_rv`, `daily_rv_quality`, and final-boundary evidence. Structured failed
-anchors retain the same available evidence in full detail. A proxy forecast
-marked `trust_level=unusable` or `history_policy_ok=false` is not scored.
+`fit_diagnostics`, denoise application metadata, and proxy trust flags.
+Structured failed anchors retain the same available evidence in full detail. A
+proxy forecast marked `trust_level=unusable` or `history_policy_ok=false` is not
+scored.
 Compact, standard, and summary output keeps bounded error information but omits
 the full evidence blocks.
 
@@ -385,8 +386,8 @@ the full evidence blocks.
 ### Default Methods
 
 If `--methods` is not specified, price and return backtests use the bounded
-baseline set `naive`, `drift`, and `theta`. Volatility backtests use `ewma` and
-`parkinson`. Optional methods are never added automatically; pass `--methods`
+baseline set `naive`, `drift`, and `theta`. Volatility backtests use `adaptive` and
+`ewma`. Optional methods are never added automatically; pass `--methods`
 explicitly to compare `seasonal_naive`, `fourier_ols`, StatsForecast, ML, or
 foundation methods.
 
@@ -534,7 +535,7 @@ mtdata-cli forecast_backtest_run EURUSD --timeframe H4 --horizon 48 --methods fo
 ### Example 3: Compare Volatility Methods
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "ewma parkinson garch har_rv" --steps 30 --spacing 24
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "adaptive ewma garch har_rv" --steps 30 --spacing 24
 ```
 
 **Output interpretation:**
@@ -645,7 +646,7 @@ mtdata-cli forecast_backtest_run GBPUSD --methods theta --steps 30
 |------|---------|
 | Compare methods | `mtdata-cli forecast_backtest_run EURUSD --methods "theta arima analog" --steps 20` |
 | With trading costs | `--slippage-bps 2 --spread-bps 1 --commission-bps-per-side 0 --trade-threshold 0.0005` |
-| Volatility backtest | `--quantity volatility --methods "ewma garch"` |
+| Volatility backtest | `--quantity volatility --methods "adaptive garch"` |
 | With denoising | `--denoise ema --denoise-params "alpha=0.2"` |
 | Optimize params | `mtdata-cli forecast_tune_genetic EURUSD --methods fourier_ols --metric avg_rmse` |
 | JSON output | `--json` |

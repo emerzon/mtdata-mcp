@@ -1,8 +1,11 @@
-# Volatility forecasting
+# Estimate how far a price may move
 
 **Audience:** User
 
-How much does price usually move? Volatility answers that — and it drives **realistic TP/SL distances**, **position size**, and **barrier hit odds**. mtdata estimates and forecasts vol with EWMA, HAR-RV, GARCH-family methods, and term-structure views.
+Volatility is the usual size of a price's moves. It tells you whether a stop loss sits
+outside the normal noise, whether a target is within reach, and how large a position
+can be. `forecast_volatility_estimate` forecasts it for the next bars of a chart, and
+its defaults suit most symbols and timeframes.
 
 **Dense terms:** [Volatility](../GLOSSARY.md#volatility) · [EWMA](../GLOSSARY.md#ewma-exponentially-weighted-moving-average) · [GARCH](../GLOSSARY.md#garch-generalized-autoregressive-conditional-heteroskedasticity) · [HAR-RV](../GLOSSARY.md#har-rv-heterogeneous-autoregressive-realized-volatility) · [ATR](../GLOSSARY.md#atr-average-true-range)
 
@@ -12,382 +15,314 @@ How much does price usually move? Volatility answers that — and it drives **re
 
 ## Quick start
 
-```bash
-# EWMA volatility (fast, reliable)
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ewma
+How far may EURUSD move in the next 12 hours?
 
-# With custom smoothing
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ewma --params "lambda_=0.94"
+```bash
+mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12
 ```
+
+`--horizon` counts bars of the chosen timeframe. The first one is the bar that is
+forming now.
 
 ---
 
-## Understanding the Output
+## Read the answer
 
 ```
 success: true
-  symbol: EURUSD
-  timeframe: H1
-  method: ewma
-  horizon: 12
-  volatility_per_bar: 0.00062     # Per-bar volatility (as return)
-  volatility_annualized: 0.058    # Annualized volatility
-  volatility_horizon: 0.002145  # Expected volatility over horizon
+symbol: EURUSD
+timeframe: H1
+method: adaptive
+horizon: 12
+volatility_per_bar: 0.000472942
+volatility_horizon: 0.00163832
+time_of_day_adjusted: true
+volatility_annualized: 0.0468636
+...
 ```
 
-For session-limited instruments, intraday annualization uses the median bar
-count from complete observed sessions. The response reports `bars_per_year`
-and `annualization_basis`; `252_trading_days_assumed_24h` means there were not
-enough timestamps to infer a session and the generic 24-hour fallback was used.
+All three numbers are fractions of the price, so `0.0016` means 0.16%.
 
-`data_as_of` is the last completed bar's close in both live and replay
-windows. `last_bar_open` is the open of that same bar.
+| Field | Meaning | Here |
+|-------|---------|------|
+| `volatility_horizon` | Usual size of the move over the whole horizon. This is the one you will need most often. | 0.16%, or about 19 pips at a price of 1.17 |
+| `volatility_per_bar` | Usual size of the move in one of the coming bars. | 0.05%, or about 5.5 pips |
+| `volatility_annualized` | The present level scaled to a year. Good for comparing symbols. | 4.7% a year |
 
-## Deeper detail
+"Usual size" is one *standard deviation*. What does that mean in practice? We compared
+62,000 past forecasts, for 15 symbols and horizons from two hours to a week, with what
+the price then did:
 
-### Auditing the exact model input
+| Distance from the price at the start | The price ended closer than this | The price touched a level at this distance, on one given side |
+|--------------------------------------|----------------------------------|----------------------------------------------------|
+| 1 × `volatility_horizon` | 73% of the time | 28% |
+| 1.5 × `volatility_horizon` | | 12% |
+| 2 × `volatility_horizon` | 95% | 6% |
+| 3 × `volatility_horizon` | 99% | 1.5% |
 
-Use `--detail full` when a forecast must be reproducible or independently
-verified. Full output includes a versioned `input_evidence` block built inside
-the estimator after history cutoff, filtering, denoising, and selection of the
-method's mathematical input. It reports counts, timestamp bounds, operations,
-ordered field names, shapes, and SHA-256 digests. Source prices remain bounded:
-the response provides raw-MT5 and effective-after-denoise digests, not a raw
-price vector. `denoise_used` and `denoise_application` state the normalized
-filter and whether it added or overwrote columns.
-
-`input_evidence.source` identifies the exact source rows.
-`input_evidence.returns` identifies each return value and its paired previous
-and current timestamps. Intraday requested-timeframe methods accept a return
-only when its endpoints are exactly one requested interval apart, so a missing
-candle is not treated as a one-bar move. Calendar timeframes use adjacent
-completed session bars. HAR-RV applies the stricter same-UTC-day rule and
-accepts only returns exactly one `rv_timeframe` interval apart.
-`input_evidence.transformed_input` identifies the final estimator vector or
-matrix.
-
-The effective input sizes depend on the method:
-
-| Method family | Exact full-detail input |
-|---------------|-------------------------|
-| EWMA | Selected source closes, trailing cadence-valid log returns capped by `lookback`, and normalized return/weight pairs |
-| Parkinson, Garman-Klass, Rogers-Satchell | The selected `window` high/low rows for Parkinson or OHLC rows for Garman-Klass/Rogers-Satchell, plus one variance contribution per row |
-| Yang-Zhang | `window + 1` OHLC rows and `window` overnight, open-to-close, and Rogers-Satchell components |
-| Rolling standard deviation | `window + 1` closes, `window` cadence-valid simple returns, and the centered return vector |
-| Realized kernel | Up to `window` selected finite log-return pairs, their source-row union, centered returns, kernel, and effective bandwidth; contiguous pairs use `window + 1` closes |
-| ARIMA, SARIMA, ETS, Theta proxy | The selected close rows, cadence-valid log returns, and exact proxy series passed to the forecaster |
-| GARCH family | Up to `fit_bars` selected finite log-return pairs, their source-row union, and the percent-log-return fit vector; contiguous pairs use `fit_bars + 1` closes |
-| HAR-RV | Sorted post-filter intraday rows, all accepted exact-step returns, eligible-return subset, daily RV vector, aligned regression matrix/target, and final lag vector |
-| Ensemble | Ordered component outputs, survivor-normalized weights, and each component's full evidence |
-
-Each numeric digest hashes UTF-8 bytes for a sorted, compact JSON header,
-followed by one newline byte and then the array's C-order little-endian
-float64 bytes. The header binds schema version, SHA-256 algorithm, domain,
-encoding, shape, method, timeframe, operation, and ordered fields. Signed zero
-is normalized. NaN uses one canonical bit pattern only for intentional nullable
-arrays such as the HAR daily-RV vector; successful estimator inputs must be
-finite. This is the `canonical_float64_le_v1` encoding.
-
-Compact, standard, and summary responses omit `input_evidence`, fit evidence,
-daily vectors, and denoise-application evidence.
-
-**Interpretation:**
-- `volatility_per_bar: 0.00062` → Expect ~0.06% moves per hour (1 standard deviation)
-- `volatility_horizon: 0.002145` → Over 12 hours, expect ~0.21% total range (1 σ)
-- For EURUSD at 1.1750, 0.21% ≈ 25 pips
-
-**Rule of thumb:** Set stop-loss at 1.5-2x horizon volatility to avoid getting stopped by noise.
+The highest and the lowest price of the horizon were about 1.5 times
+`volatility_horizon` apart on average.
 
 ---
 
-## Methods
+## Use it
 
-### Fast Estimators
+### Stops and targets
 
-Use recent data to estimate current volatility. Best for quick calculations.
+The last column of the table above says how often a level is reached by noise alone. A
+stop loss at 1 × `volatility_horizon` is hit in more than one of four trades, whatever
+the idea behind the trade. A target at 2 × is reached in time about once in 17 trades.
 
-| Method | Description | When to Use |
-|--------|-------------|-------------|
-| `ewma` | Exponentially weighted MA | General purpose, fast |
-| `rolling_std` | Simple rolling standard deviation | Quick baseline |
-| `parkinson` | Uses high/low range (more efficient) | When H/L data is reliable |
-| `gk` | Garman-Klass (uses OHLC) | More efficient than close-to-close |
-| `rs` | Rogers-Satchell | Accounts for drift |
-| `yang_zhang` | Combines overnight and intraday | Most efficient range-based |
-
-**EWMA Example:**
-```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ewma --params "lambda_=0.94"
-```
-
-**Parkinson Example:**
-```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method parkinson
-```
-
----
-
-### GARCH Family
-
-Models volatility clustering—the tendency for high-volatility periods to follow high-volatility periods.
-
-| Method | Description |
-|--------|-------------|
-| `garch` | Standard GARCH(1,1) — Normal innovations |
-| `garch_t` | GARCH(1,1) — Student-t innovations (heavier tails) |
-| `egarch` | Exponential GARCH (asymmetric) — Normal innovations |
-| `egarch_t` | EGARCH — Student-t innovations |
-| `gjr_garch` | GJR-GARCH (leverage effect) — Normal innovations |
-| `gjr_garch_t` | GJR-GARCH — Student-t innovations |
-| `figarch` | Long-memory GARCH |
-| `arima` | ARIMA on volatility proxy |
-| `sarima` | Seasonal ARIMA on volatility proxy |
-| `ets` | Exponential smoothing state-space |
-| `theta` | Theta method |
-| `ensemble` | Ensemble of fast estimators |
-
-**GARCH Example:**
-```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method garch
-```
-
-**When to use:** When volatility clusters are visible (big moves follow big moves). GARCH is slower but more accurate for regime-switching markets.
-
-Full GARCH-family output includes `fit_diagnostics`. A usable result requires
-`convergence_flag=0`, does not accept an explicit optimizer `success=false`,
-and requires finite fitted coefficients plus exactly one finite, positive
-variance for every requested horizon step. The optimizer success, status,
-message, iteration count, and objective are included when the backend exposes
-them. Coefficients retain the ARCH library's native parameterization for
-percent-log-return input. The complete forecast variance path is converted to
-decimal-return-squared units before it is reported and hashed. A failed fit
-returns structured full-detail diagnostics and input evidence but no usable
-forecast; compact output omits those large blocks.
-
----
-
-### Realized Volatility
-
-Uses high-frequency data to compute more accurate volatility estimates.
-
-| Method | Description |
-|--------|-------------|
-| `realized_kernel` | Kernel-based realized volatility |
-| `har_rv` | HAR-RV model (daily/weekly/monthly components) |
-
-**HAR-RV Example:**
-```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method har_rv --params "rv_timeframe=M5,days=150"
-```
-
-**Parameters:**
-- `rv_timeframe`: Intraday timeframe for realized variance (for example M1,
-  M5, M15, or H1). `D1`, `W1`, and `MN1` are rejected.
-- `days`: Maximum trailing calendar-day span for the HAR regression. The span
-  ends at the requested cutoff and is intersected with an explicit `start`.
-- `window_w`: Weekly window (default: 5)
-- `window_m`: Monthly window (default: 22)
-- `minimum_daily_coverage_fraction`: Minimum observed-to-expected intraday
-  bar coverage and exact-adjacent-return coverage for each UTC-day RV aggregate
-  (default: `0.9`).
-- `maximum_missing_bars_per_gap`: Largest internal gap allowed in an included
-  UTC day, measured in missing `rv_timeframe` bars (default: `12`). Returns
-  never bridge a gap, including one that remains within this day-level limit.
-
-HAR-RV does not accept the requested-timeframe `lookback` option. Use
-`params.days` to control its calendar span and `params.rv_timeframe` to
-control the intraday observations. In full detail,
-`params_used.history_cutoff`, `history_start_bound`, their exact epoch
-fields, and `history_window_policy` make the fitted interval auditable;
-`data_window` reports the bars actually available inside that bound. A stale
-provider response can shorten the observed window, but it does not move the
-requested cutoff backward and silently broaden the fit.
-
-For sub-hour `rv_timeframe` values, HAR-RV requires every timestamp to lie on
-the absolute UTC grid. Hourly and multi-hour MT5 candles can be broker phased,
-so those timeframes instead establish a causal, same-weekday phase profile and
-reject later phase drift. A return is computed only when two bars are in the
-same UTC day and exactly one interval apart. HAR-RV therefore does not turn an
-overnight boundary or an intraday history gap into a long-interval return.
-
-Daily coverage is assessed causally. The first observed UTC day is always
-excluded as a request-boundary aggregate. A complete 24-hour timestamp grid
-can establish its own expected count; otherwise a session-limited day needs at
-least three structurally valid prior observations of the same weekday, and its
-expected counts are the largest structurally valid bootstrap profile seen for
-bars and exact-adjacent returns. Leading request-boundary days do not
-participate. After the weekday baseline is established, only eligible days
-update it, and its high-water counts never decline inside the fetched window;
-later sparse outages cannot lower the expectation and normalize themselves.
-This deliberately prefers a conservative false negative if a legitimate
-session permanently shortens. Three identically truncated, contiguous
-nonleading bootstrap sessions remain indistinguishable from a real shorter
-session without a historical symbol-session calendar; an exact full grid can
-self-validate BTC/M5 instead. Count, return, and phase baselines also do not
-prove the exact start/end slot shape of a session-limited weekday, so a
-same-count shifted session is not detectable without that calendar. Exact
-24-hour-grid schedule evidence is scoped to
-the same weekday and needs three corroborating full grids before it can update
-the persistent profile, so one anomalous 24-hour Friday cannot override a
-legitimate shorter Friday session. Schedule evidence is timestamp-only and is
-reported separately: a day with unusable RV prices can corroborate the schedule
-but cannot update eligible RV count/return baselines. A current exact full grid
-can still prove that day's own timestamp aggregate. Both a day's bar count and
-its usable exact-adjacent-return count must meet the coverage threshold. A day
-below either threshold or above the internal-gap limit is excluded without
-filling or shifting bars.
-Its observed-day position remains missing in the daily series, so weekly and
-monthly HAR windows cannot silently compress across it. Any final observed UTC
-day whose cutoff is before midnight is boundary-ineligible even when its bar
-and return coverage exceed the ordinary daily threshold. It can be trimmed
-before forecasting from the prior eligible day only after exact 24-hour grids
-on the same weekday establish a compatible 24/7 contract and its observed
-timestamps form the complete, gap-free prefix from 00:00 through the last bar
-closed at the cutoff. A session-limited pre-midnight final day cannot use that
-authorization and blocks the forecast, even if its normal session may already
-have closed. This intentional availability cost remains until a historical
-session calendar or causal slot-shape contract can prove completion. A
-late-start, gapped, off-grid, duplicated, or failed completed final day also
-remains missing and blocks the forecast.
-
-Full output exposes `daily_rv_quality`, including the effective interval,
-coverage, gap, and day-position policies; per-date exclusions and reasons;
-return intervals rejected at gaps; and the daily-count, aligned-row, and recent
-lag evidence used to decide whether the fit and forecast are ready.
-The top-level `daily_rv` vector preserves every observed UTC-day position and
-uses `null` for excluded aggregates. `daily_rv_quality.daily_aggregates`
-contains the corresponding per-day decisions without duplicating that vector.
-`final_daily_aggregate` remains available as the focused trailing-day view.
-`daily_rv_quality.final_boundary_authorization` records the exact prefix check
-and authorization reason. The baseline bootstrap/update policies, retained
-state per weekday, rejected updates, and weekday-scoped 24-hour-grid evidence
-are reported alongside it.
-The calendar candidate ledger covers the requested history start through the
-last intraday bar that could have closed at the cutoff. It lists dates with no
-rows, including absent leading or trailing boundary dates, as
-`classification=unknown_without_session_calendar`; an exact-midnight cutoff
-does not falsely add the new day. Because MT5 candles do not carry a historical
-symbol-session calendar, HAR-RV cannot decide whether an absent date is a
-history outage or a scheduled closure. The quality contract reports
-`whole_missing_day_detection=calendar_absence_listed_session_eligibility_unknown`;
-session-aware research should independently bind its expected trading calendar.
-When `rv_timeframe` differs from the requested forecast timeframe, target times
-are aligned to actual MT5 candle opens for the requested timeframe; `data_as_of`
-is the completed-bar close of the latest high-frequency model input, while
-`last_bar_open` stays the last bar's open. Live and replay windows share that
-`data_as_of` meaning.
-
-Horizon is measured in requested-timeframe bars after the last **completed**
-bar at the cutoff. An intra-bar `as_of` (for example 13:55 on an H4 chart)
-therefore forecasts the currently forming H4 candle as `horizon=1`, whether
-the estimator is EWMA on H4 closes or HAR-RV on M5 returns. Methods that
-cannot produce that common window fail instead of silently shifting the
-target.
-
-**When to use:** When you need the most accurate volatility forecasts and have access to intraday data.
-
----
-
-### Volatility Proxies
-
-Forecast a volatility proxy (like squared returns) using any forecasting method.
-
-**Example:**
-```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method theta --proxy squared_return
-```
-
-**Proxies available:**
-- `squared_return`: `ln(close_t / close_{t-1})²`
-- `abs_return`: `|ln(close_t / close_{t-1})|`
-- `log_r2`: `ln(ln(close_t / close_{t-1})² + 1e-12)`
-
-The proxy forecaster must return a one-dimensional, finite path whose length
-exactly matches `horizon`; short, long, two-dimensional, or nonfinite output
-fails closed. Full evidence fingerprints that raw proxy forecast, names the
-back-transform and clipping policy, fingerprints the resulting per-step sigma
-path, and fingerprints the horizon root-sum-square and per-bar RMS aggregate.
-Only digests and bounded diagnostics are returned, not the numeric forecast
-vectors. A finite path that collapses entirely to zero remains explicitly
-`trust_level=unusable` and is not scored by volatility backtests or included as
-an ensemble survivor.
-
----
-
-## Practical Applications
-
-### Setting Stop-Loss Distance
-
-Use volatility to set stops that won't be hit by normal noise:
-
-```bash
-# Get hourly volatility
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 1 --method ewma
-# Output: volatility_per_bar: 0.00062 (0.062%)
-
-# For EURUSD at 1.1750:
-# 1σ = 1.1750 × 0.00062 = 0.00073 (7.3 pips)
-# Recommended SL: 2σ = 14.6 pips minimum
-```
-
-### Position Sizing
-
-Size positions inversely to volatility:
-
-```bash
-# High volatility → smaller position
-# Low volatility → larger position
-
-# Example: Risk $100 per trade
-# sigma = 0.002 (0.2%)
-# SL distance = 2 × 0.002 = 0.4%
-# Position size = $100 / 0.4% = $25,000 notional
-```
-
-### Barrier Optimization
-
-The barrier optimizer scales its search range to volatility by default:
+For the odds of a stop and a target together, use the
+[barrier tools](../BARRIER_FUNCTIONS.md). They allow for volatility and the time of day
+as well:
 
 ```bash
 mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12
 ```
 
-It uses recent bars and the time of day. See
-[BARRIER_FUNCTIONS.md](../BARRIER_FUNCTIONS.md#override-drift-and-volatility) to change that.
+### Position size
+
+The more a symbol moves, the wider the stop, and the smaller the position for the same
+risk:
+
+```
+Money at risk:      100
+volatility_horizon: 0.0016
+Stop distance:      1.5 × 0.0016 = 0.0024 (0.24%)
+Position value:     100 / 0.0024 = about 41,700
+```
+
+`trade_risk_analyze` does this with the contract size and tick value of your broker.
+See [Risk analytics](../TRADING_RISK.md).
+
+### What it cannot know
+
+The forecast is made from past prices. It does not know about a central bank decision
+in an hour, or about tomorrow's holiday. Check the [event calendar](../NEWS.md) before
+you rely on a quiet forecast.
 
 ---
 
-## Comparison of Methods
+## Why the default is a good choice
 
-| Method | Speed | Accuracy | Data Needed |
-|--------|-------|----------|-------------|
-| `ewma` | ⭐⭐⭐⭐⭐ | ⭐⭐⭐ | Close prices |
-| `parkinson` | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐ | High/Low |
-| `yang_zhang` | ⭐⭐⭐⭐ | ⭐⭐⭐⭐⭐ | OHLC |
-| `garch` | ⭐⭐ | ⭐⭐⭐⭐ | Close prices |
-| `har_rv` | ⭐⭐ | ⭐⭐⭐⭐⭐ | Intraday data |
+The default method is called `adaptive`. It averages the squared moves of at least the
+last 2,000 bars and four weeks. The newest bars count most, and older ones fade
+slowly. There is nothing to tune.
 
-**Recommendations:**
-- **Quick checks:** Use `ewma` or `parkinson`
-- **Trading decisions:** Use `yang_zhang` or `garch`
-- **Research/backtesting:** Use `har_rv`
+It also knows the clock. Most markets are quiet at some hours and busy at others, and
+some have a gap after each night or weekend. The tool measures how much *this* symbol
+usually moves at each hour. It judges past moves by that, and scales the forecast to
+the hours that lie ahead. At 2 a.m., a forecast for the next three hours is therefore
+lower than one for the London open.
 
----
-
-## Quick Reference
-
-| Task | Command |
-|------|---------|
-| EWMA volatility | `mtdata-cli forecast_volatility_estimate EURUSD --method ewma` |
-| Parkinson (H/L) | `mtdata-cli forecast_volatility_estimate EURUSD --method parkinson` |
-| GARCH | `mtdata-cli forecast_volatility_estimate EURUSD --method garch` |
-| HAR-RV | `mtdata-cli forecast_volatility_estimate EURUSD --method har_rv --params "rv_timeframe=M5"` |
+We compared the methods on 15 symbols (forex, an index, crypto and stocks) from M5 to
+D1 bars, by forecasting past stretches and checking what followed. No other method was
+clearly better than `adaptive`, neither alone nor in a mix. `har_rv`, `figarch` and
+`egarch` came close. Averages over a fixed window, such as `rolling_std` and the
+price-range methods, came last. The time of day mattered more than the choice of
+method.
 
 ---
 
-## See Also
+## Settings
 
-- [GLOSSARY.md](../GLOSSARY.md) — Term definitions
-- [FORECAST.md](../FORECAST.md) — Price forecasting
-- [BARRIER_FUNCTIONS.md](../BARRIER_FUNCTIONS.md) — TP/SL probability analysis
-- [REGIMES.md](REGIMES.md) — Regime detection
+You can change these for every method:
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `--horizon` | `12` | Number of coming bars to cover |
+| `--lookback` | 2,000 bars, and at least four weeks | Closed bars to learn from. Not for `har_rv`, which counts in days. |
+| `--as-of` | now | Forecast from a moment in the past, using only what was known then |
+| `--start`, `--end` | none | Learn from this period only. The forecast then starts after `--end`. |
+| `--denoise` | none | Smooth the prices first. Smoothed prices move less than real ones, so the result is too low. The answer reminds you of that. |
+| `--params "time_of_day=no"` | `yes` | Ignore the clock and treat all hours alike |
+| `--detail` | `compact` | `standard` adds percentages, `full` adds the settings used and [fingerprints of the input](#check-exactly-what-went-in) |
+
+Settings that belong to one method go into `--params`, as in
+`--params "window=200 time_of_day=no"`. To list them with their defaults, run
+`mtdata-cli forecast_list_methods --detail full --search-term ewma`.
+
+---
+
+## Other methods
+
+| Method | Idea | Its own settings |
+|--------|------|------------------|
+| `adaptive` | Average of past moves that fades slowly with their age | none |
+| `ewma` | Average that fades by a fixed percentage per bar, as in the RiskMetrics standard | `lambda_` (0.98) or `halflife` in bars |
+| `rolling_std` | Plain standard deviation of the latest bars | `window` (100) |
+| `parkinson`, `gk`, `rs`, `yang_zhang` | Estimates from the open, high, low and close of each bar, and the gap before it | `window` (100) |
+| `realized_kernel` | Like `rolling_std`, but corrects for prices that bounce between bid and ask | `window` (150), `bandwidth` (1), `kernel` |
+| `har_rv` | Mixes the volatility of the last hour, day, week, month and half-year, measured with M5 bars | `days` (180), `rv_timeframe`, `window_w` (5), `window_m` (22) |
+| `garch`, `egarch`, `gjr_garch`, `figarch`, and `garch_t`, `egarch_t`, `gjr_garch_t` | Statistical models in which wild and calm phases come in clusters. Need the `arch` package. | `fit_bars` (2000), `p`, `q`, `o`, `mean`, `dist` |
+| `arima`, `sarima`, `ets`, `theta` | General forecasters that predict the size of the coming moves | their usual ones, and `--proxy` |
+| `ensemble` | Average of several methods | `methods`, `aggregator`, `weights` |
+
+```bash
+# A mix of adaptive, har_rv and egarch
+mtdata-cli forecast_volatility_estimate EURUSD --horizon 12 --method ensemble
+
+# HAR-RV with a year of history
+mtdata-cli forecast_volatility_estimate EURUSD --horizon 12 --method har_rv --params "days=365"
+
+# The classic RiskMetrics average for daily bars
+mtdata-cli forecast_volatility_estimate EURUSD --timeframe D1 --horizon 5 --method ewma --params "lambda_=0.94"
+```
+
+With `ewma`, a `lambda_` of 0.94 to 0.96 did best on daily bars in our tests. On shorter
+bars, the default of 0.98 did better. `adaptive` needs no such choice.
+
+To install `arch`, run `pip install -e ".[forecast-classical]"`.
+
+To see which method works best for your symbol, test them on its history:
+
+```bash
+mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity volatility --methods "adaptive har_rv ewma" --steps 30
+```
+
+---
+
+## Deeper detail
+
+### Which bars are used
+
+Only closed bars are used. `data_as_of` is the time at which the last of them closed,
+and `last_bar_open` is the time at which it opened. The horizon starts right after it,
+so with an `--as-of` in the middle of an H4 bar, that bar is the first one of the
+forecast. `forecast_window` lists the first and last bar covered, and skips weekends
+for forex. All methods share this window, including `har_rv`, which measures with M5
+bars but forecasts bars of the timeframe that you asked for.
+
+Every return between neighbouring bars counts, including the jump over a night, a
+weekend or a missing bar. Such jumps are part of the risk, so they are not left out.
+The first bar after a pause gets a time-of-day slot of its own, which keeps weekend
+gaps out of ordinary Monday mornings.
+
+The time-of-day adjustment needs at least a week of history, and has no effect on D1
+and longer bars. `time_of_day_adjusted` shows whether it was made.
+
+### Yearly numbers
+
+`volatility_annualized` is the volatility of an average bar × √`bars_per_year`.
+It does not depend on the hour at which you ask. `volatility_horizon_annualized`, which
+`standard` and `full` answers include, scales the coming bars instead, so it is lower
+before a quiet night.
+
+`annualization_basis` names the calendar behind `bars_per_year`: 365 days for crypto,
+260 weekdays for forex, and 252 trading days for stocks and indices. For symbols with
+trading sessions, the number of bars per day is counted from the bars.
+`252_trading_days_assumed_24h` means that there were too few bars to count.
+
+### HAR-RV
+
+`har_rv` measures variance with short bars: M5 by default, or M1 for forecasts of M1 to
+M4 bars. Choose others with `rv_timeframe`, which must be intraday and not longer than
+the timeframe of the forecast. The weights of the hour, day, week, month and the whole
+history come from a regression on the past `days`. They are never negative and add up
+to one, so the forecast always lies between the levels that it mixes. In full detail,
+`params_used.average_weights` shows them.
+
+Prices of thinly traded symbols bounce between bid and ask. This makes short bars look
+wilder than the market is. `params_used.variance_left_after_bid_ask_bounce` is the
+share of variance that remains when moves are measured over an hour (or over one bar of
+the forecast, if that is shorter). The forecast is reduced to that share.
+
+`har_rv` counts its history in `days` and therefore refuses `--lookback`. An earlier
+`--start` does not add days, and a later one leaves fewer.
+
+### GARCH models
+
+These are fitted to the latest `fit_bars` returns, of which there must be at least 100.
+`egarch` and `gjr_garch` have an extra term (`o`) with which falls can raise volatility
+more than rises. The `_t` variants expect extreme moves more often. For horizons beyond
+one bar, EGARCH has no formula. It draws 1,000 random paths from past shocks instead,
+always the same ones, so that repeated requests give the same answer.
+
+A fit can fail. You then get an error, and never a doubtful number:
+
+| Error code | Meaning |
+|------------|---------|
+| `garch_fit_error` | The fit or its forecast stopped with an error. |
+| `garch_fit_not_ready` | The fit did not converge, or its forecast is incomplete. |
+| `garch_forecast_implausible` | The forecast is above every stretch of the same length in the fitted history. |
+
+In each case, `adaptive` or another variant is the simple way out. Full answers include
+`fit_diagnostics` with the convergence flag, the optimizer report, the coefficients and
+the forecast variance of every bar.
+
+### General forecasters
+
+`arima`, `sarima`, `ets` and `theta` do not know what volatility is. They forecast a
+*proxy*, a series that stands for it:
+
+| `--proxy` | Series |
+|-----------|--------|
+| `abs_return` (default) | Size of each return. Single extreme moves count less than with squares. |
+| `squared_return` | Square of each return |
+| `log_r2` | Logarithm of the squared return, with a small constant that keeps flat bars finite |
+
+The proxy is scaled to an average near one before the fit, and the forecast is
+converted back so that an average forecast means average volatility.
+
+They are fitted to the latest 2,000 returns, unless you set `--lookback`. No season is
+used by default, because the time of day is already allowed for. With
+`time_of_day=no`, a season of one day takes its place (for `sarima` below H1, one of an
+hour). You can set your own, for example with `--params "seasonality=48"` for `ets`,
+`theta` and `sarima`. With a season, `sarima` uses only the latest 300 returns by
+default, and it accepts at most 60 bars, because longer seasons would take minutes.
+
+A forecast that falls to zero is marked `trust_level: unusable`. Backtests do not score
+it, and ensembles leave it out.
+
+### Ensembles
+
+Without settings, `ensemble` averages `adaptive`, `har_rv` and `egarch`. It leaves out
+`har_rv` if you set a `lookback`, and `egarch` if `arch` is not installed. To choose
+yourself:
+
+```bash
+mtdata-cli forecast_volatility_estimate EURUSD --method ensemble --params '{"methods":["adaptive","garch","ewma"],"aggregator":"weighted","weights":[2,1,1]}'
+```
+
+`aggregator` can be `mean`, `median` or `weighted`. `method_params` holds settings for
+single methods, such as `{"garch":{"fit_bars":1000}}`. If a method fails, the others
+are used, and `component_errors` says what went wrong.
+
+### When there is no answer
+
+| Error code | What to do |
+|------------|------------|
+| `insufficient_history` | Ask for fewer bars or days, or open the chart in MT5 so that it downloads more history. The message says how many returns were needed. |
+| `no_data_for_range` | The market was closed in the whole period, or the period is in another timezone than you meant. |
+| `no_price_movement` | The price did not change at all. The symbol may no longer be traded. |
+| `forecast_range_in_future` | Move the period into the past. |
+| `har_rv_lookback_unsupported` | Use `--params "days=..."` instead of `--lookback`. |
+| `volatility_season_too_long` | Use a shorter season with `sarima`, or use `ets` or `theta`. |
+| `missing_dependency` | Install the package named in `requires`. |
+
+### Check exactly what went in
+
+`--detail full` adds an `input_evidence` block. With it, someone else can prove that two
+forecasts were made from the same numbers, without exchanging the prices. For the
+source bars, the returns and the numbers handed to the estimator, it lists the count,
+the period, the operation and a SHA-256 fingerprint. For denoised prices it holds one
+fingerprint of the originals and one of the smoothed values.
+
+With the time-of-day adjustment, every loaded bar is part of the evidence, because the
+usual size of each hour is learned from all of them. Without it, only the bars behind
+the estimate are listed: `window + 1` bars for a window of returns, for example.
+
+Each fingerprint covers a sorted, compact JSON header, a newline, and the numbers as
+little-endian 64-bit floats in row order. The header holds the version, the shape, the
+method, the timeframe, the operation and the field names. Negative zero counts as
+zero. This encoding is called `canonical_float64_le_v1`.
+
+---
+
+## See also
+
+- [Barrier tools](../BARRIER_FUNCTIONS.md): the odds of reaching a target before a stop
+- [Backtesting](BACKTESTING.md): how to compare methods on history
+- [Regimes](REGIMES.md): calm and wild phases of a market
+- [Glossary](../GLOSSARY.md)

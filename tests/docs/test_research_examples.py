@@ -10,10 +10,15 @@ from pathlib import Path
 import pytest
 
 from mtdata.forecast.requests import (
+    VOLATILITY_METHODS,
+    VOLATILITY_PROXY_VALUES,
     ForecastBacktestRequest,
     ForecastConformalIntervalsRequest,
+    ForecastVolatilityEstimateRequest,
 )
+from mtdata.forecast.volatility_catalog import method_settings, unknown_params_error
 from mtdata.utils.pivot_points import compute_pivot_method_levels
+from mtdata.utils.utils import parse_kv_or_json
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLLING_DOCS = (
@@ -72,15 +77,40 @@ def test_documented_web_backtest_body_validates():
     ForecastBacktestRequest.model_validate(json.loads(match.group(1)))
 
 
-def test_sample_ewma_parameters_are_supported():
-    from mtdata.forecast.volatility_catalog import unknown_params_error
-
+def test_sample_volatility_call_is_supported():
     text = _read("docs/SAMPLE-TRADE.md")
-    row = next(line for line in text.splitlines() if "`method=ewma`" in line)
-    match = re.search(r"`params=(\{.*?\})`", row)
-    assert match is not None
-    params = json.loads(match.group(1))
-    assert unknown_params_error("ewma", params) is None
+    row = next(line for line in text.splitlines() if "**`forecast_volatility_estimate`**" in line)
+    call = dict(re.findall(r"`(\w+)=(\w+)`", row.split("|")[2]))
+    assert call == {"symbol": "EURUSD", "timeframe": "H1", "horizon": "12"}
+    ForecastVolatilityEstimateRequest.model_validate(call)
+
+
+def _volatility_commands():
+    for line in _read("docs/forecast/VOLATILITY.md").splitlines():
+        if line.startswith("mtdata-cli forecast_volatility_estimate"):
+            yield pytest.param(shlex.split(line)[2:], id=line)
+
+
+@pytest.mark.parametrize("tokens", list(_volatility_commands()))
+def test_volatility_guide_shows_requests_that_work(tokens):
+    options = {flag[2:]: value for flag, value in zip(tokens[1::2], tokens[2::2], strict=True)}
+    params = parse_kv_or_json(options.pop("params", None))
+    request = ForecastVolatilityEstimateRequest(symbol=tokens[0], params=params, **options)
+    assert unknown_params_error(request.method, params) is None
+    method_settings(request.method, params)
+
+
+def test_volatility_guide_describes_every_method():
+    section = _read("docs/forecast/VOLATILITY.md").split("## Other methods", 1)[1].split("```", 1)[0]
+    assert set(VOLATILITY_METHODS) <= set(re.findall(r"`(\w+)`", section))
+
+
+def test_volatility_guide_explains_error_codes_that_exist():
+    listed = re.findall(r"^\| `(\w+)` \| [A-Z]", _read("docs/forecast/VOLATILITY.md"), re.MULTILINE)
+    codes = set(listed) - {*VOLATILITY_METHODS, *VOLATILITY_PROXY_VALUES} - {"volatility_horizon", "volatility_per_bar", "volatility_annualized"}
+    source = "".join(_read(f"src/mtdata/forecast/{name}.py") for name in ("volatility", "volatility_catalog"))
+    assert len(codes) == 10
+    assert [code for code in sorted(codes) if f'"{code}"' not in source] == []
 
 
 def _sample_number(text: str, label: str) -> float:

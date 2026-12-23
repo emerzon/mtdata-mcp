@@ -752,7 +752,7 @@ row per underwater observation.
 ### Analyze Risk
 ```bash
 # Volatility estimate
-mtdata-cli forecast_volatility_estimate EURUSD --horizon 12 --method ewma
+mtdata-cli forecast_volatility_estimate EURUSD --horizon 12
 
 # Barrier probability
 mtdata-cli forecast_barrier_prob EURUSD --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}'

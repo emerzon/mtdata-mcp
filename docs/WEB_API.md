@@ -352,9 +352,9 @@ Generate volatility forecasts.
   "symbol": "EURUSD",
   "timeframe": "H1",
   "horizon": 1,
-  "method": "ewma",
+  "method": "adaptive",
   "proxy": null,
-  "params": {"lambda_": 0.94},
+  "params": null,
   "as_of": null,
   "start": null,
   "end": null,
@@ -364,7 +364,8 @@ Generate volatility forecasts.
 ```
 
 Use `as_of` or a `start` / `end` range, not both. `detail=full` includes the
-richer volatility diagnostics supported by the selected method.
+richer volatility diagnostics supported by the selected method. `proxy` applies to
+`arima`, `sarima`, `ets` and `theta` only, and is `abs_return` unless you set it.
 
 #### `GET /api/tools`
 List registered MCP tools for the Web UI runner (bootstraps the full tool surface).

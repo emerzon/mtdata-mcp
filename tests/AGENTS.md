@@ -1,6 +1,6 @@
 # tests/ — Test Suite
 
-~269 `test_*.py` files, hybrid pytest/unittest.TestCase. GitHub Actions runs `python -m pytest tests` on Windows (plus a separate foundation-smoke job). No pytest.ini — all config in `conftest.py`.
+~480 `test_*.py` files, hybrid pytest/unittest.TestCase. GitHub Actions runs `python -m pytest tests` on Windows (plus a separate foundation-smoke job). No pytest.ini — all config in `conftest.py`.
 
 ## NAMING CONVENTIONS
 
@@ -32,7 +32,7 @@ Files mirror `src/mtdata/` module structure with suffix indicating scope:
 | `test_data_*` | Data service | 2 |
 | `test_patterns_*` | Pattern detection | 16 |
 | `test_regime_*` | Regime detection | 13 |
-| `test_volatility_*` | Volatility | 2 |
+| `test_volatility_*` | Volatility | 5, and `tests/forecast/volatility/` |
 | `test_indicators_*` | Indicators | 3 |
 | `test_denoise_*` | Denoising | 3 |
 | `test_web_api_*` | Web API | 3 |
@@ -52,6 +52,7 @@ Large modules use subdirectories for organization:
 | `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
 | `tests/forecast/barriers/` | 8 focused barrier test files | `test_forecast_barriers.py` (2,723 lines) |
+| `tests/forecast/volatility/` | 9 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
 
 ## CONFTEST FIXTURES
 

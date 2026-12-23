@@ -149,7 +149,7 @@ the default `reuse` policy.
 
 - `price` (default): forecasts the future **close price** (output includes `forecast_price`).
 - `return`: forecasts **per-bar log returns** (`ln(close_t / close_{t-1})`). Output identifies `return_unit=log_return` and includes a reconstructed price path when possible. Convert one bar to a simple return with `expm1(return)`; convert the full horizon with `expm1(sum(returns))`. For example, a log return of `0.1` is a simple return of about **10.517%**, not 10%.
-- `volatility`: routes to the volatility forecasters (same family as `forecast_volatility_estimate`). When using `--quantity volatility`, set `--method` to a volatility method (e.g., `ewma`, `garch`).
+- `volatility`: routes to the volatility forecasters (same family as `forecast_volatility_estimate`). When using `--quantity volatility`, set `--method` to a volatility method (e.g., `adaptive`, `har_rv`).
 
 Examples:
 ```bash
@@ -160,7 +160,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity price
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity return
 
 # Volatility forecast (recommended alternative: use forecast_volatility_estimate)
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity volatility --method ewma
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity volatility --method adaptive
 ```
 
 ---

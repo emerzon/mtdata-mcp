@@ -114,17 +114,20 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native
 
 ## 5) Volatility forecast (risk sizing)
 
-EWMA (fast default):
+The default suits most uses. It allows for the time of day and needs no settings:
 
 ```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ewma --params "lambda_=0.94" --json
+mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --json
 ```
 
-HAR-RV (uses intraday realized volatility):
+For a second opinion, average it with two other good methods:
 
 ```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method har_rv --params "rv_timeframe=M5,days=150,window_w=5,window_m=22" --json
+mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ensemble --json
 ```
+
+`volatility_horizon` is the size of a normal move over the whole horizon. See
+[forecast/VOLATILITY.md](forecast/VOLATILITY.md) for what that means for stops and targets.
 
 ---
 

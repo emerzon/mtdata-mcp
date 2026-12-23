@@ -6,7 +6,7 @@ Same research questions as [SAMPLE-TRADE.md](SAMPLE-TRADE.md), answered with
 the chart workspace instead of the command line. Still a **research example**,
 not financial advice. Use a demo account.
 
-**Dense terms:** [EMA / RSI / MACD](GLOSSARY.md#moving-average) · [Pivot points](GLOSSARY.md#pivot-points) · [EWMA vol](GLOSSARY.md#ewma-exponentially-weighted-moving-average) · [Theta](GLOSSARY.md#theta-method) · [Barrier](GLOSSARY.md#barrier)
+**Dense terms:** [EMA / RSI / MACD](GLOSSARY.md#moving-average) · [Pivot points](GLOSSARY.md#pivot-points) · [Volatility](GLOSSARY.md#volatility) · [Theta](GLOSSARY.md#theta-method) · [Barrier](GLOSSARY.md#barrier)
 
 **Related:** [Web UI tour](WEBUI.md) · [CLI walkthrough](SAMPLE-TRADE.md) · [Advanced playbook](SAMPLE-TRADE-ADVANCED.md) · [Glossary](GLOSSARY.md)
 
@@ -51,7 +51,7 @@ signal by itself.
 
 ## 4. How far might price travel?
 
-Open **Forecast** → **Volatility**. Keep method `ewma` and horizon `12` on H1
+Open **Forecast** → **Volatility**. Keep method `adaptive` and horizon `12` on H1
 (about half a day). Run it.
 
 The number is a typical swing size, not a promise. Use it so targets and stops

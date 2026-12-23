@@ -62,13 +62,14 @@ mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method ms_ar
 
 ## 2) Realized Volatility & Risk Budget (HAR‑RV)
 
-Estimate daily realized variance from intraday returns, then map to H1.
+Measure recent moves with M5 bars, then forecast the next 12 hours.
 
 ```bash
-mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method har_rv --params "rv_timeframe=M5,days=150,window_w=5,window_m=22" --json
+mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method har_rv --json
 ```
 
 - Extract `volatility_per_bar` (per-bar sigma) and `volatility_horizon` (k-bar sigma).
+- Compare it with the default method (omit `--method`). If the two differ by much, use the larger one for stops.
 - Risk budget: set per‑trade risk ≤ min(0.7× daily VaR, fixed cap). Use σ to set realistic TP/SL and lot size.
 
 ---

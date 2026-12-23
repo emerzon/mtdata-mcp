@@ -36,7 +36,10 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `volatility.py` | 1633 | Volatility estimation (GARCH, realized, etc.) |
+| `volatility.py` | 1471 | Volatility forecasts: requests, history, answers, ensembles |
+| `volatility_models.py` | 239 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
+| `volatility_catalog.py` | 307 | Volatility methods, their parameters and the defaults in use |
+| `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 920 | Monte Carlo price simulation |
 | `backtest.py` | 2201 | Rolling forecast backtesting |
 | `tune.py` | 1351 | Hyperparameter tuning (Optuna) |

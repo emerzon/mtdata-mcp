@@ -86,7 +86,7 @@ panels.
 Three tabs:
 
 - **Price** — “where might the next bars go?” Start with method `theta`.
-- **Volatility** — “how large are typical swings?” Start with `ewma`.
+- **Volatility** — “how large are typical swings?” Start with `adaptive`.
 - **Backtest** — “would this method have been useful on recent history?”
 
 Leave Advanced options closed until you need another library or a stored model.

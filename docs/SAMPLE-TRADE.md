@@ -6,7 +6,7 @@ A friendly, step-by-step research walkthrough for **short-term EURUSD analysis**
 
 This is a **research example**, not financial advice. The numbers below are hypothetical worked inputs, not a captured market session or evidence of performance. Re-run the tools for current data.
 
-**Terms used:** [EMA / RSI / MACD](GLOSSARY.md#moving-average) · [Pivot points](GLOSSARY.md#pivot-points) · [EWMA vol](GLOSSARY.md#ewma-exponentially-weighted-moving-average) · [Theta](GLOSSARY.md#theta-method) · [Barrier](GLOSSARY.md#barrier) — full [glossary quick find](GLOSSARY.md#quick-find).
+**Terms used:** [EMA / RSI / MACD](GLOSSARY.md#moving-average) · [Pivot points](GLOSSARY.md#pivot-points) · [Volatility](GLOSSARY.md#volatility) · [Theta](GLOSSARY.md#theta-method) · [Barrier](GLOSSARY.md#barrier) — full [glossary quick find](GLOSSARY.md#quick-find).
 
 **Related:** [Glossary](GLOSSARY.md) · [CLI](CLI.md) · [Same flow in the Web UI](SAMPLE-TRADE-WEBUI.md) · [Advanced playbook](SAMPLE-TRADE-ADVANCED.md)
 
@@ -58,7 +58,7 @@ Use **`confluence_levels`** when you want the pivot ladder ranked against data-d
 
 | Tool | Call | Why we used it |
 |------|------|----------------|
-| **`forecast_volatility_estimate`** | `symbol=EURUSD`, `timeframe=H1`, `horizon=12`, `method=ewma`, `params={"lambda_":0.94}` | <ul><li>**EWMA** estimates recent return volatility.</li><li>`lambda_=0.94` is the smoothing factor.</li><li>`horizon=12` means 12 hourly trading bars; a session closure can extend the elapsed time.</li></ul> |
+| **`forecast_volatility_estimate`** | `symbol=EURUSD`, `timeframe=H1`, `horizon=12` | <ul><li>**Volatility** is the usual size of a move. The default method learns it from the latest 2,000 bars, and recent ones count most.</li><li>It allows for the time of day, because the hours ahead may be calmer or livelier than those just past.</li><li>`horizon=12` means 12 hourly trading bars; a session closure can extend the elapsed time.</li></ul> |
 | **Result** | Illustrative return standard deviations: <br>- Hourly sigma = 0.000593 (0.0593%) <br>- 12-bar sigma = 0.002055 (0.2055%) <br>- At price 1.1776: approximately **7.0 pips** per bar and **24.2 pips** over 12 bars | **Interpretation** <br>- Convert return volatility to a price distance before comparing it with a stop: `pips ≈ return_sigma × price / pip_size`, with EURUSD `pip_size=0.0001`.<br>- One sigma is a scale estimate, not a guaranteed range or an estimate of the maximum excursion. |
 
 ---
