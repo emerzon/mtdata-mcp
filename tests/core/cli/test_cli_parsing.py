@@ -1364,7 +1364,7 @@ class TestAddDynamicArguments:
 
     @pytest.mark.parametrize(
         "command",
-        ["forecast_backtest_run", "forecast_tune_genetic", "forecast_tune_optuna"],
+        ["forecast_backtest_run", "forecast_tune_genetic", "forecast_tune_optuna", "forecast_optimize_hints"],
     )
     def test_forecast_multi_methods_accepts_method_alias(self, command):
         parser = argparse.ArgumentParser()
@@ -2250,29 +2250,12 @@ class TestResolveParamKwargs:
     @pytest.mark.parametrize(
         ("cmd_name", "param_name", "expected"),
         [
-            ("forecast_tune_optuna", "n_trials", "200 rolling backtests"),
-            ("forecast_tune_optuna", "timeout", "wall-clock search limit"),
-            ("forecast_optimize_hints", "timeframes", "cheaper exploratory run"),
-            ("forecast_optimize_hints", "population", "190 rolling backtests"),
-            ("forecast_optimize_hints", "generations", "population*generations*steps"),
-            (
-                "forecast_optimize_hints",
-                "max_search_time_seconds",
-                "wall-clock search limit",
-            ),
-            ("forecast_tune_genetic", "population", "600 rolling backtests"),
-            ("forecast_tune_genetic", "generations", "600 at the defaults"),
-            (
-                "forecast_tune_genetic",
-                "max_search_time_seconds",
-                "wall-clock search limit",
-            ),
             ("market_status", "allow_partial", "strict completion"),
             ("patterns_detect", "allow_partial", "strict completion"),
             ("forecast_task_wait", "timeout_seconds", "Maximum 86400"),
         ],
     )
-    def test_forecast_search_help_quantifies_work(
+    def test_help_of_partial_results_and_waits_is_command_specific(
         self,
         cmd_name,
         param_name,
@@ -2864,16 +2847,6 @@ class TestResolveParamKwargs:
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="options_chain")
         assert "Underlying symbol" in kwargs["help"]
         assert "EURUSD" not in kwargs["help"]
-
-    def test_forecast_tune_optuna_search_space_help_is_command_specific(self):
-        param = {
-            "name": "search_space",
-            "type": Dict[str, Any],
-            "required": False,
-            "default": None,
-        }
-        kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="forecast_tune_optuna")
-        assert kwargs["help"] == "Optuna search space (JSON or k=v)."
 
     def test_data_fetch_candles_indicators_help_mentions_named_and_underscore_syntax(
         self,

@@ -85,6 +85,11 @@ _FORECAST_CONNECTION_REQUIRED_OPERATIONS = frozenset(
         "forecast_barrier_optimize",
     }
 )
+_FORECAST_TUNING_REQUESTS = {
+    "forecast_tune_genetic": ForecastTuneGeneticRequest,
+    "forecast_tune_optuna": ForecastTuneOptunaRequest,
+    "forecast_optimize_hints": ForecastOptimizeHintsRequest,
+}
 _FORECAST_QUICKSTART_METHODS = frozenset(
     {
         "analog",
@@ -110,60 +115,6 @@ _FORECAST_TIMESTAMP_OPERATIONS = frozenset(
         "forecast_volatility_estimate",
     }
 )
-_FORECAST_HEAVY_OPERATIONS = frozenset(
-    {
-        "forecast_conformal_intervals",
-        "forecast_tune_genetic",
-        "forecast_tune_optuna",
-        "forecast_optimize_hints",
-    }
-)
-
-
-def _positive_int(value: Any, default: int) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return default
-    return parsed if parsed > 0 else default
-
-
-def _forecast_compute_cost(operation: str, payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    if operation not in _FORECAST_HEAVY_OPERATIONS:
-        return None
-    data = dict(payload or {})
-    steps = _positive_int(data.get("steps"), 5)
-    if operation == "forecast_conformal_intervals":
-        return {
-            "unit": "rolling_backtest_anchors",
-            "estimated": _positive_int(data.get("steps"), 50),
-            "drivers": "steps (one forecast fit per calibration anchor)",
-        }
-    if operation == "forecast_tune_optuna":
-        trials = _positive_int(data.get("n_trials"), 40)
-        return {
-            "unit": "rolling_backtests",
-            "estimated": trials * steps,
-            "drivers": "n_trials*steps (method sampled once per trial)",
-        }
-    population = max(
-        2,
-        _positive_int(
-            data.get("population"),
-            8 if operation == "forecast_optimize_hints" else 12,
-        ),
-    )
-    generations = _positive_int(data.get("generations"), 5 if operation == "forecast_optimize_hints" else 10)
-    sampled = (
-        "method/timeframe sampled once per candidate"
-        if operation == "forecast_optimize_hints"
-        else "method sampled once per candidate"
-    )
-    return {
-        "unit": "rolling_backtests",
-        "estimated": population * generations * steps,
-        "drivers": f"population*generations*steps ({sampled})",
-    }
 
 
 def _attach_forecast_compute_hint(
@@ -172,24 +123,15 @@ def _attach_forecast_compute_hint(
     operation: str,
     payload: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    cost = _forecast_compute_cost(operation, payload)
-    if cost is None or not isinstance(result, dict) or result.get("error"):
+    """Say what the calibration of intervals costs: one more forecast for each calibration point."""
+    if operation != "forecast_conformal_intervals" or not isinstance(result, dict) or result.get("error"):
         return result
-    out = dict(result)
-    out.setdefault("compute_intensity", "high")
-    actual_evaluations = result.get("history_count")
-    if operation == "forecast_optimize_hints":
-        summary = result.get("search_summary")
-        if isinstance(summary, dict):
-            actual_evaluations = summary.get("total_evaluations")
-    if isinstance(actual_evaluations, int):
-        cost = dict(cost)
-        cost["actual"] = int(actual_evaluations) * _positive_int(
-            dict(payload or {}).get("steps"),
-            5,
-        )
-    out.setdefault("compute_cost", cost)
-    return out
+    cost = {
+        "unit": "rolling_backtest_anchors",
+        "estimated": int((payload or {}).get("steps") or 50),
+        "drivers": "steps (one forecast fit per calibration anchor)",
+    }
+    return {"compute_intensity": "high", "compute_cost": cost, **result}
 
 
 def _attach_timezone(result: Dict[str, Any], *, operation: str) -> Dict[str, Any]:
@@ -294,15 +236,8 @@ def _forecast_payload_may_use_gpu(operation: str, payload: Dict[str, Any]) -> bo
         if operation == "forecast_conformal_intervals":
             return forecast_method_may_use_gpu(payload.get("method"), payload.get("params"))
 
-        if operation in {"forecast_tune_genetic", "forecast_tune_optuna"}:
-            methods = payload.get("methods") or payload.get("method")
-            return forecast_methods_may_use_gpu(methods, params=payload.get("params"))
-
-        if operation == "forecast_optimize_hints":
-            methods = payload.get("methods")
-            if not methods:
-                return True
-            return forecast_methods_may_use_gpu(methods)
+        if operation in _FORECAST_TUNING_REQUESTS:
+            return bool(payload.get("methods")) and forecast_methods_may_use_gpu(payload["methods"])
     except Exception as exc:
         logger.debug("Forecast process-isolation GPU detection failed for %s: %s", operation, exc)
     return False
@@ -503,26 +438,8 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
             forecast_impl=_forecast_impl,
         )
 
-    if operation == "forecast_tune_genetic":
-        request = ForecastTuneGeneticRequest(**payload)
-        return run_forecast_tune_genetic(
-            request,
-            genetic_search_impl=_genetic_search_impl,
-        )
-
-    if operation == "forecast_tune_optuna":
-        request = ForecastTuneOptunaRequest(**payload)
-        return run_forecast_tune_optuna(
-            request,
-            optuna_search_impl=_optuna_search_impl,
-        )
-
-    if operation == "forecast_optimize_hints":
-        request = ForecastOptimizeHintsRequest(**payload)
-        return run_forecast_optimize_hints(
-            request,
-            optimize_hints_impl=_optimize_hints_impl,
-        )
+    if operation in _FORECAST_TUNING_REQUESTS:
+        return run_forecast_tuning(_FORECAST_TUNING_REQUESTS[operation](**payload))
 
     if operation == "forecast_barrier_backtest":
         from ..forecast.barrier_backtest import run_barrier_backtest
@@ -735,55 +652,6 @@ def _get_library_forecast_capabilities(*args, **kwargs):
     return _forecast_capabilities_module().get_library_capabilities(*args, **kwargs)
 
 
-def _tuning_symbol_error(symbol: str, *, operation: str) -> Optional[Dict[str, Any]]:
-    """Validate the candidate-invariant broker symbol before tuning begins."""
-    gateway = create_mt5_gateway()
-    if gateway.symbol_info(symbol) is not None:
-        return None
-    payload = build_error_payload(
-        (
-            f"Symbol '{symbol}' was not found in MT5. "
-            f"Use symbols_list(search_term='{symbol}') to find broker-specific "
-            "names and suffixes."
-        ),
-        code="symbol_not_found",
-        operation=operation,
-    )
-    payload["history_count"] = 0
-    return payload
-
-
-def _genetic_search_impl(**kwargs):
-    symbol_error = _tuning_symbol_error(
-        str(kwargs.get("symbol") or ""),
-        operation="forecast_tune_genetic",
-    )
-    if symbol_error is not None:
-        return symbol_error
-    return _forecast_tune_module().genetic_search_forecast_params(**kwargs)
-
-
-def _optuna_search_impl(**kwargs):
-    symbol_error = _tuning_symbol_error(
-        str(kwargs.get("symbol") or ""),
-        operation="forecast_tune_optuna",
-    )
-    if symbol_error is not None:
-        return symbol_error
-    return _forecast_tune_module().optuna_search_forecast_params(**kwargs)
-
-
-def _optimize_hints_impl(**kwargs):
-    symbol_error = _tuning_symbol_error(
-        str(kwargs.get("symbol") or ""),
-        operation="forecast_optimize_hints",
-    )
-    if symbol_error is not None:
-        symbol_error["hints"] = []
-        return symbol_error
-    return _forecast_tune_module().genetic_search_optimize_hints(**kwargs)
-
-
 def _discover_sktime_forecasters():
     return _forecast_use_cases_module()._discover_sktime_forecasters()
 
@@ -800,16 +668,8 @@ def run_forecast_conformal_intervals(*args, **kwargs):
     return _forecast_use_cases_module().run_forecast_conformal_intervals(*args, **kwargs)
 
 
-def run_forecast_tune_genetic(*args, **kwargs):
-    return _forecast_use_cases_module().run_forecast_tune_genetic(*args, **kwargs)
-
-
-def run_forecast_tune_optuna(*args, **kwargs):
-    return _forecast_use_cases_module().run_forecast_tune_optuna(*args, **kwargs)
-
-
-def run_forecast_optimize_hints(*args, **kwargs):
-    return _forecast_use_cases_module().run_forecast_optimize_hints(*args, **kwargs)
+def run_forecast_tuning(request):
+    return _forecast_tune_module().run_forecast_tuning(request)
 
 
 def run_forecast_barrier_prob(*args, **kwargs):
@@ -1171,157 +1031,53 @@ def forecast_conformal_intervals(request: ForecastConformalIntervalsRequest) -> 
     )
 
 
-@mcp.tool()
-def forecast_tune_genetic(request: ForecastTuneGeneticRequest) -> Dict[str, Any]:
-    """Genetic search over method params to optimize a backtest metric.
-
-    - search_space: dict or JSON like {param: {type, min, max, choices?, log?}}
-    - metric: e.g., 'avg_rmse', 'avg_mae', 'avg_directional_accuracy'
-    - mode: 'auto' (metric-aware), 'min', or 'max'
-    - slippage_bps: execution slippage per side used by every candidate backtest
-    """
-    def _execute() -> Dict[str, Any]:
-        return run_forecast_tune_genetic(
-            request,
-            genetic_search_impl=_genetic_search_impl,
-        )
-
+def _run_tuning_operation(operation: str, request: Any) -> Dict[str, Any]:
     return _run_forecast_operation(
-        "forecast_tune_genetic",
+        operation,
         symbol=request.symbol,
-        timeframe=request.timeframe,
-        method=request.method,
-        metric=request.metric,
+        timeframe=getattr(request, "timeframe", None) or ",".join(request.timeframes),
+        methods=request.methods,
+        quantity=request.quantity,
         require_connection=True,
-        generic_error_prefix="Error in genetic tuning: ",
+        generic_error_prefix="Error in the search for better settings: ",
         process_payload=_model_payload(request),
-        func=_execute,
+        func=lambda: run_forecast_tuning(request),
     )
 
 
 @mcp.tool()
 def forecast_tune_optuna(request: ForecastTuneOptunaRequest) -> Dict[str, Any]:
-    """Optuna search over method params to optimize a backtest metric."""
-    def _execute() -> Dict[str, Any]:
-        return run_forecast_tune_optuna(
-            request,
-            optuna_search_impl=_optuna_search_impl,
-        )
+    """Find better settings for forecast methods, and check them on later prices.
 
-    return _run_forecast_operation(
-        "forecast_tune_optuna",
-        symbol=request.symbol,
-        timeframe=request.timeframe,
-        method=request.method,
-        metric=request.metric,
-        require_connection=True,
-        generic_error_prefix="Error in optuna tuning: ",
-        process_payload=_model_payload(request),
-        func=_execute,
-    )
+    Tries settings at the first half of the past test points. The best ones and
+    the default settings then compete at the later half, because most settings
+    that look good in a search are no better afterwards. `recommendation` names the
+    method and the params for `forecast_generate`, and says whether they beat the
+    simplest forecast. On most markets the default settings are hard to beat.
+    """
+    return _run_tuning_operation("forecast_tune_optuna", request)
+
+
+@mcp.tool()
+def forecast_tune_genetic(request: ForecastTuneGeneticRequest) -> Dict[str, Any]:
+    """Like forecast_tune_optuna, but with a genetic search. Prefer forecast_tune_optuna.
+
+    In tests on past prices, the genetic search found slightly worse settings with
+    the same number of trials. The check on later prices is the same.
+    """
+    return _run_tuning_operation("forecast_tune_genetic", request)
 
 
 @mcp.tool()
 def forecast_optimize_hints(request: ForecastOptimizeHintsRequest) -> Dict[str, Any]:
-    """Genetic search for optimal forecast settings across timeframes, methods, and parameters.
+    """Compare timeframes, methods and settings, and rank them by later forecast errors.
 
-    Searches over timeframes, algorithms, and algorithm-specific parameters to find
-    top-N configurations ranked by composite trading fitness. When trading metrics
-    are unavailable, composite mode falls back to forecast error and directional
-    accuracy instead of assigning every candidate the same synthetic score.
-
-    Parameters:
-    -----------
-    symbol : str
-        Trading symbol (e.g., 'EURUSD')
-    
-    timeframes : list[str], optional
-        Timeframes to search (e.g., ['H1', 'H4', 'D1']).
-        If not provided, defaults to ['H1', 'H4', 'D1', 'W1'].
-    
-    methods : list[str], optional
-        Forecast methods to search over.
-        If not provided, defaults to fast local classical methods. Heavyweight
-        and pretrained methods are opt-in.
-    
-    horizon : int, optional (default=12)
-        Forecast horizon in bars.
-    
-    steps : int, optional (default=5)
-        Number of backtest anchors.
-    
-    spacing : int, optional (default=20)
-        Spacing between anchors in bars.
-    
-    population : int, optional (default=8)
-        Genetic algorithm population size (1-100).
-    
-    generations : int, optional (default=5)
-        Number of generations to evolve (1-100).
-    
-    crossover_rate : float, optional (default=0.6)
-        Crossover probability (0-1).
-    
-    mutation_rate : float, optional (default=0.3)
-        Mutation probability (0-1).
-    
-    fitness_metric : str, optional (default='avg_rmse')
-        Fitness metric: 'avg_rmse' (default), 'composite', or another score
-        ('sharpe_ratio', 'win_rate', 'calmar_ratio', etc.). Composite
-        trading fitness requires at least 30 backtest anchors.
-    
-    fitness_weights : dict, optional
-        Custom weights for composite fitness (metric -> weight).
-        Default: {'sharpe_ratio': 0.4, 'win_rate': 0.3, 'inverse_max_drawdown': 0.2, 'avg_return': 0.1}
-    
-    seed : int, optional (default=42)
-        Random seed for reproducibility.
-    
-    max_search_time_seconds : float, optional
-        Maximum time allowed for search (seconds). No limit if None.
-    
-    top_n : int, optional (default=5)
-        Number of top configurations to return (1-20).
-    
-    denoise : DenoiseSpec, optional
-        Denoising configuration for preprocessing.
-    
-    features : dict, optional
-        Additional feature configurations.
-    
-    dimred : object, optional
-        Dimensionality-reduction method and its method-specific parameters.
-
-    Returns:
-    --------
-    dict
-        Success response with:
-        - hints: list of top-N configurations ranked by fitness
-          Each hint contains: rank, timeframe, method, method_params, fitness_score, backtest_metrics
-        - search_summary: summary of search parameters and results
-        - history_tail: last 10 generations' statistics
+    Runs the search of forecast_tune_optuna on each timeframe. Errors are shown
+    relative to the simplest forecast (the price stays where it is), because prices
+    move further on longer timeframes. `recommendation` names the best timeframe,
+    method and params, and says whether they beat that forecast.
     """
-    from ..forecast.requests import ForecastOptimizeHintsRequest as ReqModel
-
-    # Validate request type if needed
-    if not isinstance(request, ReqModel):
-        request = ReqModel(**dict(request))
-
-    def _execute() -> Dict[str, Any]:
-        return run_forecast_optimize_hints(
-            request,
-            optimize_hints_impl=_optimize_hints_impl,
-        )
-
-    return _run_forecast_operation(
-        "forecast_optimize_hints",
-        symbol=request.symbol,
-        timeframe=request.timeframe,
-        require_connection=True,
-        generic_error_prefix="Error in optimize hints search: ",
-        process_payload=_model_payload(request),
-        func=_execute,
-    )
+    return _run_tuning_operation("forecast_optimize_hints", request)
 
 
 @mcp.tool()

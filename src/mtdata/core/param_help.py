@@ -17,31 +17,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "--wait false is rejected there. The flag only applies in interactive "
         "shell, MCP, and Web API sessions (those default: false)."
     ),
-    ("forecast_tune_optuna", "n_trials"): (
-        "Optuna trial count. Each trial runs --steps rolling backtests; the "
-        "defaults evaluate 40*5=200 rolling backtests."
-    ),
-    ("forecast_tune_optuna", "timeout"): (
-        "Optional wall-clock search limit in seconds."
-    ),
-    ("forecast_tune_genetic", "max_search_time_seconds"): (
-        "Optional wall-clock search limit in seconds; returns the best completed "
-        "candidate with partial-search accounting."
-    ),
-    ("forecast_optimize_hints", "timeframes"): (
-        "Timeframes to evaluate. The default searches H1, H4, D1, and W1; "
-        "pass one timeframe for a cheaper exploratory run."
-    ),
-    ("forecast_optimize_hints", "population"): (
-        "Population size (minimum 2). With default generations and steps, "
-        "the search evaluates about 190 rolling backtests."
-    ),
-    ("forecast_optimize_hints", "generations"): (
-        "Generation count; work grows with population*generations*steps."
-    ),
-    ("forecast_optimize_hints", "max_search_time_seconds"): (
-        "Optional wall-clock search limit in seconds."
-    ),
     ("data_fetch_candles", "timestamp_format"): (
         "Format each candle's `time` value: iso for ISO in CLIENT_TZ "
         "(Z when CLIENT_TZ is UTC; the envelope then labels timestamp_format "
@@ -188,18 +163,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_task_wait", "timeout_seconds"): (
         "Seconds to wait for a terminal task state. Default 30 is a short poll, "
         "not a training budget. Maximum 86400 (24 hours)."
-    ),
-    ("forecast_tune_genetic", "population"): (
-        "Population size (minimum 2). Defaults evaluate about 12*10*5=600 "
-        "rolling backtests."
-    ),
-    ("forecast_tune_genetic", "generations"): (
-        "Generation count. Work is about population*generations*steps rolling "
-        "backtests (600 at the defaults)."
-    ),
-    ("forecast_tune_genetic", "steps"): (
-        "Rolling-origin backtest anchors per candidate. Combined with "
-        "population and generations, defaults evaluate about 600 backtests."
     ),
     ("forecast_task_cancel_all", "status_filter"): (
         "Cancelable task status: all, pending, or running. Defaults to all active tasks."
@@ -379,15 +342,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_train", "lookback"): (
         "Historical bars to learn from. "
         "By default 1,000 bars, or five years of weekly or monthly bars."
-    ),
-    ("forecast_tune_optuna", "lookback"): (
-        "Fixed training bars for each trial. Omit for the method default."
-    ),
-    ("forecast_tune_genetic", "lookback"): (
-        "Fixed training bars for each candidate. Omit for the method default."
-    ),
-    ("forecast_optimize_hints", "lookback"): (
-        "Fixed training bars matching forecast_generate. Omit for the method default."
     ),
     ("forecast_conformal_intervals", "lookback"): (
         "Historical bars that each forecast learns from. "
@@ -569,7 +523,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Omit to use the provider's nearest listed expiration at least 7 "
         "calendar days after the observation date."
     ),
-    ("forecast_tune_optuna", "search_space"): "Optuna search space (JSON or k=v).",
     ("indicators_list", "detail"): "Output detail: compact table or full rows with aliases and descriptions.",
     ("market_snapshot", "sections"): (
         "Analysis modules to include: quote, status, levels, patterns, regime, "

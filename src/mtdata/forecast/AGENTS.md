@@ -1,6 +1,6 @@
 # forecast/ — Forecasting Engine
 
-Price forecasting pipeline: preprocessing → method selection → execution → post-processing. 64 files across `forecast/` and `forecast/methods/`.
+Price forecasting pipeline: preprocessing → method selection → execution → post-processing. 65 files across `forecast/` and `forecast/methods/`.
 
 ## FILE MAP
 
@@ -8,13 +8,13 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2684 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2699 | Main orchestrator: prep → run → post-process |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
 | `forecast_validation.py` | 620 | Input validation and sanity checks |
 | `forecast_methods.py` | 210 | Method dispatch helpers |
 | `forecast.py` | 191 | High-level forecast convenience functions |
-| `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `tune`, `sktime_index`) |
-| `requests.py` | 1175 | Forecast request models |
+| `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `sktime_index`) |
+| `requests.py` | 1030 | Forecast request models |
 
 ### Method Registry
 
@@ -28,28 +28,30 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `barriers_shared.py` | 869 | Shared barrier types and helpers |
-| `barriers_probabilities.py` | 847 | TP/SL hit probability calculation |
-| `barriers_optimization.py` | 3785 | Barrier level optimization |
+| `barriers_shared.py` | 1429 | Shared barrier types and helpers |
+| `barriers_probabilities.py` | 936 | TP/SL hit probability calculation |
+| `barriers_optimization.py` | 4815 | Barrier level optimization |
 
 ### Specialized Engines
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `volatility.py` | 1556 | Volatility forecasts: requests, history, answers, ensembles |
+| `volatility.py` | 1558 | Volatility forecasts: requests, history, answers, ensembles |
 | `volatility_models.py` | 239 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
-| `volatility_catalog.py` | 307 | Volatility methods, their parameters and the defaults in use |
+| `volatility_catalog.py` | 299 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
-| `monte_carlo.py` | 920 | Monte Carlo price simulation |
+| `monte_carlo.py` | 1056 | Monte Carlo price simulation |
 | `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 473 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest_engine.py` | 475 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
-| `backtest_runs.py` | 232 | One forecast per method and test point, with the prices that followed |
-| `backtest_scores.py` | 205 | Errors, comparison with the benchmark, verdicts, recommendation |
+| `backtest_runs.py` | 237 | One forecast per method and test point, with the prices that followed |
+| `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |
 | `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs |
-| `backtest_report.py` | 77 | Table of methods and units |
-| `tune.py` | 1351 | Hyperparameter tuning (Optuna) |
-| `quantlib_tools.py` | 617 | QuantLib barrier pricing, Heston calibration |
+| `backtest_report.py` | 102 | Table of methods and units |
+| `tune.py` | 282 | Search for better settings: finds them at earlier test points, checks them at later ones |
+| `tuning_space.py` | 305 | Settings to try per method, own search spaces, search algorithms (Optuna) |
+| `tuning_report.py` | 346 | Choice between default and tuned settings, answers of the three tools |
+| `quantlib_tools.py` | 2016 | QuantLib barrier pricing, Heston calibration |
 
 ### Shared
 
@@ -66,7 +68,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | File | Lines | Models | Dep Group |
 |------|-------|--------|-----------|
 | `classical.py` | — | Theta, naive, seasonal naive | core |
-| `ets_arima.py` | 527 | ETS, ARIMA, auto-ARIMA | forecast-classical |
+| `ets_arima.py` | 472 | ETS, ARIMA, auto-ARIMA | forecast-classical |
 | `statsforecast.py` | — | StatsForecast wrappers | forecast-classical |
 | `sktime.py` | — | sktime model wrappers | forecast-classical |
 | `mlforecast.py` | — | LightGBM via mlforecast | forecast-classical |

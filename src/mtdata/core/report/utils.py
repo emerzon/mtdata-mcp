@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from ...forecast.backtest_report import has_complete_forecast_backtest_coverage
 from ...forecast.forecast_validation import (
     forecast_calibration_blocked,
     forecast_direction_blocked,
@@ -19,7 +20,6 @@ from ...forecast.observations import (
     scalar_volatility_row,
 )
 from ...forecast.observations import forecast_timestamp as _parse_report_timestamp
-from ...forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.market_units import forex_pip_size
 from ...utils.barriers import get_tick_size as _get_tick_size

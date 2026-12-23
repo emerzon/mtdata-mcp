@@ -138,6 +138,11 @@ def judge(comparisons: Mapping[str, Dict[str, Any]]) -> None:
         row["p_value"] = round(p_value, 4)
 
 
+def likely_luck(p_value: float) -> str:
+    """Say how a small p-value supports a claim."""
+    return f"Chance rarely explains that (p-value {f'{p_value:g}' if p_value else 'below 0.0001'})."
+
+
 def recommend(
     quantity: str, ranked: Sequence[Mapping[str, Any]], test_points: int, *, uses_future_prices: bool = False
 ) -> Dict[str, Any]:
@@ -154,14 +159,13 @@ def recommend(
     benchmark = BENCHMARKS[quantity]
     better = next((row for row in ranked if row.get("verdict") == "better"), None)
     if better is not None:
-        p_value = f"{better['p_value']:g}" if better["p_value"] else "below 0.0001"
         return {
             "method": better["method"],
             "beats_benchmark": True,
             "explanation": (
                 f"At the same {test_points} test points, the errors of {better['method']} were "
                 f"{-better['error_vs_benchmark_pct']:g}% smaller than those of the benchmark. "
-                f"Chance rarely explains that (p-value {p_value})."
+                f"{likely_luck(better['p_value'])}"
             ),
         }
     if test_points < 2:

@@ -1597,15 +1597,18 @@ _COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
         f"{CLI_PROGRAM} forecast_train EURUSD --method skt_naive",
         None,
     ),
+    "forecast_tune_optuna": (
+        f"{CLI_PROGRAM} forecast_tune_optuna EURUSD",
+        f"{CLI_PROGRAM} forecast_tune_optuna EURUSD --methods fourier_ols "
+        """--search-space '{"seasonality": {"min": 8, "max": 48}}'""",
+    ),
     "forecast_tune_genetic": (
-        f"{CLI_PROGRAM} forecast_tune_genetic EURUSD --population 4 "
-        "--generations 2 --steps 2",
+        f"{CLI_PROGRAM} forecast_tune_genetic EURUSD --methods fourier_ols",
         None,
     ),
     "forecast_optimize_hints": (
-        f"{CLI_PROGRAM} forecast_optimize_hints EURUSD --timeframes H1 "
-        "--max-search-time-seconds 30",
-        None,
+        f"{CLI_PROGRAM} forecast_optimize_hints EURUSD",
+        f"{CLI_PROGRAM} forecast_optimize_hints EURUSD --timeframes H1 H4 --quantity volatility",
     ),
     "denoise_describe": (
         f"{CLI_PROGRAM} denoise_describe kalman",

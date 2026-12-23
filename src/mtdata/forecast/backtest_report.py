@@ -1,4 +1,4 @@
-"""Show the results of a forecast backtest as one short table and a few notes."""
+"""Show the results of a forecast backtest as one short table and a few notes, and check them."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Dict, List
 
 from ..analytics.trade_performance import compact_metrics
-from ..utils.coercion import round_significant
+from ..utils.coercion import exact_integer, round_significant
 from .backtest_runs import MethodRun
 from .backtest_scores import is_ranked
 
@@ -49,6 +49,31 @@ def ranked_table(results: Sequence[Mapping[str, Any]], metric: str) -> List[Dict
 
 def _shown(value: Any) -> Any:
     return round_significant(value) if isinstance(value, float) else value
+
+
+def has_complete_forecast_backtest_coverage(result: Any) -> bool:
+    """Allow legacy omissions, but never select partial or malformed anchor evidence."""
+    if not isinstance(result, dict) or result.get("success", True) is not True or result.get("error"):
+        return False
+    status = str(result.get("status") or "").strip().lower()
+    if status in {"partial", "failed", "error", "cancelled", "canceled", "omitted"}:
+        return False
+    if result.get("complete_success", True) is not True:
+        return False
+    try:
+        counts = {
+            key: exact_integer(result[key])
+            for key in ("successful_tests", "num_tests", "failed_tests") if key in result
+        }
+    except ValueError:
+        return False
+    return (
+        counts.get("failed_tests", 0) == 0
+        and counts.get("successful_tests", 1) > 0
+        and counts.get("num_tests", 1) > 0
+        and ("num_tests" not in counts or "successful_tests" not in counts
+             or counts["num_tests"] == counts["successful_tests"])
+    )
 
 
 def run_warnings(runs: Mapping[str, MethodRun]) -> List[str]:

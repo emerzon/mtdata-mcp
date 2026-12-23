@@ -1,0 +1,305 @@
+"""Which settings a search may try for each forecast method, and in which order.
+
+The default ranges are narrow on purpose. In tests on past prices, a search over
+one setting that matters found better values than a search over everything.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+
+from ..utils.coercion import UNPARSED_BOOL, finite_real, parse_bool_like
+from .exceptions import BacktestRefused
+from .forecast_methods import get_forecast_method_names, get_method_param_names
+from .volatility_catalog import GARCH_METHODS, VOLATILITY_METHODS, WINDOW_METHODS
+
+Params = Dict[str, Any]
+
+SamplerName = Literal["tpe", "random", "genetic"]
+
+
+@dataclass(frozen=True)
+class Choices:
+    """A setting that takes one of a few values."""
+
+    values: Tuple[Any, ...]
+
+    @property
+    def largest(self) -> Any:
+        return self.values[0]
+
+
+@dataclass(frozen=True)
+class Range:
+    """A number between two limits, which are included."""
+
+    low: float
+    high: float
+    whole: bool = False
+    # Try small and large values equally often.
+    log: bool = False
+
+    @property
+    def values(self) -> Optional[range]:
+        """All values, if there are not endlessly many."""
+        return range(int(self.low), int(self.high) + 1) if self.whole else None
+
+    @property
+    def largest(self) -> Union[int, float]:
+        return int(self.high) if self.whole else self.high
+
+    def tidy(self, value: Union[int, float]) -> Union[int, float]:
+        """Three digits are precise enough, and easier to read and to copy."""
+        return value if self.whole else min(max(float(f"{value:.3g}"), self.low), self.high)
+
+
+Space = Dict[str, Union[Choices, Range]]
+
+
+def _whole(low: int, high: int, *, log: bool = False) -> Range:
+    return Range(low, high, whole=True, log=log)
+
+
+_YES_NO = Choices((True, False))
+# Bars after which the pattern repeats. 1 stands for no pattern. With longer ones,
+# some methods need minutes for a forecast.
+_SEASONS = Choices((1, 5, 6, 8, 12, 24))
+_NEURAL: Space = {
+    "input_size": _whole(64, 256),
+    "max_epochs": _whole(10, 50),
+    "batch_size": _whole(16, 64),
+    "learning_rate": Range(1e-4, 1e-2, log=True),
+}
+_CONTEXT: Space = {"context_length": _whole(64, 512)}
+_ARMA: Space = {"p": _whole(0, 2), "d": _whole(0, 1), "q": _whole(0, 2)}
+
+_PRICE_SPACES: Dict[str, Space] = {
+    "fourier_ols": {"seasonality": _whole(8, 96)},
+    "seasonal_naive": {"seasonality": _whole(2, 96)},
+    "ses": {"alpha": Range(0.05, 1.0)},
+    # The default is that the trend fades out.
+    "holt": {"damped": Choices((False,))},
+    "holt_winters_add": {"seasonality": Choices((5, 6, 8, 12, 24, 48)), "damped": _YES_NO},
+    "holt_winters_mul": {"seasonality": Choices((5, 6, 8, 12, 24, 48)), "damped": _YES_NO},
+    "ets": {"seasonality": _SEASONS},
+    "arima": _ARMA,
+    "sarima": {**_ARMA, "P": _whole(0, 1), "Q": _whole(0, 1), "seasonality": Choices((4, 6, 12))},
+    "hmm_mc": {"n_states": _whole(2, 4)},
+    "analog": {"window_size": _whole(16, 128, log=True), "top_k": _whole(5, 50)},
+    "sf_automfles": {"test_size": Choices((12, 24, 48)), "season_length": _SEASONS},
+    "sf_autoregressive": {"lags": _whole(1, 5)},
+    "sf_tsb": {"alpha_d": Range(0.05, 1.0), "alpha_p": Range(0.05, 1.0)},
+    "sf_simpleexponentialsmoothing": {"alpha": Range(0.05, 1.0)},
+    "sf_seasonalexponentialsmoothing": {"alpha": Range(0.05, 1.0), "season_length": _SEASONS},
+    "sf_windowaverage": {"window_size": _whole(2, 100, log=True)},
+    "sf_seasonalwindowaverage": {"window_size": _whole(1, 5), "season_length": _SEASONS},
+    "mlf_rf": {"n_estimators": _whole(100, 500), "max_depth": Choices((None, 5, 10, 20))},
+    "mlf_lightgbm": {
+        "n_estimators": _whole(50, 500, log=True),
+        "learning_rate": Range(0.01, 0.2, log=True),
+        "num_leaves": _whole(7, 63, log=True),
+    },
+    **dict.fromkeys(("nhits", "nbeatsx", "tft", "patchtst"), _NEURAL),
+    **dict.fromkeys(("chronos_bolt", "chronos2", "timesfm", "timesfm3"), _CONTEXT),
+}
+_VOLATILITY_SPACES: Dict[str, Space] = {
+    "ewma": {"lambda_": Range(0.9, 0.995)},
+    **dict.fromkeys(WINDOW_METHODS, {"window": _whole(10, 500, log=True)}),
+    "realized_kernel": {"window": _whole(20, 500, log=True), "bandwidth": _whole(1, 10)},
+    "har_rv": {"window_w": _whole(3, 8), "window_m": _whole(12, 30)},
+    **dict.fromkeys(
+        GARCH_METHODS, {"p": _whole(1, 2), "q": _whole(1, 2), "fit_bars": Choices((500, 1000, 2000))},
+    ),
+    "figarch": {"p": _whole(0, 1), "q": _whole(0, 1)},
+    "arima": _ARMA,
+    "sarima": {**_ARMA, "seasonality": Choices((6, 12, 24))},
+    "ets": {"trend": Choices(("none", "add")), "damped": _YES_NO},
+    "theta": {"proxy": Choices(("abs_return", "squared_return", "log_r2"))},
+    "ensemble": {"aggregator": Choices(("mean", "median"))},
+}
+
+
+def default_space(method: str, quantity: str) -> Space:
+    """What to try for a method if the user names no settings. Empty if it has none worth trying."""
+    if quantity == "volatility":
+        return dict(_VOLATILITY_SPACES.get(method, {}))
+    if method in _PRICE_SPACES:
+        return dict(_PRICE_SPACES[method])
+    known = get_method_param_names(method)
+    return {name: _SEASONS for name in ("season_length", "seasonality") if name in known}
+
+
+def read_search_space(raw: Any, methods: List[str], quantity: str) -> Dict[str, Space]:
+    """Return what to try for each method.
+
+    ``raw`` maps setting names to what to try, for all methods, or the names of
+    methods to such a map. Methods without an entry keep their default.
+    """
+    spaces = {method: default_space(method, quantity) for method in methods}
+    if not raw:
+        return spaces
+    if not isinstance(raw, Mapping):
+        raise _invalid("search_space must be an object such as {\"seasonality\": {\"min\": 8, \"max\": 48}}.")
+    by_name = {str(key).strip().lower(): key for key in raw}
+    if by_name.keys() & set(VOLATILITY_METHODS if quantity == "volatility" else get_forecast_method_names()):
+        if strangers := sorted(by_name.keys() - set(methods)):
+            raise _invalid(f"search_space names {', '.join(strangers)}, which is not among the methods to tune.")
+        given = {name: raw[key] for name, key in by_name.items()}
+    else:
+        given = dict.fromkeys(methods, raw)
+    for method, settings in given.items():
+        if not isinstance(settings, Mapping):
+            raise _invalid(f"search_space for {method} must be an object of settings.")
+        spaces[method] = {str(name): _read_setting(f"{method}.{name}", spec) for name, spec in settings.items()}
+    return spaces
+
+
+def _invalid(message: str) -> BacktestRefused:
+    return BacktestRefused({
+        "error": message,
+        "error_code": "invalid_search_space",
+        "remediation": (
+            "Give each setting a list of values to choose from, or limits such as "
+            "{\"min\": 8, \"max\": 48, \"type\": \"int\"}. A single value keeps the setting fixed."
+        ),
+    })
+
+
+def _read_setting(path: str, spec: Any) -> Union[Choices, Range]:
+    """Read a list of values, a range, or one fixed value."""
+    if isinstance(spec, Mapping):
+        if unknown := sorted(set(map(str, spec)) - {"type", "min", "max", "log", "choices"}):
+            raise _invalid(f"{path} has unknown entries: {', '.join(unknown)}.")
+        if "choices" not in spec:
+            return _read_range(path, spec)
+        spec = spec["choices"]
+        if not isinstance(spec, (list, tuple)):
+            raise _invalid(f"{path}.choices must be a list.")
+    if isinstance(spec, (list, tuple)):
+        if not spec:
+            raise _invalid(f"{path} needs at least one value.")
+        return Choices(tuple(spec))
+    return Choices((spec,))
+
+
+def _read_range(path: str, spec: Mapping[str, Any]) -> Range:
+    low, high = finite_real(spec.get("min")), finite_real(spec.get("max"))
+    if low is None or high is None or low > high:
+        raise _invalid(f"{path} needs min and max as numbers, with min not above max.")
+    whole = low == int(low) and high == int(high)
+    kind = str(spec.get("type") or ("int" if whole else "float")).strip().lower()
+    if kind not in ("int", "float") or (kind == "int" and not whole):
+        raise _invalid(f"{path}.type must be int, with whole numbers as limits, or float.")
+    log = parse_bool_like(spec.get("log", False))
+    if log is UNPARSED_BOOL or (log and low <= 0):
+        raise _invalid(f"{path}.log must be true or false, and needs a min above 0.")
+    return Range(low, high, whole=kind == "int", log=log)
+
+
+def settings_text(settings: Mapping[str, Any]) -> str:
+    """Write settings in the form that ``--params`` takes."""
+    if not settings:
+        return "default"
+    return " ".join(
+        f"{name}={value if isinstance(value, str) else json.dumps(value, separators=(',', ':'), default=str)}"
+        for name, value in settings.items()
+    )
+
+
+def number_of_settings(space: Space) -> float:
+    """How many different settings there are."""
+    values = [setting.values for setting in space.values()]
+    return math.prod(math.inf if found is None else len(found) for found in values)
+
+
+def extremes(space: Space) -> List[Params]:
+    """Settings among which one needs the longest history: the largest numbers, with each choice once."""
+    largest = {name: setting.largest for name, setting in space.items()}
+    others = [
+        {**largest, name: value}
+        for name, setting in space.items() if isinstance(setting, Choices)
+        for value in setting.values[1:]
+    ]
+    return [largest, *others]
+
+
+@dataclass(frozen=True)
+class SearchPlan:
+    """How to look for better settings."""
+
+    trials: int
+    sampler: SamplerName = "tpe"
+    seed: int = 42
+    # Search time for all methods together.
+    seconds: Optional[float] = None
+    # For the genetic sampler only.
+    population: int = 10
+    crossover_rate: float = 0.6
+    mutation_rate: Optional[float] = None
+
+
+class SettingsSearch:
+    """Proposes settings one after the other. ``learn`` tells it how good the last ones were."""
+
+    def __init__(self, space: Space, plan: SearchPlan) -> None:
+        self.space = space
+        self.plan = plan
+        self._error: Optional[float] = None
+
+    def learn(self, error: Optional[float]) -> None:
+        """Take the error of the last settings, or None if they failed."""
+        self._error = error
+
+    def __iter__(self) -> Iterator[Params]:
+        if number_of_settings(self.space) <= self.plan.trials:
+            yield from self._all_settings()
+        else:
+            yield from self._guided_settings()
+
+    def _all_settings(self) -> Iterator[Params]:
+        if self.space:
+            for values in itertools.product(*(setting.values or () for setting in self.space.values())):
+                yield dict(zip(self.space, values, strict=True))
+
+    def _guided_settings(self) -> Iterator[Params]:
+        import optuna
+        from optuna.distributions import FloatDistribution, IntDistribution
+
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+        study = optuna.create_study(sampler=self._sampler())
+        distributions = {}
+        for name, setting in self.space.items():
+            if isinstance(setting, Choices):
+                # The position stands for the value, which can be of any type.
+                distributions[name] = optuna.distributions.CategoricalDistribution(range(len(setting.values)))
+            elif setting.whole:
+                distributions[name] = IntDistribution(int(setting.low), int(setting.high), log=setting.log)
+            else:
+                distributions[name] = FloatDistribution(setting.low, setting.high, log=setting.log)
+        for _ in range(self.plan.trials):
+            trial = study.ask(distributions)
+            self._error = None
+            yield {
+                name: setting.values[number] if isinstance(setting, Choices) else setting.tidy(number)
+                for name, setting in self.space.items() for number in (trial.params[name],)
+            }
+            if self._error is None:
+                study.tell(trial, state=optuna.trial.TrialState.FAIL)
+            else:
+                study.tell(trial, self._error)
+
+    def _sampler(self) -> Any:
+        from optuna.samplers import NSGAIISampler, RandomSampler, TPESampler
+
+        plan = self.plan
+        if plan.sampler == "genetic":
+            return NSGAIISampler(
+                population_size=plan.population, crossover_prob=plan.crossover_rate, mutation_prob=plan.mutation_rate,
+                seed=plan.seed,
+            )
+        return RandomSampler(seed=plan.seed) if plan.sampler == "random" else TPESampler(seed=plan.seed)

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from mtdata.forecast.backtest import (
     forecast_backtest as _forecast_backtest_impl,
 )
+from mtdata.forecast.backtest_report import has_complete_forecast_backtest_coverage
 from mtdata.forecast.capabilities import resolve_capability_request
 from mtdata.forecast.exceptions import ForecastError, raise_if_error_result
 from mtdata.forecast.forecast import execute_forecast as _forecast_impl
@@ -34,7 +35,6 @@ from mtdata.forecast.requests import (
     ForecastGenerateRequest,
     ForecastVolatilityEstimateRequest,
 )
-from mtdata.forecast.tuning_contract import has_complete_forecast_backtest_coverage
 from mtdata.forecast.use_cases.compact import (
     _analysis_time_kwargs,
     _annotate_forecast_generate_method,

@@ -1,0 +1,158 @@
+"""What a search tries, and in which order."""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+import pytest
+
+from mtdata.forecast.backtest_engine import check_params
+from mtdata.forecast.exceptions import BacktestRefused
+from mtdata.forecast.forecast_methods import get_forecast_method_names
+from mtdata.forecast.tuning_space import (
+    Choices,
+    Range,
+    SearchPlan,
+    SettingsSearch,
+    default_space,
+    extremes,
+    number_of_settings,
+    read_search_space,
+    settings_text,
+)
+from mtdata.forecast.volatility_catalog import VOLATILITY_METHODS
+from mtdata.utils.utils import parse_kv_or_json
+
+WHOLE = Range(1, 3, whole=True)
+
+
+@pytest.mark.parametrize("quantity", ["price", "volatility"])
+def test_methods_know_the_settings_that_are_tried_by_default(quantity):
+    pytest.importorskip("statsforecast")
+    methods = VOLATILITY_METHODS if quantity == "volatility" else get_forecast_method_names()
+    tunable = 0
+    for method in methods:
+        space = default_space(method, quantity)
+        tunable += bool(space)
+        # Which constant to forecast is up to the user.
+        for settings in extremes(space) if method != "sf_constantmodel" else ():
+            check_params(method, settings, quantity)
+    assert tunable > 15
+
+
+def test_methods_without_settings_have_nothing_to_try():
+    assert default_space("theta", "price") == {}
+    assert default_space("naive", "price") == {}
+    assert extremes({}) == [{}]
+
+
+@pytest.mark.parametrize(("given", "read"), [
+    ([1, 5, "x"], Choices((1, 5, "x"))),
+    ({"choices": [True, None]}, Choices((True, None))),
+    ("log_r2", Choices(("log_r2",))),
+    (24, Choices((24,))),
+    ({"min": 1, "max": 3}, WHOLE),
+    ({"min": "1", "max": "3"}, WHOLE),
+    ({"type": "float", "min": 1, "max": 3}, Range(1, 3)),
+    ({"min": 0.1, "max": 1}, Range(0.1, 1)),
+    ({"min": 1, "max": 100, "log": True}, Range(1, 100, whole=True, log=True)),
+])
+def test_settings_are_read_from_lists_limits_and_single_values(given, read):
+    assert read_search_space({"a": given}, ["ses", "holt"], "price") == {"ses": {"a": read}, "holt": {"a": read}}
+
+
+def test_methods_that_are_not_named_keep_their_default_space():
+    spaces = read_search_space({"SES": {"alpha": [0.2]}}, ["ses", "holt"], "price")
+    assert spaces == {"ses": {"alpha": Choices((0.2,))}, "holt": default_space("holt", "price")}
+    assert read_search_space({}, ["ses"], "price") == read_search_space(None, ["ses"], "price") == {"ses": default_space("ses", "price")}
+    assert read_search_space({"ewma": {"lambda_": [0.9]}}, ["ewma"], "volatility") == {"ewma": {"lambda_": Choices((0.9,))}}
+
+
+@pytest.mark.parametrize(("given", "message"), [
+    ([1, 2], "search_space must be an object"),
+    ({"theta": {}, "ses": {}}, "search_space names theta, which is not among the methods"),
+    ({"ses": [0.1]}, "search_space for ses must be an object"),
+    ({"alpha": []}, "ses.alpha needs at least one value"),
+    ({"alpha": {"choices": 3}}, "ses.alpha.choices must be a list"),
+    ({"alpha": {"min": 0.1}}, "ses.alpha needs min and max"),
+    ({"alpha": {"min": 2, "max": 1}}, "min not above max"),
+    ({"alpha": {"min": 0, "max": float("nan")}}, "needs min and max as numbers"),
+    ({"alpha": {"min": 0.5, "max": 2, "type": "int"}}, "ses.alpha.type must be int, with whole numbers"),
+    ({"alpha": {"min": 1, "max": 2, "type": "text"}}, "ses.alpha.type must be int"),
+    ({"alpha": {"min": 0, "max": 2, "log": True}}, "ses.alpha.log .* needs a min above 0"),
+    ({"alpha": {"min": 1, "max": 2, "log": "perhaps"}}, "ses.alpha.log must be true or false"),
+    ({"alpha": {"min": 1, "max": 2, "step": 1}}, "ses.alpha has unknown entries: step"),
+])
+def test_what_cannot_be_read_is_explained(given, message):
+    with pytest.raises(BacktestRefused) as refused:
+        read_search_space(given, ["ses"], "price")
+    assert refused.value.payload["error_code"] == "invalid_search_space"
+    assert re.search(message, refused.value.payload["error"])
+    assert "min" in refused.value.payload["remediation"]
+
+
+def test_the_longest_history_is_needed_by_the_largest_numbers_and_one_of_the_choices():
+    space = {"window": Range(5, 90, whole=True), "season": Choices((1, 24)), "weight": Range(0.1, 0.9)}
+    assert extremes(space) == [
+        {"window": 90, "season": 1, "weight": 0.9}, {"window": 90, "season": 24, "weight": 0.9},
+    ]
+
+
+def test_all_settings_are_tried_if_they_are_few():
+    space = {"a": WHOLE, "b": Choices(("x", "y"))}
+    assert number_of_settings(space) == 6
+    assert list(SettingsSearch(space, SearchPlan(trials=6))) == [{"a": a, "b": b} for a in (1, 2, 3) for b in ("x", "y")]
+    assert list(SettingsSearch({}, SearchPlan(trials=6))) == []
+    assert number_of_settings({"a": WHOLE, "weight": Range(0, 1)}) == np.inf
+
+
+def _search(plan, space, error):
+    """Search for the smallest error, and return all settings that were tried."""
+    search, tried = SettingsSearch(space, plan), []
+    for settings in search:
+        tried.append(settings)
+        search.learn(error(settings))
+    return tried
+
+
+@pytest.mark.parametrize("sampler", ["tpe", "random", "genetic"])
+def test_a_long_search_stays_within_its_limits_and_repeats_with_its_seed(sampler):
+    pytest.importorskip("optuna")
+    space = {"n": Range(3, 40, whole=True), "w": Range(0.001, 10, log=True), "c": Choices(("x", None, [1]))}
+    def error(settings):
+        return None if settings["c"] == "x" else abs(settings["n"] - 20)
+
+    tried = _search(SearchPlan(30, sampler, seed=5), space, error)
+    assert len(tried) == 30
+    for settings in tried:
+        assert isinstance(settings["n"], int) and 3 <= settings["n"] <= 40
+        assert 0.001 <= settings["w"] <= 10 and settings["w"] == float(f"{settings['w']:.3g}")
+        assert settings["c"] in ("x", None, [1])
+    assert tried == _search(SearchPlan(30, sampler, seed=5), space, error)
+    assert tried != _search(SearchPlan(30, sampler, seed=6), space, error)
+
+
+def test_small_numbers_are_tried_as_often_as_large_ones_on_a_log_scale():
+    pytest.importorskip("optuna")
+    tried = _search(SearchPlan(200, "random"), {"w": Range(0.001, 10, log=True)}, lambda _: 1.0)
+    assert 80 <= sum(settings["w"] < 0.1 for settings in tried) <= 120
+
+
+@pytest.mark.parametrize("plan", [SearchPlan(80, "tpe"), SearchPlan(80, "genetic", mutation_rate=0.3)])
+def test_a_guided_search_comes_closer_and_closer(plan):
+    pytest.importorskip("optuna")
+    def distance(settings):
+        return abs(settings["w"] - 0.7)
+
+    tried = _search(plan, {"w": Range(0, 10)}, distance)
+    assert np.median([distance(one) for one in tried[-20:]]) < np.median([distance(one) for one in tried[:20]]) / 2
+
+
+@pytest.mark.parametrize("settings", [
+    {"seasonality": 24, "damped": False, "alpha": 0.25, "proxy": "log_r2"},
+    {"lags": [1, 2, 24], "max_depth": None, "terms": 2},
+])
+def test_settings_are_written_the_way_params_are_given(settings):
+    assert parse_kv_or_json(settings_text(settings)) == settings
+    assert settings_text({}) == "default"

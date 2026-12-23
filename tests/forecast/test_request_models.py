@@ -31,7 +31,7 @@ def test_rolling_windows_require_exact_counts_before_coercion(model):
 @pytest.mark.parametrize("model, field", [
     (StrategyBacktestRequest, "fast_period"), (StrategyBacktestRequest, "max_hold_bars"),
     (ForecastTuneGeneticRequest, "generations"), (ForecastTuneGeneticRequest, "seed"),
-    (ForecastTuneOptunaRequest, "n_trials"), (ForecastTuneOptunaRequest, "n_jobs"),
+    (ForecastTuneOptunaRequest, "n_trials"), (ForecastOptimizeHintsRequest, "n_trials"),
     (ForecastOptimizeHintsRequest, "top_n"),
 ])
 def test_strategy_and_search_counts_do_not_accept_flags(model, field):
@@ -42,7 +42,7 @@ def test_strategy_and_search_counts_do_not_accept_flags(model, field):
 @pytest.mark.parametrize("model, field", [
     (StrategyBacktestRequest, "commission_bps_per_side"), (StrategyBacktestRequest, "oversold"),
     (ForecastTuneGeneticRequest, "mutation_rate"), (ForecastTuneGeneticRequest, "max_search_time_seconds"),
-    (ForecastTuneOptunaRequest, "timeout"), (ForecastOptimizeHintsRequest, "slippage_bps"),
+    (ForecastTuneOptunaRequest, "max_search_time_seconds"), (ForecastTuneGeneticRequest, "crossover_rate"),
     (ForecastBacktestRequest, "spread_bps"), (ForecastBacktestRequest, "trade_threshold"),
 ])
 def test_backtest_costs_and_search_parameters_require_finite_numbers(model, field):

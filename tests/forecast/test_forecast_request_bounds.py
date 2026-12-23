@@ -67,9 +67,18 @@ def test_forecast_requests_reject_overlapping_rolling_windows(model) -> None:
         match=r"got spacing=1, horizon=3.*spacing=3 or steps=1",
     ):
         model(symbol="EURUSD", horizon=3, steps=2, spacing=1)
+    assert model(symbol="EURUSD", horizon=3, steps=2, spacing=3).spacing == 3
 
-    request = model(symbol="EURUSD", horizon=3, steps=1, spacing=1)
-    assert request.spacing == 1
+
+@pytest.mark.parametrize("model", [ForecastBacktestRequest, ForecastConformalIntervalsRequest])
+def test_a_single_test_point_needs_no_spacing(model) -> None:
+    assert model(symbol="EURUSD", horizon=3, steps=1, spacing=1).spacing == 1
+
+
+@pytest.mark.parametrize("model", [ForecastTuneGeneticRequest, ForecastTuneOptunaRequest, ForecastOptimizeHintsRequest])
+def test_tuning_needs_a_second_test_point_to_check_the_settings(model) -> None:
+    with pytest.raises(ValidationError, match="steps"):
+        model(symbol="EURUSD", steps=1)
 
 
 @pytest.mark.parametrize("grid_style", ["auto", "fixed", "volatility", "ratio"])
@@ -116,7 +125,7 @@ def test_strategy_backtest_rejects_invalid_commission(value) -> None:
         StrategyBacktestRequest(symbol="EURUSD", commission_bps_per_side=value)
 
 
-def test_forecast_backtest_and_tune_accept_explicit_spread_and_commission() -> None:
+def test_forecast_backtest_accepts_explicit_spread_and_commission() -> None:
     backtest = ForecastBacktestRequest(
         symbol="EURUSD",
         spread_bps=1.0,
@@ -124,17 +133,6 @@ def test_forecast_backtest_and_tune_accept_explicit_spread_and_commission() -> N
     )
     assert backtest.spread_bps == 1.0
     assert backtest.commission_bps_per_side == 0.0
-
-    tune = ForecastTuneOptunaRequest(
-        symbol="EURUSD",
-        spread_bps=0.0,
-        commission_bps_per_side=0.0,
-        metric="win_rate",
-        steps=30,
-        spacing=12,
-    )
-    assert tune.spread_bps == 0.0
-    assert tune.commission_bps_per_side == 0.0
 
 
 def test_tune_requests_accept_positive_lookback() -> None:
@@ -149,7 +147,10 @@ def test_tune_requests_accept_positive_lookback() -> None:
 
 @pytest.mark.parametrize(
     "model",
-    [ForecastGenerateRequest, ForecastBacktestRequest, ForecastVolatilityEstimateRequest],
+    [
+        ForecastGenerateRequest, ForecastBacktestRequest, ForecastVolatilityEstimateRequest,
+        ForecastTuneGeneticRequest, ForecastTuneOptunaRequest, ForecastOptimizeHintsRequest,
+    ],
 )
 def test_forecast_requests_reject_future_end(model) -> None:
     with pytest.raises(ValidationError, match="end datetime.*is in the future"):
@@ -160,8 +161,6 @@ def test_forecast_requests_reject_future_end(model) -> None:
     "factory",
     [
         lambda **kwargs: ForecastConformalIntervalsRequest(symbol="EURUSD", **kwargs),
-        lambda **kwargs: ForecastTuneGeneticRequest(symbol="EURUSD", **kwargs),
-        lambda **kwargs: ForecastTuneOptunaRequest(symbol="EURUSD", **kwargs),
         lambda **kwargs: ForecastBarrierProbRequest(
             symbol="EURUSD",
             barrier={
@@ -172,7 +171,6 @@ def test_forecast_requests_reject_future_end(model) -> None:
             },
             **kwargs,
         ),
-        lambda **kwargs: ForecastOptimizeHintsRequest(symbol="EURUSD", **kwargs),
         lambda **kwargs: ForecastBarrierOptimizeRequest(symbol="EURUSD", **kwargs),
     ],
 )

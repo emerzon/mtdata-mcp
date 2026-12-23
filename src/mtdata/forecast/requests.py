@@ -40,7 +40,6 @@ from ..utils.barriers import (
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.utils import validate_historical_range
 from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS, BarrierProbMethodLiteral
-from .tuning_contract import FitnessWeights, TuningMetricLiteral, TuningModeLiteral
 
 VOLATILITY_PROXY_VALUES = ("squared_return", "abs_return", "log_r2")
 VolatilityProxyLiteral = Literal["squared_return", "abs_return", "log_r2"]
@@ -118,7 +117,7 @@ def _normalize_methods_value(value: Any) -> Any:
     if value is None:
         return None
     if isinstance(value, str):
-        return [item.strip() for item in value.split(",") if item.strip()]
+        return value.replace(",", " ").split()
     if isinstance(value, (list, tuple, set)):
         return [str(item).strip() for item in value if str(item).strip()]
     return value
@@ -586,136 +585,93 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
     params: Optional[Dict[str, Any]] = None
     detail: DetailLiteral = "compact"
 
-class _ForecastTuneRequestBase(_RollingWindowForecastRequest):
+class _TuningRequest(_RollingWindowForecastRequest):
     symbol: str
-    timeframe: TimeframeLiteral = "H1"
-    methods: List[str] = Field(
-        default_factory=lambda: ["fourier_ols"],
-        min_length=1,
-        json_schema_extra={"uniqueItems": True},
+    methods: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Methods to tune. Omit it for fourier_ols, holt, ses and theta (price), fourier_ols, ses and "
+            "theta (return), or ewma, yang_zhang and garch (volatility)."
+        ),
     )
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Bars forecast after each tuning backtest anchor.")
-    as_of: Optional[str] = None
-    start: Optional[str] = None
-    end: Optional[str] = None
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Bars that each forecast covers.")
+    steps: Optional[Annotated[int, Field(ge=2, le=MAX_BACKTEST_STEPS)]] = Field(
+        None,
+        description=(
+            "Number of past points in time to forecast from. The first half chooses the settings, and the "
+            "later half checks them. Omit it for 100, or 20 if a method is slow."
+        ),
+    )
+    spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
+        None,
+        description=(
+            "Bars from one test point to the next, at least horizon. Omit it to start each test "
+            "where the one before it ended, or to spread them over the whole period after start."
+        ),
+    )
+    start: Optional[str] = Field(
+        None, description="First bar to forecast (UTC). The history that the methods learn from lies before it.",
+    )
+    end: Optional[str] = Field(None, description="End of the test period (UTC).")
     lookback: Optional[int] = Field(
         None,
         ge=1,
         description=(
-            "Training bars available at each rolling-origin anchor. When set, "
-            "tuning uses a fixed window matching forecast_generate lookback. "
-            "When omitted, fits use expanding anchor history and the fetch planner "
-            "reserves 400 pre-anchor context bars. That fetch context is not the "
-            "method minimum (native theta/fourier_ols: 300 bars)."
-        ),
-    )
-    steps: int = Field(5, ge=1, le=MAX_BACKTEST_STEPS, description="Number of rolling-origin backtest anchors per trial.")
-    spacing: int = Field(
-        20,
-        ge=1,
-        le=MAX_BACKTEST_SPACING,
-        description=(
-            "Bars between consecutive tuning backtest anchors. Must be at least "
-            "horizon when steps is greater than 1."
+            "Bars that each forecast learns from. Omit it for the history that a live forecast with "
+            "the same settings would use."
         ),
     )
     quantity: Literal["price", "return", "volatility"] = "price"
-    search_space: Optional[Dict[str, Any]] = None
-    metric: TuningMetricLiteral = "avg_rmse"
-    mode: TuningModeLiteral = Field(
-        "auto",
-        description="Objective direction. auto uses the standard direction for the selected metric.",
+    metric: Optional[Literal["avg_rmse", "avg_mae", "avg_qlike"]] = Field(
+        None, description="Average error to minimize. Omit it for avg_rmse, or avg_qlike for volatility.",
     )
-    seed: int = Field(42, ge=0, le=4_294_967_295)
-    slippage_bps: float = Field(
-        0.0,
-        ge=0.0,
-        description="Execution slippage in basis points per side, deducted from every simulated trade.",
-    )
-    spread_bps: Optional[float] = Field(
+    search_space: Optional[Dict[str, Any]] = Field(
         None,
-        ge=0.0,
         description=(
-            "Explicit round-trip spread in basis points. Required with "
-            "commission_bps_per_side when optimizing a trading metric."
+            'What to try, as {"name": [1, 2, 3]} or {"name": {"min": 8, "max": 48}}, for all methods or below '
+            "the name of each method. Omit it for the settings that matter most."
         ),
     )
-    commission_bps_per_side: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Explicit commission in basis points per side. Required with "
-            "spread_bps when optimizing a trading metric. Pass 0 to model "
-            "zero commission."
-        ),
+    seed: int = Field(42, ge=0, le=4_294_967_295, description="Repeats the same search.")
+    max_search_time_seconds: Optional[float] = Field(
+        None, gt=0.0, description="Stop searching after this time. The check of the best settings follows and is not limited.",
     )
-    trade_threshold: float = Field(0.0, ge=0.0)
     denoise: DenoiseSpecInput = None
     features: Optional[Dict[str, Any]] = None
     dimred: Optional[DimensionalityReductionSpec] = None
     detail: DetailLiteral = "compact"
 
-    @property
-    def method(self) -> Optional[str]:
-        return self.methods[0] if len(self.methods) == 1 else None
-
-    @field_validator("methods")
+    @model_validator(mode="before")
     @classmethod
-    def _unique_methods(cls, value: List[str]) -> List[str]:
-        normalized = [str(item).strip() for item in value if str(item).strip()]
-        if len(normalized) != len(set(normalized)):
-            raise ValueError("methods must contain unique method names")
-        return normalized
-
-class ForecastTuneGeneticRequest(_ForecastTuneRequestBase):
-    population: int = Field(
-        12,
-        ge=2,
-        le=100,
-        description=(
-            "Population size per generation (minimum 2). Defaults evaluate "
-            "about 12*10*5=600 rolling backtests."
-        ),
-    )
-    generations: int = Field(
-        10,
-        ge=1,
-        le=100,
-        description=(
-            "Generation count. Combined with population and steps, defaults "
-            "evaluate about 600 rolling backtests."
-        ),
-    )
-    crossover_rate: float = Field(0.6, ge=0.0, le=1.0)
-    mutation_rate: float = Field(0.3, ge=0.0, le=1.0)
-    max_search_time_seconds: Optional[float] = Field(
-        None,
-        gt=0.0,
-        description=(
-            "Optional wall-clock search limit in seconds. A deadline returns "
-            "the best completed candidate with partial-search accounting."
-        ),
-    )
+    def _name_replacements(cls, values: Any) -> Any:
+        for old, new in {
+            "method": "methods", "as_of": "end", "timeout": "max_search_time_seconds", "fitness_metric": "metric",
+        }.items():
+            reject_removed_field(values, field_name=old, replacement=new)
+        if isinstance(values, dict) and "methods" in values:
+            return {**values, "methods": _normalize_methods_value(values["methods"])}
+        return values
 
 
-class ForecastTuneOptunaRequest(_ForecastTuneRequestBase):
+class ForecastTuneOptunaRequest(_TuningRequest):
+    timeframe: TimeframeLiteral = "H1"
     n_trials: int = Field(
-        40,
-        ge=1,
-        description=(
-            "Optuna trial count. Each trial runs steps rolling backtests; the "
-            "defaults evaluate 40*5=200 rolling backtests."
-        ),
+        20, ge=1, le=500,
+        description="Settings to try for each method. More than 20 rarely find better ones, but more lucky ones.",
     )
-    timeout: Optional[float] = Field(
-        None,
-        gt=0.0,
-        description="Optional wall-clock search limit in seconds.",
+    sampler: Literal["tpe", "random"] = Field(
+        "tpe", description="tpe learns from the errors of earlier settings, and random does not.",
     )
-    n_jobs: int = Field(1, ge=1)
-    sampler: Literal["tpe", "random", "cmaes"] = "tpe"
-    study_name: Optional[str] = None
-    storage: Optional[str] = None
+
+
+class ForecastTuneGeneticRequest(_TuningRequest):
+    timeframe: TimeframeLiteral = "H1"
+    population: int = Field(10, ge=2, le=100, description="Settings in each generation.")
+    generations: int = Field(
+        4, ge=1, le=100, description="Number of generations. Each method tries at most population x generations settings.",
+    )
+    crossover_rate: float = Field(0.6, ge=0.0, le=1.0, description="Chance that new settings mix two earlier ones.")
+    mutation_rate: float = Field(0.3, ge=0.0, le=1.0, description="Chance that a setting is drawn anew.")
 
 
 class ForecastBarrierBacktestRequest(_PublicForecastRequest):
@@ -875,119 +831,15 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
         return normalize_trade_direction_alias(value)
 
 
-class ForecastOptimizeHintsRequest(_RollingWindowForecastRequest):
-    symbol: str
+class ForecastOptimizeHintsRequest(_TuningRequest):
     timeframes: List[TimeframeLiteral] = Field(
-        default_factory=lambda: ["H1", "H4", "D1", "W1"],
+        default_factory=lambda: ["H1", "H4", "D1"],
         min_length=1,
-        description=(
-            "One or more MT5 timeframes to evaluate. The default searches H1, "
-            "H4, D1, and W1; pass one timeframe for a cheaper exploratory run."
-        ),
+        description="Timeframes to compare. The horizon counts bars, so it covers more time on longer ones.",
         json_schema_extra={"uniqueItems": True},
     )
-    methods: Optional[List[str]] = None
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Bars forecast after each optimization backtest anchor.")
-    as_of: Optional[str] = None
-    start: Optional[str] = None
-    end: Optional[str] = None
-    lookback: Optional[int] = Field(
-        None,
-        ge=1,
-        description=(
-            "Training bars available at each rolling-origin anchor. When set, "
-            "the search uses a fixed window matching forecast_generate lookback. "
-            "When omitted, fits use expanding anchor history and the fetch planner "
-            "reserves 400 pre-anchor context bars. That fetch context is not the "
-            "method minimum (native theta/fourier_ols: 300 bars)."
-        ),
-    )
-    steps: int = Field(5, ge=1, le=MAX_BACKTEST_STEPS, description="Number of rolling-origin backtest anchors per candidate.")
-    spacing: int = Field(
-        20,
-        ge=1,
-        le=MAX_BACKTEST_SPACING,
-        description=(
-            "Bars between consecutive optimization backtest anchors. Must be at "
-            "least horizon when steps is greater than 1."
-        ),
-    )
-    population: int = Field(
-        8,
-        ge=2,
-        le=100,
-        description=(
-            "Population size (minimum 2). With the default generations and "
-            "steps, the search evaluates about 190 rolling backtests."
-        ),
-    )
-    generations: int = Field(
-        5,
-        ge=1,
-        le=100,
-        description="Generation count; work grows with population*generations*steps.",
-    )
-    crossover_rate: float = Field(0.6, ge=0.0, le=1.0)
-    mutation_rate: float = Field(0.3, ge=0.0, le=1.0)
-    fitness_metric: str = Field(
-        "avg_rmse",
-        description=(
-            "Optimization objective. Composite trading fitness requires at least "
-            "30 backtest anchors (--steps 30) so each candidate can produce a "
-            "comparable trade sample. Use avg_rmse or another accuracy metric "
-            "for cheaper five-step searches."
-        ),
-    )
-    fitness_weights: Optional[FitnessWeights] = Field(
-        None, description=(
-            "Nonnegative composite weights: sharpe_ratio, win_rate, inverse_max_drawdown, "
-            "avg_return, avg_rmse (inverse error). At least one must be positive."
-        ),
-    )
-    slippage_bps: float = Field(
-        0.0,
-        ge=0.0,
-        description="Execution slippage in basis points per side, deducted from every simulated trade.",
-    )
-    spread_bps: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Explicit round-trip spread in basis points. Required with "
-            "commission_bps_per_side when optimizing a trading metric."
-        ),
-    )
-    commission_bps_per_side: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Explicit commission in basis points per side. Required with "
-            "spread_bps when optimizing a trading metric. Pass 0 to model "
-            "zero commission."
-        ),
-    )
-    trade_threshold: float = Field(0.0, ge=0.0)
-    seed: int = Field(42, ge=0, le=4_294_967_295)
-    max_search_time_seconds: Optional[float] = Field(
-        None,
-        gt=0.0,
-        description="Optional wall-clock search limit in seconds.",
-    )
-    denoise: DenoiseSpecInput = None
-    features: Optional[Dict[str, Any]] = None
-    top_n: int = Field(5, ge=1, le=20)
-    dimred: Optional[DimensionalityReductionSpec] = None
-    detail: DetailLiteral = "compact"
-
-    @property
-    def timeframe(self) -> Optional[TimeframeLiteral]:
-        return self.timeframes[0] if len(self.timeframes) == 1 else None
-
-    @model_validator(mode="after")
-    def _validate_composite_weights(self) -> "ForecastOptimizeHintsRequest":
-        if self.fitness_weights is not None and self.fitness_metric.strip().lower() != "composite":
-            raise ValueError("fitness_weights require fitness_metric='composite'")
-        return self
+    n_trials: int = Field(10, ge=1, le=500, description="Settings to try for each method on each timeframe.")
+    top_n: int = Field(5, ge=1, le=20, description="Number of results to show.")
 
     @field_validator("timeframes")
     @classmethod
@@ -995,6 +847,7 @@ class ForecastOptimizeHintsRequest(_RollingWindowForecastRequest):
         if len(value) != len(set(value)):
             raise ValueError("timeframes must contain unique values")
         return value
+
 
 class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     model_config = {"populate_by_name": True, "extra": "forbid"}

@@ -618,7 +618,7 @@ def resolve_param_kwargs(  # noqa: C901
     is_mapping_type = False
 
     if param["name"] == "method" and (
-        (cmd_name in {"forecast_generate", "forecast_conformal_intervals", "forecast_tune_genetic", "forecast_tune_optuna"})
+        (cmd_name in {"forecast_generate", "forecast_conformal_intervals"})
         or _is_forecast_method_literal(
             param.get("type"),
             is_literal_origin=_is_literal_origin,
@@ -767,6 +767,7 @@ def add_dynamic_arguments(  # noqa: C901
             extras.append("--kind")
         if cmd_name_value in {
             "forecast_backtest_run",
+            "forecast_optimize_hints",
             "forecast_tune_genetic",
             "forecast_tune_optuna",
         } and param_name == "methods":

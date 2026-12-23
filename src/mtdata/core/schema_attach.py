@@ -265,30 +265,6 @@ def _constrain_minutes_back(params: Dict[str, Any]) -> None:
         minutes_back.update({"minimum": 1, "maximum": MAX_TRADING_MINUTES_BACK})
 
 
-def _tuning_metric_cost_and_steps_rules(
-    metric_field: str,
-    trading_metrics: Iterable[str],
-    annualized_metrics: Iterable[str],
-    *,
-    min_annualized_steps: int,
-) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
-    return (
-        _as_of_excludes_range(),
-        {
-            "if": _explicit_enum(metric_field, sorted(trading_metrics)),
-            "then": {"required": ["spread_bps", "commission_bps_per_side"]},
-        },
-        {
-            "if": _explicit_enum(metric_field, sorted(annualized_metrics)),
-            "then": {
-                "properties": {
-                    "steps": {"minimum": min_annualized_steps}
-                }
-            },
-        },
-    )
-
-
 def _patch_trade_history_schema(schema: Dict[str, Any]) -> None:
     params, _required_params = _schema_params(schema)
     if "cursor" in params:
@@ -1389,61 +1365,10 @@ def _patch_nonblank_method_items(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
     methods = params.get("methods")
     if isinstance(methods, dict):
-        methods["items"] = {"type": "string", "pattern": _NONBLANK_PATTERN}
-
-
-def _patch_forecast_tuning_schema(schema: Dict[str, Any]) -> None:
-    from ..forecast.tuning_contract import (
-        ANNUALIZED_TUNING_METRICS,
-        MIN_ANNUALIZED_TUNING_TRADES,
-        TRADING_TUNING_METRICS,
-    )
-
-    _patch_nonblank_method_items(schema)
-    _append_schema_rules(
-        schema,
-        *_tuning_metric_cost_and_steps_rules(
-            "metric",
-            TRADING_TUNING_METRICS,
-            ANNUALIZED_TUNING_METRICS,
-            min_annualized_steps=MIN_ANNUALIZED_TUNING_TRADES,
-        ),
-    )
-
-
-def _patch_forecast_optimize_hints_schema(schema: Dict[str, Any]) -> None:
-    from ..forecast.tuning_contract import (
-        ANNUALIZED_TUNING_METRICS,
-        MIN_ANNUALIZED_TUNING_TRADES,
-        TRADING_TUNING_METRICS,
-    )
-
-    trading_metrics = (*TRADING_TUNING_METRICS, "composite")
-    params, _required = _schema_params(schema)
-    methods = params.get("methods")
-    if isinstance(methods, dict):
-        methods.update(
-            {
-                "minItems": 1,
-                "items": {"type": "string", "pattern": _NONBLANK_PATTERN},
-            }
-        )
-    _append_schema_rules(
-        schema,
-        *_tuning_metric_cost_and_steps_rules(
-            "fitness_metric",
-            trading_metrics,
-            ANNUALIZED_TUNING_METRICS,
-            min_annualized_steps=MIN_ANNUALIZED_TUNING_TRADES,
-        ),
-        {
-            "if": {"required": ["fitness_weights"]},
-            "then": {
-                "required": ["fitness_metric"],
-                "properties": {"fitness_metric": {"const": "composite"}},
-            },
-        },
-    )
+        # An optional list keeps its items below the list option.
+        for option in methods.get("anyOf", [methods]):
+            if option.get("type") == "array":
+                option["items"] = {"type": "string", "pattern": _NONBLANK_PATTERN}
 
 
 def _patch_forecast_models_delete_schema(schema: Dict[str, Any]) -> None:
@@ -1530,11 +1455,11 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "cross_correlation": (_patch_cross_correlation_schema,),
     "forecast_generate": (_patch_forecast_generate_schema,),
     "forecast_models_delete": (_patch_forecast_models_delete_schema,),
-    "forecast_optimize_hints": (_patch_forecast_optimize_hints_schema,),
+    "forecast_optimize_hints": (_patch_nonblank_method_items,),
     "forecast_conformal_intervals": (_patch_as_of_range_schema,),
     "forecast_train": (_patch_as_of_range_schema,),
-    "forecast_tune_genetic": (_patch_forecast_tuning_schema,),
-    "forecast_tune_optuna": (_patch_forecast_tuning_schema,),
+    "forecast_tune_genetic": (_patch_nonblank_method_items,),
+    "forecast_tune_optuna": (_patch_nonblank_method_items,),
     "forecast_volatility_estimate": (_patch_as_of_range_schema,),
     "forecast_backtest_run": (_patch_nonblank_method_items,),
     "strategy_validate": (_patch_strategy_validate_schema,),

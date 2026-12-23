@@ -83,6 +83,11 @@ class MethodRun:
         """The most history that any of the forecasts used."""
         return max((row.get("training_bars_used") or 0 for row in self.rows.values()), default=0) or None
 
+    def losses_by(self, metric: str) -> Dict[int, float]:
+        """The error of each forecast of the whole horizon, by the measure that ``metric`` averages."""
+        position = {"avg_mae": 1, "avg_rmse": 2}.get(metric)
+        return self.losses if position is None else {anchor: self.errors[anchor][position] for anchor in self.losses}
+
     def summary(self, quantity: str) -> Dict[str, Any]:
         """Average the errors over all test points."""
         out: Dict[str, Any] = {

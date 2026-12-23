@@ -110,16 +110,16 @@ _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"dimred"}),
     ),
     "forecast_optimize_hints": (
-        frozenset({"timeframe", "method", "dimred_method", "dimred_params"}),
-        frozenset({"timeframes", "methods", "dimred"}),
+        frozenset({"timeframe", "method", "dimred_method", "dimred_params", "as_of", "fitness_metric"}),
+        frozenset({"timeframes", "methods", "dimred", "end", "metric"}),
     ),
     "forecast_tune_genetic": (
-        frozenset({"method", "dimred_method", "dimred_params"}),
-        frozenset({"methods", "dimred"}),
+        frozenset({"method", "dimred_method", "dimred_params", "as_of"}),
+        frozenset({"methods", "dimred", "end"}),
     ),
     "forecast_tune_optuna": (
-        frozenset({"method", "dimred_method", "dimred_params"}),
-        frozenset({"methods", "dimred"}),
+        frozenset({"method", "dimred_method", "dimred_params", "as_of", "timeout"}),
+        frozenset({"methods", "dimred", "end", "max_search_time_seconds"}),
     ),
     "labels_triple_barrier": (
         frozenset(
