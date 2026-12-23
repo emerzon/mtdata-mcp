@@ -38,6 +38,7 @@ from .safety import (
     evaluate_trade_guardrails,
     load_guardrail_book_snapshots,
 )
+from .sizing import broker_move_pnl
 from .time import ExpirationValue
 from .validation import MarketOrderTypeInput, OrderTypeInput
 
@@ -836,6 +837,7 @@ def _evaluate_live_trade_guardrails(
         existing_pending_orders=pending_orders,
         symbol_info=symbol_info,
         symbol_info_resolver=mt5.symbol_info,
+        gateway=mt5,
     )
 
 
@@ -1044,10 +1046,15 @@ def _candidate_risk_preview_fields(
     stop_loss: Optional[float],
     take_profit: Optional[float],
     side: str,
+    gateway: Any = None,
 ) -> Dict[str, Any]:
+    priced_by_broker = stop_loss is not None and broker_move_pnl(
+        gateway, getattr(symbol_info, "name", None), symbol_info,
+        side=side, start=entry_price, end=stop_loss,
+    ) is not None
     candidate_risk: Dict[str, Any] = {
         "status": "unavailable",
-        "basis": "tick_value_linear_sensitivity",
+        "basis": "broker_profit_calculator" if priced_by_broker else "tick_value_linear_sensitivity",
     }
     risk_currency, risk_error = _estimate_order_risk_currency(
         symbol_info=symbol_info,
@@ -1055,6 +1062,7 @@ def _candidate_risk_preview_fields(
         entry_price=entry_price,
         stop_loss=stop_loss,
         side=side,
+        gateway=gateway,
     )
     if risk_currency is not None:
         candidate_risk["risk_currency"] = round(float(risk_currency), 2)
@@ -1069,6 +1077,7 @@ def _candidate_risk_preview_fields(
         stop_loss=take_profit,
         side=reward_side,
         tick_value_role="reward",
+        gateway=gateway,
     )
     if reward_currency is not None:
         candidate_risk["reward_currency"] = round(float(reward_currency), 2)
@@ -1347,6 +1356,7 @@ def build_trade_place_dry_run_preview(  # noqa: C901
         stop_loss=None if normalized_sl is None else float(normalized_sl),
         take_profit=None if normalized_tp is None else float(normalized_tp),
         side=side,
+        gateway=mt5,
     )
 
     out["units"] = {

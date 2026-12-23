@@ -20,7 +20,10 @@ from mtdata.core.trading.sizing import (
     _floor_volume_steps,
     _resolve_reward_tick_value,
     _resolve_risk_tick_value,
+    affordable_volume,
+    broker_move_pnl,
     compute_kelly_sizing_context,
+    move_tick_value,
 )
 from mtdata.core.trading.use_cases.common import (
     _human_join,
@@ -312,6 +315,7 @@ def _build_trade_evaluation(
     take_profit: Optional[float],
     sym_info: Any = None,
     entry_source: str | None = None,
+    gateway: Any = None,
 ) -> Dict[str, Any]:
     direction_norm, direction_error, direction_source = _resolve_trade_risk_direction(
         direction=direction,
@@ -367,7 +371,12 @@ def _build_trade_evaluation(
         tick_value_loss=tick_value_loss,
     )
     risk_per_lot = None
+    side = "BUY" if direction_norm == "long" else "SELL"
     if math.isfinite(tick_size) and tick_size > 0:
+        risk_tick_value = move_tick_value(
+            gateway, symbol, sym_info, side=side, start=float(entry), end=float(stop_loss),
+            tick_size=tick_size, quoted=risk_tick_value,
+        )
         sl_distance_ticks = abs(
             price_delta_ticks(float(entry), float(stop_loss), tick_size) or 0
         )
@@ -386,6 +395,10 @@ def _build_trade_evaluation(
         if entry:
             out["tp_distance_pct"] = round((tp_distance / abs(float(entry))) * 100.0, 4)
         if math.isfinite(tick_size) and tick_size > 0:
+            reward_tick_value = move_tick_value(
+                gateway, symbol, sym_info, side=side, start=float(entry), end=float(take_profit),
+                tick_size=tick_size, quoted=reward_tick_value,
+            )
             tp_distance_ticks = tp_distance / tick_size
             out["tp_distance_ticks"] = round(tp_distance_ticks, 4)
             if math.isfinite(reward_tick_value) and reward_tick_value > 0:
@@ -1340,6 +1353,10 @@ def run_trade_risk_analyze(  # noqa: C901
                             }
                         )
                     elif sl_price and tick_size > 0 and tick_value_valid:
+                        risk_tick_value = move_tick_value(
+                            gateway, symbol_key, sym_info, side=side, start=mark_price, end=sl_price,
+                            tick_size=tick_size, quoted=risk_tick_value, opened=entry_price,
+                        )
                         risk_ticks = (
                             price_delta_ticks(mark_price, sl_price, tick_size)
                             if is_buy_position
@@ -1368,6 +1385,10 @@ def run_trade_risk_analyze(  # noqa: C901
                             risk_status = "defined"
 
                         if tp_price:
+                            reward_tick_value = move_tick_value(
+                                gateway, symbol_key, sym_info, side=side, start=mark_price, end=tp_price,
+                                tick_size=tick_size, quoted=reward_tick_value, opened=entry_price,
+                            )
                             reward_ticks = (
                                 price_delta_ticks(tp_price, mark_price, tick_size)
                                 if is_buy_position
@@ -1593,6 +1614,10 @@ def run_trade_risk_analyze(  # noqa: C901
                         reward_status = "undefined"
                         risk_status = "undefined"
                         if entry_price > 0 and sl_price and tick_size > 0 and tick_value_valid and direction_label != "UNKNOWN":
+                            risk_tick_value = move_tick_value(
+                                gateway, symbol_key, sym_info, side=direction_label, start=entry_price,
+                                end=sl_price, tick_size=tick_size, quoted=risk_tick_value,
+                            )
                             risk_ticks = (
                                 price_delta_ticks(entry_price, sl_price, tick_size)
                                 if is_buy_order
@@ -1607,6 +1632,10 @@ def run_trade_risk_analyze(  # noqa: C901
                             total_pending_risk_currency += risk_currency
                             risk_status = "defined"
                             if tp_price:
+                                reward_tick_value = move_tick_value(
+                                    gateway, symbol_key, sym_info, side=direction_label, start=entry_price,
+                                    end=tp_price, tick_size=tick_size, quoted=reward_tick_value,
+                                )
                                 reward_ticks = (
                                     price_delta_ticks(tp_price, entry_price, tick_size)
                                     if is_buy_order
@@ -2104,6 +2133,7 @@ def run_trade_risk_analyze(  # noqa: C901
                 and request.stop_loss is not None
             ):
                 result["trade_evaluation"] = _build_trade_evaluation(
+                    gateway=gateway,
                     symbol=request.symbol,
                     direction=request.direction,
                     entry=float(request.entry),
@@ -2415,6 +2445,16 @@ def run_trade_risk_analyze(  # noqa: C901
                         tick_size,
                     )
                 if sl_distance_ticks is not None and sl_distance_ticks > 0:
+                    order_side = "BUY" if direction_norm == "long" else "SELL"
+                    risk_tick_value = move_tick_value(
+                        gateway, request.symbol, sym_info, side=order_side, start=float(request.entry),
+                        end=float(request.stop_loss), tick_size=tick_size, quoted=risk_tick_value,
+                    )
+                    if request.take_profit is not None:
+                        reward_tick_value = move_tick_value(
+                            gateway, request.symbol, sym_info, side=order_side, start=float(request.entry),
+                            end=float(request.take_profit), tick_size=tick_size, quoted=reward_tick_value,
+                        )
                     kelly_context = None
                     if sizing_method == "kelly":
                         effective_risk_pct_raw, kelly_context = (
@@ -2760,15 +2800,14 @@ def run_trade_risk_analyze(  # noqa: C901
                             "ORDER_TYPE_BUY" if direction_norm == "long" else "ORDER_TYPE_SELL",
                             0 if direction_norm == "long" else 1,
                         )
+
+                        def margin_for(volume: float) -> float:
+                            return float(order_calc_margin(
+                                order_type_for_margin, request.symbol, volume, float(request.entry),
+                            ))
+
                         try:
-                            margin_raw = float(
-                                order_calc_margin(
-                                    order_type_for_margin,
-                                    request.symbol,
-                                    suggested_volume,
-                                    float(request.entry),
-                                )
-                            )
+                            margin_raw = margin_for(suggested_volume)
                         except Exception:
                             margin_raw = math.nan
                         if math.isfinite(margin_raw):
@@ -2786,6 +2825,10 @@ def run_trade_risk_analyze(  # noqa: C901
                                 )
                                 if not margin_impact["margin_sufficient"]:
                                     margin_blocked = True
+                                    fitting_volume = affordable_volume(
+                                        margin_for, suggested_volume, free_margin=float(margin_free),
+                                        step=volume_step, minimum=min_volume,
+                                    )
                                     result["position_sizing_error"] = (
                                         _build_position_sizing_error(
                                             code="insufficient_free_margin",
@@ -2796,9 +2839,14 @@ def run_trade_risk_analyze(  # noqa: C901
                                             remediation=(
                                                 "Reduce the requested risk or free account "
                                                 "margin, then rerun trade_risk_analyze."
+                                                + (
+                                                    f" Free margin covers {fitting_volume:g} lots."
+                                                    if fitting_volume else ""
+                                                )
                                             ),
                                             details={
                                                 "suggested_volume": suggested_volume,
+                                                "affordable_volume": fitting_volume,
                                                 "margin_required": round(margin_raw, 2),
                                                 "margin_free": round(float(margin_free), 2),
                                                 "margin_currency": currency
@@ -3074,6 +3122,34 @@ def _stress_impact_summary(
     return summary
 
 
+def _price_shock_impact(
+    gateway: Any,
+    symbol: str,
+    symbol_info: Any,
+    *,
+    side: str,
+    volume: float,
+    ticks_moved: float,
+    start: float,
+    end: float,
+    opened: Optional[float],
+) -> tuple[float, float, str]:
+    """P&L of a price shock, the average tick value behind it, and that value's role."""
+    gain = ticks_moved if side == "BUY" else -ticks_moved
+    role = "reward" if gain >= 0.0 else "risk"
+    resolve = _resolve_reward_tick_value if role == "reward" else _resolve_risk_tick_value
+    applied = resolve(**{
+        name: validation._safe_float_attr(symbol_info, f"trade_{name}", 0.0)
+        for name in ("tick_value", "tick_value_profit", "tick_value_loss")
+    })
+    per_lot = broker_move_pnl(
+        gateway, symbol, symbol_info, side=side, start=start, end=end, opened=opened,
+    )
+    if per_lot and ticks_moved:
+        applied = abs(per_lot / ticks_moved)
+    return gain * applied * volume, applied, role
+
+
 def run_trade_stress_test(
     request: TradeStressTestRequest,
     *,
@@ -3137,17 +3213,6 @@ def run_trade_stress_test(
         tick_size = validation._safe_float_attr(symbol_info, "trade_tick_size", 0.0)
         if tick_size <= 0.0:
             tick_size = validation._safe_float_attr(symbol_info, "point", 0.0)
-        tick_value = validation._safe_float_attr(symbol_info, "trade_tick_value", 0.0)
-        tick_value_profit = validation._safe_float_attr(
-            symbol_info,
-            "trade_tick_value_profit",
-            tick_value,
-        )
-        tick_value_loss = validation._safe_float_attr(
-            symbol_info,
-            "trade_tick_value_loss",
-            tick_value,
-        )
         if current_price <= 0.0 or volume <= 0.0 or tick_size <= 0.0:
             warnings_out.append(
                 {
@@ -3169,22 +3234,11 @@ def run_trade_stress_test(
                 }
             )
             continue
-        side_sign = 1.0 if side == "BUY" else -1.0
         ticks_moved = price_change / tick_size
-        raw_pnl_sign = side_sign * ticks_moved
-        tick_value_role = "reward" if raw_pnl_sign >= 0.0 else "risk"
-        applied_tick_value = (
-            _resolve_reward_tick_value(
-                tick_value=tick_value,
-                tick_value_profit=tick_value_profit,
-                tick_value_loss=tick_value_loss,
-            )
-            if tick_value_role == "reward"
-            else _resolve_risk_tick_value(
-                tick_value=tick_value,
-                tick_value_loss=tick_value_loss,
-                tick_value_profit=tick_value_profit,
-            )
+        pnl_impact, applied_tick_value, tick_value_role = _price_shock_impact(
+            gateway, symbol, symbol_info, side=side, volume=volume, ticks_moved=ticks_moved,
+            start=current_price, end=shocked_price,
+            opened=positive_quote_value(getattr(position, "price_open", None)),
         )
         if not math.isfinite(applied_tick_value) or applied_tick_value <= 0.0:
             warnings_out.append(
@@ -3195,7 +3249,6 @@ def run_trade_stress_test(
                 }
             )
             continue
-        pnl_impact = raw_pnl_sign * applied_tick_value * volume
         if not math.isfinite(pnl_impact) or not math.isfinite(shocked_price) or shocked_price <= 0:
             warnings_out.append({
                 "ticket": getattr(position, "ticket", None),

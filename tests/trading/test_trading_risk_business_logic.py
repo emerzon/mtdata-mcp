@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -18,7 +19,10 @@ from mtdata.core.trading import trade_risk_analyze as _trade_risk_analyze_tool
 from mtdata.core.trading.orders import _candidate_risk_preview_fields
 from mtdata.core.trading.requests import TradeRiskAnalyzeRequest
 from mtdata.core.trading.safety import evaluate_trade_guardrails
-from mtdata.core.trading.sizing import _floor_volume_steps
+from mtdata.core.trading.sizing import (
+    _floor_volume_steps,
+    compute_kelly_sizing_context,
+)
 from mtdata.core.trading.use_cases import run_trade_risk_analyze
 from mtdata.core.trading.use_cases.risk import (
     _resolve_live_trade_risk_entry,
@@ -188,7 +192,12 @@ def test_trade_risk_analyze_blocks_sizing_and_escalates_critical_margin() -> Non
     assert out["error_code"] == "portfolio_safety_block"
 
 
-def test_trade_risk_analyze_blocks_unfundable_candidate_volume() -> None:
+@pytest.mark.parametrize(("margin_for", "affordable", "advice"), [
+    (lambda volume: 1_000.0 * volume, 0.6, " Free margin covers 0.6 lots."),
+    (lambda volume: 1_000.0, None, ""),  # nothing smaller fits
+    (lambda volume: 1_000.0 if volume == 1.0 else None, None, ""),  # no second answer
+])
+def test_trade_risk_analyze_blocks_unfundable_candidate_volume(margin_for, affordable, advice) -> None:
     mt5 = MagicMock()
     mt5.ORDER_TYPE_BUY = 0
     mt5.account_info.return_value = SimpleNamespace(
@@ -202,7 +211,7 @@ def test_trade_risk_analyze_blocks_unfundable_candidate_volume() -> None:
     mt5.positions_get.return_value = []
     mt5.orders_get.return_value = []
     mt5.symbol_info.return_value = _make_symbol_info()
-    mt5.order_calc_margin.return_value = 1000.0
+    mt5.order_calc_margin.side_effect = lambda action, symbol, volume, price: margin_for(volume)
 
     with _patched_mt5_module(mt5):
         out = trade_risk_analyze(
@@ -227,9 +236,10 @@ def test_trade_risk_analyze_blocks_unfundable_candidate_volume() -> None:
         "message": "The proposed volume requires more margin than the account has available.",
         "remediation": (
             "Reduce the requested risk or free account margin, then rerun "
-            "trade_risk_analyze."
+            f"trade_risk_analyze.{advice}"
         ),
         "suggested_volume": 1.0,
+        **({"affordable_volume": affordable} if affordable else {}),
         "margin_required": 1000.0,
         "margin_free": 600.0,
         "margin_currency": "USD",
@@ -430,6 +440,19 @@ def test_trade_risk_analyze_kelly_honors_nested_max_risk_cap() -> None:
     assert sizing["kelly"]["source"] == "sizing"
     assert sizing["kelly"]["cap_risk_pct"] == 1.0
     assert sizing["kelly"]["effective_risk_pct"] == 1.0
+
+
+@pytest.mark.parametrize(("avg_win", "avg_loss"), [(1.5, 1.2), (2.0, 1.0), (1.0, 0.8), (3.0, 2.5)])
+def test_kelly_risk_never_exceeds_the_growth_optimal_stop_risk(avg_win, avg_loss) -> None:
+    percent, context = compute_kelly_sizing_context(
+        win_rate=0.55, avg_win=avg_win, avg_loss=avg_loss, fraction_multiplier=1.0, max_risk_pct=100.0,
+    )
+    risks = np.linspace(0.0, 0.99 / avg_loss, 200_001)
+    growth = 0.55 * np.log1p(risks * avg_win) + 0.45 * np.log1p(-risks * avg_loss)
+    optimum = 100 * risks[growth.argmax()]
+    # Losses beyond the stop shrink the position in full. Smaller losses do not enlarge it.
+    assert percent == pytest.approx(optimum * min(1.0, avg_loss), abs=0.01)
+    assert context["applied_kelly_fraction"] == pytest.approx(percent / 100)
 
 
 def test_trade_risk_analyze_kelly_no_edge_returns_zero_volume() -> None:

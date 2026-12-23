@@ -949,6 +949,7 @@ def run_trade_place(  # noqa: C901
                 existing_positions=guardrail_positions,
                 existing_pending_orders=guardrail_pending_orders,
                 symbol_info_resolver=mt5_adapter.symbol_info,
+                gateway=mt5_adapter,
             )
             if guardrail_preview.get("blocked"):
                 violations = list(guardrail_preview.get("violations") or [])

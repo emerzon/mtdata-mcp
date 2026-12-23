@@ -15,7 +15,11 @@ from ...shared.schema import normalize_optional_symbol
 from ...utils.coercion import coerce_finite_float
 from ...utils.mt5_enums import account_trade_mode_name
 from . import validation
-from .sizing import _resolve_reward_tick_value, _resolve_risk_tick_value
+from .sizing import (
+    _resolve_reward_tick_value,
+    _resolve_risk_tick_value,
+    move_tick_value,
+)
 
 
 class TradeSafetyPolicy(BaseModel):
@@ -766,7 +770,14 @@ def _estimate_order_risk_currency(
     side: str,
     wrong_side_policy: Literal["reject", "secured", "overrun"] = "reject",
     tick_value_role: Literal["risk", "reward"] = "risk",
+    gateway: Any = None,
+    opened: Optional[float] = None,
 ) -> tuple[Optional[float], Optional[str]]:
+    """Value the distance from a price to its stop, or to its target for ``reward``.
+
+    With a gateway, MT5 prices the move, as in trade_risk_analyze. Otherwise, or if MT5
+    has no answer, the published tick value is used.
+    """
     normalized_stop_loss = _normalize_stop_loss_value(
         stop_loss, symbol_info=symbol_info
     )
@@ -796,6 +807,13 @@ def _estimate_order_risk_currency(
         return None, "tick_value_invalid"
 
     normalized_side = _infer_side_from_order_type(side)
+    # Callers value a target by passing the opposite side, but the position keeps its own.
+    held = {"BUY": "SELL", "SELL": "BUY"}.get(normalized_side) if tick_value_role == "reward" else normalized_side
+    applied_tick_value = move_tick_value(
+        gateway, getattr(symbol_info, "name", None), symbol_info, side=held or "SELL",
+        start=float(entry_price), end=normalized_stop_loss, tick_size=tick_size,
+        quoted=applied_tick_value, opened=opened,
+    )
     if normalized_side == "BUY":
         risk_ticks = price_delta_ticks(float(entry_price), normalized_stop_loss, tick_size)
     else:
@@ -958,6 +976,7 @@ def _total_portfolio_risk_currency(
     existing_positions: Optional[List[Any]],
     existing_pending_orders: Optional[List[Any]],
     symbol_info_resolver: Optional[Callable[[str], Any]],
+    gateway: Any = None,
 ) -> tuple[Optional[float], List[str]]:
     total = 0.0
     issues: List[str] = []
@@ -997,6 +1016,8 @@ def _total_portfolio_risk_currency(
             stop_loss=stop_loss,
             side=side,
             wrong_side_policy="overrun",
+            gateway=gateway,
+            opened=_safe_float_attr(position, "price_open"),
         )
         if risk_currency is None:
             issues.append(f"{symbol}: unable to quantify risk ({risk_error}).")
@@ -1036,6 +1057,7 @@ def _total_portfolio_risk_currency(
             stop_loss=stop_loss,
             side=side,
             wrong_side_policy="reject",
+            gateway=gateway,
         )
         if risk_currency is None:
             issues.append(
@@ -1054,6 +1076,7 @@ def _released_position_risk_currency(
     symbol: str,
     net_side: Optional[str],
     reduce_volume: float,
+    gateway: Any = None,
 ) -> float:
     """Return the quantified risk released by reducing an existing net position."""
     released = 0.0
@@ -1078,6 +1101,8 @@ def _released_position_risk_currency(
             stop_loss=pos_sl,
             side=pos_side,
             wrong_side_policy="overrun",
+            gateway=gateway,
+            opened=_safe_float_attr(position, "price_open"),
         )
         if pos_risk is None or pos_volume <= 0:
             continue
@@ -1102,6 +1127,7 @@ def _evaluate_wallet_risk_limits(
     entry_price: Optional[float],
     stop_loss: Optional[float],
     side: Optional[str],
+    gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
     if not _wallet_limits_active(limits):
         return None
@@ -1137,6 +1163,7 @@ def _evaluate_wallet_risk_limits(
         existing_positions=existing_positions,
         existing_pending_orders=existing_pending_orders,
         symbol_info_resolver=symbol_info_resolver,
+        gateway=gateway,
     )
     if existing_total_risk is None:
         existing_total_risk = 0.0
@@ -1154,6 +1181,7 @@ def _evaluate_wallet_risk_limits(
         stop_loss=float(stop_loss),
         side=normalized_side,
         wrong_side_policy="reject",
+        gateway=gateway,
     )
     if candidate_risk is None:
         return _build_guardrail_block(
@@ -1182,6 +1210,7 @@ def _evaluate_wallet_risk_limits(
             symbol=symbol,
             net_side=net_side,
             reduce_volume=reduce_volume,
+            gateway=gateway,
         )
         flip_risk = 0.0
         if flip_volume > 1e-12:
@@ -1191,6 +1220,7 @@ def _evaluate_wallet_risk_limits(
                 entry_price=float(entry_price),
                 stop_loss=float(stop_loss),
                 side=normalized_side,
+                gateway=gateway,
             )
             if flip_risk_val is None:
                 return _build_guardrail_block(
@@ -1266,8 +1296,12 @@ def evaluate_trade_guardrails(
     enforce_safety_policy: bool = True,
     enforce_account_risk: bool = True,
     enforce_wallet_risk: bool = True,
+    gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
-    """Evaluate configured guardrails against an order request."""
+    """Evaluate configured guardrails against an order request.
+
+    With a ``gateway``, wallet risk is priced by MT5 instead of by tick values.
+    """
     config = _guardrail_snapshot(config)
     if not _guardrails_active(config):
         return None
@@ -1372,6 +1406,7 @@ def evaluate_trade_guardrails(
             entry_price=entry_price,
             stop_loss=stop_loss,
             side=normalized_side,
+            gateway=gateway,
         )
         if wallet_result is not None:
             return wallet_result
@@ -1393,6 +1428,7 @@ def preview_trade_guardrails(
     existing_pending_orders: Optional[List[Any]] = None,
     symbol_info: Any = None,
     symbol_info_resolver: Optional[Callable[[str], Any]] = None,
+    gateway: Any = None,
 ) -> Dict[str, Any]:
     """Produce a dry-run friendly preview of guardrail checks."""
     config = _guardrail_snapshot(config)
@@ -1442,6 +1478,7 @@ def preview_trade_guardrails(
         symbol_info_resolver=symbol_info_resolver,
         enforce_account_risk=True,
         enforce_wallet_risk=wallet_risk_ready,
+        gateway=gateway,
     )
     checks_not_performed: List[str] = []
     if wallet_risk_active and not wallet_risk_ready:

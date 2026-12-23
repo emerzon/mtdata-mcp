@@ -89,7 +89,8 @@ class KellySizing(BaseModel):
         gt=0.0,
         description=(
             "Average stake-normalized losing return magnitude (R-multiple), not "
-            "account-currency PnL from trade_journal_analyze."
+            "account-currency PnL from trade_journal_analyze. Losses that average "
+            "more than 1R, the loss at the stop, reduce the risk in proportion."
         ),
     )
     fraction_multiplier: TradeAmount = Field(0.5, ge=0.0, description="Multiplier applied to raw Kelly.")

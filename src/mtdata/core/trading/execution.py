@@ -250,6 +250,7 @@ def _evaluate_position_modify_guardrails(
         symbol_info=symbol_info,
         symbol_info_resolver=mt5.symbol_info,
         enforce_safety_policy=False,
+        gateway=mt5,
     )
     if guardrail_block is not None:
         guardrail_block["position_ticket"] = resolved_ticket
@@ -1023,6 +1024,7 @@ def _modify_pending_order(  # noqa: C901
                         ),
                         symbol_info=symbol_info,
                         symbol_info_resolver=mt5.symbol_info,
+                        gateway=mt5,
                     )
                 else:
                     guardrail_block = evaluate_trade_guardrails(
