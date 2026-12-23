@@ -755,10 +755,10 @@ row per underwater observation.
 mtdata-cli forecast_volatility_estimate EURUSD --horizon 12 --method ewma
 
 # Barrier probability
-mtdata-cli forecast_barrier_prob EURUSD --horizon 12 --method hmm_mc --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}'
+mtdata-cli forecast_barrier_prob EURUSD --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}'
 
 # Optimize TP/SL
-mtdata-cli forecast_barrier_optimize EURUSD --horizon 12 --grid-style volatility --objective edge
+mtdata-cli forecast_barrier_optimize EURUSD --horizon 12
 ```
 
 ### Pre-Trade Snapshot & Session Context

@@ -346,12 +346,14 @@ Size positions inversely to volatility:
 
 ### Barrier Optimization
 
-Use volatility-scaled barriers instead of fixed percentages:
+The barrier optimizer scales its search range to volatility by default:
 
 ```bash
-# Let the optimizer scale barriers to current volatility
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --grid-style volatility --params "vol_window=250"
+mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12
 ```
+
+It uses recent bars and the time of day. See
+[BARRIER_FUNCTIONS.md](../BARRIER_FUNCTIONS.md#override-drift-and-volatility) to change that.
 
 ---
 

@@ -635,7 +635,7 @@ How many random price paths to generate. More simulations = more stable results 
 **Guidelines:**
 - Quick checks: 1,000
 - Normal use: 2,000-5,000
-- Publication/final decisions: 10,000+
+- Final decisions, or comparing many TP/SL pairs: 10,000+ (the barrier tools’ default)
 
 ---
 
@@ -647,7 +647,7 @@ Random number generator seed. Set this for reproducible results.
 ---
 
 ### Drift (μ)
-The expected average return per period. In GBM simulations, drift represents the trend component.
+The expected average return per period. In GBM simulations, drift represents the trend component. Barrier tools report it as `price_drift` (growth of the average price) and `mu` (average log return).
 
 ---
 
@@ -695,6 +695,7 @@ How to generate the TP/SL combinations to test:
 
 | Style | Description | Use When |
 |-------|-------------|----------|
+| `auto` (default) | `fixed` if you give a range, otherwise `volatility` | Almost always |
 | `fixed` | Regular grid from min to max | You know the range to search |
 | `volatility` | Scales barriers to current volatility | Adaptive to market conditions |
 | `ratio` | Varies risk/reward ratios | You want specific RR profiles |

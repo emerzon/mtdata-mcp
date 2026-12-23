@@ -285,7 +285,7 @@ If the broker uses a suffix, rerun the command with the exact symbol shown by `s
 **Solutions:**
 1. Reduce data size: `--limit 500` instead of `--limit 5000`
 2. Use faster methods: `theta` instead of `chronos2`
-3. Reduce simulation count: `--params "n_sims=1000"` instead of 5000
+3. Reduce simulation count: `--params "n_sims=2000"` instead of the barrier tools’ 10,000
 
 ### Memory Error
 
@@ -406,11 +406,11 @@ On Windows, a pre-built wheel is available. On Linux, you may need build tools (
 
 ### Optuna Not Available
 
-**Symptom:** `forecast_tune_optuna` fails with import error.
+**Symptom:** `forecast_tune_optuna` fails with import error, or `sampler=cmaes` asks for `cmaes`.
 
 **Solution:**
 ```bash
-pip install optuna
+pip install optuna cmaes
 ```
 
 ### Neural Forecast Models Unavailable

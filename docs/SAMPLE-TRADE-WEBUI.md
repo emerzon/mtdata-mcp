@@ -82,7 +82,7 @@ Read three probabilities:
 - hit neither before time runs out
 
 That is enough for the beginner path. Searching a full grid with
-`forecast_barrier_optimize` (HMM paths, refine, Kelly) belongs in
+`forecast_barrier_optimize` (refine, Kelly, constraints) belongs in
 [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md).
 
 ---

@@ -133,13 +133,13 @@ mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --met
 Barrier probabilities (TP/SL odds within the horizon):
 
 ```bash
-mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --method hmm_mc --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}' --params "n_sims=5000 seed=7" --json
+mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}' --params "seed=7" --json
 ```
 
 Barrier optimization (search a TP/SL grid):
 
 ```bash
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --method hmm_mc --mode pct --grid-style volatility --search-profile medium --params "n_sims=5000 seed=7" --json
+mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params "seed=7" --json
 ```
 
 Interpretation shortcuts:

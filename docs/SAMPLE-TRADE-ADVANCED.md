@@ -111,19 +111,21 @@ mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method fourier_o
 
 ## 5) Barrier Analytics (MC + Closed‑Form)
 
-5.1 Optimize TP/SL grid with HMM MC paths
+5.1 Optimize the TP/SL grid
 
 ```bash
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --method hmm_mc --mode pct --grid-style volatility --detail compact --params "n_sims=5000 seed=7 refine=true refine_radius=0.35 tp_min=0.25 tp_max=1.5 tp_steps=7 sl_min=0.25 sl_max=2.5 sl_steps=9" --top-k 5 --json
+mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --detail compact --params "seed=7 refine=true refine_radius=0.35" --top-k 5 --json
 ```
 
+- The search range scales to how far the price usually moves over the horizon. To set it
+  yourself, add `tp_min`, `tp_max`, `sl_min` and `sl_max` to `--params`.
 - Choose a combo by objective (edge/kelly/ev/ev_cond/ev_per_bar/prob_resolve/profit_factor/min_loss_prob/utility) subject to constraints:
   - Use `min_prob_win`, `max_prob_no_hit`, and `max_median_time` (bars) to enforce hit-rate and timing limits.
 
 5.2 TP/SL odds for the chosen combo
 
 ```bash
-mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --method hmm_mc --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.4,"stop_loss":0.8}' --params "n_sims=5000 seed=7" --json
+mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.4,"stop_loss":0.8}' --params "seed=7" --json
 ```
 
 5.3 Closed‑form GBM sanity check (fast)

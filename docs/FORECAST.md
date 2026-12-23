@@ -366,7 +366,7 @@ mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols --horizon 12 --metr
 | `--storage` | (none) | DB URL for persistence (e.g., `sqlite:///study.db`); URL credentials are redacted from results and shell-batch logs |
 | `--seed` | 42 | Random seed |
 
-*Requires: `pip install optuna`*
+*Requires: `pip install optuna`, plus `cmaes` for `--sampler cmaes`*
 
 ### Configuration Search (`forecast_optimize_hints`)
 
