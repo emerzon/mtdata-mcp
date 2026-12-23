@@ -402,17 +402,20 @@ class ARIMAMethod(ETSArimaMethod):
             q = int(params.get('q', 1))
             order = (p, d, q)
 
+        # A season of one bar is no season, which statsmodels only accepts as zero.
+        season = int(seasonality or 0)
+        season = season if season > 1 else 0
         if params.get('seasonal_order') is not None:
             seasonal_order = tuple(int(v) for v in params.get('seasonal_order'))
         else:
             P = int(params.get('P', 0))
             D = int(params.get('D', 0))
             Q = int(params.get('Q', 0))
-            seasonal_order = (P, D, Q, int(seasonality or 0))
-            if seasonal and seasonality > 1 and P == 0 and D == 0 and Q == 0:
-                seasonal_order = (0, 1, 1, int(seasonality))
-        if seasonal and seasonality > 1 and seasonal_order == (0, 0, 0, 0):
-            seasonal_order = (0, 1, 1, int(seasonality))
+            seasonal_order = (P, D, Q, season)
+            if seasonal and season and P == 0 and D == 0 and Q == 0:
+                seasonal_order = (0, 1, 1, season)
+        if seasonal and season and seasonal_order == (0, 0, 0, 0):
+            seasonal_order = (0, 1, 1, season)
              
         trend = params.get('trend', 'c')
         ci_alpha = kwargs.get('ci_alpha', params.get('alpha', 0.05))

@@ -475,3 +475,13 @@ def test_arima_conf_int_errors_are_reported_in_metadata(monkeypatch):
 def test_legacy_wrappers_removed(name):
     with pytest.raises(AttributeError):
         getattr(ea, name)
+
+
+@pytest.mark.parametrize("method", [ea.ARIMAMethod, ea.SARIMAMethod])
+@pytest.mark.parametrize("seasonality", [1, 0, None])
+def test_a_season_of_one_bar_means_no_season(method, seasonality):
+    # statsmodels refuses a period of one, so "no season" must reach it as zero.
+    series = pd.Series(np.cumsum(np.random.default_rng(0).normal(size=60)))
+    result = method().forecast(series, horizon=2, seasonality=seasonality, params={})
+    assert result.params_used["seasonal_order"] == (0, 0, 0, 0)
+    assert np.isfinite(result.forecast).all()
