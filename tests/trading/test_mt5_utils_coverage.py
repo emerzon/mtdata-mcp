@@ -772,6 +772,26 @@ class TestResolveBrokerSymbolName:
 
         assert resolve_broker_symbol_name("qqq") == "QQQ"
 
+    def test_an_exact_name_does_not_load_the_list_of_all_symbols(self):
+        listed = MagicMock(return_value=[types.SimpleNamespace(name="EURUSD")])
+        gateway = types.SimpleNamespace(
+            symbol_info=lambda name: types.SimpleNamespace(name=name) if name == "EURUSD" else None,
+            symbols_get=listed,
+        )
+
+        assert resolve_broker_symbol_name("EURUSD", gateway=gateway) == "EURUSD"
+        listed.assert_not_called()
+        assert resolve_broker_symbol_name("eur/usd", gateway=gateway) == "EURUSD"
+        listed.assert_called_once()
+
+    def test_a_failing_exact_lookup_falls_back_to_the_list(self):
+        gateway = types.SimpleNamespace(
+            symbol_info=MagicMock(side_effect=RuntimeError("terminal is busy")),
+            symbols_get=lambda: [types.SimpleNamespace(name="EURUSD")],
+        )
+
+        assert resolve_broker_symbol_name("eur/usd", gateway=gateway) == "EURUSD"
+
     def test_preserves_ambiguous_compact_name(self):
         _mt5_mock.symbols_get.return_value = [
             types.SimpleNamespace(name="BRK.B"),

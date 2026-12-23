@@ -145,8 +145,7 @@ def test_support_resistance_resolves_alias_for_quote_history_and_precision():
             return [SimpleNamespace(name="EURUSD")]
 
         def symbol_info(self, symbol):
-            calls.append(("info", symbol))
-            return SimpleNamespace(digits=5)
+            return SimpleNamespace(name=symbol, digits=5) if symbol == "EURUSD" else None
 
         def symbol_info_tick(self, symbol):
             calls.append(("tick", symbol))

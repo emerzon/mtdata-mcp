@@ -12,7 +12,7 @@ import os
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
 from types import SimpleNamespace
@@ -1670,10 +1670,15 @@ def ensure_mt5_connection_or_raise(*, service: Optional[MT5Service] = None) -> N
 
 
 def resolve_broker_symbol_name(symbol: str, *, gateway: Any = None) -> str:
+    """Find the broker's spelling of a symbol, such as EURUSD for eur/usd."""
     query = str(symbol or "").strip()
     if not query:
         return query
     symbol_source = gateway if gateway is not None else mt5
+    # An exact name doesn't need the list of all symbols, which takes about 0.1 s to read.
+    with suppress(Exception):
+        if symbol_source.symbol_info(query).name == query:
+            return query
     try:
         names = [
             str(getattr(info, "name", "") or "").strip()

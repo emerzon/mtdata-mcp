@@ -44,7 +44,8 @@ def test_status_preserves_terminal_spelling_without_symbol_discovery(monkeypatch
     queries = []
 
     def info(symbol):
-        queries.append(symbol)
+        if symbol not in queries:
+            queries.append(symbol)
         return SimpleNamespace(name=symbol, trade_mode=4) if symbol in {"EURUSDm", "US500.cash"} else None
 
     gateway = SimpleNamespace(
