@@ -47,7 +47,7 @@ def test_market_data_hotpath_benchmark_smoke() -> None:
     assert candle_shaping["implementation"] == "columnar_single_time_pass"
     assert candle_shaping["rows"] == 8
     assert candle_shaping["payload_sha256"] == (
-        "06d8ac49363becc86122fe6cf9c47fe677193b2a3f89d0a4772a2dc28383f3e9"
+        "6bac250e25e6dcea3b5bf0e27f71a00b45378444647dd44dd2c194aacbd779f0"
     )
 
     assert quote_resolution["symbols"] == 3

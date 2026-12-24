@@ -157,11 +157,7 @@ def _candle_shaping_benchmark(
         implementation = "columnar_single_time_pass"
 
         def shape() -> dict[str, Any]:
-            frame = candles._build_rates_df(
-                rates.copy(),
-                False,
-                format_time=False,
-            )
+            frame = candles._build_rates_df(rates.copy())
             candles._format_candle_times(
                 frame,
                 headers,
