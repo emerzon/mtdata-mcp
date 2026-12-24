@@ -268,6 +268,8 @@ def pytest_runtest_setup(item):
     """Start every test with the ``_mt5_stub`` of its own file, or else with one that is not connected."""
     sys.modules["MetaTrader5"] = getattr(getattr(item, "module", None), "_mt5_stub", _DEFAULT_MT5_STUB)
     if "mtdata.utils.mt5" in sys.modules:
+        # monkeypatch puts back what it has read from the adapter: functions of the terminal of an earlier test.
+        vars(sys.modules["mtdata.utils.mt5"].mt5_adapter).clear()
         sys.modules["mtdata.utils.mt5"].clear_mt5_timestamp_mode_cache()
         # Waiting for a quote takes real time. Only the made-up terminal, which has its own time, sends new ones.
         sys.modules["mtdata.utils.mt5"]._QUOTE_WATCH_SECONDS = 0.0
