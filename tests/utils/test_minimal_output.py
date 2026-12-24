@@ -61,10 +61,10 @@ def test_full_precision_writes_every_digit_everywhere():
 
 
 def test_a_p_value_that_was_rounded_to_zero_is_not_called_zero():
-    text = text_of({"p_value": 0.0, "tests": [{"adjusted_p_value": 0.0, "top_value": 0.0}]})
+    text = text_of({"p_value": 0.0, "tests": [{"adjusted_p_value": 0.0, "top_value": 0.0, "raw": {"p_value": 0.0}}]})
 
     assert "p_value: <1e-6" in text
-    assert "<1e-6,0" in text
+    assert "<1e-6,0,p_value=<1e-6" in text
 
 
 @pytest.mark.parametrize("value", [
@@ -88,18 +88,23 @@ def test_nested_values_in_a_table_show_where_they_end():
         "match": {"window": {"kind": "minutes", "value": 5}, "baseline": {"kind": "minutes", "value": 60}},
         "legs": [{"side": "buy", "lots": 0.1}, {"side": "sell"}],
         "ci": [None, 0.31],
-        "code": {"id": "0700"},
     }]
 
     header, row = text_of({"rows": rows}).splitlines()
 
-    assert header == "rows[1]{match,legs,ci,code}:"
+    assert header == "rows[1]{match,legs,ci}:"
     assert next(csv.reader(io.StringIO(row.strip()))) == [
         "window={kind=minutes; value=5}; baseline={kind=minutes; value=60}",
         "{side=buy; lots=0.1}|{side=sell}",
         "null|0.31",
-        "id=0700",
     ]
+
+
+@pytest.mark.parametrize("value", ["0700", "null", "a; b=c", "x|y", "{open", "[1]", 'say "no"', " padded "])
+def test_texts_within_a_cell_can_be_told_from_values_and_from_the_next_field(value):
+    row = text_of({"rows": [{"leg": {"id": value, "lots": 1}, "side": "long"}]}).splitlines()[1]
+
+    assert json.loads(row.strip().removesuffix(",long")) == f"id={json.dumps(value)}; lots=1"
 
 
 def test_columns_do_not_depend_on_the_order_of_the_rows():

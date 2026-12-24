@@ -499,7 +499,8 @@ same fields under the same names. Only this is different:
 - **Strings** are quoted as in JSON if they contain a comma, colon, pipe, quote,
   or line break, or if they look like a number, `true`, `false`, or `null`.
 - **Nested values in a table** are written as `low=1.07; high=1.08`, lists as
-  `a|b`, and braces show where a deeper level ends.
+  `a|b`, and braces show where a deeper level ends. A string that contains one
+  of these separators is quoted there, too.
 - **Key order** follows payload insertion order and is not a public
   stability guarantee.
 

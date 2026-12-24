@@ -10,6 +10,7 @@ from .formatting import format_number
 
 _INDENT = "  "
 _NEEDS_QUOTES = re.compile(r'^\s|\s$|[,:"|\x00-\x1f]')
+_NEEDS_QUOTES_WITHIN_A_CELL = re.compile(r'^\s|\s$|[;=|{}\[\]"]')
 # Texts that a reader would take for a number, a flag or a missing value.
 _LOOKS_LIKE_A_VALUE = re.compile(r"|true|false|null|[-+]?\d+(\.\d+)?([eE][-+]?\d+)?")
 _P_VALUE = re.compile(r"(^|[._])[pq]_value")
@@ -70,27 +71,27 @@ def _columns(rows: list[dict[str, Any]]) -> list[str]:
 
 def _cell(value: Any, column: str, full: bool) -> str:
     if isinstance(value, (dict, list, tuple)):
-        text = _nested(value, full)
+        text = _nested(value, column, full)
         return json.dumps(text, ensure_ascii=False) if _NEEDS_QUOTES.search(text) else text
     return _scalar(value, column, full)
 
 
-def _nested(value: Any, full: bool, *, inside: str = "") -> str:
+def _nested(value: Any, name: str, full: bool, *, inside: str = "") -> str:
     """A dict or list within a table: name=value; name=value and a|b, with brackets where they are nested again."""
     if isinstance(value, dict):
         text = "; ".join(
-            f"{key}={_nested(item, full, inside='{')}" for key, item in value.items() if not _is_blank(item)
+            f"{key}={_nested(item, key, full, inside='{')}" for key, item in value.items() if not _is_blank(item)
         )
         return f"{{{text}}}" if inside else text
     if isinstance(value, (list, tuple)):
-        text = "|".join(_nested(item, full, inside="[") for item in value)
+        text = "|".join(_nested(item, name, full, inside="[") for item in value)
         return f"[{text}]" if inside == "[" else text
-    return format_number(value, full=full)
+    return _scalar(value, name, full, _NEEDS_QUOTES_WITHIN_A_CELL)
 
 
-def _scalar(value: Any, name: Optional[str], full: bool) -> str:
+def _scalar(value: Any, name: Optional[str], full: bool, needs_quotes: re.Pattern[str] = _NEEDS_QUOTES) -> str:
     if isinstance(value, str):
-        if _NEEDS_QUOTES.search(value) or _LOOKS_LIKE_A_VALUE.fullmatch(value):
+        if needs_quotes.search(value) or _LOOKS_LIKE_A_VALUE.fullmatch(value):
             return json.dumps(value, ensure_ascii=False)
         return value
     if value == 0 and name and not full and _P_VALUE.search(name):
