@@ -71,7 +71,7 @@ def validate_classic_detector_config(cfg: ClassicDetectorConfig) -> List[str]:
             problems.append(f"{name} must be a number above 0, got {value}")
     if not problems and 2 * cfg.tolerance_atr >= cfg.swing_atr:
         problems.append(
-            f"tolerance_atr must be less than half of swing_atr ({cfg.swing_atr}), got {cfg.tolerance_atr}"
+            f"tolerance_atr must be less than half of swing_atr ({cfg.swing_atr:g}), got {cfg.tolerance_atr:g}"
         )
     for name in ("max_consolidation_bars", "breakout_lookback_bars", "max_pattern_span_bars", "max_pattern_age_bars"):
         if getattr(cfg, name) < 1:
