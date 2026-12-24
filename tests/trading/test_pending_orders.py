@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.trading._broker import Broker, codes, place, preview
+from tests.trading._broker import Broker, codes, modify, place, preview
 
 ORDERS = {
     "BUY_LIMIT": {"price": 1.095, "stop_loss": 1.09, "take_profit": 1.12},
@@ -115,6 +115,31 @@ def test_only_expirations_that_the_symbol_allows_are_sent(monkeypatch, allowed, 
     else:
         assert done["error_code"] == "expiration_not_allowed" and "It allows" in done["remediation"]
     assert ("order_ends_today" in codes(done)) is (allowed == 2 and expiration is None)
+
+
+@pytest.mark.parametrize("zone", ["America/Chicago", "Asia/Tokyo"])
+def test_a_broker_that_ends_orders_with_a_date_gets_the_date_as_written(monkeypatch, zone):
+    """The end of the day in Chicago is the next morning at the broker, so the order lasted for another day."""
+    from mtdata.bootstrap.settings import mt5_config
+
+    broker = Broker().add(expiration_mode=8).install(monkeypatch)
+    monkeypatch.setattr(mt5_config, "client_tz_name", zone)
+    answer = place(**WAITING, expiration="2026-12-31")
+    assert answer["expiration_broker_time"] == "2026-12-31T23:59:59+02:00"
+    assert answer["expiration_resolved_utc"] == "2026-12-31T21:59:59Z"
+    ends = broker.sent[0]["expiration"]
+    assert modify(answer["order"], price=1.091)["success"] is True
+    assert (broker.sent[1]["type_time"], broker.sent[1]["expiration"]) == (broker.ORDER_TIME_SPECIFIED_DAY, ends)
+
+
+def test_a_day_that_is_over_at_the_broker_is_refused(monkeypatch):
+    from mtdata.bootstrap.settings import mt5_config
+
+    broker = Broker("2026-12-22 23:00").add(expiration_mode=8).install(monkeypatch)
+    monkeypatch.setattr(mt5_config, "client_tz_name", "America/Chicago")
+    answer = place(**WAITING, expiration="today")
+    assert answer["error_code"] == "invalid_pending_expiration" and "already ended on the clock of the broker" in answer["error"]
+    assert not broker.sent
 
 
 def test_an_assumed_clock_is_named_with_both_times(monkeypatch):

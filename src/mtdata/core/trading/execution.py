@@ -1058,7 +1058,8 @@ def _modify_pending_order(  # noqa: C901
                 current_expiration = getattr(order, "time_expiration", None)
                 if current_type_time is not None:
                     request["type_time"] = current_type_time
-                    if current_type_time == mt5.ORDER_TIME_SPECIFIED and current_expiration:
+                    dated = (mt5.ORDER_TIME_SPECIFIED, validation._safe_int_attr(mt5, "ORDER_TIME_SPECIFIED_DAY", 3))
+                    if current_type_time in dated and current_expiration:
                         request["expiration"] = int(current_expiration)
 
             if dry_run:

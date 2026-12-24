@@ -337,6 +337,12 @@ def read_expiration(expiration: Optional[ExpirationValue]) -> Optional[PendingEx
     return _ends_at(_epoch_of(moment, expiration=expiration), expiration, kind="date")
 
 
+def end_of_broker_day(epoch: int) -> int:
+    """The end of the same date on the broker's clock, for orders that a broker ends with a date and not at a time."""
+    day = datetime.fromtimestamp(epoch, _client_zone())
+    return int(day.replace(tzinfo=_broker_calendar_timezone(day)).timestamp())
+
+
 def _ends_at(epoch: int, expiration: object, kind: str = "time") -> PendingExpiration:
     return PendingExpiration(kind, _validate_pending_expiration_timestamp(epoch, expiration=expiration))
 

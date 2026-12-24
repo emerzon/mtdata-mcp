@@ -772,6 +772,11 @@ def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expirati
         plan.warn("order_ends_today", f"The broker keeps orders for {plan.symbol} only until the end of the trading day.")
     if kind == "date" and "time" in kinds:
         kind = "time"
+    elif kind == "date" and "date" in kinds:
+        ends = time.end_of_broker_day(ends)
+        if ends <= broker_now_epoch():
+            plan.refuse("invalid_pending_expiration", "This day has already ended on the clock of the broker.", "Give a later date.")
+            return
     if kind not in kinds:
         names = {"gtc": "GTC", "day": "DAY", "time": "a date with a time", "date": "a date"}
         plan.refuse(
