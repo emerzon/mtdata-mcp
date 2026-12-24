@@ -561,87 +561,6 @@ class TestFinvizTools:
         assert result["meta"]["tool"] == "finviz_futures"
         assert "request" not in result["meta"]
 
-    @patch("mtdata.core.finviz.fundamentals.get_stock_fundamentals")
-    def test_finviz_fundamentals_rejects_non_equity_symbols_upfront(self, mock_get_fundamentals):
-        from mtdata.core.finviz import finviz_fundamentals
-
-        raw = getattr(finviz_fundamentals, "__wrapped__", finviz_fundamentals)
-        result = raw("BTCUSD")
-
-        mock_get_fundamentals.assert_not_called()
-        assert result["error"] == (
-            "BTCUSD is not a Finviz-supported equity ticker. "
-            "finviz_fundamentals only supports US equities."
-        )
-        assert result["success"] is False
-        assert result["error_code"] == "finviz_unsupported_symbol"
-        assert result["operation"] == "finviz_fundamentals"
-        assert result["details"] == {
-            "symbol": "BTCUSD",
-            "tool": "finviz_fundamentals",
-        }
-        assert "US equity ticker" in result["remediation"]
-        assert "news" in result["related_tools"]
-        assert isinstance(result.get("request_id"), str)
-
-    def test_finviz_equity_symbol_normalization_strips_mt5_suffixes(self):
-        from mtdata.core.finviz.common import _normalize_equity_symbol
-
-        for raw_symbol, finviz_symbol in (
-            ("AAPL.NAS", "AAPL"),
-            ("MSFT.O", "MSFT"),
-            ("NVDA.TQ", "NVDA"),
-        ):
-            symbol, error = _normalize_equity_symbol(
-                raw_symbol,
-                tool_name="finviz_fundamentals",
-            )
-            assert error is None
-            assert symbol == finviz_symbol
-
-        symbol, error = _normalize_equity_symbol(
-            "BRK.B",
-            tool_name="finviz_fundamentals",
-        )
-        assert error is None
-        assert symbol == "BRK-B"
-
-    @patch("mtdata.core.finviz.fundamentals.get_stock_fundamentals")
-    def test_finviz_fundamentals_strips_mt5_equity_suffix(self, mock_get_fundamentals):
-        from mtdata.core.finviz import finviz_fundamentals
-
-        mock_get_fundamentals.return_value = {
-            "success": True,
-            "symbol": "AAPL",
-            "fundamentals": {"Company": "Apple Inc."},
-        }
-
-        raw = getattr(finviz_fundamentals, "__wrapped__", finviz_fundamentals)
-        result = raw("AAPL.NAS")
-
-        mock_get_fundamentals.assert_called_once_with("AAPL")
-        assert result["symbol"] == "AAPL"
-        assert result["requested_symbol"] == "AAPL.NAS"
-        assert result["finviz_ticker"] == "AAPL"
-
-    @patch("mtdata.core.finviz.news.get_stock_news")
-    def test_finviz_news_rejects_non_equity_symbols_upfront(self, mock_get_news):
-        from mtdata.core.finviz import finviz_news
-
-        raw = getattr(finviz_news, "__wrapped__", finviz_news)
-        result = raw("BTCUSD", limit=5, page=1)
-
-        mock_get_news.assert_not_called()
-        assert result["error"] == (
-            "BTCUSD is not a Finviz-supported equity ticker. "
-            "finviz_news only supports US equities."
-        )
-        assert result["success"] is False
-        assert result["error_code"] == "finviz_unsupported_symbol"
-        assert result["operation"] == "finviz_news"
-        assert result["details"] == {"symbol": "BTCUSD", "tool": "finviz_news"}
-        assert isinstance(result.get("request_id"), str)
-
     @patch("mtdata.core.finviz.news.get_stock_news")
     def test_finviz_news_rejects_zero_limit(self, mock_get_news):
         from mtdata.core.finviz import finviz_news
@@ -677,42 +596,6 @@ class TestFinvizTools:
         assert result["is_realtime"] is False
         assert "does not guarantee real-time" in result["freshness_note"]
         assert result["items"][0]["url"] == "https://example.com/story"
-
-    @patch("mtdata.core.finviz.fundamentals.get_stock_fundamentals")
-    def test_finviz_fundamentals_requires_symbol(self, mock_get_fundamentals):
-        from mtdata.core.finviz import finviz_fundamentals
-
-        raw = getattr(finviz_fundamentals, "__wrapped__", finviz_fundamentals)
-        result = raw("")
-
-        mock_get_fundamentals.assert_not_called()
-        assert result["success"] is False
-        assert result["error"] == "finviz_fundamentals requires a symbol."
-        assert result["error_code"] == "finviz_symbol_required"
-        assert result["operation"] == "finviz_fundamentals"
-        assert result["details"] == {"tool": "finviz_fundamentals"}
-        assert isinstance(result.get("request_id"), str)
-
-    @patch("mtdata.core.finviz.fundamentals.get_stock_fundamentals")
-    @patch("mtdata.core.finviz.common._normalize_equity_symbol", return_value=(None, None))
-    def test_finviz_fundamentals_handles_degenerate_symbol_normalization(
-        self,
-        mock_normalize,
-        mock_get_fundamentals,
-    ):
-        from mtdata.core.finviz import finviz_fundamentals
-
-        raw = getattr(finviz_fundamentals, "__wrapped__", finviz_fundamentals)
-        result = raw("AAPL")
-
-        mock_normalize.assert_called_once_with(
-            "AAPL",
-            tool_name="finviz_fundamentals",
-        )
-        mock_get_fundamentals.assert_not_called()
-        assert result["success"] is False
-        assert result["error_code"] == "finviz_symbol_invalid"
-        assert result["operation"] == "finviz_fundamentals"
 
     @patch("mtdata.core.finviz.insider.get_insider_activity")
     def test_finviz_insider_activity_rejects_invalid_detail(self, mock_get_activity):

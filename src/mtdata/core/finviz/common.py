@@ -71,14 +71,12 @@ def _validate_positive_finviz_limit(
     )
 
 
-def _normalize_equity_symbol(symbol: str, *, tool_name: str) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
-    symbol_norm = normalize_equity_provider_symbol(symbol)
-    if not symbol_norm:
+def _require_equity_symbol(symbol: str, *, tool_name: str) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Return the US ticker for a symbol of the broker, or the error to answer with."""
+    ticker = normalize_equity_provider_symbol(symbol)
+    if not ticker:
         return None, _finviz_error_payload(
-            f"{tool_name} requires a symbol.",
-            code="finviz_symbol_required",
-            operation=tool_name,
-            details={"tool": tool_name},
+            "A US ticker is needed, for example AAPL.", code="finviz_symbol_required", operation=tool_name
         )
     venue = non_us_venue_suffix(symbol)
     if venue is not None:
@@ -92,35 +90,14 @@ def _normalize_equity_symbol(symbol: str, *, tool_name: str) -> tuple[Optional[s
                 "before the suffix alone can belong to another company."
             ),
         )
-    if looks_like_non_equity_symbol(symbol_norm):
+    if looks_like_non_equity_symbol(ticker):
         return None, _finviz_error_payload(
-            (
-                f"{symbol_norm} is not a Finviz-supported equity ticker. "
-                f"{tool_name} only supports US equities."
-            ),
+            f"{ticker} is not a US share, and Finviz has company pages for US shares only.",
             code="finviz_unsupported_symbol",
             operation=tool_name,
-            details={"symbol": symbol_norm, "tool": tool_name},
+            details={"symbol": ticker},
         )
-    return symbol_norm, None
-
-
-def _require_equity_symbol(
-    symbol: str,
-    *,
-    tool_name: str,
-) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
-    symbol_norm, error = _normalize_equity_symbol(symbol, tool_name=tool_name)
-    if error is not None:
-        return None, error
-    if symbol_norm is None:
-        return None, _finviz_error_payload(
-            f"{tool_name} could not normalize symbol.",
-            code="finviz_symbol_invalid",
-            operation=tool_name,
-            details={"tool": tool_name},
-        )
-    return symbol_norm, None
+    return ticker, None
 
 
 def _attach_finviz_symbol_identity(

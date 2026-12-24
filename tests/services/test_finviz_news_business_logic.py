@@ -18,16 +18,6 @@ def _unwrap(fn):
     return fn
 
 
-def test_finviz_news_rejects_pair_style_symbol_before_service_call() -> None:
-    raw = _unwrap(finviz_news)
-    with patch("mtdata.core.finviz.news.get_stock_news") as mock_news:
-        out = raw(symbol="BTCUSD", limit=5, page=1)
-
-    assert "error" in out
-    assert "not a Finviz-supported equity ticker" in out["error"]
-    mock_news.assert_not_called()
-
-
 def test_finviz_news_logs_finish_event_for_success(caplog) -> None:
     raw = _unwrap(finviz_news)
 

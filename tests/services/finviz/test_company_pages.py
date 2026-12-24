@@ -65,8 +65,13 @@ def test_the_other_parts_of_the_page(site):
     )  # fmt: skip
 
 
+both_tools = pytest.mark.parametrize(
+    "tool, arguments", [(equity_profile, {}), (news, {"view": "ticker", "source": "finviz"})]
+)
+
+
 @pytest.mark.parametrize("symbol", ["TSCO.L", "ba.l", "RR.L", "MC.PA", "SAN.PA", "SAP.DE", "SHOP.TO", "7203_T.L-24"])
-@pytest.mark.parametrize("tool, arguments", [(equity_profile, {}), (news, {"view": "ticker", "source": "finviz"})])
+@both_tools
 def test_a_share_listed_abroad_is_not_answered_with_a_us_company(site, tool, arguments, symbol):
     result = tool.__wrapped__(symbol=symbol, **arguments)
     assert result["success"] is False
@@ -75,7 +80,26 @@ def test_a_share_listed_abroad_is_not_answered_with_a_us_company(site, tool, arg
     assert site.requests == []
 
 
-@pytest.mark.parametrize("symbol, ticker", [("AAPL.NAS", "AAPL"), ("AAPL.NAS-24", "AAPL"), ("BRK.B", "BRK-B"), ("F.NYSE", "F")])
+@pytest.mark.parametrize("symbol", ["BTCUSD", "EURUSD", "BTC/USD", "NASDAQ:AAPL"])
+@both_tools
+def test_a_symbol_that_is_no_share_is_refused_before_a_request(site, tool, arguments, symbol):
+    result = tool.__wrapped__(symbol=symbol, **arguments)
+    assert result["error"] == f"{symbol} is not a US share, and Finviz has company pages for US shares only."
+    assert (result["error_code"], result["details"]) == ("finviz_unsupported_symbol", {"symbol": symbol})
+    assert result["operation"] == tool.__name__
+    assert "news" in result["related_tools"]
+    assert site.requests == []
+
+
+def test_a_profile_needs_a_symbol(site):
+    result = equity_profile.__wrapped__(symbol=" ")
+    assert (result["error"], result["error_code"]) == ("A US ticker is needed, for example AAPL.", "finviz_symbol_required")
+
+
+@pytest.mark.parametrize(
+    "symbol, ticker",
+    [("AAPL.NAS", "AAPL"), ("AAPL.NAS-24", "AAPL"), ("MSFT.O", "MSFT"), ("NVDA.TQ", "NVDA"), ("BRK.B", "BRK-B"), ("F.NYSE", "F")],
+)
 def test_us_suffixes_of_a_broker_are_understood(site, symbol, ticker):
     site.pages["/quote.ashx"] = company_page()
     result = equity_profile.__wrapped__(symbol=symbol)
