@@ -17,32 +17,11 @@ from mtdata.core.data.use_cases import (
     _attach_forming_indicator_warning,
     _attach_latest_candle_quote_freshness,
     _compact_tick_row,
-    _disclose_in_progress_end_clamp,
     run_data_fetch_candles,
     run_data_fetch_ticks,
 )
 from mtdata.utils import symbol as symbol_utils
 from mtdata.utils.mt5 import MT5ConnectionError
-
-
-def test_disclose_in_progress_end_clamp_echoes_effective_end():
-    query = {"mode": "range", "end": "2026-08-28", "resolved_end": "2026-08-28T23:59:59.999999Z"}
-    now = datetime(2026, 8, 28, 4, 15, tzinfo=timezone.utc)
-
-    _disclose_in_progress_end_clamp(query, "2026-08-28", now=now)
-
-    assert query["effective_end"] == "2026-08-28T04:15:00Z"
-    assert query["end_clamped_to"] == "now"
-    assert query["end"] == "2026-08-28"
-
-
-def test_disclose_in_progress_end_clamp_skips_elapsed_days():
-    query = {"mode": "range", "end": "2026-08-27"}
-    now = datetime(2026, 8, 28, 4, 15, tzinfo=timezone.utc)
-
-    _disclose_in_progress_end_clamp(query, "2026-08-27", now=now)
-
-    assert "effective_end" not in query
 
 
 def test_run_data_fetch_candles_logs_finish_event(caplog):
@@ -483,8 +462,8 @@ def test_data_fetch_candles_schema_documents_ohlcv():
 def test_data_fetch_candles_schema_documents_inclusive_date_bounds():
     schema = DataFetchCandlesRequest.model_json_schema()
 
-    assert "00:00:00 UTC" in schema["properties"]["start"]["description"]
-    assert "23:59:59.999999 UTC" in schema["properties"]["end"]["description"]
+    assert "begins at midnight" in schema["properties"]["start"]["description"]
+    assert "is included as a whole" in schema["properties"]["end"]["description"]
 
 
 def test_run_data_fetch_candles_compact_omits_default_metadata():
@@ -2717,47 +2696,6 @@ def test_data_fetch_ticks_reports_invalid_start_before_future_end() -> None:
     ]
     assert "ISO 8601" in result["remediation"]
     gateway.ensure_connection.assert_not_called()
-    fetch_ticks_impl.assert_not_called()
-
-
-@pytest.mark.parametrize("start", ["2026-01-01T00:00:00Z", None])
-def test_run_data_fetch_ticks_rejects_future_end_before_provider_call(start) -> None:
-    called = False
-
-    def fetch_ticks_impl(**_kwargs):
-        nonlocal called
-        called = True
-        return {"success": True, "data": []}
-
-    result = run_data_fetch_ticks(
-        DataFetchTicksRequest(
-            symbol="EURUSD",
-            start=start,
-            end="2099-01-01T01:00:00Z",
-        ),
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_ticks_impl=fetch_ticks_impl,
-    )
-
-    assert result["success"] is False
-    assert result["error_code"] == "future_date_range"
-    assert "end datetime" in result["error"]
-    assert called is False
-
-
-@pytest.mark.parametrize("end", ["tomorrow", "next year"])
-def test_run_data_fetch_ticks_rejects_natural_language_future_end(end) -> None:
-    fetch_ticks_impl = MagicMock(return_value={"success": True, "data": []})
-
-    result = run_data_fetch_ticks(
-        DataFetchTicksRequest(symbol="EURUSD", end=end),
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_ticks_impl=fetch_ticks_impl,
-    )
-
-    assert result["success"] is False
-    assert result["error_code"] == "future_date_range"
-    assert result["details"]["end"] == end
     fetch_ticks_impl.assert_not_called()
 
 

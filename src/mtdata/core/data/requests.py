@@ -404,18 +404,17 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
     start: Optional[str] = Field(
         None,
         description=(
-            "Inclusive range start parsed by dateparser. An ISO date-only value "
-            "selects broker-session calendar periods for D1/W1/MN1 and resolves "
-            "to 00:00:00 UTC for intraday timeframes."
+            "Start of the period. A day, week, month or year, such as 2026-12-04, last week or "
+            "November 2026, begins at midnight: of the broker for D1/W1/MN1, otherwise UTC. "
+            "A time or a distance such as 2 days ago is that exact moment."
         ),
     )
     end: Optional[str] = Field(
         None,
         description=(
-            "Inclusive range end parsed by dateparser. An ISO date-only value "
-            "selects broker-session calendar periods for D1/W1/MN1 and resolves "
-            "to 23:59:59.999999 UTC for intraday timeframes; a value with a time "
-            "is treated as that exact instant and returns only bars closed by it."
+            "End of the period. A day, week, month or year is included as a whole, or until now "
+            "if it is not over. A time or a distance such as 2 days ago is that exact moment, and "
+            "only bars that closed by then are returned."
         ),
     )
     selection: Optional[Literal["first_n", "last_n"]] = Field(

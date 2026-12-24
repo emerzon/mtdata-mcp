@@ -2867,8 +2867,8 @@ class TestResolveParamKwargs:
     @pytest.mark.parametrize(
         ("name", "expected"),
         [
-            ("start", "broker-session calendar periods"),
-            ("end", "broker-local calendar-period boundary"),
+            ("start", "of the broker for D1/W1/MN1, otherwise UTC"),
+            ("end", "until now if it is not over"),
             ("limit", "the latest 20 by default"),
         ],
     )

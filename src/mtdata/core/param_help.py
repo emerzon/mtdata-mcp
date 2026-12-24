@@ -51,13 +51,13 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "returns the oldest. Omit for last_n."
     ),
     ("data_fetch_ticks", "start"): (
-        "Inclusive range start (dateparser). Date-only and calendar phrases "
-        "are UTC midnight, not the broker D1 session open: 2026-08-14 begins "
-        "at 2026-08-14T00:00:00Z."
+        "Inclusive range start (dateparser). Days, weeks, months and years begin at "
+        "UTC midnight, not at the broker D1 session open: 2026-08-14 begins at "
+        "2026-08-14T00:00:00Z."
     ),
     ("data_fetch_ticks", "end"): (
-        "Inclusive range end (dateparser). Date-only and calendar phrases are "
-        "UTC end-of-day, not the broker session close."
+        "Inclusive range end (dateparser). Days, weeks, months and years are included as a "
+        "whole, until UTC midnight and not until the broker session close, or until now."
     ),
     ("market_ticker", "price_field"): (
         "Omit for the default bid/ask/spread quote snapshot; set bid, ask, mid, "
@@ -147,16 +147,14 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "indicators need before the first candle come on top."
     ),
     ("data_fetch_candles", "start"): (
-        "Inclusive range start. A timestamp start keeps bars whose open is at "
-        "or after start. Intraday date-only and calendar phrases use UTC. "
-        "For D1/W1/MN1 they select broker-session calendar periods and resolve "
-        "from broker-local midnight. Adding --limit retains the first N bars."
+        "Start of the period. A day, week, month or year (2026-12-04, \"last week\", \"November 2026\") "
+        "begins at midnight: of the broker for D1/W1/MN1, otherwise UTC. A time or a distance "
+        "such as \"2 days ago\" is that exact moment, and the first bar opened then or later."
     ),
     ("data_fetch_candles", "end"): (
-        "Inclusive range end. A timestamp end keeps bars whose close is at or "
-        "before end (end_filter=bar_close). Intraday date-only and calendar "
-        "phrases end in UTC; for D1/W1/MN1 they end at the broker-local "
-        "calendar-period boundary."
+        "End of the period. A day, week, month or year is included as a whole, or until now if it is "
+        "not over. A time or a distance such as \"2 days ago\" is that exact moment, and the last bar "
+        "closed by then."
     ),
     ("data_fetch_candles", "include_incomplete"): (
         "Include the latest forming candle; defaults to false. Compact responses "

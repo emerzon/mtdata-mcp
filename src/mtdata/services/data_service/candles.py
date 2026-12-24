@@ -126,6 +126,7 @@ from ...utils.utils import (
     _normalize_ohlcv_arg,
     _parse_start_datetime,
     _utc_epoch_seconds,
+    names_a_period,
 )
 from .errors import (
     _build_no_data_error_with_context,
@@ -134,7 +135,6 @@ from .errors import (
 )
 from .query import (
     _candle_query_applied,
-    _is_calendar_query_bound,
     _parse_fetch_datetime_arg,
     bar_completion_cutoff,
 )
@@ -556,7 +556,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             return None, (
                 f"{name} datetime {text} is before MT5's supported history boundary (1970-01-01T00:00:00Z)."
             )
-    if first is not None and timeframe in {"W1", "MN1"} and _is_calendar_query_bound(start_datetime):
+    if first is not None and timeframe in {"W1", "MN1"} and names_a_period(start_datetime):
         # The week or month that contains the first day opened before it.
         first = max(first - timedelta(seconds=seconds_per_bar), _MT5_HISTORY_QUERY_MIN)
     expected_end_ts = _utc_epoch_seconds(last)
@@ -885,7 +885,7 @@ def _trim_df_to_target(
         first, _ = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
         if first is None:
             out = out.iloc[:0]
-        elif timeframe in CALENDAR_TIMEFRAMES and _is_calendar_query_bound(start_datetime):
+        elif timeframe in CALENDAR_TIMEFRAMES and names_a_period(start_datetime):
             # MT5 stamps these bars at broker midnight. One that is still open on the first day belongs to the period.
             out = out.iloc[closed_bar_count(out["__epoch"], timeframe, _utc_epoch_seconds(first)):]
         else:
@@ -899,7 +899,7 @@ def _bars_until(
     df: pd.DataFrame, end_epoch: float, timeframe: Optional[str], end: Optional[str], *, include_forming: bool = False,
 ) -> pd.DataFrame:
     """Keep the bars that closed by an instant. A date as the end includes every bar that opened on it."""
-    if timeframe and not include_forming and not _is_calendar_query_bound(end):
+    if timeframe and not include_forming and not names_a_period(end):
         return df.iloc[:closed_bar_count(df["__epoch"], str(timeframe), end_epoch)]
     return df.loc[df["__epoch"] <= end_epoch]
 
@@ -2114,7 +2114,7 @@ def fetch_candles(  # noqa: C901
         ends = _parse_fetch_datetime_arg(end_datetime, end_bound=True, timeframe=timeframe)[0] if end_datetime else None
         ends_at = math.inf if ends is None else _utc_epoch_seconds(ends)
         past_partial_bar = (
-            include_incomplete and not include_forming and not _is_calendar_query_bound(end_datetime)
+            include_incomplete and not include_forming and not names_a_period(end_datetime)
             and last_opens[-1] < ends_at < bar_close_epoch(last_opens[-1], timeframe)
         )
         live_bar_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)

@@ -1,12 +1,14 @@
 import math
 import re
-from datetime import datetime, timedelta, timezone
+from calendar import monthrange
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import dateparser
 import numpy as np
 import pandas as pd
+from dateparser.date import DateDataParser
 
 from .coercion import coerce_cli_scalar
 from .time import as_utc, lies_in_the_future, present
@@ -355,140 +357,124 @@ def _parse_iana_timezone_datetime(value: str) -> Optional[datetime]:
     return parsed
 
 
-def _calendar_period_bounds(
-    value: str,
-    *,
-    now: Optional[datetime] = None,
-    calendar_timezone: Any = timezone.utc,
-) -> Optional[tuple[datetime, datetime, str]]:
-    """Resolve supported natural-language calendar periods to inclusive bounds."""
-    text = " ".join(str(value or "").strip().lower().split())
-    if not text:
-        return None
-    current = now or present()
-    current_date = current.astimezone(calendar_timezone or timezone.utc).date()
-    period_start = None
-    kind = "day"
-    if text in {"today", "yesterday", "tomorrow"}:
-        offset = {"yesterday": -1, "today": 0, "tomorrow": 1}[text]
-        period_start = datetime.combine(
-            current_date + timedelta(days=offset),
-            datetime.min.time(),
-        )
-    elif text in {"last week", "this week", "next week"}:
-        offset_weeks = {"last week": -1, "this week": 0, "next week": 1}[text]
-        monday = current_date - timedelta(days=current_date.weekday())
-        period_start = datetime.combine(
-            monday + timedelta(weeks=offset_weeks),
-            datetime.min.time(),
-        )
-        kind = "week"
-    elif text in {"last month", "this month", "next month"}:
-        month_offset = {"last month": -1, "this month": 0, "next month": 1}[text]
-        month_index = current_date.year * 12 + current_date.month - 1 + month_offset
-        year, zero_based_month = divmod(month_index, 12)
-        period_start = datetime(year, zero_based_month + 1, 1)
-        kind = "month"
-    elif text in {"last year", "this year", "next year"}:
-        year_offset = {"last year": -1, "this year": 0, "next year": 1}[text]
-        period_start = datetime(current_date.year + year_offset, 1, 1)
-        kind = "year"
-    else:
-        parts = text.split()
-        weekdays = {
-            "monday": 0,
-            "tuesday": 1,
-            "wednesday": 2,
-            "thursday": 3,
-            "friday": 4,
-            "saturday": 5,
-            "sunday": 6,
-        }
-        if len(parts) != 2 or parts[0] not in {"last", "next"} or parts[1] not in weekdays:
-            return None
-        target_weekday = weekdays[parts[1]]
-        if parts[0] == "next":
-            days = (target_weekday - current_date.weekday()) % 7 or 7
-        else:
-            days = -((current_date.weekday() - target_weekday) % 7 or 7)
-        period_start = datetime.combine(
-            current_date + timedelta(days=days),
-            datetime.min.time(),
-        )
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+# dateparser takes these names for moments. The number tells how many periods they are away from the present one.
+_NAMED_PERIODS = {"yesterday": ("day", -1), "today": ("day", 0), "tomorrow": ("day", 1)} | {
+    f"{word} {kind}": (kind, step)
+    for word, step in (("last", -1), ("this", 0), ("next", 1))
+    for kind in ("week", "month", "year")
+}
+
+
+def _days_of_period(day: date, kind: str) -> tuple[date, date]:
+    """Return the first and the last day of the week, month or year that holds a day."""
     if kind == "week":
-        period_end_exclusive = period_start + timedelta(weeks=1)
-    elif kind == "month":
-        next_month_index = period_start.year * 12 + period_start.month
-        next_year, next_zero_based_month = divmod(next_month_index, 12)
-        period_end_exclusive = datetime(next_year, next_zero_based_month + 1, 1)
-    elif kind == "year":
-        period_end_exclusive = datetime(period_start.year + 1, 1, 1)
-    else:
-        period_end_exclusive = period_start + timedelta(days=1)
-    return period_start, period_end_exclusive - timedelta(microseconds=1), kind
+        monday = day - timedelta(days=day.weekday())
+        return monday, monday + timedelta(days=6)
+    if kind == "month":
+        return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+    if kind == "year":
+        return day.replace(month=1, day=1), day.replace(month=12, day=31)
+    return day, day
 
 
-def _is_calendar_period_expression(value: Optional[str]) -> bool:
-    return bool(value and _calendar_period_bounds(str(value)) is not None)
+def _named_period(name: str, today: date) -> Optional[tuple[date, date, str]]:
+    """Return the days and the kind of a period such as yesterday, last week and next friday."""
+    if name in _NAMED_PERIODS:
+        kind, step = _NAMED_PERIODS[name]
+        first, last = _days_of_period(today, kind)
+        if step:
+            first, last = _days_of_period(first - timedelta(days=1) if step < 0 else last + timedelta(days=1), kind)
+        return first, last, kind
+    which, _, weekday = name.partition(" ")
+    if which in ("last", "next") and weekday in _WEEKDAYS:
+        days = (_WEEKDAYS.index(weekday) - today.weekday()) % 7
+        day = today + timedelta(days=days - 7 if which == "last" else days or 7)
+        return day, day, "day"
+    return None
 
 
-def _parse_start_datetime(value: str) -> Optional[datetime]:
-    """Parse a date/time string, including IANA zone names, into naive UTC."""
-    if not value:
-        return None
-    text = str(value).strip()
-    calendar_period = _calendar_period_bounds(text)
-    if calendar_period is not None:
-        return calendar_period[0]
-    named_timezone_datetime = _parse_iana_timezone_datetime(text)
-    if named_timezone_datetime is not None:
-        return named_timezone_datetime
+def _read_moment(text: str, now: datetime) -> tuple[Optional[datetime], Optional[str]]:
+    """Read a text as a moment. If it only names a day, month or year, return which of them as well."""
+    zoned = _parse_iana_timezone_datetime(text)
+    if zoned is not None:
+        return zoned, None
     # ISO-shaped values are an automation contract, not natural language.
     # Validate their calendar token before dateparser can reinterpret an
     # impossible month as a day (for example, 2026-13-01 -> 2026-01-13).
     if re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", text):
-        try:
-            datetime.fromisoformat(text[:10])
-        except ValueError:
-            return None
         normalized_iso = re.sub(r"\s+UTC$", "+00:00", text, flags=re.IGNORECASE)
         if normalized_iso.endswith(("Z", "z")):
             normalized_iso = normalized_iso[:-1] + "+00:00"
         try:
-            dt = datetime.fromisoformat(normalized_iso)
+            datetime.fromisoformat(text[:10])
+            moment = datetime.fromisoformat(normalized_iso)
         except ValueError:
-            return None
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-        return dt
-    dt = dateparser.parse(
-        value,
-        settings={
-            'RETURN_AS_TIMEZONE_AWARE': True,
-            'TIMEZONE': 'UTC',
-            'TO_TIMEZONE': 'UTC',
-            'PREFER_DAY_OF_MONTH': 'first',
-            'RELATIVE_BASE': present().replace(tzinfo=None),
-        },
-    )
-    if not dt:
-        return None
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
+            return None, None
+        return as_utc(moment).replace(tzinfo=None), "day" if len(text) == 10 else None
+    settings: Dict[str, Any] = {
+        "RETURN_AS_TIMEZONE_AWARE": True,
+        "TIMEZONE": "UTC",
+        "TO_TIMEZONE": "UTC",
+        "PREFER_DAY_OF_MONTH": "first",
+        "RELATIVE_BASE": now,
+        "RETURN_TIME_AS_PERIOD": True,
+    }
+    if re.match(r"\d{1,2}\.\d{1,2}\.\d", text):
+        settings["DATE_ORDER"] = "DMY"  # Whoever writes dots puts the day first.
+    found = DateDataParser(settings=settings).get_date_data(text)
+    if found.date_obj is None:
+        return None, None
+    moment = found.date_obj.replace(tzinfo=None)
+    # A distance such as "2 days ago" counts as a day, too, but keeps the time of day.
+    is_whole = found.period in ("day", "month", "year") and moment.time() == time.min
+    return moment, found.period if is_whole else None
 
 
-def _parse_end_datetime(value: str) -> Optional[datetime]:
-    """Parse an inclusive range end, expanding calendar periods to their end."""
-    calendar_period = _calendar_period_bounds(value)
-    if calendar_period is not None:
-        return calendar_period[1]
-    parsed = _parse_start_datetime(value)
-    if parsed is None:
+def _read_date(value: Any, now: datetime) -> Optional[tuple[datetime, datetime, Optional[str]]]:
+    """Read a text as its first moment, its last one, and the kind of period that it names.
+
+    A time of day or a distance from ``now`` is a single moment without a kind. ``now`` is the naive present time on
+    the calendar whose days count.
+    """
+    text = " ".join(str(value or "").split())
+    if not text:
         return None
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(value).strip()):
-        return parsed + timedelta(days=1) - timedelta(microseconds=1)
-    return parsed
+    named = _named_period(text.lower(), now.date())
+    if named is None:
+        moment, kind = _read_moment(text, now)
+        if moment is None or kind is None:
+            return None if moment is None else (moment, moment, None)
+        named = (*_days_of_period(moment.date(), kind), kind)
+    return datetime.combine(named[0], time.min), datetime.combine(named[1], time.max), named[2]
+
+
+def _calendar_period_bounds(
+    value: Any,
+    *,
+    now: Optional[datetime] = None,
+    calendar_timezone: Any = timezone.utc,
+) -> Optional[tuple[datetime, datetime, str]]:
+    """Return the inclusive bounds of a day, week, month or year that a text names, and which of them it is."""
+    found = _read_date(value, (now or present()).astimezone(calendar_timezone or timezone.utc).replace(tzinfo=None))
+    return None if found is None or found[2] is None else found
+
+
+def _parse_start_datetime(value: Any, *, now: Optional[datetime] = None) -> Optional[datetime]:
+    """Parse a date/time string, including IANA zone names, into naive UTC. A period stands for its first moment."""
+    found = _read_date(value, as_utc(now or present()).replace(tzinfo=None))
+    return None if found is None else found[0]
+
+
+def _parse_end_datetime(value: Any, *, now: Optional[datetime] = None) -> Optional[datetime]:
+    """Parse an inclusive range end into naive UTC. A period stands for its last moment."""
+    found = _read_date(value, as_utc(now or present()).replace(tzinfo=None))
+    return None if found is None else found[1]
+
+
+def names_a_period(value: Any) -> bool:
+    """Tell whether a text names a whole day, week, month or year, not a moment."""
+    return _calendar_period_bounds(value) is not None
 
 
 def _is_in_progress_calendar_day_end(
@@ -512,8 +498,12 @@ def validate_historical_range(
     end: Optional[str],
     *,
     now: Optional[datetime] = None,
+    until_now: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Return a stable validation error for invalid or future-only history bounds."""
+    """Return a stable validation error for invalid or future-only history bounds.
+
+    With ``until_now``, the caller reads a period that is not over yet until now, so its end may lie in the future.
+    """
     start_dt = _parse_start_datetime(start) if start else None
     end_dt = _parse_end_datetime(end) if end else None
     invalid_fields = []
@@ -576,7 +566,7 @@ def validate_historical_range(
             },
             "remediation": "Choose a start datetime at or before the current time.",
         }
-    if end_dt is not None and lies_in_the_future(end_dt, now=now_utc):
+    if end_dt is not None and not until_now and lies_in_the_future(end_dt, now=now_utc):
         if not _is_in_progress_calendar_day_end(end, end_dt, now_naive):
             return {
                 "success": False,

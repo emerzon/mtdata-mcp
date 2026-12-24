@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -15,8 +16,6 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...services.data_service.errors import attach_empty_range_weekend_context
 from ...services.data_service.query import (
-    _is_calendar_query_bound,
-    _is_iso_date_only,
     freeze_candle_bound,
 )
 from ...shared.constants import MAX_HISTORY_BARS
@@ -56,13 +55,14 @@ from ...utils.time import (
     format_datetime_utc,
     format_epoch_utc,
     lies_in_the_future,
+    parse_iso_utc,
     present,
 )
 from ...utils.utils import (
     _iana_timezone_datetime_issue,
-    _is_in_progress_calendar_day_end,
     _parse_end_datetime,
     _parse_start_datetime,
+    names_a_period,
     validate_historical_range,
 )
 from ..mt5_gateway import mt5_connection_error
@@ -77,6 +77,8 @@ from .requests import (
 from .wait_events import run_wait_event_loop
 
 logger = logging.getLogger(__name__)
+
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 _TICK_DETAIL_FORMATS = {
     "compact": "rows",
@@ -192,7 +194,7 @@ def _historical_range_error(
     *,
     operation: str,
 ) -> Optional[Dict[str, Any]]:
-    issue = validate_historical_range(request.start, request.end)
+    issue = validate_historical_range(request.start, request.end, until_now=True)
     if issue is None:
         return None
     details: Dict[str, Any] = {
@@ -370,7 +372,7 @@ def _run_data_fetch_candles_impl(
         query_applied = result.get("query_applied")
         if not isinstance(query_applied, dict):
             query_applied = {}
-        _disclose_in_progress_end_clamp(query_applied, bounds.end, now=bounds.snapshot)
+        _disclose_cut_end(query_applied, now=bounds.snapshot)
         if query_applied:
             result["query_applied"] = query_applied
         _annotate_empty_candle_result(result, request=request)
@@ -1030,27 +1032,12 @@ def _attach_indicator_explanations(result: Dict[str, Any]) -> None:
         result["indicator_explanations"] = explanations
 
 
-def _disclose_in_progress_end_clamp(
-    query_applied: Dict[str, Any],
-    end: Optional[str],
-    *,
-    now: Optional[datetime] = None,
-) -> None:
-    """Echo when a date-only current-day --end is clamped to now."""
-    if end in (None, "") or not isinstance(query_applied, dict):
-        return
-    parsed = _parse_end_datetime(str(end))
-    if parsed is None:
-        return
-    now_utc = now or broker_now()
-    now_naive = now_utc.astimezone(timezone.utc).replace(tzinfo=None)
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    if not _is_in_progress_calendar_day_end(str(end), parsed, now_naive):
-        return
-    query_applied["effective_end"] = format_datetime_utc(now_utc)
-    query_applied["end_clamped_to"] = "now"
-    query_applied.setdefault("end", str(end))
+def _disclose_cut_end(query_applied: Dict[str, Any], *, now: datetime) -> None:
+    """Tell that a period that is not over yet was read until now."""
+    end = query_applied.get("resolved_end")
+    if end and parse_iso_utc(end) > now:
+        query_applied["effective_end"] = format_datetime_utc(now)
+        query_applied["end_clamped_to"] = "now"
 
 
 def _selects_from_start(request: DataFetchCandlesRequest) -> bool:
@@ -1198,10 +1185,10 @@ def _decode_candle_cursor(
             continue
         if not raw or not isinstance(value, str):
             raise ValueError(f"cursor has an invalid {key}")
-        if _is_calendar_query_bound(raw):
-            if not _is_iso_date_only(value) or (_is_iso_date_only(raw) and raw != value):
+        if names_a_period(raw):
+            is_date = _ISO_DATE.fullmatch(value) and names_a_period(value)
+            if not is_date or (_ISO_DATE.fullmatch(raw) and raw != value):
                 raise ValueError(f"cursor has an invalid {key}")
-            datetime.strptime(value, "%Y-%m-%d")
         else:
             instant = _cursor_instant(value, key)
             if (key == "frozen_start" and instant > resume) or (key == "frozen_end" and instant < resume):
@@ -2032,10 +2019,8 @@ def _freeze_tick_bound(value: Any, *, end: bool) -> Optional[str]:
     if parsed is None:
         return None
     if end:
-        # A current-day label extends beyond the observations available now.
-        # New events must not shift reverse offsets between requests.
-        if parsed > now and _is_in_progress_calendar_day_end(text, parsed, now):
-            parsed = now
+        # New ticks must not shift the pages of a period that is not over yet.
+        parsed = min(parsed, now)
     return format_datetime_utc(parsed, timespec="microseconds")
 
 
@@ -2323,14 +2308,7 @@ def _normalize_tick_query_error(
         error_code = "future_date_range"
         remediation = "Use a start timestamp at or before the current time."
     elif "no tick data" in normalized:
-        if _tick_request_is_future_only(request):
-            error_code = "future_date_range"
-            message = (
-                f"start datetime {request.start or request.end} is in the future; "
-                "no historical tick data is available for future dates."
-            )
-            remediation = "Use a start and end timestamp at or before the current time."
-        elif "was selected" in normalized:
+        if "was selected" in normalized:
             error_code = "data_fetch_ticks_not_ready"
             remediation = (
                 "Ensure the symbol is selected and the broker is streaming ticks, "
@@ -2392,36 +2370,6 @@ def _normalize_tick_query_error(
         remediation=remediation,
         related_tools=["symbols_list"] if error_code == "symbol_not_found" else None,
     )
-
-
-def _future_bound(request: Any) -> Optional[tuple[str, str]]:
-    now_utc = broker_now()
-    now_naive = now_utc.replace(tzinfo=None)
-    for field in ("start", "end"):
-        value = getattr(request, field, None)
-        if value in (None, ""):
-            continue
-        parsed = (
-            _parse_start_datetime(str(value))
-            if field == "start"
-            else _parse_end_datetime(str(value))
-        )
-        if parsed is None:
-            continue
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-        if parsed <= now_naive:
-            continue
-        if field == "end" and _is_in_progress_calendar_day_end(
-            str(value), parsed, now_naive
-        ):
-            continue
-        return field, str(value)
-    return None
-
-
-def _tick_request_is_future_only(request: DataFetchTicksRequest) -> bool:
-    return _future_bound(request) is not None
 
 
 def _attach_tick_pagination(

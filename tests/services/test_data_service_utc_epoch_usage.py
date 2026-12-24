@@ -270,13 +270,8 @@ def test_natural_week_and_month_bounds_use_broker_calendar() -> None:
     broker_tz = ZoneInfo("Europe/Nicosia")
     fixed_now = datetime(2026, 8, 13, 12, tzinfo=timezone.utc)
 
-    class FixedDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return fixed_now.replace(tzinfo=None) if tz is None else fixed_now.astimezone(tz)
-
     with (
-        patch.object(data_service_query, "datetime", FixedDateTime),
+        patch("time.time", return_value=fixed_now.timestamp()),
         patch.object(data_service.candles.mt5_config, "get_server_tz", return_value=broker_tz),
     ):
         week_start, week_error = data_service.candles._parse_fetch_datetime_arg(

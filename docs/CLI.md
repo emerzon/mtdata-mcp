@@ -343,36 +343,40 @@ those that are not viable.
 
 Commands accepting `--start` and `--end` parse flexible date strings:
 ```bash
-# Relative dates
-mtdata-cli data_fetch_candles EURUSD --start "2 days ago" --end "now"
-mtdata-cli data_fetch_candles EURUSD --start "1 week ago"
+# A day, week, month, or year
+mtdata-cli data_fetch_candles EURUSD --start yesterday --end yesterday
+mtdata-cli data_fetch_candles EURUSD --start "last month" --end "last month"
+mtdata-cli data_fetch_candles EURUSD --start 2025-12-01 --end 2025-12-31
 
-# Absolute dates
-mtdata-cli data_fetch_candles EURUSD --start "2025-12-01" --end "2025-12-31"
+# From a moment until now
+mtdata-cli data_fetch_candles EURUSD --start "2 days ago"
 ```
 
-For intraday candle ranges, bounds are inclusive and resolved in UTC. An ISO
-date-only value and natural calendar days such as `today`, `yesterday`, or
-`last Friday` span the full UTC day: `--start` resolves to 00:00:00 and `--end`
-to 23:59:59.999999. Week phrases span Monday through Sunday. `this month`,
-`last month`, and `next month` span calendar months; `this year`, `last year`,
-and `next year` span calendar years. For D1/W1/MN1, those same calendar labels
-select broker session periods instead: their resolved bounds use broker-local
-midnight and may therefore fall on the previous UTC date. Relative durations
-such as `2 days ago` remain exact instants. Include an explicit time
-and timezone when automation needs an exact instant, using either an ISO offset
+**Whole periods.** A text that names a day, week, month, or year stands for all
+of it. `2026-12-04`, `Dec 4`, `12/04/2026`, `04.12.2026`, `2026.12.04`,
+`friday`, `yesterday`, `last week`, `November 2026`, `this month`, and `2026`
+all work. `--start` is the first moment of the period and `--end` the last one,
+so `--start "Dec 3" --end "Dec 4"` contains both days. Weeks run from Monday to
+Sunday. Slashes put the month first and dots the day.
+
+Days begin at midnight UTC. For D1/W1/MN1 candles they begin at midnight of the
+broker, which can still be the previous date in UTC.
+
+**Exact moments.** A time (`2026-12-04 14:30`) and a distance (`2 days ago`)
+mean that moment. Scripts should add a timezone, either an ISO offset
 (`2026-08-03T09:30-04:00`) or an IANA name
-(`2026-08-03 09:30 America/New_York`). Ambiguous or nonexistent daylight-saving
-local times are rejected; use an ISO offset to choose a specific instant.
+(`2026-08-03 09:30 America/New_York`). Local times that daylight saving skips
+or repeats are rejected; an ISO offset says which one you mean. Only candles
+that had closed by an exact end are returned. With `--end now`,
+`--include-incomplete true` adds the candle that is forming.
+
+**Periods that are not over.** Candles and ticks of `this week` or of a date
+range that ends tomorrow are read until now. Candle answers then have
+`end_clamped_to: now` and `effective_end` in `query_applied`. Other commands
+accept today as the end, but no later date. A start in the future is an error.
+
 Candle responses name the resolved instants in `query_applied`, full ones also
 the bound modes.
-A date-only `--end` for the current UTC day is allowed (it has not fully
-elapsed yet); `query_applied.effective_end` then records the clamp to now, and
-`end_clamped_to` is `now`.
-For an exact timestamp end, only candles whose close is at or before that
-instant are returned; completed OHLC values from an overlapping bar are never
-included early. Calendar-period ends retain their date/session-label behavior.
-With `--end now`, `--include-incomplete true` adds the candle that is forming.
 D1/W1/MN1 date-only bounds need the clock of the broker, from `MT5_SERVER_TZ`
 (or a non-zero `MT5_TIME_OFFSET_MINUTES`) or from the stored bars; they do not
 silently assume UTC.
@@ -382,19 +386,18 @@ example or remediation, and exit `2`. Each supplied bound is parsed before
 range-order and future-end checks, so an invalid `--start` is not masked by a
 future `--end`.
 
-Tick `--start`/`--end` date-only values and calendar phrases such as `today`
-always resolve in UTC, not the broker D1 session: `--start 2026-08-14` begins
-at `2026-08-14T00:00:00Z` and `--end 2026-08-14` includes through UTC
-end-of-day. Pass an explicit timestamp when the window must match a broker
-session open.
-With `--start`, you get all candles of the period, up to 300. That is enough for
-yesterday in M5, last week in H1, or last year in D1. If there are more, the
-answer starts with the dates that it covers. Repeat the command with
-`--cursor` and the value of `pagination.next_cursor` to get the next ones, or
-pass a larger `--limit`. `--selection last_n` starts at the end of the period
-instead, and its cursor leads back in time. Every page keeps its rows in
-ascending time order. Without `--start`, you get the latest 20 candles, or the
-last 20 before `--end`.
+For ticks, days always begin at midnight UTC: `--start 2026-08-14` begins at
+`2026-08-14T00:00:00Z`, and `--end 2026-08-14` includes the day until midnight.
+Pass an explicit timestamp when the window must match a broker session open.
+
+**How many candles.** With `--start`, you get all candles of the period, up to
+300. That is enough for yesterday in M5, last week in H1, or last year in D1. If
+there are more, the answer starts with the dates that it covers. Repeat the
+command with `--cursor` and the value of `pagination.next_cursor` to get the
+next ones, or pass a larger `--limit`. `--selection last_n` starts at the end of
+the period instead, and its cursor leads back in time. Every page keeps its rows
+in ascending time order. Without `--start`, you get the latest 20 candles, or
+the last 20 before `--end`.
 
 ---
 

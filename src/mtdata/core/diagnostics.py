@@ -19,7 +19,6 @@ from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..forecast.common import annualization_context
 from ..services.data_service.query import (
-    _is_calendar_query_bound,
     _parse_candle_calendar_bound,
     bar_completion_cutoff,
 )
@@ -47,7 +46,7 @@ from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # no
 from ..utils.stationarity import stationarity_result
 from ..utils.statistics import centered_observations
 from ..utils.time import bar_close_epoch, format_datetime_utc
-from ..utils.utils import _parse_end_datetime
+from ..utils.utils import _parse_end_datetime, names_a_period
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 
@@ -100,7 +99,7 @@ def _fetch_diagnostic_bars(
             },
         )
     if anchor > now:
-        if not _is_calendar_query_bound(as_of) or anchor.date() != now.date():
+        if not names_a_period(as_of) or anchor.date() != now.date():
             return pd.DataFrame(), "as_of cannot be in the future."
         anchor = now
     completion_epoch = bar_completion_cutoff(as_of, anchor).timestamp()
