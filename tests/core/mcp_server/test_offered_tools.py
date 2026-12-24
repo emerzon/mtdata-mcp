@@ -114,6 +114,12 @@ def test_a_search_shows_the_best_and_says_when_nothing_fits():
     assert nothing["tools"] == [] and nothing["note"].startswith("No tool fits this search.")
 
 
+@pytest.mark.parametrize("blank", ["", "  ", None])
+def test_a_blank_search_counts_as_not_given(blank):
+    assert find_tools(search=blank or "") == find_tools()
+    assert call("tools_list", search=blank).content == call("tools_list").content
+
+
 def test_without_a_question_all_tools_are_listed_by_category():
     rows = json.loads(text_of(call("tools_list", json=True)))["tools"]
     assert len(rows) == len(get_tool_functions()) - 1

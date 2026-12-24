@@ -17,7 +17,7 @@ def find_tools(*, category: str = "", search: str = "") -> list[str]:
     """Return the names of the tools in a category, or of all, and with a question only those that fit, best first."""
     tools = get_tool_functions()
     names = sorted(tools, key=lambda name: (TOOL_CATEGORY_IDS.index(tool_catalog_category(name)), name))
-    if search:
+    if search.strip():
         names = _ranked(search, {name: tools[name] for name in names})
     return [name for name in names if category in ("", tool_catalog_category(name))]
 

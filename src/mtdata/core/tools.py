@@ -74,12 +74,13 @@ def tools_list(
                 "valid_categories": sorted(TOOL_CATEGORY_IDS),
             }
         detail_mode = "compact" if detail == "summary" else detail
-        found = find_tools(category=category or "", search=search or "")
+        question = (search or "").strip()
+        found = find_tools(category=category or "", search=question)
         switched_off = [name for name in found if registered_tool_catalog_entry(name).get("enabled") is False]
         usable = [name for name in found if name not in switched_off]
 
         whole = detail_mode == "full"
-        size = size or (_WHOLE_SCHEMAS if whole else _BEST_MATCHES if search else max(len(usable), 1))
+        size = size or (_WHOLE_SCHEMAS if whole else _BEST_MATCHES if question else max(len(usable), 1))
         if whole and called_by_mcp_client():  # A whole page must fit into the memory of an assistant.
             size = min(size, _WHOLE_SCHEMAS)
         page = usable[first : first + size]
@@ -90,12 +91,12 @@ def tools_list(
             "count": len(page),
             "pagination": build_pagination_meta(total=len(usable), returned=len(page), offset=first, limit=size),
         }
-        if search and not found:
+        if question and not found:
             out["note"] = "No tool fits this search. Use other words, or call tools_list without it to see all tools."
         if any(TOOLS_LEFT_OUT.get(name) == TOOLS_SETTING for name in page):
             out["note"] = f"This server does not offer the tools with offered=false. {TOOLS_SETTING} adds them."
-        if category or search or detail_mode != "compact":
-            out["filters"] = {"category": category, "search": search}
+        if category or question or detail_mode != "compact":
+            out["filters"] = {"category": category, "search": question or None}
         if detail_mode != "compact":
             out["detail"] = detail_mode
             out["categories"] = {}
@@ -103,7 +104,7 @@ def tools_list(
                 out["categories"].setdefault(tool_catalog_category(name), []).append(name)
         if switched_off:
             out["gated_count"] = len(switched_off)
-            if category or search or detail_mode != "compact":
+            if category or question or detail_mode != "compact":
                 out["gated_tools"] = [_switched_off_row(name, detail_mode, include_related) for name in switched_off]
         out["catalog_source"] = "rebuilt"
         return out
