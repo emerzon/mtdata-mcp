@@ -64,6 +64,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Touches within this percentage of the price form one level; 0 joins equal prices only. "
         "By default half an ATR(14) of the timeframe."
     ),
+    ("support_resistance_levels", "max_levels"): "Levels to show on each side of the price, the nearest ones.",
+    ("confluence_levels", "side"): (
+        "Show only the zones above the price (or resistance) or below it (or support)."
+    ),
     ("patterns_detect", "include_completed"): (
         "Include completed lifecycle structures alongside forming results. "
         "Candlestick mode always scans closed-bar detections; use --last-n-bars "

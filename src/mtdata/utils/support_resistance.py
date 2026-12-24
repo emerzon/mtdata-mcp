@@ -116,8 +116,8 @@ def percent_tolerance(percent: float, price: float) -> Dict[str, Any]:
     return {"price": price * percent / 100, "basis": f"{percent:g}% of the price" if percent else "equal prices only"}
 
 
-def _atr_tolerance(bar_range: float, atr: Optional[float]) -> Dict[str, Any]:
-    unit = f"ATR({_ATR_BARS})" if atr is not None else "the median bar range"
+def _atr_tolerance(bar_range: float, atr: Optional[float], timeframe: str) -> Dict[str, Any]:
+    unit = f"ATR({_ATR_BARS}) of {timeframe}" if atr is not None else f"the median {timeframe} bar range"
     return {"price": _TOLERANCE_ATR * bar_range, "basis": f"{_TOLERANCE_ATR:g} x {unit}"}
 
 
@@ -178,7 +178,7 @@ def _scan(timeframe: str, bars: pd.DataFrame, tolerance_pct: Optional[float]) ->
     bar_ranges, atr = _bar_ranges(bars)
     bar_range = float(bar_ranges[-1])
     if tolerance_pct is None:
-        tolerance = _atr_tolerance(bar_range, atr)
+        tolerance = _atr_tolerance(bar_range, atr, timeframe)
     else:
         tolerance = percent_tolerance(tolerance_pct, float(bars["close"].iloc[-1]))
     turns = _find_turns(bars, timeframe, bar_ranges)
@@ -312,10 +312,7 @@ def _choose_side(
         message = f"The nearest {side} is {away:g}% away, beyond max_distance_pct={max_distance_pct:g}."
     else:
         code = f"no_{side}_levels"
-        message = (
-            f"Price has not turned {'below' if side == 'support' else 'above'} the current one since {first_bar}. "
-            "A longer lookback or timeframe looks further back."
-        )
+        message = f"No {side} in the bars since {first_bar}. A longer lookback or timeframe looks further back."
     return near[:1], [{"code": code, "side": side, "message": message}]
 
 

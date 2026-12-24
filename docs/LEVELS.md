@@ -75,8 +75,9 @@ the ask, which is one `spread` higher.
 | `max_distance_pct` | — | Leave out levels that are further away than this. |
 
 With `timeframe=auto`, `source_timeframes` names the timeframes that show a
-level. A turn that several of them show counts once, a level is `intact` only if
-all of them say so, and `atr` is the one of `atr_timeframe` (H1).
+level. A turn that several of them show counts once, and a level is `intact` only
+if all of them say so. `atr` and `tolerance` are those of H1 (`atr_timeframe`);
+`--detail standard` lists the other ones.
 
 `--detail standard` adds `first_touch`, the `side` of the level on which price
 has closed since, and the settings of each merged timeframe. `--detail full`

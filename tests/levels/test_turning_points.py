@@ -153,7 +153,7 @@ def test_distance_limit_names_the_nearest_level_beyond_it():
 
 
 @pytest.mark.parametrize(("count", "tolerance_pct", "basis"), [
-    (60, None, "0.5 x ATR(14)"), (10, None, "0.5 x the median bar range"),
+    (60, None, "0.5 x ATR(14) of H1"), (10, None, "0.5 x the median H1 bar range"),
     (60, 0.2, "0.2% of the price"), (60, 0, "equal prices only"),
 ])
 def test_answer_names_the_tolerance(count, tolerance_pct, basis):
@@ -212,6 +212,7 @@ class TestSeveralTimeframes:
         merged = find_levels(history, price=105.0)
         assert merged["atr_timeframe"] == "H1"
         assert merged["atr"] == find_levels({"H1": history["H1"]}, price=105.0)["atr"]
+        assert merged["tolerance"]["basis"] == "0.5 x ATR(14) of H1"
         assert [row["timeframe"] for row in merged["per_timeframe"]] == ["H1", "H4"]
         row = merged["supports"][0]
         assert row["distance_atr"] == pytest.approx((row["value"] - 105) / merged["atr"], rel=0.01)

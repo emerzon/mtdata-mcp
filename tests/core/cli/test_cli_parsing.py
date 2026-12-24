@@ -2283,6 +2283,8 @@ class TestResolveParamKwargs:
             ("patterns_detect", "timeframe", "elliott scans H1/H4/D1"),
             ("symbols_list", "universe", "searches use the full broker catalog"),
             ("volume_profile_levels", "source", "an estimate from one-minute bars"),
+            ("support_resistance_levels", "max_levels", "on each side of the price"),
+            ("confluence_levels", "side", "zones above the price"),
         ],
     )
     def test_command_specific_help_explains_conditional_semantics(

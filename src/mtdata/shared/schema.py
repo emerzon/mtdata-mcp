@@ -477,7 +477,7 @@ PARAM_HINTS = {
     "pivot_timeframe": "MT5 timeframe used for formula pivot levels; D1 gives conventional daily pivots.",
     "sr_timeframe": "Support/resistance timeframe; auto merges M15, H1, H4, and D1 where supported.",
     "pivot_method": "Pivot formula to use: classic, fibonacci, camarilla, woodie, or demark.",
-    "volume_profile_source": "Volume-profile input source: auto, ticks, or m1_bars.",
+    "volume_profile_source": "Add a volume profile from ticks or one-minute bars (m1_bars); auto chooses, off leaves it out.",
     "volume_profile_max_tick_window_days": "Maximum raw-tick lookback window in days for confluence volume profile.",
     "volume_profile_max_ticks": "Maximum raw ticks fetched for confluence volume profile.",
     "spread": "Compute and include bid/ask spread metrics from returned market data.",
