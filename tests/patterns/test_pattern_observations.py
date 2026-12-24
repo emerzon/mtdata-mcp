@@ -231,7 +231,7 @@ def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypat
 
 
 @pytest.mark.parametrize("config", [
-    {"native_multiscale": 2}, {"native_multiscale_overlap": float("nan")},
+    {"native_multiscale": 2},
     {"native_scale_factors": [True, .8]}, {"native_scales": "1.0,bad"},
     {"stock_bars_left": 1.5}, {"stock_bars_right": False},
 ])

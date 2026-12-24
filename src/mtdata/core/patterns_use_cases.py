@@ -99,7 +99,6 @@ def _section_config(
 
 _CLASSIC_CONFIG_EXTRA_KEYS = {
     "native_multiscale",
-    "native_multiscale_overlap",
     "native_scale_factors",
     "native_scales",
     "stock_bars_left",

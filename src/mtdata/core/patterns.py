@@ -539,7 +539,7 @@ def _run_classic_engine_native(
         return [], str(exc)
     if len(found) == 1:
         return next(iter(found.values())), None
-    merged = _merge_classic_ensemble(found, overlap_threshold=float(options.get("native_multiscale_overlap", 0.45)))
+    merged = _merge_classic_ensemble(found)
     for row in merged:
         row["native_scale_factors"] = [float(scale) for scale in row.pop("source_engines")]
     return merged, None

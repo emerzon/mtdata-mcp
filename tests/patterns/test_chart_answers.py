@@ -224,6 +224,18 @@ def test_several_swing_sizes_share_one_row_per_pattern(classic):
     assert all((row.get("breakout_date") is None) == (row["status"] == "forming") for row in several)
 
 
+def test_a_shape_that_has_ended_hides_no_other_one_of_the_same_name(classic):
+    """Rows of several swing sizes were once one shape if they shared their time, so that every thirtieth forming one
+    was lost, here to a smaller double bottom that failed between its two lows."""
+    frame = bars_through([
+        (0, 115.0), (40, 100.0), (50, 110.0), (60, 104.0), (75, 108.0), (90, 104.0), (100, 110.5), (140, 100.0), (150, 105.0),
+    ])
+
+    for config in ({}, {"native_multiscale": True}):
+        row, = classic(frame, config=config)["top_patterns"]
+        assert (row["name"], row["status"], row["trigger_price"]) == ("Double Bottom", "forming", 110.5)
+
+
 @pytest.mark.parametrize("flag, count", [("false", 1), ("true", 2)])
 def test_a_larger_swing_size_sees_only_the_larger_shapes(monkeypatch, flag, count):
     """The setting once scaled a limit by name and would have stopped working with the new limits."""

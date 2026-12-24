@@ -24,10 +24,6 @@ def classic_engine_config_error(config: Mapping[str, Any]) -> str | None:
         flag = config["native_multiscale"]
         if parse_bool_like(flag) is UNPARSED_BOOL or (not isinstance(flag, str) and flag not in (0, 1)):
             return "native_multiscale must be a boolean."
-    if "native_multiscale_overlap" in config:
-        overlap = config["native_multiscale_overlap"]
-        if isinstance(overlap, bool) or not .2 <= (coerce_finite_float(overlap) or 0.) <= .9:
-            return "native_multiscale_overlap must be between 0.2 and 0.9."
     if "native_scales" in config and "native_scale_factors" in config:
         return "Supply only one of native_scale_factors and native_scales."
     for key in ("native_scales", "native_scale_factors"):
@@ -51,11 +47,14 @@ def classic_engine_config_error(config: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _related(left: Mapping[str, Any], right: Mapping[str, Any], threshold: float) -> bool:
-    # Some detectors include the breakout, others only the peaks. Accept a
-    # near-contained interval even when its intersection/union is small.
+def _related(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Whether two rows show the same shape: they share most turning points, or most bars if one of them names none."""
+    if "points" in left and "points" in right:
+        turns, others = ({(point["index"], point["price"]) for point in row["points"]} for row in (left, right))
+        return 2 * len(turns & others) > min(len(turns), len(others))
+    # Some engines include the bars up to the break, others only those between the peaks
     span = left["start_index"], left["end_index"], right["start_index"], right["end_index"]
-    return interval_overlap_ratio(*span) >= threshold or interval_containment_ratio(*span) >= .9
+    return interval_overlap_ratio(*span) >= .5 or interval_containment_ratio(*span) >= .9
 
 
 def _consensus(found: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
@@ -69,18 +68,16 @@ def _consensus(found: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
     return {**row, "source_engines": sorted({engine for engine, _ in found})}
 
 
-def merge_classic_ensemble(
-    engine_patterns: Mapping[str, list[dict[str, Any]]], overlap_threshold: float = .5
-) -> list[dict[str, Any]]:
-    """One row per shape, latest first. Patterns with the same name are one shape if their bars overlap, directly or
-    through others, whatever the order of the engines."""
+def merge_classic_ensemble(engine_patterns: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """One row per shape, latest first. Rows with the same name are joined directly or through others, whatever the
+    order of the engines."""
     named: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for engine, patterns in engine_patterns.items():
         for row in patterns:
             named.setdefault(row["name"], []).append((engine, row))
     merged = []
     for found in named.values():
-        related = np.array([[_related(left, right, overlap_threshold) for _, right in found] for _, left in found])
+        related = np.array([[_related(left, right) for _, right in found] for _, left in found])
         count, labels = connected_components(related, directed=False)
         merged += [_consensus([item for item, own in zip(found, labels) if own == label]) for label in range(count)]
     return sorted(merged, key=lambda row: (-row["end_index"], row["start_index"], row["name"]))
