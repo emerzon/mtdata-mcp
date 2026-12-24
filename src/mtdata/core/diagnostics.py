@@ -29,6 +29,7 @@ from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.mt5 import (
     _mt5_copy_rates_from,
+    broker_now,
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_public_symbol,
@@ -65,7 +66,7 @@ def _fetch_diagnostic_bars(
     tf = TIMEFRAME_MAP.get(str(timeframe or "").strip().upper())
     if tf is None:
         return pd.DataFrame(), f"Invalid timeframe '{timeframe}'."
-    now = datetime.now(timezone.utc)
+    now = broker_now()
     try:
         anchor = (
             _parse_candle_calendar_bound(as_of, timeframe=timeframe, end_bound=True)

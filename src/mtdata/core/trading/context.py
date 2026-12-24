@@ -1,7 +1,7 @@
 """Trading session context utilities."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from mtdata.shared.execution_logging import run_logged_operation
@@ -11,6 +11,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.coercion import exact_integer, round_finite
 from ...utils.market_metadata import build_tick_freshness_context
+from ...utils.mt5 import broker_now
 from ...utils.quote import (
     QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS,
     compute_spread_metrics,
@@ -753,7 +754,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
     """
 
     def _run() -> Dict[str, Any]:
-        snapshot_started_at = datetime.now(timezone.utc)
+        snapshot_started_at = broker_now()
         gateway = create_trading_gateway()
         resolved_request, symbol_input = resolve_trading_symbol_request(
             request,
@@ -769,7 +770,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
 
         account_res = _read_session_section(acc_func) if resolved_request.include_account else None
         quote_res = _read_session_section(quote_func, symbol=symbol, detail=resolved_request.detail)
-        quote_observed_at = datetime.now(timezone.utc)
+        quote_observed_at = broker_now()
         tradability = _trade_session_tradability(symbol)
 
         open_req = TradeGetOpenRequest(symbol=symbol)
@@ -848,7 +849,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         ):
             other_positions_count = portfolio_positions_count - symbol_positions_count
 
-        assembly_instant = datetime.now(timezone.utc)
+        assembly_instant = broker_now()
         assembled_at = format_datetime_utc(assembly_instant)
         quote_res = _age_session_quote(
             quote_res, symbol=symbol, observed_at=quote_observed_at, assembled_at=assembly_instant,

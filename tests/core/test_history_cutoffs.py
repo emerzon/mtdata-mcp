@@ -36,12 +36,10 @@ def test_diagnostic_live_cutoff_counts_and_labels_forming_bar(include):
     now = datetime(2026, 9, 5, 22, 2, 30, tzinfo=timezone.utc)
     rows = [{"time": now.replace(minute=m, second=0).timestamp(), "close": float(m)} for m in range(4)]
     with (
-        patch.object(diagnostics, "datetime") as clock,
+        patch.object(diagnostics, "broker_now", return_value=now),
         patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
         patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
     ):
-        clock.now.return_value = now
-        clock.side_effect = datetime
         result, error = diagnostics._fetch_diagnostic_bars("TEST", "M1", 2, include_incomplete=include)
     assert error is None
     assert result["close"].tolist() == ([1.0, 2.0] if include else [0.0, 1.0])

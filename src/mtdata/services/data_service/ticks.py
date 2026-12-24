@@ -1,6 +1,6 @@
 import math
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from decimal import Decimal
@@ -27,6 +27,7 @@ from ...utils.mt5 import (
     _mt5_copy_ticks_range,
     _symbol_info_from_source,
     attach_clock_warning,
+    broker_now_epoch,
     describe_mt5_time_normalization,
     get_symbol_info_cached,
     mt5,
@@ -208,6 +209,14 @@ def _tick_spread_pct(spread: Any, mid: Any) -> Optional[float]:
     return round((spread_value / mid_value) * 100.0, 6)
 
 
+def _newest_tick_bound(symbol: str) -> datetime:
+    """End a query for the newest ticks no earlier than the newest quote, whatever the PC clock says."""
+    quoted = None
+    with suppress(Exception):
+        quoted = tick_epoch(mt5.symbol_info_tick(symbol))
+    return datetime.fromtimestamp(max(broker_now_epoch(), quoted or 0.0), tz=dt_timezone.utc)
+
+
 def _fetch_ticks_range_with_retry(
     symbol: str,
     from_date: datetime,
@@ -290,7 +299,7 @@ def fetch_tick_frame(
     if start > end:
         raise ValueError("start must be before or equal to end.")
     start_epoch = start.timestamp()
-    end_epoch = min(end.timestamp(), time.time())
+    end_epoch = min(end.timestamp(), broker_now_epoch())
 
     resolved_symbol = (
         resolve_broker_symbol_name(symbol)
@@ -606,7 +615,7 @@ def _live_tick_spread_reference(
     *,
     symbol_info: Any = None,
 ) -> Tuple[Optional[float], Dict[str, Any]]:
-    now_epoch = time.time()
+    now_epoch = broker_now_epoch()
     try:
         raw_tick = mt5.symbol_info_tick(symbol)
     except Exception:
@@ -634,7 +643,7 @@ def _live_tick_spread_reference(
     context = build_tick_freshness_context(
         symbol,
         tick_epoch=epoch,
-        now_epoch=time.time(),
+        now_epoch=broker_now_epoch(),
         item="spread reference",
         symbol_info=symbol_info,
     )
@@ -1004,7 +1013,7 @@ def fetch_ticks(  # noqa: C901
                         )
                 else:
                     max_lookback_days = _ticks_lookback_days()
-                    history_to_date = datetime.now(dt_timezone.utc)
+                    history_to_date = _newest_tick_bound(symbol)
                     if from_date.tzinfo is None or from_date.utcoffset() is None:
                         history_to_date = history_to_date.replace(tzinfo=None)
                     history_window_floor = history_to_date - timedelta(
@@ -1042,7 +1051,7 @@ def fetch_ticks(  # noqa: C901
                             )
                         }
                 else:
-                    to_date = datetime.now(dt_timezone.utc)
+                    to_date = _newest_tick_bound(symbol)
                 ticks = _fetch_recent_ticks_backwards(
                     symbol,
                     to_date=to_date,
@@ -1547,7 +1556,7 @@ def fetch_ticks(  # noqa: C901
             freshness_context = build_tick_freshness_context(
                 symbol,
                 tick_epoch=latest_tick_epoch,
-                now_epoch=time.time(),
+                now_epoch=broker_now_epoch(),
                 item="tick",
                 symbol_info=_info or _info_before,
             )

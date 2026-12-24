@@ -32,6 +32,7 @@ from ..utils.coercion import exact_integer, finite_real
 from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
+from ..utils.mt5 import broker_now_epoch
 from ..utils.time import _format_time_minimal, bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
@@ -1090,7 +1091,7 @@ def _volatility_input_context(
         return out
 
     if now_epoch is None:
-        now_epoch = datetime.now(timezone.utc).timestamp()
+        now_epoch = broker_now_epoch()
     freshness = completed_bar_freshness_fields(
         symbol,
         observation_timeframe,

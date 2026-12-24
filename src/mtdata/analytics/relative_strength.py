@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import numpy as np
@@ -20,6 +19,7 @@ from ..utils.freshness import (
     round_age_seconds,
 )
 from ..utils.market_metadata import build_tick_freshness_context
+from ..utils.mt5 import broker_now, broker_now_epoch
 from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -396,7 +396,7 @@ def rank_relative_strength(  # noqa: C901
     if benchmark_symbol and benchmark_symbol not in data_symbols:
         data_symbols.append(benchmark_symbol)
     lookback = max(max(request.horizons) + request.volatility_lookback + 15, 100)
-    analysis_started_at = _parse_time(request.as_of, datetime.now(timezone.utc), end_bound=True)
+    analysis_started_at = _parse_time(request.as_of, broker_now(), end_bound=True)
     analysis_started_epoch = analysis_started_at.timestamp()
     histories: Dict[str, pd.DataFrame] = {}
     history_windows: Dict[str, Dict[str, Any]] = {}
@@ -476,7 +476,7 @@ def rank_relative_strength(  # noqa: C901
                 raw_tick = gateway.symbol_info_tick(symbol)
             except Exception:
                 raw_tick = None
-            quote_query_epoch = datetime.now(timezone.utc).timestamp()
+            quote_query_epoch = broker_now_epoch()
             tick, quote_source = resolve_quote_tick(
                 gateway,
                 symbol,
@@ -486,7 +486,7 @@ def rank_relative_strength(  # noqa: C901
             quote_quality = build_tick_freshness_context(
                 symbol,
                 tick_epoch=tick_epoch(tick),
-                now_epoch=datetime.now(timezone.utc).timestamp(),
+                now_epoch=broker_now_epoch(),
             )
             quote_quality.update(quote_source)
             bid, ask = tick_value(tick, "bid"), tick_value(tick, "ask")

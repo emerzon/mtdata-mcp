@@ -42,6 +42,8 @@ from mtdata.utils.utils import (
     validate_historical_range,
 )
 
+from ...utils.mt5 import broker_now
+
 _CORRELATION_METHOD_ALIASES: Dict[str, str] = {
     "pearson": "pearson",
     "linear": "pearson",
@@ -336,7 +338,7 @@ def _resolve_history_window(
     if end_dt is not None and end_dt.tzinfo is not None:
         end_dt = end_dt.astimezone(timezone.utc).replace(tzinfo=None)
     if start_dt is not None and end_dt is None:
-        end_dt = datetime.now(timezone.utc).replace(tzinfo=None)
+        end_dt = broker_now().replace(tzinfo=None)
     if start_dt is not None and end_dt is not None and start_dt > end_dt:
         return None, None, "start must be before or equal to end."
     return start_dt, end_dt, None
@@ -495,7 +497,7 @@ def _fetch_series(
     )
     if window_error:
         return pd.Series(dtype=float), window_error
-    now = datetime.now(timezone.utc)
+    now = broker_now()
     anchor = min(as_utc(end_dt), now) if end_dt is not None else now
     completion_epoch = bar_completion_cutoff(end, anchor).timestamp()
 

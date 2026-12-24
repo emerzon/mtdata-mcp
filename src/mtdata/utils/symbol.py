@@ -1,4 +1,3 @@
-import time
 from typing import Any
 
 from ..shared.symbol_catalog import (
@@ -97,6 +96,8 @@ def find_live_extended_session_symbols(
     limit: int = 3,
 ) -> list[dict[str, str]]:
     """Find executable extended-session siblings for a symbol."""
+    from .mt5 import broker_now_epoch  # utils.mt5 needs this module
+
     requested = str(requested_symbol or "").strip()
     if not requested or gateway is None:
         return []
@@ -106,7 +107,7 @@ def find_live_extended_session_symbols(
         return []
 
     requested_upper = requested.upper()
-    now_epoch = time.time()
+    now_epoch = broker_now_epoch()
     matches: list[dict[str, str]] = []
     for info in symbol_infos:
         name = str(getattr(info, "name", "") or "").strip()

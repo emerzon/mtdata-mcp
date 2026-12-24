@@ -16,6 +16,7 @@ from ..services.data_service import NoHistory, fetch_tick_frame
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..utils.coercion import finite_real, round_finite
 from ..utils.mt5 import (
+    broker_now_epoch,
     ensure_mt5_connection_or_raise,
     resolve_public_symbol,
     symbol_candle_price_basis,
@@ -251,7 +252,7 @@ def _build_profile(
     # The loaders take the same lock, so they can only run after the guard.
     bars, first, until, warnings = _load_minutes(
         symbol, start=start, end=end, timeframe=timeframe, lookback=limits["lookback"], max_bars=limits["max_m1_bars"],
-        now=datetime.now(timezone.utc).timestamp(),
+        now=broker_now_epoch(),
     )
     ticks, reason, notes = _choose_ticks(
         symbol, bars, first, until, source=source, price_source=price_source, limits=limits,

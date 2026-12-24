@@ -1,3 +1,4 @@
+import time
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -176,7 +177,7 @@ def test_broker_percentage_is_independent_of_a_later_quote_without_a_baseline():
 
 @pytest.mark.parametrize("detail", ["compact", "summary", "standard", "full"])
 def test_fresh_symbol_metadata_does_not_establish_a_tradable_quote(detail):
-    info = _symbol("GBPUSD", time=catalog.time.time())
+    info = _symbol("GBPUSD", time=time.time())
     details = _describe(info, detail=detail)
     assert details["time"] and details["quote_source"] == "mt5.symbol_info"
     assert details["quote_status"] == "unavailable" and details["usable_for_live_trading"] is False

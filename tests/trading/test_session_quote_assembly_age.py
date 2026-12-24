@@ -10,12 +10,6 @@ from mtdata.core.trading.requests import TradeSessionContextRequest
 @pytest.mark.parametrize("detail", ["compact", "full"])
 def test_delayed_positions_age_quote_before_session_readiness(monkeypatch, detail):
     now = [1788512400.0]
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return cls.fromtimestamp(now[0], tz=timezone.utc)
-
     quote = {"success": True, "time": "2026-09-04T09:00:00Z", "bid": 100, "ask": 101,
              "data_age_seconds": 0, "freshness_state": "live", "usable_for_live_trading": True}
     quote["time"] = datetime.fromtimestamp(now[0], timezone.utc).isoformat()
@@ -24,7 +18,7 @@ def test_delayed_positions_age_quote_before_session_readiness(monkeypatch, detai
         now[0] += 10
         return {"success": True, "count": 0, "items": []}
 
-    monkeypatch.setattr(context, "datetime", Clock)
+    monkeypatch.setattr(context, "broker_now", lambda: datetime.fromtimestamp(now[0], timezone.utc))
     monkeypatch.setattr(context, "create_trading_gateway", lambda: SimpleNamespace())
     monkeypatch.setattr(context, "resolve_trading_symbol_request", lambda request, gateway: (request, None))
     monkeypatch.setattr(context, "market_ticker", lambda **kwargs: quote)

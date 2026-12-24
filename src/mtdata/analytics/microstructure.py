@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Dict, List
 
@@ -18,7 +18,12 @@ from ..utils.freshness import (
     forex_closure_window,
 )
 from ..utils.market_metadata import build_tick_freshness_context
-from ..utils.mt5 import resolve_public_symbol, symbol_price_digits, symbol_price_point
+from ..utils.mt5 import (
+    broker_now_epoch,
+    resolve_public_symbol,
+    symbol_price_digits,
+    symbol_price_point,
+)
 from ..utils.quote import (
     enforce_quote_execution_readiness,
     resolve_quote_tick,
@@ -196,11 +201,11 @@ def analyze_microstructure(  # noqa: C901
                 last_epoch = float(df["epoch"].iloc[-1])
                 completed_session_context = closed_session_context(
                     symbol,
-                    now_epoch=datetime.now(timezone.utc).timestamp(),
+                    now_epoch=broker_now_epoch(),
                     item="tick stream",
                     data_age_seconds=max(
                         0.0,
-                        datetime.now(timezone.utc).timestamp() - last_epoch,
+                        broker_now_epoch() - last_epoch,
                     ),
                 )
     window_metadata = _analysis_window_metadata(
@@ -233,7 +238,7 @@ def analyze_microstructure(  # noqa: C901
         }
         error_session = closed_session_context(
             symbol,
-            now_epoch=datetime.now(timezone.utc).timestamp(),
+            now_epoch=broker_now_epoch(),
             item="tick stream",
             data_age_seconds=(
                 max(0.0, end.timestamp() - last_tick_epoch)
@@ -496,7 +501,7 @@ def analyze_microstructure(  # noqa: C901
                 and request.end is None
                 and completed_session_context is None
             ),
-            now_epoch=datetime.now(timezone.utc).timestamp(),
+            now_epoch=broker_now_epoch(),
         )
         latest_spread_quality = str(latest_quote["spread_quality"])
         latest_quote_epoch = float(latest_quote["epoch"])

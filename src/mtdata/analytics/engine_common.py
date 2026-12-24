@@ -17,6 +17,7 @@ from ..services.data_service import (
     history_with_warmup,
 )
 from ..utils.coercion import round_significant
+from ..utils.mt5 import broker_now
 from ..utils.ohlcv import observed_real, paired_returns
 from ..utils.statistics import sample_mean, sample_median
 from ..utils.time import MAX_TRADING_MINUTES_BACK, format_datetime_utc
@@ -59,7 +60,7 @@ def _parse_time(
 
 
 def _window(start: Optional[str], end: Optional[str], minutes_back: int) -> Tuple[datetime, datetime]:
-    now = datetime.now(timezone.utc)
+    now = broker_now()
     to_dt = _parse_time(end, now, end_bound=True)
     if start:
         from_dt = _parse_time(start, to_dt)

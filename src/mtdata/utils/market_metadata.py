@@ -13,6 +13,7 @@ from .freshness import (
     format_freshness_label,
     round_age_seconds,
 )
+from .time import pc_clock_warning
 
 TICK_VOLUME_UNIT = "bid_update_count"
 TICK_VOLUME_SEMANTICS = "tick_volume_is_bid_update_count_not_lots"
@@ -148,11 +149,13 @@ def build_tick_freshness_context(
         out["timestamp_skew_tolerance_seconds"] = int(
             TICK_FUTURE_TOLERANCE_SECONDS
         )
+    if (clock_warning := pc_clock_warning()) is not None:
+        out["timestamp_warning"] = clock_warning
     if timestamp_in_future:
         out["timestamp_in_future"] = True
         out["timestamp_warning"] = (
-            "Latest tick timestamp is ahead of the wall clock; the quote is not "
-            "safe for live decisions until MT5 time alignment is corrected."
+            f"The latest {item} is {future_skew_seconds:.0f} s ahead of the PC clock, and no newer one shows which "
+            "of the two is right. Correct the PC clock before you rely on this price."
         )
     if closed_session:
         out.update(closed_session)

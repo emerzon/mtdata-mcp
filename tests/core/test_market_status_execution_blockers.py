@@ -105,8 +105,8 @@ def test_venue_outages_cannot_prove_global_closure(monkeypatch, partial, allow):
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])
-@pytest.mark.parametrize("future_cached_quote", [False, True])
-def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, future_cached_quote):
+@pytest.mark.parametrize("old_cached_quote", [False, True])
+def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, old_cached_quote):
     now = datetime(2026, 7, 30, 12, tzinfo=timezone.utc)
     epoch = now.timestamp()
 
@@ -126,32 +126,33 @@ def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, f
         ensure_connection=lambda: None,
         symbol_info=lambda symbol: SimpleNamespace(name=symbol, visible=True, trade_mode=4),
         symbol_info_tick=lambda _symbol: SimpleNamespace(
-            time=epoch + 45 if future_cached_quote else epoch - 1,
+            time=epoch - 45 if old_cached_quote else epoch - 1,
             bid=100.1, ask=100.2,
         ),
         copy_ticks_range=lambda *_args: [{"time": epoch - 1, "bid": 100.1, "ask": 100.2}],
         copy_rates_range=lambda *_args: [],
     )
     monkeypatch.setattr(market_status, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status, "broker_now", lambda: now)
     monkeypatch.setattr(market_status, "create_mt5_gateway", lambda **kwargs: gateway)
     result = unwrap(market_status.market_status)(symbol="BTCUSD", detail=detail)
     quote = result["tick"] if detail == "full" else result
     assert quote["tick_freshness"] == "live"
-    assert quote["send_path_tick_fresh"] is (not future_cached_quote)
-    assert quote["usable_for_live_trading"] is (not future_cached_quote)
-    if future_cached_quote:
+    assert quote["send_path_tick_fresh"] is (not old_cached_quote)
+    assert quote["usable_for_live_trading"] is (not old_cached_quote)
+    if old_cached_quote:
         assert result["reason"] == "submission_tick_not_fresh"
-        assert "ahead of the wall clock" in quote["send_path_freshness_error"]
+        assert "stale (45.0s old" in quote["send_path_freshness_error"]
         assert quote["send_path_freshness_error"] in quote["warning"]
         assert quote["quote_source"] == "mt5.copy_ticks_range"
-        assert quote["symbol_info_tick_time_epoch"] == epoch + 45
+        assert quote["symbol_info_tick_time_epoch"] == epoch - 45
         assert quote["usable_for_live_trading_basis"] == "submission_tick_freshness_required"
     else:
         assert "send_path_freshness_error" not in quote
-    if detail == "compact" and future_cached_quote:
+    if detail == "compact" and old_cached_quote:
         public = shape_public_tool_output(result, tool_name="market_status", detail=detail)
         assert public["send_path_tick_fresh"] is False
         assert public["send_path_freshness_error"] == quote["send_path_freshness_error"]
         assert public["quote_source"] == "mt5.copy_ticks_range"
-        assert public["symbol_info_tick_time_epoch"] == epoch + 45
-        assert any("ahead of the wall clock" in warning["message"] for warning in public["warnings"])
+        assert public["symbol_info_tick_time_epoch"] == epoch - 45
+        assert any("stale (45.0s old" in warning["message"] for warning in public["warnings"])

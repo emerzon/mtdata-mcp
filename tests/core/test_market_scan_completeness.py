@@ -82,9 +82,8 @@ def test_sampling_duration_uses_budget_clock_when_wall_clock_jumps(monkeypatch, 
 
     wall = iter([1700000000.125, 1700000060.375])
     elapsed = iter([1.0, 1.25])
-    monkeypatch.setattr(scan, "time", SimpleNamespace(
-        time=lambda: next(wall, 1700000061), perf_counter=lambda: next(elapsed, 2.0),
-    ))
+    monkeypatch.setattr(scan, "broker_now_epoch", lambda: next(wall, 1700000061))
+    monkeypatch.setattr(scan, "time", SimpleNamespace(perf_counter=lambda: next(elapsed, 2.0)))
     result = _get_symbols_top_markets()(rank_by="spread", universe="visible", scan_budget_seconds=0)
     window = result["sampling_window"]
     assert window["started_at"] == "2023-11-14T22:13:20.125Z"

@@ -25,6 +25,7 @@ from ..utils.coercion import finite_real, parse_mt5_uint64
 from ..utils.freshness import (
     format_age_seconds,
 )
+from ..utils.mt5 import broker_now_epoch
 from ..utils.quote import tick_epoch
 from ..utils.sessions import market_session_label, session_definition_for_clock
 from ..utils.time import MAX_TRADING_MINUTES_BACK, format_epoch_utc
@@ -464,7 +465,7 @@ def analyze_execution_quality(  # noqa: C901
         "invalid_ticket": 0,
         "superseded": 0,
     }
-    observed_epoch = datetime.now(timezone.utc).timestamp()
+    observed_epoch = broker_now_epoch()
     start_epoch, end_epoch = start.timestamp(), end.timestamp()
     eligible_deals = []
     for deal in deals:

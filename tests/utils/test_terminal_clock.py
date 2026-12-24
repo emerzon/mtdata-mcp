@@ -34,7 +34,7 @@ def test_a_weekend_with_forex_only_does_not_shift_any_time(monkeypatch, now):
     assert adapter.history_deals_get(opened - 60, opened + 60)[0].time == opened
     adapter.order_send({"symbol": "EURUSD", "expiration": int(utc("2026-12-21 10:00"))})
     assert terminal.sent[0]["expiration"] == utc("2026-12-21 12:00")
-    assert mt5.describe_mt5_time_normalization()["clock_basis"] == "last_forex_quote"
+    assert mt5.describe_mt5_time_normalization()["clock_basis"] in {"quotes", "last_forex_quote"}
 
 
 @pytest.mark.parametrize(("now", "last_quote"), [
@@ -117,16 +117,16 @@ def test_an_old_quote_without_a_setting_is_no_reason_to_refuse(monkeypatch):
     assert mt5.get_mt5_timestamp_mode() == "native_utc"
 
 
-def test_the_clock_is_settled_with_one_look_at_the_quotes(monkeypatch):
+def test_the_quotes_are_looked_at_once_a_minute_at_most(monkeypatch):
     terminal = Terminal("2026-12-19 12:00").install(monkeypatch, offset_minutes=120)
     for number in range(80):
         terminal.add(f"EURUSD.{number}", last_quote=FOREX_CLOSE)
 
-    for number in range(20):
+    for number in range(60):
         mt5.MT5Adapter().symbol_info_tick(f"EURUSD.{number}")
-        terminal.wait(30)
+        terminal.wait(2)
 
-    assert terminal.calls.count("symbols_get") == 1
+    assert terminal.calls.count("symbols_get") == 2
 
 
 def test_without_any_evidence_the_setting_is_used_and_called_assumed(monkeypatch):

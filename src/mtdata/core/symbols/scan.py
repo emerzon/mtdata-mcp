@@ -76,6 +76,7 @@ from ...utils.mt5 import (
     _symbol_ready_guard,
     _symbol_visibility_snapshot_guard,
     account_currency_from_gateway,
+    broker_now_epoch,
     ensure_mt5_connection_or_raise,
     mt5,
     symbol_price_digits_optional,
@@ -179,7 +180,7 @@ def _market_scan_freshness_fields(
     if bar_time is None:
         return {}
     try:
-        now_epoch = float(time.time())
+        now_epoch = broker_now_epoch()
         close_epoch = bar_close_epoch(bar_time, str(timeframe))
         age_seconds = max(0.0, now_epoch - close_epoch)
     except Exception:
@@ -241,7 +242,7 @@ def _quote_staleness_fields(
     if tick_time is None:
         return {}
     try:
-        now_epoch = float(time.time())
+        now_epoch = broker_now_epoch()
         signed_age_seconds = now_epoch - float(tick_time)
     except Exception:
         return {}
@@ -370,7 +371,7 @@ def _build_market_scan_spread_row(
     tick, quote_source = resolve_quote_tick(
         mt5_gateway,
         symbol.name,
-        now_epoch=time.time(),
+        now_epoch=broker_now_epoch(),
         stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
         refresh_policy="if_needed",
     )
@@ -523,7 +524,7 @@ def _market_scan_completed_rates(
             completed = completed[-requested:]
         return completed
 
-    now_epoch = float(time.time())
+    now_epoch = broker_now_epoch()
     _ensure_symbol_ready(symbol)
     rates = _completed(
         _mt5_copy_rates_from_pos(symbol, mt5_timeframe, 0, requested + 1),
@@ -1078,7 +1079,7 @@ def _market_scan_freshness_summary(
         }
         out["quote_rank_comparable"] = aligned_quotes
 
-    now_epoch = time.time()
+    now_epoch = broker_now_epoch()
     closed_count = sum(
         1
         for row in rows
@@ -2193,7 +2194,7 @@ def symbols_top_markets(  # noqa: C901
 
             ranking_universe_size = len(selected_symbols)
             started_at = time.perf_counter()
-            scan_started_epoch = time.time()
+            scan_started_epoch = broker_now_epoch()
 
             spread_rows: List[Dict[str, Any]] = []
             volume_rows: List[Dict[str, Any]] = []
@@ -2294,7 +2295,7 @@ def symbols_top_markets(  # noqa: C901
                     if rank_kind not in {"spread", "volume"}:
                         _record_issue("price_change", symbol_name, err)
 
-            scan_finished_epoch = time.time()
+            scan_finished_epoch = broker_now_epoch()
             sampling_duration = time.perf_counter() - started_at
             scan_completed = scanned_symbol_count == ranking_universe_size
 

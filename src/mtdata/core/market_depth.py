@@ -40,6 +40,7 @@ from ..utils.mt5 import (
     _ensure_symbol_ready,
     account_currency_from_gateway,
     attach_clock_warning,
+    broker_now_epoch,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
     mt5,
@@ -414,7 +415,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                 tick_value_obj: Any,
                 quote_metadata: Optional[Dict[str, Any]] = None,
             ) -> None:
-                quote_now = time.time()
+                quote_now = broker_now_epoch()
                 epoch = tick_epoch(tick_value_obj)
                 payload["observed_at"] = _format_time_second_explicit(quote_now)
                 payload["observed_at_epoch"] = quote_now
@@ -578,7 +579,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                             out["data"].update(spread_metrics)
                             out["capabilities"]["spread_overlay_applied"] = True
                             out["units"].update(_MARKET_DEPTH_SPREAD_UNITS)
-                depth_now = time.time()
+                depth_now = broker_now_epoch()
                 depth_tick, quote_metadata = resolve_quote_tick(
                     mt5_gateway,
                     broker_symbol,
@@ -608,7 +609,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     },
                     "recommended_alternative": "market_ticker",
                 }
-            quote_now = time.time()
+            quote_now = broker_now_epoch()
             tick, quote_metadata = resolve_quote_tick(
                 mt5_gateway,
                 broker_symbol,
@@ -795,7 +796,7 @@ def market_ticker(  # noqa: C901
                     )
                 )
 
-            quote_now_epoch = float(time.time())
+            quote_now_epoch = broker_now_epoch()
             tick, quote_source_metadata = resolve_quote_tick(
                 mt5_gateway,
                 resolved_symbol,

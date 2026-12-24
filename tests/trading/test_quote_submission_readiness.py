@@ -13,7 +13,7 @@ def test_reconciled_quote_readiness_includes_raw_submission_policy(monkeypatch, 
     streamed = SimpleNamespace(time_msc=now * 1000, bid=100., ask=101.)
     monkeypatch.setattr(quote, "_latest_stream_ticks", lambda *args, **kwargs: (streamed, streamed))
     monkeypatch.setattr(quote, "_symbol_point", lambda *args: .01)
-    monkeypatch.setattr(validation._time_module, "time", lambda: now)
+    monkeypatch.setattr("time.time", lambda: now)
     selected, metadata = quote.resolve_quote_tick(SimpleNamespace(), "BTCUSD", raw, now_epoch=now)
     error = validation._validate_tick_freshness(raw, symbol="BTCUSD")
     assert metadata["send_path_tick_fresh"] is (error is None)

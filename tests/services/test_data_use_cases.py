@@ -313,7 +313,6 @@ def test_data_fetch_symbol_errors_use_canonical_structured_suggestions() -> None
 def test_stale_candle_error_names_live_extended_session_sibling(monkeypatch) -> None:
     now_epoch = datetime(2026, 8, 19, 15, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr(data_use_cases.time, "time", lambda: now_epoch)
-    monkeypatch.setattr(symbol_utils.time, "time", lambda: now_epoch)
     candidates = [
         SimpleNamespace(
             name="AAPL.NAS",
@@ -413,7 +412,6 @@ def test_stale_candle_error_includes_hidden_live_extended_session_sibling(
 ) -> None:
     now_epoch = datetime(2026, 8, 19, 15, tzinfo=timezone.utc).timestamp()
     monkeypatch.setattr(data_use_cases.time, "time", lambda: now_epoch)
-    monkeypatch.setattr(symbol_utils.time, "time", lambda: now_epoch)
     selected: list[tuple[str, bool]] = []
     gateway = SimpleNamespace(
         ensure_connection=lambda: None,
@@ -1842,9 +1840,9 @@ def test_live_spread_reference_uses_reconciled_tick_stream(monkeypatch) -> None:
         data_service.mt5,
         "symbol_info_tick",
         lambda _symbol: SimpleNamespace(
-            time=now + 12.0,
+            time=now,
             bid=1.10000,
-            ask=1.10009,
+            ask=0.0,
         ),
     )
     monkeypatch.setattr(

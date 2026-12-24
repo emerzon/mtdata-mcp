@@ -17,7 +17,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
 )
-from .time import as_utc, bar_close_epoch, format_epoch_utc
+from .time import as_utc, bar_close_epoch, format_epoch_utc, pc_clock_warning
 
 # Keep market-data readiness aligned with the pre-trade validator so the same
 # quote age is not rejected by one public surface and accepted by another.
@@ -575,12 +575,14 @@ def completed_bar_freshness_fields(
     tolerance_bars: Any = SANITY_BARS_TOLERANCE,
 ) -> dict[str, Any]:
     """Build the shared latest-completed-bar freshness contract."""
+    from .mt5 import broker_now_epoch  # utils.mt5 needs this module
+
     timeframe_value = str(timeframe or "").strip().upper()
     try:
         opened_at = float(last_bar_epoch)
         step_seconds = int(TIMEFRAME_SECONDS[timeframe_value])
         observed_at = (
-            datetime.now(timezone.utc).timestamp()
+            broker_now_epoch()
             if now_epoch is None
             else float(now_epoch)
         )
@@ -619,11 +621,13 @@ def completed_bar_freshness_fields(
             TIMESTAMP_FUTURE_TOLERANCE_SECONDS
         )
         out["timestamp_skew_basis"] = "latest_completed_bar_close"
+    if (clock_warning := pc_clock_warning()) is not None:
+        out["timestamp_warning"] = clock_warning
     if timestamp_in_future:
         out["timestamp_in_future"] = True
         out["timestamp_warning"] = (
-            "Latest completed-bar timestamp is ahead of the wall clock; "
-            "the history is not safe for live decisions."
+            f"The latest complete bar ends {future_skew_seconds:.0f} s ahead of the PC clock. "
+            "Correct the PC clock before you rely on it."
         )
     closed_session = closed_session_context(
         symbol,

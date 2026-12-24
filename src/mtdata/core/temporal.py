@@ -43,6 +43,7 @@ from ..utils.mt5 import (
     MT5ConnectionError,
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
+    broker_now,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
     mt5,
@@ -967,7 +968,7 @@ def _fetch_rates(
         rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
         return rates, None
 
-    now = cutoff or datetime.now(dt_timezone.utc)
+    now = cutoff or broker_now()
     if start_dt:
         seconds_per_bar = TIMEFRAME_SECONDS.get(timeframe)
         if not seconds_per_bar:
@@ -1288,7 +1289,7 @@ def temporal_analyze(  # noqa: C901
                 resolved_symbol,
                 path=getattr(info_before, "path", None),
             )
-            cutoff = datetime.now(dt_timezone.utc)
+            cutoff = broker_now()
             if resolved_end is not None:
                 cutoff = min(cutoff, bar_completion_cutoff(end, resolved_end))
             with _symbol_ready_guard(resolved_symbol, info_before=info_before) as (err, _info):

@@ -405,12 +405,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
         diagnostics = {}
 
-        class FixedDateTime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return now if tz is not None else now.replace(tzinfo=None)
-
-        with patch(f'{_DS}.datetime', FixedDateTime):
+        with patch(f'{_DS}.broker_now', return_value=now):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD',
                 16385,

@@ -18,7 +18,7 @@ def test_history_converts_broker_seconds_and_milliseconds_exactly_once(monkeypat
     )
     module = SimpleNamespace(history_deals_get=lambda *_: [deal], account_info=lambda: None)
     monkeypatch.setattr(mt5.MT5Adapter, "_module", lambda *_: module)
-    monkeypatch.setattr(mt5, "_terminal_mode", lambda *_: "server_clock")
+    monkeypatch.setattr(mt5, "_terminal_mode", lambda *_, **__: "server_clock")
     monkeypatch.setattr(mt5.mt5_config, "time_offset_minutes", 180)
     with (
         patch.object(account, "ensure_mt5_connection_or_raise"),

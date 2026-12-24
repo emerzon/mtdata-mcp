@@ -1,0 +1,111 @@
+"""A PC clock that is wrong by some seconds neither blocks trading nor hides deals, bars or quotes."""
+
+from inspect import unwrap
+
+import numpy as np
+import pytest
+
+from mtdata.core import market_depth, market_status
+from mtdata.core.data import use_cases as data_use_cases
+from mtdata.core.data.requests import DataFetchCandlesRequest, WaitEventRequest
+from mtdata.core.mt5_gateway import create_mt5_gateway
+from mtdata.core.trading import account, execution, validation
+from mtdata.core.trading.requests import TradeHistoryRequest
+from mtdata.services.data_service import candles, ticks
+from mtdata.utils.mt5 import MT5Adapter
+from tests._terminal import DAY, HOUR, Terminal, utc
+
+pytestmark = pytest.mark.parametrize("pc_error", [-45.0, 0.0, 12.0])
+
+
+@pytest.fixture
+def terminal(monkeypatch, pc_error):
+    terminal = Terminal("2026-12-08 14:00:20", pc_error=pc_error).add("EURUSD")
+    terminal.add_bars("EURUSD", 16385, list(np.arange(terminal.now - 5 * DAY, terminal.now, 600)))
+    terminal.add_bars("EURUSD", 1, list(np.arange(terminal.now - HOUR, terminal.now, 30)))
+    return terminal.install(monkeypatch, server_tz="America/New_York+7")
+
+
+def _names_the_error(answer, pc_error) -> bool:
+    return ("PC clock is" in str(answer)) is (pc_error != 0)
+
+
+def test_a_fresh_quote_may_be_used_for_an_order_and_a_close(terminal, pc_error):
+    adapter = MT5Adapter()
+
+    quote, error = execution._close_quote(adapter, "EURUSD", require_live_quote=True)
+
+    assert error is None
+    assert quote.time == pytest.approx(terminal.now, abs=1.5)
+    assert validation._validate_tick_freshness(quote, symbol="EURUSD") is None
+
+
+def test_quote_tools_show_the_newest_price_as_live(terminal, pc_error):
+    ticker = unwrap(market_depth.market_ticker)("EURUSD")
+    status = unwrap(market_status.market_status)(symbol="EURUSD", detail="full")
+
+    assert ticker["usable_for_live_trading"] is True
+    assert ticker["data_age_seconds"] < 2
+    assert _names_the_error(ticker, pc_error)
+    assert status["can_open_new_positions"] is True
+    assert _names_the_error(status, pc_error)
+
+
+def test_a_bar_counts_as_closed_when_its_time_is_over(terminal, pc_error):
+    """At 14:00:20 the hour from 13:00 is over, but the minute from 14:00 is not."""
+    hours = candles.fetch_history_frame("EURUSD", "H1", 3)
+    minutes = candles.fetch_history_frame("EURUSD", "M1", 3)
+
+    assert hours["time"].iloc[-1] == utc("2026-12-08 13:00")
+    assert minutes["time"].iloc[-1] == utc("2026-12-08 13:59")
+
+
+def test_the_candle_tool_names_the_wrong_clock(terminal, pc_error):
+    gateway = create_mt5_gateway(adapter=MT5Adapter(), ensure_connection_impl=lambda: None)
+    answer = data_use_cases.run_data_fetch_candles(
+        DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=3),
+        gateway=gateway, fetch_candles_impl=candles.fetch_candles,
+    )
+
+    assert answer["data"][-1]["time"] == "2026-12-08T13:00Z"
+    assert _names_the_error(answer, pc_error)
+
+
+def test_the_newest_ticks_are_there(terminal, pc_error):
+    answer = ticks.fetch_ticks("EURUSD", limit=3, format="rows", time_as_epoch=True)
+
+    assert answer["data"][-1]["time"] == pytest.approx(terminal.now, abs=1.5)
+    assert _names_the_error(answer, pc_error)
+
+
+def _stop_loss(terminal, ago: float):
+    return terminal.row(
+        "Deal", ticket=7, order=7, position_id=7, symbol="EURUSD", time=terminal.now - ago, type=1,
+        entry=terminal.DEAL_ENTRY_OUT, reason=terminal.DEAL_REASON_SL, volume=0.1, price=1.1, profit=-500.0,
+        commission=0.0, swap=0.0, fee=0.0, magic=0, comment="",
+    )
+
+
+def test_a_deal_from_a_few_seconds_ago_is_in_the_history(terminal, pc_error):
+    terminal.deals = [_stop_loss(terminal, ago=5)]
+
+    answer = account._run_trade_history_request(TradeHistoryRequest(minutes_back=60))
+
+    assert [row["deal_ticket"] for row in answer["items"]] == [7]
+
+
+@pytest.mark.parametrize(("ago", "status"), [(20, "timeout"), (-20, "matched")])
+def test_a_wait_reports_only_what_happens_after_its_start_and_at_once(terminal, pc_error, ago, status):
+    terminal.deals = [_stop_loss(terminal, ago)]
+    started = terminal.now
+
+    result = data_use_cases.run_wait_event(
+        WaitEventRequest(symbol="EURUSD", watch_for=[{"type": "sl_hit"}], max_wait_seconds=60),
+        gateway=create_mt5_gateway(adapter=MT5Adapter(), ensure_connection_impl=lambda: None),
+        sleep_impl=terminal.wait,
+        monotonic_impl=lambda: terminal.now,
+    )
+
+    assert result["status"] == status
+    if status == "matched":
+        assert terminal.now - started < 23

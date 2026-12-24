@@ -53,28 +53,35 @@ and/or `meta.time`). Compact output omits nominal time telemetry; use
 `--detail full` when a parser needs an explicit timezone field. Internal
 filtering and range comparisons stay on the UTC epoch axis.
 
-Live quote freshness is anchored to the wall clock after quote acquisition.
-Broker ticks less than 10 seconds ahead are retained as live but disclose a
-floored `data_age_seconds=0`, `timestamp_ahead_of_wall_clock=true`, and the
-measured lead in `timestamp_skew_seconds`. A lead of 10 seconds or more is unsafe and sets
-`timestamp_in_future=true`. Quote-reading tools reconcile the cached
-`symbol_info_tick` snapshot with the latest tick stream before applying this
-single policy.
+### If the PC clock is wrong
 
-Candles use the same disclosure threshold. A future completed-bar close,
-forming-bar open, or forming-bar market tick sets the timestamp-skew fields;
-unsafe skew also sets `data_stale=true` and cannot satisfy the candle freshness
-policy. The nonnegative display age remains `0`, while
-`timestamp_skew_seconds` carries the measured positive lead.
+The age of a quote is the present time minus the time of the quote, and the
+present time comes from your PC. A clock that is 45 seconds slow makes every
+quote look like one from the future, a fast one makes it look old. mtdata
+therefore checks the clock against the quotes, at most once a minute:
 
-The trading send path adds one bounded exception for a synchronously acquired
-broker tick. When the workstation clock trails that tick by 10–30 seconds,
-freshness is evaluated against the broker tick at acquisition and the quote
-reports `clock_reconciled=true`, `local_clock_lag_seconds`, and
-`data_age_anchor=broker_tick_reconciled_clock`. This avoids blocking an order
-solely for modest workstation clock lag. Leads above 30 seconds still fail
-closed as future timestamps; stale ticks and invalid quotes are never repaired
-by this reconciliation.
+1. If the newest quote of all symbols in Market Watch fits the PC clock within
+   10 seconds, nothing happens. A quote that is a few seconds ahead proves that
+   the PC is at least that much slow; this is taken into account at once.
+2. If it is more than 10 seconds ahead, or all quotes look older than that while
+   forex or crypto should be quoted, mtdata watches the quotes for up to three
+   seconds. The first new quote shows the present time exactly, and also that
+   quotes still arrive.
+3. From then on ages, unfinished bars, the end of deal and tick queries and the
+   start of `wait_event` use the corrected time. If the error is larger than two
+   seconds, answers that rate freshness say so in `timestamp_warning`, for
+   example "The PC clock is 45 s slow. Turn on Windows time synchronisation."
+
+If no quote arrives, nothing shows whether the clock or the feed is wrong. Then
+the PC clock counts: a quote that is 10 seconds or more ahead of it sets
+`timestamp_in_future=true` and is not usable for trading. An order or a close
+still accepts a quote that is up to 30 seconds ahead; it reports
+`clock_reconciled=true` and `local_clock_lag_seconds`. An older tick never
+replaces the newest quote. An error of more than 15 minutes is treated as a
+wrong timezone setting.
+
+To repair the clock for good, open Windows **Settings → Time & language → Date &
+time**, turn on **Set time automatically** and press **Sync now**.
 
 ---
 

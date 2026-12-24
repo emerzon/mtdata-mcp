@@ -663,8 +663,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
-    with patch.object(snapshot_mod, "datetime") as clock:
-        clock.now.return_value = datetime.fromtimestamp(1700000004, timezone.utc)
+    with patch.object(snapshot_mod, "broker_now", return_value=datetime.fromtimestamp(1700000004, timezone.utc)):
         result = _raw_market_snapshot(symbol="EURUSD", detail="compact")
 
     assert "sections" not in result
@@ -895,13 +894,10 @@ def test_market_snapshot_exposes_quote_and_assembly_timestamps(monkeypatch):
         return {"success": True, "n_patterns": 0, "top_patterns": []}
 
     fixed_now = datetime(2026, 6, 15, 19, 34, 8, tzinfo=timezone.utc)
-    fake_datetime = MagicMock()
-    fake_datetime.now.return_value = fixed_now
-    fake_datetime.fromtimestamp.side_effect = datetime.fromtimestamp
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
-    with patch.object(snapshot_mod, "datetime", fake_datetime):
+    with patch.object(snapshot_mod, "broker_now", return_value=fixed_now):
         result = _raw_market_snapshot(symbol="EURUSD", detail="compact")
 
     assert result["as_of"] == "2026-06-15T19:34:08Z"

@@ -89,6 +89,8 @@ from ...utils.mt5 import (
     _rates_to_df,
     _symbol_info_from_source,
     attach_clock_warning,
+    broker_now,
+    broker_now_epoch,
     describe_mt5_time_normalization,
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
@@ -123,6 +125,7 @@ from ...utils.time import (
     bar_close_epoch,
     display_timezone_label,
     format_epoch_utc,
+    pc_clock_warning,
     timeframe_bar_open_epoch,
 )
 from ...utils.utils import (
@@ -436,10 +439,9 @@ def _indicator_validation_error(
 
 
 def _resolve_live_bar_reference_epoch(symbol: Optional[str], timeframe: str) -> float:
-    """Use wall-clock time when classifying whether the latest bar is live."""
+    """Use the broker's present time to tell whether the latest bar is still forming."""
     del symbol, timeframe
-    system_epoch = _utc_epoch_seconds(datetime.now(dt_timezone.utc))
-    return float(system_epoch)
+    return float(_utc_epoch_seconds(broker_now()))
 
 
 def _build_candle_freshness_diagnostics(
@@ -480,6 +482,8 @@ def _build_candle_freshness_diagnostics(
         "data_freshness_seconds": data_freshness_seconds,
         "last_bar_within_policy_window": last_bar_within_policy_window,
     }
+    if (clock_warning := pc_clock_warning()) is not None:
+        diagnostics["timestamp_warning"] = clock_warning
     if last_epoch is not None and timestamp_reference is not None:
         _attach_candle_timestamp_skew(
             diagnostics,
@@ -516,8 +520,7 @@ def _attach_candle_timestamp_skew(
         diagnostics["timestamp_in_future"] = True
         diagnostics["last_bar_within_policy_window"] = False
         diagnostics["timestamp_warning"] = (
-            "Latest candle timestamp is ahead of the wall clock; the bar is not "
-            "safe for live decisions until MT5 time alignment is corrected."
+            f"The latest bar is {signed_skew:.0f} s ahead of the PC clock. Correct the PC clock before you rely on it."
         )
 
 
@@ -922,7 +925,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
         future_error = _future_start_error(start_datetime, from_date, seconds_per_bar)
         if future_error:
             return None, future_error
-        now_utc = snapshot or datetime.now(dt_timezone.utc)
+        now_utc = snapshot or broker_now()
         scan_start = max(from_date, _MT5_HISTORY_QUERY_MIN)
         overlap_periods = int(
             timeframe in {"W1", "MN1"}
@@ -984,7 +987,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             return _fetch_trailing(to_date)
 
     else:
-        utc_now = datetime.now(dt_timezone.utc)
+        utc_now = broker_now()
         seconds_per_bar, timeframe_error = _resolve_fetch_timeframe_seconds(timeframe)
         if timeframe_error:
             return None, timeframe_error
@@ -996,7 +999,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                 candles + warmup_bars + extra_bars,
             )
 
-    wall_clock_ts = _utc_epoch_seconds(datetime.now(dt_timezone.utc))
+    wall_clock_ts = _utc_epoch_seconds(broker_now())
     range_query = bool(start_datetime or end_datetime)
     explicit_now_end = str(end_datetime or "").strip().casefold() == "now"
     live_range = bool(
@@ -2413,7 +2416,7 @@ def fetch_history_frame(  # noqa: C901
             if parsed_as_of.tzinfo is None
             else parsed_as_of.astimezone(dt_timezone.utc)
         )
-        if parsed_as_of.timestamp() > time.time() + 1.0:
+        if parsed_as_of.timestamp() > broker_now_epoch() + 1.0:
             raise RuntimeError("as_of must not be in the future.")
 
     resolved_symbol = (
@@ -2525,7 +2528,7 @@ def fetch_history_frame(  # noqa: C901
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]
     if parsed_end is not None:
-        cutoff = min(parsed_end.timestamp(), time.time())
+        cutoff = min(parsed_end.timestamp(), broker_now_epoch())
         if include_incomplete:
             df = df.loc[df["time"] <= cutoff]
         else:
@@ -2544,7 +2547,7 @@ def fetch_history_frame(  # noqa: C901
     # A normal gap in trading hours is not evidence of a dropped observation.
     if df.attrs.get("invalid_candle_epochs") and len(df):
         lower = float(df["time"].iloc[0])
-        upper = min(parsed_end.timestamp(), time.time()) if parsed_end else time.time()
+        upper = min(parsed_end.timestamp(), broker_now_epoch()) if parsed_end else broker_now_epoch()
         if start and not resolved_end and not newest_only and len(df) == requested_count:
             upper = float(df["time"].iloc[-1]) if include_incomplete else bar_close_epoch(df["time"].iloc[-1], timeframe)
         df.attrs["invalid_candle_epochs"] = tuple(
@@ -3104,7 +3107,7 @@ def fetch_candles(  # noqa: C901
             digits=price_digits,
             price_columns=frozenset([*_CANDLE_PRICE_COLUMNS, *price_indicator_cols]),
         )
-        as_of_epoch = time.time()
+        as_of_epoch = broker_now_epoch()
         query_latency_ms = round((time.perf_counter() - query_started_at) * 1000.0, 3)
         query_mode = "range" if (start_datetime or end_datetime) else "latest"
         broker_time_check_result = _collect_candle_time_alignment(

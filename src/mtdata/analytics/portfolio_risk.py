@@ -16,6 +16,7 @@ from ..core.trading.validation import snapshot_unavailable_error
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.coercion import finite_real
 from ..utils.market_metadata import build_tick_freshness_context
+from ..utils.mt5 import broker_now_epoch
 from ..utils.quote import (
     enforce_quote_execution_readiness,
     positive_quote_value,
@@ -57,7 +58,7 @@ def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Di
             raw_tick = gateway.symbol_info_tick(symbol)
         except Exception:
             raw_tick = None
-        query_epoch = datetime.now(timezone.utc).timestamp()
+        query_epoch = broker_now_epoch()
         tick, quote_source = resolve_quote_tick(
             gateway,
             symbol,
@@ -65,7 +66,7 @@ def _portfolio_mark_context(gateway: Any, positions: List[Dict[str, Any]]) -> Di
             now_epoch=query_epoch,
         )
         quote_epoch = tick_epoch(tick)
-        observed_epoch = datetime.now(timezone.utc).timestamp()
+        observed_epoch = broker_now_epoch()
         freshness = build_tick_freshness_context(
             symbol,
             tick_epoch=quote_epoch,

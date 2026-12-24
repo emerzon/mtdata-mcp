@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
 from typing import Any, Tuple
 
+from .mt5 import broker_now_epoch
 from .time import bar_close_epoch
 
 
@@ -21,7 +21,7 @@ def _is_last_bar_forming(
             float(current_time_epoch)
             if current_time_epoch is not None
             and math.isfinite(float(current_time_epoch))
-            else float(datetime.now(timezone.utc).timestamp())
+            else broker_now_epoch()
         )
         if hasattr(rates_or_frame, "columns") and hasattr(rates_or_frame, "iloc"):
             if len(rates_or_frame) == 0:

@@ -51,6 +51,8 @@ from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
 from mtdata.utils.time import format_epoch_utc
 
+from ....utils.mt5 import broker_now_epoch
+
 
 def _resolve_trade_risk_direction(
     *,
@@ -147,7 +149,7 @@ def _resolve_live_trade_risk_entry(
         gateway,
         symbol,
         raw_tick,
-        now_epoch=time.time(),
+        now_epoch=broker_now_epoch(),
     )
     if tick is None:
         return None, None, quote_source
@@ -3397,7 +3399,7 @@ def _position_mark_freshness(
             raw_tick = gateway.symbol_info_tick(symbol)
         except Exception:
             raw_tick = None
-        query_epoch = time.time()
+        query_epoch = broker_now_epoch()
         tick, quote_source = resolve_quote_tick(
             gateway,
             symbol,
@@ -3407,7 +3409,7 @@ def _position_mark_freshness(
         context = build_trade_quote_context(
             symbol,
             tick,
-            now_epoch=time.time(),
+            now_epoch=broker_now_epoch(),
             source_metadata=quote_source,
         )
         context["symbol"] = symbol

@@ -264,6 +264,16 @@ future by whole hours, `.env` was not loaded or the broker timezone is wrong. Se
 `MT5_SERVER_TZ` to the broker's IANA timezone, then restart the CLI, MCP server,
 or Web API process. A running process does not adopt edited timezone settings.
 
+### All Quotes Look Old or Come From the Future
+
+**Cause:** The clock of your PC is wrong. mtdata notices this as soon as a new
+quote arrives, corrects the ages and says so, for example "The PC clock is 45 s
+slow". Without a new quote it cannot tell a wrong clock from a dead connection.
+
+**Solution:** Open Windows **Settings → Time & language → Date & time**, turn on
+**Set time automatically** and press **Sync now**. Details:
+[If the PC clock is wrong](TIMESTAMPS.md#if-the-pc-clock-is-wrong).
+
 ### Volume is Always Zero
 
 **Cause:** Forex spot typically has indicative volume (tick count, not real volume).

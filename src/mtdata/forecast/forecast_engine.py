@@ -51,6 +51,7 @@ from ..utils.freshness import (
     format_age_seconds,
 )
 from ..utils.mt5 import (
+    broker_now_epoch,
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
     price_digits_optional,
@@ -1314,7 +1315,7 @@ def _forecast_target_bar_states(
     now_epoch: Optional[float] = None,
 ) -> List[str]:
     current_epoch = (
-        datetime.now(timezone.utc).timestamp()
+        broker_now_epoch()
         if now_epoch is None
         else float(now_epoch)
     )
@@ -1347,7 +1348,7 @@ def _forecast_bar_state_reference_epoch(
             return float(parsed.timestamp())
     if historical_cutoff_epoch is not None:
         return float(historical_cutoff_epoch)
-    return float(datetime.now(timezone.utc).timestamp())
+    return broker_now_epoch()
 
 
 def _forecast_session_projection_metadata(
@@ -1487,7 +1488,7 @@ def _format_forecast_output(
         else None
     )
     current_epoch = (
-        datetime.now(timezone.utc).timestamp()
+        broker_now_epoch()
         if now_epoch is None
         else float(now_epoch)
     )

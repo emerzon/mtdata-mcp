@@ -48,7 +48,7 @@ def test_close_preview_discloses_stale_market_readiness() -> None:
     assert "type" not in result["matched_positions"][0]
 
 
-def test_close_preview_uses_reconciled_stream_quote() -> None:
+def test_close_preview_uses_an_older_quote_only_for_a_missing_side() -> None:
     now = 1_700_000_000.0
     position = SimpleNamespace(
         ticket=7,
@@ -65,8 +65,8 @@ def test_close_preview_uses_reconciled_stream_quote() -> None:
         COPY_TICKS_ALL=0,
         symbol_info_tick=lambda _symbol: SimpleNamespace(
             bid=1.0999,
-            ask=1.1001,
-            time=now + 30,
+            ask=0.0,
+            time=now,
         ),
         copy_ticks_range=lambda *_args: [
             {

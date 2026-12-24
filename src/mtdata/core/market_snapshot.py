@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, Optional
 
 from pydantic import Field
@@ -18,7 +17,7 @@ from ..shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_
 from ..utils.coercion import coerce_finite_float as _coerce_float
 from ..utils.coercion import exact_integer
 from ..utils.market_metadata import build_tick_freshness_context
-from ..utils.mt5 import resolve_public_symbol
+from ..utils.mt5 import broker_now, resolve_public_symbol
 from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -867,7 +866,7 @@ def market_snapshot(
             name: section for name, section in section_payloads.items()
             if not _section_failed(section)
         }
-        assembled_at_dt = datetime.now(timezone.utc)
+        assembled_at_dt = broker_now()
         assembled_at = format_datetime_utc(assembled_at_dt)
         quote_warning = _revalidate_snapshot_quote(
             usable_sections,

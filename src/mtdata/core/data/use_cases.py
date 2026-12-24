@@ -40,6 +40,7 @@ from ...utils.market_metadata import (
     build_tick_freshness_context,
     normalize_policy_relaxed,
 )
+from ...utils.mt5 import broker_now, broker_now_epoch
 from ...utils.quote import (
     canonical_quote_midpoint,
     resolve_quote_tick,
@@ -217,7 +218,7 @@ def run_wait_event(
     gateway: Any,
     sleep_impl: Any = time.sleep,
     monotonic_impl: Any = time.monotonic,
-    now_utc_impl: Any = lambda: datetime.now(timezone.utc),
+    now_utc_impl: Any = broker_now,
 ) -> Dict[str, Any]:
     result = run_logged_operation(
         logger,
@@ -247,7 +248,7 @@ class _CandleBounds:
 
     @classmethod
     def freeze(cls, request: DataFetchCandlesRequest) -> "_CandleBounds":
-        snapshot = datetime.now(timezone.utc)
+        snapshot = broker_now()
         return cls(
             freeze_candle_bound(request.start, timeframe=request.timeframe, end=False, snapshot=snapshot),
             freeze_candle_bound(request.end, timeframe=request.timeframe, end=True, snapshot=snapshot),
@@ -563,7 +564,7 @@ def _attach_forming_candle_update_freshness(
         return
     if not np.isfinite(tick_epoch) or tick_epoch <= 0:
         return
-    now_epoch = float(time.time())
+    now_epoch = broker_now_epoch()
     tick_freshness = build_tick_freshness_context(
         request.symbol,
         tick_epoch=tick_epoch,
@@ -681,7 +682,7 @@ def _attach_latest_candle_quote_freshness(
     if resolved_symbol and symbol_input and resolved_symbol != symbol_input:
         payload["symbol_input"] = symbol_input
     try:
-        now_epoch = time.time()
+        now_epoch = broker_now_epoch()
         tick, _ = resolve_quote_tick(gateway, resolved_symbol, now_epoch=now_epoch)
         quote_context = build_tick_freshness_context(
             resolved_symbol,
@@ -1154,7 +1155,7 @@ def _disclose_in_progress_end_clamp(
     parsed = _parse_end_datetime(str(end))
     if parsed is None:
         return
-    now_utc = now or datetime.now(timezone.utc)
+    now_utc = now or broker_now()
     now_naive = now_utc.astimezone(timezone.utc).replace(tzinfo=None)
     if parsed.tzinfo is not None:
         parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
@@ -2349,7 +2350,7 @@ def _freeze_tick_bound(value: Any, *, end: bool) -> Optional[str]:
     if end:
         # A current-day label extends beyond the observations available now.
         # New events must not shift reverse offsets between requests.
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = broker_now().replace(tzinfo=None)
         if parsed > now and _is_in_progress_calendar_day_end(text, parsed, now):
             parsed = now
     return format_datetime_utc(parsed, timespec="microseconds")
@@ -2711,7 +2712,7 @@ def _normalize_tick_query_error(
 
 
 def _future_bound(request: Any) -> Optional[tuple[str, str]]:
-    now_utc = datetime.now(timezone.utc)
+    now_utc = broker_now()
     now_naive = now_utc.replace(tzinfo=None)
     for field in ("start", "end"):
         value = getattr(request, field, None)

@@ -1,6 +1,6 @@
 import logging
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -39,6 +39,7 @@ from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
+    broker_now,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
     mt5,
@@ -309,7 +310,7 @@ def _fetch_pattern_data_after_select(  # noqa: C901
     end: Optional[str],
     fetch_floor_bars: Optional[int],
 ) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
-    utc_now = datetime.now(timezone.utc)
+    utc_now = broker_now()
     start_dt = _parse_start_datetime(start) if start else None
     if start and start_dt is None:
         return None, {"error": "Invalid start time."}

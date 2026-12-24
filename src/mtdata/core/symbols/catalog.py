@@ -1,7 +1,6 @@
 """Symbol list/describe MCP tools and catalog helpers."""
 
 import logging
-import time
 from contextlib import ExitStack
 from typing import (
     Annotated,
@@ -64,6 +63,7 @@ from ...utils.mt5 import (
     _symbol_ready_guard,
     _symbol_visibility_snapshot_guard,
     account_currency_from_gateway,
+    broker_now_epoch,
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_broker_symbol_name,
@@ -1146,7 +1146,7 @@ def symbols_describe(  # noqa: C901
             # ``symbol_info.time`` is a cached terminal metadata field and can
             # disagree with the executable tick stream. Reconcile the quote in
             # the same way as market_ticker before publishing freshness.
-            tick_query_epoch = float(time.time())
+            tick_query_epoch = broker_now_epoch()
             resolved_tick, quote_source = resolve_quote_tick(
                 mt5_gateway,
                 resolved_symbol,

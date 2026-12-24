@@ -906,12 +906,8 @@ def test_trade_risk_analyze_explicit_entry_keeps_quote_trust_as_research(
         time=1.0,
     )
 
-    class FixedDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return observed_at if tz is None else observed_at.astimezone(tz)
-
-    with patch("mtdata.core.trading.common.datetime", FixedDateTime), _patched_mt5_module(mt5):
+    now = patch("mtdata.core.trading.common.broker_now_epoch", return_value=observed_at.timestamp())
+    with now, _patched_mt5_module(mt5):
         out = trade_risk_analyze(
             symbol="EURUSD",
             direction="long",

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
+from ...utils.mt5 import broker_now_epoch
 from ...utils.mt5_enums import account_trade_mode_name
 from ...utils.quote import (
     enforce_quote_execution_readiness,
@@ -33,10 +33,10 @@ def account_context_id(login: Any, server: Any) -> Optional[str]:
 def resolve_trade_quote_context(gateway: Any, symbol: str, *, now_epoch: Optional[float] = None) -> Dict[str, Any]:
     """Check both the displayed quote and the cached tick used for submission."""
     tick, source = resolve_quote_tick(
-        gateway, symbol, now_epoch=time.time() if now_epoch is None else now_epoch,
+        gateway, symbol, now_epoch=broker_now_epoch() if now_epoch is None else now_epoch,
     )
     return build_trade_quote_context(
-        symbol, tick, now_epoch=time.time() if now_epoch is None else now_epoch, source_metadata=source,
+        symbol, tick, now_epoch=broker_now_epoch() if now_epoch is None else now_epoch, source_metadata=source,
     )
 
 
@@ -69,7 +69,7 @@ def build_trade_quote_context(
     wall_clock_epoch = (
         float(now_epoch)
         if now_epoch is not None
-        else datetime.now(timezone.utc).timestamp()
+        else broker_now_epoch()
     )
     clock_context = validation._tick_clock_reference(
         tick,

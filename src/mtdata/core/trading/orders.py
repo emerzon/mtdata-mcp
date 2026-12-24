@@ -4,7 +4,7 @@ import logging
 import math
 import threading
 import time as _stdlib_time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, Callable, Dict, List, Optional, TypedDict, Union
 
 from ...bootstrap.settings import mt5_config, trade_guardrails_config
@@ -16,6 +16,7 @@ from ...shared.market_units import (
 )
 from ...utils.coercion import coerce_optional_bool, round_finite
 from ...utils.freshness import QUOTE_LIVE_SECONDS
+from ...utils.mt5 import broker_now, broker_now_epoch
 from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
 from ...utils.utils import _utc_epoch_seconds
@@ -67,7 +68,7 @@ def _fill_position_id(
     mt5: Any, *, order: Optional[int], deal: Optional[int], symbol: str, side: str,
 ) -> Optional[int]:
     """Return the originating position ID, or reject conflicting execution evidence."""
-    now = datetime.now(timezone.utc)
+    now = broker_now()
     try:
         history_from = _utc_epoch_seconds(
             now - timedelta(seconds=_POSITION_DEAL_LOOKUP_WINDOW_SECONDS)
@@ -1198,7 +1199,7 @@ def build_trade_place_dry_run_preview(  # noqa: C901
             "preview_error_code": "invalid_stop_limit_price",
         }
 
-    wall_clock_now = _stdlib_time.time()
+    wall_clock_now = broker_now_epoch()
     raw_tick = mt5.symbol_info_tick(symbol)
     raw_tick_clock = validation._tick_clock_reference(
         raw_tick,

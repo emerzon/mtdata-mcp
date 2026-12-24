@@ -28,10 +28,14 @@ from ..shared.symbols import (
     is_probably_forex_symbol,
 )
 from .coercion import exact_integer
-from .freshness import forex_closure_window
+from .freshness import QUOTE_LIVE_SECONDS, forex_closure_window
 from .quote import positive_quote_value, tick_epoch
 from .symbol import symbol_suggestions_from_gateway
-from .time import _broker_calendar_timezone
+from .time import (
+    _broker_calendar_timezone,
+    pc_clock_error,
+    set_pc_clock_error,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -485,15 +489,17 @@ class _TerminalClock:
     contradiction: Optional[str] = None
     settled: bool = False
     checked_at: float = 0.0
+    pc_minus_monotonic: float = 0.0
 
 
 _terminal_clock: Optional[_TerminalClock] = None
 
 
 def clear_mt5_timestamp_mode_cache() -> None:
-    """Forget which clock the terminal keeps, because the terminal, server or setting has changed."""
+    """Forget what the quotes showed, because the terminal, server or setting has changed."""
     global _terminal_clock
     _terminal_clock = None
+    set_pc_clock_error(0.0)
 
 
 def _configured_server_offset_seconds(at_epoch: float) -> int:
@@ -554,75 +560,104 @@ def _clock_contradiction(lead_seconds: float, offset_seconds: int) -> str:
     )
 
 
-def _detect_terminal_clock(module: Any, symbol: str = "") -> _TerminalClock:
-    """Find out which clock the terminal keeps and what shows it.
+def _clock_shown_by(
+    quotes: Dict[str, float], lead: float, clocks: Dict[str, int], closure: Optional[Tuple[datetime, datetime]]
+) -> Optional[_TerminalClock]:
+    """Tell the terminal's clock from the times of its last quotes, if they show it.
 
     No quote comes from the future. So a quote that is ahead of UTC proves a broker clock, but one that
     is not proves nothing: on a broker clock it may be as old as the offset.
     """
+    possible = [mode for mode, ahead in clocks.items() if lead <= ahead + _CLOCK_TOLERANCE_SECONDS]
+    if len(possible) == 1 < len(clocks):
+        return _TerminalClock(possible[0], "quotes", settled=True)
+    if closure is not None:
+        # The last forex quotes came right before the close, on whatever clock.
+        last = max((quoted for name, quoted in quotes.items() if is_probably_forex_symbol(name)), default=0.0)
+        mode = _clock_at(last - closure[0].timestamp(), clocks)
+        if mode is not None:
+            return _TerminalClock(mode, "last_forex_quote", settled=len(clocks) > 1)
+    if len(clocks) == 1 and _clock_at(lead, clocks) is not None:
+        # Without a setting, this quote may still come from a broker clock and be hours old.
+        return _TerminalClock(_MT5_TIMESTAMP_MODE_NATIVE, "quotes")
+    return None
+
+
+def _clock_at(lead: float, clocks: Dict[str, int]) -> Optional[str]:
+    return next((mode for mode, ahead in clocks.items() if abs(lead - ahead) <= _CLOCK_TOLERANCE_SECONDS), None)
+
+
+def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -> _TerminalClock:
+    """Find out which clock the terminal keeps, and how wrong the PC clock is."""
     now = time.time()
     offset = _configured_server_offset_seconds(now)
     clocks = {_MT5_TIMESTAMP_MODE_SERVER: offset} if offset else {}
     clocks[_MT5_TIMESTAMP_MODE_NATIVE] = 0
-    assumed = _TerminalClock(next(iter(clocks)), "assumed")
+    clock = known if known is not None and known.settled else _TerminalClock(next(iter(clocks)), "assumed")
     quotes = _visible_quotes(module)
     own_quote = _raw_quote_time(module, symbol) if symbol else None
     if own_quote is not None:
         quotes[symbol] = own_quote
     if not quotes:
-        return assumed
-
-    def _clock_at(lead: float) -> Optional[str]:
-        return next((mode for mode, ahead in clocks.items() if abs(lead - ahead) <= _CLOCK_TOLERANCE_SECONDS), None)
+        return clock
 
     lead = max(quotes.values()) - now
-    possible = [mode for mode, ahead in clocks.items() if lead <= ahead + _CLOCK_TOLERANCE_SECONDS]
-    if not possible:
-        return replace(assumed, contradiction=_clock_contradiction(lead, offset))
-    # Without a setting, a quote that fits UTC may still come from a broker clock and be hours old.
-    proven = _TerminalClock(possible[0], "quotes", settled=bool(offset))
-    if offset and possible == [_clock_at(lead)]:
-        return proven
-
     closure = forex_closure_window(datetime.fromtimestamp(now, tz=timezone.utc))
-    if closure is not None:
-        # The last forex quotes came right before the close, on whatever clock.
-        last = max((quoted for name, quoted in quotes.items() if is_probably_forex_symbol(name)), default=None)
-        mode = _clock_at(last - closure[0].timestamp()) if last is not None else None
-        if mode is not None:
-            return replace(proven, mode=mode, basis="last_forex_quote")
-    if _quotes_are_due(quotes, closure is None) and (offset or not _clock_at(lead)):
+    if not clock.settled:
+        clock = _clock_shown_by(quotes, lead, clocks, closure) or clock
+    # What the two clocks leave of the lead is an error of the PC clock or the age of the newest quote.
+    early = lead - clocks[clock.mode] - pc_clock_error()
+    due = _quotes_are_due(quotes, closure is None)
+    if early > QUOTE_LIVE_SECONDS or due and (early < -QUOTE_LIVE_SECONDS or clock.basis == "assumed"):
         arrived = _wait_for_quote(module, quotes)
         if arrived is not None:
-            mode = _clock_at(arrived)
-            if mode is None:
-                return replace(assumed, contradiction=_clock_contradiction(arrived, offset))
-            return replace(proven, mode=mode)
-    if len(possible) < len(clocks) or (not offset and _clock_at(lead)):
-        return proven
-    return assumed
+            mode = _clock_at(arrived, clocks)
+            if mode is not None:
+                set_pc_clock_error(arrived - clocks[mode])
+                return _TerminalClock(mode, "quotes", settled=len(clocks) > 1)
+            lead = arrived
+        if arrived is not None or early > _CLOCK_TOLERANCE_SECONDS:
+            return _TerminalClock(next(iter(clocks)), "assumed", _clock_contradiction(lead, offset))
+    elif early > 0:
+        # A quote from the future proves at least its own lead.
+        set_pc_clock_error(pc_clock_error() + early)
+    return clock
 
 
 def _terminal_mode(module: Any, symbol: str = "", *, strict: bool = True) -> str:
-    """Return the clock that the terminal keeps. Once it is proven, it stays until the terminal changes.
+    """Return the clock that the terminal keeps. The quotes are checked once a minute.
 
-    Raises MT5TimestampConfigurationError if the quotes contradict the setting, unless ``strict`` is off.
+    Raises MT5TimestampConfigurationError if they contradict the setting, unless ``strict`` is off.
     """
     global _terminal_clock
     clock = _terminal_clock
-    if clock is None or not clock.settled and time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS:
-        clock = replace(_detect_terminal_clock(module, symbol), checked_at=time.monotonic())
+    pc_minus_monotonic = time.time() - time.monotonic()
+    if (
+        clock is None
+        or time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS
+        or abs(pc_minus_monotonic - clock.pc_minus_monotonic) > 1.0  # somebody has set the PC clock
+    ):
+        clock = replace(
+            _look_at_quotes(module, symbol, clock),
+            checked_at=time.monotonic(),
+            pc_minus_monotonic=time.time() - time.monotonic(),
+        )
         _terminal_clock = clock
     if clock.contradiction and strict:
         raise MT5TimestampConfigurationError(clock.contradiction)
     return clock.mode
 
 
-def broker_now() -> datetime:
-    """Return the present time in UTC. The look at the quotes shows which clock the terminal keeps."""
-    with suppress(Exception), _mt5_lock:
+def broker_now_epoch() -> float:
+    """Return the present time in UTC. The quotes correct the PC clock if it is wrong."""
+    with suppress(ImportError):
         _terminal_mode(_raw_mt5_module(), strict=False)
-    return datetime.now(timezone.utc)
+    return time.time() + pc_clock_error()
+
+
+def broker_now() -> datetime:
+    """Return the present time in UTC as a datetime, corrected like ``broker_now_epoch``."""
+    return datetime.fromtimestamp(broker_now_epoch(), tz=timezone.utc)
 
 
 def get_mt5_timestamp_mode() -> str:

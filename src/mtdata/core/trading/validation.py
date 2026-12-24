@@ -12,6 +12,7 @@ from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
 from ...utils.coercion import coerce_finite_float, coerce_scalar, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_LIVE_SECONDS
+from ...utils.mt5 import broker_now_epoch
 from ...utils.mt5_enums import deal_entry_action, symbol_filling_modes, trade_direction
 from ...utils.quote import (
     positive_quote_value,
@@ -1364,7 +1365,6 @@ def _safe_int_magic(value: Any) -> Optional[int]:
 # Tick freshness
 # ---------------------------------------------------------------------------
 
-import time as _time_module
 
 _DEFAULT_TICK_MAX_AGE_SECONDS = float(QUOTE_LIVE_SECONDS)
 
@@ -1385,7 +1385,7 @@ def _tick_timestamp_epoch(tick: Any) -> Optional[float]:
 def _tick_clock_reference(tick: Any, *, wall_clock_epoch: Optional[float] = None) -> Dict[str, Any]:
     return tick_clock_reference(
         _tick_timestamp_epoch(tick),
-        wall_clock_epoch=float(wall_clock_epoch) if wall_clock_epoch is not None else float(_time_module.time()),
+        wall_clock_epoch=float(wall_clock_epoch) if wall_clock_epoch is not None else broker_now_epoch(),
     )
 
 

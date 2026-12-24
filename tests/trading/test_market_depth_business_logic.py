@@ -829,7 +829,7 @@ def test_market_ticker_non_fx_spread_does_not_invent_pips() -> None:
     assert "spread_pips" not in out["units"]
 
 
-def test_market_ticker_reconciles_future_symbol_tick_with_live_stream() -> None:
+def test_market_ticker_does_not_replace_the_newest_quote_by_an_older_tick() -> None:
     now = 1_700_000_100.0
     cached_tick = SimpleNamespace(
         bid=3976.34,
@@ -863,13 +863,12 @@ def test_market_ticker_reconciles_future_symbol_tick_with_live_stream() -> None:
 
         out = _raw_market_ticker("XAUUSD", detail="compact")
 
-    assert out["bid"] == 3981.46
-    assert out["ask"] == 3981.57
+    assert (out["bid"], out["ask"]) == (3976.34, 3976.84)
     assert "time_epoch" not in out
     assert out["usable_for_live_trading"] is False
     assert out["send_path_tick_fresh"] is False
-    assert out["quote_source"] == "mt5.copy_ticks_range"
-    assert out["quote_source_state"] == "reconciled_clock_skew"
+    assert out["timestamp_in_future"] is True
+    assert "3600 s ahead of the PC clock" in out["timestamp_warning"]
     assert "quote_refresh_attempted" not in out
 
 
@@ -1162,7 +1161,7 @@ def test_market_ticker_compact_explains_unrefreshable_future_tick() -> None:
     assert out["timestamp_skew_tolerance_seconds"] == 10
     assert out["timestamp_in_future"] is True
     assert out["timestamp_skew_seconds"] == 10.0
-    assert "MT5 time alignment" in out["timestamp_warning"]
+    assert "10 s ahead of the PC clock" in out["timestamp_warning"]
     assert out["quote_source_state"] == "unverified_stale"
 
 

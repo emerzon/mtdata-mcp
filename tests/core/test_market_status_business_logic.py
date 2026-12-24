@@ -240,6 +240,7 @@ def test_market_status_uses_venue_local_weekend_for_closed_reason(monkeypatch) -
             return fixed_utc.astimezone(tz)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(
         market_status_mod,
         "_get_local_time",
@@ -372,6 +373,7 @@ def test_us_extended_hours_and_venue_local_weekday(monkeypatch) -> None:
             return fixed_utc.replace(tzinfo=None) if tz is None else fixed_utc.astimezone(tz)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(
         market_status_mod,
         "_get_local_time",
@@ -488,6 +490,7 @@ def test_market_status_symbol_mode_reports_heuristic_status(monkeypatch) -> None
             return []
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(
         market_status_mod,
         "create_mt5_gateway",
@@ -618,6 +621,7 @@ def test_market_status_blocks_new_entries_when_tick_timestamp_is_unsafe(monkeypa
             )
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     compact = raw(symbol="EURUSD")
@@ -706,6 +710,7 @@ def test_market_status_symbol_mode_honors_timezone_display(monkeypatch) -> None:
             return SimpleNamespace(time=now_epoch, bid=1.1, ask=1.2)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
     monkeypatch.setattr(
         market_status_mod,
@@ -753,6 +758,7 @@ def test_market_status_symbol_mode_handles_bool_like_trade_and_schedule(monkeypa
             return SimpleNamespace(time=fixed_now.timestamp(), bid=1.1, ask=1.2)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(
         market_status_mod,
         "_symbol_trade_mode_status",
@@ -895,6 +901,7 @@ def test_market_status_symbol_mode_blocks_weekend_opening(monkeypatch) -> None:
             return SimpleNamespace(time=now_epoch - 60, bid=1.1, ask=1.2)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = raw(symbol="EURUSD")
@@ -938,6 +945,7 @@ def test_market_status_uses_standard_weekend_boundary_for_index_cfd(monkeypatch)
             return []
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = raw(symbol="US30")
@@ -995,6 +1003,7 @@ def test_market_status_symbol_mode_allows_crypto_on_weekend(monkeypatch) -> None
             return SimpleNamespace(time=now_epoch - 60, bid=65000.0, ask=65001.0)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = raw(symbol="BTCUSD")
@@ -1033,6 +1042,7 @@ def test_market_status_symbol_mode_allows_fx_after_sunday_open(monkeypatch) -> N
             return SimpleNamespace(time=fixed_now.timestamp() - 60, bid=1.1, ask=1.2)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = raw(symbol="EURUSD")
@@ -1084,6 +1094,7 @@ def test_market_status_symbol_mode_uses_recent_candles_for_weekend_session(
             return [{"time": previous_week_same_hour.timestamp()}]
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = raw(symbol="XAUUSD", detail="full")
@@ -1135,6 +1146,7 @@ def test_market_status_symbol_mode_prefers_closed_session_over_stale_age(
             )
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
     monkeypatch.setattr(
         market_status_mod,
@@ -1174,7 +1186,7 @@ def test_recent_sunday_reopen_is_not_classified_as_weekend_trading() -> None:
     assert result["sunday_candles"] == 1
 
 
-def test_market_status_reconciles_future_cached_tick_with_live_stream(monkeypatch) -> None:
+def test_market_status_does_not_replace_the_newest_quote_by_an_older_tick(monkeypatch) -> None:
     fixed_now = datetime(2026, 7, 30, 12, 0, tzinfo=timezone.utc)
     now_epoch = fixed_now.timestamp()
 
@@ -1215,6 +1227,7 @@ def test_market_status_reconciles_future_cached_tick_with_live_stream(monkeypatc
             return []
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = _unwrap(market_status_mod.market_status)(symbol="BTCUSD", detail="full")
@@ -1222,9 +1235,9 @@ def test_market_status_reconciles_future_cached_tick_with_live_stream(monkeypatc
     assert result["status"] == "quote_not_live_ready"
     assert result["can_open_new_positions"] is False
     assert result["tick"]["send_path_tick_fresh"] is False
-    assert result["tick"]["quote_source"] == "mt5.copy_ticks_range"
-    assert result["tick"]["quote_source_state"] == "reconciled_clock_skew"
-    assert result["tick"]["last_tick_age_seconds"] == 1.0
+    assert result["tick"]["bid"] == 100.0
+    assert result["tick"]["quote_source"] == "mt5.symbol_info_tick"
+    assert "45 s ahead of the PC clock" in result["tick"]["timestamp_warning"]
 
 def test_market_status_symbol_mode_marks_weekend_snapshot_freshness(monkeypatch) -> None:
     raw = _unwrap(market_status_mod.market_status)
@@ -1261,6 +1274,7 @@ def test_market_status_symbol_mode_marks_weekend_snapshot_freshness(monkeypatch)
             return []
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
     result = raw(symbol="EURUSD", detail="full")
@@ -1342,6 +1356,7 @@ def test_upcoming_holidays_crosses_into_the_next_year(monkeypatch) -> None:
 
     market_status_mod.exchange_holidays.cache_clear()
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(
         market_status_mod.holidays,
         "financial_holidays",
@@ -1540,6 +1555,7 @@ def test_market_status_summary_includes_all_statuses(monkeypatch):
         return {"venue": market_id, "status": statuses[market_id]}
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
+    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "_get_local_time", lambda _tz: fixed_now)
     monkeypatch.setattr(market_status_mod, "_check_market_status", mock_check)
     monkeypatch.setattr(market_status_mod, "_get_upcoming_holidays", lambda _markets: [])

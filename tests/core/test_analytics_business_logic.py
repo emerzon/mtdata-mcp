@@ -2959,8 +2959,8 @@ def test_relative_strength_uses_reconciled_quote_for_spread_filter() -> None:
     # Both follow the clock, so that a slow computer does not change their age.
     gateway.symbol_info_tick = lambda _symbol: SimpleNamespace(
         bid=1.10000,
-        ask=1.10009,
-        time=_now() + 20,
+        ask=0.0,
+        time=_now(),
     )
     gateway.copy_ticks_range = lambda *_args: [
         {

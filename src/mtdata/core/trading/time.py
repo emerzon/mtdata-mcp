@@ -12,6 +12,7 @@ from ...bootstrap.settings import mt5_config
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.validators import unsupported_timeframe_seconds_error
 from ...utils.freshness import closed_session_context
+from ...utils.mt5 import broker_now, broker_now_epoch
 from ...utils.time import (
     format_datetime_utc,
     format_epoch_utc,
@@ -71,7 +72,7 @@ def _validate_pending_expiration_timestamp(
     *,
     expiration: object,
 ) -> int:
-    observed_epoch = int(datetime.now(timezone.utc).timestamp())
+    observed_epoch = int(broker_now_epoch())
     if timestamp <= observed_epoch:
         resolved_utc = _format_expiration_utc(timestamp)
         observed_utc = _format_expiration_utc(observed_epoch)
@@ -236,7 +237,7 @@ def _next_candle_close_utc(
         valid = ", ".join(sorted(TIMEFRAME_SECONDS.keys()))
         raise ValueError(f"Invalid timeframe '{timeframe}'. Valid options: {valid}")
 
-    current_utc = now_utc or datetime.now(timezone.utc)
+    current_utc = now_utc or broker_now()
     if current_utc.tzinfo is None:
         current_utc = current_utc.replace(tzinfo=timezone.utc)
     else:
@@ -289,7 +290,7 @@ def _next_candle_wait_payload(
     symbol: Optional[str] = None,
 ) -> dict:
     """Build timing metadata for the next candle close without sleeping."""
-    current_utc = now_utc or datetime.now(timezone.utc)
+    current_utc = now_utc or broker_now()
     if current_utc.tzinfo is None:
         current_utc = current_utc.replace(tzinfo=timezone.utc)
     else:
@@ -391,7 +392,7 @@ def _sleep_until_next_candle(
 
 def _relative_expiration_base(*, now_utc: Optional[datetime] = None) -> datetime:
     """Return a naive dateparser base in the configured client timezone."""
-    current_utc = now_utc or datetime.now(timezone.utc)
+    current_utc = now_utc or broker_now()
     if current_utc.tzinfo is None:
         current_utc = current_utc.replace(tzinfo=timezone.utc)
     else:

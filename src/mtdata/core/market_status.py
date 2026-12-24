@@ -40,6 +40,7 @@ from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
     _normalize_times_in_struct,
+    broker_now,
     ensure_mt5_connection_or_raise,
     resolve_broker_symbol_name,
 )
@@ -956,7 +957,7 @@ def _check_symbol_market_status(
     if info is None:
         return {"error": f"Symbol {symbol_name} not found"}
 
-    query_started_utc = datetime.now(timezone.utc)
+    query_started_utc = broker_now()
     trade_mode = getattr(info, "trade_mode", None)
     mode_status = _symbol_trade_mode_status(mt5_gateway, trade_mode)
     raw_tick = mt5_gateway.symbol_info_tick(symbol_name)
@@ -966,7 +967,7 @@ def _check_symbol_market_status(
         raw_tick,
         now_epoch=query_started_utc.timestamp(),
     )
-    now_utc = datetime.now(timezone.utc)
+    now_utc = broker_now()
     tick_status = _symbol_tick_snapshot(
         symbol_name,
         tick,

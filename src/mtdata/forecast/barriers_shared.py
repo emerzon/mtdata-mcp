@@ -3,7 +3,6 @@
 import hashlib
 import json
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -18,6 +17,7 @@ from ..utils.freshness import (
     format_age_seconds,
 )
 from ..utils.market_metadata import build_tick_freshness_context
+from ..utils.mt5 import broker_now_epoch
 from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -205,7 +205,7 @@ def _history_freshness_context(
         return out
 
     observed_epoch = (
-        datetime.now(timezone.utc).timestamp()
+        broker_now_epoch()
         if now_epoch is None
         else float(now_epoch)
     )
@@ -274,7 +274,7 @@ def _live_reference_time_context(symbol: str, *, now_epoch: Optional[float] = No
     except Exception:
         raw_tick = None
     if now_epoch is None:
-        now_epoch = datetime.now(timezone.utc).timestamp()
+        now_epoch = broker_now_epoch()
     tick, quote_source = resolve_quote_tick(
         _mt5,
         symbol,

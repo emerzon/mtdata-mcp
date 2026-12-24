@@ -616,10 +616,11 @@ def resolve_quote_tick(
             "quote_source_state": "current",
         }
 
+    # Whatever the clock says, the stream must reach the cached quote. Otherwise an older tick would win.
     latest_stream_tick, two_sided_stream_tick = _latest_stream_ticks(
         gateway,
         symbol,
-        now_epoch=now_epoch,
+        now_epoch=max(now_epoch, raw_epoch or 0.0),
     )
     stream_tick = latest_stream_tick
     used_recent_two_sided_stream = False
@@ -705,16 +706,8 @@ def resolve_quote_tick(
     quote_conflict = same_epoch and pairs_differ and not benign_reconciliation
     raw_rank = _quote_pair_quality_rank(raw_tick)
     stream_rank = _quote_pair_quality_rank(stream_tick)
-    raw_execution_ready = raw_live_ready and raw_rank == 3
     stream_execution_ready = stream_live_ready and stream_rank == 3
     use_stream_for_conflict = quote_conflict and stream_rank >= raw_rank
-    raw_ahead_of_observation = (
-        raw_epoch is not None
-        and raw_epoch > float(now_epoch) + TICK_FUTURE_TOLERANCE_SECONDS
-    )
-    stream_not_ahead_of_observation = (
-        stream_epoch <= float(now_epoch) + TICK_FUTURE_TOLERANCE_SECONDS
-    )
     reject_lower_quality_stream = (
         raw_tick is not None
         and newer_stream
@@ -725,17 +718,9 @@ def resolve_quote_tick(
         raw_tick is None
         or use_stream_for_conflict
         or unnormalized_server_cache
-        or (
-            raw_ahead_of_observation
-            and stream_not_ahead_of_observation
-            and stream_live_ready
-        )
         or (newer_stream and not reject_lower_quality_stream)
-        or (
-            not raw_execution_ready
-            and stream_execution_ready
-            and not reject_lower_quality_stream
-        )
+        # Only a missing side is worth going back to an older tick.
+        or (raw_rank < 3 and stream_execution_ready)
     )
     if not use_stream:
         metadata["quote_source_state"] = (
@@ -768,8 +753,6 @@ def resolve_quote_tick(
                 if quote_conflict
                 else "reconciled_recent_two_sided_stream"
                 if used_recent_two_sided_stream
-                else "reconciled_clock_skew"
-                if raw_ahead_of_observation and not newer_stream
                 else "reconciled_stream_quality"
                 if raw_epoch is not None and not newer_stream
                 else "refreshed_from_tick_stream"

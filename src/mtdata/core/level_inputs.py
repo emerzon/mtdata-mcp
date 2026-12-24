@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from mtdata.shared.error_envelope import build_error_payload
@@ -15,6 +14,7 @@ from ..utils.coercion import exact_integer, finite_real, round_finite
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
+    broker_now_epoch,
     symbol_candle_price_basis,
     symbol_price_digits_optional,
 )
@@ -77,7 +77,7 @@ def newest_quote(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
     MetaTrader draws bars from bid prices, or from trades for some symbols, so levels
     found in these bars are prices of the same kind.
     """
-    now_epoch = datetime.now(timezone.utc).timestamp()
+    now_epoch = broker_now_epoch()
     # A live quote is good enough for a map. Checking it against the ticks would load 15 minutes of them.
     tick, _ = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch, refresh_policy="if_needed")
     epoch = quote_tick_epoch(tick)

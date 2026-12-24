@@ -13,6 +13,27 @@ from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_SECONDS
 MAX_TRADING_MINUTES_BACK = 20 * 365 * 24 * 60
 
 
+# How many seconds the PC clock is behind the quotes of the broker. utils.mt5 measures it.
+_pc_clock_error = 0.0
+
+
+def set_pc_clock_error(seconds: float) -> None:
+    global _pc_clock_error
+    _pc_clock_error = float(seconds)
+
+
+def pc_clock_error() -> float:
+    return _pc_clock_error
+
+
+def pc_clock_warning() -> Optional[str]:
+    """Say how wrong the PC clock is, if it is wrong by more than two seconds."""
+    if abs(_pc_clock_error) <= 2.0:
+        return None
+    direction = "slow" if _pc_clock_error > 0 else "fast"
+    return f"The PC clock is {abs(_pc_clock_error):.0f} s {direction}. Turn on Windows time synchronisation."
+
+
 def bar_close_epoch(open_epoch: Any, timeframe: str) -> float:
     """Return the UTC end epoch for a bar opened at *open_epoch*.
 

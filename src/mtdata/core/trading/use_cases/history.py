@@ -36,6 +36,8 @@ from mtdata.utils.mt5_enums import deal_entry_action, mt5_enum_code, trade_direc
 from mtdata.utils.time import _format_datetime_second_explicit
 from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
 
+from ....utils.mt5 import broker_now, broker_now_epoch
+
 _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS = 7
 _TRADE_HISTORY_CURSOR_MAX_AGE_SECONDS = 3_600
 _TRADE_HISTORY_CURSOR_SCOPE_KEYS = {
@@ -533,7 +535,7 @@ def run_trade_history(  # noqa: C901
                 if not to_dt:
                     return {"error": "Invalid end time."}
             else:
-                to_dt = datetime.now(timezone.utc).replace(tzinfo=None)
+                to_dt = broker_now().replace(tzinfo=None)
 
             if cursor_state is None:
                 if minutes_back_value is not None:
@@ -552,7 +554,7 @@ def run_trade_history(  # noqa: C901
 
             if from_dt > to_dt:
                 return {"error": "start must be before end."}
-            current_utc = datetime.now(timezone.utc)
+            current_utc = broker_now()
             current_naive = current_utc.replace(tzinfo=None)
             if from_dt > current_naive:
                 return {
@@ -843,7 +845,7 @@ def run_trade_history(  # noqa: C901
                 if len(df) == 0:
                     return _empty_history_message("deals")
                 sort_src = _normalize_time_col(df, "time")
-                observed_history_epoch = time.time()
+                observed_history_epoch = broker_now_epoch()
                 if sort_src.notna().any():
                     future_seconds = sort_src - observed_history_epoch
                     future_mask = future_seconds > 300.0

@@ -44,17 +44,17 @@ def test_barrier_history_age_uses_completed_bar_end():
     assert result["freshness_basis"] == "last_completed_bar_close"
 
 
-def test_barrier_reference_prefers_live_stream_over_future_cached_tick():
+def test_barrier_reference_takes_a_missing_side_from_the_tick_stream():
     now = _epoch(2026, 8, 13, 12, 56)
-    cached = {"time_msc": int((now + 20.0) * 1000), "bid": 1.15380, "ask": 1.15382}
-    streamed = {"time_msc": int((now + 3.0) * 1000), "bid": 1.15316, "ask": 1.15318}
+    cached = {"time_msc": int(now * 1000), "bid": 1.15316, "ask": 0.0}
+    streamed = {"time_msc": int((now - 1.0) * 1000), "bid": 1.15316, "ask": 1.15318}
     with (
         patch("mtdata.utils.mt5.mt5.symbol_info_tick", return_value=cached),
         patch("mtdata.utils.mt5.mt5.copy_ticks_range", return_value=[streamed]),
     ):
         result = _live_reference_time_context("EURUSD", now_epoch=now)
     assert result["reference_quote_source"] == "mt5.copy_ticks_range"
-    assert result["reference_price_time_epoch"] == now + 3.0
+    assert result["reference_price_time_epoch"] == now - 1.0
     assert result["reference_freshness_state"] == "live"
     assert result["reference_usable_for_live"] is True
     assert result["reference_spread_quality"] == "two_sided"

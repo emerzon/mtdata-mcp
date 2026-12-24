@@ -3,11 +3,12 @@
 import logging
 import math
 import time as _stdlib_time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...utils.freshness import QUOTE_LIVE_SECONDS
+from ...utils.mt5 import broker_now
 from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import compute_spread_metrics, positive_quote_value, tick_value
 from ...utils.utils import _utc_epoch_seconds
@@ -1535,7 +1536,7 @@ def _execute_single_close(  # noqa: C901
     filled_volume = fill["filled_volume"]
     open_price = positive_quote_value(getattr(position, "price_open", None))
     close_exec_price = fill["price"]
-    close_observed_at_utc = datetime.now(timezone.utc)
+    close_observed_at_utc = broker_now()
     open_epoch_utc = validation._time_sort_key(position, ("time_msc", "time"))
     duration_seconds = None
     if filled_volume and 0 < open_epoch_utc <= close_observed_at_utc.timestamp():
