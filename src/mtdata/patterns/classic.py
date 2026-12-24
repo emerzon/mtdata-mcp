@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import List, Optional
+from typing import List, Optional, Set, Tuple
 
 import pandas as pd
 
@@ -17,7 +17,7 @@ from .classic_impl.continuation import detect_bowls, detect_flags
 from .classic_impl.reversal import detect_head_shoulders, detect_tops_bottoms
 from .classic_impl.shapes import detect_shapes, detect_trend_lines
 from .classic_impl.utils import Chart
-from .common import first_event, interval_overlap_ratio, ohlc_arrays
+from .common import ohlc_arrays
 
 __all__ = [
     "ClassicDetectorConfig", "ClassicPatternResult", "detect_classic_patterns", "validate_classic_detector_config",
@@ -27,58 +27,56 @@ __all__ = [
 _DETECTORS = (detect_flags, detect_bowls, detect_head_shoulders, detect_shapes, detect_tops_bottoms, detect_trend_lines)
 
 
+def _turns(pattern: ClassicPatternResult, *, without: str = "") -> Set[Tuple[int, str]]:
+    """Its turning points as ``(bar, high or low)``, those of one name left out."""
+    return {(swing.index, swing.kind) for name, swing in pattern.points if name != without}
+
+
 def _detect(chart: Chart) -> List[ClassicPatternResult]:
-    """Patterns that are there at the newest bar, and those that broke within the age limit. A pattern whose swings
-    all belong to an earlier one is left out: the tops of a rectangle are no triple top."""
+    """Patterns at the newest bar. A pattern whose swings all belong to an earlier one is left out: the tops of a
+    rectangle are no triple top."""
     if chart.unit <= 0:
         return []
-    oldest = chart.count - chart.cfg.max_pattern_age_bars
     kept: List[ClassicPatternResult] = []
-    for pattern in (pattern for detect in _DETECTORS for pattern in detect(chart) if pattern.end_index >= oldest):
-        own = {(swing.index, swing.kind) for name, swing in pattern.points if name != "neckline"}
-        if not any(own <= {(swing.index, swing.kind) for _, swing in other.points} for other in kept):
+    for pattern in (pattern for detect in _DETECTORS for pattern in detect(chart)):
+        if not any(_turns(pattern, without="neckline") <= _turns(other) for other in kept):
             kept.append(pattern)
     return kept
 
 
-def _since(chart: Chart, pattern: ClassicPatternResult) -> ClassicPatternResult:
-    """What became of a pattern that the newest bar does not show any more."""
-    if pattern.breakout_index is None:
-        return replace(pattern, status="expired")
-    if pattern.status != "completed" or pattern.target_price is None:
-        return pattern
-    side = 1 if pattern.direction == "bullish" else -1
-    after = slice(pattern.breakout_index + 1, None)
-    reached = side * (chart.extremes(side)[after] - pattern.target_price) >= 0
-    void = side * (chart.extremes(-side)[after] - pattern.invalidation_price) <= 0
-    return replace(pattern, status=first_event(reached, void) or "completed")
+def _is_same(first: ClassicPatternResult, latest: ClassicPatternResult, pattern: ClassicPatternResult) -> bool:
+    """Whether a pattern is one more version of a known one: it has most turning points of the first version."""
+    turns, known = _turns(pattern), _turns(first)
+    if first.name != pattern.name:
+        return False
+    if latest.breakout_index is not None and pattern.breakout_index is None:
+        return turns <= _turns(latest)  # a line that is drawn through a new point after its break is a new one
+    return 2 * len(turns & known) > min(len(turns), len(known))
 
 
 def _scan(chart: Chart) -> List[ClassicPatternResult]:
-    """Patterns as they were visible at the time, within the age limit, each with the bar at which it was first seen.
-    Only those that the newest bar still shows can be forming."""
-    cfg = chart.cfg
-    first = max(MIN_BARS, chart.count - cfg.max_pattern_age_bars)
-    ends = [*range(first, chart.count, cfg.breakout_lookback_bars), chart.count]  # no break slips through
-    found: List[ClassicPatternResult] = []
-    for end in ends:
-        if end == chart.count:
-            found = [_since(chart, pattern) for pattern in found]
-        for pattern in _detect(chart if end == chart.count else chart.until(end)):
-            for place, known in enumerate(found):
-                if _is_update(known, pattern):
-                    found[place] = replace(pattern, confirmed_at_index=known.confirmed_at_index)
-                    break
-            else:
-                found.append(replace(pattern, confirmed_at_index=end - 1))
-    return found
-
-
-def _is_update(known: ClassicPatternResult, pattern: ClassicPatternResult) -> bool:
-    """Whether a pattern is a later version of a known one. One that has broken does not form again."""
-    spans = known.start_index, known.end_index, pattern.start_index, pattern.end_index
-    broke_before = known.breakout_index is not None and pattern.breakout_index is None
-    return known.name == pattern.name and not broke_before and interval_overlap_ratio(*spans) >= 0.8
+    """Patterns as they were visible at each bar within the age limit, with the bar that first showed them and what
+    became of them. Only those that the newest bar still shows can be forming."""
+    start = max(MIN_BARS, chart.count - chart.cfg.max_pattern_age_bars)
+    found: List[List[ClassicPatternResult]] = []  # first and latest version of every pattern
+    shown: List[ClassicPatternResult] = []
+    for end in range(start, chart.count + 1):
+        shown = _detect(chart.until(end))
+        for pattern in shown:
+            versions = next((versions for versions in reversed(found) if _is_same(*versions, pattern)), None)
+            if versions is None:
+                known_at = pattern.confirmed_at_index if end == start else end - 1
+                found.append([replace(pattern, confirmed_at_index=known_at), pattern])
+            elif pattern.breakout_index is not None or versions[1].breakout_index is None:
+                versions[1] = pattern
+    return [
+        replace(
+            latest,
+            confirmed_at_index=first.confirmed_at_index,
+            status="expired" if latest.breakout_index is None and latest not in shown else latest.status,
+        )
+        for first, latest in found
+    ]
 
 
 def detect_classic_patterns(
@@ -94,4 +92,5 @@ def detect_classic_patterns(
         raise ValueError(f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}.")
     chart = Chart(*ohlc_arrays(df), cfg, price)
     found = _scan(chart) if cfg.scan_historical else _detect(chart)
-    return sorted(found, key=lambda pattern: pattern.end_index, reverse=True)
+    recent = [pattern for pattern in found if pattern.end_index >= chart.count - cfg.max_pattern_age_bars]
+    return sorted(recent, key=lambda pattern: pattern.end_index, reverse=True)

@@ -38,7 +38,10 @@ def line_through(first: Swing, second: Swing) -> Line:
 
 
 class Chart:
-    """The analysed bars with their swings. Distances count in median ATR(14), measured in percent."""
+    """The analysed bars with their swings. Distances count in median ATR(14), measured in percent.
+
+    ``whole`` is the chart of which these bars are the beginning. What came later decides how a break ended.
+    """
 
     def __init__(
         self,
@@ -48,8 +51,10 @@ class Chart:
         close: np.ndarray,
         cfg: ClassicDetectorConfig,
         price: Optional[float] = None,
+        whole: Optional["Chart"] = None,
     ) -> None:
         self.open, self.high, self.low, self.close = open_, high, low, close
+        self.whole = whole or self
         # A price from after the last bar can touch a target or an end, but it breaks no line until its bar closes
         newest = [] if price is None else [price]
         self._extremes = {1: np.r_[high, newest], -1: np.r_[low, newest]}
@@ -71,7 +76,9 @@ class Chart:
 
     def until(self, end: int) -> "Chart":
         """The chart as it was after the first ``end`` bars."""
-        return Chart(self.open[:end], self.high[:end], self.low[:end], self.close[:end], self.cfg)
+        if end == self.count:
+            return self
+        return Chart(self.open[:end], self.high[:end], self.low[:end], self.close[:end], self.cfg, whole=self)
 
     def atr(self, price: Any, reference: Any) -> Any:
         """How far prices are above a reference, in ATR."""
@@ -119,10 +126,10 @@ def best_line(chart: Chart, points: Sequence[Swing], min_touches: int = 3) -> Op
 def status_after_line_break(chart: Chart, line: Line, target: Optional[float]) -> str:
     """State of a pattern whose line broke: it lasts until the price touches the target or closes back on the old
     side of the line."""
-    side = side_of(line.touches[0])
-    after = np.arange(line.broken_at + 1, chart.count)
-    back = side * chart.atr(chart.close[after], line.at(after)) < -chart.cfg.tolerance_atr
-    best = side * chart.extremes(side)[line.broken_at + 1 :]
+    side, whole = side_of(line.touches[0]), chart.whole
+    after = np.arange(line.broken_at + 1, whole.count)
+    back = side * chart.atr(whole.close[after], line.at(after)) < -chart.cfg.tolerance_atr
+    best = side * whole.extremes(side)[line.broken_at + 1 :]
     reached = best >= (np.inf if target is None else side * target)
     return first_event(reached, np.pad(back, (0, best.size - back.size))) or "completed"
 
@@ -151,8 +158,9 @@ def follow_from_last_point(
     target = trigger_price + side * height
     status = "forming"
     if broken_at is not None:
-        reached = side * (chart.extremes(side) - target) >= 0
-        status = first_event(reached[broken_at + 1 :], against[broken_at + 1 :]) or "completed"
+        reached = side * (chart.whole.extremes(side)[broken_at + 1 :] - target) >= 0
+        void = side * (chart.whole.extremes(-side)[broken_at + 1 :] - invalidation) <= 0
+        status = first_event(reached, void) or "completed"
     return ClassicPatternResult(
         name=name,
         direction="bullish" if side > 0 else "bearish",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import cache
 from types import SimpleNamespace
 
 import numpy as np
@@ -99,11 +100,13 @@ def test_no_close_crosses_a_line_between_its_touches():
     assert lines > 20
 
 
+def last_confirmation(pattern):
+    return max(swing.confirmed_at for _, swing in pattern.points if swing.confirmed_at is not None)
+
+
 def test_a_pattern_is_known_only_after_its_turning_points_are():
     for _, patterns in random_charts():
-        for pattern in patterns:
-            known = [swing.confirmed_at for name, swing in pattern.points if name not in ("neckline", "pole start")]
-            assert all(bar is None or bar <= pattern.confirmed_at_index for bar in known)
+        assert all(last_confirmation(pattern) <= pattern.confirmed_at_index for pattern in patterns)
 
 
 def test_the_direction_of_a_broken_pattern_is_that_of_its_break():
@@ -150,10 +153,10 @@ def test_a_break_lasts_until_the_price_meets_target_or_stop(price, status):
 # ── Patterns of the past ─────────────────────────────────────────────────
 
 
-def scanned(count=6):
-    for seed in range(count):
-        frame = random_bars(500, seed)
-        yield frame, detect(frame, scan_historical=True)
+@cache
+def scanned():
+    frames = [random_bars(400, seed) for seed in (0, 1, 2, 3, 4, 16)]  # in the last one a line breaks more than once
+    return [(frame, detect(frame, scan_historical=True)) for frame in frames]
 
 
 def test_only_what_the_newest_bar_shows_can_be_forming():
@@ -170,23 +173,51 @@ def test_only_what_the_newest_bar_shows_can_be_forming():
 
 def test_a_scan_dates_every_pattern_at_the_bar_that_first_showed_it():
     """Later versions of a pattern once replaced the first date, which spoils every test of entries."""
-    for frame, history in scanned(3):
+    def turns(pattern):
+        return {(pattern.name, swing.index) for _, swing in pattern.points}
+
+    for frame, history in scanned()[:3]:
         for pattern in history:
-            seen = detect(frame.iloc[: pattern.confirmed_at_index + 1])
-            assert pattern.name in [other.name for other in seen]
-            assert pattern.points[-1][1].index <= max(pattern.confirmed_at_index, pattern.end_index)
+            seen, before = (
+                [turns(other) for other in detect(frame.iloc[: pattern.confirmed_at_index + more])] for more in (1, 0)
+            )
+            assert max(len(turns(pattern) & shown) for shown in seen) >= 2
+            assert turns(pattern) not in before
 
 
-def test_a_scan_follows_a_shape_that_the_newest_bar_does_not_show_any_more():
-    points = [*TRIANGLE, (106, 108.0), (130, 121.0), (150, 112.0)]
+def test_all_points_were_known_when_a_pattern_of_the_past_broke():
+    """Whoever tests what follows a break must not see points that only later bars confirmed."""
+    broken = [pattern for _, history in scanned() for pattern in history if pattern.breakout_index is not None]
+
+    assert len(broken) > 20
+    assert all(last_confirmation(pattern) <= pattern.breakout_index for pattern in broken)
+
+
+def test_a_scan_keeps_the_first_date_of_a_pattern_that_breaks_late():
+    """Such a pattern was once listed twice: as one that never broke, and as one first seen at its break."""
+    frame = bars_through([*DOUBLE_TOP[:-1], (100, 102.0), (125, 101.0), (131, 98.0), (140, 97.5)])
+    pattern, = [pattern for pattern in detect(frame, scan_historical=True) if pattern.name == "Double Top"]
+
+    assert (pattern.status, pattern.confirmed_at_index, pattern.breakout_index) == ("completed", 86, 128)
+    for _, history in scanned():
+        rows = [(pattern.name, [(swing.index, swing.kind) for _, swing in pattern.points]) for pattern in history]
+        assert all(rows.count(row) == 1 for row in rows)
+
+
+@pytest.mark.parametrize(
+    "after_the_break, status",
+    [([(130, 121.0), (150, 112.0)], "target_reached"), ([(126, 109.0), (134, 102.0)], "invalidated")],
+)
+def test_a_scan_follows_a_shape_that_the_newest_bar_does_not_show_any_more(after_the_break, status):
+    frame = bars_through([*TRIANGLE, (106, 108.0), *after_the_break])
     pattern, = [
         pattern
-        for pattern in detect(bars_through(points), scan_historical=True)
+        for pattern in detect(frame, scan_historical=True)
         if pattern.name == "Ascending Triangle" and pattern.breakout_index is not None
     ]
 
-    assert (pattern.status, pattern.breakout_index) == ("target_reached", 104)
-    assert "Ascending Triangle" not in [pattern.name for pattern in detect(bars_through(points))]
+    assert (pattern.status, pattern.breakout_index) == (status, 104)
+    assert "Ascending Triangle" not in [pattern.name for pattern in detect(frame)]
 
 
 # ── Limits and settings ──────────────────────────────────────────────────

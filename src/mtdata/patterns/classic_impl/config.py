@@ -25,7 +25,7 @@ class ClassicDetectorConfig:
     max_pattern_span_bars: int = 250  # from the first point to the break or to the newest bar
     max_pattern_age_bars: int = 300  # since the break or the last point
     max_bars: int = 1500  # newest bars that are analysed
-    scan_historical: bool = False  # look for older patterns, too, as they were visible at the time
+    scan_historical: bool = False  # look for older patterns, too, as every bar showed them at the time
 
 
 @dataclass(frozen=True)
