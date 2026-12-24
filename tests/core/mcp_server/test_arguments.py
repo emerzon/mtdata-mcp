@@ -7,9 +7,10 @@ import inspect
 import json
 
 import pytest
+from pydantic import BaseModel, model_validator
 
 from mtdata.core._mcp_instance import mcp
-from mtdata.core._mcp_server import _KNOWN_AS
+from mtdata.core._mcp_server import _KNOWN_AS, _advice
 from tests.core._terminal import Terminal, connect
 from tests.core.mcp_server._client import call, text_of
 from tests.core.test_answer_forms import CALLS
@@ -55,6 +56,16 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
 ])
 def test_the_message_says_what_to_write_instead(name, arguments, advice):
     assert advice in refused(name, **arguments)
+
+
+def test_a_request_model_explains_its_former_names():
+    class Request(BaseModel):
+        @model_validator(mode="before")
+        @classmethod
+        def _name_the_new_switch(cls, values):
+            raise ValueError("require_sl_tp is now called require_stop_loss.")
+
+    assert _advice("require_sl_tp", ["require_stop_loss"], Request) == "is now called require_stop_loss."
 
 
 def test_a_client_that_wants_json_gets_the_refusal_as_json():

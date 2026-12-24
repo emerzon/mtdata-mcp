@@ -91,7 +91,7 @@ def _advice(name: str, known: Collection[str], model: Optional[type[BaseModel]])
             # Request models explain the names that they had before.
             for error in exc.errors():
                 text = error["msg"].removeprefix("Value error, ")
-                if text.startswith(f"{name} was removed"):
+                if text.startswith(f"{name} "):
                     return text.removeprefix(f"{name} ")
     for meant in _KNOWN_AS.get(name.lower(), ()):
         if meant.partition("=")[0] in known:
