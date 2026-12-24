@@ -87,7 +87,10 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Purpose |
 |------|---------|
 | `_mcp_instance.py` | Singleton MCP server instance |
-| `_mcp_tools.py` | Tool registration decorator, type coercion |
+| `_mcp_tools.py` | Tool registration decorator, type coercion, `shape_public_tool_output` for all transports |
+| `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
+| `output_serialization.py` | Turns answers into plain JSON values, once for CLI, MCP and Web API |
+| `../utils/minimal_output.py` | The same answer as text, with the same fields |
 | `../bootstrap/settings.py` | Environment/MT5 config loading |
 | `../shared/constants.py` | SERVICE_NAME, TIMEFRAME_MAP, TIMEFRAME_SECONDS |
 | `../shared/schema.py` | Shared Pydantic schemas |

@@ -74,6 +74,7 @@ Large modules use subdirectories for organization:
 ## MOCKING PATTERNS
 
 - **MT5 interactions**: Always use `unittest.mock.patch`, the `mt5_module` fixture, or a `_mt5_stub`. Never call real MT5 API in tests.
+- **All tools on one terminal**: `tests/core/_terminal.py` is a made-up MetaTrader 5 with prices, positions, orders and past trades that every tool can work on. `tests/core/test_answer_forms.py` calls the tools there and compares JSON with the texts of CLI and MCP. A new tool needs a line in its `CALLS`.
 - **torch/GPU**: Some `_coverage` tests inject a fake `torch` module — conftest clears scipy cache to prevent cross-test leaks.
 - **Style**: Both `def test_*()` (pytest-style) and `class TestX(unittest.TestCase)` coexist. New tests can use either.
 
