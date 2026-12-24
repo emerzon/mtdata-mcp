@@ -145,7 +145,7 @@ def test_finviz_news_marks_unresolved_aware_future_time() -> None:
     )
 
     assert item["timestamp_quality"] == "future_provider_time"
-    assert item["relative_time"] == "in 26 hours"
+    assert item["relative_time"] == "in 1 day"
 
 
 def test_finviz_news_full_detail_keeps_urls() -> None:

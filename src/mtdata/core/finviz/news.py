@@ -37,6 +37,7 @@ from mtdata.services.news_text import headline_evidence, normalize_news_text
 from mtdata.services.unified_news import future_marks
 from mtdata.shared.output_contract import normalize_output_detail
 from mtdata.shared.schema import DetailLiteral
+from mtdata.utils.time import format_relative_time
 
 
 def _clean_finviz_text_value(value: Any) -> Any:
@@ -65,52 +66,6 @@ def _normalize_finviz_published_at(value: Any, *, now: Optional[datetime] = None
     return text
 
 
-def _finviz_relative_time_from_text(
-    value: Any,
-    *,
-    now: Optional[datetime] = None,
-) -> Optional[str]:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not text:
-        return None
-    if " ago" in text.lower():
-        return text
-    try:
-        dt = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    reference = now or finviz_dates.finviz_now()
-    if reference.tzinfo is None:
-        reference = reference.replace(tzinfo=timezone.utc)
-    delta = reference.astimezone(timezone.utc) - dt.astimezone(timezone.utc)
-    signed_seconds = int(delta.total_seconds())
-    if signed_seconds < 0:
-        future_seconds = abs(signed_seconds)
-        future_minutes = max(1, future_seconds // 60)
-        if future_minutes < 90:
-            return f"in {future_minutes} minutes"
-        future_hours = future_minutes // 60
-        return f"in {future_hours} hours"
-    seconds = signed_seconds
-    if seconds < 90:
-        return "just now"
-    minutes = seconds // 60
-    if minutes < 90:
-        return f"{minutes} minutes ago"
-    hours = minutes // 60
-    if hours < 48:
-        return f"{hours} hours ago"
-    days = hours // 24
-    if days < 14:
-        return f"{days} days ago"
-    weeks = days // 7
-    return f"{weeks} weeks ago"
-
-
 def _normalize_finviz_news_item(
     item: Any,
     *,
@@ -121,7 +76,6 @@ def _normalize_finviz_news_item(
         return item
 
     out: Dict[str, Any] = {}
-    raw_published_at: Any = None
     for source_key, target_key in (
         ("Title", "title"),
         ("Source", "source"),
@@ -140,7 +94,6 @@ def _normalize_finviz_news_item(
         if value in (None, ""):
             continue
         if target_key == "published_at":
-            raw_published_at = value
             publication_date = parse_finviz_publication_date(value, now=now)
             if publication_date is not None:
                 out["publication_date"] = publication_date.isoformat()
@@ -170,13 +123,7 @@ def _normalize_finviz_news_item(
         if published_dt.tzinfo is None:
             published_dt = published_dt.replace(tzinfo=timezone.utc)
         out |= future_marks(published_dt, reference)
-    if "relative_time" not in out:
-        relative_time = (
-            _finviz_relative_time_from_text(out.get("published_at"), now=reference)
-            or _finviz_relative_time_from_text(raw_published_at, now=reference)
-        )
-        if relative_time:
-            out["relative_time"] = relative_time
+        out.setdefault("relative_time", format_relative_time(published_dt, now=reference))
     out.setdefault("kind", kind)
     out["content_type"] = "blog" if str(kind).lower() == "blog" else "news"
     return out

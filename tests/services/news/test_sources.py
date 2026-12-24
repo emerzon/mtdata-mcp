@@ -89,6 +89,14 @@ def test_a_headline_from_the_future_is_marked_the_same_way_in_all_views(feed, mo
     assert row | ahead | {"published_at": "2026-12-02T15:20:00+00:00", "relative_time": "in 20 minutes"} == row
 
 
+@pytest.mark.parametrize(("minutes", "age"), [(1, "1 minute ago"), (100, "1 hour ago"), (30 * 60, "1 day ago"), (9 * 24 * 60, "1 week ago")])
+def test_all_views_write_the_age_of_a_headline_in_the_same_way(feed, monkeypatch, minutes, age):
+    feed.general = [headline("Fed holds rates", minutes)]
+    page = {"success": True, "items": feed.general}
+    monkeypatch.setattr("mtdata.core.finviz.news.get_general_news", lambda **_: page)
+    assert feed.news()["general_news"][0]["relative_time"] == feed.news(view="market")["items"][0]["relative_time"] == age
+
+
 def test_only_the_page_of_the_ticker_is_read_and_the_answer_names_it(feed):
     feed.companies["AAPL"] = [headline("Apple unveils new phone")]
     answer = feed.news("AAPL.NAS")
