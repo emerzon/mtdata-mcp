@@ -80,6 +80,7 @@ def test_the_latest_event_comes_first(classic, detail):
 
     assert len(rows) == (answer["n_patterns"] if detail == "full" else 5)
     assert finished == sorted(finished) and events == sorted(events, reverse=True)
+    assert [("distance_atr" in row) for row in rows] == [not is_finished for is_finished in finished]
 
 
 # ── How much history is searched ─────────────────────────────────────────
@@ -128,7 +129,9 @@ def test_too_few_bars_are_an_error_that_says_how_many_are_needed(ask, classic):
     scan = ask({"W1": random_bars(99, 1, timeframe="W1")}, mode="all", timeframe="W1")
 
     assert answer["success"] is False
-    assert answer["error"] == "Chart patterns need at least 100 bars, got 99."
+    assert answer["error"] == (
+        "Chart patterns need at least 100 bars, got 99. Use a longer lookback or a shorter timeframe."
+    )
     assert scan["success"] is True and scan["partial_failure"] is True
     assert scan["failed_items"] == [{"section": "classic", "timeframe": "W1", "error": answer["error"]}]
 

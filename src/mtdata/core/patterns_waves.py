@@ -127,11 +127,12 @@ def chart_rows(
             value = getattr(pattern, key)
             if value is not None:
                 row[key] = bars.price(value)
-        row["distance_atr"] = min(
-            bars.distance(value)
-            for value in (pattern.trigger_price, pattern.support, pattern.resistance)
-            if value is not None
-        )
+        if pattern.status not in _FINISHED:
+            row["distance_atr"] = min(
+                bars.distance(value)
+                for value in (pattern.trigger_price, pattern.support, pattern.resistance)
+                if value is not None
+            )
         row.update(
             start_index=pattern.start_index + bars.skipped,
             end_index=pattern.end_index + bars.skipped,
