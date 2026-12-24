@@ -23,7 +23,7 @@ Jump straight to dense concepts that show up in tools and docs:
 | **VaR / CVaR** | Statistical loss thresholds for open risk | [VaR](#var-value-at-risk) · [CVaR](#cvar-conditional-var--expected-shortfall) |
 | **EWMA / GARCH / HAR-RV** | How much price tends to move | [EWMA](#ewma-exponentially-weighted-moving-average) · [GARCH](#garch-generalized-autoregressive-conditional-heteroskedasticity) · [HAR-RV](#har-rv-heterogeneous-autoregressive-realized-volatility) |
 | **p-value / overfitting** | Is a good test result more than luck? | [p-value](#p-value) · [Overfitting](#overfitting) |
-| **Conformal intervals** | Bands from past forecast errors (not a normal-curve assumption) | [Conformal](#conformal-intervals) |
+| **Conformal intervals** | Ranges that are corrected by past forecast errors | [Conformal](#conformal-intervals) |
 | **GBM / Monte Carlo** | Random simulated price paths | [Monte Carlo](#monte-carlo-simulation) · [GBM](#gbm-geometric-brownian-motion) |
 | **ADF / KPSS** | Is the series stationary enough to model? | [Stationarity tests](#stationarity-tests-adf-kpss-phillipsperron) |
 | **Granger / cointegration** | Predictive lead-lag vs shared long-run levels | [Granger](#granger-causality) · [Cointegration](#cointegration) |
@@ -219,23 +219,15 @@ price forecast.
 **Read more:** [How sure is a forecast?](forecast/UNCERTAINTY.md)
 
 ### Conformal Intervals
-In mtdata, this tool builds residual-quantile prediction bands from rolling
-historical forecast errors. It does not assume a bell curve, but it is not true
-split-conformal prediction and does not guarantee future 90% or 95% coverage.
+Ranges learned from the errors of past forecasts. `forecast_conformal_intervals` tests how many past
+prices ended inside the usual range and corrects its width. That helps with methods that make unusually
+large errors; for others, the range that comes with every forecast is at least as good.
 
-**How it works:**
-1. Run a small rolling backtest
-2. Collect actual errors at each horizon step
-3. Use error quantiles to set band width
-
-**When to use:** To inspect uncertainty based on historical forecast errors.
-Require `ci_available=true`, `calibration_complete=true`, and
-`interval_usage=calibrated`. Reported empirical coverage is leave-one-out on
-calibration residuals; it is not coverage on untouched future data.
+**Read more:** [Did the range hold in the past?](forecast/UNCERTAINTY.md#did-the-range-hold-in-the-past-forecast_conformal_intervals)
 
 **Example:**
 ```bash
-mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12 --steps 50 --spacing 12 --ci-alpha 0.1
+mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12
 ```
 
 ---

@@ -24,7 +24,6 @@ from mtdata.core.report_templates.basic import (
     {"history_policy_ok": False}, {"last_observation_stale": True}, {"data_stale": True},
     {"signal_status": "not_actionable"},
     {"data_window": {"last_observation_stale": True}}, {"denoise_usage": "research_only"},
-    {"calibration_complete": False},
     {"forecast_vs_last_price": {"direction": "up", "direction_actionable": False}},
     {"forecast_vs_last_price": {"direction": "up", "direction_suppressed_reason": "horizon_interval_contains_last_price"}},
 ])
@@ -257,39 +256,6 @@ def test_scalar_volatility_reconciles_horizon_clocks_and_repeated_estimates(over
     assert extract_report_forecast_values({**payload, **override}) == []
 
 
-def _advanced_intervals(monkeypatch, params, forecast=None):
-    sections = {"backtest": {"best_method": {"method": "theta"}}, "forecast": forecast}
-    monkeypatch.setattr(advanced, "template_basic", lambda *args: {"sections": sections})
-    calls = []
-
-    def call(func, **kwargs):
-        calls.append(kwargs)
-        return {"error": "mocked calibration"}
-
-    monkeypatch.setattr(advanced, "_get_raw_result", call)
-    report = advanced.template_advanced("EURUSD", 2, None, {
-        "_report_execution_sections": ["forecast_conformal"], **params,
-    })
-    return report["sections"]["forecast_conformal"], calls
-
-
-@pytest.mark.parametrize(("options", "steps"), [({}, 50), ({"conformal_alpha": 0.01}, 99),
-                                               ({"conformal_steps": 30}, 30)])
-def test_advanced_calibration_budget_can_attain_requested_quantile(monkeypatch, options, steps):
-    _, calls = _advanced_intervals(monkeypatch, options)
-    assert calls[0]["steps"] == steps
-
-
-@pytest.mark.parametrize("options", [
-    {"conformal_steps": 25}, {"conformal_alpha": 0.001}, {"conformal_alpha": False},
-    {"conformal_spacing": 1.1}, {"conformal_alpha": 0.01, "conformal_steps": 98},
-])
-def test_impossible_calibration_is_a_section_error_before_backtesting(monkeypatch, options):
-    section, calls = _advanced_intervals(monkeypatch, options)
-    assert not calls
-    assert section["error"]
-
-
 @pytest.mark.parametrize("times", [
     [1, 1], [2, 1], [True, 2], [1, 1e200], ["bad", "worse"], [1],
     ["2026-01-01T01:00Z", "2026-01-01T02:00+01:00"],
@@ -335,45 +301,12 @@ def test_invalid_epochs_do_not_break_the_report_clock_or_create_fake_history():
 
 
 @pytest.mark.parametrize("override", [
-    {"forecast_time": [2, 1]}, {"forecast_time": [1, True]}, {"forecast_time": ["bad", 2]},
-    {"conformal": {"per_step_q": [0.1, -0.1]}}, {"lower_price": [True, 1.9]},
-    {"conformal": {"per_step_q": [0.1, 0.1], "calibration_complete": False}},
-    {"calibration_sufficient": False}, {"ci_available": False}, {"interval_usage": "diagnostic_only"},
-    {"calibration_anchor_tests_failed": 1}, {"success": False}, {"horizon": 3},
-])
-def test_diagnostic_or_unaligned_conformal_bounds_never_become_a_healthy_section(override):
-    data = {
-        "forecast_price": [1, 2], "lower_price": [0.9, 1.9], "upper_price": [1.1, 2.1],
-        "forecast_time": [1, 2], "conformal": {"per_step_q": [0.1, 0.1]}, **override,
-    }
-    section = advanced._conformal_report_section(data, method="theta", horizon=2)
-    assert section["error"]
-    assert "intervals" not in section
-    assert _build_sections_status({"forecast_conformal": section})["sections"]["forecast_conformal"] == "error"
-
-
-def test_compact_native_forecast_rows_avoid_redundant_calibration(monkeypatch):
-    payload = {"ci_status": "available", "forecast": [
-        {"time": 1, "value": 1, "lower_price": 0.9, "upper_price": 1.1},
-        {"time": 2, "value": 2, "lower_price": 1.9, "upper_price": 2.1},
-    ]}
-    section, calls = _advanced_intervals(monkeypatch, {}, adapt_forecast_payload_for_report(payload))
-    assert section["reason"] == "native_forecast_interval_available"
-    assert not calls
-    del payload["forecast"][0]["upper_price"]
-    del payload["ci_status"]
-    adapted = adapt_forecast_payload_for_report(payload)
-    assert adapted["forecast"] == [{"time": 1, "value": 1}, {"time": 2, "value": 2}]
-    assert "lower_price" in payload["forecast"][0]
-
-
-@pytest.mark.parametrize("override", [
     {"lower_price": [0]}, {"upper_price": [2, 1.9]}, {"upper_price": [True, 2]},
     {"forecast": [{"value": 1, "lower_price": 0, "upper_price": 2, "lower": True, "upper": 2},
                   {"value": 2, "lower_price": 1, "upper_price": 3, "lower": 1, "upper": 3}]},
-    {"calibration_sufficient": False}, {"ci_available": False}, {"interval_usage": "diagnostic_only"},
+    {"ci_available": False},
 ])
-def test_invalid_native_bounds_preserve_only_points_and_do_not_skip_calibration(monkeypatch, override):
+def test_an_unusable_range_leaves_only_the_forecast(override):
     payload = {
         "forecast_price": [1, 2], "lower_price": [0, 1], "upper_price": [2, 3],
         "ci_status": "available", "forecast_vs_last_price": {"direction": "up"}, **override,
@@ -382,5 +315,3 @@ def test_invalid_native_bounds_preserve_only_points_and_do_not_skip_calibration(
     assert adapted["forecast_price"] == [1, 2]
     assert "lower_price" not in adapted and "forecast_vs_last_price" not in adapted
     assert adapted["ci_status"] == "unavailable"
-    _, calls = _advanced_intervals(monkeypatch, {}, adapted)
-    assert len(calls) == 1

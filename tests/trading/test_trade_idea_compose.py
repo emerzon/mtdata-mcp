@@ -10,36 +10,6 @@ from mtdata.core.trading.ideas import _compact_forecast, run_trade_idea_compose
 from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
 
 
-def test_compact_forecast_keeps_one_calibration_block() -> None:
-    compact = _compact_forecast(
-        {
-            "ci_status": "available",
-            "required_calibration_points": 30,
-            "calibration_sufficient": True,
-            "interval_usage": "calibrated",
-            "conformal": {
-                "calibration_steps": 50,
-                "calibration_spacing": 20,
-                "min_calibration_points": 50,
-                "required_calibration_points": 30,
-                "calibration_sufficient": True,
-                "empirical_coverage": 0.96,
-                "coverage_target": 0.95,
-                "interval_usage": "calibrated",
-            },
-        },
-        [1.1],
-        "up",
-    )
-
-    assert "required_calibration_points" not in compact
-    assert "calibration_sufficient" not in compact
-    assert compact["interval_usage"] == "calibrated"
-    assert compact["calibration"]["required_calibration_points"] == 30
-    assert compact["calibration"]["min_calibration_points"] == 50
-    assert compact["calibration"]["calibration_sufficient"] is True
-
-
 def test_compact_forecast_exposes_forming_bar_state() -> None:
     compact = _compact_forecast(
         {
@@ -370,43 +340,23 @@ def test_trade_idea_stands_down_when_live_quote_is_inside_forecast_interval(suff
     ("actionable", "expected_direction", "expect_downstream"),
     [(True, "long", True), (False, "stand_down", False)],
 )
-def test_trade_idea_default_auto_wiring_uses_calibrated_intervals(
+def test_trade_idea_finds_a_side_only_with_a_range_that_confirms_it(
     monkeypatch,
     actionable: bool,
     expected_direction: str,
     expect_downstream: bool,
 ) -> None:
     calls: list[str] = []
-    conformal_requests: list[Any] = []
+    forecast_requests: list[Any] = []
 
     forecast = _forecast()
-    forecast.update(
-        {
-            "interval_method": "rolling_residual_quantiles",
-            "ci_alpha": 0.05,
-            "ci_status": "available" if actionable else "insufficient_calibration",
-            "ci_available": actionable,
-            "required_calibration_points": 30,
-            "calibration_sufficient": actionable,
-            "interval_usage": "calibrated" if actionable else "diagnostic_only",
-            "conformal": {
-                "calibration_steps": 50,
-                "calibration_spacing": 20,
-                "min_calibration_points": 50 if actionable else 12,
-                "required_calibration_points": 30,
-                "calibration_sufficient": actionable,
-                "empirical_coverage": 0.94,
-                "coverage_target": 0.95,
-                "interval_usage": "calibrated" if actionable else "diagnostic_only",
-            },
-        }
-    )
+    forecast.update({"interval_method": "recent_volatility", "ci_alpha": 0.05, "ci_status": "available", "ci_available": True})
     if not actionable:
         forecast["forecast_vs_last_price"] = {
             "point_estimate_direction": "bullish",
             "direction_actionable": False,
             "direction_status": "unconfirmed",
-            "direction_suppressed_reason": "forecast_uncertainty_not_available",
+            "direction_suppressed_reason": "horizon_interval_contains_last_price",
         }
 
     def fake_call_tool(tool, **kwargs):
@@ -414,8 +364,8 @@ def test_trade_idea_default_auto_wiring_uses_calibrated_intervals(
         calls.append(name)
         if name == "trade_session_context":
             return _session()
-        if name == "forecast_conformal_intervals":
-            conformal_requests.append(kwargs["request"])
+        if name == "forecast_generate":
+            forecast_requests.append(kwargs["request"])
             return forecast
         if name == "forecast_volatility_estimate":
             return _volatility()
@@ -432,16 +382,11 @@ def test_trade_idea_default_auto_wiring_uses_calibrated_intervals(
     idea = run_trade_idea_compose(TradeIdeaComposeRequest(symbol="EURUSD"))
 
     assert idea["direction"] == expected_direction
-    assert len(conformal_requests) == 1
-    request = conformal_requests[0]
-    assert request.method == "theta"
-    assert request.steps == 50
-    assert request.spacing == 20
-    assert request.ci_alpha == 0.05
+    assert len(forecast_requests) == 1
+    assert (forecast_requests[0].method, forecast_requests[0].effective_ci_alpha) == ("theta", 0.05)
     assert ("forecast_barrier_prob" in calls) is expect_downstream
     if actionable:
-        assert idea["forecast"]["interval_method"] == "rolling_residual_quantiles"
-        assert idea["forecast"]["calibration"]["min_calibration_points"] == 50
+        assert idea["forecast"]["interval_method"] == "recent_volatility"
         assert idea["forecast"]["forecast_vs_last_price"]["direction_actionable"] is True
 
 
@@ -1003,48 +948,6 @@ def test_trade_idea_explicit_direction_applies_point_effect_size_alignment(
     else:
         assert idea["direction"] == "stand_down"
         assert idea["idea_eligible"] is False
-
-
-def test_trade_idea_auto_direction_still_uses_conformal_forecast(monkeypatch) -> None:
-    conformal_requests: list[Any] = []
-
-    def fake_call_tool(tool, **kwargs):
-        name = tool.__name__
-        if name == "trade_session_context":
-            return _session()
-        if name == "forecast_conformal_intervals":
-            conformal_requests.append(kwargs["request"])
-            forecast = _forecast()
-            forecast.update(
-                {
-                    "interval_method": "rolling_residual_quantiles",
-                    "ci_alpha": 0.05,
-                    "ci_status": "available",
-                    "ci_available": True,
-                }
-            )
-            return forecast
-        if name == "forecast_generate":
-            raise AssertionError("auto direction must use conformal intervals")
-        if name == "forecast_volatility_estimate":
-            return _volatility()
-        if name == "forecast_barrier_prob":
-            return _barriers()
-        if name == "trade_risk_analyze":
-            return _sizing()
-        if name == "trade_place":
-            return _preview()
-        raise AssertionError(f"unexpected default section tool: {name}")
-
-    monkeypatch.setattr(ideas_module, "call_tool_sync_structured", fake_call_tool)
-
-    idea = run_trade_idea_compose(
-        TradeIdeaComposeRequest(symbol="EURUSD", direction="auto")
-    )
-
-    assert len(conformal_requests) == 1
-    assert conformal_requests[0].steps == 50
-    assert idea["forecast"]["interval_method"] == "rolling_residual_quantiles"
 
 
 def test_trade_idea_rejects_future_as_of_before_sections() -> None:

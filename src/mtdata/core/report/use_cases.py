@@ -27,9 +27,7 @@ from .utils import (
     normalize_report_methods,
     report_execution_scope,
     report_forecast_direction_context,
-    report_intervals_available,
     report_volatility_value,
-    valid_report_interval_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,7 +56,6 @@ _REPORT_TEMPLATE_SECTIONS = {
         *_BASIC_REPORT_SECTIONS,
         "regime",
         "volatility_har_rv",
-        "forecast_conformal",
     ),
     "scalping": (
         "context",
@@ -87,7 +84,6 @@ _REPORT_TEMPLATE_SECTIONS = {
 }
 _REPORT_SECTION_DEPENDENCIES = {
     "execution_gates": ("market",),
-    "forecast_conformal": ("backtest",),
 }
 _REPORT_SECTION_RUNTIME_ESTIMATES = {
     "context": 4.0,
@@ -108,7 +104,6 @@ _REPORT_SECTION_RUNTIME_ESTIMATES = {
     "volume_profile": 8.0,
     "regime": 20.0,
     "volatility_har_rv": 15.0,
-    "forecast_conformal": 5.0,
 }
 
 
@@ -495,17 +490,6 @@ def _barrier_section_all_non_viable(payload: Any) -> bool:
     )
 
 
-def _has_finite_conformal_intervals(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not report_intervals_available(payload):
-        return False
-    intervals = payload.get("intervals")
-    return (
-        isinstance(intervals, list)
-        and _report_number(payload.get("horizon", len(intervals))) == len(intervals)
-        and valid_report_interval_rows(intervals, len(intervals))
-    )
-
-
 def _is_report_error_noise(message: str) -> bool:
     return message.strip().lower() in {"", "no value", "none", "null"}
 
@@ -620,15 +604,6 @@ def _build_sections_status(
             missing_error = {
                 "path": "forecast",
                 "message": "Forecast section contains no finite forecast values.",
-            }
-            if missing_error not in errors:
-                errors.append(missing_error)
-        if str(name) == "forecast_conformal" and not _has_finite_conformal_intervals(payload):
-            has_error = True
-            has_content = False
-            missing_error = {
-                "path": "forecast_conformal",
-                "message": "Conformal section contains no complete finite interval series.",
             }
             if missing_error not in errors:
                 errors.append(missing_error)
@@ -791,7 +766,6 @@ _COMPACT_SUMMARY_STRUCTURED_KEYS = (
     "temporal",
     "regime",
     "volatility_har_rv",
-    "forecast_conformal",
     "execution_gates",
     "template_focus",
     "health",
@@ -2616,7 +2590,6 @@ def run_report_generate(  # noqa: C901
                     "temporal",
                     "regime",
                     "volatility_har_rv",
-                    "forecast_conformal",
                     "execution_gates",
                 ):
                     payload = sections_map.get(section_name)

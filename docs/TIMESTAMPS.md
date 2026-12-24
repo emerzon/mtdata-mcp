@@ -154,7 +154,7 @@ reports `raw_time_basis=mt5_server_clock_epoch`,
 public timestamp axis. Public ISO values use the configured display timezone
 and always include `Z` or an explicit numeric offset; epoch values are UTC Unix
 seconds. Full detail keeps the source clock as `raw_timestamp_mode`.
-Forecast generation and conformal-interval payloads normalize all displayed
+`forecast_generate` and `forecast_conformal_intervals` normalize all displayed
 datetimes, including nested diagnostics and training windows, to UTC.
 Trade-history payloads expose the same `raw_time_basis`, `time_basis`,
 `raw_timestamp_mode`, and `time_normalization` fields, including when no symbol

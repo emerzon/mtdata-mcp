@@ -99,6 +99,8 @@ class BacktestSetup:
     features: Optional[Dict[str, Any]]
     dimred_method: Optional[str]
     dimred_params: Optional[Dict[str, Any]]
+    # Chance of a price outside the range, if the ranges are tested, too.
+    ci_alpha: Optional[float] = None
     # How often the automatic number of test points is needed.
     rounds: int = 1
     warnings: List[str] = field(default_factory=list)
@@ -391,6 +393,7 @@ class _PriceForecasts(PastForecasts):
             features=setup.features,
             dimred_method=setup.dimred_method,
             dimred_params=setup.dimred_params,
+            ci_alpha=setup.ci_alpha,
             prefetched_df=known,
             model_cache="ephemeral",
         )
@@ -398,6 +401,8 @@ class _PriceForecasts(PastForecasts):
         if setup.features:
             named["feature_usage"] = run.check_features(result, setup.horizon)
         named.update((key, result[key]) for key in _FORECAST_NOTES if key in result)
+        if setup.ci_alpha is not None:
+            named.update((key, result[key]) for key in ("lower_price", "upper_price") if key in result)
         run.add_path(anchor, named, path, **target)
 
 

@@ -72,7 +72,8 @@ bars of history. With 100 bars, a 90% range held in 88% of the cases, and with 2
 
 ### When a range comes from the method itself
 
-`interval_method` tells you where a range comes from: `recent_volatility` or `method`.
+`interval_method` tells you where a range comes from: `recent_volatility`, `method`, or
+`past_errors` if you had it [corrected](#did-the-range-hold-in-the-past-forecast_conformal_intervals).
 
 - `analog` shows the spread of what followed similar past stretches, and `hmm_mc` the spread
   of its simulated paths. That spread is what these methods are for.
@@ -91,78 +92,48 @@ simply repeating the last one. A flat line with a good range is an honest answer
 
 ---
 
-## Conformal Intervals (`forecast_conformal_intervals`)
+## Did the range hold in the past? (`forecast_conformal_intervals`)
 
-Residual-quantile calibration builds intervals from rolling backtest residuals, making no distributional assumptions.
-
-### How It Works
-1. Run a rolling-origin backtest on historical data
-2. Collect actual forecast errors at each horizon step
-3. Use error quantiles to set interval width for new forecasts
-
-### Usage
+This tool makes 50 forecasts from past points in time and looks at the prices that followed.
+Then it gives the new forecast a range that is as wide as it should have been.
 
 ```bash
-mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12 --json
+mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12
 ```
 
-**Parameters:**
+The answer is a normal forecast plus this block:
+
+```
+interval_method: past_errors
+range_check:
+  past_forecasts: 50
+  past_prices: 600
+  inside_pct: 91.2
+  expected_pct: 90.0
+  width_factor: 0.97
+```
+
+- `inside_pct` says how many of the past prices ended inside the usual range. Compare it with
+  `expected_pct`. A few points of difference are normal, because prices that follow each other
+  move together.
+- `width_factor` is the correction: with 0.97, the new range is 3% narrower than usual.
+
+**When it helps.** Use it for a method that errs much more or less than the market moves, such
+as `seasonal_naive`, where the corrected 90% ranges were 2 to 8% better on past prices of 15
+markets. For ordinary methods, the usual range is at least as good and needs no test: the
+correction made it 1 to 2% worse, because 50 forecasts always contain some chance.
+
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `--method` | Forecasting method | theta |
-| `--horizon` | Forecast horizon | 12 |
-| `--steps` | Number of calibration anchors (default 50 for stabler quantiles) | 50 |
-| `--spacing` | Bars between calibration anchors | same as `--horizon` |
-| `--ci-alpha` | Miscoverage rate (0.05 = 95% interval; 0.1 = 90%) | 0.05 |
+| `--horizon` | Bars to forecast | 12 |
+| `--steps` | Past forecasts. With fewer than 20, the range is tested but not corrected | 50 |
+| `--spacing` | Bars between two past forecasts, at least the horizon | same as `--horizon` |
+| `--ci-alpha` | Chance that a price ends outside the range | 0.1 |
 
-> When `--steps > 1`, `--spacing` must be `>= --horizon` so calibration windows do not overlap; otherwise the request is rejected.
-
-### Output
-
-```json
-{
-  "forecast": [
-    {"time": "2026-01-01T18:00Z", "value": 1.1755, "lower": 1.1740, "upper": 1.1770}
-  ],
-  "conformal": {
-    "interval_method": "rolling_residual_quantiles",
-    "calibration_anchor_tests_planned": 50,
-    "calibration_anchor_tests_succeeded": 50,
-    "calibration_anchor_tests_failed": 0,
-    "calibration_complete": true,
-    "coverage_target": 0.95,
-    "empirical_coverage": 0.92
-  }
-}
-```
-
-**Interpretation:**
-- Each `forecast[]` row has its point `value` and empirically calibrated
-  `lower` / `upper` price bounds.
-- With the default alpha, `nominal_confidence_level` is 95%. This is a
-  calibration target, not a finite-sample guarantee. Compare it with the
-  top-level `empirical_coverage` and `coverage_status` fields before using the
-  interval as evidence of historical calibration quality.
-- `ci_available=true` requires complete forecast paths from every planned
-  anchor and at least `max(30, ceil(1 / ci_alpha) - 1)` residuals per step.
-  For example, 95% bands need 30 residuals and 99% bands need 99. Smaller
-  samples return `ci_status=insufficient_calibration`. A failed or incomplete
-  anchor returns `ci_status=incomplete_anchor_coverage`. Both cases set
-  `ci_available=false` and keep any bounds diagnostic-only.
-- Check `calibration_anchor_tests_failed=0` and `calibration_complete=true`.
-  Empirical coverage from only the anchors where a model happened to fit can
-  be biased, so mtdata does not promote such a subset to a decision-use band.
-
-Use `--detail full` when you need the raw `lower_price` / `upper_price` arrays
-or calibration diagnostics such as `conformal.per_step_q` and per-step coverage.
-
-### When to Use
-- When you want to see the errors that a method made in the past
-- For a method that errs much more than the last price does, such as `seasonal_naive`
-
-For all other methods, the range that comes with every forecast is better and needs no
-backtest. On past prices of 15 markets, 95% ranges from 50 past errors per bar were 11%
-worse.
+The name comes from *conformal prediction*, the idea of learning a range from past errors. In
+its strict form it guarantees how often a range holds. Prices do not meet the conditions for
+that, so take the numbers as experience, not as a guarantee.
 
 ---
 
@@ -290,17 +261,8 @@ mtdata-cli labels_triple_barrier EURUSD --horizon 12 --barrier '{"unit":"pct","t
 
 ### Comparing Forecast Methods
 
-Backtest with conformal intervals to compare reliability:
-
-```bash
-# Method A
-mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12 --steps 50
-
-# Method B
-mtdata-cli forecast_conformal_intervals EURUSD --method sf_autoarima --horizon 12 --steps 50
-
-# Compare interval widths—narrower = more precise (if coverage is similar)
-```
+Use [`forecast_backtest_run`](BACKTESTING.md), which compares the errors of several methods with
+those of the simplest forecast and tells you whether a difference is more than chance.
 
 ---
 
@@ -310,7 +272,7 @@ mtdata-cli forecast_conformal_intervals EURUSD --method sf_autoarima --horizon 1
 |------|---------|
 | Forecast with a 90% range | `mtdata-cli forecast_generate EURUSD --horizon 12` |
 | Forecast with a 95% range | `mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05` |
-| Conformal intervals | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
+| Test and correct the range | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Triple-barrier labels | `mtdata-cli labels_triple_barrier EURUSD --horizon 12 --barrier '{"unit":"pct","take_profit":0.5,"stop_loss":0.3}'` |
 
 ---

@@ -17,7 +17,6 @@ from mtdata.shared.output_contract import attach_success_guidance
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...forecast.forecast_validation import (
-    forecast_calibration_blocked,
     forecast_direction_blocked,
     forecast_history_blocked,
     matches_forecast_horizon,
@@ -199,13 +198,11 @@ def _forecast_direction(
 def _forecast_block_reason(payload: Any, *, historical: bool, point_only: bool) -> Optional[str]:
     if _section_failed(payload) or (not historical and forecast_history_blocked(payload)):
         return "forecast failed or its history policy was not met"
-    if forecast_calibration_blocked(payload) or (
-        not point_only and (
-            payload.get("ci_available", True) is not True
-            or payload.get("ci_status") not in (None, "", "available")
-        )
+    if not point_only and (
+        payload.get("ci_available", True) is not True
+        or payload.get("ci_status") not in (None, "", "available")
     ):
-        return "forecast interval is unavailable or diagnostic only"
+        return "forecast interval is unavailable"
     if not historical and not point_only and forecast_direction_blocked(payload):
         return "forecast direction is suppressed"
     return None
@@ -216,17 +213,11 @@ def _forecast_direction_vs_live_quote(
     quote: Dict[str, Any],
     bounds: Optional[tuple[float, float]],
 ) -> tuple[Optional[str], str, Optional[Dict[str, Any]]]:
-    """Compare a calibrated terminal forecast interval with the live spread."""
+    """Compare the range at the end of the forecast with the live spread."""
     if not isinstance(payload, dict) or quote.get("quote_not_live_ready") is True:
         return None, "live forecast comparison is unavailable", None
-    interval_usage = str(payload.get("interval_usage") or "").strip().lower()
-    if (
-        interval_usage != "calibrated"
-        and payload.get("calibration_sufficient") is not True
-    ):
-        return None, "calibrated forecast interval is unavailable", None
     if bounds is None:
-        return None, "calibrated forecast interval is unavailable", None
+        return None, "forecast interval is unavailable", None
     lower, upper = bounds
 
     bid = positive_quote_value(quote.get("bid"))
@@ -725,34 +716,9 @@ def _compact_forecast(
             "ci_alpha",
             "ci_status",
             "ci_available",
-            "interval_usage",
         ):
             if payload.get(key) not in (None, ""):
                 compact[key] = payload[key]
-        conformal = payload.get("conformal")
-        if isinstance(conformal, dict):
-            calibration = {
-                key: conformal[key]
-                for key in (
-                    "calibration_steps",
-                    "calibration_spacing",
-                    "min_calibration_points",
-                    "required_calibration_points",
-                    "calibration_sufficient",
-                    "empirical_coverage",
-                    "coverage_target",
-                    "interval_usage",
-                )
-                if conformal.get(key) not in (None, "")
-            }
-            if calibration:
-                compact["calibration"] = calibration
-        elif payload.get("required_calibration_points") not in (None, ""):
-            compact["required_calibration_points"] = payload[
-                "required_calibration_points"
-            ]
-            if payload.get("calibration_sufficient") not in (None, ""):
-                compact["calibration_sufficient"] = payload["calibration_sufficient"]
         for key in (
             "last_observation_time",
             "last_observation_epoch",
@@ -1033,39 +999,21 @@ def _default_call_section(name: str, kwargs: Dict[str, Any]) -> Any:
             **({"end": kwargs["as_of"]} if kwargs.get("as_of") else {}),
         )
     if name == "forecast":
-        horizon = int(kwargs["horizon"])
-        if kwargs.get("requested_direction") in {"long", "short"}:
-            from ...forecast.requests import ForecastGenerateRequest
-            from ..forecast import forecast_generate
+        from ...forecast.requests import ForecastGenerateRequest
+        from ..forecast import forecast_generate
 
-            return call_tool_sync_structured(
-                forecast_generate,
-                request=ForecastGenerateRequest(
-                    symbol=kwargs["symbol"],
-                    timeframe=kwargs["timeframe"],
-                    horizon=horizon,
-                    method="theta",
-                    # The side is given, so the size of the forecast move decides, not its range.
-                    ci_alpha=0.0,
-                    as_of=kwargs.get("as_of"),
-                    detail="standard",
-                ),
-            )
-        from ...forecast.requests import ForecastConformalIntervalsRequest
-        from ..forecast import forecast_conformal_intervals
-
+        side_given = kwargs.get("requested_direction") in {"long", "short"}
         return call_tool_sync_structured(
-            forecast_conformal_intervals,
-            request=ForecastConformalIntervalsRequest(
+            forecast_generate,
+            request=ForecastGenerateRequest(
                 symbol=kwargs["symbol"],
                 timeframe=kwargs["timeframe"],
-                horizon=horizon,
+                horizon=int(kwargs["horizon"]),
                 method="theta",
-                steps=50,
-                spacing=max(20, horizon),
-                ci_alpha=0.05,
+                # The range decides on a side. If it is given, the size of the forecast move does.
+                ci_alpha=0.0 if side_given else 0.05,
                 as_of=kwargs.get("as_of"),
-                detail="compact",
+                detail="standard",
             ),
         )
     if name == "volatility":
@@ -1325,7 +1273,7 @@ def run_trade_idea_compose(  # noqa: C901
         if live_direction_context is not None:
             suggested_direction = live_suggested_direction
             forecast_direction_reason = live_direction_reason
-            forecast_direction_basis = "calibrated_interval_vs_live_quote"
+            forecast_direction_basis = "interval_vs_live_quote"
 
     stand_down_reasons: List[str] = []
     gates: Dict[str, Dict[str, Any]] = {

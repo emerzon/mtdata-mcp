@@ -117,23 +117,6 @@ _FORECAST_TIMESTAMP_OPERATIONS = frozenset(
 )
 
 
-def _attach_forecast_compute_hint(
-    result: Dict[str, Any],
-    *,
-    operation: str,
-    payload: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Say what the calibration of intervals costs: one more forecast for each calibration point."""
-    if operation != "forecast_conformal_intervals" or not isinstance(result, dict) or result.get("error"):
-        return result
-    cost = {
-        "unit": "rolling_backtest_anchors",
-        "estimated": int((payload or {}).get("steps") or 50),
-        "drivers": "steps (one forecast fit per calibration anchor)",
-    }
-    return {"compute_intensity": "high", "compute_cost": cost, **result}
-
-
 def _attach_timezone(result: Dict[str, Any], *, operation: str) -> Dict[str, Any]:
     if (
         operation in _FORECAST_TIMESTAMP_OPERATIONS
@@ -432,11 +415,7 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
 
     if operation == "forecast_conformal_intervals":
         request = ForecastConformalIntervalsRequest(**payload)
-        return run_forecast_conformal_intervals(
-            request,
-            backtest_impl=_forecast_backtest_impl,
-            forecast_impl=_forecast_impl,
-        )
+        return run_forecast_conformal_intervals(request, forecast_impl=_forecast_impl)
 
     if operation in _FORECAST_TUNING_REQUESTS:
         return run_forecast_tuning(_FORECAST_TUNING_REQUESTS[operation](**payload))
@@ -616,10 +595,6 @@ def _forecast_impl(**kwargs):
     return func(**kwargs)
 
 
-def _forecast_backtest_impl(**kwargs):
-    return _forecast_backtest_module().forecast_backtest(**kwargs)
-
-
 def run_forecast_backtest(request):
     return _forecast_backtest_module().run_forecast_backtest(request)
 
@@ -753,11 +728,6 @@ def _run_forecast_operation(
             else:
                 result = func()
             result = _attach_timezone(result, operation=operation)
-            result = _attach_forecast_compute_hint(
-                result,
-                operation=operation,
-                payload=process_payload,
-            )
             if require_connection:
                 result = attach_mt5_source(result)
             if isinstance(result, dict) and "error" not in result:
@@ -998,24 +968,15 @@ def forecast_list_methods(
 
 @mcp.tool()
 def forecast_conformal_intervals(request: ForecastConformalIntervalsRequest) -> Dict[str, Any]:
-    """Empirical residual-quantile forecast bands via rolling-origin backtest.
+    """Check the range of a forecast against past forecasts, and correct its width.
 
-    These are **not** finite-sample conformal prediction guarantees. The tool:
-
-    - Fits the chosen `method` at `steps` historical anchors (spaced by `spacing`)
-    - Collects absolute residuals ``|forecast - actual|`` per horizon step
-    - Builds symmetric bands from residual quantiles at level ``1 - ci_alpha``
-
-    Coverage is **empirical / historical** and may not hold under regime change,
-    non-stationarity, or asymmetric errors. Output metadata sets
-    ``interval_method: "rolling_residual_quantiles"``.
+    Forecasts with the chosen `method` from `steps` past points in time and counts how
+    many prices ended inside the range that `forecast_generate` would have shown.
+    The new forecast gets a range as wide as it should have been. This helps with
+    methods that make large errors; for others the usual range is at least as good.
     """
     def _execute() -> Dict[str, Any]:
-        return run_forecast_conformal_intervals(
-            request,
-            backtest_impl=_forecast_backtest_impl,
-            forecast_impl=_forecast_impl,
-        )
+        return run_forecast_conformal_intervals(request, forecast_impl=_forecast_impl)
 
     return _run_forecast_operation(
         "forecast_conformal_intervals",
@@ -1025,7 +986,7 @@ def forecast_conformal_intervals(request: ForecastConformalIntervalsRequest) -> 
         horizon=request.horizon,
         require_connection=True,
         catch_forecast_error=True,
-        generic_error_prefix="Error computing residual-quantile forecast intervals: ",
+        generic_error_prefix="Error checking the range of past forecasts: ",
         process_payload=_model_payload(request),
         func=_execute,
     )

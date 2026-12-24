@@ -1619,52 +1619,6 @@ class TestTemplateAdvanced:
 
     @patch(f"{_ADV_MODULE}.template_basic")
     @patch(f"{_ADV_MODULE}._get_raw_result")
-    def test_advanced_conformal_when_best_method(self, mock_raw, mock_basic):
-        mock_basic.return_value = {
-            "meta": {"symbol": "EURUSD", "template": "basic"},
-            "sections": {
-                "backtest": {"best_method": {"method": "arima"}},
-            },
-        }
-
-        def raw_se(func, *args, **kwargs):
-            name = func.__name__ if hasattr(func, '__name__') else str(func)
-            if "conformal" in name.lower():
-                return {
-                    "forecast_time": [f"2026-08-18T{i:02d}:00Z" for i in range(12)],
-                    "forecast_price": [1.225] * 12,
-                    "lower_price": [1.20] * 12,
-                    "upper_price": [1.25] * 12,
-                    "ci_alpha": 0.1,
-                    "nominal_confidence_level": 0.9,
-                    "conformal": {"per_step_q": [0.025] * 12},
-                }
-            return {"summary": "ok"}
-
-        mock_raw.side_effect = raw_se
-
-        from mtdata.core.report_templates.advanced import template_advanced
-        report = template_advanced("EURUSD", 12, None, {})
-
-        conf = report["sections"].get("forecast_conformal", {})
-        assert conf["method"] == "arima"
-        assert len(conf["intervals"]) == 12
-        assert all(
-            row["lower_price"] <= row["forecast"] <= row["upper_price"]
-            for row in conf["intervals"]
-        )
-        assert conf["per_step_q"] == [0.025] * 12
-        conformal_call = next(
-            call
-            for call in mock_raw.call_args_list
-            if "conformal" in getattr(call.args[0], "__name__", "").lower()
-        )
-        assert conformal_call.kwargs["spacing"] == 12
-        assert conformal_call.kwargs["denoise"] is None
-        assert conformal_call.kwargs["detail"] == "full"
-
-    @patch(f"{_ADV_MODULE}.template_basic")
-    @patch(f"{_ADV_MODULE}._get_raw_result")
     def test_advanced_no_conformal_without_best(self, mock_raw, mock_basic):
         mock_basic.return_value = {
             "meta": {"symbol": "EURUSD", "template": "basic"},
@@ -1676,29 +1630,6 @@ class TestTemplateAdvanced:
         report = template_advanced("EURUSD", 12, None, {})
 
         assert "forecast_conformal" not in report.get("sections", {})
-
-    @patch(f"{_ADV_MODULE}.template_basic")
-    @patch(f"{_ADV_MODULE}._get_raw_result")
-    def test_bounded_advanced_report_omits_conformal(self, mock_raw, mock_basic):
-        mock_basic.return_value = {
-            "meta": {"symbol": "EURUSD", "template": "basic"},
-            "sections": {"backtest": {"best_method": {"method": "ema"}}},
-        }
-        mock_raw.return_value = {"summary": "ok"}
-
-        from mtdata.core.report_templates.advanced import template_advanced
-
-        report = template_advanced(
-            "EURUSD", 12, None, {"end": "2024-01-31"}
-        )
-
-        conformal = report["sections"]["forecast_conformal"]
-        assert conformal["status"] == "omitted"
-        assert conformal["reason"] == "current_only_section_omitted"
-        assert all(
-            "conformal" not in getattr(call.args[0], "__name__", "").lower()
-            for call in mock_raw.call_args_list
-        )
 
     @patch(f"{_ADV_MODULE}.template_basic")
     @patch(f"{_ADV_MODULE}._get_raw_result")
@@ -1734,31 +1665,6 @@ class TestTemplateAdvanced:
 
         har = report["sections"].get("volatility_har_rv", {})
         assert "error" in har
-
-    @patch(f"{_ADV_MODULE}.template_basic")
-    @patch(f"{_ADV_MODULE}._get_raw_result")
-    def test_advanced_conformal_error(self, mock_raw, mock_basic):
-        mock_basic.return_value = {
-            "meta": {"symbol": "EURUSD", "template": "basic"},
-            "sections": {
-                "backtest": {"best_method": {"method": "ema"}},
-            },
-        }
-
-        def raw_se(func, *args, **kwargs):
-            name = func.__name__ if hasattr(func, '__name__') else str(func)
-            if "conformal" in name.lower():
-                return {"error": "conformal failed"}
-            return {"summary": "ok"}
-
-        mock_raw.side_effect = raw_se
-
-        from mtdata.core.report_templates.advanced import template_advanced
-        report = template_advanced("EURUSD", 12, None, {})
-
-        conf = report["sections"].get("forecast_conformal", {})
-        assert "error" in conf
-
 
 # ===== template_scalping (mocked) ============================================
 

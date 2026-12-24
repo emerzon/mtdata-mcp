@@ -425,7 +425,7 @@ retrieval.
 | `forecast_list_library_models` | List models in a specific library |
 | `forecast_backtest_run` | [Test forecast methods on past prices](forecast/BACKTESTING.md) |
 | `strategy_backtest` | [Trade a simple rule on past prices](STRATEGY_TESTING.md) at real costs |
-| `forecast_conformal_intervals` | Generate calibrated confidence bands |
+| `forecast_conformal_intervals` | Test the range of a forecast on past prices and correct its width |
 | `forecast_volatility_estimate` | Forecast volatility |
 | `forecast_tune_optuna` | [Look for better settings](forecast/TUNING.md) of a method, and check them on later prices |
 | `forecast_optimize_hints` | The same search on several timeframes |

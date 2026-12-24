@@ -3,32 +3,26 @@ from __future__ import annotations
 import logging
 import math
 import time
-from fractions import Fraction
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-from mtdata.forecast.backtest import (
-    forecast_backtest as _forecast_backtest_impl,
-)
-from mtdata.forecast.backtest_report import has_complete_forecast_backtest_coverage
+from mtdata.forecast.backtest_engine import past_forecasts, read_setup
+from mtdata.forecast.backtest_runs import MethodRun
 from mtdata.forecast.capabilities import resolve_capability_request
-from mtdata.forecast.exceptions import ForecastError, raise_if_error_result
+from mtdata.forecast.exceptions import (
+    BacktestRefused,
+    ForecastError,
+    raise_if_error_result,
+)
 from mtdata.forecast.forecast import execute_forecast as _forecast_impl
 from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.forecast_validation import (
     find_forecast_method_row,
-    finite_forecast_array,
     forecast_method_resolution_error,
     forecast_parameter_error,
-    matches_forecast_horizon,
 )
-from mtdata.forecast.observations import (
-    aligned_forecast_steps,
-    forecast_price_path,
-    forecast_timestamp,
-)
+from mtdata.forecast.range_check import FEWEST_TESTS, check_range, corrected_range
 from mtdata.forecast.requests import (
     DEFAULT_VOLATILITY_PROXY,
-    MAX_BACKTEST_STEPS,
     VOLATILITY_PROXY_METHODS,
     VOLATILITY_PROXY_VALUES,
     ForecastConformalIntervalsRequest,
@@ -36,20 +30,11 @@ from mtdata.forecast.requests import (
     ForecastVolatilityEstimateRequest,
 )
 from mtdata.forecast.use_cases.compact import (
-    _analysis_time_kwargs,
     _annotate_forecast_generate_method,
-    _annotate_forecast_generate_quality,
     _annotate_price_currency,
-    _append_forecast_warning,
     _apply_forecast_generate_detail,
-    _attach_analysis_time_window,
     _attach_invalid_method_guidance,
-    _conformal_summary,
-    _forecast_generate_compact_rows,
     _library_method_error,
-    _normalize_forecast_time_fields,
-    _normalize_trader_detail,
-    _round_forecast_generate_payload,
 )
 from mtdata.forecast.use_cases.sktime_index import (
     _discover_sktime_forecasters,
@@ -62,8 +47,6 @@ from mtdata.shared.execution_logging import (
     log_operation_finish,
     log_operation_start,
 )
-from mtdata.utils.coercion import coerce_finite_float as _finite_float
-from mtdata.utils.coercion import exact_integer
 
 logger = logging.getLogger("mtdata.forecast.use_cases")
 
@@ -90,237 +73,6 @@ def _forecast_method_dependency_or_unknown_error(
         details=details,
         related_tools=["forecast_list_methods"],
     )
-
-
-def _conformal_alpha_warning(ci_alpha: Any) -> Optional[str]:
-    alpha = _finite_float(ci_alpha)
-    if alpha is None:
-        return None
-    confidence = 1.0 - float(alpha)
-    if alpha < 0.05:
-        return (
-            f"ci_alpha={alpha:g} gives a {confidence:.0%} interval, which is "
-            "unusually wide for trading decisions; typical values are 0.05 or 0.10."
-        )
-    if alpha > 0.20:
-        return (
-            f"ci_alpha={alpha:g} gives a {confidence:.0%} interval, which is "
-            "unusually narrow for risk management; typical values are 0.05 or 0.10."
-        )
-    return None
-
-
-def _apply_conformal_intervals_detail(
-    payload: Dict[str, Any],
-    request: ForecastConformalIntervalsRequest,
-) -> Dict[str, Any]:
-    if not isinstance(payload, dict) or payload.get("error"):
-        return payload
-    payload = _round_forecast_generate_payload(payload)
-    payload = _normalize_forecast_time_fields(payload)
-    payload.setdefault("symbol", request.symbol)
-    payload.setdefault("timeframe", request.timeframe)
-    forecast_rows = _forecast_generate_compact_rows(payload)
-    detail_value = _normalize_trader_detail(getattr(request, "detail", "compact"))
-    if detail_value == "full":
-        out = dict(payload)
-        if forecast_rows:
-            out.setdefault("forecast", forecast_rows)
-        out["detail"] = "full"
-        return out
-
-    out: Dict[str, Any] = {
-        "success": bool(payload.get("success", True)),
-        "symbol": request.symbol,
-        "timeframe": request.timeframe,
-        "method": payload.get("method", request.method),
-        "horizon": request.horizon,
-        "detail": detail_value,
-    }
-    for key in (
-        "data_as_of",
-        "last_observation_time",
-        "timezone",
-        "forecast_time",
-        "forecast_price",
-        "lower_price",
-        "upper_price",
-        "lower_return",
-        "upper_return",
-        "interval_method",
-        "ci_alpha",
-        "nominal_confidence_level",
-        "empirical_coverage",
-        "coverage_status",
-        "coverage_gap",
-        "ci_status",
-        "ci_available",
-        "ci_warning",
-        "required_calibration_points",
-        "calibration_sufficient",
-        "calibration_anchor_tests_planned",
-        "calibration_anchor_tests_succeeded",
-        "calibration_anchor_tests_failed",
-        "calibration_complete",
-        "interval_usage",
-        "calibration_remediation",
-        "diagnostic_bounds",
-        "trust_level",
-        "trust_blockers",
-        "last_price",
-        "last_price_source",
-        "digits",
-        "price_precision",
-        "last_price_age_seconds",
-        "last_price_stale",
-        "history_policy_ok",
-        "freshness_basis",
-        "freshness_age_metric",
-        "last_observation_close_epoch",
-        "stale_after_seconds",
-        "market_status",
-        "market_status_reason",
-        "retrieved_at",
-        "retrieval_time",
-        "forecast_vs_last_price",
-        "signal_status",
-        "units",
-        "warnings",
-    ):
-        value = payload.get(key)
-        if value not in (None, "", [], {}):
-            out[key] = value
-    if payload.get("ci_available") is False:
-        for key in ("lower_price", "upper_price", "lower_return", "upper_return"):
-            out.pop(key, None)
-    if "last_price_age_seconds" in out:
-        out["data_age_seconds"] = out["last_price_age_seconds"]
-    if "last_price_stale" in out:
-        out["data_stale"] = out["last_price_stale"]
-    conformal = _conformal_summary(payload.get("conformal"))
-    if conformal:
-        out["conformal"] = conformal
-    if forecast_rows:
-        out["forecast"] = forecast_rows
-        for key in (
-            "forecast_time",
-            "forecast_price",
-            "lower_price",
-            "upper_price",
-            "lower_return",
-            "upper_return",
-        ):
-            out.pop(key, None)
-    return out
-
-
-_MIN_CONFORMAL_CALIBRATION_POINTS = 30
-
-
-def required_calibration_points(alpha: float) -> int:
-    """Require enough residuals for ceil((n + 1) * (1 - alpha)) <= n."""
-    return max(_MIN_CONFORMAL_CALIBRATION_POINTS, math.ceil(1 / Fraction(str(alpha))) - 1)
-
-
-def _residual_rank(n: int, alpha: Fraction) -> int:
-    """One-based order statistic, capped at the maximum for diagnostics."""
-    return min(n, math.ceil((n + 1) * (1 - alpha)))
-
-
-def _finite_sample_conformal_quantile(values: List[float], alpha: float) -> float:
-    if not values:
-        return float("nan")
-
-    import numpy as _np
-
-    arr = _np.asarray(values, dtype=float)
-    if not _np.isfinite(arr).all():
-        return float("nan")
-
-    n = int(arr.size)
-    rank = _residual_rank(n, Fraction(str(alpha)))
-    return float(_np.partition(arr, rank - 1)[rank - 1])
-
-
-def _conformal_calibration_residuals(
-    details: List[Any],
-    *,
-    horizon: int,
-    requested_steps: int,
-    declared_tests: int,
-) -> tuple[List[List[float]], int, int, int]:
-    residuals: List[List[float]] = [[] for _ in range(horizon)]
-    seen_anchors = set()
-    has_anchors = any(isinstance(row, dict) and "anchor" in row for row in details)
-    for detail in details:
-        if not has_complete_forecast_backtest_coverage(detail) or not matches_forecast_horizon(detail, horizon):
-            continue
-        if has_anchors:
-            anchor = forecast_timestamp(detail.get("anchor"))
-            if anchor is None or anchor in seen_anchors:
-                continue
-            seen_anchors.add(anchor)
-        if "actual_timestamps" in detail:
-            times = detail["actual_timestamps"]
-            if not aligned_forecast_steps({"forecast_time": times}, horizon):
-                continue
-            if has_anchors and forecast_timestamp(times[0]) <= anchor:
-                continue
-        forecast_path = detail.get("forecast")
-        actual_path = detail.get("actual")
-        if not isinstance(forecast_path, list) or not isinstance(actual_path, list):
-            continue
-        paths = finite_forecast_array((forecast_path, actual_path), (2, horizon))
-        if paths is None:
-            continue
-        errors = [abs(float(pred) - float(actual)) for pred, actual in zip(*paths)]
-        if all(math.isfinite(error) for error in errors):
-            for step, error in enumerate(errors):
-                residuals[step].append(error)
-
-    planned = max(requested_steps, declared_tests, len(details))
-    succeeded = len(residuals[0])
-    failed = max(0, planned - succeeded)
-    return residuals, planned, succeeded, failed
-
-
-def _declared_anchor_count(source: Dict[str, Any], key: str, default: int) -> int:
-    try:
-        count = exact_integer(source.get(key, default))
-        if count >= 0:
-            return count
-    except ValueError:
-        pass
-    raise ForecastError(f"Invalid calibration anchor count: {key}")
-
-
-def _leave_one_out_conformal_coverage(
-    values: List[float],
-    alpha: float,
-) -> Optional[float]:
-    if len(values) < 2:
-        return None
-    # Removing a point at or below the full sample's kth value can only
-    # increase that cutoff. Removing one above it leaves the cutoff intact.
-    # Thus a single order statistic also handles ties at the boundary.
-    rank = _residual_rank(len(values) - 1, Fraction(str(alpha)))
-    cutoff = sorted(values)[rank - 1]
-    return sum(value <= cutoff for value in values) / len(values)
-
-
-def _conformal_coverage_status(
-    empirical_coverage: Optional[float],
-    nominal_confidence: float,
-    *,
-    calibration_complete: bool,
-) -> str:
-    if not calibration_complete:
-        return "incomplete_anchor_coverage"
-    if empirical_coverage is None:
-        return "not_evaluated"
-    if empirical_coverage + 1e-12 < nominal_confidence:
-        return "below_nominal_target"
-    return "at_or_above_nominal_target"
 
 
 def _resolve_stored_model_execution_alias(
@@ -593,306 +345,63 @@ def run_forecast_generate(  # noqa: C901
         raise
 
 
+def _test_past_ranges(request: ForecastConformalIntervalsRequest, method: str) -> MethodRun:
+    """Forecast with a range from many past points in time."""
+    setup = read_setup(
+        request.symbol, request.timeframe, request.horizon, "price", [method],
+        params_per_method={method: dict(request.params or {})}, denoise=request.denoise,
+        lookback=request.lookback, steps=request.steps, spacing=request.spacing or request.horizon,
+        start=request.start, end=request.end or request.as_of,
+        features=None, dimred_method=None, dimred_params=None, ci_alpha=request.ci_alpha,
+    )
+    with past_forecasts(setup, setup.params.items()) as past:
+        return past.run(method, setup.params[method])
+
+
 def run_forecast_conformal_intervals(
     request: ForecastConformalIntervalsRequest,
     *,
-    backtest_impl: Any = _forecast_backtest_impl,
+    test_past_ranges: Any = _test_past_ranges,
     forecast_impl: Any = _forecast_impl,
 ) -> Dict[str, Any]:
-    """Build residual-quantile forecast bands from rolling backtest residuals.
-
-    Not true split-conformal prediction: residuals come from rolling-origin
-    backtest fits (different models per anchor), bands are symmetric absolute-
-    residual quantiles, and reported coverage is empirical leave-one-out on
-    those residuals—not a guaranteed finite-sample coverage bound.
-    """
-    from mtdata.forecast.forecast_engine import default_training_bars
-
-    requested_method = str(request.method or "").strip()
+    """Forecast with a range whose width is corrected by the errors of past forecasts."""
     method_error = _forecast_method_dependency_or_unknown_error(
-        requested_method,
-        operation="forecast_conformal_intervals",
+        str(request.method or "").strip(), operation="forecast_conformal_intervals",
     )
     if method_error is not None:
         return method_error
-    method = (find_forecast_method_row(requested_method) or {}).get("method", requested_method)
-    started_at = time.perf_counter()
-    detail_value = _normalize_trader_detail(getattr(request, "detail", "compact"))
-    log_operation_start(
-        logger,
-        operation="forecast_conformal_intervals",
-        symbol=request.symbol,
-        timeframe=request.timeframe,
-        method=request.method,
-        horizon=request.horizon,
-    )
+    method = (find_forecast_method_row(request.method) or {}).get("method", request.method)
     try:
-        window = _analysis_time_kwargs(request)
-        spacing = int(request.spacing or request.horizon)
-        test_period = {key: value for key, value in window.items() if key != "as_of"}
-        if "as_of" in window:
-            test_period["end"] = window["as_of"]
-        # 1) Rolling backtest to collect residuals.
-        bt = raise_if_error_result(backtest_impl(
-            symbol=request.symbol,
-            timeframe=request.timeframe,
-            horizon=int(request.horizon),
-            steps=int(request.steps),
-            spacing=spacing,
-            **test_period,
-            methods=[method],
-            denoise=request.denoise,
-            params_per_method={method: dict(request.params or {})},
-            simulate_trades=False,
-            detail="full",
-        ))
-        results = bt.get("results") if isinstance(bt, dict) else None
-        res = results.get(method) if isinstance(results, dict) else None
-        if not isinstance(res, dict) or not isinstance(res.get("details"), list) or not res["details"]:
-            raise ForecastError(
-                "Residual-quantile interval calibration failed: no backtest details"
-            )
-
-        # Build per-step residuals |y_hat_i - y_i|.
-        fh = int(request.horizon)
-        details = res["details"]
-        declared = _declared_anchor_count(res, "num_tests", len(details))
-        (
-            errs,
-            calibration_anchor_tests_planned,
-            calibration_anchor_tests_succeeded,
-            calibration_anchor_tests_failed,
-        ) = _conformal_calibration_residuals(
-            details,
-            horizon=fh,
-            requested_steps=int(request.steps),
-            declared_tests=declared,
-        )
-        calibration_complete = (
-            calibration_anchor_tests_failed == 0
-            and calibration_anchor_tests_succeeded == request.steps == declared
-            and has_complete_forecast_backtest_coverage(bt)
-            and has_complete_forecast_backtest_coverage(res)
-            and _declared_anchor_count(res, "successful_tests", declared) == declared
-        )
-        required_points = required_calibration_points(request.ci_alpha)
-        import numpy as _np
-
-        qerrs = [
-            _finite_sample_conformal_quantile(err, float(request.ci_alpha))
-            for err in errs
-        ]
-        calibration_points = [len(err) for err in errs]
-        coverage_per_step = [
-            _leave_one_out_conformal_coverage(err, float(request.ci_alpha))
-            for err in errs
-        ]
-        finite_coverage = [value for value in coverage_per_step if value is not None]
-        empirical_coverage = (
-            float(sum(finite_coverage) / len(finite_coverage))
-            if finite_coverage
-            else None
-        )
-        min_calibration_points = min(calibration_points) if calibration_points else 0
-        calibration_sufficient = (
-            min_calibration_points >= required_points
-            and empirical_coverage is not None
-            and calibration_complete
+        run = test_past_ranges(request, method)
+    except BacktestRefused as refused:
+        return refused.payload
+    tests = [row for row in run.rows.values() if row["success"] and "lower_price" in row and "horizon_used" not in row]
+    if not tests:
+        reason = run.failures[0]["error"] if run.failures else "none of them had a range"
+        raise ForecastError(f"The range could not be tested on past forecasts: {reason}")
+    check = check_range(tests, request.ci_alpha)
+    warnings = []
+    if len(tests) < len(run.rows):
+        why = f": {run.failures[0]['error']}" if run.failures else ", because their prices are not complete."
+        warnings.append(f"{len(run.rows) - len(tests)} of {len(run.rows)} past forecasts could not be used{why}")
+    if "width_factor" not in check:
+        warnings.append(
+            f"{len(tests)} past forecasts are too few to correct the range, so it is the usual one. "
+            f"Set steps to {max(FEWEST_TESTS, math.ceil(1 / request.ci_alpha / request.horizon))} or more."
         )
 
-        # 2) Forecast now (latest).
-        out = raise_if_error_result(forecast_impl(
-            symbol=request.symbol,
-            timeframe=request.timeframe,
-            method=method,
-            horizon=int(request.horizon),
-            params=request.params,
-            denoise=request.denoise,
-            **window,
-        ))
-        if not calibration_anchor_tests_succeeded:
-            raise ForecastError(
-                "Residual-quantile interval calibration failed: no complete finite residual paths"
-            )
-        if not has_complete_forecast_backtest_coverage(out):
-            raise ForecastError("Current point forecast failed or was incomplete")
-        prices = forecast_price_path(out, horizon=fh)
-        if not prices or "forecast_price" not in out:
-            raise ForecastError(
-                f"Expected a consistent point forecast of exactly {fh} positive prices "
-                "with aligned, increasing timestamps"
-            )
-        yhat = _np.asarray(prices)
-        with _np.errstate(over="ignore"):
-            lo, hi = yhat - qerrs, yhat + qerrs
-        if not (_np.isfinite(lo).all() and _np.isfinite(hi).all()):
-            raise ForecastError("Non-finite residual-quantile interval bounds")
+    def forecast_with_checked_range(**kwargs: Any) -> Dict[str, Any]:
+        payload = raise_if_error_result(forecast_impl(**kwargs))
+        if payload.get("ci_status") == "available" and "width_factor" in check:
+            payload = corrected_range(payload, check["width_factor"])
+        return {**payload, "range_check": check, "warnings": [*(payload.get("warnings") or []), *warnings]}
 
-        # The underlying model can supply its own intervals or prebuilt rows.
-        # Only expose bands and direction evidence from this calibration.
-        model_fields = {
-            "lower", "upper", "lower_price", "upper_price", "lower_return",
-            "upper_return", "lower_target", "upper_target", "forecast", "forecast_series",
-            "series", "predictions", "values",
-            "uncertainty", "requested_ci_alpha", "ci_warning", "ci_unavailable_reason",
-            "diagnostic_bounds", "forecast_vs_last_price",
-        }
-        result = {key: value for key, value in out.items() if key not in model_fields}
-        result.setdefault("method", method)
-        result["forecast_price"] = yhat.tolist()
-        result["detail"] = detail_value
-        result["interval_method"] = "rolling_residual_quantiles"
-        result["conformal"] = {
-            "interval_method": "rolling_residual_quantiles",
-            "ci_alpha": float(request.ci_alpha),
-            "calibration_steps": int(request.steps),
-            "training_lookback_bars": window.get("lookback") or default_training_bars(
-                method, request.horizon, request.timeframe, request.params
-            ),
-            "calibration_spacing": spacing,
-            "calibration_anchor_tests_planned": calibration_anchor_tests_planned,
-            "calibration_anchor_tests_succeeded": calibration_anchor_tests_succeeded,
-            "calibration_anchor_tests_failed": calibration_anchor_tests_failed,
-            "calibration_complete": calibration_complete,
-            "per_step_q": [float(v) for v in qerrs],
-            "calibration_points_per_step": calibration_points,
-            "min_calibration_points": int(min_calibration_points),
-            "required_calibration_points": required_points,
-            "calibration_sufficient": calibration_sufficient,
-            "empirical_coverage_per_step": coverage_per_step,
-            "empirical_coverage": empirical_coverage,
-            "coverage_target": round(1.0 - float(request.ci_alpha), 6),
-            "coverage_evaluation": "leave_one_out_calibration_residuals",
-            "coverage_note": (
-                "Empirical residual quantiles from rolling backtest; not a "
-                "finite-sample conformal coverage guarantee."
-            ),
-        }
-        bounds_lower = [float(v) for v in lo.tolist()]
-        bounds_upper = [float(v) for v in hi.tolist()]
-        result["ci_alpha"] = float(request.ci_alpha)
-        nominal_confidence = round(1.0 - float(request.ci_alpha), 6)
-        result["nominal_confidence_level"] = nominal_confidence
-        result["empirical_coverage"] = empirical_coverage
-        if empirical_coverage is not None:
-            coverage_gap = round(
-                float(empirical_coverage) - nominal_confidence,
-                6,
-            )
-            result["coverage_gap"] = coverage_gap
-            result["conformal"]["coverage_gap"] = coverage_gap
-        result["coverage_status"] = _conformal_coverage_status(
-            empirical_coverage,
-            nominal_confidence,
-            calibration_complete=calibration_complete,
-        )
-        result["calibration_anchor_tests_planned"] = (
-            calibration_anchor_tests_planned
-        )
-        result["calibration_anchor_tests_succeeded"] = (
-            calibration_anchor_tests_succeeded
-        )
-        result["calibration_anchor_tests_failed"] = (
-            calibration_anchor_tests_failed
-        )
-        result["calibration_complete"] = calibration_complete
-        result["required_calibration_points"] = required_points
-        result["calibration_sufficient"] = calibration_sufficient
-        if calibration_sufficient:
-            result["lower_price"] = bounds_lower
-            result["upper_price"] = bounds_upper
-            result["ci_status"] = "available"
-            result["ci_available"] = True
-            result["interval_usage"] = "calibrated"
-        else:
-            result["ci_status"] = (
-                "incomplete_anchor_coverage"
-                if not calibration_complete
-                else "insufficient_calibration"
-            )
-            result["ci_available"] = False
-            result["interval_usage"] = "diagnostic_only"
-            result["diagnostic_bounds"] = {
-                "lower_price": bounds_lower,
-                "upper_price": bounds_upper,
-                "usage": "diagnostic_only",
-            }
-            if required_points > MAX_BACKTEST_STEPS:
-                result["calibration_remediation"] = (
-                    f"Increase --ci-alpha (for example to 0.05). The requested "
-                    f"coverage requires more than the limit of {MAX_BACKTEST_STEPS} anchors."
-                )
-            elif not calibration_complete:
-                result["calibration_remediation"] = (
-                    "Resolve every failed calibration anchor and rerun the same "
-                    "preregistered calibration window before using intervals."
-                )
-            else:
-                result["calibration_remediation"] = (
-                    "Increase --steps until every forecast horizon has at least "
-                    f"{required_points} calibration residuals."
-                )
-        result["conformal"]["interval_usage"] = result["interval_usage"]
-        result = _attach_analysis_time_window(result, request)
-        alpha_warning = _conformal_alpha_warning(request.ci_alpha)
-        if alpha_warning:
-            result["ci_warning"] = alpha_warning
-            _append_forecast_warning(result, alpha_warning)
-        if min_calibration_points < required_points:
-            sample_warning = (
-                "Residual-quantile calibration has as few as "
-                f"{min_calibration_points} residual(s) per forecast step; "
-                f"at least {required_points} are required before "
-                "intervals are available for decision use. Returned bounds are "
-                "diagnostic only and are not true conformal prediction intervals."
-            )
-            _append_forecast_warning(result, sample_warning)
-        if calibration_anchor_tests_failed:
-            anchor_warning = (
-                f"Residual calibration is incomplete: "
-                f"{calibration_anchor_tests_failed} of "
-                f"{calibration_anchor_tests_planned} anchor tests failed or did not "
-                "produce a complete finite forecast path. Bounds are diagnostic only."
-            )
-            _append_forecast_warning(result, anchor_warning)
-        elif not calibration_complete:
-            _append_forecast_warning(
-                result,
-                "Backtest status or anchor counts do not confirm the requested calibration window. "
-                "Bounds are diagnostic only.",
-            )
-        if result.get("coverage_status") == "below_nominal_target":
-            coverage_warning = (
-                f"Empirical coverage {float(empirical_coverage):.3f} is below the "
-                f"nominal target {nominal_confidence:.3f}; use empirical_coverage "
-                "when assessing historical calibration quality."
-            )
-            _append_forecast_warning(result, coverage_warning)
-        result = _annotate_forecast_generate_quality(result)
-        result = _apply_conformal_intervals_detail(result, request)
-    except Exception as exc:
-        log_operation_exception(
-            logger,
-            operation="forecast_conformal_intervals",
-            started_at=started_at,
-            exc=exc,
-            symbol=request.symbol,
-            timeframe=request.timeframe,
-            method=request.method,
-            horizon=request.horizon,
-        )
-        raise
-    log_operation_finish(
-        logger,
-        operation="forecast_conformal_intervals",
-        started_at=started_at,
-        success=infer_result_success(result),
-        symbol=request.symbol,
-        timeframe=request.timeframe,
-        method=request.method,
-        horizon=request.horizon,
+    shared = {name: getattr(request, name) for name in (
+        "symbol", "timeframe", "horizon", "lookback", "as_of", "start", "end", "params", "ci_alpha", "denoise", "detail",
+    )}
+    return run_forecast_generate(
+        ForecastGenerateRequest(method=method, **shared), forecast_impl=forecast_with_checked_range, log_events=False,
     )
-    return result
 
 
 def run_forecast_volatility_estimate(

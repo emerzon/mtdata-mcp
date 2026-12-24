@@ -92,12 +92,12 @@ def test_conformal_intervals_fail_before_backtest_when_dependency_missing(monkey
         },
     )
 
-    def _should_not_run(**_kwargs):
-        raise AssertionError("calibration backtest must not start")
+    def _should_not_run(*_args, **_kwargs):
+        raise AssertionError("the test of past forecasts must not start")
 
     result = run_forecast_conformal_intervals(
         ForecastConformalIntervalsRequest(symbol="EURUSD", method="nbeatsx", horizon=3),
-        backtest_impl=_should_not_run,
+        test_past_ranges=_should_not_run,
         forecast_impl=_should_not_run,
     )
 

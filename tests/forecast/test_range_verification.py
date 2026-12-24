@@ -9,7 +9,7 @@ from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
 @pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
 @pytest.mark.parametrize("bad", [
     {"lower_price": [99]}, {"upper_price": [100.9999, 104]}, {"lower_price": [True, 102]},
-    {"lower": [98, 102], "upper": [102, 104]}, {"ci_available": False}, {"calibration_complete": False},
+    {"lower": [98, 102], "upper": [102, 104]}, {"ci_available": False},
     {"forecast": [{"value": 101, "lower_price": 98, "upper_price": 102}, {"value": 103}]},
 ])
 def test_unverified_bands_cannot_survive_rounding_or_detail_selection(detail, bad):

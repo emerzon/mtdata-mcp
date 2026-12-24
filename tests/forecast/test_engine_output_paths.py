@@ -346,19 +346,6 @@ def test_band_that_misses_an_earlier_point_does_not_confirm_direction():
     assert result["forecast_vs_last_price"]["direction_actionable"] is False
 
 
-@pytest.mark.parametrize("block", [
-    {"calibration_complete": 0},
-    {"calibration_anchor_tests_failed": True}, {"conformal": {"ci_status": "unavailable"}},
-    {"conformal": {"min_calibration_points": 40}, "required_calibration_points": 99},
-])
-def test_interval_confirmation_cannot_override_failed_calibration(block):
-    result = _annotate_forecast_generate_quality({
-        "last_price": 100, "forecast_price": [101, 103], "ci_status": "available",
-        "lower_price": [100, 102], "upper_price": [103, 104], **block,
-    })
-    assert result["forecast_vs_last_price"]["direction_actionable"] is False
-
-
 @pytest.mark.parametrize("detail", ["compact", "standard", "full", "summary"])
 def test_scalar_volatility_survives_every_detail_and_report_projection(detail):
     from mtdata.core.report.utils import extract_report_forecast_values

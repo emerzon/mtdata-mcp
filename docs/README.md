@@ -37,7 +37,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 3. Pick a surface: [WEBUI.md](WEBUI.md) · [CLI.md](CLI.md) · [MCP.md](MCP.md)
 4. [SAMPLE-TRADE.md](SAMPLE-TRADE.md) or [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md)
 5. [TRADE_IDEAS.md](TRADE_IDEAS.md) — one preview-only compose command
-6. [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) — regimes, intervals, tighter gates
+6. [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) — regimes, forecast ranges, tighter gates
 7. Deep dives as needed: [FORECAST.md](FORECAST.md), [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md), [TECHNICAL_INDICATORS.md](TECHNICAL_INDICATORS.md)
 
 ## Getting Started

@@ -6,7 +6,6 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
 from mtdata.forecast.forecast_validation import (
-    forecast_calibration_blocked,
     forecast_history_blocked,
     matches_forecast_horizon,
 )
@@ -169,7 +168,6 @@ def _forecast_display_bands(
     if (
         payload.get("ci_available", True) is not True
         or payload.get("ci_status") not in (None, "", "available")
-        or forecast_calibration_blocked(payload)
     ):
         return None
     quantity = str(payload.get("quantity") or "price")
@@ -258,10 +256,6 @@ def _round_forecast_generate_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(members, dict):
             shown = {name: rounded(path, price=quantity == "price") for name, path in members.items()}
             out["ensemble"] = {**out["ensemble"], "components": shown}
-    if isinstance(out.get("diagnostic_bounds"), dict):
-        out["diagnostic_bounds"] = {
-            key: rounded(value, price=True) if key in prices else value for key, value in out["diagnostic_bounds"].items()
-        }
     return out
 
 
@@ -598,7 +592,7 @@ def _direction_doubt(payload: Dict[str, Any], path: List[float], last_price: flo
     if forecast_history_blocked(payload):
         return "forecast_history_policy_not_met"
     bounds = None
-    if payload.get("ci_status") == "available" and not forecast_calibration_blocked(payload):
+    if payload.get("ci_status") == "available":
         try:
             bounds = forecast_price_interval(payload, path)
         except ValueError:
@@ -631,8 +625,6 @@ def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, An
         ("insufficient_history_sample", short_history),
         ("history_freshness_policy_not_met", forecast_history_blocked(out)),
         ("forecast_uncertainty_not_available", out["ci_status"] == "unavailable"),
-        ("insufficient_interval_calibration", out["ci_status"] == "insufficient_calibration"),
-        ("incomplete_interval_anchor_coverage", out["ci_status"] == "incomplete_anchor_coverage"),
     ) if blocked]
     out["trust_level"] = "low" if short_history else "degraded" if blockers else "adequate"
     if blockers:
@@ -994,36 +986,6 @@ def _forecast_generate_series_rows(
     if rows is None:
         rows = _forecast_generate_compact_rows(payload)
     return [{names.get(k, k): v for k, v in row.items()} for row in rows]
-
-
-def _conformal_summary(conformal: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(conformal, dict):
-        return None
-    out = {
-        key: conformal.get(key)
-        for key in (
-            "interval_method",
-            "ci_alpha",
-            "calibration_steps",
-            "training_lookback_bars",
-            "calibration_spacing",
-            "calibration_anchor_tests_planned",
-            "calibration_anchor_tests_succeeded",
-            "calibration_anchor_tests_failed",
-            "calibration_complete",
-            "empirical_coverage",
-            "coverage_gap",
-            "coverage_target",
-            "coverage_evaluation",
-            "coverage_note",
-            "min_calibration_points",
-            "required_calibration_points",
-            "calibration_sufficient",
-            "interval_usage",
-        )
-        if conformal.get(key) not in (None, "", [], {})
-    }
-    return out or None
 
 
 def _specific_forecast_method_name(

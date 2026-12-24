@@ -184,7 +184,7 @@ Tier 1: before new risk
 Tier 2: escalation only
 - `forecast_backtest_run` at session start or after major market-character change
 - `forecast_barrier_prob` or `forecast_barrier_optimize` for larger trades, TP/SL redesign, or unclear barrier quality
-- `forecast_conformal_intervals` when uncertainty bands could change the plan
+- `forecast_conformal_intervals` when the range of a forecast could change the plan and should be tested first
 - `forecast_volatility_estimate` when stop or target distance is unclear
 - `patterns_detect(mode="classic")` when structure is important
 - `patterns_detect(mode="elliott")` when higher-timeframe context matters
@@ -486,7 +486,7 @@ Re-run the backtest only after a major regime shift, a major event, or clear mar
 
 Use:
 - `forecast_generate` with the recommended method, if one beat the benchmark
-- `forecast_conformal_intervals` when uncertainty bands matter
+- `forecast_conformal_intervals` when the range matters and should be tested first
 - `forecast_volatility_estimate` when stop/target distance is unclear
 - `forecast_barrier_prob` on exact proposed TP/SL geometry with the resolved trade direction, or `forecast_barrier_optimize` with the resolved trade direction plus the active mode preset, `search_profile="fast"`, `viable_only=true`, `top_k=3`, and `detail="standard"` when the trade is larger than baseline, countertrend, or the TP/SL geometry is still unclear
 
@@ -515,7 +515,7 @@ Use these when they can sharpen the decision. Do not run them by default every c
   Use as the default weighted horizontal structure map. Refresh it at session boot, on a new `PRIMARY_TF` close, or when price/exposure is interacting with nearby entry, stop, or target zones.
 
 - `forecast_conformal_intervals`
-  Use when forecast uncertainty should affect size, entry timing, or whether a target is realistic.
+  Every forecast has a range. Use this when that range should affect size, entry timing, or whether a target is realistic, and you want to know how well it held before.
 
 - `forecast_generate(..., method="analog")`
   Use as a periodic directional cross-check only when `analog` is available and its session backtest `verdict` was `better`. If `analog` is the recommended method, the standard forecast call is enough.

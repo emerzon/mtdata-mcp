@@ -34,11 +34,9 @@ class TradeIdeaComposeRequest(BaseModel):
     direction: Literal["auto", "long", "short"] = Field(
         default="auto",
         description=(
-            "Trade direction. Auto calibrates 95% rolling-residual conformal "
-            "intervals and selects a side only when the horizon band excludes "
-            "the last-price or live-quote anchor. Explicit long or short uses "
-            "the faster forecast_generate point-forecast path and the requested "
-            "side for barrier geometry."
+            "Trade direction. Auto picks a side only if the whole 95% range of the "
+            "forecast lies above or below the last price and the live quote, which is "
+            "rare. With long or short, the forecast has to move that way by more than usual."
         ),
     )
     template: Literal["quick", "standard"] = Field(

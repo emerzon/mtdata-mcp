@@ -3,7 +3,7 @@
 **Audience:** User
 
 Builds on the [basic sample trade](SAMPLE-TRADE.md) (one barrier pair via
-`forecast_barrier_prob`) with **regime filters**, **conformal intervals**,
+`forecast_barrier_prob`) with **regime filters**, **tested forecast ranges**,
 **HAR-RV volatility**, **Monte Carlo barrier grids**, and **disciplined
 risk/execution gates**. Modular by design: run each block, inspect the output,
 and only continue when your own thresholds (calibrated via backtests) say so.
@@ -87,26 +87,21 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 300 --indicators "em
 
 ---
 
-## 4) Forecast with Valid Intervals (Conformal)
+## 4) Forecast with a tested range
 
-Calibrate per-step residual quantiles via rolling backtest, then inspect the
-point forecast and bands. These are empirically calibrated intervals, not a
-guarantee of future coverage.
+Every forecast has a range. This command also checks how well that range held for 50 past
+forecasts of the same method, and corrects its width:
 
 ```bash
-mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method fourier_ols --horizon 12 --steps 50 --spacing 12 --ci-alpha 0.1 --json
+mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method fourier_ols --horizon 12
 ```
 
-- First require `ci_available=true`, `calibration_complete=true`, and
-  `interval_usage=calibrated`. At least 30 complete residual paths are required;
-  an insufficient or failed calibration leaves bounds diagnostic-only.
-- Compact output puts bounds in `forecast[].lower` / `forecast[].upper`;
-  `--detail full` also exposes top-level `lower_price` / `upper_price` arrays.
-- For a long-side research gate, compare the final lower bound with the last
-  observed price, then assess structural levels separately. A lower bound above
+- `range_check.inside_pct` should be close to `expected_pct`. If it is far off, expect surprises.
+- For a long-side research gate, compare `lower_price` of the last bar with the last price,
+  then assess structural levels separately. A lower bound above
   a pivot that is below today's price does not establish a positive expected move.
-- Check empirical coverage and warnings. Reported coverage is leave-one-out on
-  calibration residuals, not a held-out performance result.
+- The last price is usually inside the range. Then the forecast gives no direction, and the
+  trade needs another reason. See [How sure is a forecast?](forecast/UNCERTAINTY.md)
 
 ---
 
@@ -161,7 +156,7 @@ standard sample, while `--detail full` returns the complete labeled series.
 - Position size: use `trade_risk_analyze` with fixed-fraction sizing and an
   explicit stop to translate an account-currency risk budget into broker lots.
   The optimizer's `kelly` is a barrier-edge proxy, not a lot or equity fraction.
-  Portfolio VaR and eligible forecast intervals are additional risk context;
+  Portfolio VaR and forecast ranges are additional risk context;
   they do not replace the entry-to-stop loss calculation.
 - Stops & targets:
   - TP/SL from optimizer; time stop at horizon if neither is hit.
@@ -194,7 +189,7 @@ above. See [Test a forecast method](forecast/BACKTESTING.md).
 ## 9) Trade Plans (Examples)
 
 Plan A – Breakout with pullback filter
-- Gates: regime in {trend}, cp_prob<0.6, price>EMA(20)>EMA(50), eligible final interval lower bound above the last observed price; assess the pivot separately.
+- Gates: regime in {trend}, cp_prob<0.6, price>EMA(20)>EMA(50), forecast range at the last bar above the last price; assess the pivot separately.
 - Targets: TP=0.40%, SL=0.80% (from optimizer); time stop at 12 bars.
 - Size: fixed-fraction entry-to-stop risk sized by `trade_risk_analyze`, within account caps; use HAR-RV and portfolio VaR as additional context.
 
@@ -208,7 +203,7 @@ Plan B – Mean‑reversion in range regime (reduced size)
 
 - Update BOCPD and HMM twice per session; stand down on cp spikes.
 - Refresh HAR‑RV daily (intraday M5 RV aggregation).
-- Re‑calibrate conformal residuals weekly; re‑grid barrier optimizer monthly.
+- Re‑grid the barrier optimizer monthly. Forecast ranges adapt by themselves.
 - Track realized vs. forecast errors; trigger re‑training on degradation.
 
 ---
@@ -218,7 +213,7 @@ Plan B – Mean‑reversion in range regime (reduced size)
 1) Filter: regime & cp_prob gates.
 2) Calibrate risk with HAR‑RV; set budget.
 3) Denoise + quick TI context (EMA/RSI/MACD).
-4) Forecast with conformal intervals; gate by bands.
+4) Forecast with a tested range; gate by the range.
 5) Optimize TP/SL via MC; sanity‑check with GBM closed‑form.
 6) (Optional) Label history with triple‑barrier; tune thresholds.
 7) Preview with fixed-fraction sizing, account risk caps, a time stop, and costs.
@@ -233,4 +228,4 @@ Plan B – Mean‑reversion in range regime (reduced size)
 - [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md) — Barrier analytics reference
 - [forecast/REGIMES.md](forecast/REGIMES.md) — Regime detection details
 - [forecast/VOLATILITY.md](forecast/VOLATILITY.md) — Volatility estimation methods
-- [forecast/UNCERTAINTY.md](forecast/UNCERTAINTY.md) — Conformal intervals
+- [forecast/UNCERTAINTY.md](forecast/UNCERTAINTY.md) — The range around a forecast

@@ -122,8 +122,7 @@ class ThetaMethod(ClassicalMethod):
 
     @property
     def supports_features(self) -> Dict[str, bool]:
-        # ThetaModel.forecast() emits a point path only; use
-        # forecast_conformal_intervals for residual-quantile bands.
+        # The library's forecast is a path without a range.
         return {"price": True, "return": True, "volatility": True, "ci": False}
 
     def forecast(

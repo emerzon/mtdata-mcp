@@ -11,7 +11,7 @@ This is a **research example**, not financial advice. The numbers below are hypo
 **Related:** [Glossary](GLOSSARY.md) · [CLI](CLI.md) · [Same flow in the Web UI](SAMPLE-TRADE-WEBUI.md) · [Advanced playbook](SAMPLE-TRADE-ADVANCED.md)
 
 Prefer clicking to typing? Use [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md).
-When you are comfortable with this flow, continue to [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) for regimes, HAR-RV, conformal intervals, Monte Carlo barriers, and tighter risk gates.
+When you are comfortable with this flow, continue to [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) for regimes, HAR-RV, tested forecast ranges, Monte Carlo barriers, and tighter risk gates.
 
 ### Fast path
 
@@ -118,7 +118,7 @@ That is the full path from raw candles to research ideas you can stress-test fur
 ## Next steps
 
 - [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md) — Same questions in the chart workspace
-- [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) — Regimes, conformal intervals, HAR-RV, tighter gates
+- [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) — Regimes, tested forecast ranges, HAR-RV, tighter gates
 - [FORECAST.md](FORECAST.md) — Methods and research stages
 - [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md) — Barrier deep dive
 - [TRADING_SAFETY.md](TRADING_SAFETY.md) — If you move from ideas to orders (demo first)

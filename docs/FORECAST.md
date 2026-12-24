@@ -459,7 +459,7 @@ distinguish those causes.
 | Foundation method | `mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24` |
 | Simulated paths with a 95% range | `mtdata-cli forecast_generate EURUSD --method hmm_mc --ci-alpha 0.05` |
 | Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
-| Conformal intervals | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
+| Test and correct the range | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Better settings | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols` |
 | Compare timeframes and methods | `mtdata-cli forecast_optimize_hints EURUSD` |
 

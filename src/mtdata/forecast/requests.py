@@ -561,30 +561,22 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
     lookback: Optional[int] = Field(
         None,
         ge=1,
-        description=(
-            "Training bars per calibration anchor and for the final point forecast."
-        ),
+        description="Bars that each forecast learns from.",
     )
     steps: int = Field(
         50,
         ge=1,
         le=MAX_BACKTEST_STEPS,
-        description="Number of rolling-origin calibration anchors; default 50 for stabler interval quantiles.",
+        description="Past forecasts to test the range with. With fewer than 20, the range is not corrected.",
     )
     spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
-        None, description="Bars between consecutive calibration anchors, at least horizon. Omit it for horizon."
+        None, description="Bars between two past forecasts, at least horizon. Omit it for horizon."
     )
     ci_alpha: float = Field(
-        0.05,
+        DEFAULT_CI_ALPHA,
         gt=0.0,
         le=0.5,
-        description=(
-            "Residual-quantile alpha (alpha = 1 - nominal coverage) for "
-            "rolling-backtest absolute-error bands. Use 0.05 for 95% bands "
-            "or 0.10 for 90% bands. This is not a true conformal coverage guarantee. "
-            "forecast_generate defaults to point-only output unless its ci_alpha is set. "
-            "Values below 0.05 or above 0.20 are warned; values above 0.5 are rejected."
-        ),
+        description="Chance that a price ends outside the range: 0.1, the default, gives a 90% range.",
     )
     denoise: DenoiseSpecInput = None
     params: Optional[Dict[str, Any]] = None

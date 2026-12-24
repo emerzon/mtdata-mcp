@@ -150,24 +150,6 @@ def test_sections_status_keeps_real_data_with_nested_error_partial():
     assert status["summary"]["partial"] == 1
 
 
-def test_sections_status_rejects_conformal_section_without_finite_bounds():
-    from mtdata.core.report.use_cases import _build_sections_status
-
-    status = _build_sections_status(
-        {
-            "forecast_conformal": {
-                "method": "theta",
-                "lower_price": None,
-                "upper_price": None,
-            }
-        }
-    )
-
-    assert status["sections"]["forecast_conformal"] == "error"
-    errors = status["details"]["forecast_conformal"]["errors"]
-    assert "no complete finite interval" in errors[0]["message"]
-
-
 def test_sections_status_marks_all_non_viable_barriers_partial():
     from mtdata.core.report.use_cases import _build_sections_status
 
@@ -411,24 +393,24 @@ def test_report_section_plan_schedules_all_work_before_actual_deadline() -> None
     assert plan["runtime_omitted"] == []
 
 
-def test_report_section_plan_adds_conformal_backtest_dependency() -> None:
+def test_report_section_plan_adds_the_sections_that_others_need() -> None:
     from mtdata.core.report.use_cases import _resolve_report_section_plan
 
     plan = _resolve_report_section_plan(
-        "advanced",
-        include_sections=["forecast_conformal"],
+        "scalping",
+        include_sections=["execution_gates"],
         max_runtime=1.0,
     )
 
-    assert plan["requested"] == ["forecast_conformal"]
-    assert plan["selected"] == ["forecast_conformal"]
-    assert plan["execution"] == ["backtest", "forecast_conformal"]
+    assert plan["requested"] == ["execution_gates"]
+    assert plan["selected"] == ["execution_gates"]
+    assert plan["execution"] == ["market", "execution_gates"]
     assert plan["required_dependencies"] == {
-        "forecast_conformal": [
-            {"section": "backtest", "estimated_runtime_seconds": 5.0}
+        "execution_gates": [
+            {"section": "market", "estimated_runtime_seconds": 4.0}
         ]
     }
-    assert plan["selected_runtime_estimate_seconds"] == 10.0
+    assert plan["selected_runtime_estimate_seconds"] == 5.0
 
 
 def test_report_generate_request_template_choices_are_validated():
@@ -755,42 +737,29 @@ def test_run_report_generate_preserves_capped_request_provenance():
     assert result["section_run_status"] == "complete"
 
 
-def test_conformal_only_report_executes_but_hides_backtest_dependency():
+def test_a_section_that_another_one_needs_is_run_but_not_shown():
     from mtdata.core.report.requests import ReportGenerateRequest
     from mtdata.core.report.use_cases import run_report_generate
 
-    def advanced_template(_symbol, _horizon, _denoise, params):
-        assert params["_report_execution_sections"] == [
-            "backtest",
-            "forecast_conformal",
-        ]
+    def scalping_template(_symbol, _horizon, _denoise, params):
+        assert params["_report_execution_sections"] == ["market", "execution_gates"]
         return {
             "sections": {
-                "backtest": {"best_method": {"method": "theta"}},
-                "forecast_conformal": {
-                    "method": "theta",
-                    "intervals": [
-                        {
-                            "time": "2026-08-19T01:00:00Z",
-                            "forecast": 1.1,
-                            "lower_price": 1.0,
-                            "upper_price": 1.2,
-                        }
-                    ],
-                },
+                "market": {"bid": 1.1, "ask": 1.1001},
+                "execution_gates": {"spread_ok": True},
             }
         }
 
     with patch(
-        "mtdata.core.report_templates.template_advanced",
-        advanced_template,
+        "mtdata.core.report_templates.template_scalping",
+        scalping_template,
         create=True,
     ):
         result = run_report_generate(
             ReportGenerateRequest(
                 symbol="EURUSD",
-                template="advanced",
-                include_sections=["forecast_conformal"],
+                template="scalping",
+                include_sections=["execution_gates"],
                 detail="full",
             ),
             format_number=lambda value: str(value),
@@ -799,11 +768,11 @@ def test_conformal_only_report_executes_but_hides_backtest_dependency():
             append_diagnostic_warning=lambda report, message: None,
         )
 
-    assert list(result["sections"]) == ["forecast_conformal"]
-    assert result["sections_status"]["sections"] == {"forecast_conformal": "ok"}
+    assert list(result["sections"]) == ["execution_gates"]
+    assert result["sections_status"]["sections"] == {"execution_gates": "ok"}
     assert result["runtime_plan"]["required_dependencies"] == {
-        "forecast_conformal": [
-            {"section": "backtest", "estimated_runtime_seconds": 5.0}
+        "execution_gates": [
+            {"section": "market", "estimated_runtime_seconds": 4.0}
         ]
     }
 

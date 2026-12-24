@@ -96,7 +96,7 @@ ReportTemplateLiteral = Literal[
 _REPORT_TEMPLATE_HELP = (
     "Report template: minimal fast context+forecast (default), basic research "
     "with confluence and a single volatility estimator, advanced adds "
-    "regimes/HAR/conformal, scalping M5 quote and session gates, "
+    "regimes and HAR-RV volatility, scalping M5 quote and session gates, "
     "intraday H1 plus news/session seasonality, swing H4/D1 plus volume "
     "profile and news, position D1/W1 plus volume profile and news. "
     "Typical warm-runtime tiers: minimal about 3-10 seconds; scalping about "
@@ -197,7 +197,7 @@ class ReportGenerateRequest(BaseModel):
             "search_profile, grid_style, tp_min/tp_max/tp_steps, sl_min/sl_max/sl_steps, "
             "extra_timeframes, pivot_timeframes, spread_max_ticks, spread_max_pips. "
             "Advanced keys: regime_limit, regime_lookback, "
-            "cp_threshold, hmm_states, conformal_steps, conformal_spacing, conformal_alpha."
+            "cp_threshold, hmm_states."
         ),
     )
     detail: DetailLiteral = "compact"

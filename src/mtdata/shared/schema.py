@@ -246,7 +246,7 @@ PARAM_HINTS = {
     "model": "Model identifier for this tool.",
     "template": (
         "Report template: minimal fast context+forecast (default), basic balanced research, "
-        "advanced regimes/HAR/conformal, scalping M5, intraday H1, swing H4/D1, "
+        "advanced regimes and HAR-RV volatility, scalping M5, intraday H1, swing H4/D1, "
         "or position D1/W1."
     ),
     "horizon": (
@@ -304,7 +304,7 @@ PARAM_HINTS = {
         "Names include context, pivot, contexts_multi, pivot_multi, volatility, "
         "backtest, forecast, barriers, patterns, confluence, market, "
         "execution_gates, session, news, temporal, volume_profile, regime, "
-        "volatility_har_rv, and forecast_conformal; availability varies by template."
+        "and volatility_har_rv; availability varies by template."
     ),
     "max_sections": "Maximum report sections to include after filtering.",
     "include_account": "Include account snapshot fields in the session context.",

@@ -69,34 +69,6 @@ def test_return_forecast_explains_per_bar_and_cumulative_log_returns(detail, dig
 
 
 @pytest.mark.parametrize("digits", [0, 2, 5])
-def test_return_diagnostic_intervals_keep_return_precision(digits):
-    lower_return = [-0.0021734, -0.0031928]
-    upper_return = [0.0049876, 0.0056123]
-    result = _apply_forecast_generate_detail(
-        {
-            "quantity": "return",
-            "digits": digits,
-            "ci_status": "insufficient_calibration",
-            "ci_available": False,
-            "diagnostic_bounds": {
-                "lower_return": lower_return,
-                "upper_return": upper_return,
-                "lower_price": [99.1234567, 98.9876543],
-                "upper_price": [100.2345678, 101.3456789],
-                "usage": "diagnostic_only",
-            },
-        },
-        ForecastGenerateRequest(symbol="TEST", quantity="return", detail="full"),
-    )
-    bounds = result["diagnostic_bounds"]
-    assert bounds["lower_return"] == lower_return
-    assert bounds["upper_return"] == upper_return
-    assert bounds["lower_price"] == [round(value, digits) for value in [99.1234567, 98.9876543]]
-    assert bounds["upper_price"] == [round(value, digits) for value in [100.2345678, 101.3456789]]
-    assert bounds["usage"] == "diagnostic_only"
-
-
-@pytest.mark.parametrize("digits", [0, 2, 5])
 def test_price_interval_aliases_still_use_price_precision(digits):
     lower = [99.1234567]
     upper = [100.2345678]

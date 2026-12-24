@@ -60,7 +60,6 @@ def _attach_report_compute_hint(report: Any, request: ReportGenerateRequest) -> 
     if not isinstance(diagnostics, dict):
         diagnostics = {}
     diagnostics.setdefault(
-        "compute_intensity",
         "high" if template == "advanced" else "moderate",
     )
     diagnostics.setdefault(
@@ -80,15 +79,15 @@ def report_generate(
     - template: 'minimal' (default fast path: context + direct forecast),
                 'basic' (context, daily pivots, confluence, one vol estimator, optional backtest,
                 forecast, fast barrier search, recent patterns),
-                'advanced' (adds regimes, HAR-RV, conformal unless the forecast already has intervals),
+                'advanced' (adds regimes and HAR-RV volatility),
                 'scalping' (M5 quote/DOM/session gates and short-horizon barriers),
                 'intraday' (H1 plus session, news, and session seasonality),
                 'swing' | 'position' (higher-timeframe confluence, volume profile, and news).
     - params: optional dict for template/sub-tool overrides:
               timeframe, methods, context_limit/context_tail, backtest_steps/backtest_spacing,
               barrier_method/search_profile/grid_style/TP-SL grid keys, patterns_mode/patterns_limit,
-              extra_timeframes/pivot_timeframes, and advanced regime/conformal keys
-              (regime_limit, regime_lookback, cp_threshold, hmm_states, conformal_*).
+              extra_timeframes/pivot_timeframes, and advanced regime keys
+              (regime_limit, regime_lookback, cp_threshold, hmm_states).
     - denoise: pass-through to candles, forecast, backtest, volatility, and barriers.
     - max_runtime: cooperative wall-clock budget in seconds. Static section
       estimates are advisory and do not omit work; new sub-tools stop after the

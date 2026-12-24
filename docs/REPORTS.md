@@ -37,7 +37,7 @@ when you need the full section dump.
 |----------|----------------------|-------------------------|
 | `minimal` | 3-10 seconds | Default fast path: context and direct forecast only |
 | `basic` | 30-120 seconds | Research pipeline: context, daily pivots, confluence, one volatility estimate, forecast, fast barrier search, recent patterns |
-| `advanced` | 60-180 seconds | Extends `basic` with regime, HAR-RV, classic/Elliott patterns, and conformal intervals when the forecast has none |
+| `advanced` | 60-180 seconds | Extends `basic` with regime, HAR-RV, and classic/Elliott patterns |
 | `scalping` | 15-60 seconds | M5 path with live quote, session status, execution gates, and tick-aware barriers |
 | `intraday` | 30-120 seconds | H1 path plus session status, news, and session seasonality |
 | `swing` | 30-120 seconds | H4/D1 path plus volume-profile value area and news |
@@ -124,7 +124,7 @@ Useful controls:
   |----------|---------------------|
   | `minimal` | `context`, `forecast` |
   | `basic` | `context`, `pivot`, `contexts_multi`, `pivot_multi`, `volatility`, `backtest`, `forecast`, `barriers`, `patterns`, `confluence` |
-  | `advanced` | Basic sections plus `regime`, `volatility_har_rv`, `forecast_conformal` |
+  | `advanced` | Basic sections plus `regime`, `volatility_har_rv` |
   | `scalping` | `context`, `pivot`, `contexts_multi`, `pivot_multi`, `volatility`, `backtest`, `forecast`, `barriers`, `patterns`, `market`, `execution_gates`, `session` |
   | `intraday` | Basic sections plus `market`, `execution_gates`, `session`, `news`, `temporal` |
   | `swing` / `position` | Basic sections plus `volume_profile`, `news` |

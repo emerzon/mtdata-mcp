@@ -7,7 +7,6 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from ...forecast.backtest_report import has_complete_forecast_backtest_coverage
 from ...forecast.forecast_validation import (
-    forecast_calibration_blocked,
     forecast_direction_blocked,
     observed_volatility,
 )
@@ -126,37 +125,7 @@ def report_intervals_available(payload: Dict[str, Any]) -> bool:
         return False
     if payload.get("status") in ("partial", "failed", "error", "omitted"):
         return False
-    if forecast_calibration_blocked(payload):
-        return False
-    for source in (payload, payload.get("conformal")):
-        if not isinstance(source, dict):
-            continue
-        if source.get("ci_status") not in (None, "", "available"):
-            return False
-        if any(source.get(key, True) is not True for key in (
-            "ci_available", "calibration_complete", "calibration_sufficient",
-        )):
-            return False
-        if _report_number(source.get("calibration_anchor_tests_failed", 0)) != 0:
-            return False
-    return True
-
-
-def valid_report_interval_rows(rows: Any, steps: int) -> bool:
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-        return False
-    if not rows or "time" not in rows[0] or not aligned_forecast_steps({}, steps, rows):
-        return False
-    for row in rows:
-        point = _report_number(row.get("forecast"))
-        low = _report_number(row.get("lower_price"))
-        high = _report_number(row.get("upper_price"))
-        if point is None or low is None or high is None or not low <= point <= high:
-            return False
-        quantile = _report_number(row.get("per_step_q", 0))
-        if quantile is None or quantile < 0:
-            return False
-    return True
+    return payload.get("ci_status") in (None, "", "available") and payload.get("ci_available", True) is True
 
 
 _CURRENT_ONLY_OMISSION_REASON = "current_only_section_omitted"
@@ -208,9 +177,6 @@ _REPORT_FORECAST_FIELDS = (
     "forecast_vs_last_price",
     "ci_status",
     "ci_available",
-    "interval_usage",
-    "calibration_complete",
-    "calibration_sufficient",
     "interval_method",
     "history_policy_ok",
     "history_policy_reason",

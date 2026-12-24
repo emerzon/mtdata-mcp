@@ -65,9 +65,9 @@ def _rolling_examples():
 def test_documented_rolling_windows_are_valid(command, payload):
     request = ROLLING_MODELS[command].model_validate(payload)
     if command == "forecast_conformal_intervals":
-        from mtdata.forecast.use_cases.generate import _MIN_CONFORMAL_CALIBRATION_POINTS
+        from mtdata.forecast.range_check import FEWEST_TESTS
 
-        assert request.steps >= _MIN_CONFORMAL_CALIBRATION_POINTS
+        assert request.steps >= FEWEST_TESTS
 
 
 def test_documented_web_backtest_body_validates():

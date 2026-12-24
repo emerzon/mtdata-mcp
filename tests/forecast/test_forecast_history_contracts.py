@@ -56,25 +56,3 @@ def test_custom_targets_keep_the_bar_clock(values, gap):
         target = prepare()
         assert target.index[-1] == 4
         assert target.iloc[-1] == pytest.approx(np.log(5))
-
-
-@pytest.mark.parametrize("method, lookback, expected", [
-    ("fourier_ols", None, 1_000), ("analog", None, 5_000), ("naive", 118, 118),
-])
-def test_conformal_fits_share_the_same_training_length(method, lookback, expected):
-    req = ForecastConformalIntervalsRequest(
-        symbol="EURUSD", method=method, horizon=1, steps=2, lookback=lookback,
-    )
-    fit = Mock(return_value={"forecast_price": [12]})
-    calibration = Mock(return_value={
-        "results": {method: {"details": [{"actual": [10], "forecast": [11]}] * 2}},
-    })
-    result = run_forecast_conformal_intervals(req, backtest_impl=calibration, forecast_impl=fit)
-    # Without a lookback, both use the default of the method, or the shorter history that there is.
-    assert calibration.call_args.kwargs.get("lookback") == fit.call_args.kwargs.get("lookback") == lookback
-    assert result["conformal"]["training_lookback_bars"] == expected
-    with pytest.raises(ForecastResultError, match="insufficient history"):
-        run_forecast_conformal_intervals(
-            req, backtest_impl=lambda **kw: {"error": "insufficient history"}, forecast_impl=fit,
-        )
-    fit.assert_called_once()

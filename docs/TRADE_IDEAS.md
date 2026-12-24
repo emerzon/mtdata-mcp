@@ -35,19 +35,17 @@ The composer **reuses existing tools**. It does not invent new forecast or barri
 |------|------|-------|----------|
 | Session + quote | `trade_session_context` | live only | live only |
 | Structure | `confluence_levels` | no | yes (and may snap TP/SL toward nearby zones before probability analysis) |
-| Price path | `forecast_conformal_intervals` (Theta) for auto; `forecast_generate` for an explicit side | yes | yes |
+| Price path | `forecast_generate` (Theta) | yes | yes |
 | Typical movement | `forecast_volatility_estimate` (default method) | yes | yes |
 | One TP/SL pair | `forecast_barrier_prob` (0.40% / 0.60%) | yes | yes |
 | Size | `trade_risk_analyze` (fixed-fraction) | live only | live only |
 | Preview | `trade_place` with `dry_run=true` | live only | live only |
 
-`--direction auto` (default) calibrates Theta residual-quantile bands over 50
-rolling historical anchors, spaced by at least the requested horizon. It selects
-a side only when the calibrated horizon band excludes the last-price anchor. The
-result's `forecast` section identifies the method, interval method, alpha,
-calibration sample, and exact interval gate basis. A neutral direction,
-insufficient calibration, an interval containing the anchor, or unavailable
-uncertainty stands down; the composer does not infer a side from the slope
+`--direction auto` (default) looks for a side itself. It selects one only when the whole
+95% [range](forecast/UNCERTAINTY.md) at the end of the forecast lies above or below the last
+price and the live quote. That is rare, because prices are hard to forecast, so expect
+`stand_down` most of the time. A neutral direction, a range that contains the last price, or a missing range
+stands down; the composer does not infer a side from the slope
 between forecast steps. It also stands down when the TP-first and SL-first
 probabilities, weighted by the final reward and risk distances, do not produce
 a positive first-hit payoff contribution. Raw TP-first probability is not compared with
@@ -68,13 +66,10 @@ terminal payoff particularly relevant. Use `forecast_barrier_optimize` for its
 explicit timeout mark-to-market contribution. Older `expected_value_*` fields
 have been replaced by the accurately named first-hit fields.
 
-Auto mode is therefore materially slower than `--direction long` or
-`--direction short`: it fits 50 rolling backtest forecasts before the current
-forecast. Explicit directions use the point forecast only. Their alignment
-gate can pass only when the forecast's terminal move clears its documented
-effect-size threshold and agrees with the requested side; the gate reports
+With `--direction long` or `--direction short`, you have picked the side already. Its alignment
+gate passes only when the forecast moves that way by more than usual; the gate reports
 `basis: point_estimate_effect_size` and `uncertainty: not_available`. This is
-weaker evidence than a calibrated interval, while all other quote, barrier,
+weaker evidence than a range that confirms the side, while all other quote, barrier,
 sizing, and preview safety gates remain in force.
 A failed forecast-alignment or barrier gate makes the overall idea ineligible,
 keeps suggested volume at zero, and skips the order preview even when the side
@@ -96,11 +91,10 @@ timestamped forecast points.
 | Field | Meaning |
 |-------|---------|
 | `direction` | `long`, `short`, or `stand_down` |
-| `direction_basis` | `forecast_vs_live_quote` when a calibrated interval and live quote are available, `forecast_vs_last_price` as the closed-bar fallback, `requested` for an explicit side, or `gate_outcome` when gates force `stand_down` |
+| `direction_basis` | `forecast_vs_live_quote` when a forecast range and a live quote are available, `forecast_vs_last_price` as the closed-bar fallback, `requested` for an explicit side, or `gate_outcome` when gates force `stand_down` |
 | `suggested_direction` | Forecast-based hint; may differ from `direction` |
-| `forecast.calibration` | Auto mode's requested anchors, minimum usable residual sample, empirical coverage, and sufficiency status |
 | `forecast.forecast_vs_last_price` | Change until the horizon, and whether the range confirms a direction |
-| `forecast.forecast_vs_live_quote` | Terminal calibrated interval compared conservatively with the current bid/ask; includes both price anchors |
+| `forecast.forecast_vs_live_quote` | Range at the last bar compared with the current bid and ask |
 | `actionability` | Always `preview_only` or `research`. Never live. |
 | `idea_eligible` / `overall_gate_status` | Aggregate strategy and operational gate decision; only `true` / `pass` permits a preview-eligible idea |
 | `gates` | `pass` / `fail` / `skip` for quote, session, forecast, barriers, SL/TP, sizing, preview |
