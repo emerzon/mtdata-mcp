@@ -1,3 +1,6 @@
+import pytest
+
+from mtdata.core.web_api_errors import http_status_for_error
 from mtdata.shared.error_envelope import (
     build_error_payload,
     canonical_documentation_url,
@@ -216,6 +219,20 @@ def test_normalize_error_payload_fills_invalid_input_guidance():
     assert out["error_code"] == "invalid_input"
     assert out["request_id"] == "req-invalid"
     assert "correlation_matrix --help" in out["remediation"]
+
+
+@pytest.mark.parametrize("code", [
+    "denoise_invalid_limit", "forecast_models_list_invalid_offset", "temporal_invalid_input", "invalid_parameter",
+])
+def test_a_wrong_argument_has_the_same_code_in_every_tool(code):
+    out = normalize_error_payload(
+        {"error": "limit must be at least 1.", "error_code": code, "remediation": "Pass limit=1 or more."},
+        operation="denoise_list_methods",
+    )
+
+    assert out["error_code"] == "invalid_input"
+    assert out["remediation"] == "Pass limit=1 or more."
+    assert http_status_for_error(out) == 422
 
 
 def test_normalize_error_payload_promotes_domain_code_field():

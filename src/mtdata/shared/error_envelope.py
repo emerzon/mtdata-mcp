@@ -221,6 +221,8 @@ _GENERIC_ERROR_CODES = {
     "tool_error",
     "unknown_error",
 }
+# The same mistake has one code in every tool; operation names the tool.
+_WRONG_INPUT_CODES = ("invalid_input", "invalid_limit", "invalid_offset", "invalid_parameter")
 _METHOD_ERROR_CODES = frozenset(
     {"invalid_method", "unsupported_method", "method_unavailable"}
 )
@@ -410,6 +412,8 @@ def _canonical_error_code(
     )
     if normalized_code == "invalid_date":
         return "invalid_datetime"
+    if normalized_code.endswith(_WRONG_INPUT_CODES):
+        return "invalid_input"
     if normalized_operation and normalized_code.startswith(f"{normalized_operation}_"):
         suffix = normalized_code[len(normalized_operation) + 1 :]
         if suffix == "invalid_date":
@@ -497,20 +501,9 @@ def normalize_error_payload(
         original_error_code,
         operation=operation_value,
     )
-    error_code_changed = error_code != original_error_code
-    normalized_original_code = original_error_code.lower()
-    guidance_matches_canonical_code = bool(
-        error_code_changed
-        and (
-            normalized_original_code.endswith(f"_{error_code.lower()}")
-            or (
-                error_code == "invalid_datetime"
-                and (
-                    normalized_original_code == "invalid_date"
-                    or normalized_original_code.endswith("_invalid_date")
-                )
-            )
-        )
+    # Advice for a general code does not fit the exact one that was found in the message.
+    outdated_guidance = error_code != original_error_code and (
+        original_error_code.lower() in {*_GENERIC_ERROR_CODES, f"{operation_value.lower()}_error"}
     )
     rid = str(out.get("request_id") or "").strip() or (request_id or new_request_id())
 
@@ -546,11 +539,7 @@ def normalize_error_payload(
             "operation",
         }:
             continue
-        if (
-            error_code_changed
-            and key in _GUIDANCE_KEYS
-            and not guidance_matches_canonical_code
-        ):
+        if outdated_guidance and key in _GUIDANCE_KEYS:
             continue
         if key in {"details", "warnings"}:
             value = _dedupe_error_sequence(value)
