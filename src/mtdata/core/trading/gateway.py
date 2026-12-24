@@ -135,15 +135,12 @@ def resolve_trading_symbol_request(
     request: Any,
     gateway: "MT5TradingGateway",
 ) -> tuple[Any, Optional[str]]:
-    """Resolve a request's public symbol alias at the broker boundary.
+    """Replace the symbol by the broker's spelling, such as EURUSDm or EURUSD.raw.
 
-    Canonical alphanumeric inputs already follow the public normalization
-    policy and can proceed without an extra catalog read. Inputs containing
-    separators or broker suffix punctuation require the connected broker
-    catalog so an unambiguous alias can be resolved safely.
+    Tool calls bring symbols in upper case, and the broker's names are case-sensitive.
     """
     requested = str(getattr(request, "symbol", None) or "").strip()
-    if not requested or requested.isalnum():
+    if not requested:
         return request, None
 
     try:
@@ -158,4 +155,6 @@ def resolve_trading_symbol_request(
 
     if canonical == requested:
         return request, symbol_input
+    if canonical.casefold() == requested.casefold():
+        symbol_input = None
     return request.model_copy(update={"symbol": canonical}), symbol_input

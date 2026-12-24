@@ -10,3 +10,19 @@ def broker(monkeypatch):
 
     keys.DEFAULT_STORE.clear()
     return Broker().add().install(monkeypatch)
+
+
+@pytest.fixture
+def limits():
+    """Sets guardrails for one test, for example limits(MAX_VOLUME="0.05")."""
+    from mtdata.bootstrap.settings import trade_guardrails_config
+
+    with pytest.MonkeyPatch.context() as environment:
+        def _set(**settings):
+            environment.setenv("MTDATA_TRADE_GUARDRAILS_ENABLED", "1")
+            for name, value in settings.items():
+                environment.setenv(f"MTDATA_TRADE_{name}", value)
+            trade_guardrails_config.reload_from_env()
+
+        yield _set
+    trade_guardrails_config.reload_from_env()
