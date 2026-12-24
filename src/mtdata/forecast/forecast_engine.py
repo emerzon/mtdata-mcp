@@ -876,6 +876,10 @@ def _forecast_history_sample_quality(
     return out
 
 
+# Even for the same bars, so a later forecast would give the model other features than it has learned from.
+_UMAP = "UMAP reduces the features differently every time"
+
+
 class _ModelUnusable(Exception):
     """Why a stored model cannot serve a forecast, in words for the user."""
 
@@ -1098,7 +1102,6 @@ def _run_registered_forecast_method(
             dimred_params=dimred_params,
         )
         goes_on = spec.window["mode"] == "latest" and forecaster.supports_live_model_update
-        # UMAP places even the same bars elsewhere in every run, so a later forecast gives the model other features.
         storable = (feature_info or {}).get("dimred_method") != "umap"
 
         def predict(model: Any) -> ForecastResult:
@@ -1108,6 +1111,8 @@ def _run_registered_forecast_method(
 
         def answer(res: ForecastResult, model: Optional["TrainedModelHandle"] = None, new_bars: Optional[int] = None):
             metadata = {**(res.metadata or {}), "params_used": res.params_used}
+            if model_cache == "reuse" and not storable:
+                metadata["warnings"] = [*(metadata.get("warnings") or []), f"The model could not be stored: {_UMAP}."]
             if model is not None:
                 metadata["model_info"] = {
                     "model_id": model.model_id,
@@ -1123,7 +1128,7 @@ def _run_registered_forecast_method(
         if model_cache != "ephemeral":
             try:
                 if not storable:
-                    raise _ModelUnusable("Features that UMAP has reduced look different to a stored model every time.")
+                    raise _ModelUnusable(f"No stored model can be used: {_UMAP}.")
                 stored = _find_stored_model(spec, requested_model_id)
                 if stored.params_hash != spec.params_hash:
                     differences = fingerprint_mismatches(

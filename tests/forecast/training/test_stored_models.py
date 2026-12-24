@@ -215,9 +215,12 @@ def test_features_from_umap_need_a_fresh_model(tools, monkeypatch, store):
         "dimred": {"method": "umap"},
     }
     answer = tools.generate(**request, model_cache="reuse")
-    in_background = tools.wait(task_id=tools.generate(**request, async_mode=True)["task_id"])
+    in_background = tools.wait(task_id=tools.generate(**request, model_cache="reuse", async_mode=True)["task_id"])
     assert in_background["forecast_answer"]["forecast"] == answer["forecast"]
     assert "message" not in in_background
-    assert "model_info" not in answer and "model_info" not in in_background["forecast_answer"]
+    for stored_nothing in (answer, in_background["forecast_answer"]):
+        assert "model_info" not in stored_nothing
+        assert "The model could not be stored: UMAP reduces the features differently every time." in stored_nothing["warnings"]
     assert store.list_models() == []
     assert "UMAP" in tools.generate(**request, model_cache="require_existing")["error"]
+    assert "UMAP" not in str(tools.generate(**request).get("warnings"))
