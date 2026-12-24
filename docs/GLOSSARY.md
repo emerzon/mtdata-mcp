@@ -212,9 +212,11 @@ Combines several methods (average, RMSE-weighted, stacking, …) so no single mo
 ## Uncertainty & Intervals
 
 ### Confidence Interval
-A range around the forecast indicating uncertainty. A 95% CI means "if model assumptions hold, the true value will fall within this range 95% of the time."
+A range around the forecast that shows how far off it may be. With a 90% range, nine out of ten
+prices end inside. `forecast_generate` builds it from recent volatility and shows it with every
+price forecast.
 
-**Caution:** Financial data often violates model assumptions (fat tails, regime changes), so intervals may be too narrow.
+**Read more:** [How sure is a forecast?](forecast/UNCERTAINTY.md)
 
 ### Conformal Intervals
 In mtdata, this tool builds residual-quantile prediction bands from rolling
@@ -744,7 +746,7 @@ Number of best candidates to return from optimization.
 The target variable for a forecast: `price` (raw closing prices), `return` (log returns), or `volatility` (return standard deviation). Volatility estimators may calculate variance internally, but the public volatility fields report its square root. Most users want `price`; use `return` for stationarity or `volatility` for risk sizing.
 
 ### CI Alpha
-Miscoverage rate for confidence intervals. `--ci-alpha 0.1` produces a 90% interval; `--ci-alpha 0.05` produces 95%.
+The chance that a price ends outside the range. `--ci-alpha 0.1`, the default, gives a 90% range, `--ci-alpha 0.05` a 95% range, and `--ci-alpha 0` none.
 
 ### Library
 Selects which forecasting backend to use: `native` (built-in), `statsforecast`, `sktime`, `mlforecast`, or `pretrained` (foundation models like Chronos).

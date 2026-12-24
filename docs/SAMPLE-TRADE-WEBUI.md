@@ -64,9 +64,8 @@ are not wildly smaller or larger than normal movement.
 **Forecast** → **Price**. Method `theta`, horizon `12`, quantity `price`. Run it.
 A forecast line overlays the chart.
 
-Theta is a fast baseline. Treat the path as “one plausible sketch.” If you
-need a band around it, run `forecast_conformal_intervals` from **Tools** (see
-the [advanced playbook](SAMPLE-TRADE-ADVANCED.md)).
+Theta is a fast baseline. Treat the path as “one plausible sketch” and look at
+the range around it: nine out of ten prices [end inside](forecast/UNCERTAINTY.md).
 
 ---
 

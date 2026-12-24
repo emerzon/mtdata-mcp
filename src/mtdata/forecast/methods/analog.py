@@ -74,6 +74,9 @@ class AnalogMethod(ForecastMethod):
     def supports_features(self) -> Dict[str, bool]:
         return {"price": True, "return": True, "volatility": False, "ci": True}
 
+    def has_own_range(self, params: Dict[str, Any]) -> bool:
+        return True
+
     def prepare_forecast_call(
         self, params: Dict[str, Any], call_kwargs: Dict[str, Any], context: ForecastCallContext,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:

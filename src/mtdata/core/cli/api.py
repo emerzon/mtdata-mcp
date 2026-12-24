@@ -1145,10 +1145,10 @@ def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
         "--ci-alpha",
         dest="ci_alpha",
         type=float,
-        default=0.0,
+        default=None,
         help=(
-            "Confidence interval alpha (default 0 = point forecast; "
-            "use 0.05 for a 95%% interval when supported)."
+            "Chance that a price ends outside the range (default 0.1 = a 90%% range; "
+            "0 = no range). A custom target gets a range only if you set this."
         ),
     )
     group_uncertainty.add_argument(

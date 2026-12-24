@@ -6,11 +6,12 @@ from mtdata.forecast import forecast_engine as engine
 from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
 
-def _generate(monkeypatch, path, bounds=None, metadata=None, method="naive", **kwargs):
+def _generate(monkeypatch, path, bounds=None, metadata=None, method="naive", own_range=False, bars=80, **kwargs):
     frame = pd.DataFrame({
-        "time": 1700100000 + np.arange(80) * 3600,
-        "close": np.linspace(100, 105, 80),
+        "time": 1700100000 + np.arange(bars) * 3600,
+        "close": np.linspace(100, 105, bars),
     })
+    monkeypatch.setattr(engine, "_has_own_range", lambda method, params: own_range)
     monkeypatch.setattr(engine, "_get_available_methods", lambda: ("naive", "ensemble"))
     monkeypatch.setattr(engine, "get_symbol_info_cached", lambda symbol: None)
     monkeypatch.setattr(engine, "_run_registered_forecast_method", lambda *a, **kw: (path, bounds, metadata or {}))
@@ -21,7 +22,7 @@ def _generate(monkeypatch, path, bounds=None, metadata=None, method="naive", **k
 
 
 def test_model_metadata_cannot_replace_validated_observations_or_hide_interval_failures(monkeypatch):
-    result = _generate(monkeypatch, [101, 102], metadata={
+    result = _generate(monkeypatch, [101, 102], bars=10, metadata={
         "quantity": "return", "horizon": 1, "method": "other", "forecast_price": [900],
         "forecast": [900], "forecast_epoch": [1], "last_price": 1000, "digits": 0,
         "lower_price": [100, 101], "upper_price": [102, 103], "ci_status": "available", "ci_available": True,
@@ -33,7 +34,7 @@ def test_model_metadata_cannot_replace_validated_observations_or_hide_interval_f
     assert result["ci_status"] == "unavailable" and result["ci_available"] is False
     assert not {"forecast", "lower_price", "upper_price", "digits"}.intersection(result)
     assert "model warning" in result["warnings"]
-    assert any("confidence intervals" in warning for warning in result["warnings"])
+    assert any("at least 20 bars" in warning for warning in result["warnings"])
     assert result["diagnostics"]["fit"] == "ok"
 
 
@@ -48,13 +49,6 @@ def test_ensemble_metadata_is_routed_without_removing_engine_observations(monkey
     assert result["ensemble"] == {"mode_used": "average"}
     assert "adapter warning" in result["warnings"]
     assert "mode_used" not in result
-
-
-@pytest.mark.parametrize("metadata", [{"ci_available": False}, {"ci_status": "unavailable"}])
-def test_model_can_withhold_but_cannot_invent_confidence_bands(monkeypatch, metadata):
-    result = _generate(monkeypatch, [101, 102], bounds=([100, 101], [102, 103]), metadata=metadata)
-    assert result["ci_status"] == "unavailable"
-    assert "lower_price" not in result
 
 
 @pytest.mark.parametrize("path", [
@@ -73,16 +67,23 @@ def test_incomplete_or_nonfinite_method_result_is_not_published(monkeypatch, pat
     (np.ma.array([100, 101], mask=[True, False]), [102, 103]),
     ([102, 101], [103, 103]), ([99, 100], [101, 101]),
 ])
-def test_bad_model_intervals_degrade_to_point_only(monkeypatch, bounds):
-    result = _generate(monkeypatch, [101, 102], bounds)
+def test_unusable_ranges_of_a_method_are_replaced(monkeypatch, bounds):
+    result = _generate(monkeypatch, [101, 102], bounds, own_range=True)
     assert result["forecast_price"] == [101, 102]
-    assert result["ci_status"] == "unavailable"
-    assert "lower_price" not in result and "upper_price" not in result
+    assert (result["ci_status"], result["interval_method"]) == ("available", "recent_volatility")
+    assert np.all(np.array(result["lower_price"]) < [101, 102]) and np.all(np.array(result["upper_price"]) > [101, 102])
 
 
-def test_nonfinite_reconstructed_price_is_not_published(monkeypatch):
+@pytest.mark.parametrize("own_range", [True, False])
+def test_the_range_of_a_method_counts_only_if_it_is_made_for_that(monkeypatch, own_range):
+    result = _generate(monkeypatch, [101, 102], ([100, 101], [102, 103]), own_range=own_range)
+    assert (result["upper_price"] == [102, 103]) is own_range
+    assert result["interval_method"] == ("method" if own_range else "recent_volatility")
+
+
+def test_returns_that_lead_to_an_infinite_price_are_not_published(monkeypatch):
     result = _generate(monkeypatch, [0.01, 1000.0], quantity="return")
-    assert "Unable to reconstruct price" in result["error"]
+    assert "did not return a possible price for every bar" in result["error"]
 
 
 @pytest.mark.parametrize("quantity,path", [
@@ -104,26 +105,18 @@ def test_signed_forecasts_are_valid_in_return_and_custom_units(monkeypatch):
     assert "forecast_price" not in custom
 
 
-def test_invalid_reconstructed_price_bands_preserve_native_return_intervals(monkeypatch):
-    monkeypatch.setattr(
-        engine, "_reconstruct_price_intervals_from_target",
-        lambda *args: ([90, 91], [110, np.inf]),
-    )
-    result = _generate(
-        monkeypatch, [0.01, 0.02], ([-0.1, -0.2], [0.1, 0.2]),
-        quantity="return",
-    )
-    assert result["forecast_price"][0] > 100
-    assert result["ci_status"] == "available"
+def test_the_range_of_returns_becomes_a_range_of_prices(monkeypatch):
+    result = _generate(monkeypatch, [0.01, 0.02], ([-0.1, -0.2], [0.1, 0.2]), quantity="return", own_range=True)
     assert result["lower_return"] == [-0.1, -0.2]
-    assert "lower_price" not in result
+    np.testing.assert_allclose(result["forecast_price"], 105 * np.exp([0.01, 0.03]))
+    np.testing.assert_allclose(result["upper_price"], 105 * np.exp([0.1, 0.03 + np.hypot(0.09, 0.18)]))
 
 
-def test_return_band_missing_the_point_cannot_be_repaired_by_price_reconstruction(monkeypatch):
-    result = _generate(monkeypatch, [0.01, 0.02], ([0.015, 0], [0.03, 0.04]), quantity="return")
+def test_a_range_of_returns_that_misses_the_forecast_is_replaced(monkeypatch):
+    result = _generate(monkeypatch, [0.01, 0.02], ([0.015, 0], [0.03, 0.04]), quantity="return", own_range=True)
     assert result["forecast_return"] == [0.01, 0.02]
-    assert result["ci_status"] == "unavailable"
-    assert "lower_price" not in result and "lower_return" not in result
+    assert result["interval_method"] == "recent_volatility"
+    assert result["lower_return"][0] < 0.01
 
 
 @pytest.mark.parametrize("bad", [True, np.bool_(False), 1 + 2j, float("inf"), float("nan")])

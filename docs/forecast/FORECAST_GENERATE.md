@@ -16,14 +16,14 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 
 **Output:**
 ```
-forecast[12]{time,bar_state,value}:
-    "2026-01-01 18:00",forming,1.17569
-    "2026-01-01 19:00",future,1.17570
+forecast[12]{time,bar_state,value,lower_price,upper_price}:
+    "2026-01-01T18:00Z",forming,1.17569,1.17478,1.17660
+    "2026-01-01T19:00Z",future,1.17570,1.17441,1.17699
     ...
 ```
 
 Forecast row `time` is the target bar's **open timestamp**, while `value` is
-the predicted **bar close**. `bar_state` is `forming` when that target bar is
+the predicted **bar close** and `lower_price` / `upper_price` its 90% range. `bar_state` is `forming` when that target bar is
 already in progress, `future` before it opens, and `closed` when its wall-clock
 interval has elapsed. With `--as-of`, these states and `last_bar_complete` are
 evaluated at the replay timestamp. With `--start`/`--end`, they are evaluated at
@@ -105,21 +105,15 @@ request fails and says so.
 ### Uncertainty
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--ci-alpha` | 0 | Point forecast by default; pass 0.05 for a 95% interval when the selected method supports native intervals |
+| `--ci-alpha` | 0.1 | Chance that a price ends outside the range: 0.1 gives a 90% range, 0.05 a 95% range, and 0 turns it off. A custom target gets a range only if you set this |
 
-Not every method can produce a native interval. The default native Theta call is
-a point forecast; request an interval explicitly only when the selected method
-supports it. When a requested interval is
-unavailable, the result is explicitly `signal_status: not_actionable`. Compact
-output omits `point_estimate_direction` when uncertainty was not requested so a
-point path is not mistaken for a trade bias. Full detail still keeps the
-research label. Use `forecast_conformal_intervals` to calibrate empirical
-bands for point-only methods such as the native Theta fallback.
+Prices and returns get their range from recent volatility, whatever the method. Only `analog`,
+`hmm_mc`, `mc_gbm` with a `sigma`, and custom targets use the range of the method;
+`interval_method` tells you which one it is. [How sure is a forecast?](UNCERTAINTY.md) explains
+how to read the range and how well it holds.
 
-When price intervals are available, `direction` is published only when the
-horizon interval excludes the last observed price. The neutral threshold is
-also scaled from recent absolute bar returns and the forecast horizon, with a
-minimum effect size of 0.05 percentage points.
+`direction` is published only when the whole range at the last bar lies above or below the
+last price. Moves smaller than usual for the horizon, or below 0.05%, are neutral.
 
 For trainable library methods, the default `--model-cache reuse` may write a
 new reusable artifact when no compatible model exists. Use `--model-cache
@@ -317,14 +311,14 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 ```
 
-### With Confidence Intervals
+### With a 95% range
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method arima --ci-alpha 0.1 --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --ci-alpha 0.05
 ```
 
 ### Calm and Wild Phases
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc --ci-alpha 0.1
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc
 ```
 
 ### Foundation Model
@@ -373,8 +367,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method ensembl
 | `forecast_return` | Predicted per-bar log returns when `quantity=return`; available as `return` in compact/standard rows |
 | `return_unit` | `log_return` for return forecasts, including summary output; endpoints contain individual bar returns, not cumulative horizon returns |
 | `lower_return`, `upper_return` | Bounds in per-bar log-return units; these retain return precision independently of the instrument's price digits |
-| `lower_price` | Lower confidence bound for price forecasts (if available) |
-| `upper_price` | Upper confidence bound for price forecasts (if available) |
+| `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
+| `interval_method` | Where the range comes from: `recent_volatility`, or `method` for the method's own |
 | `forecast_vs_last_price` | Horizon move, volatility-aware threshold, and confirmed or suppressed direction metadata |
 | `signal_status` | `not_actionable` when uncertainty cannot confirm a directional point estimate |
 | `trend` | Detected trend direction (if available) |
@@ -390,7 +384,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method ensembl
 | List methods | `mtdata-cli forecast_list_methods` |
 | List library models | `mtdata-cli forecast_list_library_models native` |
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --method theta --horizon 12` |
-| With CI | `mtdata-cli forecast_generate EURUSD --method analog --ci-alpha 0.1` |
+| With a 95% range | `mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05` |
 | Foundation method | `mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2` |
 | JSON output | `mtdata-cli forecast_generate EURUSD --method theta --json` |
 
@@ -401,4 +395,4 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method ensembl
 - [../FORECAST.md](../FORECAST.md) — Overview
 - [../DENOISING.md](../DENOISING.md) — Preprocessing
 - [VOLATILITY.md](VOLATILITY.md) — Volatility forecasting
-- [UNCERTAINTY.md](UNCERTAINTY.md) — Confidence intervals
+- [UNCERTAINTY.md](UNCERTAINTY.md) — The range around a forecast

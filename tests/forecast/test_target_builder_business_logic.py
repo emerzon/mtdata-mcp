@@ -242,37 +242,6 @@ class TestLegacyCustomParity:
         assert info_custom["transform"] == "log_return(k=1)"
 
 
-class TestLogReturnReconstructionRoundTrip:
-    """Reconstruction via _inverse_log_return should recover original prices
-    for strictly positive price series."""
-
-    def test_round_trip_k1(self):
-        from mtdata.forecast.forecast_engine import _reconstruct_prices_from_target
-
-        prices = np.array([100.0, 102.0, 98.0, 105.0, 103.0])
-        log_rets = tb._log_return_array(prices, k=1)
-
-        reconstructed = _reconstruct_prices_from_target(
-            log_rets[1:],
-            prices[:1],
-            {"transform": "log_return"},
-        )
-        np.testing.assert_allclose(reconstructed, prices[1:], rtol=1e-10)
-
-    def test_round_trip_k2(self):
-        from mtdata.forecast.forecast_engine import _reconstruct_prices_from_target
-
-        prices = np.array([100.0, 102.0, 98.0, 105.0, 103.0, 107.0])
-        log_rets = tb._log_return_array(prices, k=2)
-
-        reconstructed = _reconstruct_prices_from_target(
-            log_rets[2:],
-            prices[:2],
-            {"transform": "log_return(k=2)"},
-        )
-        np.testing.assert_allclose(reconstructed, prices[2:], rtol=1e-10)
-
-
 class TestFeatureAndTargetParity:
     """Feature and target log returns share the same invalid-price policy."""
 

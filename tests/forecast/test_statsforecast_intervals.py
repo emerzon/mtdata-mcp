@@ -23,7 +23,7 @@ def test_unusable_or_unrelated_bands_preserve_the_selected_point_path(bounds):
     )
     assert result.forecast.tolist() == [10, 11]
     assert result.ci_values is None
-    assert result.metadata["diagnostics"]["ci"]["available"] is False
+    assert result.metadata["ci_unavailable_reason"] == "pred did not return a usable range for this series."
 
 
 @pytest.mark.parametrize("alpha", [0.01, 0.0001, 0.0255])
@@ -32,9 +32,6 @@ def test_statsforecast_preserves_requested_fractional_coverage(alpha):
     series = pd.Series(100 + np.arange(80) * 0.03 + np.sin(np.arange(80)))
     result = GenericStatsForecastMethod().forecast(series, 2, 1, {"model_name": "AutoETS"}, ci_alpha=alpha)
     assert result.ci_values is not None
-    ci = result.metadata["diagnostics"]["ci"]
-    assert ci["alpha"] == alpha
-    assert ci["level"] == pytest.approx((1 - alpha) * 100)
     assert np.isfinite(result.ci_values).all()
 
 

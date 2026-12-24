@@ -8,7 +8,8 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2699 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2423 | Main orchestrator: prep → run → post-process |
+| `price_range.py` | 45 | Range around price and return forecasts, from recent volatility |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
 | `forecast_validation.py` | 620 | Input validation and sanity checks |
 | `forecast_methods.py` | 210 | Method dispatch helpers |
@@ -20,7 +21,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Purpose |
 |------|---------|
-| `interface.py` | `ForecastMethod` ABC + `ForecastResult` dataclass |
+| `interface.py` | `ForecastMethod` ABC + `ForecastResult` dataclass. `has_own_range` marks methods whose own range is shown |
 | `forecast_registry.py` | Maps method names → implementations |
 | `capabilities.py` | Forecast library/model capability helpers |
 

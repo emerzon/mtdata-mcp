@@ -24,7 +24,7 @@ Forecasts are **estimates**, not guarantees. Pair point forecasts with uncertain
 
 **Confidence vs reality**
 
-1. Read intervals, not only the midline
+1. Read the [range](forecast/UNCERTAINTY.md), not only the midline
 2. Validate with [backtests](forecast/BACKTESTING.md) before trading ideas
 3. Size risk from **volatility**, not a single point forecast
 
@@ -84,19 +84,17 @@ Treat forecast tools as **stages**, each answering one question:
 | Stage | Question | Tool |
 |-------|----------|------|
 | 1. Discover | Which methods are available here? | `forecast_list_methods` |
-| 2. Forecast | What is the point forecast? | `forecast_generate` |
-| 3. Uncertainty | How wide is the plausible range? | `forecast_conformal_intervals` |
-| 4. Trade levels | What TP/SL levels fit this horizon? | `forecast_barrier_optimize` |
-| 5. Probability check | How likely is a specific TP/SL pair? | `forecast_barrier_prob` |
-| 6. Validation | Did this method work historically? | `forecast_backtest_run` |
-| 7. Tuning | Would other settings have forecast better? | `forecast_tune_optuna` |
+| 2. Forecast | Where may the price end, and how sure is that? | `forecast_generate` |
+| 3. Trade levels | What TP/SL levels fit this horizon? | `forecast_barrier_optimize` |
+| 4. Probability check | How likely is a specific TP/SL pair? | `forecast_barrier_prob` |
+| 5. Validation | Did this method work historically? | `forecast_backtest_run` |
+| 6. Tuning | Would other settings have forecast better? | `forecast_tune_optuna` |
 
 Keep `--symbol`, `--timeframe`, `--horizon`, and `--method` aligned across stages unless you are deliberately comparing alternatives.
 
 ```bash
 mtdata-cli forecast_list_methods
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
-mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --horizon 12 --method theta
 mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --direction long
 mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods theta
 ```
@@ -178,7 +176,7 @@ every forecast tool call, or `off` to keep the previous in-process behavior.
 forecast is the last price. The range and the phase that the market is in now are the news.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc --ci-alpha 0.05
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc
 ```
 
 For the chance that a price level is reached, use the [barrier tools](BARRIER_FUNCTIONS.md).
@@ -259,11 +257,8 @@ Bid updates rather than lots or shares. The target reports this source and
 unit; unattributed input volume remains explicitly unspecified. Custom targets
 do not carry a price-currency label.
 
-Custom-target conformal calibration is unsupported. If a method cannot produce
-intervals for your target, use `forecast_list_methods --supports-ci true` to
-choose an interval-capable method while keeping the same target and history
-window. A price conformal forecast does not calibrate a custom volume or
-log-price forecast.
+Custom targets come without a range unless you ask for one with `--ci-alpha`. The method then
+has to estimate it, and `forecast_list_methods --supports-ci true` shows which ones can.
 
 ### Technical Indicators
 
@@ -300,7 +295,7 @@ See [DENOISING.md](DENOISING.md) for available filters.
 - **[FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md)** — Detailed `forecast_generate` reference
 - **[VOLATILITY.md](forecast/VOLATILITY.md)** — Volatility forecasting methods
 - **[REGIMES.md](forecast/REGIMES.md)** — Regime and change-point detection
-- **[UNCERTAINTY.md](forecast/UNCERTAINTY.md)** — Confidence and conformal intervals
+- **[UNCERTAINTY.md](forecast/UNCERTAINTY.md)** — The range around a forecast
 - **[PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md)** — Pattern detection and analog search
 
 ## Better settings

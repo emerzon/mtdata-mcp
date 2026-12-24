@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 
 from ...utils.coercion import finite_real
-from ..common import build_ci_diagnostics as _build_ci_diagnostics
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
     CancelToken,
@@ -317,36 +316,14 @@ class SktimeMethod(ForecastMethod):
         if f_vals is None:
             raise ValueError(f"Expected exactly {horizon} finite sktime predictions")
 
-        ci_values = None
-        metadata = None
-        ci_alpha = kwargs.get("ci_alpha", params.get("ci_alpha"))
-        if ci_alpha is not None:
-            alpha = float(ci_alpha)
-            coverage = 1.0 - alpha
+        ci_values, metadata = None, {}
+        if kwargs.get("ci_alpha") is not None:
+            coverage = 1.0 - kwargs["ci_alpha"]
             try:
-                intervals = estimator.predict_interval(
-                    fh=fh, X=X_future, coverage=coverage
-                )
+                intervals = estimator.predict_interval(fh=fh, X=X_future, coverage=coverage)
                 ci_values = _sktime_bounds(intervals, y_pred, f_vals, coverage)
-                metadata = _build_ci_diagnostics(
-                    provider=self.name,
-                    requested=True,
-                    available=True,
-                    status="available",
-                    alpha=alpha,
-                    coverage=coverage,
-                )
             except Exception as exc:
-                metadata = _build_ci_diagnostics(
-                    provider=self.name,
-                    requested=True,
-                    available=False,
-                    status="error",
-                    alpha=alpha,
-                    coverage=coverage,
-                    error=str(exc),
-                    error_type=type(exc).__name__,
-                )
+                metadata = {"ci_unavailable_reason": f"{type(estimator).__name__} could not compute a range: {exc}"}
 
         return ForecastResult(
             forecast=f_vals,

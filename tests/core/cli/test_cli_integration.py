@@ -2208,7 +2208,7 @@ class TestForecastGenerateIntegration:
         assert request.library is None
         assert request.method == "theta"
         assert request.detail == "compact"
-        assert request.ci_alpha == 0.0
+        assert request.effective_ci_alpha == 0.1
         assert request.model_cache == "reuse"
         assert call_kwargs["__cli_raw"] is True
 

@@ -189,9 +189,10 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
         pd.Series([10.0, 11.0, 12.0]),
         horizon=2,
         seasonality=12,
-        params={"p": 2, "d": 0, "q": 1, "trend": "n", "alpha": 0.1},
+        params={"p": 2, "d": 0, "q": 1, "trend": "n"},
         exog_future=exog_future,
         exog_used=exog_used,
+        ci_alpha=0.1,
     )
 
     assert np.allclose(out.forecast, [30.0, 31.0])
@@ -269,21 +270,10 @@ def test_arima_conf_int_errors_are_reported_in_metadata(monkeypatch):
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("auto unavailable")),
     )
 
-    out = ea.ARIMAMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=1, seasonality=0, params={})
+    out = ea.ARIMAMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=1, seasonality=0, params={}, ci_alpha=0.1)
     assert np.allclose(out.forecast, [3.0])
     assert out.ci_values is None
-    assert out.metadata is not None
-    assert out.metadata["ci_warning"] == "Failed to compute confidence intervals: no ci"
-    assert out.metadata["diagnostics"]["ci"] == {
-        "provider": "arima",
-        "requested": True,
-        "available": False,
-        "status": "failed",
-        "alpha": 0.05,
-        "warning": "Failed to compute confidence intervals: no ci",
-        "error": "no ci",
-        "error_type": "RuntimeError",
-    }
+    assert out.metadata == {"ci_unavailable_reason": "arima could not compute a range: no ci"}
 
 
 @pytest.mark.parametrize(
@@ -308,9 +298,9 @@ def test_a_season_of_one_bar_means_no_season(method, seasonality):
 @pytest.mark.parametrize("params", [{}, {"d": 0}, {"trend": "c"}])
 def test_arima_does_not_depend_on_the_size_of_prices(params):
     # EURUSD moves by 0.001 and BTCUSD by 100, but the pattern can be the same.
-    expected = ea.ARIMAMethod().forecast(_prices(), horizon=5, seasonality=24, params=params)
+    expected = ea.ARIMAMethod().forecast(_prices(), horizon=5, seasonality=24, params=params, ci_alpha=0.1)
     for factor in (1e-3, 1e5):
-        result = ea.ARIMAMethod().forecast(_prices() * factor, horizon=5, seasonality=24, params=params)
+        result = ea.ARIMAMethod().forecast(_prices() * factor, horizon=5, seasonality=24, params=params, ci_alpha=0.1)
         assert result.forecast / factor == pytest.approx(expected.forecast)
         assert np.divide(result.ci_values, factor) == pytest.approx(np.asarray(expected.ci_values))
 

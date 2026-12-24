@@ -411,6 +411,14 @@ class ForecastMethod(ABC):
         """Dictionary of supported features (price, return, volatility, ci)."""
         return {"price": True, "return": True, "volatility": False, "ci": False}
 
+    def has_own_range(self, params: Dict[str, Any]) -> bool:
+        """Whether the ranges of prices and returns should come from the method itself.
+
+        Recent volatility usually gives better ones. The exception are methods whose spread
+        is what they are used for, such as simulated paths.
+        """
+        return False
+
     @property
     def supports_historical_exog(self) -> bool:
         """Whether the adapter is audited to consume historical exogenous inputs."""

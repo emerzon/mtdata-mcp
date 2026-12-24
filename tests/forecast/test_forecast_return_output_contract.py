@@ -7,7 +7,6 @@ import math
 import numpy as np
 import pytest
 
-from mtdata.forecast.forecast_engine import _reconstruct_prices_from_target
 from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
 
@@ -16,10 +15,7 @@ from mtdata.forecast.use_cases.compact import _apply_forecast_generate_detail
 @pytest.mark.parametrize("digits", [0, 2, 5])
 def test_return_forecast_explains_per_bar_and_cumulative_log_returns(detail, digits):
     returns = [0.1, -0.04]
-    prices = _reconstruct_prices_from_target(
-        np.array(returns), np.array([100.0]), {"transform": "log_return"}
-    )
-    assert prices is not None
+    prices = 100.0 * np.exp(np.cumsum(returns))
     # A 0.1 log return is 10.517%, and the second bar's -0.04 is not the
     # complete horizon return: the two-bar path is up approximately 6.184%.
     assert prices[0] / 100.0 - 1.0 == pytest.approx(0.1051709180756477)

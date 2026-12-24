@@ -1,69 +1,90 @@
-# Uncertainty and confidence intervals
+# How sure is a forecast?
 
 **Audience:** User
 
-A point forecast without a range invites overconfidence. This page covers **model intervals** and **conformal intervals** so you can size risk and set levels with eyes open.
-
-**Dense terms:** [Confidence interval](../GLOSSARY.md#confidence-interval) · [Conformal intervals](../GLOSSARY.md#conformal-intervals) · [CI alpha](../GLOSSARY.md#ci-alpha) · [Horizon](../GLOSSARY.md#horizon)
+A forecast is one price per bar, and the market almost never ends exactly there. What helps
+you more is the range around it: how far off may the price end? This page explains that
+range, how well it holds, and how to look at past outcomes instead of forecasts.
 
 **Related:** [Forecasting](../FORECAST.md) · [Barriers](../BARRIER_FUNCTIONS.md) · [Volatility](VOLATILITY.md) · [Glossary](../GLOSSARY.md)
 
 ---
 
-## Types of uncertainty
+## The range around a forecast
 
-### Model confidence intervals
-Intervals from the model’s assumptions (for example normal errors).
-
-**Limitation:** Markets often have fat tails and regime shifts, so these bands can be **too narrow**.
-
-### Conformal intervals
-Bands calibrated from **historical forecast errors** — empirical residual-quantile coverage without strong distributional assumptions.
-
-**Advantage:** More realistic bounds based on actual performance.
-
----
-
-## Model Confidence Intervals
-
-Request intervals with `--ci-alpha`:
+Every price or return forecast comes with a 90% range. On average, nine out of ten prices
+end inside it and one ends outside.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --ci-alpha 0.1 --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 4
 ```
 
-**Parameters:**
-- `--ci-alpha 0.1` → 90% confidence interval
-- `--ci-alpha 0.05` → 95% confidence interval
-
-**Output includes:**
-```json
-{
-  "uncertainty": {
-    "status": "available",
-    "mode": "interval",
-    "alpha": 0.1,
-    "intervals": [
-      {"time": "2026-01-01T18:00Z", "forecast": 1.1755, "low": 1.1740, "high": 1.1770}
-    ]
-  }
-}
+```
+forecast[4]{time,bar_state,value,lower_price,upper_price}:
+  "2026-12-24T01:00Z",forming,1.06752,1.06669,1.06835
+  "2026-12-24T02:00Z",future,1.06749,1.06637,1.06861
+  "2026-12-24T03:00Z",future,1.06746,1.06619,1.06874
+  "2026-12-24T04:00Z",future,1.06743,1.06603,1.06884
 ```
 
-**Interpretation:**
-- Each `uncertainty.intervals[]` row is a forecast step. `low` and `high` are the
-  model interval bounds for that row (price or return, matching the requested
-  quantity).
-- If model assumptions hold, the true value will fall between `low` and `high`
-  about 90% (or 95%) of the time.
+**How to read it**
 
-**Caution:** Financial markets have fat tails. Model CIs often underestimate extreme moves.
+- The last hour closes between 1.0660 and 1.0688 in nine out of ten cases. It is about
+  as likely to end above the range as below it.
+- The range gets wider with every bar, because more can happen until then.
+- The last price, 1.06755, is well inside. So this forecast does **not** say whether the
+  price will rise or fall, although its values go down a little. That is the normal case.
 
-`forecast_generate` does not promote a bullish or bearish point estimate to
-`direction` unless the horizon interval excludes the last observed price. If a
-method cannot supply the requested interval, the response reports
-`signal_status: not_actionable`, `direction_actionable: false`, and preserves
-the model-only label as `point_estimate_direction` for research diagnostics.
+**Choose another range** with `--ci-alpha`, the chance that a price ends outside:
+`0.05` gives a 95% range, `0.5` a 50% range, and `0` turns the range off.
+
+### Where the range comes from
+
+It is built from how much the price moved lately, for every method alike:
+
+- Recent bars count most, so the range widens soon after the market gets wild.
+- On charts below D1, the time of day counts as well. A range that reaches from a quiet night
+  into a busy session widens there.
+- Large moves are more frequent than in a bell curve, and the range allows for that.
+- A forecast far from the last price gets a wider range, because it claims more.
+
+Many methods come with a range of their own. We compared them on past prices of 15 markets
+from M15 to D1, and none was as good. Those of the ARIMA and theta models were 13% and 23%
+worse, measured by how narrow a range is and how far prices end outside.
+
+### How well it holds
+
+| You ask for | Prices that ended inside |
+|---|---|
+| 50% | 51% |
+| 80% | 81% |
+| 90% | 91% |
+| 95% | 95% |
+| 99% | 99% |
+
+These are past prices of 15 markets from M1 to D1, up to 12 bars ahead, with the usual 1,000
+bars of history. With 100 bars, a 90% range held in 88% of the cases, and with 20 bars in
+86%. Below that, there is no range.
+
+> [!CAUTION]
+> The range knows past moves, not the calendar. A central bank decision or company results
+> can move the price much further than usual, and stops may be filled beyond any range.
+
+### When a range comes from the method itself
+
+`interval_method` tells you where a range comes from: `recent_volatility` or `method`.
+
+- `analog` shows the spread of what followed similar past stretches, and `hmm_mc` the spread
+  of its simulated paths. That spread is what these methods are for.
+- `mc_gbm` uses the volatility that you assume with `sigma`.
+- A custom target, such as `--target-spec column=tick_volume`, gets a range only if you ask
+  for it with `--ci-alpha`. The method then has to estimate it.
+  `mtdata-cli forecast_list_methods --supports-ci true` shows which ones can.
+
+### Direction
+
+`forecast_generate` calls a forecast bullish or bearish only if the whole range at the last
+bar lies above or below the last price. Otherwise `direction_actionable` is `false`.
 
 ---
 
@@ -133,9 +154,12 @@ Use `--detail full` when you need the raw `lower_price` / `upper_price` arrays
 or calibration diagnostics such as `conformal.per_step_q` and per-step coverage.
 
 ### When to Use
-- When you don't trust model-based intervals
-- For trading decisions where reliability matters
-- When historical data shows fat tails or regime changes
+- When you want to see the errors that a method made in the past
+- For a method that errs much more than the last price does, such as `seasonal_naive`
+
+For all other methods, the range that comes with every forecast is better and needs no
+backtest. On past prices of 15 markets, 95% ranges from 50 past errors per bar were 11%
+worse.
 
 ---
 
@@ -243,14 +267,10 @@ parallel `entry_bar_open_times`, `entry_price_available_at`, `labels`, and
 
 ### Conservative Position Sizing
 
-Use conformal intervals instead of model CIs:
+Size a position so that you can afford the far end of the range:
 
 ```bash
-# Get conformal intervals
-mtdata-cli forecast_conformal_intervals EURUSD --horizon 12 --ci-alpha 0.1
-
-# Use the first forecast row's lower value as a stop-loss floor
-# Size position so max loss (if that lower bound is hit) is within risk budget
+mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05
 ```
 
 ### Validating Signal Quality
@@ -285,7 +305,8 @@ mtdata-cli forecast_conformal_intervals EURUSD --method sf_autoarima --horizon 1
 
 | Task | Command |
 |------|---------|
-| Method CI (90%) | `mtdata-cli forecast_generate EURUSD --method analog --ci-alpha 0.1` |
+| Forecast with a 90% range | `mtdata-cli forecast_generate EURUSD --horizon 12` |
+| Forecast with a 95% range | `mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05` |
 | Conformal intervals | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Triple-barrier labels | `mtdata-cli labels_triple_barrier EURUSD --horizon 12 --barrier '{"unit":"pct","take_profit":0.5,"stop_loss":0.3}'` |
 

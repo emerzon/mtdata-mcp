@@ -273,13 +273,6 @@ class TestSktimeMethodForecast:
         lo, hi = res.ci_values
         assert len(lo) == 5
         assert len(hi) == 5
-        assert res.metadata["diagnostics"]["ci"]["available"] is True
-        assert res.metadata["diagnostics"]["ci"]["status"] == "available"
-
-    def test_forecast_ci_in_params(self):
-        m = GenericSktimeMethod()
-        res = m.forecast(_series(), horizon=5, seasonality=12, params={"ci_alpha": 0.1})
-        assert res.ci_values is not None
 
     def test_forecast_ci_exception_ignored(self):
         """predict_interval exception -> ci_values = None."""
@@ -287,11 +280,9 @@ class TestSktimeMethodForecast:
         _FakeThetaForecaster.predict_interval = MagicMock(side_effect=RuntimeError("no CI"))
         try:
             m = GenericSktimeMethod()
-            res = m.forecast(_series(), horizon=5, seasonality=12, params={"ci_alpha": 0.1})
+            res = m.forecast(_series(), horizon=5, seasonality=12, params={}, ci_alpha=0.1)
             assert res.ci_values is None
-            assert res.metadata["diagnostics"]["ci"]["available"] is False
-            assert res.metadata["diagnostics"]["ci"]["status"] == "error"
-            assert res.metadata["diagnostics"]["ci"]["error_type"] == "RuntimeError"
+            assert res.metadata["ci_unavailable_reason"].endswith("could not compute a range: no CI")
         finally:
             _FakeThetaForecaster.predict_interval = orig
 
@@ -311,10 +302,9 @@ class TestSktimeMethodForecast:
         _FakeThetaForecaster.predict_interval = _mismatched_intervals
         try:
             m = GenericSktimeMethod()
-            res = m.forecast(_series(), horizon=5, seasonality=12, params={"ci_alpha": 0.1})
+            res = m.forecast(_series(), horizon=5, seasonality=12, params={}, ci_alpha=0.1)
             assert res.ci_values is None
-            assert res.metadata["diagnostics"]["ci"]["available"] is False
-            assert res.metadata["diagnostics"]["ci"]["status"] == "error"
+            assert "could not compute a range" in res.metadata["ci_unavailable_reason"]
         finally:
             _FakeThetaForecaster.predict_interval = orig
 
@@ -334,9 +324,8 @@ class TestSktimeMethodForecast:
         _FakeThetaForecaster.predict_interval = _rounded_intervals
         try:
             m = GenericSktimeMethod()
-            res = m.forecast(_series(), horizon=5, seasonality=12, params={"ci_alpha": 0.1})
+            res = m.forecast(_series(), horizon=5, seasonality=12, params={}, ci_alpha=0.1)
             assert res.ci_values is not None
-            assert res.metadata["diagnostics"]["ci"]["available"] is True
         finally:
             _FakeThetaForecaster.predict_interval = orig
 

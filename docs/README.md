@@ -73,7 +73,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [forecast/VOLATILITY.md](forecast/VOLATILITY.md) | User | How much price tends to move |
 | [forecast/REGIMES.md](forecast/REGIMES.md) | User | Trending / ranging / transition; HMM/BOCPD states |
 | [TIME_SERIES_DIAGNOSTICS.md](TIME_SERIES_DIAGNOSTICS.md) | User | Stationarity, seasonality, outliers |
-| [forecast/UNCERTAINTY.md](forecast/UNCERTAINTY.md) | User | Confidence and conformal intervals |
+| [forecast/UNCERTAINTY.md](forecast/UNCERTAINTY.md) | User | The range around a forecast, and past outcomes of trades |
 | [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md) | User | Take-profit / stop-loss hit odds |
 | [TECHNICAL_INDICATORS.md](TECHNICAL_INDICATORS.md) | User | Indicator catalog |
 | [LEVELS.md](LEVELS.md) | User | Pivots, support/resistance, confluence, volume profile |

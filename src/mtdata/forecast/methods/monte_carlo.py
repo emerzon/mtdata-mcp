@@ -33,7 +33,7 @@ class RandomWalkMethod(ForecastMethod):
         },
         {
             "name": "sigma", "type": "float",
-            "description": "Volatility that you assume, as standard deviation of the log change per bar (default: measured).",
+            "description": "Volatility that you assume, as standard deviation of the log change per bar (default: recent volatility).",
         },
     ]
 
@@ -48,6 +48,9 @@ class RandomWalkMethod(ForecastMethod):
     @property
     def supports_features(self) -> Dict[str, bool]:
         return {"price": True, "return": True, "volatility": False, "ci": True}
+
+    def has_own_range(self, params: Dict[str, Any]) -> bool:
+        return params.get("sigma") is not None
 
     def forecast(
         self,
@@ -72,7 +75,7 @@ class RandomWalkMethod(ForecastMethod):
         values, returns = series.to_numpy(dtype=float), quantity == "return"
         if not returns and (values <= 0).any():
             raise ValueError("A random walk needs values above 0.")
-        if sigma is None:
+        if sigma is None and alpha is not None:
             sigma = float(np.sqrt(np.mean(((values if returns else np.diff(np.log(values))) - mu) ** 2)))
 
         center = np.full(len(bars), mu) if returns else np.log(values[-1]) + mu * bars
@@ -81,7 +84,8 @@ class RandomWalkMethod(ForecastMethod):
         if alpha is not None:
             spread = norm.ppf(1 - alpha / 2) * sigma * (1 if returns else np.sqrt(bars))
             bounds = (shown(center - spread), shown(center + spread))
-        return ForecastResult(forecast=shown(center), ci_values=bounds, params_used={"mu": mu, "sigma": sigma})
+        used = {"mu": mu} if sigma is None else {"mu": mu, "sigma": sigma}
+        return ForecastResult(forecast=shown(center), ci_values=bounds, params_used=used)
 
 
 @ForecastRegistry.register("hmm_mc")
@@ -113,6 +117,9 @@ class RegimeSimulationMethod(ForecastMethod):
     @property
     def supports_features(self) -> Dict[str, bool]:
         return {"price": True, "return": True, "volatility": False, "ci": True}
+
+    def has_own_range(self, params: Dict[str, Any]) -> bool:
+        return True
 
     def forecast(
         self,

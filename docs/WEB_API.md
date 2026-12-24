@@ -317,7 +317,7 @@ Generate price forecasts.
   "start": null,
   "end": null,
   "params": {},
-  "ci_alpha": 0,
+  "ci_alpha": 0.1,
   "quantity": "price",
   "denoise": {
     "method": "ema",
@@ -334,6 +334,8 @@ Generate price forecasts.
 
 - `library` supports the same forecast libraries exposed by the forecast tool:
   `native`, `statsforecast`, `sktime`, `mlforecast`, and `pretrained`.
+- `ci_alpha` is the chance that a price ends outside the [range](forecast/UNCERTAINTY.md).
+  Without it, prices and returns get a 90% range; `0` turns it off.
 - Use `as_of` for a point-in-time cutoff or `start` / `end` for a bounded
   training range; do not combine those window styles.
 - `async_mode=true` submits trainable methods to the Web API's persistent task

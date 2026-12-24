@@ -83,6 +83,7 @@ from .model_compatibility import (
     fingerprint_mismatches,
 )
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
+from .price_range import FEWEST_BARS, expected_moves, half_width
 from .requests import MAX_FORECAST_HORIZON, forecast_ci_alpha
 from .series_traits import default_seasonality
 
@@ -107,13 +108,13 @@ from .forecast_registry import (
 )
 from .target_builder import (
     build_target_series,
-    forecast_interval_recovery,
-    resolve_alias_base,
     target_lag,
 )
 
 logger = logging.getLogger(__name__)
 
+# Real closing prices, kept if denoising overwrites them. Features skip names like this.
+_TRADED_CLOSE = "__traded_close"
 _FEATURE_CAPABILITY_ERROR_CODE = "feature_consumption_unsupported"
 _FEATURE_ATTESTATION_ERROR_CODE = "feature_consumption_unverified"
 _FORECAST_DIMRED_ERROR_CODE = "forecast_dimred_unsupported"
@@ -344,6 +345,16 @@ def default_training_bars(
     )
 
 
+def _denoise_history(df: pd.DataFrame, denoise: Any) -> Tuple[str, Optional[Any]]:
+    """Smooth the history in place. Returns the column to forecast and the settings used."""
+    normalized = _normalize_denoise_spec(denoise, default_when='pre_ti')
+    traded = df["close"].copy() if "close" in df.columns else None
+    added = apply_denoise(df, normalized) if normalized else []
+    if traded is not None and not df["close"].equals(traded):
+        df[_TRADED_CLOSE] = traded
+    return effective_denoise_base_col(df, normalized, base_col='close', added_columns=added), normalized
+
+
 def _resolve_history_context(
     *,
     symbol: str,
@@ -370,16 +381,8 @@ def _resolve_history_context(
                 default_when='pre_ti',
             )
         elif denoise:
-            normalized = _normalize_denoise_spec(denoise, default_when='pre_ti')
-            added = apply_denoise(df, normalized) if normalized else []
-            dn_spec_used = normalized
+            base_col, dn_spec_used = _denoise_history(df, denoise)
             if not prefetched_base_col:
-                base_col = effective_denoise_base_col(
-                    df,
-                    normalized,
-                    base_col='close',
-                    added_columns=added,
-                )
                 return df, base_col, dn_spec_used
         if prefetched_base_col:
             base_col = prefetched_base_col
@@ -400,19 +403,9 @@ def _resolve_history_context(
     if len(df) < 3:
         raise ValueError("Not enough closed bars to compute forecast")
 
-    base_col = 'close'
-    dn_spec_used = None
     if denoise:
-        normalized = _normalize_denoise_spec(denoise, default_when='pre_ti')
-        added = apply_denoise(df, normalized) if normalized else []
-        dn_spec_used = normalized
-        base_col = effective_denoise_base_col(
-            df,
-            normalized,
-            base_col='close',
-            added_columns=added,
-        )
-    return df, base_col, dn_spec_used
+        return (df, *_denoise_history(df, denoise))
+    return df, 'close', None
 
 
 def _prepare_target_series_context(
@@ -477,163 +470,53 @@ def _target_after_warmup(series: pd.Series, *, custom_target: Optional[str] = No
     raise ValueError("Forecast target must be finite and continuous through the latest bar.")
 
 
-def _reconstruct_prices_from_target(
-    forecast_values: np.ndarray,
-    price_history: Optional[np.ndarray],
-    target_info: Optional[Dict[str, Any]],
-) -> Optional[np.ndarray]:
-    history = np.asarray(price_history, dtype=float).reshape(-1) if price_history is not None else np.asarray([], dtype=float)
-    if history.size == 0:
-        return None
+def _price_bounds_from_returns(
+    returns: np.ndarray, bounds: Tuple[np.ndarray, np.ndarray], prices: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Price range that belongs to the ranges of single returns.
 
-    forecast_arr = np.asarray(forecast_values, dtype=float)
-    transform = str((target_info or {}).get("transform", "log_return")).strip().lower()
-    lag = 1
-    if "(k=" in transform:
-        try:
-            lag = max(1, int(transform.rsplit("(k=", 1)[1].rstrip(") ")))
-        except Exception:
-            lag = 1
-
-    if transform == "none":
-        return forecast_arr.astype(float, copy=True)
-    if transform == "log":
-        return np.exp(forecast_arr)
-    if history.size < lag or not np.all(np.isfinite(history[-lag:])):
-        return None
-
-    inverse_fn = _RECONSTRUCTION_MODES.get(
-        transform.split("(")[0] if "(" in transform else transform,
-    )
-    if inverse_fn is None:
-        logger.warning("Unknown transform %r – cannot reconstruct prices", transform)
-        return None
-
-    reconstructed: List[float] = []
-    anchors = history.astype(float).tolist()
-    for value in forecast_arr:
-        anchor = anchors[-lag]
-        fallback_anchor = anchor
-        if not np.isfinite(fallback_anchor):
-            fallback_anchor = next(
-                (candidate for candidate in reversed(anchors) if np.isfinite(candidate)),
-                float("nan"),
-            )
-        if not (np.isfinite(anchor) and np.isfinite(value)):
-            price = float("nan")
-        else:
-            price = inverse_fn(anchor, float(value))
-            if not np.isfinite(price):
-                price = float("nan")
-        anchors.append(price if np.isfinite(price) else fallback_anchor)
-        reconstructed.append(price)
-
-    return np.asarray(reconstructed, dtype=float)
-
-
-def _reconstruct_price_intervals_from_target(
-    forecast_values: np.ndarray,
-    ci_values: Tuple[np.ndarray, np.ndarray],
-    reconstructed_prices: np.ndarray,
-    price_history: Optional[np.ndarray],
-    target_info: Optional[Dict[str, Any]],
-) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-    """Map marginal target intervals to cumulative price uncertainty.
-
-    Return/difference bounds describe uncertainty at each forecast step. Treating
-    every lower (or upper) bound as a path compounds the same confidence tail at
-    every horizon and greatly overstates long-horizon width. Independent marginal
-    errors instead accumulate in variance space along each transform lag chain.
+    The errors of the bars are independent, so their squares add up. Adding up the bounds
+    themselves would assume the worst case for every bar at once.
     """
-    point = np.asarray(forecast_values, dtype=float).reshape(-1)
-    lower = np.asarray(ci_values[0], dtype=float).reshape(-1)
-    upper = np.asarray(ci_values[1], dtype=float).reshape(-1)
-    prices = np.asarray(reconstructed_prices, dtype=float).reshape(-1)
-    if not (point.size == lower.size == upper.size == prices.size):
-        return None
+    below, above = (np.sqrt(np.cumsum(step**2)) for step in (returns - bounds[0], bounds[1] - returns))
+    return prices * np.exp(-below), prices * np.exp(above)
 
-    transform = str((target_info or {}).get("transform", "none")).strip().lower()
-    base_transform = transform.split("(", 1)[0]
-    if base_transform in {"none", "log"}:
-        lower_prices = _reconstruct_prices_from_target(
-            lower, price_history, target_info
+
+def _traded_closes(df: pd.DataFrame, base_col: str) -> np.ndarray:
+    """Real closing prices, also if denoising has replaced the close column."""
+    column = next(name for name in (_TRADED_CLOSE, "close", base_col) if name in df.columns)
+    return pd.to_numeric(df[column], errors="coerce").to_numpy(dtype=float)
+
+
+def _range_from_volatility(
+    closes: np.ndarray, times: np.ndarray, prices: np.ndarray, returns: Optional[np.ndarray],
+    seconds: int, alpha: float, metadata: Dict[str, Any],
+) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Optional[Tuple[np.ndarray, np.ndarray]]]:
+    """Range of the forecast and of its prices, or two times None and the reason in ``metadata``."""
+    known = np.isfinite(closes)
+    closes, times = closes[known], times[known]
+    reason = metadata.pop("ci_unavailable_reason", None)
+    if reason:
+        metadata["warnings"] = [*(metadata.get("warnings") or []), f"{reason} Recent volatility is used instead."]
+    if len(closes) < FEWEST_BARS or np.ptp(closes) == 0:
+        metadata["ci_unavailable_reason"] = (
+            f"A range needs at least {FEWEST_BARS} bars of history; there are {len(closes)}."
+            if len(closes) < FEWEST_BARS else
+            f"The price did not move in the last {len(closes)} bars, so its usual moves are unknown."
         )
-        upper_prices = _reconstruct_prices_from_target(
-            upper, price_history, target_info
-        )
-        if lower_prices is None or upper_prices is None:
-            return None
-        return lower_prices, upper_prices
-
-    lag = 1
-    if "(k=" in transform:
-        try:
-            lag = max(1, int(transform.rsplit("(k=", 1)[1].rstrip(") ")))
-        except Exception:
-            lag = 1
-
-    if base_transform == "log_return":
-        lower_step = point - lower
-        upper_step = upper - point
-        multiplicative = True
-    elif base_transform in {"return", "pct_change", "pct"}:
-        scale = 100.0 if base_transform == "pct" else 1.0
-        point_factor = 1.0 + point / scale
-        lower_factor = 1.0 + lower / scale
-        upper_factor = 1.0 + upper / scale
-        if np.any(point_factor <= 0) or np.any(lower_factor <= 0) or np.any(upper_factor <= 0):
-            return None
-        lower_step = np.log(point_factor / lower_factor)
-        upper_step = np.log(upper_factor / point_factor)
-        multiplicative = True
-    elif base_transform == "diff":
-        lower_step = point - lower
-        upper_step = upper - point
-        multiplicative = False
-    else:
-        return None
-
-    lower_variance = np.square(np.maximum(lower_step, 0.0))
-    upper_variance = np.square(np.maximum(upper_step, 0.0))
-    for index in range(lag, point.size):
-        lower_variance[index] += lower_variance[index - lag]
-        upper_variance[index] += upper_variance[index - lag]
-    lower_width = np.sqrt(lower_variance)
-    upper_width = np.sqrt(upper_variance)
-    if multiplicative:
-        return prices * np.exp(-lower_width), prices * np.exp(upper_width)
-    return prices - lower_width, prices + upper_width
+        return None, None
+    until, single = expected_moves(closes, times, len(prices), seconds)
+    half = half_width(until, np.log(prices / closes[-1]), alpha)
+    price_bounds = prices * np.exp(-half), prices * np.exp(half)
+    if returns is None:
+        return price_bounds, price_bounds
+    half = half_width(single, returns, alpha)
+    return (returns - half, returns + half), price_bounds
 
 
-def _inverse_log_return(anchor: float, value: float) -> float:
-    """log_return: price = anchor * exp(value)"""
-
-    with np.errstate(over="ignore"):
-        return anchor * float(np.exp(value))
-
-
-def _inverse_return(anchor: float, value: float) -> float:
-    """return / pct_change: price = anchor * (1 + value)"""
-    return anchor * (1.0 + value)
-
-
-def _inverse_pct(anchor: float, value: float) -> float:
-    """pct: price = anchor * (1 + value/100)"""
-    return anchor * (1.0 + value / 100.0)
-
-
-def _inverse_diff(anchor: float, value: float) -> float:
-    """diff: price = anchor + value"""
-    return anchor + value
-
-
-_RECONSTRUCTION_MODES = {
-    "log_return": _inverse_log_return,
-    "return": _inverse_return,
-    "pct_change": _inverse_return,
-    "pct": _inverse_pct,
-    "diff": _inverse_diff,
-}
+def _has_own_range(method: str, params: Dict[str, Any]) -> bool:
+    check = getattr(ForecastRegistry.get(method), "has_own_range", None)
+    return bool(check and check(params))
 
 
 def _add_indicator_features(
@@ -1787,16 +1670,6 @@ def _forecast_session_projection_metadata(
     }
 
 
-def _attach_reconstructed_price_interval(
-    result: Dict[str, Any],
-    reconstructed_price_ci: Optional[Tuple[np.ndarray, np.ndarray]],
-) -> None:
-    if reconstructed_price_ci is None:
-        return
-    result["lower_price"] = [float(v) for v in reconstructed_price_ci[0]]
-    result["upper_price"] = [float(v) for v in reconstructed_price_ci[1]]
-
-
 _ENGINE_OUTPUT_KEYS = {
     *FORECAST_ROW_KEYS, "lower", "upper", "digits", "price_precision",
     "ci_status", "ci_available", "ci_alpha", "uncertainty", "forecast_vs_last_price",
@@ -1811,7 +1684,7 @@ _ENGINE_OUTPUT_KEYS = {
 def _attach_method_metadata(result: Dict[str, Any], metadata: Dict[str, Any]) -> None:
     """Merge diagnostics without injecting or overriding optional engine observations."""
     ensemble = str(result.get("method", "")).lower() == "ensemble"
-    shared = {"params_used", "diagnostics", "model_info", "ci_unavailable_reason", "price_interval_reconstruction"}
+    shared = {"params_used", "diagnostics", "model_info", "ci_unavailable_reason"}
     for key, value in metadata.items():
         if key == "warnings":
             for warning in value if isinstance(value, list) else [value]:
@@ -1889,14 +1762,9 @@ def _format_forecast_output(
             tf_secs,
             fmt_time,
         )
-    price_anchor_series = df["close"] if "close" in df.columns else df[base_col]
-    price_anchor_numeric = pd.to_numeric(price_anchor_series, errors="coerce")
-    finite_price_anchors = price_anchor_numeric[np.isfinite(price_anchor_numeric)]
-    last_price = (
-        float(finite_price_anchors.iloc[-1])
-        if len(finite_price_anchors) > 0
-        else None
-    )
+    closes = _traded_closes(df, base_col)
+    finite_price_anchors = closes[np.isfinite(closes)]
+    last_price = float(finite_price_anchors[-1]) if finite_price_anchors.size else None
     direction_threshold_pct, direction_threshold_basis = (
         _forecast_direction_threshold_from_history(finite_price_anchors, horizon)
     )
@@ -2034,68 +1902,27 @@ def _format_forecast_output(
     if digits is not None:
         result["digits"] = digits
 
-    # Add confidence intervals if available. If they are requested but missing,
-    # surface an explicit warning to avoid misleading point-only interpretation.
-    interval_remediation = forecast_interval_recovery(target_info).get(
-        "remediation", "Use forecast_conformal_intervals for residual-quantile uncertainty bands."
-    )
     if ci_alpha is not None:
-        ci_alpha_value: Optional[float] = None
-        try:
-            ci_alpha_value = float(ci_alpha)
-        except Exception:
-            ci_alpha_value = None
-        if ci_alpha_value is not None:
-            result["ci_alpha"] = ci_alpha_value
-
-        if ci_values is not None and len(ci_values) == 2:  # [lower, upper]
-            result["ci_status"] = "available"
-            result["ci_available"] = True
-            lower_vals = [float(v) for v in ci_values[0]]
-            upper_vals = [float(v) for v in ci_values[1]]
-            if custom_target:
-                result["lower_target"] = lower_vals
-                result["upper_target"] = upper_vals
-                result["lower"] = lower_vals
-                result["upper"] = upper_vals
-            elif quantity == 'return':
-                result["lower_return"] = lower_vals
-                result["upper_return"] = upper_vals
-                # Keep generic keys for lightweight renderers expecting non-price intervals.
-                result["lower"] = lower_vals
-                result["upper"] = upper_vals
-                _attach_reconstructed_price_interval(result, reconstructed_price_ci)
-            else:
-                if reconstructed_price_ci is not None:
-                    result["lower_price"] = [
-                        float(v) for v in reconstructed_price_ci[0]
-                    ]
-                    result["upper_price"] = [
-                        float(v) for v in reconstructed_price_ci[1]
-                    ]
-                else:
-                    result["lower_price"] = lower_vals
-                    result["upper_price"] = upper_vals
+        result["ci_alpha"] = float(ci_alpha)
+        result["ci_available"] = ci_values is not None
+        result["ci_status"] = "unavailable" if ci_values is None else "available"
+        if ci_values is None:
+            reason = (metadata or {}).get("ci_unavailable_reason") or (
+                f"'{method}' has no range for this target, so this is a point forecast only. "
+                "forecast_list_methods with supports_ci=true shows methods that have one."
+            )
+            result.setdefault("warnings", []).append(str(reason))
         else:
-            if ci_alpha_value is not None:
-                warning_text = (
-                    f"ci_alpha={ci_alpha_value:g} was requested but confidence intervals "
-                    f"are unavailable for method '{method}'; returning a point forecast only. "
-                    f"{interval_remediation}"
+            lower, upper = ([float(v) for v in bound] for bound in ci_values)
+            field = "target" if custom_target else "return" if quantity == "return" else "price"
+            result[f"lower_{field}"], result[f"upper_{field}"] = lower, upper
+            if field != "price":
+                # Generic names for simple renderers, which otherwise expect prices.
+                result["lower"], result["upper"] = lower, upper
+            if field == "return" and reconstructed_price_ci is not None:
+                result["lower_price"], result["upper_price"] = (
+                    [float(v) for v in bound] for bound in reconstructed_price_ci
                 )
-            else:
-                warning_text = (
-                    f"Point forecast only for method '{method}'; confidence intervals are unavailable. "
-                    f"{interval_remediation}"
-                )
-            warning_text = str((metadata or {}).get("ci_unavailable_reason") or warning_text)
-            warnings = result.get("warnings")
-            if not isinstance(warnings, list):
-                warnings = []
-            warnings.append(warning_text)
-            result["warnings"] = warnings
-            result["ci_status"] = "unavailable"
-            result["ci_available"] = False
 
     # Add metadata
     result.update({
@@ -2256,7 +2083,7 @@ def forecast_engine(  # noqa: C901
             return {"error": str(ex), "error_code": "feature_build_error"}
         # Prepare target series, honoring target_spec if provided
         try:
-            target_series, base_col_initial, base_col, target_info = _prepare_target_series_context(
+            target_series, _, base_col, target_info = _prepare_target_series_context(
                 df=df,
                 quantity_l=quantity_l,
                 base_col=base_col,
@@ -2269,19 +2096,6 @@ def forecast_engine(  # noqa: C901
 
         if len(target_series) < 3:
             return {"error": f"Not enough valid data points in column '{base_col}'"}
-
-        price_anchor_base = str((target_info or {}).get("base") or base_col)
-        if quantity_l == "return" and str(base_col).startswith("__"):
-            price_anchor_base = base_col_initial
-        if price_anchor_base in df.columns:
-            price_anchor_history = df[price_anchor_base].astype(float).to_numpy()
-        else:
-            alias_inputs = {
-                name: df[name].to_numpy()
-                for name in ("open", "high", "low", "close")
-                if name in df.columns
-            }
-            price_anchor_history = resolve_alias_base(alias_inputs, price_anchor_base)
 
         # Prepare feature matrices if applicable (only if exog_used not provided).
         X, future_exog, feature_info = _prepare_feature_context(
@@ -2385,6 +2199,10 @@ def forecast_engine(  # noqa: C901
         except Exception:
             pass
 
+        custom_target = target_info.get("mode") == "custom"
+        # Recent volatility gives better ranges than the models do, but only for prices and returns.
+        own_range = custom_target or _has_own_range(method_l, p)
+
         # Call engine
         metadata: Dict[str, Any] = {}
         try:
@@ -2396,7 +2214,7 @@ def forecast_engine(  # noqa: C901
                 horizon=horizon,
                 seasonality=seasonality,
                 params=p,
-                ci_alpha=ci_alpha,
+                ci_alpha=ci_alpha if own_range else None,
                 as_of=as_of,
                 training_window_mode=(
                     "as_of"
@@ -2454,12 +2272,7 @@ def forecast_engine(  # noqa: C901
                 "error": f"Method '{method}' must return exactly {horizon} finite forecast values.",
                 "error_code": "invalid_forecast_path",
             }
-        ci_values = forecast_interval_paths(ci_values, forecast_values)
-        if metadata and (
-            metadata.get("ci_available", True) is not True
-            or metadata.get("ci_status") not in (None, "", "available", "native", "ok")
-        ):
-            ci_values = None
+        ci_values = forecast_interval_paths(ci_values, forecast_values) if own_range else None
         metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
         if isinstance(features, dict) and features:
             _, attestation_error = validated_feature_usage(
@@ -2480,56 +2293,26 @@ def forecast_engine(  # noqa: C901
                     ),
                 }
 
-        # Prepare output arrays
-        forecast_return_vals = None
-        reconstructed_prices = None
-        reconstructed_price_ci = None
-        target_transform = str(target_info.get("transform") or "none").strip().lower()
-        custom_target = str(target_info.get("mode") or "") == "custom"
-        needs_price_reconstruction = (
-            not custom_target
-            and (quantity_l == "return" or target_transform != "none")
-        )
-        if not custom_target and not needs_price_reconstruction and np.any(forecast_values <= 0):
-            return {
-                "error": f"Method '{method}' returned a nonpositive forecast price.",
-                "error_code": "invalid_forecast_path",
-            }
-        if quantity_l == 'return':
-            forecast_return_vals = np.asarray(forecast_values, dtype=float)
-        if needs_price_reconstruction:
-            reconstructed_prices = _reconstruct_prices_from_target(
-                np.asarray(forecast_values, dtype=float),
-                price_anchor_history,
-                target_info,
-            )
-            reconstructed_prices = finite_forecast_array(reconstructed_prices, (horizon,))
-            if reconstructed_prices is None or np.any(reconstructed_prices <= 0):
+        returns = forecast_values if quantity_l == "return" and not custom_target else None
+        prices = price_bounds = None
+        if not custom_target:
+            closes = _traded_closes(df, base_col)
+            with np.errstate(over="ignore"):
+                prices = forecast_values if returns is None else closes[-1] * np.exp(np.cumsum(returns))
+            prices = finite_forecast_array(prices, (horizon,))
+            if prices is None or np.any(prices <= 0):
                 return {
-                    "error": (
-                        "Unable to reconstruct price-scale forecast from target "
-                        f"transform '{target_transform}'."
-                    ),
+                    "error": f"Method '{method}' did not return a possible price for every bar.",
                     "error_code": "invalid_forecast_path",
                 }
-            if ci_values is not None:
-                reconstructed_price_ci = _reconstruct_price_intervals_from_target(
-                    forecast_values,
-                    ci_values,
-                    reconstructed_prices,
-                    price_anchor_history,
-                    target_info,
-                )
-                reconstructed_price_ci = forecast_interval_paths(reconstructed_price_ci, reconstructed_prices)
-                if reconstructed_price_ci is None and quantity_l == "price":
-                    # A transformed-target interval is not a price interval.
-                    ci_values = None
-                elif reconstructed_price_ci is not None and target_transform.split("(", 1)[0] in {
-                    "log_return", "return", "pct_change", "pct", "diff"
-                }:
-                    metadata["price_interval_reconstruction"] = (
-                        "independent_step_variance_from_marginal_target_intervals"
-                    )
+        range_source = "method"
+        if ci_values is not None and returns is not None:
+            price_bounds = _price_bounds_from_returns(returns, ci_values, prices)
+        elif ci_values is None and ci_alpha is not None and not custom_target:
+            range_source = "recent_volatility"
+            ci_values, price_bounds = _range_from_volatility(
+                closes, df["time"].to_numpy(dtype=float), prices, returns, int(tf_secs), ci_alpha, metadata,
+            )
 
         # Format and return output
         denoise_used = dn_spec_used is not None
@@ -2557,9 +2340,9 @@ def forecast_engine(  # noqa: C901
             denoise_used,
             metadata,
             digits=digits,
-            forecast_return_values=forecast_return_vals,
-            reconstructed_prices=reconstructed_prices,
-            reconstructed_price_ci=reconstructed_price_ci,
+            forecast_return_values=returns,
+            reconstructed_prices=None if returns is None else prices,
+            reconstructed_price_ci=price_bounds,
             symbol=symbol,
             timeframe=timeframe,
             target_info=target_info,
@@ -2568,6 +2351,8 @@ def forecast_engine(  # noqa: C901
             ),
             now_epoch=bar_state_reference_epoch,
         )
+        if result.get("ci_status") == "available":
+            result["interval_method"] = range_source
         result["symbol"] = symbol
         if symbol_requested:
             result["symbol_requested"] = symbol_requested

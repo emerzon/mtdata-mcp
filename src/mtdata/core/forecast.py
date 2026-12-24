@@ -788,8 +788,8 @@ def forecast_generate(request: ForecastGenerateRequest) -> Dict[str, Any]:
 
     `horizon` counts future bars at the requested timeframe, not elapsed clock
     units. `quantity` selects the modeled target: price levels, returns, or
-    volatility. When `ci_alpha` is not None, intervals use confidence
-    `1 - ci_alpha` (for example, 0.05 requests 95% intervals).
+    volatility. Prices and returns come with a 90% range, based on recent
+    volatility; `ci_alpha` changes it (0.05 for 95%) or turns it off (0).
 
     Supports native or library-backed methods with optional preprocessing.
     """

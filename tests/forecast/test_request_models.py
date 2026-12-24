@@ -60,8 +60,11 @@ def test_live_forecasts_and_backtests_share_their_defaults():
     assert ForecastBacktestRequest(symbol="EURUSD", detail="standard").detail == "standard"
 
 
-def test_an_interval_is_switched_off_with_zero():
-    assert ForecastGenerateRequest(symbol="EURUSD").ci_alpha == 0.0
-    assert ForecastGenerateRequest(symbol="EURUSD", ci_alpha=0.0).effective_ci_alpha is None
-    with pytest.raises(ValidationError):
-        ForecastGenerateRequest(symbol="EURUSD", ci_alpha=None)
+@pytest.mark.parametrize("settings, alpha", [
+    ({}, 0.1), ({"ci_alpha": None}, 0.1), ({"quantity": "return"}, 0.1), ({"ci_alpha": 0}, None), ({"ci_alpha": 0.05}, 0.05),
+    # Not every method can give a range for these, so there is none without a request.
+    ({"quantity": "volatility"}, None), ({"target_spec": {"base": "tick_volume"}}, None),
+    ({"target_spec": {"base": "tick_volume"}, "ci_alpha": 0.2}, 0.2),
+])
+def test_prices_and_returns_get_a_90_percent_range_by_default(settings, alpha):
+    assert ForecastGenerateRequest(symbol="EURUSD", **settings).effective_ci_alpha == alpha

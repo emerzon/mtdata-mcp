@@ -9,7 +9,6 @@ import numpy as np
 import pandas as pd
 
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
-from ..common import build_ci_diagnostics as _build_ci_diagnostics
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
 from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
@@ -309,7 +308,6 @@ class ARIMAMethod(ETSArimaMethod):
         {"name": "d", "type": "int", "description": "Differencing order (default: 1)."},
         {"name": "q", "type": "int", "description": "MA order (default: 1)."},
         _ARIMA_TREND,
-        {"name": "alpha", "type": "float", "description": "CI alpha (default: 0.05)."},
     ]
 
     @property
@@ -343,7 +341,6 @@ class ARIMAMethod(ETSArimaMethod):
 
         seasonal_order = _seasonal_order(vals, seasonality, params) if seasonal else (0, 0, 0, 0)
         trend = params.get('trend') or arima_trend(order, seasonal_order)
-        ci_alpha = kwargs.get('ci_alpha', params.get('alpha', 0.05))
         
         exog_used = kwargs.get('exog_used')
         if exog_used is None:
@@ -408,45 +405,18 @@ class ARIMAMethod(ETSArimaMethod):
         pm = pred.predicted_mean
         f_vals = np.asarray(pm, dtype=float) * unit + level
         
-        ci = None
-        metadata: Optional[Dict[str, Any]] = None
-        _alpha = float(ci_alpha) if ci_alpha is not None else 0.05
-        try:
-            ci_df = pred.conf_int(alpha=_alpha)
-            ci_arr = np.asarray(ci_df) * unit + level
-            if ci_arr.ndim == 2 and ci_arr.shape[1] >= 2:
-                ci = (ci_arr[:, 0], ci_arr[:, 1])
-            else:
-                warning_text = "Confidence interval output did not include two numeric bounds."
-                metadata = _build_ci_diagnostics(
-                    provider=self.name,
-                    requested=True,
-                    available=False,
-                    status="unavailable",
-                    alpha=_alpha,
-                    warning=warning_text,
-                    interval_columns=list(getattr(ci_df, "columns", [])),
-                )
-                metadata["ci_warning"] = warning_text
-        except Exception as ex:
-            warning_text = f"Failed to compute confidence intervals: {ex}"
-            metadata = _build_ci_diagnostics(
-                provider=self.name,
-                requested=True,
-                available=False,
-                status="failed",
-                alpha=_alpha,
-                warning=warning_text,
-                error=str(ex),
-                error_type=type(ex).__name__,
-            )
-            metadata["ci_warning"] = warning_text
-            
+        bounds, metadata = None, {}
+        if kwargs.get("ci_alpha") is not None:
+            try:
+                bounds = tuple((np.asarray(pred.conf_int(alpha=kwargs["ci_alpha"])) * unit + level).T)
+            except Exception as exc:
+                metadata = {"ci_unavailable_reason": f"{self.name} could not compute a range: {exc}"}
+
         params_used = {"order": tuple(order), "seasonal_order": tuple(seasonal_order), "trend": str(trend)}
         if exog_u is not None:
             params_used["exog"] = {"n_features": int(exog_u.shape[1])}
             
-        return ForecastResult(forecast=f_vals, ci_values=ci, params_used=params_used, metadata=metadata)
+        return ForecastResult(forecast=f_vals, ci_values=bounds, params_used=params_used, metadata=metadata)
 
 @ForecastRegistry.register("sarima")
 class SARIMAMethod(ARIMAMethod):
@@ -461,7 +431,6 @@ class SARIMAMethod(ARIMAMethod):
         {"name": "Q", "type": "int", "description": "Seasonal MA order (default: 1 with a season)."},
         _SEASONALITY,
         _ARIMA_TREND,
-        {"name": "alpha", "type": "float", "description": "CI alpha (default: 0.05)."},
     ]
 
     @property

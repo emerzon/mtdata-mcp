@@ -42,20 +42,6 @@ def test_statsforecast_param_coercion_uses_shared_cli_rules():
     }
 
 
-def test_statsforecast_forecast_rejects_invalid_ci_alpha(monkeypatch):
-    fake_stats_mod = ModuleType("statsforecast")
-    fake_stats_mod.StatsForecast = object
-    monkeypatch.setitem(sys.modules, "statsforecast", fake_stats_mod)
-    monkeypatch.setattr(
-        common_mod,
-        "_create_training_dataframes",
-        lambda *args, **kwargs: (pd.DataFrame({"y": [1.0]}), None, None),
-    )
-
-    with pytest.raises(ValueError, match="ci_alpha must be between 0 and 1"):
-        _DummyStatsMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=1, seasonality=1, params={}, ci_alpha=1.0)
-
-
 def test_statsforecast_forecast_requires_unique_id_rows(monkeypatch):
     class FakeStatsForecast:
         def __init__(self, models, freq):
@@ -121,9 +107,7 @@ def test_statsforecast_forecast_records_ci_diagnostics_when_columns_missing(monk
     res = _DummyStatsMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=1, seasonality=1, params={}, ci_alpha=0.05)
 
     assert res.ci_values is None
-    assert res.metadata["diagnostics"]["ci"]["available"] is False
-    assert res.metadata["diagnostics"]["ci"]["status"] == "unavailable"
-    assert res.metadata["diagnostics"]["ci"]["level"] == 95
+    assert "did not return a usable range" in res.metadata["ci_unavailable_reason"]
 
 
 def test_generic_statsforecast_get_model_wraps_constructor_type_errors(monkeypatch):

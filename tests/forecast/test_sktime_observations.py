@@ -38,4 +38,4 @@ def test_sktime_disputed_interval_cannot_replace_a_valid_point_forecast(monkeypa
     result = _predict(monkeypatch, points, bounds)
     assert result.forecast.tolist() == [3, 4]
     assert result.ci_values is None
-    assert result.metadata["diagnostics"]["ci"]["available"] is False
+    assert "could not compute a range" in result.metadata["ci_unavailable_reason"]

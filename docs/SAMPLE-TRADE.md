@@ -68,7 +68,7 @@ Use **`confluence_levels`** when you want the pivot ladder ranked against data-d
 | Tool | Call | Why we used it |
 |------|------|----------------|
 | **`forecast_generate`** | `symbol=EURUSD`, `timeframe=H1`, `library=native`, `method=theta`, `horizon=12`, `quantity=price` | <ul><li>The **Theta** method is a fast baseline.</li><li>We ask for prices over the next 12 trading bars and compare the terminal forecast with the last observed price.</li></ul> |
-| **Result** | Illustrative forecast: first step = 1.17528, terminal step = 1.17543, last observed price = 1.1776. Native Theta supplies a point forecast here. | **Interpretation** <br>- The terminal forecast is **0.1843% below** the observed price: a bearish point estimate, even though the forecast steps slope slightly upward.<br>- Without a qualifying interval, this is an unconfirmed point estimate (`direction_actionable=false`, `signal_status=not_actionable`). Use `forecast_conformal_intervals` to examine calibrated bands. |
+| **Result** | Illustrative forecast: last observed price = 1.1776, terminal step = 1.17543 with a 90% range from 1.1718 to 1.1791. | **Interpretation** <br>- The terminal forecast is **0.1843% below** the observed price: a bearish point estimate.<br>- The last price is inside the range, so the forecast does not settle the direction (`direction_actionable=false`). See [How sure is a forecast?](forecast/UNCERTAINTY.md) |
 
 ---
 

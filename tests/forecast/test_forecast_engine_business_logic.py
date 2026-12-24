@@ -309,9 +309,7 @@ def test_preprocessing_helpers_and_output_format():
     assert "ci_requested" not in no_ci
     assert "ci_alpha_requested" not in no_ci
     assert "warnings" in no_ci
-    assert "ci_alpha=0.05" in no_ci["warnings"][0]
-    assert "confidence intervals are unavailable" in no_ci["warnings"][0]
-    assert "forecast_conformal_intervals" in no_ci["warnings"][0]
+    assert "has no range for this target" in no_ci["warnings"][0]
     assert no_ci["forecast_price"] == [101.0, 102.0]
     assert "forecast" not in no_ci
     assert "lower_price" not in no_ci
@@ -852,7 +850,7 @@ def test_forecast_engine_preserves_prefetched_denoised_base_column(monkeypatch):
     assert captured["last_value"] == float(df["close_dn"].iloc[-1])
 
 
-def test_forecast_engine_reconstructs_return_prices_from_prefetched_denoised_base(monkeypatch):
+def test_smoothed_returns_continue_from_the_traded_price(monkeypatch):
     captured = {}
 
     class CaptureForecaster:
@@ -894,7 +892,7 @@ def test_forecast_engine_reconstructs_return_prices_from_prefetched_denoised_bas
     assert out["success"] is True
     assert out["base_col"] == "__log_return"
     assert out["forecast_return"] == [0.0]
-    assert out["forecast_price"] == [float(df["close_dn"].iloc[-1])]
+    assert out["forecast_price"] == [float(df["close"].iloc[-1])]
     assert out["denoise_applied"] is True
     assert captured["series_name"] == "__log_return"
 
@@ -1171,59 +1169,13 @@ def test_forecast_engine_forwards_ci_alpha_in_params_and_kwargs(monkeypatch):
         method="naive",
         horizon=1,
         ci_alpha=0.1,
+        target_spec={"base": "close"},
         prefetched_df=_df(20),
     )
 
     assert out["success"] is True
     assert captured["params"]["ci_alpha"] == 0.1
     assert captured["kwargs"]["ci_alpha"] == 0.1
-
-
-def test_forecast_engine_warns_when_ci_requested_but_method_has_no_intervals(monkeypatch):
-    class NoCIForecaster:
-        def forecast(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
-            return ForecastResult(
-                forecast=np.array([1.0], dtype=float),
-                ci_values=None,
-                params_used={},
-                metadata={},
-            )
-
-    class FakeRegistry:
-        @staticmethod
-        def get(name):
-            return NoCIForecaster()
-
-    monkeypatch.setattr(fe, "TIMEFRAME_MAP", {"H1": 1})
-    monkeypatch.setattr(fe, "TIMEFRAME_SECONDS", {"H1": 3600})
-    monkeypatch.setattr(fe, "_get_available_methods", lambda: ("naive",))
-    monkeypatch.setattr(fe, "_parse_kv_or_json", lambda v: dict(v or {}))
-    monkeypatch.setattr(fe, "ForecastRegistry", FakeRegistry)
-    monkeypatch.setattr(fe, "get_symbol_info_cached", lambda symbol: None)
-
-    out = fe.forecast_engine(
-        symbol="EURUSD",
-        timeframe="H1",
-        method="naive",
-        horizon=1,
-        ci_alpha=0.1,
-        prefetched_df=_df(20),
-    )
-
-    assert out["success"] is True
-    assert out["ci_status"] == "unavailable"
-    assert out["ci_alpha"] == 0.1
-    assert out["ci_available"] is False
-    assert "ci_unavailable" not in out
-    assert "ci_requested" not in out
-    assert "ci_alpha_requested" not in out
-    assert "warnings" in out
-    assert "point forecast only" in out["warnings"][0].lower()
-    assert "ci_alpha=0.1" in out["warnings"][0]
-    assert "naive" in out["warnings"][0]
-    assert "forecast_conformal_intervals" in out["warnings"][0]
-    assert "lower_price" not in out
-    assert "upper_price" not in out
 
 
 def test_forecast_engine_inverts_price_target_transform_and_intervals(monkeypatch):
@@ -1268,17 +1220,8 @@ def test_forecast_engine_inverts_price_target_transform_and_intervals(monkeypatc
     assert out["upper_target"] == pytest.approx(np.log([107.0, 108.0]))
 
 
-def test_return_price_intervals_accumulate_variance_not_tail_paths():
-    point_returns = np.zeros(4)
-    point_prices = np.full(4, 100.0)
-
-    lower, upper = fe._reconstruct_price_intervals_from_target(
-        point_returns,
-        (np.full(4, -0.01), np.full(4, 0.01)),
-        point_prices,
-        np.array([100.0]),
-        {"transform": "log_return"},
-    )
+def test_the_errors_of_single_returns_partly_cancel_out_in_the_price():
+    lower, upper = fe._price_bounds_from_returns(np.zeros(4), (np.full(4, -0.01), np.full(4, 0.01)), np.full(4, 100.0))
 
     assert lower[-1] == pytest.approx(100.0 * np.exp(-0.02))
     assert upper[-1] == pytest.approx(100.0 * np.exp(0.02))

@@ -229,29 +229,6 @@ class StatsForecastMethod(ForecastMethod):
     def train_supports_progress(self) -> bool:
         return True
 
-    def forecast(
-        self,
-        series: pd.Series,
-        horizon: int,
-        seasonality: int,
-        params: Dict[str, Any],
-        exog_future: Optional[pd.DataFrame] = None,
-        **kwargs: Any,
-    ) -> ForecastResult:
-        ci_alpha = kwargs.get("ci_alpha", (params or {}).get("ci_alpha"))
-        if ci_alpha is not None:
-            alpha_val = float(ci_alpha)
-            if not 0.0 < alpha_val < 1.0:
-                raise ValueError("ci_alpha must be between 0 and 1")
-        return super().forecast(
-            series,
-            horizon,
-            seasonality,
-            params,
-            exog_future=exog_future,
-            **kwargs,
-        )
-
     def train(
         self,
         series: pd.Series,
@@ -338,14 +315,9 @@ class StatsForecastMethod(ForecastMethod):
             **kwargs,
         )
 
-        ci_alpha = kwargs.get('ci_alpha', p.get('ci_alpha'))
         level = None
-        alpha_val = None
-        if ci_alpha is not None:
-            alpha_val = float(ci_alpha)
-            if not 0.0 < alpha_val < 1.0:
-                raise ValueError("ci_alpha must be between 0 and 1")
-            coverage = (1.0 - alpha_val) * 100.0
+        if (alpha := kwargs.get("ci_alpha")) is not None:
+            coverage = (1.0 - alpha) * 100.0
             level = [int(coverage) if coverage.is_integer() else coverage]
 
         sf = model  # deserialized StatsForecast object
@@ -364,44 +336,18 @@ class StatsForecastMethod(ForecastMethod):
         point_column = _forecast_prediction_column(Yf, f"StatsForecast {self.name}")
         f_vals = edge_pad_to_length(Yf[point_column].to_numpy(), horizon)
 
-        ci_values = None
-        metadata: Dict[str, Any] = {}
+        ci_values, metadata = None, {}
         if level:
-            from ..common import build_ci_diagnostics as _build_ci_diagnostics
-            lev_val = level[0]
-            lo_col = f"{point_column}-lo-{lev_val}"
-            hi_col = f"{point_column}-hi-{lev_val}"
-            if lo_col in Yf and hi_col in Yf:
-                bounds = forecast_interval_paths((Yf[lo_col].to_numpy(), Yf[hi_col].to_numpy()), f_vals)
-                if bounds is not None:
-                    ci_values = (bounds[0], bounds[1])
-            if ci_values is not None:
-                metadata = _build_ci_diagnostics(
-                    provider=self.name, requested=True, available=True,
-                    status="available", alpha=float(alpha_val), level=lev_val,
-                )
-            else:
-                interval_columns = [str(col) for col in Yf.columns]
-                warning_text = (
-                    f"StatsForecast {self.name} did not return valid matching interval "
-                    f"columns for level {lev_val}; returning point forecast only."
-                )
-                logger.warning("%s Columns=%s", warning_text, interval_columns)
-                metadata = _build_ci_diagnostics(
-                    provider=self.name,
-                    requested=True,
-                    available=False,
-                    status="unavailable",
-                    alpha=float(alpha_val),
-                    level=lev_val,
-                    warning=warning_text,
-                    interval_columns=interval_columns,
-                )
+            columns = [f"{point_column}-{side}-{level[0]}" for side in ("lo", "hi")]
+            if set(columns) <= set(Yf):
+                ci_values = forecast_interval_paths(Yf[columns].to_numpy().T, f_vals)
+            if ci_values is None:
+                metadata = {"ci_unavailable_reason": f"{point_column} did not return a usable range for this series."}
 
         return ForecastResult(
             forecast=f_vals, ci_values=ci_values,
             params_used=_settings_used(sf, _coerce_params(p)),
-            metadata=metadata or None,
+            metadata=metadata,
         )
 
 @ForecastRegistry.register("statsforecast")

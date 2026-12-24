@@ -928,7 +928,7 @@ def test_trade_idea_compose_partial_failure_when_volatility_fails() -> None:
     assert idea["direction"] == "long"
 
 
-def test_trade_idea_forced_direction_uses_point_forecast_generate(monkeypatch) -> None:
+def test_trade_idea_forced_direction_needs_no_backtest(monkeypatch) -> None:
     generate_requests: list[Any] = []
 
     def fake_call_tool(tool, **kwargs):
@@ -957,7 +957,7 @@ def test_trade_idea_forced_direction_uses_point_forecast_generate(monkeypatch) -
     )
 
     assert len(generate_requests) == 1
-    assert generate_requests[0].effective_ci_alpha is None
+    assert generate_requests[0].effective_ci_alpha == 0.1
     assert idea["direction"] == "long"
     assert idea["direction_basis"] == "requested"
     assert idea["gates"]["alignment"] == {

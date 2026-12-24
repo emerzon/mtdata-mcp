@@ -93,44 +93,6 @@ def edge_pad_to_length(values: np.ndarray, length: int) -> np.ndarray:
     return vals.ravel()
 
 
-def build_ci_diagnostics(
-    *,
-    provider: str,
-    requested: bool,
-    available: bool,
-    status: str,
-    alpha: Optional[float] = None,
-    coverage: Optional[float] = None,
-    level: Optional[float] = None,
-    warning: Optional[str] = None,
-    error: Optional[str] = None,
-    error_type: Optional[str] = None,
-    interval_columns: Optional[List[Any]] = None,
-) -> Dict[str, Any]:
-    """Build standardized CI diagnostics metadata for forecast method results."""
-    ci_diag: Dict[str, Any] = {
-        "provider": str(provider),
-        "requested": bool(requested),
-        "available": bool(available),
-        "status": str(status),
-    }
-    if alpha is not None:
-        ci_diag["alpha"] = float(alpha)
-    if coverage is not None:
-        ci_diag["coverage"] = float(coverage)
-    if level is not None:
-        ci_diag["level"] = float(level)
-    if warning:
-        ci_diag["warning"] = str(warning)
-    if error:
-        ci_diag["error"] = str(error)
-    if error_type:
-        ci_diag["error_type"] = str(error_type)
-    if interval_columns is not None:
-        ci_diag["interval_columns"] = [str(col) for col in interval_columns]
-    return {"diagnostics": {"ci": ci_diag}}
-
-
 def log_returns_from_prices(prices: np.ndarray, eps: float = math.ulp(0.0)) -> np.ndarray:
     """Compute consecutive log returns, flooring positive prices only by explicit request."""
     arr = np.asarray(prices, dtype=float).ravel()

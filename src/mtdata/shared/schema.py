@@ -261,7 +261,7 @@ PARAM_HINTS = {
     "params": "Method parameters as JSON or k=v pairs. Examples: --params alpha=0.3,beta=0.1 or --params '{\"alpha\":0.3,\"beta\":0.1}'.",
     "params_per_method": "Per-method params map (e.g. {method: {k: v}}).",
     "as_of": "Inclusive reference cutoff; a date-only value includes that full trading day.",
-    "ci_alpha": "Interval alpha = 1 - nominal coverage; 0.05 requests 95% bands.",
+    "ci_alpha": "Chance of ending outside the range: 0.1 gives a 90% range.",
     "features": (
         "Feature spec as JSON or k=v pairs. Examples: "
         "--features future_covariates=hour or --features "
@@ -438,7 +438,7 @@ PARAM_HINTS = {
     "older_than_days": "Model age threshold in days for cleanup.",
     "available_only": "Only return methods currently available in this environment.",
     "show_unavailable": "Include unavailable methods/models and their requirement notes.",
-    "supports_ci": "Filter to methods that support confidence intervals.",
+    "supports_ci": "Only methods with a range of their own, which custom targets need. Price ranges work with every method.",
     "supports_training": "Filter to methods that support background training.",
     "seed": "Random seed for reproducibility.",
     "trade_threshold": "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",

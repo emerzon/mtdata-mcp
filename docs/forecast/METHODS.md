@@ -135,15 +135,15 @@ Both methods assume no trend, so the forecast is the last price. What they add i
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `mc_gbm` | `mu=0`, `sigma=measured` | Random walk (geometric Brownian motion). `mu` is the trend and `sigma` the volatility that you assume, both as log change per bar |
+| `mc_gbm` | `mu=0`, `sigma` | Random walk (geometric Brownian motion). `mu` is the trend and `sigma` the volatility that you assume, both as log change per bar. Without `sigma`, the range comes from recent volatility |
 | `hmm_mc` | `n_states=2`, `n_sims=10000`, `seed=42` | Simulated paths that switch between calm and wild market phases, found by a hidden Markov model |
 
 ```bash
 # What if EURUSD kept rising by 0.01% per hour, with moves of about 0.1%?
-mtdata-cli forecast_generate EURUSD --timeframe H1 --method mc_gbm --params "mu=0.0001,sigma=0.001" --ci-alpha 0.1
+mtdata-cli forecast_generate EURUSD --timeframe H1 --method mc_gbm --params "mu=0.0001,sigma=0.001"
 
 # Is the market calm or wild now, and how far may it move?
-mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc --ci-alpha 0.1
+mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc
 ```
 
 - `mc_gbm` uses exact formulas instead of random paths. Continuing the past trend made
@@ -247,6 +247,6 @@ mtdata-cli forecast_list_methods --library statsforecast --limit 100 --json  # f
 - [FORECAST.md](../FORECAST.md) — Concepts, workflow, reproducibility, and libraries
 - [TUNING.md](TUNING.md) — Find better settings with `forecast_tune_optuna` and `forecast_optimize_hints`
 - [BACKTESTING.md](BACKTESTING.md) — Rolling backtests and metric selection
-- [UNCERTAINTY.md](UNCERTAINTY.md) — Confidence and conformal intervals
+- [UNCERTAINTY.md](UNCERTAINTY.md) — The range around a forecast
 
 StatsForecast aliases and library discovery expose the selected installed constructor's parameters, including required values such as SES `alpha`. Missing required parameters fail before fitting. `NaNModel` is excluded because it is a diagnostic placeholder; `SklearnModel` is excluded because it requires a Python estimator object. Use the supported `mlforecast` models for regressor forecasting.

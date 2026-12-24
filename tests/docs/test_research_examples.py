@@ -152,27 +152,18 @@ def test_worked_sample_converts_return_volatility_and_barriers_to_pips():
     assert displayed_pips == [round(value, 1) for value in expected_pips]
 
 
-def test_worked_forecast_direction_uses_observed_price_not_path_slope():
-    from mtdata.forecast.use_cases.compact import (
-        _forecast_vs_last_price,
-        _gate_forecast_direction,
-    )
+def test_worked_forecast_with_the_last_price_in_its_range_has_no_direction():
+    from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
     text = _read("docs/SAMPLE-TRADE.md")
-    payload = {
-        "last_price": _sample_number(text, "last observed price"),
-        "forecast_price": [
-            _sample_number(text, "first step"),
-            _sample_number(text, "terminal step"),
-        ],
-    }
-    context = _forecast_vs_last_price(payload)
-    assert context is not None
-    context["direction_interval_basis"] = "not_available"
-    _gate_forecast_direction(payload, context)
+    last, end = _sample_number(text, "last observed price"), _sample_number(text, "terminal step")
+    lower, upper = map(float, re.search(r"90% range from (\d\.\d+) to (\d\.\d+)", text).groups())
+    payload = _annotate_forecast_generate_quality({
+        "last_price": last, "forecast_price": [last, end], "ci_status": "available", "ci_alpha": 0.1,
+        "lower_price": [last, lower], "upper_price": [last, upper],
+    })
+    context = payload["forecast_vs_last_price"]
     assert context["point_estimate_direction"] == "bearish"
     assert context["direction_actionable"] is False
-    assert payload["signal_status"] == "not_actionable"
     assert f"{abs(context['horizon_delta_pct']):.4f}% below" in text
     assert "direction_actionable=false" in text
-    assert "signal_status=not_actionable" in text

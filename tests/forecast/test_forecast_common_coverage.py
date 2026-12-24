@@ -19,7 +19,6 @@ from mtdata.forecast.common import (
     _create_training_dataframes,
     _extract_forecast_values,
     _normalize_weights,
-    build_ci_diagnostics,
     edge_pad_to_length,
     fetch_history,
     log_returns_from_prices,
@@ -44,22 +43,6 @@ from mtdata.forecast.forecast_preprocessing import (
 from mtdata.utils.time import _format_time_minimal
 
 RS = np.random.RandomState(42)
-
-
-# ===================================================================
-# 0. build_ci_diagnostics
-# ===================================================================
-class TestBuildCiDiagnostics:
-    def test_preserves_explicit_empty_interval_columns(self):
-        result = build_ci_diagnostics(
-            provider="statsforecast",
-            requested=True,
-            available=False,
-            status="missing",
-            interval_columns=[],
-        )
-
-        assert result["diagnostics"]["ci"]["interval_columns"] == []
 
 
 # ===================================================================

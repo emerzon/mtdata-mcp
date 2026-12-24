@@ -123,6 +123,9 @@ def _normalize_methods_value(value: Any) -> Any:
     return value
 
 
+DEFAULT_CI_ALPHA = 0.1
+
+
 def forecast_ci_alpha(value: Any) -> Optional[float]:
     """Normalize the engine's point-only sentinels before invoking an adapter."""
     if value is None:
@@ -163,7 +166,9 @@ class _PublicForecastRequest(BaseModel):
 
     @field_validator("ci_alpha", mode="before", check_fields=False)
     @classmethod
-    def _validate_ci_alpha(cls, value: Any) -> float:
+    def _validate_ci_alpha(cls, value: Any) -> Optional[float]:
+        if value is None:
+            return None
         alpha = finite_real(value)
         if alpha is None:
             raise ValueError("ci_alpha must be a finite number.")
@@ -301,14 +306,11 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     start: Optional[str] = None
     end: Optional[str] = None
     params: Optional[Dict[str, Any]] = None
-    ci_alpha: float = Field(
-        0.0,
-        ge=0.0,
-        le=0.5,
+    ci_alpha: Optional[Annotated[float, Field(ge=0.0, le=0.5)]] = Field(
+        None,
         description=(
-            "Interval tail probability; confidence is 1 - ci_alpha. Defaults "
-            "to 0 (point forecast); pass 0.05 to request a 95% interval from "
-            "methods that support native intervals."
+            "Chance that a price ends outside the range: 0.1, the default, gives a 90% range, "
+            "and 0 turns it off. A custom target gets a range only if you set this."
         ),
     )
     quantity: Literal["price", "return", "volatility"] = Field(
@@ -390,7 +392,10 @@ class ForecastGenerateRequest(_PublicForecastRequest):
 
     @property
     def effective_ci_alpha(self) -> Optional[float]:
-        return None if self.ci_alpha == 0.0 else float(self.ci_alpha)
+        """The range to ask the engine for. Not every method has one for custom targets."""
+        if self.ci_alpha is None:
+            return None if self.target_spec or self.quantity == "volatility" else DEFAULT_CI_ALPHA
+        return float(self.ci_alpha) or None
 
 
 class _RollingWindowForecastRequest(_PublicForecastRequest):
