@@ -19,17 +19,13 @@ from mtdata.patterns.classic_impl.utils import (
     _fit_line_robust,
     _is_converging,
     _level_close,
-    _paa,
-    _template_hs_variants,
     _tol_abs_from_close,
-    _znorm,
 )
 from mtdata.patterns.common import (
     compute_atr_sma,
     compute_pivot_thresholds,
     fallback_local_extrema,
 )
-from mtdata.utils.dtw import dtw_distance
 
 
 class TestLevelClose:
@@ -142,75 +138,6 @@ class TestFitLineRobust:
 
         assert len(thresholds) == 2
         assert thresholds[0] == pytest.approx(thresholds[1])
-
-
-class TestZnorm:
-    def test_standard(self):
-        a = np.array([10.0, 20.0, 30.0])
-        z = _znorm(a)
-        assert abs(z.mean()) < 1e-6
-        assert abs(z.std() - 1.0) < 1e-6
-
-    def test_empty(self):
-        z = _znorm(np.array([]))
-        assert z.size == 0
-
-    def test_constant(self):
-        z = _znorm(np.array([5.0, 5.0, 5.0]))
-        assert np.allclose(z, 0.0)
-
-
-class TestPaa:
-    def test_identity(self):
-        a = np.array([1.0, 2.0, 3.0, 4.0])
-        result = _paa(a, 4)
-        assert np.allclose(result, a)
-
-    def test_downsample(self):
-        a = np.array([1.0, 2.0, 3.0, 4.0])
-        result = _paa(a, 2)
-        assert len(result) == 2
-        assert abs(result[0] - 1.5) < 0.5
-        assert abs(result[1] - 3.5) < 0.5
-
-    def test_empty(self):
-        result = _paa(np.array([]), 5)
-        assert result.size == 0
-
-
-class TestDtwDistance:
-    def test_identical(self):
-        a = np.array([1.0, 2.0, 3.0])
-        d = dtw_distance(a, a)
-        assert d == 0.0
-
-    def test_different(self):
-        a = np.array([0.0, 0.0, 0.0])
-        b = np.array([1.0, 1.0, 1.0])
-        d = dtw_distance(a, b)
-        assert d > 0.0
-
-class TestTemplateHsVariants:
-    def test_length(self):
-        variants = _template_hs_variants(80)
-        assert len(variants) >= 1
-        for t in variants:
-            assert len(t) == 80
-
-    def test_min_length(self):
-        variants = _template_hs_variants(5)
-        for t in variants:
-            assert len(t) == 20  # min is 20
-
-    def test_inverse(self):
-        t = _template_hs_variants(80, inverse=False)[0]
-        ti = _template_hs_variants(80, inverse=True)[0]
-        # Inverted should be negated (after z-norm, they should be opposite)
-        assert np.corrcoef(t, ti)[0, 1] < -0.9
-
-    def test_znormed(self):
-        for t in _template_hs_variants(80):
-            assert abs(t.mean()) < 1e-6
 
 
 class TestComputeAtr:

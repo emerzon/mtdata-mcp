@@ -160,9 +160,6 @@ class ClassicDetectorConfig:
     ransac_residual_scale: float = 2.5  # multiplier for baseline residual scale
     ransac_min_samples: int = 2
     ransac_max_trials: int = 50
-    use_dtw_check: bool = True  # optional DTW shape confirmation for select patterns
-    dtw_paa_len: int = 80  # PAA downsampling length for DTW
-    dtw_max_dist: float = 0.6  # acceptance threshold after z-norm
     # Volume confirmation
     use_volume_confirmation: bool = True
     volume_confirm_lookback_bars: int = 20

@@ -124,54 +124,6 @@ def _fit_line_robust(x: np.ndarray, y: np.ndarray, cfg: ClassicDetectorConfig) -
         return _fit_line(x, y)
 
 
-def _znorm(a: np.ndarray) -> np.ndarray:
-    a = np.asarray(a, dtype=float)
-    if a.size == 0:
-        return a
-    mu = float(np.mean(a))
-    sd = float(np.std(a))
-    if not np.isfinite(sd) or sd <= 1e-12:
-        return np.zeros_like(a, dtype=float)
-    return (a - mu) / sd
-
-
-def _paa(a: np.ndarray, m: int) -> np.ndarray:
-    a = np.asarray(a, dtype=float)
-    n = a.size
-    if n == 0 or m <= 0:
-        return np.asarray([], dtype=float)
-    if n == m:
-        return a.copy()
-    idx = np.linspace(0, n, num=m + 1, dtype=float)
-    starts = idx[:-1].astype(int)
-    ends = idx[1:].astype(int)
-    ends = np.maximum(ends, starts + 1)
-    ends = np.minimum(ends, n)
-    prefix = np.concatenate(([0.0], np.cumsum(a, dtype=float)))
-    sums = prefix[ends] - prefix[starts]
-    counts = np.maximum(1, ends - starts)
-    return sums / counts
-
-
-def _template_hs_variants(L: int, inverse: bool = False) -> Tuple[np.ndarray, ...]:
-    L = max(20, int(L))
-    x = np.linspace(0, 1, L)
-    variants = (
-        ((0.25, 0.7, 0.01), (0.50, 1.0, 0.008), (0.75, 0.7, 0.01)),
-        ((0.23, 0.65, 0.012), (0.50, 1.0, 0.010), (0.77, 0.72, 0.012)),
-        ((0.28, 0.72, 0.014), (0.52, 1.0, 0.010), (0.74, 0.66, 0.014)),
-    )
-    out: List[np.ndarray] = []
-    for peaks in variants:
-        y = 0.0 * x
-        for center, height, variance in peaks:
-            y += float(height) * np.exp(-((x - float(center)) ** 2) / max(1e-6, float(variance)))
-        if inverse:
-            y = -y
-        out.append(_znorm(y))
-    return tuple(out)
-
-
 def _detect_pivots_close(
     close: np.ndarray,
     cfg: ClassicDetectorConfig,

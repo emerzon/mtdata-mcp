@@ -52,7 +52,7 @@ def test_core_forecast_import_does_not_touch_runtime_forecast_modules(monkeypatc
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def test_bootstrap_tools_does_not_import_torch_or_tslearn_for_non_pattern_commands():
+def test_bootstrap_tools_does_not_import_torch():
     root = Path(__file__).resolve().parents[2]
     src = root / "src"
     script = textwrap.dedent(
@@ -63,7 +63,7 @@ def test_bootstrap_tools_does_not_import_torch_or_tslearn_for_non_pattern_comman
         sys.path.insert(0, {str(src)!r})
         sys.path.insert(0, {str(root)!r})
 
-        blocked_prefixes = ("torch", "tslearn")
+        blocked_prefixes = ("torch",)
         original_import = builtins.__import__
 
         def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):

@@ -2,7 +2,6 @@ from typing import List, Optional
 
 import numpy as np
 
-from ...utils.dtw import dtw_distance
 from ..common import PatternResultBase
 from ..common import interval_overlap_ratio as _interval_overlap_ratio
 from .config import ClassicDetectorConfig, ClassicPatternResult
@@ -14,12 +13,9 @@ from .utils import (
     _fit_line,
     _level_close,
     _neckline_break_lookahead,
-    _paa,
     _result,
     _stable_r2,
-    _template_hs_variants,
     _tol_abs_from_close,
-    _znorm,
 )
 
 # A rounding turn must be broad, which separates a saucer from a V that happens
@@ -118,13 +114,6 @@ def _neckline_quality_score(
     if int(point_count) <= 2:
         return float(neck_penalty)
     return float(0.5 * neck_penalty + 0.5 * max(0.0, min(1.0, float(r2))))
-
-
-def _normalized_dtw_distance(a: np.ndarray, b: np.ndarray) -> float:
-    """Return RMS-scaled DTW so thresholds do not depend on PAA length."""
-    raw = float(dtw_distance(a, b))
-    width = max(1, int(np.asarray(a).size), int(np.asarray(b).size))
-    return float(raw / np.sqrt(float(width)))
 
 
 def _formation_neckline(
@@ -422,25 +411,6 @@ def detect_head_shoulders(  # noqa: C901
         base_conf = 0.25 * sym_conf + 0.35 * sh_sim_conf + 0.2 * neck_quality + 0.2 * prom_conf
         if broke:
             base_conf = min(1.0, base_conf + 0.1)
-
-        if getattr(cfg, 'use_dtw_check', False):
-            seg_start = max(0, int(lsh))
-            seg_end = int(rsh)
-            seg = c[seg_start: seg_end + 1].astype(float)
-            seg_n = _znorm(_paa(seg, int(getattr(cfg, 'dtw_paa_len', 80))))
-            dist = min(
-                _normalized_dtw_distance(seg_n, tpl)
-                for tpl in _template_hs_variants(len(seg_n), inverse=not regular)
-            )
-            maxd = float(getattr(cfg, 'dtw_max_dist', 0.6))
-            if not np.isfinite(dist):
-                dist = maxd * 10.0
-            if dist > (2.0 * maxd):
-                return
-            if dist > maxd:
-                base_conf *= 0.7
-            else:
-                base_conf = min(1.0, base_conf + 0.1)
 
         # The fitted neckline is a line, but the measured-move helper downstream
         # needs a level. Evaluate it at the bar that matters: the breakout if

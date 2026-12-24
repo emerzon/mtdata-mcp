@@ -712,25 +712,19 @@ def test_select_classic_engines_uses_registry(monkeypatch):
 
 def test_apply_config_to_obj_coerces_bool_strings():
     cfg = ClassicDetectorConfig()
-    assert cfg.use_robust_fit is True
 
-    _apply_config_to_obj(cfg, {"use_robust_fit": "false", "use_dtw_check": "0"})
-    assert cfg.use_robust_fit is False
-    assert cfg.use_dtw_check is False
-
-    _apply_config_to_obj(cfg, {"use_robust_fit": "true", "use_dtw_check": "yes"})
-    assert cfg.use_robust_fit is True
-    assert cfg.use_dtw_check is True
+    for text, value in (("true", True), ("0", False), ("yes", True), ("false", False)):
+        assert _apply_config_to_obj(cfg, {"scan_historical": text}) == []
+        assert cfg.scan_historical is value
 
 
 def test_apply_config_to_obj_rejects_invalid_bool_strings():
     cfg = ClassicDetectorConfig()
-    original = cfg.use_robust_fit
 
-    invalid = _apply_config_to_obj(cfg, {"use_robust_fit": "maybe"})
+    invalid = _apply_config_to_obj(cfg, {"scan_historical": "maybe"})
 
-    assert cfg.use_robust_fit is original
-    assert invalid == ["use_robust_fit"]
+    assert cfg.scan_historical is False
+    assert invalid == ["scan_historical"]
 
 
 def test_apply_config_to_obj_rejects_invalid_type_coercion():

@@ -269,7 +269,7 @@ class TestHeadShouldersReview:
     @pytest.mark.parametrize("right_shoulder", [95.0, 96.0, 97.5])
     def test_shoulders_a_few_percent_apart_are_accepted(self, right_shoulder):
         close, peaks, troughs = self._hs_series(right_shoulder)
-        cfg = ClassicDetectorConfig(use_dtw_check=False, use_robust_fit=False)
+        cfg = ClassicDetectorConfig(use_robust_fit=False)
         found = detect_head_shoulders(
             close, peaks, troughs, np.arange(close.size, dtype=float), cfg
         )
@@ -277,7 +277,7 @@ class TestHeadShouldersReview:
 
     def test_grossly_mismatched_shoulders_are_still_rejected(self):
         close, peaks, troughs = self._hs_series(78.0)
-        cfg = ClassicDetectorConfig(use_dtw_check=False, use_robust_fit=False)
+        cfg = ClassicDetectorConfig(use_robust_fit=False)
         found = detect_head_shoulders(
             close, peaks, troughs, np.arange(close.size, dtype=float), cfg
         )
@@ -285,7 +285,7 @@ class TestHeadShouldersReview:
 
     def test_a_scalar_neckline_is_emitted_for_the_measured_move(self):
         close, peaks, troughs = self._hs_series(95.0)
-        cfg = ClassicDetectorConfig(use_dtw_check=False, use_robust_fit=False)
+        cfg = ClassicDetectorConfig(use_robust_fit=False)
         found = detect_head_shoulders(
             close, peaks, troughs, np.arange(close.size, dtype=float), cfg
         )
