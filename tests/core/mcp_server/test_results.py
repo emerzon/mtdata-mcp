@@ -72,8 +72,8 @@ def test_numbers_and_booleans_of_numpy_stay_what_they_are(monkeypatch):
     assert (answer["success"], answer["open"], answer["count"], answer["rates"]) == (True, False, 5, [0, 1, 2])
 
 
-def test_a_refused_live_order_is_a_failure(terminal, monkeypatch):
-    monkeypatch.setattr(trade_guardrails_config, "trading_enabled", False)
+def test_a_refused_live_order_is_a_failure(terminal):
+    trade_guardrails_config.trading_enabled = False  # conftest puts it back.
 
     result = call("trade_place", **ORDER, dry_run=False)
 

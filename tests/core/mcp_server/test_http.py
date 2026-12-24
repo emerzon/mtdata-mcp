@@ -111,11 +111,11 @@ def test_clients_that_vanish_are_forgotten(monkeypatch):
     async def vanish() -> tuple[int, int]:
         app = http_app(mcp, load_mcp_runtime_settings())
         async with running(app):
-            async with http_session(app, "streamable-http", "/mcp") as client:
+            async with http_session(app, "streamable-http", "/mcp", says_goodbye=False) as client:
                 await client.send_ping()
                 before = len(mcp.session_manager._server_instances)
-                await asyncio.sleep(0.5)
-                return before, len(mcp.session_manager._server_instances)
+            await asyncio.sleep(0.5)
+            return before, len(mcp.session_manager._server_instances)
 
     assert asyncio.run(vanish()) == (1, 0)
 

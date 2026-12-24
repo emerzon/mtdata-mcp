@@ -68,7 +68,9 @@ async def running(app: Any) -> AsyncIterator[None]:
 
 
 @asynccontextmanager
-async def http_session(app: Any, transport: str, path: str, token: Optional[str] = None) -> AsyncIterator[ClientSession]:
+async def http_session(
+    app: Any, transport: str, path: str, token: Optional[str] = None, *, says_goodbye: bool = True,
+) -> AsyncIterator[ClientSession]:
     """Connect a client that does not follow redirects, as some do not for the requests that carry messages."""
     def new_client(**options: Any) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=InProcess(app), **options)
@@ -76,7 +78,7 @@ async def http_session(app: Any, transport: str, path: str, token: Optional[str]
     url, headers = f"http://127.0.0.1:8000{path}", {"Authorization": f"Bearer {token}"} if token else {}
     connection = (
         sse_client(url, headers, httpx_client_factory=new_client) if transport == "sse"
-        else streamable_http_client(url, http_client=new_client(headers=headers))
+        else streamable_http_client(url, http_client=new_client(headers=headers), terminate_on_close=says_goodbye)
     )
     async with connection as (read, write, *_), ClientSession(read, write) as client:
         await client.initialize()
