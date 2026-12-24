@@ -1479,6 +1479,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                     "again.",
                 )
                 out["order_sent"] = False
+                logger.warning("operation=%s request_id=%s %s", operation, out["request_id"], exc)
             except Exception as exc:
                 out = _error_answer(exc, "tool_execution_error", operation)
                 log_transport_exception(

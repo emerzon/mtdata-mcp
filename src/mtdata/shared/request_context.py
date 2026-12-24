@@ -54,8 +54,8 @@ def called_by_mcp_client() -> bool:
 def confirm_first_order() -> None:
     """Call this right before a request goes to the broker. It raises if the client may have given up.
 
-    Only the first request of a call can be held back. Later ones set the stop of a position that is open already,
-    or close it.
+    Only the first request of a call can be held back. Later ones repeat one that the broker refused, set the stop of
+    a position that is open already, or close it.
     """
     call = _CLIENT_CALL.get()
     if call is None or call.reached_broker:

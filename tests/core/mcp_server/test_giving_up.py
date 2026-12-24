@@ -57,7 +57,7 @@ def fill(terminal, *, protected=True):
 
 
 @pytest.mark.parametrize("give_up", ["cancel", "close the session"])
-def test_an_order_that_waits_for_the_terminal_is_not_sent(terminal, slow_quote, give_up):
+def test_an_order_that_waits_for_the_terminal_is_not_sent(terminal, slow_quote, caplog, give_up):
     """The client was told that the request was cancelled, and the order went out as soon as the terminal was free."""
     asked, release = slow_quote
 
@@ -76,6 +76,7 @@ def test_an_order_that_waits_for_the_terminal_is_not_sent(terminal, slow_quote, 
 
     asyncio.run(user_presses_stop())
     assert terminal.sent == []
+    assert "The client cancelled the call before anything was sent to the broker." in caplog.text
 
     fill(terminal)
     again = text_of(call("trade_place", **ORDER, idempotency_key=give_up))
@@ -83,18 +84,25 @@ def test_an_order_that_waits_for_the_terminal_is_not_sent(terminal, slow_quote, 
     assert len(terminal.sent) == 1
 
 
-def test_a_late_order_is_not_sent_and_its_key_stays_free(terminal, monkeypatch):
+@pytest.mark.parametrize("name, arguments, requests", [
+    ("trade_place", {**ORDER, "order_type": "BUY_LIMIT", "price": 1.065}, 1),
+    ("trade_modify", {"ticket": 70_001, "stop_loss": 1.05, "dry_run": False}, 1),
+    ("trade_close", {"ticket": 70_001, "dry_run": False}, 1),
+    ("trade_close", {"close_all": True, "confirm_close_all": True, "dry_run": False}, 2),
+])
+def test_a_late_request_is_not_sent_and_its_key_stays_free(terminal, monkeypatch, name, arguments, requests):
     """Not every client says that it has given up. The Python client does not."""
+    key = f"late {name} {len(arguments)}"
     with monkeypatch.context() as patch:
         patch.setattr(request_context, "ORDER_WAIT_LIMIT_SECONDS", 0.0)
-        late = call("trade_place", **ORDER, idempotency_key="late")
+        late = call(name, **arguments, idempotency_key=key)
 
+    assert late.isError
     assert "error_code: cancelled_before_send" in text_of(late) and "order_sent: false" in text_of(late)
     assert terminal.sent == []
 
-    fill(terminal)
-    assert "order_sent: true" in text_of(call("trade_place", **ORDER, idempotency_key="late"))
-    assert len(terminal.sent) == 1
+    assert "order_sent: true" in text_of(call(name, **arguments, idempotency_key=key))
+    assert len(terminal.sent) == requests
 
 
 def test_a_filled_position_gets_its_stop_although_the_client_has_given_up(terminal, monkeypatch, caplog):
