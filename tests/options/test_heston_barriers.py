@@ -1,10 +1,12 @@
 """Barrier options under Heston's model, priced by the real QuantLib and compared with prices from elsewhere."""
 
+from math import exp
+
 import pytest
 
 from mtdata.forecast.quantlib_tools import price_barrier_option_quantlib
 
-from ._formulas import barrier_price, curvature, slope
+from ._formulas import barrier_price, curvature, heston_price, slope
 
 ql = pytest.importorskip("QuantLib")
 
@@ -71,6 +73,18 @@ def test_parameters_that_the_grid_cannot_handle_are_refused(params, barrier_type
     assert "price" not in result
 
 
+@pytest.mark.parametrize("params, contract", [
+    # Right at the strike and wrong at the barrier: the grid says 8.63, and a simulation 9.72.
+    ((0.247, 0.5, 0.15, 2.6, -0.4), {"strike": 83.0, "barrier": 112.0, "barrier_type": "up_out"}),
+    # A knock-in is as wrong as the knock-out from which it is calculated, though it costs four times as much.
+    ((0.217, 0.7, 0.177, 2.51, -0.1), {"strike": 90.0, "barrier": 106.0, "barrier_type": "up_in"}),
+])
+def test_the_grid_is_checked_at_both_levels_and_against_the_knock_out(params, contract):
+    result = _price(params, **contract)
+
+    assert result.get("error_code") == "heston_parameters_outside_engine_range", result
+
+
 @pytest.mark.parametrize("contract", [
     {"option_type": "call", "barrier_type": "down_out", "barrier": 46.7, "strike": 115.6},
     {"option_type": "put", "barrier_type": "up_out", "barrier": 126.3, "strike": 88.5},
@@ -90,6 +104,15 @@ def test_a_knocked_in_option_has_the_published_price_of_the_plain_one():
 
     assert result["price"] == pytest.approx(5.785155450, abs=1e-7)
     assert result["option_status"] == "knocked_in"
+
+
+def test_a_plain_option_is_right_for_wild_parameters_too():
+    params = dict(zip(("v0", "kappa", "theta", "sigma", "rho"), (0.0064, 6.9, 0.0053, 3.0, -0.73)))
+    result = _price(params.values(), strike=100.36, barrier=90.0, barrier_type="down_in", barrier_already_hit=True)
+
+    # The usual integration of QuantLib gives 0.2433.
+    exact = heston_price(100.0 * exp(0.02 * 30 / 365), 100.36, 30 / 365, params, side="call", rate=0.02)
+    assert result["price"] == pytest.approx(exact, abs=1e-4)
 
 
 def test_a_knocked_in_option_has_the_greeks_of_the_plain_one():
