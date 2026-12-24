@@ -328,8 +328,9 @@ emitted. Generic compact collections omit a redundant root `count`; the row
 array or TOON header already carries that size. Dedicated Web UI routes may
 retain `count` in their route-specific DTO.
 Tools that accept a one-based `page` input convert it to the zero-based
-`pagination.offset` value. If a tool pages this way, as `calendar` and the results
-of `screener` do, ask for the next `page` instead of `next_offset`.
+`pagination.offset` value. If a tool pages this way, as `calendar`, the results of
+`screener`, and the provider pages of `news` do, ask for the next `page` instead of
+`next_offset`.
 
 `trade_get_open`, `trade_get_pending`, and `trade_history` continue with a cursor
 only; `offset` counts the rows of earlier pages. For `trade_history` the default

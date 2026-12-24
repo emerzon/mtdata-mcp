@@ -186,9 +186,9 @@ an empty list. `retryable=true` means that at least one of the failures may pass
 ### Time filters on raw pages
 
 With `--view ticker` and `--view market`, a time filter looks at the page of the
-provider that you asked for, not at all of its headlines. `count` and
-`pagination.returned` say how many rows are left, and `items` can be empty while
-a later page still has matches. `offset`, `limit` and `has_more` keep counting
+provider that you asked for, not at all of its headlines. `pagination.returned`
+says how many rows are left, and `items` can be empty while a later page
+(`--page 2`) still has matches. `offset`, `limit` and `has_more` keep counting
 the unfiltered pages (`pagination.scope=provider_page`), whose numbers are in
 `provider_total` and `provider_returned`. How many rows match in total is not
 known (`null`).

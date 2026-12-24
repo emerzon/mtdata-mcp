@@ -200,7 +200,7 @@ falling back to current data.
 External sources do not use MT5 server time and are normalized separately:
 
 - Finviz publish times and calendars use their provider/US-market context.
-- News relative filters use the client timezone; results carry publication times.
+- The time filters of `news` are in UTC, whatever `CLIENT_TZ` is; results carry publication times.
 - Options expirations and quotes follow the selected provider's convention.
 
 Compare sources using UTC absolute instants, and retain the `timezone` or source
