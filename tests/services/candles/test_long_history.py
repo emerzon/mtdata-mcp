@@ -61,14 +61,18 @@ def test_a_period_that_starts_on_a_weekend_begins_when_the_market_opens(market, 
 
 
 def test_a_page_can_need_several_reads(market, monkeypatch):
-    """The stock is traded for 6.5 of 24 hours, so 300 bars of five minutes take 5 days."""
-    monkeypatch.setattr("mtdata.services.data_service.candles.MAX_HISTORY_BARS", 400)
-    monkeypatch.setattr("mtdata.utils.mt5.MAX_BARS_PER_READ", 500)
+    """The stock is traded for 6.5 of 24 hours, so 300 bars of five minutes take 4 days."""
     market = market()
     market.load("TSLA.NAS", "M5", 60)
+    request = {"start": "2026-11-30", "indicators": "obv,mfi(14)"}
+    at_once = market.ask("TSLA.NAS", "M5", **request)
+    monkeypatch.setattr("mtdata.services.data_service.candles.MAX_HISTORY_BARS", 400)
+    monkeypatch.setattr("mtdata.utils.mt5.MAX_BARS_PER_READ", 500)
+    market.reads.clear()
 
-    answer = market.ask("TSLA.NAS", "M5", start="2026-11-30")
+    answer = market.ask("TSLA.NAS", "M5", **request)
 
+    assert answer["data"] == at_once["data"]
     assert len(answer["data"]) == 300
     assert (times(answer)[0], times(answer)[-1]) == ("2026-11-30T14:30Z", "2026-12-03T19:55Z")
     assert max(bars for _, bars in market.reads) < 300
