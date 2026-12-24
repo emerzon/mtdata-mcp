@@ -167,6 +167,8 @@ def _end_with_program() -> None:
 
 def _run_worker(spec: TrainingSpec, task_id: str, store_root: str, outbox: Any, log_path: str) -> None:
     """What the process of a worker does. Every message changes the job; one with a status ends it."""
+    # Ctrl+C reaches all processes of a console, but is meant for the program, which stops its workers itself.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     _end_with_program()
     _write_output_to(log_path)
     try:

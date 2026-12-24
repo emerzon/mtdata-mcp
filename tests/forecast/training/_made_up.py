@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import signal
 import sys
 import time
 from typing import Any
@@ -34,6 +35,7 @@ class MadeUp(ForecastMethod):
         {"name": "seconds", "type": "float", "description": "How long the training takes."},
         {"name": "error", "type": "str", "description": "What the training fails with."},
         {"name": "exit_code", "type": "int", "description": "Ends the worker without a word."},
+        {"name": "interrupted", "type": "bool", "description": "Whether somebody presses Ctrl+C meanwhile."},
         {"name": "seasonality", "type": "int", "description": "Bars after which the pattern repeats."},
     ]
     name = "made_up"
@@ -45,6 +47,8 @@ class MadeUp(ForecastMethod):
     def train(self, series, horizon, seasonality, params, **kwargs: Any) -> TrainResult:
         os.write(1, b"printed by a C library\n")
         print("\u2713 printed by Python")  # the usual code page of Windows does not have this character
+        if params.get("interrupted"):
+            signal.raise_signal(signal.SIGINT)
         time.sleep(float(params.get("seconds", 0)))
         if "exit_code" in params:
             print("a last word", file=sys.stderr)

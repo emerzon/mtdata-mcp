@@ -78,6 +78,12 @@ def test_training_that_takes_too_long_is_stopped(manager, monkeypatch):
     )
 
 
+def test_ctrl_c_in_the_console_does_not_reach_a_training(manager):
+    """Windows sends it to all processes of a console, and the shell uses it to stop waiting."""
+    job = manager.wait_for_status(manager.submit(training(interrupted=True))[0], timeout_seconds=WORKER_SECONDS)
+    assert (job.status, job.error) == ("completed", None)
+
+
 def test_same_model_is_trained_once_at_a_time(manager, held):
     first = manager.submit(training(seconds=1))
     assert manager.submit(training(seconds=1)) == (first[0], False)
