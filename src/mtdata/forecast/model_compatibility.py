@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
-from .requests import MAX_FORECAST_HORIZON
-
 _FINGERPRINT_VERSION = 1
 _WINDOW_FIELDS = ("lookback", "as_of", "start", "end")
 
@@ -94,25 +92,3 @@ def fingerprint_mismatches(
         name: {"stored": old.get(name), "requested": new.get(name)}
         for name in sorted({*old, *new}) if old.get(name) != new.get(name)
     }
-
-
-def describe_request_compatibility(metadata: Mapping[str, Any]) -> Dict[str, Any]:
-    """Classify whether listing metadata can construct a valid reuse request."""
-    fingerprint = metadata.get("compatibility_fingerprint")
-    request = metadata.get("reuse_request")
-    if not isinstance(fingerprint, Mapping) or not isinstance(request, Mapping):
-        return {
-            "status": "unknown",
-            "reason": "compatibility_metadata_missing",
-        }
-    try:
-        horizon = int(request.get("horizon"))
-    except (TypeError, ValueError):
-        return {"status": "unusable", "reason": "invalid_horizon"}
-    if not 1 <= horizon <= MAX_FORECAST_HORIZON:
-        return {
-            "status": "unusable",
-            "reason": "horizon_out_of_supported_range",
-            "supported_horizon": {"minimum": 1, "maximum": MAX_FORECAST_HORIZON},
-        }
-    return {"status": "ready"}

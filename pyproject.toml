@@ -49,6 +49,8 @@ dependencies = [
     "packaging>=24.0",
     # Tells whether the program that owns a training still runs.
     "psutil>=7.0",
+    # Keeps programs from changing the same stored model at the same time.
+    "filelock>=3.24",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

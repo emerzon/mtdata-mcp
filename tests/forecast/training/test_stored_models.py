@@ -1,6 +1,7 @@
 """When a forecast uses a stored model, and what it says if it cannot."""
 
-import json
+import os
+import time
 from unittest.mock import Mock
 
 import pandas as pd
@@ -9,6 +10,8 @@ import pytest
 from mtdata.forecast import forecast_engine, forecast_preprocessing, interface
 from mtdata.utils.time import format_epoch_utc
 from tests.forecast.training._made_up import HOUR, MadeUp
+
+pytestmark = pytest.mark.usefixtures("quick_training")
 
 
 @pytest.fixture
@@ -118,10 +121,8 @@ def test_method_that_is_not_trained_refuses_settings_for_training(forecast, sett
 
 def test_expired_model_is_not_called_missing(forecast, store):
     model_id = forecast()["model_info"]["model_id"]
-    path = store.root / model_id / "metadata.json"
-    metadata = json.loads(path.read_text())
-    metadata["last_used"] -= 8 * 86400
-    path.write_text(json.dumps(metadata))
+    then = time.time() - 8 * 86400
+    os.utime(store.root / model_id / "metadata.json", (then, then))
     answer = forecast(model_id=model_id)
     assert answer["error"].startswith(f"The stored model '{model_id}' has expired. It was last used on ")
     assert "7 days without use" in answer["error"]
@@ -131,11 +132,12 @@ def test_expired_model_is_not_called_missing(forecast, store):
 
 def test_reason_of_a_failed_prediction_reaches_the_user(forecast, store, monkeypatch, caplog):
     model = store.get(forecast()["model_info"]["model_id"])
+    last_used = store.describe_model(model)["last_used"]
     monkeypatch.setattr(MadeUp, "predict_with_model", Mock(side_effect=RuntimeError("numba cache is damaged")))
     assert "RuntimeError: numba cache is damaged" in forecast(model_cache="require_existing")["error"]
     assert f"Stored model {model.model_id} cannot be used" in caplog.text
     # The failure does not count as a use, which would keep the model longer.
-    assert store.describe_model(model)["last_used"] == store.describe_model(model)["created_at"]
+    assert store.describe_model(model)["last_used"] == last_used
 
 
 def test_model_of_another_library_version_is_trained_again(forecast, monkeypatch):

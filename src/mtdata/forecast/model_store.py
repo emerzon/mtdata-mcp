@@ -1,39 +1,11 @@
-"""Persistent store for trained forecast model artifacts.
+"""Trained models on disk.
 
-Provides a thread-safe, TTL-aware store that persists trained models to
-disk so that subsequent prediction requests can reuse them without
-retraining.
+One folder per model: ``{root}/{method}/{symbol_timeframe}/{hash of the settings}/`` with ``model.bin``, the
+bytes that the method made of the model, and ``metadata.json``. The change time of ``metadata.json`` is the
+time of the last use. A model that nobody has used for ``MTDATA_MODEL_TTL_DAYS`` expires.
 
-Configuration:
-    - ``MTDATA_MODEL_STORE``: root directory (default ``~/.mtdata/models``).
-    - ``MTDATA_MODEL_TTL_DAYS``: idle expiry in days since last use (default 7).
-
-Directory layout::
-
-    {root}/{method}/{data_scope}/{params_hash}/
-        model.bin          # method-serialized artifact bytes
-        metadata.json      # TrainedModelHandle + training metrics
-
-Serialization is **method-owned**: the store persists opaque bytes
-produced by ``ForecastMethod.serialize_artifact()`` and delegates
-deserialization to ``ForecastMethod.deserialize_artifact()``.
-
-Writes are **atomic**: data is written to a temp file then renamed
-via ``os.replace`` to avoid partial artifacts on crash.
-
-Usage::
-
-    from mtdata.forecast.model_store import model_store
-
-    handle = model_store.save(
-        method="nhits",
-        data_scope="EURUSD_H1",
-        params_hash="abc123",
-        artifact_bytes=trained_bytes,
-        metadata={"epochs": 100, "final_loss": 0.02},
-    )
-
-    raw = model_store.load_bytes(handle.model_id)
+All programs share the folder ``MTDATA_MODEL_STORE``. One lock for all of it keeps the two files of a model
+together; everything done under it takes milliseconds.
 """
 
 from __future__ import annotations
@@ -44,12 +16,13 @@ import logging
 import math
 import os
 import shutil
-import threading
 import time
-from contextlib import contextmanager
+from contextlib import suppress
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote
+
+from filelock import FileLock
 
 from ..bootstrap.env import get_float_env
 from ..utils.atomic_io import atomic_write_bytes, atomic_write_text
@@ -59,16 +32,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".mtdata", "models")
 _DEFAULT_TTL_DAYS = 7.0
-_MODEL_STORE_METADATA_VERSION = 1
-_MODEL_STORE_COMPATIBILITY_VERSION = 1
-_STORE_METADATA_SOURCE_KEY = "_store_metadata_source"
-_STORE_METADATA_ACTUAL_METADATA_VERSION_KEY = "_actual_metadata_version"
-_STORE_METADATA_ACTUAL_COMPATIBILITY_VERSION_KEY = "_actual_compatibility_version"
-_STORE_METADATA_INTERNAL_KEYS = frozenset({
-    _STORE_METADATA_SOURCE_KEY,
-    _STORE_METADATA_ACTUAL_METADATA_VERSION_KEY,
-    _STORE_METADATA_ACTUAL_COMPATIBILITY_VERSION_KEY,
-})
+_DAY = 86400.0
 
 
 def _env_root() -> str:
@@ -77,79 +41,11 @@ def _env_root() -> str:
 
 def _env_ttl_seconds() -> float:
     days = get_float_env("MTDATA_MODEL_TTL_DAYS", _DEFAULT_TTL_DAYS)
-    return max(0.0, days * 86400.0)
-
-
-def sanitize_store_metadata(store_metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Return the public subset of store metadata for API payloads."""
-    return {
-        key: value
-        for key, value in dict(store_metadata or {}).items()
-        if key not in _STORE_METADATA_INTERNAL_KEYS
-    }
-
-
-def describe_store_metadata_compatibility(
-    store_metadata: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Classify store metadata compatibility without blocking model reuse."""
-    payload = dict(store_metadata or {})
-    expected = {
-        "metadata_version": _MODEL_STORE_METADATA_VERSION,
-        "compatibility_version": _MODEL_STORE_COMPATIBILITY_VERSION,
-    }
-    actual = {
-        "metadata_version": payload.get(
-            _STORE_METADATA_ACTUAL_METADATA_VERSION_KEY,
-            payload.get("metadata_version"),
-        ),
-        "compatibility_version": payload.get(
-            _STORE_METADATA_ACTUAL_COMPATIBILITY_VERSION_KEY,
-            payload.get("compatibility_version"),
-        ),
-    }
-    warnings: List[str] = []
-    source = payload.get(_STORE_METADATA_SOURCE_KEY, "persisted")
-
-    if source == "legacy_backfill":
-        warnings.append(
-            "Artifact predates persisted store_metadata; compatibility values were "
-            "inferred so the model remains readable.",
-        )
-    else:
-        if actual["metadata_version"] is None:
-            warnings.append(
-                f"store_metadata.metadata_version is missing; expected "
-                f"{expected['metadata_version']}.",
-            )
-        elif actual["metadata_version"] != expected["metadata_version"]:
-            warnings.append(
-                f"store_metadata.metadata_version={actual['metadata_version']} differs "
-                f"from expected {expected['metadata_version']}.",
-            )
-
-        if actual["compatibility_version"] is None:
-            warnings.append(
-                "store_metadata.compatibility_version is missing; expected "
-                f"{expected['compatibility_version']}.",
-            )
-        elif actual["compatibility_version"] != expected["compatibility_version"]:
-            warnings.append(
-                "store_metadata.compatibility_version="
-                f"{actual['compatibility_version']} differs from expected "
-                f"{expected['compatibility_version']}.",
-            )
-
-    return {
-        "status": "warning" if warnings else "ok",
-        "warnings": warnings,
-        "expected": expected,
-        "actual": actual,
-    }
+    return max(0.0, days * _DAY)
 
 
 class ModelStore:
-    """Thread-safe persistent store for trained model artifacts."""
+    """Keeps trained models for all programs of this user."""
 
     def __init__(
         self,
@@ -158,7 +54,8 @@ class ModelStore:
     ) -> None:
         self._root = Path(root) if root else Path(_env_root())
         self._ttl = ttl_seconds if ttl_seconds is not None else _env_ttl_seconds()
-        self._lock = threading.RLock()
+        # Works between threads as well, and a program that ends releases it.
+        self._lock = FileLock(self._root / ".lock", timeout=60, poll_interval=0.01)
 
     @property
     def root(self) -> Path:
@@ -248,99 +145,34 @@ class ModelStore:
         artifact_bytes: bytes,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> TrainedModelHandle:
-        """Persist method-serialized artifact bytes and return a handle.
-
-        Writes are atomic (temp file + ``os.replace``).
-        """
+        """Store a model, in place of an older one with the same identity."""
         model_dir = self._model_dir(method, data_scope, params_hash)
-        model_id = self.model_id(method, data_scope, params_hash)
-
-        with self._model_dir_lock(model_dir, blocking=True):
-            with self._lock:
-                model_dir.mkdir(parents=True, exist_ok=True)
-
-                # Atomic write: artifact
-                artifact_path = model_dir / "model.bin"
-                atomic_write_bytes(artifact_path, artifact_bytes)
-
-                # Build handle
-                now = time.time()
-                store_metadata = self._build_store_metadata(created_at=now, last_used=now)
-                handle = TrainedModelHandle(
-                    model_id=model_id,
-                    method=method,
-                    data_scope=data_scope,
-                    params_hash=params_hash,
-                    created_at=now,
-                    metadata=dict(metadata or {}),
-                    store_metadata=store_metadata,
-                )
-
-                # Atomic write: metadata (includes last_used)
-                meta_dict: Dict[str, Any] = {
-                    "model_id": handle.model_id,
-                    "method": handle.method,
-                    "data_scope": handle.data_scope,
-                    "params_hash": handle.params_hash,
-                    "created_at": handle.created_at,
-                    "last_used": now,
-                    "metadata": handle.metadata,
-                    "store_metadata": handle.store_metadata,
-                    "artifact_sha256": hashlib.sha256(artifact_bytes).hexdigest(),
-                }
-                meta_path = model_dir / "metadata.json"
-                atomic_write_text(
-                    meta_path, json.dumps(meta_dict, indent=2, default=str),
-                )
-
-        logger.debug("Saved model %s to %s", model_id, model_dir)
-        return handle
-
-    def load_bytes(self, model_id: str) -> bytes:
-        """Load raw artifact bytes by *model_id*.
-
-        Loading opaque bytes does not renew the model TTL. Call ``mark_used``
-        only after method-owned deserialization and prediction succeed.
-        Raises ``FileNotFoundError`` if the model does not exist.
-        """
-        try:
-            model_dir = self._model_dir_from_id(model_id)
-        except ValueError as exc:
-            raise FileNotFoundError(f"Invalid model_id format: {model_id}") from exc
-        artifact_path = model_dir / "model.bin"
-
+        now = time.time()
+        handle = TrainedModelHandle(
+            model_id=self.model_id(method, data_scope, params_hash),
+            method=method,
+            data_scope=data_scope,
+            params_hash=params_hash,
+            created_at=now,
+            metadata=dict(metadata or {}),
+            last_used=now,
+        )
+        record = {
+            "model_id": handle.model_id,
+            "method": method,
+            "data_scope": data_scope,
+            "params_hash": params_hash,
+            "created_at": now,
+            "metadata": handle.metadata,
+            "artifact_sha256": hashlib.sha256(artifact_bytes).hexdigest(),
+        }
         with self._lock:
-            if not artifact_path.is_file():
-                raise FileNotFoundError(f"No model artifact at {artifact_path}")
-
-            data = artifact_path.read_bytes()
-            metadata = self._read_raw_meta(model_dir)
-            expected_digest = (
-                str(metadata.get("artifact_sha256") or "")
-                if isinstance(metadata, dict)
-                else ""
-            )
-            actual_digest = hashlib.sha256(data).hexdigest()
-            if not expected_digest or expected_digest != actual_digest:
-                raise FileNotFoundError(
-                    f"Model record {model_id} is incomplete or contains an "
-                    "artifact/metadata generation mismatch."
-                )
-        return data
-
-    def mark_used(self, model_id: str) -> bool:
-        """Renew idle TTL after an artifact has been used successfully."""
-        try:
-            model_dir = self._model_dir_from_id(model_id)
-            with self._model_dir_lock(model_dir, blocking=True):
-                with self._lock:
-                    if not (model_dir / "model.bin").is_file():
-                        return False
-                    self._touch_last_used(model_dir)
-            return True
-        except Exception as exc:
-            logger.debug("Failed to mark model %s as used: %s", model_id, exc)
-            return False
+            model_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(model_dir / "model.bin", artifact_bytes)
+            atomic_write_text(model_dir / "metadata.json", json.dumps(record, indent=2, default=str))
+        logger.debug("Saved model %s to %s", handle.model_id, model_dir)
+        self.cleanup_daily()
+        return handle
 
     def get(self, model_id: str, *, include_expired: bool = False) -> Optional[TrainedModelHandle]:
         """Look up a stored model by its ID. An expired one counts as missing unless asked for."""
@@ -348,22 +180,38 @@ class ModelStore:
             model_dir = self._model_dir_from_id(model_id)
         except ValueError:
             return None
+        if not model_dir.is_dir():
+            return None
         with self._lock:
-            return self._read_handle(model_dir, skip_expiry=include_expired)
+            handle = self._read_handle(model_dir)
+        return None if handle is None or (self.has_expired(handle) and not include_expired) else handle
 
-    def find(
-        self,
-        method: str,
-        data_scope: str,
-        params_hash: str,
-    ) -> Optional[TrainedModelHandle]:
-        """Look up a trained model handle.
+    def load_bytes(self, model_id: str) -> bytes:
+        """The bytes of a model. Raises ``FileNotFoundError`` if it is missing or incomplete.
 
-        Returns ``None`` if not found or expired (based on ``last_used``).
+        Loading is not using: call ``mark_used`` after a forecast with the model has succeeded.
         """
-        model_dir = self._model_dir(method, data_scope, params_hash)
+        try:
+            model_dir = self._model_dir_from_id(model_id)
+        except ValueError as exc:
+            raise FileNotFoundError(f"Invalid model_id format: {model_id}") from exc
+        if not model_dir.is_dir():
+            raise FileNotFoundError(f"There is no stored model '{model_id}'.")
         with self._lock:
-            return self._read_handle(model_dir)
+            data = (model_dir / "model.bin").read_bytes()
+            record = self._read_record(model_dir) or {}
+        # A program may have ended between writing the one file and the other.
+        if record.get("artifact_sha256") != hashlib.sha256(data).hexdigest():
+            raise FileNotFoundError(f"The stored model '{model_id}' is incomplete.")
+        return data
+
+    def mark_used(self, model_id: str) -> None:
+        """Let the time until a model expires start again."""
+        with suppress(OSError, ValueError):
+            os.utime(self._model_dir_from_id(model_id) / "metadata.json")
+
+    def has_expired(self, handle: TrainedModelHandle) -> bool:
+        return self._ttl > 0 and time.time() - handle.last_used > self._ttl
 
     def list_models(
         self,
@@ -371,429 +219,146 @@ class ModelStore:
         *,
         include_expired: bool = False,
     ) -> List[TrainedModelHandle]:
-        """List usable model handles, optionally including expired artifacts."""
-        handles: List[TrainedModelHandle] = []
+        """Stored models by their ID, without the expired ones unless asked for."""
+        if not self._root.is_dir():
+            return []
         with self._lock:
-            if not self._root.is_dir():
-                return handles
-
-            for method_dir in sorted(self._root.iterdir()):
-                if not method_dir.is_dir():
-                    continue
-                if method_dir.name.startswith("."):
-                    continue
-                if method and method_dir.name != method:
-                    continue
-                for scope_dir in sorted(method_dir.iterdir()):
-                    if not scope_dir.is_dir():
-                        continue
-                    if scope_dir.name.startswith("."):
-                        continue
-                    for hash_dir in sorted(scope_dir.iterdir()):
-                        if not hash_dir.is_dir():
-                            continue
-                        if hash_dir.name.startswith("."):
-                            continue
-                        handle = self._read_handle(
-                            hash_dir,
-                            skip_expiry=include_expired,
-                        )
-                        if handle is not None:
-                            handles.append(handle)
-            return handles
+            handles = [self._read_handle(path) for path in self._model_dirs() if method in (None, path.parts[-3])]
+        return [handle for handle in handles if handle and (include_expired or not self.has_expired(handle))]
 
     def delete(
         self, model_id: str, *, expected_usage: Optional[tuple[float, float]] = None,
     ) -> bool:
-        """Delete a model, optionally only if creation and usage clocks still match."""
+        """Delete a model, optionally only if its times of creation and last use are still the same."""
         try:
             model_dir = self._model_dir_from_id(model_id)
         except ValueError:
             return False
-        with self._model_dir_lock(model_dir, blocking=True):
-            with self._lock:
-                if expected_usage is not None:
-                    meta = self._read_raw_meta(model_dir)
-                    if not meta or meta.get("model_id") != model_id:
-                        return False
-                    try:
-                        if self._usage_times(meta) != expected_usage:
-                            return False
-                    except ValueError:
-                        return False
-                return self._remove_dir(model_dir)
+        if not model_dir.is_dir():
+            return False
+        with self._lock:
+            if expected_usage is not None:
+                handle = self._read_handle(model_dir)
+                if handle is None or (handle.created_at, handle.last_used) != expected_usage:
+                    return False
+            return self._remove(model_dir)
+
+    def model_path(self, handle: TrainedModelHandle) -> Path:
+        """The file with the bytes of a model."""
+        return self._model_dir_from_id(handle.model_id) / "model.bin"
 
     def describe_model(self, handle: TrainedModelHandle, *, include_size: bool = True) -> Dict[str, Any]:
-        """Return operational metadata for a stored model handle."""
-        model_dir = self._model_dir(handle.method, handle.data_scope, handle.params_hash)
+        """Ages and size of a stored model. Raises ``FileNotFoundError`` if it is gone."""
+        model_dir = self._model_dir_from_id(handle.model_id)
+        if not (model_dir / "model.bin").is_file() or not (model_dir / "metadata.json").is_file():
+            raise FileNotFoundError(f"There is no stored model '{handle.model_id}'.")
         with self._lock:
-            if not (model_dir / "model.bin").is_file() or not (model_dir / "metadata.json").is_file():
-                raise FileNotFoundError(f"Incomplete or missing model {handle.model_id}")
-            meta = self._read_raw_meta(model_dir)
-            if not meta:
-                raise ValueError(f"Unreadable model metadata for {handle.model_id}")
-            created_at, last_used = self._usage_times(meta)
-            size_bytes = 0
-            file_count = 0
-            if include_size and model_dir.is_dir():
-                for path in model_dir.rglob("*"):
-                    if not path.is_file():
-                        continue
-                    try:
-                        size_bytes += int(path.stat().st_size)
-                        file_count += 1
-                    except OSError:
-                        continue
+            handle = self._read_handle(model_dir)
+            sizes = [path.stat().st_size for path in model_dir.iterdir()] if include_size else []
+        if handle is None:
+            raise ValueError("The metadata of the model cannot be read.")
         now = time.time()
-        ttl = float(self._ttl)
-        expires_in_seconds: Optional[float] = None
-        expired = False
-        if ttl > 0:
-            expires_in_seconds = ttl - max(0.0, now - last_used)
-            expired = expires_in_seconds < 0
+        idle = max(0.0, now - handle.last_used)
         return {
             "model_dir": str(model_dir),
-            "created_at": created_at,
-            "last_used": last_used,
-            "age_seconds": max(0.0, now - created_at),
-            "idle_seconds": max(0.0, now - last_used),
-            "ttl_seconds": ttl,
-            "expires_in_seconds": expires_in_seconds,
-            "expired": expired,
-            **({"size_bytes": size_bytes, "file_count": file_count} if include_size else {}),
+            "created_at": handle.created_at,
+            "last_used": handle.last_used,
+            "age_seconds": max(0.0, now - handle.created_at),
+            "idle_seconds": idle,
+            "ttl_seconds": self._ttl,
+            "expires_in_seconds": self._ttl - idle if self._ttl > 0 else None,
+            "expired": self.has_expired(handle),
+            **({"size_bytes": sum(sizes), "file_count": len(sizes)} if include_size else {}),
         }
 
     def cleanup_expired(self) -> int:
-        """Remove all models that have exceeded the TTL. Returns count removed."""
-        self._sweep_deleted()
-        now = time.time()
+        """Remove expired models, and what ended programs have left behind. Returns the number of models."""
+        if not self._root.is_dir():
+            return 0
         removed = 0
-        if self._ttl > 0:
-            for handle in self.list_models(include_expired=True):
-                model_dir = self._model_dir(handle.method, handle.data_scope, handle.params_hash)
-                meta = self._read_raw_meta(model_dir)
-                try:
-                    _, last_used = self._usage_times(meta)
-                except ValueError:
-                    continue
-                if (now - last_used) <= self._ttl:
-                    continue
-                with self._model_dir_lock(model_dir, blocking=False) as locked:
-                    if not locked:
-                        logger.debug(
-                            "Skipping cleanup for %s while another process is saving it",
-                            handle.model_id,
-                        )
-                        continue
-                    with self._lock:
-                        meta = self._read_raw_meta(model_dir)
-                        try:
-                            _, locked_last_used = self._usage_times(meta)
-                        except ValueError:
-                            continue
-                        if (time.time() - locked_last_used) <= self._ttl:
-                            continue
-                        if self._remove_dir(model_dir):
-                            removed += 1
-        removed += self._cleanup_expired_orphans()
+        with self._lock:
+            (self._root / ".cleaned").touch()
+            for model_dir in self._model_dirs():
+                handle = self._read_handle(model_dir)
+                # Without metadata, a program ended while it was saving. Unreadable metadata may still be repaired.
+                incomplete = not (model_dir / "metadata.json").exists()
+                if incomplete or (handle and self.has_expired(handle)):
+                    removed += self._remove(model_dir)
+            for log in self._root.glob(".task-diagnostics/*.log"):
+                with suppress(OSError):
+                    if time.time() - log.stat().st_mtime > _DAY:
+                        log.unlink()
+            for of_older_versions in (".locks", ".deleted"):
+                shutil.rmtree(self._root / of_older_versions, ignore_errors=True)
+            for folder in (*self._root.glob("[!.]*/*"), *self._root.glob("[!.]*")):
+                with suppress(OSError):
+                    folder.rmdir()  # only if it is empty
         return removed
+
+    def cleanup_daily(self) -> None:
+        """Clean up unless a program has done so in the last 24 hours."""
+        try:
+            with suppress(FileNotFoundError):
+                if time.time() - (self._root / ".cleaned").stat().st_mtime < _DAY:
+                    return
+            self.cleanup_expired()
+        except OSError:
+            logger.warning("The model store could not be cleaned up.", exc_info=True)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _cleanup_expired_orphans(self) -> int:
-        """Remove artifacts without a metadata file; unreadable is not absent."""
-        def metadata_absent(path: Path) -> bool:
-            try:
-                path.stat()
-            except FileNotFoundError:
-                return True
-            except OSError:
-                return False
-            return False
+    def _model_dirs(self) -> List[Path]:
+        return sorted(path for path in self._root.glob("[!.]*/*/*") if path.is_dir())
 
-        if not self._root.is_dir():
-            return 0
-        removed = 0
-        for method_dir in list(self._root.iterdir()):
-            if not method_dir.is_dir() or method_dir.name.startswith("."):
-                continue
-            for scope_dir in list(method_dir.iterdir()):
-                if not scope_dir.is_dir() or scope_dir.name.startswith("."):
-                    continue
-                for model_dir in list(scope_dir.iterdir()):
-                    if not model_dir.is_dir() or model_dir.name.startswith("."):
-                        continue
-                    artifact_path = model_dir / "model.bin"
-                    meta_path = model_dir / "metadata.json"
-                    if not artifact_path.is_file() or not metadata_absent(meta_path):
-                        continue
-                    with self._model_dir_lock(model_dir, blocking=False) as locked:
-                        if not locked:
-                            continue
-                        with self._lock:
-                            if not metadata_absent(meta_path):
-                                continue
-                            if not artifact_path.is_file():
-                                continue
-                            if self._remove_dir(model_dir):
-                                removed += 1
-        return removed
-
-    def _read_handle(
-        self, model_dir: Path, *, skip_expiry: bool = False,
-    ) -> Optional[TrainedModelHandle]:
-        meta = self._read_raw_meta(model_dir)
-        if not meta or not (model_dir / "model.bin").is_file():
+    def _read_handle(self, model_dir: Path) -> Optional[TrainedModelHandle]:
+        record = self._read_record(model_dir)
+        if record is None or not (model_dir / "model.bin").is_file():
             return None
-
-        try:
-            created_at, last_used = self._usage_times(meta)
-        except ValueError:
+        created_at, metadata = record.get("created_at"), record.get("metadata") or {}
+        if isinstance(created_at, bool) or not isinstance(created_at, (int, float)) or not isinstance(metadata, dict):
             return None
-        if meta.get("metadata") is not None and not isinstance(meta["metadata"], dict):
+        if not 0 <= created_at < math.inf:
             return None
-
-        if not skip_expiry and self._ttl > 0 and (time.time() - last_used) > self._ttl:
-            return None
-
         return TrainedModelHandle(
-            model_id=meta.get("model_id", ""),
-            method=meta.get("method", model_dir.parent.parent.name if model_dir.parent.parent else ""),
-            data_scope=meta.get("data_scope", ""),
-            params_hash=meta.get("params_hash", model_dir.name),
+            model_id="/".join(model_dir.parts[-3:]),
+            method=str(record.get("method") or model_dir.parts[-3]),
+            data_scope=str(record.get("data_scope") or ""),
+            params_hash=model_dir.name,
             created_at=created_at,
-            metadata=dict(meta.get("metadata", {}) or {}),
-            store_metadata=self._build_store_metadata(
-                created_at=created_at,
-                last_used=last_used,
-                store_metadata=meta.get("store_metadata"),
-                include_diagnostics=True,
-            ),
+            metadata=metadata,
+            last_used=(model_dir / "metadata.json").stat().st_mtime,
         )
 
     @staticmethod
-    def _coerce_timestamp(value: Any, fallback: float) -> float:
+    def _read_record(model_dir: Path) -> Optional[Dict[str, Any]]:
+        path = model_dir / "metadata.json"
         try:
-            return float(value)
-        except (TypeError, ValueError):
-            return fallback
-
-    @staticmethod
-    def _usage_times(meta: Optional[Dict[str, Any]]) -> tuple[float, float]:
-        """Only legacy records with no usage field can fall back to creation."""
-        if not meta:
-            raise ValueError("Missing model timestamps")
-        store_metadata = meta.get("store_metadata")
-        created = meta.get("created_at")
-        fallback = store_metadata.get("last_used", created) if isinstance(store_metadata, dict) else created
-        used = meta.get("last_used", fallback)
-        if isinstance(created, bool) or isinstance(used, bool):
-            raise ValueError("Invalid model timestamps")
-        try:
-            times = float(created), float(used)
-        except (TypeError, OverflowError) as exc:
-            raise ValueError("Invalid model timestamps") from exc
-        if not all(0 <= stamp < math.inf for stamp in times):
-            raise ValueError("Invalid model timestamps")
-        return times
-
-    @staticmethod
-    def _build_store_metadata(
-        *,
-        created_at: float,
-        last_used: Optional[float] = None,
-        store_metadata: Optional[Dict[str, Any]] = None,
-        include_diagnostics: bool = False,
-    ) -> Dict[str, Any]:
-        raw_store_metadata = store_metadata if isinstance(store_metadata, dict) else None
-        payload = dict(raw_store_metadata or {})
-        payload.setdefault("metadata_version", _MODEL_STORE_METADATA_VERSION)
-        payload.setdefault("compatibility_version", _MODEL_STORE_COMPATIBILITY_VERSION)
-        payload["last_used"] = ModelStore._coerce_timestamp(
-            last_used if last_used is not None else payload.get("last_used"),
-            created_at,
-        )
-        if include_diagnostics:
-            payload[_STORE_METADATA_SOURCE_KEY] = (
-                "persisted" if raw_store_metadata is not None else "legacy_backfill"
-            )
-            payload[_STORE_METADATA_ACTUAL_METADATA_VERSION_KEY] = (
-                raw_store_metadata.get("metadata_version")
-                if raw_store_metadata is not None
-                else None
-            )
-            payload[_STORE_METADATA_ACTUAL_COMPATIBILITY_VERSION_KEY] = (
-                raw_store_metadata.get("compatibility_version")
-                if raw_store_metadata is not None
-                else None
-            )
-        return payload
-
-    @staticmethod
-    def _read_raw_meta(model_dir: Path) -> Optional[Dict[str, Any]]:
-        meta_path = model_dir / "metadata.json"
-        if not meta_path.is_file():
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(record, dict):
+                raise ValueError("Expected a model metadata object")
+            return record
+        except FileNotFoundError:
             return None
-        try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-                if not isinstance(meta, dict):
-                    raise ValueError("Expected a model metadata object")
-                return meta
         except Exception as exc:
             logger.warning(
                 "Corrupt or unreadable model metadata at %s: %s: %s; the model is "
                 "not visible to the store until the metadata is repaired.",
-                meta_path,
+                path,
                 type(exc).__name__,
                 exc,
             )
             return None
 
-    def _touch_last_used(self, model_dir: Path) -> None:
-        """Update ``last_used`` in metadata.json without rewriting the artifact."""
-        meta = self._read_raw_meta(model_dir)
-        if meta is None:
-            raise FileNotFoundError(f"No readable model metadata at {model_dir}")
-        now = time.time()
-        meta["last_used"] = now
-        created_at = self._coerce_timestamp(meta.get("created_at"), now)
-        meta["store_metadata"] = self._build_store_metadata(
-            created_at=created_at,
-            last_used=now,
-            store_metadata=meta.get("store_metadata"),
-        )
-        meta_path = model_dir / "metadata.json"
-        atomic_write_text(meta_path, json.dumps(meta, indent=2, default=str))
-
-    def _lock_root(self) -> Path:
-        return self._resolve_within_root(self._root / ".locks")
-
-    def _deleted_root(self) -> Path:
-        return self._resolve_within_root(self._root / ".deleted")
-
-    def _sweep_deleted(self) -> int:
-        """Retry physical removal of model directories staged as tombstones."""
-        deleted_root = self._deleted_root()
-        if not deleted_root.is_dir():
-            return 0
-        removed = 0
-        for tombstone in list(deleted_root.iterdir()):
-            try:
-                if tombstone.is_dir():
-                    shutil.rmtree(tombstone)
-                else:
-                    tombstone.unlink()
-                removed += 1
-            except FileNotFoundError:
-                continue
-            except Exception as exc:
-                logger.warning(
-                    "Failed to remove staged model tombstone %s: %s",
-                    tombstone,
-                    exc,
-                )
-        return removed
-
-    def _lock_path_for_model_dir(self, model_dir: Path) -> Path:
-        safe_model_dir = self._resolve_within_root(model_dir)
-        root = self._root.resolve()
-
-        def _strip_extended_prefix(value: Path) -> Path:
-            text = str(value)
-            if text.startswith("\\\\?\\"):
-                text = text[4:]
-            return Path(text)
-
-        # Windows may resolve one side with the \\?\ extended prefix and the
-        # other without; normalize before relative_to() so concurrent saves do
-        # not spuriously fail path containment checks.
-        relative = _strip_extended_prefix(safe_model_dir).relative_to(
-            _strip_extended_prefix(root)
-        )
-        return self._resolve_within_root(
-            self._lock_root() / relative.parent / f"{relative.name}.lock"
-        )
-
-    @staticmethod
-    def _acquire_file_lock(fd: int, *, blocking: bool) -> bool:
-        if os.name == "nt":
-            import msvcrt
-
-            if os.fstat(fd).st_size == 0:
-                os.write(fd, b"0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            mode = msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK
-            try:
-                msvcrt.locking(fd, mode, 1)
-            except OSError:
-                return False
-            return True
-
-        import fcntl
-
-        flags = fcntl.LOCK_EX
-        if not blocking:
-            flags |= fcntl.LOCK_NB
+    def _remove(self, model_dir: Path) -> bool:
+        """Remove a model. If a file of it is in use, the next cleanup removes the rest."""
         try:
-            fcntl.flock(fd, flags)
-        except OSError:
-            return False
-        return True
-
-    @staticmethod
-    def _release_file_lock(fd: int) -> None:
-        if os.name == "nt":
-            import msvcrt
-
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            return
-
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_UN)
-
-    @contextmanager
-    def _model_dir_lock(self, model_dir: Path, *, blocking: bool) -> Iterator[bool]:
-        lock_path = self._lock_path_for_model_dir(model_dir)
-        with self._lock:
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o644)
-        acquired = False
-        try:
-            acquired = self._acquire_file_lock(fd, blocking=blocking)
-            if blocking and not acquired:
-                raise RuntimeError(f"Failed to acquire model-store lock for {model_dir}")
-            yield acquired
-        finally:
-            if acquired:
-                self._release_file_lock(fd)
-            os.close(fd)
-
-    def _remove_dir(self, path: Path) -> bool:
-        try:
-            safe_path = self._resolve_within_root(path)
-            if not safe_path.is_dir():
-                return False
-            deleted_root = self._deleted_root()
-            deleted_root.mkdir(parents=True, exist_ok=True)
-            tombstone = self._resolve_within_root(
-                deleted_root / f"{safe_path.parent.name}-{safe_path.name}-{time.time_ns()}"
-            )
-            os.replace(str(safe_path), str(tombstone))
-            try:
-                shutil.rmtree(tombstone)
-            except FileNotFoundError:
-                pass
-            except Exception as exc:
-                logger.warning("Failed to remove staged model directory %s: %s", tombstone, exc)
-            return True
-        except Exception as exc:
-            logger.debug("Failed to remove %s: %s", path, exc)
-        return False
+            (model_dir / "metadata.json").unlink(missing_ok=True)
+            shutil.rmtree(model_dir)
+        except OSError as exc:
+            logger.warning("Model %s could not be removed completely: %s", model_dir, exc)
+        return not (model_dir / "metadata.json").exists()
 
 
 # Module-level singleton

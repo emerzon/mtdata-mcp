@@ -123,7 +123,14 @@ from .target_builder import (
     build_target_series,
     target_lag,
 )
-from .training import TrainingSpec, store_model, training_spec, training_window
+from .training import (
+    TrainingSpec,
+    bars_until_outdated,
+    store_model,
+    training_end,
+    training_spec,
+    training_window,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -889,7 +896,7 @@ def _find_stored_model(spec: TrainingSpec, model_id: Optional[str]) -> "TrainedM
     if expired is None:
         raise _ModelUnusable(f"There is no {wanted}.")
     raise _ModelUnusable(
-        f"The {wanted} has expired. It was last used on {format_epoch_utc(expired.store_metadata['last_used'])}, "
+        f"The {wanted} has expired. It was last used on {format_epoch_utc(expired.last_used)}, "
         f"and models are kept for {model_store.ttl_seconds / 86400:g} days without use."
     )
 
@@ -911,9 +918,9 @@ def _forecast_with_stored_model(
 
     learned = float(handle.metadata["training_context"]["training_end_epoch"])
     newest = float(times.iloc[-1])
-    learned_until, closed_at = (format_epoch_utc(bar_close_epoch(epoch, spec.timeframe)) for epoch in (learned, newest))
-    new_bars, limit = int((times > learned).sum()), max(1, spec.seasonality)
-    problem = f"The stored model learned from bars up to {learned_until}"
+    closed_at = format_epoch_utc(bar_close_epoch(newest, spec.timeframe))
+    new_bars, limit = int((times > learned).sum()), bars_until_outdated(spec.seasonality)
+    problem = f"The stored model learned from bars up to {training_end(handle)}"
     if learned > newest:
         raise _ModelUnusable(f"{problem}, but the last bar for this forecast closed at {closed_at}.")
     if new_bars and not goes_on:
@@ -1086,14 +1093,13 @@ def _run_registered_forecast_method(
         def answer(res: ForecastResult, model: Optional["TrainedModelHandle"] = None, new_bars: Optional[int] = None):
             metadata = {**(res.metadata or {}), "params_used": res.params_used}
             if model is not None:
-                learned_from = model.metadata["training_context"]
                 metadata["model_info"] = {
                     "model_id": model.model_id,
                     "source": "synchronous_training" if new_bars is None else "model_store",
                     "reuse_policy": "live_latest_artifact" if goes_on else "exact_training_anchor",
                     "trained_at": format_epoch_utc(model.created_at),
-                    "training_end": format_epoch_utc(bar_close_epoch(learned_from["training_end_epoch"], spec.timeframe)),
-                    "training_bars": learned_from["target_points"],
+                    "training_end": training_end(model),
+                    "training_bars": model.metadata["training_context"]["target_points"],
                     "model_staleness_bars": new_bars or 0,
                 }
             return res.forecast, res.ci_values, metadata

@@ -4,6 +4,7 @@ import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from importlib import metadata as importlib_metadata
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
@@ -119,32 +120,21 @@ def _pack_artifact_envelope(artifact: Any, pickle_payload: bytes) -> bytes:
     )
 
 
-def _unpack_artifact_envelope(data: bytes) -> bytes:
-    if not data.startswith(_ARTIFACT_ENVELOPE_MAGIC):
-        raise ArtifactCompatibilityError(
-            "Stored model is an unversioned legacy artifact; retrain it with the "
-            "current mtdata runtime."
-        )
-    length_start = len(_ARTIFACT_ENVELOPE_MAGIC)
-    length_end = length_start + 4
-    if len(data) < length_end:
-        raise ArtifactCompatibilityError("Stored model artifact header is truncated.")
-    header_length = struct.unpack(">I", data[length_start:length_end])[0]
-    if header_length <= 0 or header_length > _ARTIFACT_HEADER_LIMIT:
-        raise ArtifactCompatibilityError("Stored model artifact header length is invalid.")
-    payload_start = length_end + header_length
-    if payload_start >= len(data):
-        raise ArtifactCompatibilityError("Stored model artifact payload is truncated.")
+def _check_artifact_envelope(data: bytes) -> int:
+    """Refuse a stored model that this installation cannot load. Returns where the model itself starts.
+
+    The first ``_ARTIFACT_HEADER_LIMIT`` bytes are enough.
+    """
+    start = len(_ARTIFACT_ENVELOPE_MAGIC) + 4
+    if not data.startswith(_ARTIFACT_ENVELOPE_MAGIC) or len(data) < start:
+        raise ArtifactCompatibilityError("The stored model has an old file format. Train it again.")
+    end = start + struct.unpack(">I", data[start - 4:start])[0]
     try:
-        header = json.loads(data[length_end:payload_start].decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ArtifactCompatibilityError(
-            "Stored model artifact header is unreadable."
-        ) from exc
-    if not isinstance(header, dict):
-        raise ArtifactCompatibilityError("Stored model artifact header is invalid.")
-    _validate_artifact_runtime_header(header)
-    return data[payload_start:]
+        header = json.loads(data[start:end].decode("utf-8"))
+    except ValueError as exc:
+        raise ArtifactCompatibilityError("The file of the stored model is damaged. Train it again.") from exc
+    _validate_artifact_runtime_header(header if isinstance(header, dict) else {})
+    return end
 
 
 @dataclass
@@ -168,7 +158,11 @@ class TrainedModelHandle:
     params_hash: str
     created_at: float
     metadata: Dict[str, Any] = field(default_factory=dict)
-    store_metadata: Dict[str, Any] = field(default_factory=dict)
+    last_used: float = 0.0
+
+    @property
+    def timeframe(self) -> str:
+        return self.data_scope.rpartition("_")[2]
 
 
 @dataclass
@@ -473,8 +467,19 @@ class ForecastMethod(ABC):
         """
         import pickle
 
-        payload = _unpack_artifact_envelope(data)
-        return pickle.loads(payload)  # noqa: S301
+        return pickle.loads(data[_check_artifact_envelope(data):])  # noqa: S301
+
+    def artifact_problem(self, path: Path) -> Optional[str]:
+        """Why this installation cannot load a stored model, read from the head of its file, or None.
+
+        Override it together with :meth:`deserialize_artifact`.
+        """
+        with path.open("rb") as file:
+            try:
+                _check_artifact_envelope(file.read(_ARTIFACT_HEADER_LIMIT))
+            except ArtifactCompatibilityError as exc:
+                return str(exc)
+        return None
 
     def training_fingerprint(
         self,

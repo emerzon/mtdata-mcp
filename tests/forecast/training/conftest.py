@@ -9,10 +9,12 @@ import pytest
 from mtdata.core import forecast as forecast_tools
 from mtdata.core import forecast_tasks
 from mtdata.forecast import forecast_engine, model_store, task_manager
+from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.job_store import JobStore
 from mtdata.forecast.model_store import ModelStore
 from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.forecast.task_manager import TaskManager
+from mtdata.forecast.training import store_model
 from mtdata.utils import mt5
 from tests.forecast.training._made_up import Market, Workers, registered
 
@@ -38,6 +40,19 @@ def manager(store, jobs, monkeypatch):
     monkeypatch.setattr(task_manager, "_global_manager", manager)
     yield manager
     manager.shutdown()
+
+
+@pytest.fixture
+def quick_training(manager, monkeypatch):
+    """Train without starting a new Python, which takes seconds."""
+
+    def train(task_id, spec, category):
+        trained = ForecastRegistry.get(spec.method).train(
+            spec.series, spec.horizon, spec.seasonality, dict(spec.params), exog=spec.exog, timeframe=spec.timeframe,
+        )
+        return {"status": "completed", "result": store_model(manager.store, spec, trained, source_task_id=task_id)}
+
+    monkeypatch.setattr(manager, "_watch_worker", train)
 
 
 @pytest.fixture

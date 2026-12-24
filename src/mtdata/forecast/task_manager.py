@@ -207,6 +207,7 @@ class TaskManager:
         self._closing = False
         self._store = store
         self._jobs = job_store if job_store is not None else JobStore()
+        self.store.cleanup_daily()
 
     @property
     def store(self) -> ModelStore:

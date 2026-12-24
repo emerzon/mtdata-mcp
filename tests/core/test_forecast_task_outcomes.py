@@ -1,3 +1,4 @@
+import os
 from dataclasses import replace
 from inspect import unwrap
 from types import SimpleNamespace
@@ -121,19 +122,18 @@ def test_cleanup_does_not_delete_model_changed_after_selection(monkeypatch, tmp_
 
     store = ModelStore(root=str(tmp_path), ttl_seconds=1)
     monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
-    with patch("mtdata.forecast.model_store.time.time", return_value=1000):
-        handle = store.save("m", "s", "p", b"old")
-        store.save("m", "s", "stale", b"stale")
+    handle, stale = store.save("m", "s", "p", b"old"), store.save("m", "s", "stale", b"stale")
+    for model in (handle, stale):
+        os.utime(store.model_path(model).with_name("metadata.json"), (1000, 1000))
     describe = store.describe_model
 
     def concurrent_update(selected, **kwargs):
         info = describe(selected, **kwargs)
-        if selected.model_id != handle.model_id:
-            return info
-        if update == "renew":
-            assert store.mark_used(selected.model_id)
-        else:
-            store.save("m", "s", "p", b"new")
+        if selected.model_id == handle.model_id:
+            if update == "renew":
+                store.mark_used(selected.model_id)
+            else:
+                store.save("m", "s", "p", b"new")
         return info
 
     monkeypatch.setattr(store, "describe_model", concurrent_update)
@@ -145,16 +145,14 @@ def test_cleanup_does_not_delete_model_changed_after_selection(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("missing", ["model.bin", "metadata.json"])
-def test_task_state_requires_both_artifact_and_metadata(monkeypatch, tmp_path, missing):
+def test_model_without_one_of_its_files_counts_as_missing(monkeypatch, tmp_path, missing):
     from mtdata.forecast.model_store import ModelStore
 
     store = ModelStore(root=str(tmp_path))
     monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
     handle = store.save("m", "s", "p", b"model")
     (tmp_path / handle.model_id / missing).unlink()
-    state = tasks._model_store_state_payload(handle)
-    assert state["model_store_status"] == "missing"
-    assert state["model_stored"] is False
+    assert tasks._model_store_status(handle) == "missing"
 
 
 def _train(manager, status):
@@ -220,13 +218,13 @@ def test_training_submits_the_canonical_catalog_method(manager):
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
 def test_background_training_preserves_immediate_terminal_outcome(manager, monkeypatch, status):
     store = Mock()
-    store.describe_model.return_value = {"file_count": 2, "expired": False}
+    store.describe_model.return_value = {"expired": False}
     monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
     result = _train(manager, status)
     assert result["status"] == status and result["success"] is (status == "completed")
     assert "process_lifetime_warning" not in result and "queued" not in result.get("message", "")
     if status == "completed":
-        assert "can reuse" in result["message"]
+        assert "forecast_generate uses this model" in result["message"]
     else:
         assert result["error_code"] == f"forecast_training_{status}"
     manager.wait_for_status.assert_not_called()
@@ -237,16 +235,10 @@ def test_existing_running_training_is_not_reported_as_newly_queued(manager):
     assert _train(manager, None)["error_code"] == "forecast_task_not_found"
 
 
-@pytest.mark.parametrize("info", [
-    OSError("store offline"), {}, {"file_count": True, "expired": False},
-    {"file_count": 1.5, "expired": False}, {"file_count": 2, "expired": "false"}, {"file_count": 2},
-])
-def test_unverified_store_state_does_not_imply_deletion_or_reuse(manager, monkeypatch, info):
+def test_unreadable_store_does_not_imply_deletion_or_reuse(manager, monkeypatch):
     store = Mock()
-    store.describe_model.side_effect = [info, {"file_count": 2, "expired": True}]
+    store.describe_model.side_effect = OSError("store offline")
     monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
     unknown = _train(manager, "completed")
     assert unknown["success"] and unknown["model_store_status"] == "unknown"
-    assert not unknown["model_reusable"] and "could not be verified" in unknown["message"]
-    expired = _train(manager, "completed")
-    assert expired["model_store_status"] == "expired" and "has expired" in expired["message"]
+    assert "usable_until" not in unknown and "could not be read" in unknown["message"]

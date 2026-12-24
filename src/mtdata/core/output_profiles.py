@@ -1022,31 +1022,10 @@ def _compact_model_inventory(
             compact_models.append(model)
             continue
         row = {"model_id": model.get("model_id")}
-        for key in ("training_end", "horizon", "expires_in_days", "expired"):
-            if model.get(key) not in (None, ""):
-                row[key] = model[key]
+        keys = ("training_end", "horizon", "usable_until", "expires_in_days", "problem")
         if standard:
-            for key in (
-                "method",
-                "data_scope",
-                "created_at",
-                "horizon",
-                "request_compatibility_status",
-                "store_compatibility_status",
-            ):
-                if model.get(key) not in (None, ""):
-                    row[key] = model[key]
-        request_status = str(model.get("request_compatibility_status") or "").lower()
-        if request_status and request_status not in {"ok", "ready"}:
-            row["request_compatibility_status"] = model.get(
-                "request_compatibility_status"
-            )
-            for key in ("request_compatibility_reason", "supported_horizon"):
-                if model.get(key) not in (None, "", [], {}):
-                    row[key] = model[key]
-        store_status = str(model.get("store_compatibility_status") or "").lower()
-        if store_status and store_status not in {"ok", "ready"}:
-            row["store_compatibility_status"] = model.get("store_compatibility_status")
+            keys += ("method", "data_scope", "created_at", "training_bars", "lookback")
+        row.update({key: model.get(key) for key in keys})
         compact_models.append(
             {key: value for key, value in row.items() if value not in (None, "")}
         )

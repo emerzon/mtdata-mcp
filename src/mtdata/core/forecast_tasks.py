@@ -93,72 +93,6 @@ def _inventory_page(limit: Any, offset: Any, *, operation: str) -> tuple[int, in
     return count, start
 
 
-def _attach_compact_model_identity_fields(
-    payload: Dict[str, Any],
-    *,
-    model_metadata: Dict[str, Any],
-) -> None:
-    from ..forecast.model_compatibility import describe_request_compatibility
-
-    compatibility = describe_request_compatibility(model_metadata)
-    payload["request_compatibility_status"] = compatibility["status"]
-    if compatibility.get("reason"):
-        payload["request_compatibility_reason"] = compatibility["reason"]
-    if compatibility.get("supported_horizon"):
-        payload["supported_horizon"] = compatibility["supported_horizon"]
-    reuse_request = model_metadata.get("reuse_request")
-    fingerprint = model_metadata.get("compatibility_fingerprint")
-    request_source = reuse_request if isinstance(reuse_request, dict) else {}
-    fingerprint_source = fingerprint if isinstance(fingerprint, dict) else {}
-    horizon = request_source.get("horizon", fingerprint_source.get("horizon"))
-    if horizon not in (None, ""):
-        payload["horizon"] = horizon
-    lookback = request_source.get("lookback")
-    if lookback not in (None, ""):
-        payload["lookback"] = lookback
-    params = request_source.get("params")
-    seasonality = None
-    if isinstance(params, dict):
-        seasonality = params.get("seasonality")
-    if seasonality in (None, ""):
-        seasonality = fingerprint_source.get("seasonality")
-    if seasonality not in (None, ""):
-        payload["seasonality"] = seasonality
-    selector = (
-        fingerprint_source.get("selector")
-        or request_source.get("selector")
-        or model_metadata.get("selector")
-    )
-    if selector not in (None, "", [], {}):
-        payload["selector"] = selector
-
-
-def _attach_model_reuse_fields(
-    payload: Dict[str, Any],
-    *,
-    handle: Any,
-    model_metadata: Dict[str, Any],
-) -> None:
-    from ..forecast.model_compatibility import describe_request_compatibility
-
-    compatibility = describe_request_compatibility(model_metadata)
-    payload["request_compatibility_status"] = compatibility["status"]
-    if compatibility.get("reason"):
-        payload["request_compatibility_reason"] = compatibility["reason"]
-    if compatibility.get("supported_horizon"):
-        payload["supported_horizon"] = compatibility["supported_horizon"]
-    fingerprint = model_metadata.get("compatibility_fingerprint")
-    if isinstance(fingerprint, dict):
-        payload["compatibility_fingerprint"] = fingerprint
-    reuse_request = model_metadata.get("reuse_request")
-    if isinstance(reuse_request, dict):
-        payload["reuse_request"] = {
-            **reuse_request,
-            "model_id": handle.model_id,
-            "model_cache": "require_existing",
-        }
-
-
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------
@@ -432,158 +366,77 @@ def _task_matches_filters(
     return True
 
 
-def _serialize_model_handle(
-    handle: Any,
-    *,
-    detail: DetailLevel,
-    store: Any = None,
-) -> Dict[str, Any]:
-    created_at_epoch = getattr(handle, "created_at", None)
-    store_info: Dict[str, Any] = {}
-    describe = getattr(store, "describe_model", None)
-    if callable(describe):
-        try:
-            raw_info = describe(handle, include_size=detail == "full")
-            if isinstance(raw_info, dict):
-                store_info = raw_info
-        except Exception as exc:
-            logger.warning(
-                "Model store describe failed for %s: %s",
-                getattr(handle, "model_id", "<unknown>"),
-                exc,
-                exc_info=True,
-            )
-            store_info = {"describe_error": str(exc)}
-    created_at_epoch = store_info.get("created_at", created_at_epoch)
-    last_used_epoch = store_info.get("last_used")
+def _load_problem(handle: Any, store: Any) -> Optional[str]:
+    """Why a stored model cannot be used at all, or None."""
+    try:
+        return _get_registry().get(handle.method).artifact_problem(store.model_path(handle))
+    except ValueError:
+        return f"The method '{handle.method}' does not exist any more."
+    except OSError as exc:
+        return f"The file of the model cannot be read: {exc}"
+
+
+def _model_payload(handle: Any, *, detail: DetailLevel) -> Dict[str, Any]:
+    """What the tools say about a stored model."""
+    from ..forecast.training import training_end, usable_until
+
+    store = _get_model_store()
+    metadata = dict(handle.metadata)
+    request = metadata.pop("reuse_request", None) or {}
+    fingerprint = metadata.pop("compatibility_fingerprint", None) or {}
+    context = metadata.get("training_context") or {}
+    problem = _load_problem(handle, store)
     payload: Dict[str, Any] = {
         "model_id": handle.model_id,
         "method": handle.method,
         "adapter_method": _adapter_method(handle.method),
         "data_scope": handle.data_scope,
-        "params_hash": handle.params_hash,
-        "created_at": format_epoch_utc(created_at_epoch) or created_at_epoch,
+        "training_end": training_end(handle),
+        "training_bars": context.get("target_points"),
+        "training_window_mode": context.get("training_window_mode"),
+        "usable_until": usable_until(handle) if problem is None else None,
+        "problem": problem,
+        "horizon": request.get("horizon"),
+        "lookback": request.get("lookback"),
+        "seasonality": fingerprint.get("seasonality"),
+        "created_at": format_epoch_utc(handle.created_at),
+        "source_task_id": metadata.get("source_task_id"),
     }
-    model_metadata = dict(getattr(handle, "metadata", {}) or {})
-    training_context = model_metadata.get("training_context")
-    if isinstance(training_context, dict):
-        training_end_epoch = training_context.get("training_end_epoch")
-        training_end = format_epoch_utc(training_end_epoch)
-        if training_end is not None:
-            payload["training_end"] = training_end
-        window_mode = training_context.get("training_window_mode")
-        if window_mode not in (None, ""):
-            payload["training_window_mode"] = str(window_mode)
-    source_task_id = model_metadata.get("source_task_id")
-    if source_task_id not in (None, ""):
-        payload["source_task_id"] = str(source_task_id)
-    if last_used_epoch is not None:
-        payload["last_used"] = format_epoch_utc(last_used_epoch) or last_used_epoch
-    age_seconds = store_info.get("age_seconds")
-    if age_seconds is None and created_at_epoch is not None:
-        try:
-            age_seconds = max(0.0, time.time() - float(created_at_epoch))
-        except (TypeError, ValueError):
-            age_seconds = None
-    age_days = _days(age_seconds)
-    idle_days = _days(store_info.get("idle_seconds"))
-    expires_in_days = _days(store_info.get("expires_in_seconds"))
-    if age_days is not None:
-        payload["age_days"] = age_days
-    if idle_days is not None:
-        payload["idle_days"] = idle_days
-    if store_info.get("size_bytes") is not None:
-        payload["size_bytes"] = int(store_info.get("size_bytes") or 0)
-    if expires_in_days is not None:
-        payload["expires_in_days"] = expires_in_days
-    if store_info.get("expired") is not None:
-        payload["expired"] = bool(store_info.get("expired"))
-    if store_info.get("describe_error"):
-        payload["model_store_error"] = str(store_info["describe_error"])
-    store_metadata = dict(getattr(handle, "store_metadata", {}) or {})
     try:
-        from ..forecast.model_store import describe_store_metadata_compatibility
-
-        compatibility = describe_store_metadata_compatibility(store_metadata)
-    except Exception:
-        compatibility = {}
-    # Store-format compatibility and request compatibility are separate contracts.
-    compatibility_status = compatibility.get("status") if isinstance(compatibility, dict) else None
-    if compatibility_status:
-        payload["store_compatibility_status"] = compatibility_status
-    _attach_compact_model_identity_fields(payload, model_metadata=model_metadata)
-    if detail == "full":
-        from ..forecast.model_store import (
-            sanitize_store_metadata,
-        )
-
-        payload["created_at_epoch"] = created_at_epoch
-        if last_used_epoch is not None:
-            payload["last_used_epoch"] = last_used_epoch
-        if store_info:
-            payload["ttl_days"] = _days(store_info.get("ttl_seconds"))
-            payload["file_count"] = int(store_info.get("file_count") or 0)
-            payload["model_dir"] = store_info.get("model_dir")
-        payload["metadata"] = model_metadata
-        payload["store_metadata"] = sanitize_store_metadata(store_metadata)
-        _attach_model_reuse_fields(
-            payload,
-            handle=handle,
-            model_metadata=model_metadata,
-        )
-    return payload
-
-
-def _model_store_state_payload(
-    handle: Any,
-    *,
-    detail: DetailLevel = "full",
-) -> Dict[str, Any]:
-    try:
-        store = _get_model_store()
-        info = store.describe_model(handle)
-        file_count = exact_integer(info.get("file_count"))
-        expired = info.get("expired")
-        if file_count < 0 or (file_count > 0 and not isinstance(expired, bool)):
-            raise ValueError("Model store did not confirm artifact count and expiration state.")
-    except FileNotFoundError:
-        out = {"model_store_status": "missing"}
-        if detail == "full":
-            out.update(model_stored=False, artifact_state="missing")
-        return out
-    except Exception as exc:
-        logger.warning(
-            "Model store state lookup failed for %s: %s",
-            getattr(handle, "model_id", "<unknown>"),
-            exc,
-            exc_info=True,
-        )
-        out = {"model_store_status": "unknown"}
-        if detail == "full":
-            out["model_stored"] = None
-            out["model_store_error"] = str(exc)
-        return out
-
-    if file_count == 0:
-        status = "missing"
-    elif expired:
-        status = "expired"
+        info = store.describe_model(handle, include_size=detail == "full")
+    except (OSError, ValueError) as exc:
+        logger.warning("Model store describe failed for %s: %s", handle.model_id, exc, exc_info=True)
+        payload["problem"] = str(exc)
     else:
-        status = "present"
-
-    payload: Dict[str, Any] = {"model_store_status": status}
+        payload.update({
+            "last_used": format_epoch_utc(info["last_used"]),
+            "age_days": _days(info["age_seconds"]),
+            "idle_days": _days(info["idle_seconds"]),
+            "expires_in_days": _days(info["expires_in_seconds"]),
+            "expired": info["expired"],
+        })
+        if detail == "full":
+            payload.update({key: info[key] for key in ("size_bytes", "file_count", "model_dir")})
     if detail == "full":
-        payload.update(
-            {
-                "model_stored": status == "present",
-                "artifact_state": status,
-                "model_store_path": info.get("model_dir"),
-                "model_store_file_count": file_count,
-            }
-        )
-        if info.get("ttl_seconds") is not None:
-            payload["model_store_ttl_days"] = _days(info.get("ttl_seconds"))
-    return payload
+        payload.update({
+            "params_hash": handle.params_hash,
+            "metadata": metadata,
+            "compatibility_fingerprint": fingerprint,
+            "reuse_request": {**request, "model_id": handle.model_id, "model_cache": "require_existing"},
+        })
+    return {key: value for key, value in payload.items() if value is not None}
+
+
+def _model_store_status(handle: Any) -> str:
+    """Whether a model is still there: present, expired, missing, or unknown if the store cannot tell."""
+    try:
+        info = _get_model_store().describe_model(handle, include_size=False)
+    except FileNotFoundError:
+        return "missing"
+    except Exception as exc:
+        logger.warning("Model store state lookup failed for %s: %s", handle.model_id, exc, exc_info=True)
+        return "unknown"
+    return "expired" if info["expired"] else "present"
 
 
 def _model_deletion_preview(handle: Any, store: Any) -> Dict[str, Any]:
@@ -632,10 +485,9 @@ def _recent_completed_model_tasks(
         row = {
             "task_id": task.task_id,
             "model_id": handle.model_id,
-            "completed_at": format_epoch_utc(getattr(task, "completed_at", None))
-            or getattr(task, "completed_at", None),
+            "completed_at": format_epoch_utc(task.completed_at),
+            "model_store_status": _model_store_status(handle),
         }
-        row.update(_model_store_state_payload(handle))
         rows.append(row)
         if len(rows) >= max(1, int(limit)):
             break
@@ -719,9 +571,9 @@ def _task_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) ->
     }
     if task.result is not None:
         payload["model_id"] = task.result.model_id
-        payload.update(_model_store_state_payload(task.result, detail=detail))
+        payload["model_store_status"] = _model_store_status(task.result)
         if detail == "full":
-            payload["result"] = _serialize_model_handle(task.result, detail="full")
+            payload["result"] = _model_payload(task.result, detail="full")
     return {key: value for key, value in payload.items() if value is not None}
 
 
@@ -739,32 +591,28 @@ def _task_not_found(task_id: str, *, operation: str) -> Dict[str, Any]:
     }
 
 
+def _use_of_new_model(model: Any, store_status: str) -> Dict[str, Any]:
+    """What a training was good for."""
+    from ..forecast.training import usable_until
+
+    if store_status != "present":
+        return {"message": {
+            "missing": "Training completed, but the stored model is gone. Train it again.",
+            "expired": "Training completed, but the stored model has expired. Train it again.",
+        }.get(store_status, "Training completed, but the model store could not be read. Ask forecast_task_status again.")}
+    until = usable_until(model)
+    use = "Training complete. forecast_generate uses this model for the same settings"
+    if until is None:
+        return {"message": f"{use} and the same part of the history."}
+    return {"usable_until": until, "message": f"{use}, at least until {until}. Newer bars can outdate it then."}
+
+
 def _task_status_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "success": True, "detail": detail, **_task_payload(task, detail=detail, runtime=runtime),
     }
     if task.status == "completed" and task.result is not None:
-        store_status = str(payload.get("model_store_status") or "unknown")
-        model_reusable = store_status == "present"
-        payload["model_reusable"] = model_reusable
-        if model_reusable:
-            payload["message"] = (
-                f"Training complete. Model stored as '{task.result.model_id}'. "
-                "A forecast_generate request with the same method, parameters, and "
-                "training-window identity can reuse this model."
-            )
-        elif store_status == "missing":
-            payload["message"] = (
-                f"Training completed, but the stored model is no longer present "
-                f"(model_store_status={store_status}); retrain to reuse."
-            )
-        elif store_status == "expired":
-            payload["message"] = "Training completed, but the stored model has expired. Retrain to reuse."
-        else:
-            payload["message"] = (
-                "Training completed, but model availability could not be verified. "
-                "Check forecast_task_status again before reusing this model."
-            )
+        payload.update(_use_of_new_model(task.result, payload["model_store_status"]))
     if task.status == "failed" and task.error:
         public_error = _public_task_error(task.error)
         payload["task_error"] = public_error
@@ -1235,10 +1083,11 @@ def forecast_models_list(
 
     Optionally filter by public method name (for example sf_naive), adapter
     family (for example statsforecast), data_scope, symbol, or timeframe.
-    Expired artifacts are intentionally excluded; use a dry-run
-    ``forecast_models_cleanup`` call to inspect them. Compact lists reusable
-    ``model_id`` values with training cutoff, horizon, and expiration when known.
-    ``detail='standard'`` adds method, data_scope, creation time, and compatibility.
+    Expired models are left out; a dry run of ``forecast_models_cleanup`` shows
+    them. ``usable_until`` is the first time at which newer bars can make a model
+    useless, and ``problem`` says why one cannot be loaded.
+    ``detail='standard'`` adds method, data_scope, creation time, and the history
+    that the model learned from.
     Use ``detail='full'`` for stored model metadata.
     Results use deterministic model-id ordering and are paged with
     ``limit``/``offset``. The default returns at most ten rows; pass
@@ -1279,10 +1128,7 @@ def forecast_models_list(
         handles = sorted(handles, key=lambda handle: str(handle.model_id))
         total_count = len(handles)
         page = handles[start : start + count]
-        items = [
-            _serialize_model_handle(h, detail=detail_mode, store=store)
-            for h in page
-        ]
+        items = [_model_payload(handle, detail=detail_mode) for handle in page]
         out = {
             "success": True,
             "detail": detail_mode,

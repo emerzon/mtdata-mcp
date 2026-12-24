@@ -7,6 +7,8 @@ from mtdata.forecast.training import training_spec, training_window
 from tests.analytics.strategies._broker import bars_from, random_walk
 from tests.forecast.training._made_up import MadeUp
 
+pytestmark = pytest.mark.usefixtures("quick_training")
+
 BARS = bars_from(random_walk(200))
 
 

@@ -126,8 +126,7 @@ def test_compact_model_inventory_keeps_ids_and_only_exception_details() -> None:
                 "last_used_at": "2026-08-29T10:00:00Z",
                 "age_seconds": 86400,
                 "disk_size_bytes": 12345,
-                "request_compatibility_status": "ready",
-                "store_compatibility_status": "ready",
+                "usable_until": "2026-08-28T11:00:00Z",
             },
             {
                 "model_id": "theta/EURUSD_H1/two",
@@ -138,10 +137,7 @@ def test_compact_model_inventory_keeps_ids_and_only_exception_details() -> None:
                 "last_used_at": "2026-08-28T10:00:00Z",
                 "age_seconds": 172800,
                 "disk_size_bytes": 23456,
-                "request_compatibility_status": "incompatible",
-                "request_compatibility_reason": "horizon exceeds trained range",
-                "supported_horizon": 12,
-                "store_compatibility_status": "ready",
+                "problem": "The stored model was trained with other versions.",
             },
         ],
         "pagination": {"total": 2, "returned": 2, "has_more": False},
@@ -155,13 +151,8 @@ def test_compact_model_inventory_keeps_ids_and_only_exception_details() -> None:
     )
 
     assert compact["models"] == [
-        {"model_id": "theta/EURUSD_H1/one"},
-        {
-            "model_id": "theta/EURUSD_H1/two",
-            "request_compatibility_status": "incompatible",
-            "request_compatibility_reason": "horizon exceeds trained range",
-            "supported_horizon": 12,
-        },
+        {"model_id": "theta/EURUSD_H1/one", "usable_until": "2026-08-28T11:00:00Z"},
+        {"model_id": "theta/EURUSD_H1/two", "problem": "The stored model was trained with other versions."},
     ]
     assert compact["source"] == {"provider": "local_model_store"}
     assert _json_size(compact) <= _json_size(raw) * 0.4
@@ -178,8 +169,8 @@ def test_standard_model_inventory_keeps_operational_columns() -> None:
                 "data_scope": "EURUSD_H1",
                 "created_at": "2026-08-28T10:00:00Z",
                 "horizon": 12,
-                "request_compatibility_status": "ready",
-                "store_compatibility_status": "ok",
+                "training_bars": 1000,
+                "size_bytes": 12345,
             }
         ],
         "source": {"provider": "local_model_store"},
@@ -198,8 +189,7 @@ def test_standard_model_inventory_keeps_operational_columns() -> None:
             "data_scope": "EURUSD_H1",
             "created_at": "2026-08-28T10:00:00Z",
             "horizon": 12,
-            "request_compatibility_status": "ready",
-            "store_compatibility_status": "ok",
+            "training_bars": 1000,
         }
     ]
 
