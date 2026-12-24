@@ -749,7 +749,7 @@ class TestFetchTicks(unittest.TestCase):
     def test_future_natural_language_start_is_rejected_before_fetch(
         self, mock_ctz, mock_info, mock_ticks
     ):
-        result = fetch_ticks("EURUSD", start="tomorrow", end="tomorrow")
+        result = fetch_ticks("EURUSD", start="in 2 days", end="in 3 days")
 
         self.assertIn("in the future", result["error"])
         mock_ticks.assert_not_called()

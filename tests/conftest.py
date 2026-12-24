@@ -273,6 +273,8 @@ def pytest_runtest_setup(item):
         # monkeypatch puts back what it has read from the adapter: functions of the terminal of an earlier test.
         vars(sys.modules["mtdata.utils.mt5"].mt5_adapter).clear()
         sys.modules["mtdata.utils.mt5"].clear_mt5_timestamp_mode_cache()
+        # The symbols of its terminal are remembered for some seconds, too.
+        sys.modules["mtdata.utils.mt5"].clear_symbol_info_cache()
         # Waiting for a quote takes real time. Only the made-up terminal, which has its own time, sends new ones.
         sys.modules["mtdata.utils.mt5"]._QUOTE_WATCH_SECONDS = 0.0
     _clear_scipy_lru_cache()

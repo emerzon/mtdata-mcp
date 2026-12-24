@@ -19,6 +19,7 @@ def _attach_tool_schema(monkeypatch, tool_name: str, base_schema: dict, *, share
     # Schema attachment mutates the process-wide public catalog. Keep helper
     # fixtures isolated so synthetic tools cannot leak into later evaluations.
     monkeypatch.setattr(schema_attach_mod, "_PUBLIC_TOOL_SCHEMAS", {})
+    monkeypatch.setattr(schema_attach_mod, "_ATTACHED_TOOLS", {})
     monkeypatch.setattr(schema_attach_mod, "get_mcp_registry", lambda _mcp: {tool_name: tool_obj})
     monkeypatch.setattr(schema_attach_mod, "_get_function_info", lambda func: {"name": tool_name, "parameters": []})
     from_the_library = SimpleNamespace(parameters=deepcopy(schema_attach_mod._schema_obj(base_schema)), description="")

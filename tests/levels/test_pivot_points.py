@@ -1,6 +1,7 @@
 """Pivot levels: which bar they come from, what the answer says, and the formulas."""
 
 import math
+import time
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,11 @@ DAY = 86_400
 def terminal(mt5_module, monkeypatch):
     """Twenty days of prices around 1000 that move by about 10 a day."""
     walk = np.random.default_rng(5).normal(0, 1, 1_920).cumsum()
-    return Terminal(1_000 + walk, step=900).plug_in(mt5_module, monkeypatch)
+    made_up = Terminal(1_000 + walk, step=900).plug_in(mt5_module, monkeypatch)
+    # Shortly before midnight, its path reaches into tomorrow. The tests count their days from today.
+    days = made_up.timeframe("D1")
+    made_up.bars["D1"] = days[days["time"] <= time.time()].copy()
+    return made_up
 
 
 def _pivots(**settings):
@@ -39,7 +44,7 @@ def _prices(result):
 
 def test_pivots_come_from_the_last_complete_day(terminal):
     result = _pivots()
-    day = terminal.timeframe("D1").iloc[-2 if len(terminal.timeframe("D1")) else -1]
+    day = terminal.timeframe("D1").iloc[-2]
     today = pd.Timestamp.now("UTC").normalize()
     assert pd.Timestamp(result["period"]["end"]) == today
     assert result["timeframe"] == "D1" and day["time"] == today.timestamp() - DAY
