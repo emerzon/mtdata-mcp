@@ -15,7 +15,14 @@ import numpy as np
 
 from ..services.options_service import get_options_chain, get_options_expirations
 from ..utils.coercion import coerce_finite_float
-from .option_inputs import Refused, choice, number, percent_warnings, wrong
+from .option_inputs import (
+    DEFAULT_RATE,
+    Refused,
+    choice,
+    number,
+    percent_warnings,
+    wrong,
+)
 
 _DEFAULT_QUANTLIB_CALENDAR = "UnitedStates.NYSE"
 _DEFAULT_MATURITY_BASIS = "calendar_days"
@@ -88,7 +95,6 @@ _GRID_ERROR_LIMIT, _WORTHLESS = 0.005, 5e-5
 _BARRIER_MODELS = ("black_scholes_merton", "heston")
 _BARRIER_TYPES = ("up_in", "up_out", "down_in", "down_out")
 _CALENDAR_ALIASES = {"nyse": "unitedstates.nyse", "unitedstates": "unitedstates.nyse"}
-_DEFAULT_RATE = 0.02
 _BARRIER_UNITS = {
     "price": "per unit of the underlying, in the currency of spot, strike and barrier",
     "delta": "change of the price if spot rises by 1",
@@ -519,10 +525,10 @@ def _price_contract(
         warnings.append(f"volatility={vol:g} means {vol:.0%} a year. Write 0.2 for 20%.")
     if rate is None and days > 90 and state != "knocked_out":
         warnings.append(
-            f"risk_free_rate was not given, so {_DEFAULT_RATE:.0%} was used. It matters for an option this long: a call "
+            f"risk_free_rate was not given, so {DEFAULT_RATE:.0%} was used. It matters for an option this long: a call "
             "at the money for one year costs 11% more at 4%."
         )
-    rate = _DEFAULT_RATE if rate is None else rate
+    rate = DEFAULT_RATE if rate is None else rate
 
     calendar_obj, calendar_name = _resolve_quantlib_calendar(_quantlib(), calendar)
     day, timezone, day_source, day_warning = _valuation_day(valuation_date, calendar_name)

@@ -437,6 +437,7 @@ def _contract_values(contract: Dict[str, Any], provider: str, price: Optional[fl
     return {
         "side": side,
         "contract": contract["contract"],
+        "root": contract["root"],
         "strike": strike,
         "bid": _number(contract["bid"]),
         "ask": _number(contract["ask"]),

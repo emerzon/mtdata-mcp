@@ -19,7 +19,7 @@ from ..utils.time import parse_iso_utc
 CHAIN_ORDERS = ("nearest_strike", "strike", "open_interest", "volume", "moneyness_pct")
 _NO_PRICE = {"quote_unavailable", "quote_zero_sided", "quote_one_sided", "quote_crossed"}
 _FULL_ONLY = {"expirations", "market_open", "provider_attempts", "retrieved_at", "underlying_price_source"}
-_FULL_ONLY_IN_ROWS = {"change", "in_the_money", "percent_change", "quote_age_seconds", "rho"}
+_FULL_ONLY_IN_ROWS = {"change", "in_the_money", "percent_change", "quote_age_seconds", "rho", "root"}
 # Every other field of a contract is told once if it is the same for all.
 _OWN_FIELDS = {
     "side", "contract", "strike", "moneyness_pct", "bid", "ask", "last", "volume", "open_interest",
@@ -32,6 +32,7 @@ _CHAIN_UNITS = {
     "gamma": "change of delta if the underlying rises by 1",
     "theta_per_day": "change of the price in one calendar day",
     "vega_per_vol_point": "change of the price if volatility rises by 0.01",
+    "rho": "change of the price if the yearly rate rises by 0.01",
 }
 
 
@@ -50,6 +51,8 @@ def chain_answer(
     symbol: str, *, expiration: Optional[str], sort_by: str, limit: int, offset: int, full: bool, **filters: Any,
 ) -> Dict[str, Any]:
     """Show one page of the contracts that pass the filters."""
+    from ..forecast.option_smile import add_volatility_and_greeks
+
     by_quote_time = filters["quote_usable_only"] or filters["max_quote_age_seconds"] is not None
     if by_quote_time and not any(map(provider_has_quote_times, options_providers())):
         return _no_quote_times({})
@@ -70,6 +73,7 @@ def chain_answer(
         }
         for row in rows[offset:offset + limit]
     ]
+    add_volatility_and_greeks(page, chain["options"], price)
     quality, advice = ("no_contracts", nothing_left) if nothing_left else _quote_quality(page or rows, chain)
     flawed = sum(row.get("quote_usability_reason") in _NO_PRICE for row in page)
     warnings = [*([advice] if advice else []), *chain.pop("warnings", [])]

@@ -6,6 +6,9 @@ from typing import Any, List, Optional
 
 from ..utils.coercion import exact_integer, finite_real
 
+# Yearly. At 4% a call at the money costs 4% more if it lives for a month, and 11% more if it lives for a year.
+DEFAULT_RATE = 0.02
+
 
 class Refused(ValueError):
     """What keeps a tool from answering. ``answer`` is the error that the caller gets."""

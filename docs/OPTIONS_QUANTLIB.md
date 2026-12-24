@@ -124,6 +124,27 @@ have in common is told once in `shared_contract_status`. `days_to_expiry` counts
 from the time of the quotes to the end of the contract, so you can pass it to
 `options_barrier_price --maturity-days` as it is.
 
+**Volatility and Greeks.** `implied_volatility` is the yearly volatility at which
+the quotes make sense: `0.25` is 25%. mtdata works it out from the middle of bid
+and ask, for each strike from the side that is out of the money, because there it
+shows best. So the call and the put at a strike share one value. The forward
+price that this needs comes from the chain itself: it is the strike at which a
+call and a put cost the same. If a contract has no bid or no ask, you see the
+volatility of the provider. `implied_volatility_source` tells which one you have,
+and `implied_volatility_as_of` how old that of Tradier is, up to about an hour.
+
+The Greeks tell how much the price of the option changes:
+
+| Field | Change of the price |
+|-------|---------------------|
+| `delta` | if the underlying rises by 1 |
+| `gamma` | of delta itself, if the underlying rises by 1 |
+| `theta_per_day` | after one calendar day |
+| `vega_per_vol_point` | if volatility rises by one point, for example from 25% to 26% |
+
+Tradier sends them (`greeks_source: tradier`, with their time in
+`greeks_as_of`). For Yahoo, QuantLib works them out from the volatility.
+
 **Can you rely on the prices?** `success: true` means that the provider
 answered, not that you can trade at these prices. `option_chain_quality` sums up
 the quotes:

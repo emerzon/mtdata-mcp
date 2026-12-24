@@ -64,6 +64,14 @@ def barrier_price(
     return in_price + never_hit if barrier_type.endswith("_in") else a - in_price + when_hit
 
 
+def black_price(forward: float, strike: float, years: float, vol: float, *, side: str, rate: float = 0.0) -> float:
+    """Price of a plain option on a forward price."""
+    deviation, sign = vol * sqrt(years), 1 if side == "call" else -1
+    point = log(forward / strike) / deviation + deviation / 2
+    cdf = norm.cdf
+    return exp(-rate * years) * sign * (forward * cdf(sign * point) - strike * cdf(sign * (point - deviation)))
+
+
 def slope(price: Callable[[float], float], at: float, step: float) -> float:
     """First derivative, exact to the fourth power of the step."""
     return (price(at - 2 * step) - 8 * price(at - step) + 8 * price(at + step) - price(at + 2 * step)) / (12 * step)
