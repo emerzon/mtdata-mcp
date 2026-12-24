@@ -75,6 +75,7 @@ class Terminal(ModuleType):
         vars(self).update(mt5_constants())
         self.now, self.offset, self.pc_error = utc(now), offset, pc_error
         self.connected = True
+        self.answers = True  # False is a process that has just started: nothing is known before initialize().
         self.account = SimpleNamespace(login=1, server="Made-Up", currency="USD", trade_mode=0, margin_mode=2)
         self.symbols: dict[str, SimpleNamespace] = {}
         self.bars: dict[tuple[str, int], np.ndarray] = {}
@@ -146,6 +147,7 @@ class Terminal(ModuleType):
 
     def initialize(self, *_args, **_kwargs):
         self.calls.append("initialize")
+        self.answers = True
         return True
 
     def shutdown(self):
@@ -168,10 +170,10 @@ class Terminal(ModuleType):
 
     def symbols_get(self, *_args, **_kwargs):
         self.calls.append("symbols_get")
-        return tuple(self._info(name) for name in self.symbols)
+        return tuple(self._info(name) for name in self.symbols) if self.answers else None
 
     def symbol_info(self, name):
-        return self._info(name) if name in self.symbols else None
+        return self._info(name) if self.answers and name in self.symbols else None
 
     def _info(self, name):
         tick = self.symbol_info_tick(name)
@@ -183,7 +185,7 @@ class Terminal(ModuleType):
         return name in self.symbols
 
     def symbol_info_tick(self, name):
-        if name not in self.symbols:
+        if name not in self.symbols or not self.answers:
             return None
         ticks = self._ticks(name, [self._quoted(name)])
         return namedtuple("Tick", TICKS.names)(*ticks[0].tolist())

@@ -769,7 +769,12 @@ def _terminal_mode(module: Any, symbol: str = "") -> str:
 
 
 def broker_now_epoch() -> float:
-    """Return the present time in UTC. The quotes correct the PC clock if it is wrong."""
+    """Return the present time in UTC. The quotes correct the PC clock if it is wrong.
+
+    A process that has just started has to connect for that. If it cannot, the PC clock counts.
+    """
+    if not mt5_connection.connected:
+        mt5_connection._ensure_connection()
     with suppress(ImportError):
         _known_clock(_raw_mt5_module())
     return time.time() + pc_clock_error()

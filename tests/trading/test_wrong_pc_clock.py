@@ -1,5 +1,6 @@
 """A PC clock that is wrong by some seconds neither blocks trading nor hides deals, bars or quotes."""
 
+from functools import partial
 from inspect import unwrap
 
 import numpy as np
@@ -16,7 +17,10 @@ from mtdata.core.data.requests import (
 from mtdata.core.mt5_gateway import create_mt5_gateway
 from mtdata.core.trading import account, execution, validation
 from mtdata.core.trading import time as trading_time
-from mtdata.core.trading.requests import TradeHistoryRequest
+from mtdata.core.trading.requests import (
+    TradeHistoryRequest,
+    TradeJournalAnalyzeRequest,
+)
 from mtdata.forecast.common import future_as_of_error
 from mtdata.services.data_service import candles
 from mtdata.utils.mt5 import MT5Adapter
@@ -153,3 +157,50 @@ def test_a_wait_reports_only_what_happens_after_its_start_and_at_once(terminal, 
     assert result["status"] == status
     if status == "matched":
         assert terminal.now - started < 23
+
+
+@pytest.fixture
+def new_process(terminal):
+    """Every command starts like this: the terminal answers nothing before the process has connected."""
+    terminal.answers = False
+    return terminal
+
+
+def _wait_event(terminal, **request):
+    return data_use_cases.run_wait_event(
+        WaitEventRequest(**request), gateway=create_mt5_gateway(), sleep_impl=terminal.wait,
+        monotonic_impl=lambda: terminal.now,
+    )
+
+
+def test_a_single_command_waits_for_the_true_end_of_a_candle(new_process, pc_error):
+    _wait_event(new_process, symbol="EURUSD", timeframe="M1", watch_for=[])
+    assert new_process.now == pytest.approx(utc("2026-12-08 14:01:01"), abs=1.5)
+
+
+def test_a_single_command_reports_no_event_from_before_its_start(new_process, pc_error):
+    new_process.deals = [_stop_loss(new_process, ago=20)]
+    result = _wait_event(new_process, symbol="EURUSD", watch_for=[{"type": "sl_hit"}], max_wait_seconds=30)
+    assert result["status"] == "timeout"
+
+
+def test_a_single_command_sees_the_newest_deals(new_process, pc_error):
+    new_process.deals = [_stop_loss(new_process, ago=5)]
+
+    journal = account._run_trade_journal_request(TradeJournalAnalyzeRequest(minutes_back=60))
+
+    assert journal["summary"]["worst_trade"] == -500
+
+
+@pytest.mark.parametrize(("tool", "request_type"), [
+    (data_fetch_candles, partial(DataFetchCandlesRequest, timeframe="M1")), (data_fetch_ticks, DataFetchTicksRequest),
+], ids=["candles", "ticks"])
+def test_words_for_times_mean_the_true_time_in_a_single_command(new_process, pc_error, tool, request_type):
+    answer = unwrap(tool)(request_type(symbol="EURUSD", start="10 minutes ago", limit=1, timestamp_format="epoch"))
+    first_minute = utc("2026-12-08 13:51:00") if tool is data_fetch_candles else utc("2026-12-08 13:50:20")
+    assert answer["data"][0]["time"] == pytest.approx(first_minute, abs=1.5)
+
+
+def test_a_timer_needs_no_terminal(new_process, pc_error):
+    _wait_event(new_process, timeframe="M1")
+    assert "initialize" not in new_process.calls

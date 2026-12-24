@@ -53,6 +53,7 @@ from ...utils.time import (
     bar_close_epoch,
     format_datetime_utc,
     lies_in_the_future,
+    present,
 )
 from ...utils.utils import (
     _iana_timezone_datetime_issue,
@@ -221,8 +222,10 @@ def run_wait_event(
     gateway: Any,
     sleep_impl: Any = time.sleep,
     monotonic_impl: Any = time.monotonic,
-    now_utc_impl: Any = broker_now,
+    now_utc_impl: Any = None,
 ) -> Dict[str, Any]:
+    if now_utc_impl is None:
+        now_utc_impl = broker_now if _wait_event_needs_gateway(request) else present  # A timer needs no terminal.
     result = run_logged_operation(
         logger,
         operation="wait_event",
@@ -315,13 +318,13 @@ def _run_data_fetch_candles_impl(
     range_error = _historical_range_error(range_request, operation="data_fetch_candles")
     if range_error is not None:
         return range_error
+    connection_error = _ensure_gateway_connection(gateway)
+    if connection_error is not None:
+        return connection_error
     if bounds is None:
         bounds = _CandleBounds.freeze(request)
     fetch_start = resume_boundary if resume_boundary and selection == "first_n" else bounds.start
     fetch_end = resume_boundary if resume_boundary and selection == "last_n" else bounds.end
-    connection_error = _ensure_gateway_connection(gateway)
-    if connection_error is not None:
-        return connection_error
     result = fetch_candles_impl(
         symbol=request.symbol,
         timeframe=request.timeframe,
@@ -2463,13 +2466,13 @@ def _run_data_fetch_ticks_impl(
     range_error = _historical_range_error(range_request, operation="data_fetch_ticks")
     if range_error is not None:
         return range_error
+    connection_error = _ensure_gateway_connection(gateway)
+    if connection_error is not None:
+        return connection_error
     if resolved_start is None:
         resolved_start = _freeze_tick_bound(request.start, end=False)
     if resolved_end is None:
         resolved_end = _freeze_tick_bound(request.end, end=True)
-    connection_error = _ensure_gateway_connection(gateway)
-    if connection_error is not None:
-        return connection_error
     result = fetch_ticks_impl(
         symbol=request.symbol,
         limit=applied_limit,
