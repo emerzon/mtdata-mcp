@@ -500,8 +500,9 @@ The text is a display of that payload, not a second data contract: it has the
 same fields under the same names. Only this is different:
 
 - **Numbers** have seven significant digits, but at least two decimals. Broker
-  prices stay exact that way. Numbers below 0.000001 have an exponent. The CLI
-  writes every digit with `--precision full`; JSON always has every digit.
+  prices stay exact that way. Numbers below 0.000001 and from 10^15 on have an
+  exponent. The CLI writes every digit with `--precision full`; JSON always has
+  every digit.
 - A `p_value` of `0.0` displays as `<1e-6`, because tests round it.
 - **Fields without content** (nulls, blank strings, empty objects) are left out.
   Empty lists such as `items`, `data`, `rows`, and `tasks` stay visible

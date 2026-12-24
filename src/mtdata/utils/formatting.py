@@ -22,7 +22,7 @@ def format_number(value: Any, *, full: bool = False) -> str:
         return repr(number)
     if number == 0:
         return "0"
-    if abs(number) < 1e-6:
+    if not 1e-6 <= abs(number) < 1e15:
         return f"{number:.7g}"
     decimals = max(2, 6 - math.floor(math.log10(abs(number))))
     return f"{number:.{decimals}f}".rstrip("0").rstrip(".")
