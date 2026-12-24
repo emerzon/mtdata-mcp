@@ -85,8 +85,9 @@ def _fresh_tool_catalog() -> dict[str, object]:
         "import json; "
         "from mtdata.core.web_api_tools import ensure_tools_bootstrapped; "
         "from mtdata.core._mcp_tools import registered_tool_catalog; "
+        "from mtdata.core.cli.contract import add_command_line_forms; "
         "ensure_tools_bootstrapped(); "
-        "print(json.dumps(registered_tool_catalog(detail='full')))"
+        "print(json.dumps(add_command_line_forms(registered_tool_catalog(detail='full'))))"
     )
     completed = subprocess.run(
         [sys.executable, "-c", code],

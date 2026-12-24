@@ -100,6 +100,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/schema.py` | Shared Pydantic schemas |
 | `schema_attach.py` | Schema attachment helpers |
 | `param_help.py` | What parameters mean, for all transports, and the forms that only the command line has |
+| `tool_search.py` | Finds tools by category, or with a question in plain words |
 | `tool_texts.py` | Published texts: `--as-of` becomes `as_of`, summaries of docstrings, at most 400 characters |
 | `../shared/error_envelope.py` | Standardized error response format |
 | `../shared/execution_logging.py` | Execution/query logging |
@@ -129,6 +130,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
   clients. Say what it does, what it returns, and whether it only previews. Texts of parameters come from the request
   model or `param_help.py`, are published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
   refuses longer ones, shell forms, and values that the tool does not accept.
+- **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
+  changes anything.
 
 ## ANTI-PATTERNS
 

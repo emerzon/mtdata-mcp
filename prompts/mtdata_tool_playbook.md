@@ -4,8 +4,10 @@ This is the shared operating reference for the short-term trading profiles in
 this directory.
 
 The live tool registry, not this file, is the source of truth. At session boot
-call `tools_list(detail="full", include_related=true, limit=200)`. Use the
-runtime schema; do not guess at new or removed interfaces.
+call `tools_list()` for an overview, or `tools_list(search="cancel order")` to
+find a tool for a task. The input schema of a tool is in your tool list and in
+`tools_list(search="trade_place", detail="full")`. Do not request that for all
+tools, and do not guess at new or removed interfaces.
 
 ## Operating Principles
 

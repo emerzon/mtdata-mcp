@@ -47,6 +47,10 @@ def begin_client_call() -> ClientCall:
     return call
 
 
+def called_by_mcp_client() -> bool:
+    return _CLIENT_CALL.get() is not None
+
+
 def confirm_first_order() -> None:
     """Call this right before a request goes to the broker. It raises if the client may have given up.
 

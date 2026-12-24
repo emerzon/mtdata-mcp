@@ -353,8 +353,8 @@ journal's separately reported round-trip result with allocated entry costs.
 Page through results with `--offset` and `--limit`:
 
 ```bash
-mtdata-cli tools_list --category forecast --limit 20 --offset 0 --json
-mtdata-cli tools_list --category forecast --limit 20 --offset 20 --json
+mtdata-cli tools_list --category forecast --limit 10 --offset 0 --json
+mtdata-cli tools_list --category forecast --limit 10 --offset 10 --json
 mtdata-cli market_radar --symbols EURUSD,GBPUSD,USDJPY --limit 2 --offset 2 --json
 ```
 

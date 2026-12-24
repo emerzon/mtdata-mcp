@@ -41,7 +41,6 @@ from mtdata.shared.output_contract import (
     OutputContractState,
     apply_output_verbosity,
     attach_success_guidance,
-    build_pagination_meta,
     resolve_output_contract,
 )
 from mtdata.shared.request_context import (
@@ -225,11 +224,6 @@ _TOOL_REGISTRY: Dict[str, Any] = _ToolRegistryView("function")
 _TOOL_OBJECT_REGISTRY: Dict[str, Any] = _ToolRegistryView("tool_object")
 
 
-def _tool_catalog_category(name: str, func: Any) -> str:
-    module = str(getattr(func, "__module__", "") or "")
-    return tool_catalog_category(name, module=module)
-
-
 def _tool_catalog_description(func: Any) -> str:
     target = getattr(func, "__wrapped__", func)
     doc = inspect.getdoc(target) or inspect.getdoc(func) or ""
@@ -269,323 +263,6 @@ def _tool_catalog_parameters(func: Any) -> Dict[str, str]:
     return out
 
 
-def _tool_catalog_input_schema(name: str, func: Any) -> Dict[str, Any]:
-    from .schema_attach import get_public_tool_schema
-
-    schema = get_public_tool_schema(name)
-    if schema:
-        return schema
-
-    # Gated tools are intentionally absent from the public MCP registry. Build
-    # their discoverability schema from the callable when they appear in the
-    # catalog as disabled rows.
-    from ..shared.schema import build_minimal_schema, get_function_info
-
-    fallback = build_minimal_schema(get_function_info(func))
-    parameters = fallback.get("parameters")
-    return parameters if isinstance(parameters, dict) else fallback
-
-
-def _tool_catalog_schema_value_format(
-    property_schema: Dict[str, Any],
-    *,
-    definitions: Dict[str, Any],
-) -> str:
-    ref = property_schema.get("$ref")
-    if isinstance(ref, str) and ref.startswith("#/$defs/"):
-        resolved = definitions.get(ref.rsplit("/", 1)[-1])
-        if isinstance(resolved, dict):
-            return _tool_catalog_schema_value_format(
-                resolved,
-                definitions=definitions,
-            )
-    for branch_key in ("anyOf", "oneOf"):
-        branches = property_schema.get(branch_key)
-        if isinstance(branches, list):
-            formats = {
-                _tool_catalog_schema_value_format(branch, definitions=definitions)
-                for branch in branches
-                if isinstance(branch, dict) and branch.get("type") != "null"
-            }
-            if len(formats) == 1:
-                return formats.pop()
-    schema_type = property_schema.get("type")
-    if schema_type == "object" or isinstance(property_schema.get("properties"), dict):
-        return "json_object"
-    if schema_type == "array":
-        return "repeatable_values"
-    if schema_type == "boolean":
-        return "boolean"
-    return "scalar"
-
-
-def _tool_catalog_cli_binding(
-    tool_name: str,
-    parameter_name: str,
-    *,
-    index: int,
-    required: bool,
-    property_schema: Dict[str, Any],
-    definitions: Dict[str, Any],
-) -> Dict[str, Any]:
-    from .cli.parsing.discovery import (
-        _NAMED_ONLY_REQUIRED_PARAMS,
-        _OPTIONAL_POSITIONAL_PARAMS,
-        should_expose_cli_param,
-    )
-
-    key = (tool_name, parameter_name)
-    exposed = should_expose_cli_param(
-        cmd_name=tool_name,
-        param_name=parameter_name,
-    )
-    first_required = required and index == 0 and key not in _NAMED_ONLY_REQUIRED_PARAMS
-    symbol_alias = first_required and parameter_name in {"symbol", "symbols"}
-    positional = first_required or key in _OPTIONAL_POSITIONAL_PARAMS
-    option = exposed and (not first_required or symbol_alias)
-    forms: List[Dict[str, str]] = []
-    if positional:
-        forms.append(
-            {
-                "kind": "positional",
-                "token": parameter_name.upper(),
-            }
-        )
-    if option:
-        forms.append(
-            {
-                "kind": "option",
-                "token": f"--{parameter_name.replace('_', '-')}",
-            }
-        )
-    binding: Dict[str, Any] = {
-        "available": exposed,
-        "forms": forms,
-        "value_format": _tool_catalog_schema_value_format(
-            property_schema,
-            definitions=definitions,
-        ),
-    }
-    if (
-        binding["value_format"] == "boolean"
-        and option
-        and parameter_name not in {"json", "dry_run", "require_sl_tp"}
-    ):
-        binding["negated_option"] = f"--no-{parameter_name.replace('_', '-')}"
-    return binding
-
-
-def _tool_catalog_cli_contract(  # noqa: C901
-    tool_name: str,
-    func: Any,
-    input_schema: Dict[str, Any],
-) -> Dict[str, Any]:
-    import argparse
-
-    from .cli.api import _add_tool_command_arguments
-    from .cli.parsing.discovery import get_function_info
-
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    func_info = get_function_info(func)
-    properties = input_schema.get("properties") if isinstance(input_schema, dict) else None
-    param_docs = {}
-    if isinstance(properties, dict):
-        for name, spec in properties.items():
-            if not isinstance(spec, dict):
-                continue
-            description = str(spec.get("description") or "").strip()
-            if description:
-                param_docs[str(name)] = description
-    _add_tool_command_arguments(
-        parser,
-        cmd_name=tool_name,
-        func_info=func_info,
-        param_docs=param_docs or None,
-    )
-    parameter_names = {
-        str(name)
-        for name in (input_schema.get("properties") or {})
-    }
-    bindings: List[Dict[str, Any]] = []
-    accepted_tokens: List[str] = []
-    public_tokens: List[str] = []
-    parser_only_controls: List[str] = []
-
-    for action in parser._actions:
-        destination = str(action.dest)
-        mapped_parameter: Optional[str]
-        if destination.startswith("_cli_option_"):
-            mapped_parameter = destination.removeprefix("_cli_option_")
-        elif destination == "_trade_days":
-            mapped_parameter = "minutes_back"
-        elif destination == "target_spec" and "target" in parameter_names:
-            mapped_parameter = "target"
-        elif destination in parameter_names:
-            mapped_parameter = destination
-        elif destination.endswith("_params") and destination[:-7] in parameter_names:
-            mapped_parameter = destination[:-7]
-        else:
-            mapped_parameter = None
-
-        is_public = action.help != argparse.SUPPRESS
-        option_strings = [str(token) for token in action.option_strings]
-        forms: List[Dict[str, Any]] = []
-        if option_strings:
-            expected = (
-                f"--{mapped_parameter.replace('_', '-')}"
-                if mapped_parameter
-                else option_strings[0]
-            )
-            for token in option_strings:
-                if token.startswith("--no-") or token.startswith("--no_"):
-                    role = "negated_option"
-                elif destination == "_trade_days":
-                    role = "alias"
-                elif token == expected:
-                    role = "canonical"
-                elif "_" in token.removeprefix("--"):
-                    role = "compatibility_alias"
-                else:
-                    role = "alias"
-                form = {
-                    "kind": "option",
-                    "token": token,
-                    "role": role,
-                    "visibility": "public" if is_public else "hidden",
-                }
-                if destination == "_trade_days":
-                    form["value_transform"] = "days_to_minutes"
-                forms.append(form)
-                if token not in accepted_tokens:
-                    accepted_tokens.append(token)
-                if is_public and token not in public_tokens:
-                    public_tokens.append(token)
-        else:
-            metavar = action.metavar or destination.upper()
-            forms.append(
-                {
-                    "kind": "positional",
-                    "token": str(metavar),
-                    "role": "canonical",
-                    "visibility": "public" if is_public else "hidden",
-                }
-            )
-
-        if action.nargs == 0:
-            value_format = "boolean"
-        elif action.nargs in {"*", "+"} or action.__class__.__name__ == "_AppendAction":
-            value_format = "repeatable_values"
-        else:
-            value_format = "scalar"
-        binding: Dict[str, Any] = {
-            "destination": destination,
-            "maps_to_parameter": mapped_parameter,
-            "parser_only": mapped_parameter is None,
-            "forms": forms,
-            "value_format": value_format,
-            "required": bool(action.required),
-        }
-        if action.nargs is not None:
-            binding["nargs"] = action.nargs
-        if action.choices is not None:
-            binding["choices"] = [str(choice) for choice in action.choices]
-        if is_public and isinstance(action.help, str) and action.help.strip():
-            binding["description"] = action.help.strip()
-        if destination == "_trade_days":
-            binding["value_transform"] = {
-                "operation": "multiply",
-                "factor": 1440,
-                "target": "minutes_back",
-            }
-        bindings.append(binding)
-        if mapped_parameter is None and is_public and destination not in parser_only_controls:
-            parser_only_controls.append(destination)
-
-    return {
-        "source": "argparse_command_parser",
-        "accepted_tokens": accepted_tokens,
-        "public_tokens": public_tokens,
-        "parser_only_controls": parser_only_controls,
-        "bindings": bindings,
-    }
-
-
-def _tool_catalog_full_parameters(
-    tool_name: str,
-    input_schema: Dict[str, Any],
-    *,
-    cli_contract: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Dict[str, Any]]:
-    properties = input_schema.get("properties")
-    if not isinstance(properties, dict):
-        return {}
-    definitions = input_schema.get("$defs")
-    if not isinstance(definitions, dict):
-        definitions = {}
-    required_names = {
-        str(item) for item in input_schema.get("required", []) if item is not None
-    }
-    parameters: Dict[str, Dict[str, Any]] = {}
-    for index, (name, raw_schema) in enumerate(properties.items()):
-        property_schema = dict(raw_schema) if isinstance(raw_schema, dict) else {}
-        is_required = str(name) in required_names
-        property_schema["required"] = is_required
-        if not is_required and "default" not in property_schema:
-            property_schema["default"] = None
-        description = str(property_schema.get("description") or "").strip()
-        if not description or description.startswith("Value for "):
-            from .param_help import COMMAND_PARAM_HELP_OVERRIDES
-
-            description = COMMAND_PARAM_HELP_OVERRIDES.get(
-                (str(tool_name), str(name)),
-                f"Input parameter '{name}' for {tool_name}.",
-            )
-            property_schema["description"] = description
-        property_schema["cli"] = _tool_catalog_cli_binding(
-            tool_name,
-            str(name),
-            index=index,
-            required=is_required,
-            property_schema=property_schema,
-            definitions=definitions,
-        )
-        parameters[str(name)] = property_schema
-    bindings = cli_contract.get("bindings") if isinstance(cli_contract, dict) else None
-    if isinstance(bindings, list):
-        for binding in bindings:
-            if not isinstance(binding, dict):
-                continue
-            mapped_parameter = binding.get("maps_to_parameter")
-            if mapped_parameter not in parameters:
-                continue
-            cli = parameters[str(mapped_parameter)].get("cli")
-            if not isinstance(cli, dict):
-                continue
-            forms = cli.get("forms")
-            if not isinstance(forms, list):
-                forms = []
-                cli["forms"] = forms
-            existing_tokens = {
-                str(form.get("token"))
-                for form in forms
-                if isinstance(form, dict)
-            }
-            for form in binding.get("forms") or []:
-                if not isinstance(form, dict) or form.get("visibility") != "public":
-                    continue
-                token = str(form.get("token"))
-                if token in existing_tokens:
-                    continue
-                cli_form = {
-                    key: form[key]
-                    for key in ("kind", "token", "role", "value_transform")
-                    if key in form
-                }
-                forms.append(cli_form)
-                existing_tokens.add(token)
-    return parameters
-
-
 def _market_depth_fetch_catalog_state() -> Dict[str, Any]:
     enabled = feature_enabled(MARKET_DEPTH_FETCH_FEATURE)
     out: Dict[str, Any] = {
@@ -603,180 +280,6 @@ def _market_depth_fetch_catalog_state() -> Dict[str, Any]:
     return out
 
 
-def _market_depth_fetch_catalog_row(*, detail_mode: str) -> Dict[str, Any]:
-    row: Dict[str, Any] = {
-        "name": "market_depth_fetch",
-        "category": "market",
-        "description": (
-            "Return DOM/order-book depth when explicitly enabled and supported by the broker."
-        ),
-    }
-    row.update(_market_depth_fetch_catalog_state())
-    if detail_mode == "standard":
-        row["parameters"] = {
-            "symbol": "required",
-            "spread": "optional",
-            "require_dom": "optional",
-        }
-    if detail_mode == "full":
-        from .market_depth import market_depth_fetch
-
-        input_schema = _tool_catalog_input_schema(
-            "market_depth_fetch",
-            market_depth_fetch,
-        )
-        cli_contract = _tool_catalog_cli_contract(
-            "market_depth_fetch",
-            market_depth_fetch,
-            input_schema,
-        )
-        row["schema_version"] = _TOOL_CATALOG_SCHEMA_VERSION
-        row["input_schema"] = input_schema
-        row["cli"] = cli_contract
-        row["parameters"] = _tool_catalog_full_parameters(
-            "market_depth_fetch",
-            input_schema,
-            cli_contract=cli_contract,
-        )
-        row["module"] = "mtdata.core.market_depth"
-    return row
-
-
-def filter_tool_catalog_rows(
-    tools: Any,
-    *,
-    category: Any = None,
-    search: Any = None,
-) -> List[Dict[str, Any]]:
-    """Filter catalog rows by category and searchable public text."""
-
-    def _search_text(value: Any) -> List[str]:
-        if isinstance(value, dict):
-            parts: List[str] = []
-            for key, nested in value.items():
-                parts.append(str(key))
-                parts.extend(_search_text(nested))
-            return parts
-        if isinstance(value, (list, tuple, set, frozenset)):
-            parts = []
-            for nested in value:
-                parts.extend(_search_text(nested))
-            return parts
-        return [str(value)] if value is not None else []
-
-    category_filter = str(category or "").strip().lower()
-    search_filter = str(search or "").strip().lower()
-    filtered: List[Dict[str, Any]] = []
-    for row in tools if isinstance(tools, list) else []:
-        if not isinstance(row, dict):
-            continue
-        row_category = str(row.get("category") or "").strip().lower()
-        if category_filter and row_category != category_filter:
-            continue
-        if not search_filter:
-            filtered.append(row)
-            continue
-        searchable = {
-            key: row.get(key)
-            for key in (
-                "name",
-                "category",
-                "description",
-                "parameters",
-                "input_schema",
-                "cli",
-            )
-            if key in row
-        }
-        haystack = " ".join(_search_text(searchable)).lower()
-        if search_filter not in haystack:
-            continue
-        filtered.append(row)
-    return filtered
-
-
-def query_tool_catalog(
-    *,
-    category: Optional[str] = None,
-    search: Optional[str] = None,
-    detail: str = "compact",
-    limit: int,
-    offset: int,
-) -> Dict[str, Any]:
-    """Fetch, search, filter, and page the registered tool catalog."""
-    catalog = registered_tool_catalog(detail=detail)
-    tools = catalog.get("tools") if isinstance(catalog, dict) else []
-    category_filter = str(category or "").strip().lower()
-    search_filter = str(search or "").strip().lower()
-    detail_mode = str(
-        (catalog.get("detail") if isinstance(catalog, dict) else None)
-        or detail
-        or "compact"
-    ).strip().lower()
-    if not isinstance(catalog, dict) or not isinstance(tools, list):
-        return {
-            "catalog": catalog,
-            "invalid_catalog": True,
-            "filtered": [],
-            "paged": [],
-            "categories": {},
-            "detail_mode": detail_mode,
-            "category_filter": category_filter,
-            "search_filter": search_filter,
-            "pagination": None,
-        }
-
-    # Names are present at every detail level. Exact lookups take precedence
-    # over schema mentions, even when the category excludes the named tool.
-    exact = [
-        row for row in tools
-        if search_filter and isinstance(row, dict)
-        and str(row.get("name") or "").strip().lower() == search_filter
-    ]
-    if exact or not search_filter:
-        filtered = filter_tool_catalog_rows(exact or tools, category=category_filter)
-    else:
-        search_catalog = catalog if detail_mode == "full" else registered_tool_catalog(detail="full")
-        matched = filter_tool_catalog_rows(
-            search_catalog.get("tools") if isinstance(search_catalog, dict) else [],
-            category=category_filter,
-            search=search_filter,
-        )
-        if detail_mode == "full":
-            filtered = matched
-        else:
-            names = {row.get("name") for row in matched}
-            filtered = [
-                row for row in filter_tool_catalog_rows(tools, category=category_filter)
-                if row.get("name") in names
-            ]
-
-    start = min(max(int(offset), 0), len(filtered))
-    limit_value = max(int(limit), 0)
-    paged = filtered[start : start + limit_value]
-    categories: Dict[str, List[str]] = {}
-    for row in filtered:
-        categories.setdefault(str(row.get("category") or "other"), []).append(
-            str(row.get("name") or "")
-        )
-    return {
-        "catalog": catalog,
-        "invalid_catalog": False,
-        "filtered": filtered,
-        "paged": paged,
-        "categories": categories,
-        "detail_mode": detail_mode,
-        "category_filter": category_filter,
-        "search_filter": search_filter,
-        "pagination": build_pagination_meta(
-            total=len(filtered),
-            returned=len(paged),
-            offset=int(offset),
-            limit=limit_value,
-        ),
-    }
-
-
 TOOL_CATALOG_DETAIL_MODES = frozenset({"compact", "standard", "full"})
 
 
@@ -788,10 +291,11 @@ def _normalize_catalog_detail(detail: str, *, default: str = "compact") -> str:
 def _build_registered_catalog_row(name: str, func: Any, *, detail_mode: str) -> Dict[str, Any]:
     from mtdata.shared.output_contract import related_tools_for
 
-    category = _tool_catalog_category(name, func)
+    from .schema_attach import get_public_tool_schema
+
     row: Dict[str, Any] = {
         "name": name,
-        "category": category,
+        "category": tool_catalog_category(name),
         "description": _tool_catalog_description(func),
     }
     related = related_tools_for(name)
@@ -802,16 +306,8 @@ def _build_registered_catalog_row(name: str, func: Any, *, detail_mode: str) -> 
     if detail_mode == "standard":
         row["parameters"] = _tool_catalog_parameters(func)
     if detail_mode == "full":
-        input_schema = _tool_catalog_input_schema(name, func)
-        cli_contract = _tool_catalog_cli_contract(name, func, input_schema)
         row["schema_version"] = _TOOL_CATALOG_SCHEMA_VERSION
-        row["input_schema"] = input_schema
-        row["cli"] = cli_contract
-        row["parameters"] = _tool_catalog_full_parameters(
-            name,
-            input_schema,
-            cli_contract=cli_contract,
-        )
+        row["input_schema"] = get_public_tool_schema(name)
         row["module"] = str(getattr(func, "__module__", "") or "")
     return row
 
@@ -825,8 +321,6 @@ def registered_tool_catalog_entry(name: str, *, detail: str = "compact") -> Opti
     entry = _TOOL_METADATA_REGISTRY.get(key)
     if entry is not None and entry.function is not _REGISTRY_UNSET:
         return _build_registered_catalog_row(key, entry.function, detail_mode=detail_mode)
-    if key == "market_depth_fetch":
-        return _market_depth_fetch_catalog_row(detail_mode=detail_mode)
     return None
 
 
@@ -835,7 +329,6 @@ def registered_tool_catalog(*, detail: str = "compact") -> Dict[str, Any]:
     detail_mode = _normalize_catalog_detail(detail)
     tools = []
     categories: Dict[str, List[str]] = {}
-    seen: set[str] = set()
     for name in sorted(_TOOL_METADATA_REGISTRY):
         if not _is_public_tool_name(name):
             continue
@@ -843,21 +336,15 @@ def registered_tool_catalog(*, detail: str = "compact") -> Dict[str, Any]:
         func = entry.function
         if func is _REGISTRY_UNSET:
             continue
-        seen.add(name)
         row = _build_registered_catalog_row(name, func, detail_mode=detail_mode)
         categories.setdefault(str(row.get("category") or "other"), []).append(name)
         tools.append(row)
-    if "market_depth_fetch" not in seen:
-        row = _market_depth_fetch_catalog_row(detail_mode=detail_mode)
-        tools.append(row)
-        categories.setdefault("market", []).append("market_depth_fetch")
-
     return {
         "success": True,
         "schema_version": _TOOL_CATALOG_SCHEMA_VERSION,
         "parameter_schema": {
             "available_in_detail": "full",
-            "format": "JSON Schema Draft 2020-12 with CLI bindings",
+            "format": "JSON Schema Draft 2020-12",
         },
         "detail": detail_mode,
         "count": len(tools),

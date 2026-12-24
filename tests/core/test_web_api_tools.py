@@ -140,7 +140,7 @@ class TestListAndInvoke:
         assert payload["pagination"]["limit"] == TOOLS_CATALOG_DEFAULT_LIMIT
 
     def test_list_tools_valid_filter_with_no_matches_is_empty(self):
-        payload = list_tools_for_webapi(category="trading", search="zzz_no_such_tool")
+        payload = list_tools_for_webapi(category="trading", search="zzzz")
         assert payload["success"] is True
         assert payload["count"] == 0
         assert payload["tools"] == []
@@ -148,11 +148,9 @@ class TestListAndInvoke:
         assert payload["pagination"]["has_more"] is False
 
     def test_list_tools_searches_full_schema_before_compact_projection(self):
-        payload = list_tools_for_webapi(search="wavelet", detail="compact", limit=100)
+        payload = list_tools_for_webapi(search="max_wait_seconds", detail="compact", limit=100)
 
-        names = {row["name"] for row in payload["tools"]}
-        assert "data_fetch_candles" in names
-        assert "forecast_generate" in names
+        assert payload["tools"][0]["name"] == "wait_event"
         assert all("input_schema" not in row for row in payload["tools"])
 
     def test_list_tools_pages_compact_catalog(self):
@@ -399,7 +397,7 @@ class TestWebApiRoutes:
     def test_get_tools_valid_category_empty_search_is_200(self):
         res = self.client.get(
             "/api/v1/tools",
-            params={"category": "trading", "search": "zzz_no_such_tool"},
+            params={"category": "trading", "search": "zzzz"},
         )
         assert res.status_code == 200
         body = res.json()
@@ -455,9 +453,8 @@ class TestWebApiRoutes:
         assert "module" not in compact_tool
         assert "parameters" in standard_tool
         assert "cli" not in standard_tool
-        assert "cli" in full_tool
+        assert not {"cli", "parameters"} & full_tool.keys()
         assert "module" in full_tool
-        assert "parameters" in full_tool
         assert "input_schema" not in bare_tool
         assert "cli" not in bare_tool
 

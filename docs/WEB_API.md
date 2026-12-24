@@ -445,7 +445,7 @@ richer volatility diagnostics supported by the selected method. `proxy` applies 
 #### `GET /api/tools`
 List registered MCP tools for the Web UI runner (bootstraps the full tool surface).
 
-- **Query Params:** `category` (canonical catalog ID), `search`, `detail` (`compact`|`standard`|`full`, default `compact`), `include_fields` (bool), `limit` (default 20, max 1000), `offset` (default 0)
+- **Query Params:** `category` (canonical catalog ID), `search` (plain words such as `cancel order`, best match first), `detail` (`compact`|`standard`|`full`, default `compact`), `include_fields` (bool), `limit` (default 20, max 1000), `offset` (default 0)
 - Unknown `category` or `detail` values return HTTP 422 with the parameter name and valid values. An empty `tools` array is reserved for a valid filter that matched nothing.
 - **Response:** a page of tools with top-level `detail_level`, `surface` (`dedicated_ui`|`generic_runner`|`intentional_omit`) and `safety` metadata, plus `pagination` (`total`, `returned`, `offset`, `limit`, `has_more`, `more_available`). `categories` and `surfaces` cover the full filtered set, not only the current page.
 
@@ -453,7 +453,7 @@ List registered MCP tools for the Web UI runner (bootstraps the full tool surfac
 Return one tool for the form runner.
 
 - **Query Params:** `detail` (`compact`|`standard`|`full`, default `compact`), `include_fields` (bool, default `true`)
-- Compact keeps `name`, `description`, `safety`, and the canonical `input_schema` used to build the form. The wrapper reports the selected mode as `detail_level`. `detail=full` adds CLI bindings, module, and parameter metadata. Set `include_fields=false` to omit `input_schema`.
+- Compact keeps `name`, `description`, `safety`, and the canonical `input_schema` used to build the form. The wrapper reports the selected mode as `detail_level`. `detail=full` adds the module and the version of the schema. How the command line spells the parameters is in `mtdata-cli tools_list --detail full`. Set `include_fields=false` to omit `input_schema`.
 
 #### `POST /api/tools/{tool_name}/invoke`
 Invoke a registered tool.

@@ -2,57 +2,48 @@
 
 from __future__ import annotations
 
-TOOL_CATEGORY_IDS = (
-    "data",
-    "symbols",
-    "market",
-    "news",
-    "forecast",
-    "analysis",
-    "methods",
-    "pattern_regime",
-    "research",
-    "report",
-    "options",
-    "trading",
-)
+_TOOLS_BY_CATEGORY = {
+    "data": ("data_fetch_candles", "data_fetch_ticks", "wait_event"),
+    "symbols": ("symbols_describe", "symbols_list", "symbols_top_markets"),
+    "market": (
+        "asset_performance", "market_depth_fetch", "market_microstructure_analyze", "market_radar",
+        "market_relative_strength", "market_scan", "market_snapshot", "market_status", "market_ticker",
+    ),
+    "news": ("calendar", "news"),
+    "forecast": (
+        "forecast_backtest_run", "forecast_barrier_backtest", "forecast_barrier_optimize", "forecast_barrier_prob",
+        "forecast_conformal_intervals", "forecast_generate", "forecast_list_library_models", "forecast_list_methods",
+        "forecast_models_cleanup", "forecast_models_delete", "forecast_models_list", "forecast_optimize_hints",
+        "forecast_task_cancel", "forecast_task_cancel_all", "forecast_task_list", "forecast_task_status",
+        "forecast_task_wait", "forecast_train", "forecast_tune_genetic", "forecast_tune_optuna",
+        "forecast_volatility_estimate", "strategy_backtest", "strategy_validate",
+    ),
+    "analysis": (
+        "confluence_levels", "pivot_compute_points", "support_resistance_levels", "temporal_analyze",
+        "volume_profile_levels",
+    ),
+    "methods": ("denoise_describe", "denoise_list_methods", "indicators_describe", "indicators_list"),
+    "pattern_regime": ("patterns_detect", "regime_detect"),
+    "research": (
+        "causal_discover_signals", "cointegration_test", "correlation_matrix", "cross_correlation", "equity_profile",
+        "labels_triple_barrier", "outliers_detect", "screener", "seasonality_detect", "stationarity_test",
+        "tools_list", "volatility_term_structure",
+    ),
+    "report": ("report_generate",),
+    "options": (
+        "options_barrier_price", "options_chain", "options_expirations", "options_heston_calibrate",
+        "options_provider_status",
+    ),
+    "trading": (
+        "portfolio_risk_decompose", "trade_account_info", "trade_close", "trade_execution_quality", "trade_get_open",
+        "trade_get_pending", "trade_history", "trade_idea_compose", "trade_journal_analyze", "trade_modify",
+        "trade_place", "trade_risk_analyze", "trade_session_context", "trade_stress_test", "trade_var_cvar_calculate",
+    ),
+}
+TOOL_CATEGORY_IDS = tuple(_TOOLS_BY_CATEGORY)
+TOOL_CATEGORIES = {name: category for category, names in _TOOLS_BY_CATEGORY.items() for name in names}
 
 
-def tool_catalog_category(name: str, *, module: str = "") -> str:
-    """Return the one public category ID for a tool name."""
-    tool_name = str(name or "").strip().lower()
-    module_name = str(module or "").strip().lower()
-    if tool_name.startswith(("trade_", "portfolio_")) or ".trading" in module_name:
-        return "trading"
-    if tool_name.startswith(("forecast_", "strategy_")):
-        return "forecast"
-    if tool_name in {"news", "calendar"} or tool_name.endswith("_news"):
-        return "news"
-    if tool_name in {"equity_profile", "screener"}:
-        return "research"
-    if tool_name == "asset_performance":
-        return "market"
-    if tool_name.startswith("market_"):
-        return "market"
-    if tool_name.startswith("symbols_"):
-        return "symbols"
-    if tool_name.startswith("data_") or tool_name == "wait_event":
-        return "data"
-    if tool_name.startswith(("patterns_", "regime_")):
-        return "pattern_regime"
-    if tool_name.startswith("options_"):
-        return "options"
-    if tool_name.startswith("report_"):
-        return "report"
-    if tool_name.startswith(("denoise_", "indicators_")):
-        return "methods"
-    if tool_name in {
-        "pivot_compute_points",
-        "support_resistance_levels",
-        "temporal_analyze",
-    }:
-        return "analysis"
-    return "research"
-
-
-__all__ = ["TOOL_CATEGORY_IDS", "tool_catalog_category"]
+def tool_catalog_category(name: str) -> str:
+    """Return the category of a tool. One that is not listed, from a plugin for example, counts as research."""
+    return TOOL_CATEGORIES.get(name, "research")

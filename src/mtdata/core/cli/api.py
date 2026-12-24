@@ -442,6 +442,10 @@ def _literal_choices_for_cli_param(
 
 
 def _render_cli_result(result: Any, *, args: Any, cmd_name: str) -> Any:
+    if cmd_name == "tools_list":
+        from .contract import add_command_line_forms
+
+        result = add_command_line_forms(result)
     result = shape_public_tool_output(
         result,
         tool_name=cmd_name,

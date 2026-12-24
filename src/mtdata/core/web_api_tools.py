@@ -26,7 +26,7 @@ from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import build_pagination_meta
 
 from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
-from ..shared.tool_categories import TOOL_CATEGORY_IDS
+from ..shared.tool_categories import TOOL_CATEGORY_IDS, tool_catalog_category
 from ..shared.tool_policy import (
     LIVE_TRADE_MUTATION_TOOLS,
     LIVE_TRADE_MUTATION_WARNING,
@@ -39,13 +39,13 @@ from ._mcp_tools import (
     _prepare_public_tool_call,
     _request_model_signature_fields,
     get_tool_functions,
-    query_tool_catalog,
     registered_tool_catalog,
     registered_tool_catalog_entry,
     shape_public_tool_output,
 )
 from .schema_attach import get_public_tool_schema
 from .tool_calling import resolve_sync_tool_result, unwrap_tool_callable
+from .tool_search import find_tools
 from .trading.gateway import watch_sent_requests
 from .web_api_errors import (
     error_for_exception,
@@ -232,38 +232,25 @@ def list_tools_for_webapi(
     offset: int = 0,
 ) -> Dict[str, Any]:
     ensure_tools_bootstrapped()
-    queried = query_tool_catalog(
-        category=category,
-        search=search,
-        detail=detail,
-        limit=limit,
-        offset=offset,
-    )
-    catalog = queried["catalog"] if isinstance(queried["catalog"], dict) else {}
-    filtered = queried["filtered"]
+    found = find_tools(category=category or "", search=search or "")
     enriched = [
-        _enrich_catalog_row(row, include_fields=include_fields)
-        for row in queried["paged"]
+        _enrich_catalog_row(registered_tool_catalog_entry(name, detail=detail), include_fields=include_fields)
+        for name in found[offset : offset + limit]
     ]
 
     surfaces = {"dedicated_ui": 0, "generic_runner": 0, "intentional_omit": 0}
-    for row in filtered:
-        surface = classify_tool_surface(str(row.get("name") or ""))
-        surfaces[surface] = surfaces.get(surface, 0) + 1
+    categories: Dict[str, List[str]] = {}
+    for name in found:
+        surfaces[classify_tool_surface(name)] += 1
+        categories.setdefault(tool_catalog_category(name), []).append(name)
 
     return {
         "success": True,
-        "detail_level": catalog.get("detail") if catalog else detail,
+        "detail_level": detail,
         "count": len(enriched),
-        "categories": queried["categories"],
+        "categories": categories,
         "surfaces": surfaces,
-        "pagination": queried["pagination"]
-        or build_pagination_meta(
-            total=0,
-            returned=0,
-            offset=offset,
-            limit=limit,
-        ),
+        "pagination": build_pagination_meta(total=len(found), returned=len(enriched), offset=offset, limit=limit),
         "tools": enriched,
     }
 

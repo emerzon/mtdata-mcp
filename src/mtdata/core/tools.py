@@ -10,152 +10,97 @@ from pydantic import Field
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import build_pagination_meta
 
+from ..shared.request_context import called_by_mcp_client
 from ..shared.schema import DetailLiteral
-from ..shared.tool_categories import TOOL_CATEGORY_IDS
+from ..shared.tool_categories import TOOL_CATEGORY_IDS, tool_catalog_category
 from ..utils.coercion import exact_integer
 from ._mcp_instance import mcp
-from ._mcp_tools import query_tool_catalog
+from ._mcp_tools import registered_tool_catalog_entry
+from .tool_search import find_tools
 
 logger = logging.getLogger(__name__)
 
-_TOOLS_LIST_DEFAULT_LIMIT = 20
-
 ToolCategory = Literal[*TOOL_CATEGORY_IDS]
+
+_BEST_MATCHES = 10
+_WHOLE_SCHEMAS = 5  # One has up to 16,000 characters.
+_ABOUT_THE_SWITCH = ("enabled", "enable_env", "status", "why_disabled", "recommended_alternative")
 
 
 @mcp.tool()
 def tools_list(
     category: Optional[ToolCategory] = None,
-    search: Optional[str] = None,
-    limit: Annotated[int, Field(ge=1)] = _TOOLS_LIST_DEFAULT_LIMIT,
+    search: Annotated[Optional[str], Field(
+        description="What the tool should do, in plain words such as cancel order, or the name of a tool.",
+    )] = None,
+    limit: Annotated[Optional[int], Field(
+        ge=1,
+        description=(
+            "Most tools of one page. By default the 10 best for a search, 5 with detail=full, and otherwise all."
+        ),
+    )] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     include_related: bool = False,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """List mtdata tools with filters, pagination, and optional parameter summaries."""
+    """List all tools by category, or find those that fit a question, best first.
+
+    detail=standard names their parameters, and detail=full has the input schema of each, 5 per page.
+    """
 
     def _run() -> Dict[str, Any]:
         try:
-            offset_value = exact_integer(offset)
+            first = exact_integer(offset)
         except (TypeError, ValueError):
-            return {"error": "offset must be a non-negative integer."}
-        if offset_value < 0:
+            first = -1
+        if first < 0:
             return {"error": "offset must be a non-negative integer."}
         try:
-            limit_value = exact_integer(limit)
+            size = None if limit is None else exact_integer(limit)
         except (TypeError, ValueError):
+            size = 0
+        if size is not None and size < 1:
             return {"error": "limit must be a positive integer."}
-        if limit_value < 1:
-            return {"error": "limit must be a positive integer."}
-        known_categories = set(TOOL_CATEGORY_IDS)
-        queried = query_tool_catalog(
-            category=category,
-            search=search,
-            detail=detail,
-            limit=limit_value,
-            offset=offset_value,
-        )
-        catalog = queried["catalog"]
-        if queried["invalid_catalog"]:
-            return catalog
-        category_filter = queried["category_filter"]
-        search_filter = queried["search_filter"]
-        detail_mode = queried["detail_mode"]
-        filtered = [
-            row
-            for row in queried["filtered"]
-            if row.get("enabled") is not False and row.get("status") != "disabled"
-        ]
-        filtered_gated = [
-            row
-            for row in queried["filtered"]
-            if row.get("enabled") is False or row.get("status") == "disabled"
-        ]
-        start = min(offset_value, len(filtered))
-        paged = filtered[start : start + limit_value]
-        gated_tools: list[Dict[str, Any]] = []
-        slimmed: list[Dict[str, Any]] = []
-        compact_mode = detail_mode == "compact"
-        row_optional_keys = (
-            "enabled",
-            "enable_env",
-            "status",
-            "why_disabled",
-            "recommended_alternative",
-        )
-        for row in paged:
-            out_row = dict(row)
-            if not include_related:
-                out_row.pop("related_tools", None)
-            if compact_mode:
-                for key in row_optional_keys:
-                    out_row.pop(key, None)
-            slimmed.append(out_row)
-
-        for row in filtered_gated:
-            if detail_mode == "full":
-                gated = dict(row)
-            else:
-                gated = {
-                    key: row.get(key)
-                    for key in row_optional_keys
-                    if key in row
-                }
-                gated["name"] = str(row.get("name") or "")
-                gated["category"] = str(row.get("category") or "other")
-                if include_related and "related_tools" in row:
-                    gated["related_tools"] = row["related_tools"]
-            if not include_related:
-                gated.pop("related_tools", None)
-            gated_tools.append(gated)
-
-        categories: Dict[str, list[str]] = {}
-        for row in filtered:
-            row_category = str(row.get("category") or "other")
-            categories.setdefault(row_category, []).append(str(row.get("name") or ""))
-        catalog = dict(catalog)
-        catalog["tools"] = slimmed
-        catalog["row_key"] = "tools"
-        if compact_mode:
-            for key in (
-                "categories",
-                "parameter_schema",
-                "schema_version",
-                "detail",
-            ):
-                catalog.pop(key, None)
-        else:
-            catalog["categories"] = categories
-        catalog["count"] = len(slimmed)
-        catalog["pagination"] = build_pagination_meta(
-            total=len(filtered),
-            returned=len(slimmed),
-            offset=offset_value,
-            limit=limit_value,
-        )
-        if category_filter or search_filter or not compact_mode:
-            catalog["filters"] = {
-                "category": category_filter or None,
-                "search": search_filter or None,
-            }
-        if category_filter and category_filter not in known_categories:
+        if category and category not in TOOL_CATEGORY_IDS:
             return {
                 "success": False,
-                "error": (
-                    f"Unknown category '{category}'. Valid categories: "
-                    + ", ".join(sorted(known_categories))
-                    + "."
-                ),
+                "error": f"Unknown category '{category}'. Valid categories: {', '.join(sorted(TOOL_CATEGORY_IDS))}.",
                 "error_code": "invalid_category",
                 "operation": "tools_list",
-                "valid_categories": sorted(known_categories),
+                "valid_categories": sorted(TOOL_CATEGORY_IDS),
             }
-        if gated_tools and (not compact_mode or bool(category_filter or search_filter)):
-            catalog["gated_tools"] = gated_tools
-        if gated_tools:
-            catalog["gated_count"] = len(gated_tools)
-        catalog["catalog_source"] = "rebuilt"
-        return catalog
+        detail_mode = "compact" if detail == "summary" else detail
+        found = find_tools(category=category or "", search=search or "")
+        switched_off = [name for name in found if registered_tool_catalog_entry(name).get("enabled") is False]
+        usable = [name for name in found if name not in switched_off]
+
+        whole = detail_mode == "full"
+        size = size or (_WHOLE_SCHEMAS if whole else _BEST_MATCHES if search else max(len(usable), 1))
+        if whole and called_by_mcp_client():  # A whole page must fit into the memory of an assistant.
+            size = min(size, _WHOLE_SCHEMAS)
+        page = usable[first : first + size]
+        out: Dict[str, Any] = {
+            "success": True,
+            "tools": [_row(name, detail_mode, include_related) for name in page],
+            "row_key": "tools",
+            "count": len(page),
+            "pagination": build_pagination_meta(total=len(usable), returned=len(page), offset=first, limit=size),
+        }
+        if search and not found:
+            out["note"] = "No tool fits this search. Use other words, or call tools_list without it to see all tools."
+        if category or search or detail_mode != "compact":
+            out["filters"] = {"category": category, "search": search}
+        if detail_mode != "compact":
+            out["detail"] = detail_mode
+            out["categories"] = {}
+            for name in usable:
+                out["categories"].setdefault(tool_catalog_category(name), []).append(name)
+        if switched_off:
+            out["gated_count"] = len(switched_off)
+            if category or search or detail_mode != "compact":
+                out["gated_tools"] = [_switched_off_row(name, detail_mode, include_related) for name in switched_off]
+        out["catalog_source"] = "rebuilt"
+        return out
 
     return run_logged_operation(
         logger,
@@ -168,3 +113,22 @@ def tools_list(
         detail=detail,
         func=_run,
     )
+
+
+def _row(name: str, detail: str, include_related: bool) -> Dict[str, Any]:
+    row = registered_tool_catalog_entry(name, detail=detail)
+    if not include_related:
+        row.pop("related_tools", None)
+    if detail == "compact":
+        for key in _ABOUT_THE_SWITCH:
+            row.pop(key, None)
+    return row
+
+
+def _switched_off_row(name: str, detail: str, include_related: bool) -> Dict[str, Any]:
+    row = registered_tool_catalog_entry(name, detail=detail)
+    if not include_related:
+        row.pop("related_tools", None)
+    if detail == "full":
+        return row
+    return {key: row[key] for key in (*_ABOUT_THE_SWITCH, "name", "category", "related_tools") if key in row}

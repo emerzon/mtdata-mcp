@@ -10,9 +10,16 @@ from types import SimpleNamespace
 from mtdata.bootstrap.tools import bootstrap_tools, mcp
 from mtdata.core._mcp_tools import get_tool_registry, registered_tool_catalog
 from mtdata.core.cli.api import _invoke_cli_tool_function
+from mtdata.core.cli.contract import add_command_line_forms
 from mtdata.core.tools import tools_list
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.request_context import current_request_id
+
+
+def _full_catalog():
+    """The catalog as scripts that drive the command line get it."""
+    return add_command_line_forms(registered_tool_catalog(detail="full"))
+
 
 EXPECTED_TOOL_NAMES = frozenset(
     {
@@ -279,7 +286,7 @@ def test_tools_catalog_standard_detail_includes_parameter_summaries():
 
     compact = registered_tool_catalog(detail="compact")
     standard = registered_tool_catalog(detail="standard")
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
 
     compact_market_scan = next(row for row in compact["tools"] if row["name"] == "market_scan")
     standard_market_scan = next(row for row in standard["tools"] if row["name"] == "market_scan")
@@ -309,14 +316,14 @@ def test_tools_list_full_exposes_nested_invocation_schema_and_cli_forms():
     bootstrap_tools()
     raw_tools_list = getattr(tools_list, "__wrapped__", tools_list)
 
-    out = raw_tools_list(
+    out = add_command_line_forms(raw_tools_list(
         search="portfolio_risk_decompose",
         detail="full",
-    )
+    ))
 
-    assert out["schema_version"] == "1.0"
     assert out["count"] == 1
     row = out["tools"][0]
+    assert row["schema_version"] == "1.0"
     proposed = row["parameters"]["proposed_trade"]
     assert proposed["$ref"] == "#/$defs/ProposedTrade"
     assert proposed["required"] is False
@@ -354,7 +361,7 @@ def test_tools_list_full_exposes_nested_invocation_schema_and_cli_forms():
 
 def test_tools_list_full_includes_parser_only_controls_and_aliases():
     bootstrap_tools()
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
     rows = {row["name"]: row for row in full["tools"]}
 
     forecast = rows["forecast_generate"]
@@ -399,7 +406,7 @@ def test_tools_list_cli_inventory_matches_built_command_parsers():
     from mtdata.core.cli.parsing.discovery import get_function_info
 
     bootstrap_tools()
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
     rows = {row["name"]: row for row in full["tools"]}
     registry = get_tool_registry()
 
@@ -426,7 +433,7 @@ def test_tools_list_cli_inventory_matches_built_command_parsers():
 
 def test_tools_catalog_full_exposes_trading_defaults_and_venue_namespace():
     bootstrap_tools()
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
 
     trade_place = next(
         row for row in full["tools"] if row["name"] == "trade_place"
@@ -479,14 +486,14 @@ def test_bootstrap_repairs_temporary_tool_name_overwrite(monkeypatch):
         _TOOL_OBJECT_REGISTRY["trade_place"]
         is trading.trade_place._mcp_tool_object
     )
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
     row = next(item for item in full["tools"] if item["name"] == "trade_place")
     assert row["parameters"]["dry_run"]["default"] is True
 
 
 def test_tools_catalog_full_parameter_contracts_are_machine_described():
     bootstrap_tools()
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
 
     issues = []
     for row in full["tools"]:
@@ -509,7 +516,7 @@ def test_tools_catalog_full_parameter_contracts_are_machine_described():
 
 def test_tools_catalog_documents_consequential_parameter_units_and_policies():
     bootstrap_tools()
-    full = registered_tool_catalog(detail="full")
+    full = _full_catalog()
     tools = {row["name"]: row for row in full["tools"]}
 
     def description(tool: str, parameter: str) -> str:
@@ -563,24 +570,9 @@ def test_tools_list_filters_and_paginates_rows():
     assert "categories" not in out
 
 
-def test_tools_list_defaults_to_short_page_and_allows_full_explicit_limit():
-    bootstrap_tools()
-    raw_tools_list = getattr(tools_list, "__wrapped__", tools_list)
-
-    default_page = raw_tools_list()
-    full_catalog = raw_tools_list(limit=10_000)
-
-    assert default_page["count"] == 20
-    assert default_page["pagination"]["limit"] == 20
-    assert default_page["pagination"]["has_more"] is True
-    assert default_page["pagination"]["more_available"] > 0
-    assert full_catalog["count"] == full_catalog["pagination"]["total"]
-    assert full_catalog["pagination"]["has_more"] is False
-
-
 def test_tools_catalog_full_descriptions_preserve_abbreviations_and_guidance():
     bootstrap_tools()
-    catalog = registered_tool_catalog(detail="full")
+    catalog = _full_catalog()
     tools_by_name = {row["name"]: row for row in catalog["tools"]}
 
     expected_fragments = {
@@ -601,7 +593,7 @@ def test_tools_catalog_full_descriptions_preserve_abbreviations_and_guidance():
 
 def test_tools_catalog_publishes_enforced_numeric_lower_bounds():
     bootstrap_tools()
-    catalog = registered_tool_catalog(detail="full")
+    catalog = _full_catalog()
     tools_by_name = {row["name"]: row for row in catalog["tools"]}
 
     expected = {
@@ -627,7 +619,7 @@ def test_tools_list_standard_includes_catalog_metadata():
     out = raw_tools_list(limit=1, detail="standard")
 
     assert out["categories"]
-    assert out["parameter_schema"]["available_in_detail"] == "full"
+    assert out["tools"][0]["parameters"]
 
 
 def test_tools_list_keeps_disabled_tools_out_of_callable_rows(monkeypatch):
@@ -635,7 +627,7 @@ def test_tools_list_keeps_disabled_tools_out_of_callable_rows(monkeypatch):
     bootstrap_tools()
     raw_tools_list = getattr(tools_list, "__wrapped__", tools_list)
 
-    out = raw_tools_list(category="market", search="depth")
+    out = raw_tools_list(category="market", search="market_depth_fetch")
 
     assert out["success"] is True
     assert out["tools"] == []
@@ -661,11 +653,11 @@ def test_tools_list_searches_parameters_and_preserves_full_gated_schema(monkeypa
     raw_tools_list = getattr(tools_list, "__wrapped__", tools_list)
 
     parameter_match = raw_tools_list(search="max_wait_seconds", detail="full")
-    assert [row["name"] for row in parameter_match["tools"]] == ["wait_event"]
+    assert parameter_match["tools"][0]["name"] == "wait_event"
     wait_schema = parameter_match["tools"][0]["input_schema"]
     assert wait_schema["properties"]["max_wait_seconds"]["minimum"] == 0.0
 
-    gated = raw_tools_list(search="market_depth_fetch", detail="full")
+    gated = add_command_line_forms(raw_tools_list(search="market_depth_fetch", detail="full"))
     assert gated["count"] == 0
     assert gated["gated_count"] == 1
     assert "input_schema" in gated["gated_tools"][0]

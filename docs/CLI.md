@@ -87,11 +87,12 @@ mtdata-cli --help regime
 mtdata-cli forecast_generate --help
 mtdata-cli regime_detect --help
 
-# Tool catalog (filter / paginate)
-mtdata-cli tools_list --category forecast --json
+# Find a tool in plain words, best match first
+mtdata-cli tools_list --search "cancel order"
 
-# Advance through the 20-tool default pages
-mtdata-cli tools_list --limit 20 --offset 20 --json
+# All tools, or those of one category
+mtdata-cli tools_list
+mtdata-cli tools_list --category forecast --json
 
 # Machine-usable input schemas, constraints, defaults, and CLI forms
 mtdata-cli tools_list --search portfolio_risk_decompose --detail full --json
@@ -103,14 +104,14 @@ Root-help headings use the same category identifiers accepted by `tools_list`:
 prints its corresponding `tools_list --category ID` filter, so the visible
 command group and machine-readable result stay identical.
 
-A bare `tools_list` returns the first 20 callable tools. Use `--offset` for the
-next page, or pass a sufficiently large explicit `--limit` when you need the
-complete catalog in one response.
+A bare `tools_list` returns all callable tools, grouped by category. A search
+returns the 10 that fit best, and `--detail full` 5 per page. Change that with
+`--limit`, and use `--offset` for the next page.
 
-Compact catalog output points to the versioned full parameter schema. In
-`--detail full`, each tool includes its canonical `input_schema` plus per-field
-`parameters` metadata with requiredness, defaults, descriptions, constraints,
-and positional/option CLI forms. The tool-level `cli` inventory comes from the
+In `--detail full`, each tool includes its versioned canonical `input_schema`
+plus per-field `parameters` metadata with requiredness, defaults, descriptions,
+constraints, and positional/option CLI forms. MCP and the Web API leave the CLI
+forms out. The tool-level `cli` inventory comes from the
 same completed argparse command parser used at runtime, so it also records
 parser-only controls such as `--set` and `--print-config`, companion mapping
 options such as `--denoise-params`, aliases such as `--days`, hidden

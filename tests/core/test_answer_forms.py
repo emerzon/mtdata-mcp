@@ -101,7 +101,8 @@ CALLS = {
     "symbols_list": {"limit": 2},
     "symbols_top_markets": {"limit": 2},
     "temporal_analyze": ONE,
-    "tools_list": {"limit": 5},
+    "tools_list": {"detail": "compact"},  # At detail=full only the CLI has its own forms.
+    "tools_list:standard": {"detail": "standard", "limit": 5},
     "trade_account_info": {},
     "trade_close": {"ticket": 70_001},
     "trade_close:pending": {"target": "pending", "close_all": True},
@@ -137,6 +138,7 @@ LONGEST = {
     "market_scan": 3_300,
     "patterns_detect:all": 8_000,
     "strategy_backtest": 3_300,
+    "tools_list": 9_500,
     "trade_execution_quality": 3_800,
     "trade_history": 5_000,
     "trade_idea_compose": 4_100,

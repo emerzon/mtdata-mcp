@@ -663,10 +663,10 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
 
 
 def market_depth_fetch(symbol: str, spread: bool = False, require_dom: bool = False) -> Dict[str, Any]:
-    """Return DOM when `MTDATA_ENABLE_MARKET_DEPTH_FETCH=1`; otherwise disabled.
+    """Return the order book (DOM, depth of market) of a symbol, if the broker has one.
 
-    When enabled, returns broker DOM if available and otherwise falls back to
-    the current bid/ask snapshot unless `require_dom=True`.
+    Works only with `MTDATA_ENABLE_MARKET_DEPTH_FETCH=1`. Without an order book it
+    falls back to the current bid/ask snapshot unless `require_dom=True`.
 
     Set `spread=True` to compute and include bid/ask spread metrics from the DOM
     or fallback quote. Returned spread prices use symbol price units; points use
