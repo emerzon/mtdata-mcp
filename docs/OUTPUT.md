@@ -169,7 +169,8 @@ timeframes stay separate. Candle rows do not repeat `bar_state` or
 
 Weekends, nights, holidays of stock exchanges, and daily pauses are no news. If
 bars are missing at other times, one `missing_bars` warning says how many, and
-where the longest gap is. It can still be a holiday that mtdata does not know.
+where the longest gap is, also at the start of the period or of a page. It can
+still be a holiday that mtdata does not know.
 Holes of less than an hour count from four bars on, because MT5 makes no bar in
 a minute without a quote. Full output lists every pause under
 `meta.quality.session_gaps`, with `explained_by_trading_hours`.

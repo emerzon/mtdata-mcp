@@ -365,8 +365,9 @@ broker, which can still be the previous date in UTC.
 **Exact moments.** A time (`2026-12-04 14:30`) and a distance (`2 days ago`)
 mean that moment. Scripts should add a timezone, either an ISO offset
 (`2026-08-03T09:30-04:00`) or an IANA name
-(`2026-08-03 09:30 America/New_York`). Local times that daylight saving skips
-or repeats are rejected; an ISO offset says which one you mean. Only candles
+(`2026-08-03 09:30 America/New_York`). A date with such a name but no time is
+midnight there. Local times that daylight saving skips or repeats are rejected;
+an ISO offset says which one you mean. Only candles
 that had closed by an exact end are returned. With `--end now`,
 `--include-incomplete true` adds the candle that is forming.
 

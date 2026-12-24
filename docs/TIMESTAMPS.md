@@ -149,10 +149,12 @@ the serialized row values. Candle and tick rows default to `timestamp_format=iso
 `iso_offset` / `client_timezone`; numeric values use `epoch_seconds` / `utc`.
 Latest-N queries expose `limit_satisfied`. Requests with dates expose
 `range_complete`, and `query_applied` with the resolved start and end. Use
-`pagination.next_cursor` to continue a period that is not complete. If MT5 has
-no bars at the start of the period, the reason is `history_starts_later`, and a
-warning names the first candle that exists. A request with only an end asks for
-the candles before it, so it is complete.
+`pagination.next_cursor` to continue a period that is not complete. All its
+pages show what was known at the first request, however long you take to read
+them. If MT5 has no candles from the first part of the period or before it, the
+reason is `history_starts_later`, and a warning names the first candle that
+exists. A request with only an end asks for the candles before it, so it is
+complete.
 
 A timestamp start keeps bars whose open is at or after start. Timestamp ends use
 `end_filter=bar_close` and keep bars whose close is at or before end — fully
