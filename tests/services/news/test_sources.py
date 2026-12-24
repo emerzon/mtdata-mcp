@@ -137,7 +137,7 @@ def test_a_share_that_only_the_broker_knows_is_not_refused(feed):
     feed.general = [headline("Shop opens")]
     answer = feed.news("AAPL.NAS")
     assert answer["relevance_status"] == "no_symbol_specific_news"
-    assert answer["symbol_news_note"] == "No headline here is about AAPL.NAS. The others concern all markets."
+    assert answer["symbol_news_note"] == "No headline here is about AAPL.NAS. The others are general news."
     assert not answer.get("partial")
 
 
@@ -204,6 +204,7 @@ def test_an_outage_does_not_look_like_a_quiet_day(feed):
 )  # fmt: skip
 def test_the_answer_says_which_releases_it_can_have(feed, symbol, missing):
     assert feed.news(symbol)["events_coverage"] == f"US releases from 2026-12-01 to 2026-12-09.{missing}"
+    assert feed.news(symbol, max_age="1h")["events_coverage"] == f"US releases of 2026-12-02.{missing}"
     assert "events_coverage" not in feed.news(symbol, source="mt5")
 
 

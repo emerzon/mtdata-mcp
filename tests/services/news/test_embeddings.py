@@ -28,7 +28,9 @@ def test_a_headline_that_the_model_likes_moves_ahead_of_a_newer_one(feed, model)
     assert titles(feed.news("NAS100", limit=1), "related_news") == ["Nasdaq futures edge lower"]
     model["rallies"] = 0.95
     assert titles(feed.news("NAS100", limit=1), "related_news") == ["Nasdaq rallies on chip results"]
-    (first, second) = feed.news("NAS100", detail="full")["related_news"]
+    answer = feed.news("NAS100", detail="full")
+    assert answer["matching"] == {"embeddings": {"enabled": True}}
+    (first, second) = answer["related_news"]
     assert second["metadata"]["embedding_used"] is True
     assert second["relevance_score"] == second["metadata"]["final_relevance_score"] == 2.95
 

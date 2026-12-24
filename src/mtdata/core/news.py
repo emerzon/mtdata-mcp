@@ -50,44 +50,13 @@ _NEWS_BUCKET_KEYS = (
     "recent_events",
     "market_context",
 )
-_NEWS_COMPACT_ITEM_DROP_KEYS = frozenset(
-    {
-        "provider",
-        "priority",
-        "relevance_score",
-        "importance_score",
-        "metadata",
-        "category",
-        "timestamp_precision",
-    }
-)
+# What a compact row shows, in this order.
+_COMPACT_ROW_FIELDS = (
+    "title", "event", "source", "provider", "kind", "impact", "published_at", "publication_date", "source_timezone",
+    "scheduled_at", "event_time_precision", "reference_date", "relative_time", "timestamp_quality", "future_by_seconds",
+    "relevance_score", "match_reason", "merged_titles", "url", "summary",
+)  # fmt: skip
 _NEWS_COMPACT_BROAD_LIMIT = 10
-_NEWS_PROVIDER_DELIVERY = {
-    "finviz": {
-        "delivery": "aggregated_web_feed",
-        "is_realtime": False,
-        "freshness_note": (
-            "Finviz aggregates third-party headlines and does not guarantee "
-            "real-time delivery."
-        ),
-    },
-    "ycnbc": {
-        "delivery": "aggregated_web_feed",
-        "is_realtime": False,
-        "freshness_note": (
-            "CNBC web headlines are collected through an aggregated web feed "
-            "and are not guaranteed real-time."
-        ),
-    },
-    "mt5": {
-        "delivery": "broker_terminal_feed",
-        "is_realtime": False,
-        "freshness_note": (
-            "MT5 terminal headlines come from the broker feed and are not "
-            "guaranteed real-time."
-        ),
-    },
-}
 
 
 def _news_datetime_utc(value: Any) -> Optional[datetime]:
@@ -95,13 +64,6 @@ def _news_datetime_utc(value: Any) -> Optional[datetime]:
         return parse_iso_utc(value)
     except (ValueError, OverflowError):
         return None
-
-
-def _news_time_utc_text(value: datetime) -> str:
-    published_at = value.astimezone(timezone.utc).replace(microsecond=0)
-    if published_at.second:
-        return published_at.strftime("%Y-%m-%d %H:%M:%S UTC")
-    return published_at.strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _news_iso_utc(value: Any) -> Any:
@@ -121,150 +83,22 @@ def _news_event_is_date_only(value: Dict[str, Any]) -> bool:
     return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", stamp))
 
 
-def _news_compact_time_field(
-    published_at_value: Any,
-    *,
-    metadata_relative_time: Optional[str] = None,
-    date_only: bool = False,
-) -> tuple[Optional[str], Optional[str]]:
-    if metadata_relative_time:
-        return "relative_time", metadata_relative_time
-    if date_only:
-        scheduled_text = str(published_at_value or "").strip()
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", scheduled_text):
-            try:
-                event_date = datetime.strptime(scheduled_text, "%Y-%m-%d").date()
-            except ValueError:
-                return None, None
-            return "relative_time", format_relative_date(event_date)
-        published_at = _news_datetime_utc(published_at_value)
-        if published_at is None:
-            return None, None
-        return "relative_time", format_relative_date(published_at)
-    published_at = _news_datetime_utc(published_at_value)
-    if published_at is None:
-        return None, None
-    relative_time = format_relative_time(published_at)
-    if relative_time:
-        return "relative_time", relative_time
-    return "time_utc", _news_time_utc_text(published_at)
+def _news_age(row: Dict[str, Any]) -> Optional[str]:
+    """Say how long ago a row was published, or how far ahead it is. Of an event without a time only the day counts."""
+    stamp = row.get("scheduled_at") or row.get("published_at")
+    with suppress(ValueError):
+        if _news_event_is_date_only(row):
+            return format_relative_date(date.fromisoformat(str(stamp)))
+    instant = _news_datetime_utc(stamp)
+    return format_relative_time(instant) if instant else None
 
 
-def _strip_news_compact_item_fields(  # noqa: C901
-    value: Any,
-    *,
-    include_relevance: bool = False,
-    include_provider: bool = False,
-) -> Any:
-    if not isinstance(value, dict):
-        return value
-
-    kind = str(value.get("kind") or "").strip().lower()
-    economic_event = kind == "economic_event"
-    date_only = economic_event and _news_event_is_date_only(value)
-    scheduled_at_value = value.get("scheduled_at")
-    if economic_event and scheduled_at_value in (None, ""):
-        scheduled_at_value = value.get("published_at")
-
-    existing_relative_time = value.get("relative_time")
-    if (
-        isinstance(existing_relative_time, str)
-        and existing_relative_time.strip()
-        and not date_only
-    ):
-        time_field_name = "relative_time"
-        time_field_value = existing_relative_time.strip()
-    else:
-        metadata_relative_time = None
-        metadata = value.get("metadata")
-        if isinstance(metadata, dict) and not date_only:
-            metadata_relative = metadata.get("relative_time")
-            if isinstance(metadata_relative, str) and metadata_relative.strip():
-                metadata_relative_time = metadata_relative.strip()
-        time_field_name, time_field_value = _news_compact_time_field(
-            scheduled_at_value if economic_event else value.get("published_at"),
-            metadata_relative_time=metadata_relative_time,
-            date_only=date_only,
-        )
-        if not time_field_name:
-            existing_time_utc = value.get("time_utc")
-            if isinstance(existing_time_utc, str) and existing_time_utc.strip():
-                time_field_name = "time_utc"
-                time_field_value = existing_time_utc.strip()
-
-    out = {}
-    title = value.get("title")
-    if title is not None:
-        out["title"] = title
-    event_name = value.get("event")
-    if event_name not in (None, ""):
-        out["event"] = event_name
-    elif economic_event and title not in (None, ""):
-        out["event"] = title
-    source = value.get("source")
-    if source not in (None, ""):
-        out["source"] = source
-    provider = value.get("provider")
-    if include_provider and provider not in (None, ""):
-        out["provider"] = provider
-    kind_value = value.get("kind")
-    if kind_value not in (None, ""):
-        out["kind"] = kind_value
-    impact = value.get("impact")
-    if impact in (None, ""):
-        metadata = value.get("metadata")
-        if isinstance(metadata, dict):
-            impact = metadata.get("impact")
-    if impact not in (None, ""):
-        out["impact"] = impact
-    published_at = value.get("published_at")
-    if not economic_event and published_at not in (None, ""):
-        out["published_at"] = _news_iso_utc(published_at)
-    if economic_event and scheduled_at_value not in (None, ""):
-        if date_only:
-            scheduled_text = str(scheduled_at_value).strip()
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", scheduled_text):
-                out["scheduled_at"] = scheduled_text
-            else:
-                parsed_date = _news_datetime_utc(scheduled_at_value)
-                out["scheduled_at"] = (
-                    parsed_date.astimezone(timezone.utc).date().isoformat()
-                    if parsed_date is not None
-                    else scheduled_text
-                )
-            out["event_time_precision"] = "date_only"
-        else:
-            out["scheduled_at"] = _news_iso_utc(scheduled_at_value)
-    if time_field_name and time_field_value:
-        out[time_field_name] = time_field_value
-    if include_relevance and value.get("relevance_score") is not None:
-        out["relevance_score"] = value["relevance_score"]
-    for key in ("match_reason", "merged_titles", "timestamp_quality", "future_by_seconds"):
-        if (value.get("metadata") or {}).get(key):
-            out[key] = value["metadata"][key]
-    for key, subvalue in value.items():
-        key_text = str(key)
-        if key_text in {
-            "title",
-            "event",
-            "source",
-            "provider",
-            "kind",
-            "impact",
-            "published_at",
-            "scheduled_at",
-            "relative_time",
-            "time_utc",
-            "event_time_precision",
-            "timestamp_precision",
-        }:
-            continue
-        if key_text in _NEWS_COMPACT_ITEM_DROP_KEYS:
-            continue
-        if key_text == "summary" and subvalue is None:
-            continue
-        out[key] = subvalue
-    return out
+def _compact_news_row(row: Any, hidden: set[str]) -> Any:
+    """Keep what a reader needs of a row. Its scores and metadata belong to full detail."""
+    if not isinstance(row, dict):
+        return row
+    shown = {"relative_time": _news_age(row)} | (row.get("metadata") or {}) | row
+    return {key: shown[key] for key in _COMPACT_ROW_FIELDS if key not in hidden and shown.get(key) not in (None, "")}
 
 
 def _normalize_news_item_timestamps(value: Any) -> Any:
@@ -289,68 +123,6 @@ def _normalize_news_item_timestamps(value: Any) -> Any:
             out["timestamp_precision"] = "date"
         else:
             out["published_at"] = _news_iso_utc(out["published_at"])
-    return out
-
-
-def _news_compact_provenance(result: Dict[str, Any]) -> Dict[str, Any]:
-    providers = sorted(
-        {
-            str(item.get("provider") or "").strip().lower()
-            for bucket in _NEWS_BUCKET_KEYS
-            for item in (result.get(bucket) or [])
-            if isinstance(item, dict) and str(item.get("provider") or "").strip()
-        }
-    )
-    if not providers:
-        return {}
-
-    provider_details = {
-        provider: dict(_NEWS_PROVIDER_DELIVERY[provider])
-        for provider in providers
-        if provider in _NEWS_PROVIDER_DELIVERY
-    }
-    non_realtime = sorted(
-        provider
-        for provider, details in provider_details.items()
-        if details.get("is_realtime") is False
-    )
-    out: Dict[str, Any] = {"providers_used": providers}
-    if len(providers) == 1 and providers[0] in provider_details:
-        out["delivery"] = provider_details[providers[0]].get("delivery")
-    elif len(providers) > 1:
-        out["delivery"] = "mixed_provider_feeds"
-    if non_realtime:
-        out["is_realtime"] = False
-        if len(non_realtime) == 1 and non_realtime[0] in provider_details:
-            details = provider_details[non_realtime[0]]
-            message = str(details.get("freshness_note") or "").strip()
-            if not message:
-                delivery = str(details.get("delivery") or "").strip()
-                if delivery == "broker_terminal_feed":
-                    message = (
-                        "The selected provider uses a broker terminal feed and "
-                        "does not guarantee real-time delivery."
-                    )
-                elif delivery == "aggregated_web_feed":
-                    message = (
-                        "The selected provider uses an aggregated feed and does "
-                        "not guarantee real-time delivery."
-                    )
-                else:
-                    message = (
-                        "The selected provider does not guarantee real-time "
-                        "delivery."
-                    )
-        else:
-            message = (
-                "At least one selected provider does not guarantee real-time "
-                "delivery."
-            )
-        out["freshness_warning"] = {
-            "code": "non_realtime_news_provider",
-            "providers": non_realtime,
-            "message": message,
-        }
     return out
 
 
@@ -503,8 +275,9 @@ def normalize_news_output(
         return out
 
     out: Dict[str, Any] = {}
-    provenance = _news_compact_provenance(result)
-    include_item_provider = len(provenance.get("providers_used", [])) > 1
+    rows = [row for bucket in _NEWS_BUCKET_KEYS for row in result.get(bucket) or [] if isinstance(row, dict)]
+    providers = sorted({row["provider"] for row in rows if row.get("provider")})
+    single_provider = len(providers) < 2
     for key, subvalue in result.items():
         key_text = str(key)
         if key_text in _NEWS_COMPACT_TOP_LEVEL_KEYS:
@@ -525,17 +298,14 @@ def normalize_news_output(
         if key_text in _NEWS_BUCKET_KEYS and isinstance(subvalue, list):
             if not subvalue:
                 continue
-            out[key] = [
-                _strip_news_compact_item_fields(
-                    _normalize_news_item_timestamps(item),
-                    include_relevance=key_text == "related_news",
-                    include_provider=include_item_provider,
-                )
-                for item in subvalue
-            ]
+            hidden = {"provider"} if single_provider else set()
+            if key_text != "related_news":
+                hidden.add("relevance_score")
+            out[key] = [_compact_news_row(_normalize_news_item_timestamps(row), hidden) for row in subvalue]
             continue
         out[key] = subvalue
-    out.update(provenance)
+    if providers:
+        out["providers_used"] = providers
     visible_bucket_keys = tuple(
         key for key in _NEWS_BUCKET_KEYS if key != "market_context"
     )
@@ -651,11 +421,6 @@ def _attach_news_row_keys(result: Dict[str, Any]) -> Dict[str, Any]:
         out["row_keys"] = row_keys
         if len(row_keys) == 1:
             out["row_key"] = row_keys[0]
-        has_summary = ["summary" in row for key in row_keys for row in out[key] if isinstance(row, dict)]
-        if any(has_summary) and not all(has_summary):
-            out["optional_item_fields"] = {
-                "summary": "source-dependent preview; omitted when unavailable"
-            }
     return out
 
 
@@ -739,7 +504,7 @@ def _refresh_news_relevance(out: Dict[str, Any]) -> None:
         "symbol_matched" if out.get("related_news") else "no_symbol_specific_news"
     )
     if out["relevance_status"] == "no_symbol_specific_news" and out.get("general_news"):
-        out.setdefault("symbol_news_note", f"No headline here is about {out['symbol']}. The others concern all markets.")
+        out.setdefault("symbol_news_note", f"No headline here is about {out['symbol']}. The others are general news.")
 
 
 def _in_news_window(

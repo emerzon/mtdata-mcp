@@ -10,7 +10,6 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
-from enum import IntEnum
 from typing import (
     Any,
     Callable,
@@ -84,15 +83,6 @@ _ORIGINS = {"finviz": "https://finviz.com/", "ycnbc": "https://www.cnbc.com/"}
 _CNBC_PAGES = ("latest", "world_economy", "central_banks", "energy")
 
 
-class NewsPriority(IntEnum):
-    """Relative priority assigned to a normalized news item."""
-
-    LOW = 1
-    MEDIUM = 2
-    HIGH = 3
-    CRITICAL = 4
-
-
 def _article_url(link: Optional[str], provider: str) -> Optional[str]:
     """Complete a link. A relative one belongs to the provider's page that it stands on, not to the publisher."""
     link = str(link or "").strip()
@@ -117,7 +107,6 @@ class NewsItem:
     url: Optional[str] = None
     summary: Optional[str] = None
     category: Optional[str] = None
-    priority: NewsPriority = NewsPriority.MEDIUM
     metadata: Dict[str, Any] = field(default_factory=dict)
     relevance_score: float = 0.0  # uncalibrated lexical rank, not a probability
     importance_score: float = 0.0
@@ -166,13 +155,10 @@ class NewsItem:
             "provider": self.provider,
             "source": self.source,
             "kind": self.kind,
-            "url": self.url,
-            "summary": self.summary,
-            "category": self.category,
-            "priority": self.priority.name,
             "relevance_score": round(float(self.relevance_score), 4),
             "importance_score": round(float(self.importance_score), 4),
         }
+        payload |= {key: value for key in ("url", "summary", "category") if (value := getattr(self, key))}
         if self.published_at is not None:
             payload["published_at"] = self.published_at.isoformat()
         if self.publication_date is not None:
@@ -243,7 +229,7 @@ class NewsRequest:
         first, last = self.release_days()
         others = sorted(self.context.currencies - {"USD"}) if self.context else []
         missing = f" Releases for {' and '.join(others)} are not covered." if others else ""
-        return f"US releases from {first} to {last}.{missing}"
+        return f"US releases {f'of {first}' if first == last else f'from {first} to {last}'}.{missing}"
 
 
 # A part of a provider, and how to load it.
@@ -762,7 +748,6 @@ class FinvizNewsSource:
                 published_at=now,
                 summary=", ".join(summary) or None,
                 category=market,
-                priority=NewsPriority.HIGH,
                 metadata={
                     "ticker": row["Ticker"],
                     "market": market,
@@ -790,8 +775,10 @@ class FinvizNewsSource:
         else:
             scheduled_at = parse_finviz_datetime(row.get("date"), allow_fuzzy=True)
         reference_date = _economic_reference_date(row, scheduled_at)
+        event = _safe_text(row.get("event")) or "Economic event"
         shown = ["actual", "forecast", "previous", "category"] + ([] if reference_date else ["reference"])
-        summary = [f"{key.title()}: {value}" for key in shown if (value := _safe_text(row.get(key)))]
+        values = {key: _safe_text(row.get(key)) for key in shown}
+        summary = [f"{key.title()}: {value}" for key, value in values.items() if value and value != event]
         metadata: Dict[str, Any] = {
             "event_for": currency,
             "raw_event_for": ticker or None,
@@ -807,7 +794,7 @@ class FinvizNewsSource:
         if day is not None:
             metadata["has_actual"] = _safe_text(row.get("actual")).lower() not in {"", "-", "n/a", "none", "null"}
         return NewsItem(
-            title=f"{_safe_text(row.get('event')) or 'Economic event'} ({currency})",
+            title=f"{event} ({currency})",
             provider=self.name,
             source="Finviz Economic Calendar",
             kind="economic_event",
@@ -967,7 +954,6 @@ class NewsAggregator:
             source_details["mt5"]["connected"] = connected
         for name, details in source_details.items():
             details["selected"] = sum(item.provider == name for rows in buckets.values() for item in rows)
-        embeddings = get_news_embedding_service()
         payload = {
             "success": True,
             "partial": bool(failures),
@@ -982,17 +968,7 @@ class NewsAggregator:
             "sources_used": list(selected),
             "sources_skipped": skipped,
             "source_details": source_details,
-            "matching": {
-                "model": "keyword_plus_cosine_similarity",
-                "notes": [
-                    "Ranks direct symbol mentions, asset-class terms, macro exposures, and text cosine similarity.",
-                    "Related news excludes quote snapshots; delayed Finviz performance rows are separated into market_context.",
-                    "Impact news highlights high-importance systemic headlines such as war, sanctions, tariffs, and energy shocks.",
-                    "Upcoming events surface future economic-calendar items in a dedicated section so they do not get buried by headlines.",
-                    "Recent events surface the latest economic releases separately, with actual values when the source provides them.",
-                ],
-                "embeddings": embeddings.status() if context is not None else {"enabled": embeddings.enabled},
-            },
+            "is_realtime": False,  # all providers are web pages or the broker's feed
             **{key: [item.to_dict() for item in rows] for key, rows in buckets.items()},
         }
         if start or end:
@@ -1000,6 +976,8 @@ class NewsAggregator:
             payload["headlines_since"] = {page: format_datetime_utc(moment) for page, moment in since}
         if context is not None:
             payload["related_candidates"] = related_candidates
+            if (embeddings := get_news_embedding_service()).enabled:
+                payload["matching"] = {"embeddings": embeddings.status()}
         if failures:
             payload |= {
                 "status": "partial",

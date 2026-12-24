@@ -271,7 +271,7 @@ def test_compact_symbol_news_keeps_market_wide_headlines_when_unmatched(monkeypa
         answer = _unwrap(news)(symbol="EURUSD", detail=detail)
         assert answer["relevance_status"] == "no_symbol_specific_news"
         assert answer["general_news"][0]["title"] == "Dollar Gains Most in Four Weeks"
-        assert answer["symbol_news_note"] == "No headline here is about EURUSD. The others concern all markets."
+        assert answer["symbol_news_note"] == "No headline here is about EURUSD. The others are general news."
 
 
 def test_compact_empty_news_discloses_provider_attempts_and_fallback() -> None:
@@ -530,9 +530,6 @@ def test_news_tool_compact_and_full_detail_contract(monkeypatch) -> None:
         }
     ]
     assert compact["providers_used"] == ["finviz"]
-    assert compact["delivery"] == "aggregated_web_feed"
-    assert compact["is_realtime"] is False
-    assert compact["freshness_warning"]["providers"] == ["finviz"]
 
     assert full["instrument"] == {"symbol": "EURUSD"}
     assert full["matching"] == {"embeddings": {"enabled": True}}
@@ -559,7 +556,6 @@ def test_news_output_hides_debug_fields_when_not_verbose() -> None:
                 "url": "https://example.com/fed-preview",
                 "summary": None,
                 "category": "market_news",
-                "priority": "MEDIUM",
                 "relevance_score": 0.4,
                 "importance_score": 5.2,
                 "metadata": {"source_rank": 0, "relative_time": "9 days ago"},
@@ -576,7 +572,6 @@ def test_news_output_hides_debug_fields_when_not_verbose() -> None:
                 "url": None,
                 "summary": "Price: 1.1541",
                 "category": "forex",
-                "priority": "HIGH",
                 "relevance_score": 8.3,
                 "importance_score": 4.8,
                 "metadata": {"ticker": "EUR/USD", "relative_time": "9 days ago"},
@@ -592,9 +587,6 @@ def test_news_output_hides_debug_fields_when_not_verbose() -> None:
     assert "source_details" not in result
     assert "matching" not in result
     assert result["providers_used"] == ["finviz"]
-    assert result["delivery"] == "aggregated_web_feed"
-    assert result["is_realtime"] is False
-    assert result["freshness_warning"]["code"] == "non_realtime_news_provider"
     assert result["general_news"] == [
         {
             "title": "Fed preview",
@@ -609,25 +601,6 @@ def test_news_output_hides_debug_fields_when_not_verbose() -> None:
     assert "related_news" not in result
     assert "market_context" not in result
     assert "category" not in result["general_news"][0]
-
-
-def test_news_compact_mt5_feed_includes_freshness_warning() -> None:
-    payload = {
-        "success": True,
-        "general_news": [
-            {"title": "ECB preview", "provider": "mt5", "source": "Broker News"},
-        ],
-    }
-
-    result = _prepare_news_output(payload, detail="compact")
-
-    assert result["providers_used"] == ["mt5"]
-    assert result["delivery"] == "broker_terminal_feed"
-    assert result["is_realtime"] is False
-    assert result["freshness_warning"]["code"] == "non_realtime_news_provider"
-    assert result["freshness_warning"]["providers"] == ["mt5"]
-    assert "broker feed" in result["freshness_warning"]["message"]
-    assert "aggregated feed" not in result["freshness_warning"]["message"]
 
 
 def test_news_compact_economic_events_expose_event_and_scheduled_at() -> None:
@@ -662,8 +635,6 @@ def test_news_compact_keeps_item_provider_when_feeds_are_merged() -> None:
     result = _prepare_news_output(payload, detail="compact")
 
     assert result["providers_used"] == ["finviz", "mt5"]
-    assert result["delivery"] == "mixed_provider_feeds"
-    assert result["is_realtime"] is False
     assert [item["provider"] for item in result["general_news"]] == [
         "finviz",
         "mt5",
@@ -684,7 +655,6 @@ def test_news_output_keeps_debug_fields_when_verbose() -> None:
                 "kind": "headline",
                 "published_at": "2026-03-29T08:00:00Z",
                 "category": "market_news",
-                "priority": "MEDIUM",
                 "relevance_score": 0.4,
                 "importance_score": 5.2,
                 "metadata": {"source_rank": 0},
@@ -715,7 +685,6 @@ def test_news_output_derives_relative_time_from_published_at_when_needed() -> No
                 "kind": "headline",
                 "published_at": published_at,
                 "category": "market_news",
-                "priority": "MEDIUM",
                 "relevance_score": 0.4,
                 "importance_score": 5.2,
                 "metadata": {"source_rank": 0},
@@ -750,7 +719,6 @@ def test_news_output_uses_relative_time_for_future_events() -> None:
                 "published_at": published_at.isoformat().replace("+00:00", "Z"),
                 "summary": "Expected: 3.2% | Prior: 3.1%",
                 "category": "economic_calendar",
-                "priority": "HIGH",
                 "relevance_score": 9.1,
                 "importance_score": 6.3,
                 "metadata": {"impact": "high"},
@@ -789,7 +757,6 @@ def test_news_date_only_events_use_calendar_relative_labels() -> None:
                 "timestamp_precision": "date_only",
                 "summary": None,
                 "category": "economic_calendar",
-                "priority": "MEDIUM",
                 "relevance_score": 1.0,
                 "importance_score": 1.0,
             }
@@ -838,7 +805,8 @@ def test_news_output_compaction_is_idempotent() -> None:
             {
                 "title": "US CPI (USD)",
                 "event": "US CPI (USD)",
-                "time_utc": "2026-04-07 12:30 UTC",
+                "scheduled_at": "2026-04-07T12:30:00Z",
+                "relative_time": "in 2 hours",
                 "kind": "economic_event",
                 "summary": "Expected: 3.2% | Prior: 3.1%",
             }
@@ -868,7 +836,6 @@ def test_news_output_compacts_upcoming_events_bucket() -> None:
                 "published_at": published_at.isoformat(),
                 "summary": "Expected: 3.2% | Prior: 3.1%",
                 "category": "economic_calendar",
-                "priority": "HIGH",
                 "relevance_score": 9.1,
                 "importance_score": 6.3,
                 "metadata": {"event_for": "USD", "impact": "high"},
@@ -909,7 +876,6 @@ def test_news_output_compacts_recent_events_bucket() -> None:
                 "published_at": published_at.isoformat(),
                 "summary": "Actual: 3.2% | Expected: 3.1% | Prior: 3.0%",
                 "category": "economic_calendar",
-                "priority": "HIGH",
                 "relevance_score": 9.1,
                 "importance_score": 6.3,
                 "metadata": {"event_for": "USD", "impact": "high"},

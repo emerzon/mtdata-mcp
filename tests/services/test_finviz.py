@@ -558,9 +558,8 @@ class TestFinvizTools:
         result = raw("AAPL", limit=1, detail="compact")
 
         assert result["provider"] == "finviz"
-        assert result["delivery"] == "aggregated_web_feed"
         assert result["is_realtime"] is False
-        assert "does not guarantee real-time" in result["freshness_note"]
+        assert not {"delivery", "freshness_note"} & {*result}
         assert result["items"][0]["url"] == "https://example.com/story"
 
     @patch("mtdata.core.finviz.insider.get_insider_activity")
