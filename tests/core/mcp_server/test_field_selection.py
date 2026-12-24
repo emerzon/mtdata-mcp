@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import HTTPException
 
 from mtdata.core import _mcp_tools
 from mtdata.core.web_api_tools import invoke_tool_for_webapi
@@ -50,9 +51,13 @@ def test_the_web_api_does_not_answer_an_executed_order_with_an_error_status(term
 
 
 def test_a_path_that_cannot_be_right_is_refused_before_the_order(terminal):
-    answer = text_of(call("trade_place", **ORDER, output_fields="price,sl_tp_result..status"))
+    fields = "price,sl_tp_result..status"
+    answer = text_of(call("trade_place", **ORDER, output_fields=fields))
+    with pytest.raises(HTTPException) as refusal:
+        invoke_tool_for_webapi("trade_place", arguments={**ORDER, "output_fields": fields}, confirm=True)
 
-    assert "error_code: invalid_input" in answer and "'sl_tp_result..status' has an empty name" in answer
+    assert "error_code: invalid_input" in answer and refusal.value.status_code == 422
+    assert all("'sl_tp_result..status' has an empty name" in text for text in (answer, refusal.value.detail["error"]))
     assert terminal.sent == []
 
 

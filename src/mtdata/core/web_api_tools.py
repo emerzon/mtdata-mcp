@@ -35,6 +35,7 @@ from ..shared.tool_policy import (
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
 from ._mcp_tools import (
     _callable_exposes_kwarg,
+    _check_output_fields,
     _coerce_kwargs_for_callable,
     _prepare_public_tool_call,
     _request_model_signature_fields,
@@ -325,6 +326,7 @@ def invoke_tool_for_webapi(
     if not args.get("idempotency_key") and _callable_exposes_kwarg(target, "idempotency_key"):
         args["idempotency_key"] = idempotency_key
     try:
+        _check_output_fields(output_fields)
         args = _checked_arguments(name, target, args)
         contract_state = _prepare_public_tool_call(target, args, json_output=True)
         _limit_duration(name, args)
