@@ -212,20 +212,22 @@ mtdata-cli forecast_generate EURUSD --json | jq '.forecast'
 
 **Solution:** Keep the default compact detail level, or set `--detail compact` explicitly.
 
-### Missing Columns in Output
+### Indicator Values Are Missing
 
-**Cause:** Indicator calculation failed or data insufficient.
+**Cause:** Some values cannot be calculated. They are `null`, and the warning
+`indicator_values_missing` names the indicator. Usually your broker's history
+begins shortly before these candles, or the bars do not move at all.
 
-**Solution:** Check that:
-1. Enough bars are fetched for the indicator period
-2. Indicator name is spelled correctly
+**Solution:** Choose a later start or a shorter period of the indicator. A larger
+`--limit` does not help: mtdata loads the bars that an indicator needs before the
+first candle by itself.
 
 ```bash
-# Check indicator syntax
+# See what the parameters mean
 mtdata-cli indicators_describe rsi
 
-# Fetch enough bars (at least period + some buffer)
-mtdata-cli data_fetch_candles EURUSD --limit 200 --indicators "rsi(14)"
+# Try a shorter period
+mtdata-cli data_fetch_candles EURUSD --indicators "rsi(7)"
 ```
 
 ---
