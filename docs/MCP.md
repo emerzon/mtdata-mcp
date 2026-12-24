@@ -134,9 +134,12 @@ If yours gives up anyway:
 - **Wait in short steps.** Call `wait_event` with `max_wait_seconds=50` and
   repeat it. Look at `trade_get_open` in between, because an order that is filled
   between two waits is not reported. `forecast_task_wait` can be repeated as well.
-- **Limit searches.** `forecast_tune_optuna`, `forecast_tune_genetic` and
-  `forecast_optimize_hints` take `max_search_time_seconds`. Start trainings with
-  `async_mode=true` and ask for them later with `forecast_task_status`.
+- **Limit searches and reports.** `forecast_tune_optuna`, `forecast_tune_genetic`
+  and `forecast_optimize_hints` take `max_search_time_seconds`, and
+  `report_generate` takes `max_runtime`.
+- **Train in the background.** `forecast_train` does so by itself, and
+  `forecast_generate` with `async_mode=true`. Ask for the result later with
+  `forecast_task_status`.
 
 Up to 16 waits run at a time. A wait that its client has forgotten counts until it
 ends, at the latest 25 hours after the last request of that client over streamable
