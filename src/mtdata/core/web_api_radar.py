@@ -36,8 +36,10 @@ def get_news_response(*, symbol: Optional[str]) -> Dict[str, Any]:
 
     result = require_success(call_tool_sync_structured(news, symbol=symbol), operation="news")
     answer = shape_public_tool_output(result, tool_name="news")
-    answer.pop("row_key", None)
     rows = [{"bucket": bucket, **row} for bucket in answer.pop("row_keys", ()) for row in answer.pop(bucket)]
+    # This route has one page. What the tool says about its pages would lead nowhere.
+    for name in ("row_key", "returned", "limit_scope", "compact_global_limit", "pagination", "bucket_truncation"):
+        answer.pop(name, None)
     return {**answer, "items": rows}
 
 

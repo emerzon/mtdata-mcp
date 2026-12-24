@@ -26,7 +26,7 @@ Root probes (`/`, `/health`, `/ready`) are listed when the UI surfaces them.
 | `/api/v1/exposure` | GET | used | Levels → Open exposure | Read-only positions and pending for the chart symbol. |
 | `/api/v1/radar` | GET | used | Watchlist radar | Batched watchlist quotes; cap 20. |
 | `/api/v1/session-strip` | GET | used | Watchlist session strip | Account, exposure count, market status. |
-| `/api/v1/news` | GET | used | Watchlist session strip | First three rows, read again after 10 minutes. |
+| `/api/v1/news` | GET | used | Watchlist session strip | The two headlines at the top and the next release, read again every 10 minutes. |
 | `/api/v1/denoise/methods` | GET | used | `DenoiseModal` | |
 | `/api/v1/denoise/wavelets` | GET | used | `DenoiseModal` (wavelet method) | |
 | `/api/v1/dimred/methods` | GET | intentional-omit | — | Catalog for CLI / MCP / Tools runner; focused Forecast panel does not send features. |

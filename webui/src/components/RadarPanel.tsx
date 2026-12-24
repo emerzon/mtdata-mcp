@@ -13,7 +13,13 @@ import {
   removeWatchlistSymbol,
 } from '../lib/watchlist'
 import { outputWarningMessage } from '../lib/compactForecast'
-import { radarDisplayPrice, radarMissingSymbolSet, radarQuoteUnusable } from '../lib/radarDisplay'
+import {
+  newsAge,
+  newsHighlights,
+  radarDisplayPrice,
+  radarMissingSymbolSet,
+  radarQuoteUnusable,
+} from '../lib/radarDisplay'
 import type { RadarRow } from '../types'
 
 type Props = {
@@ -88,6 +94,7 @@ export function RadarPanel({
     queryFn: () => getNews(symbol || undefined),
     enabled: open,
     staleTime: 10 * 60_000,
+    refetchInterval: 10 * 60_000,
     retry: false,
   })
 
@@ -148,9 +155,9 @@ export function RadarPanel({
               <div title={session.failed_sections.account}>Account unavailable</div>
             )}
             {newsQuery.error && <div title={getErrorMessage(newsQuery.error)}>News unavailable</div>}
-            {newsQuery.data?.items.slice(0, 3).map((item) => (
+            {newsHighlights(newsQuery.data?.items ?? []).map((item) => (
               <div key={item.title} className="truncate text-slate-500">
-                {item.relative_time && <span className="mr-2 text-slate-400">{item.relative_time}</span>}
+                {newsAge(item) && <span className="mr-2 text-slate-400">{newsAge(item)}</span>}
                 {item.title}
               </div>
             ))}

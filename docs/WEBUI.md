@@ -72,7 +72,7 @@ This is not an order.
 | Denoise | Smooth the line so structure is easier to see. This changes the *display*, not your broker history. |
 | Forecast | Side panel for price forecast, volatility (“how far might it move?”), and a rolling backtest. |
 | Idea | Preview-only compose: narrative, TP/SL, size, gates, and dry-run. Draws entry/TP/SL on the chart. Cannot place an order. |
-| Watch | Persistent watchlist with quote, spread, and change. Above it stand your equity, your open positions, and the news and next event for the symbol on the chart. Click a row to load the chart; Compose opens a preview-only idea. |
+| Watch | Persistent watchlist with quote, spread, and change. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a preview-only idea. |
 | Tools | Search-and-run form for the full tool list (news, reports, orders, …). |
 | Auth | Paste the server's `WEBAPI_AUTH_TOKEN`. It is required for mutation-capable Tools calls, including dry-run previews. It stays in this tab’s memory and clears on reload. |
 

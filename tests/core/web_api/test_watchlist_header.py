@@ -49,6 +49,15 @@ def test_news_of_the_symbol_and_the_next_event_come_first(client, providers):
     assert "related_news" not in answer
 
 
+def test_news_have_no_pages_that_the_route_cannot_show(client, providers):
+    """The answer named the offset of a next page, but the route takes none."""
+    row = providers["general_news"][0]
+    providers["general_news"] = [{**row, "title": f"Shares today {number}"} for number in range(20)]
+    answer = _ask(client, "/news", symbol="EURUSD")
+    assert len(answer["items"]) == 10
+    assert not {"pagination", "bucket_truncation", "row_key", "row_keys"} & answer.keys()
+
+
 def test_failed_news_are_an_error_of_their_provider(client, monkeypatch):
     failure = {"success": False, "error": "Finviz wants a pause.", "error_code": "all_news_sources_failed"}
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **_: failure)
