@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from .barrier_backtest import volatility_regime, walk_forward
-from .barrier_calibration import bars_to_load
+from .barrier_calibration import MODEL_BARS, bars_to_load
 from .barrier_constants import (
     AUTO_BARRIER_CANDIDATES,
     AUTO_BARRIER_METHOD,
@@ -68,7 +68,8 @@ def compare_models(
         return {**report, "reason": "insufficient_completed_ohlc"}
     if len(methods) < 2 or any(m not in BARRIER_METHOD_SIM_PARAM_KEYS for m in methods):
         return {**report, "reason": "need_two_or_more_explicit_models"}
-    regime = volatility_regime(frame["close"].to_numpy(dtype=float)[-lookback:])
+    # The regime of every test point rests on as many bars.
+    regime = volatility_regime(frame["close"].to_numpy(dtype=float)[-min(lookback, MODEL_BARS):])
     report["regime"] = regime
     scores = report["scores"]
     for method in methods:

@@ -96,6 +96,20 @@ def test_the_comparison_learns_from_as_much_as_the_live_answer(market):
     assert set(seen) == {2000}
 
 
+def test_today_and_the_test_points_are_compared_over_as_many_bars(market):
+    """On short bars, the regime of today came from up to 40,320 bars and that of each test point from 2,000."""
+    market(walk(8800, seconds=300, candles=True))
+    seen = []
+
+    def watched(prices):
+        seen.append(len(prices))
+        return "normal"
+
+    with patch.object(barrier_backtest, "volatility_regime", watched), patch.object(barrier_selection, "volatility_regime", watched):
+        result = _pair(timeframe="M5", params=COMPARE)
+    assert result["model_selection"]["lookback"] == 8064 and set(seen) == {2000}
+
+
 @pytest.mark.parametrize(("frame", "horizon", "words"), [
     (walk(500, candles=True), 20, "there are too few bars for it"),
     (walk(2800), 12, "there are too few bars for it"),  # closes alone do not show touches
