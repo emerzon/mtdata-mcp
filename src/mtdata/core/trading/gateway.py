@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
@@ -10,15 +12,42 @@ from ...utils.mt5 import (
     resolve_public_symbol,
 )
 from ..mt5_gateway import MT5Gateway, mt5_connection_error
-from .validation import _safe_last_error
+from .validation import (
+    _ambiguous_trade_retcode,
+    _retcode_is_accepted,
+    _safe_last_error,
+)
+
+_watched_requests: ContextVar[Optional[List[bool]]] = ContextVar("mtdata_watched_requests", default=None)
+
+
+@contextmanager
+def watch_sent_requests() -> Iterator[List[bool]]:
+    """Tell what becomes of the requests that go to the broker inside this block, also if the tool fails later.
+
+    Each request adds a value: False if the broker refused it, True if it accepted it or may have accepted it.
+    """
+    watched: List[bool] = []
+    token = _watched_requests.set(watched)
+    try:
+        yield watched
+    finally:
+        _watched_requests.reset(token)
 
 
 def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
     """Preserve the ambiguous-send path if the adapter loses the reply."""
+    watched = _watched_requests.get()
+    if watched is None:
+        watched = []
+    watched.append(True)
     try:
         result = mt5.order_send(request)
     except Exception as exc:
         return None, {"operation": "order_send", "exception": type(exc).__name__}
+    if result is not None:
+        retcode = getattr(result, "retcode", None)
+        watched[-1] = _retcode_is_accepted(mt5, retcode) or _ambiguous_trade_retcode(mt5, retcode)
     return result, _safe_last_error(mt5)
 
 

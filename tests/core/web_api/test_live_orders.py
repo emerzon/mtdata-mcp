@@ -1,0 +1,110 @@
+"""What a client reads after a live order. An error status would make it send the order again."""
+
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from mtdata.bootstrap.runtime import WebApiRuntimeSettings
+from mtdata.core import web_api, web_api_tools
+from mtdata.core.trading.use_cases.common import _idempotency_duplicate_response
+from mtdata.utils.mt5 import MT5ConnectionError
+
+DONE, REJECTED, TIMEOUT = 10009, 10006, 10012
+
+
+@pytest.fixture
+def trade(broker, client, mt5_module, monkeypatch):
+    """Send a live order through the real tool. ``answers`` are what the broker says to each request."""
+    monkeypatch.setattr(web_api, "_get_api_access_runtime_settings", lambda: WebApiRuntimeSettings(auth_token="secret"))
+    # The search for the new position pauses for five seconds in all.
+    clock = SimpleNamespace(**{**vars(time), "sleep": lambda _seconds: None})
+    monkeypatch.setattr("mtdata.core.trading.orders._stdlib_time", clock)
+    broker.sent = []
+
+    def order_send(request):
+        broker.sent.append(request)
+        answer = broker.answers[min(len(broker.sent), len(broker.answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(
+            retcode=answer, deal=7, order=8, volume=request["volume"], price=request["price"], bid=0.0, ask=0.0,
+            comment="", request_id=1,
+        )
+
+    mt5_module.order_send.side_effect = order_send
+
+    def send(*answers, tool="trade_place", **more):
+        broker.answers = answers
+        arguments = {
+            "symbol": "BTCUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1_000.0, "take_profit": 1_100.0,
+            "dry_run": False, **more,
+        }
+        return client.post(
+            f"/api/v1/tools/{tool}/invoke", json={"arguments": arguments, "confirm": True},
+            headers={"Authorization": "Bearer secret"},
+        )
+
+    return send
+
+
+def test_an_executed_order_without_protection_is_no_bad_request(broker, trade):
+    """The position was open and its stop missing. HTTP 400 invited the client to correct and repeat the order."""
+    response = trade(DONE)
+    assert broker.sent and response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["success"] is False
+    assert (answer["result"]["success"], answer["result"]["execution_status"]) == (False, "complete")
+    assert answer["result"]["error_code"] == "protection_not_verified" and answer["result"]["warnings"]
+
+
+@pytest.mark.parametrize("lost", [TIMEOUT, ConnectionError("pipe closed")])
+def test_a_lost_reply_is_no_error_status_either(broker, trade, lost):
+    response = trade(lost)
+    assert (response.status_code, len(broker.sent)) == (200, 1)
+    answer = response.json()
+    assert answer["success"] is False
+    assert (answer["result"]["error_code"], answer["result"]["ambiguous"]) == ("order_send_ambiguous", True)
+
+
+@pytest.mark.parametrize("fails_in", [
+    "mtdata.core.trading.validation._market_fill_observation", "mtdata.core.web_api_tools.shape_public_tool_output",
+])
+def test_a_bug_after_the_send_says_that_the_order_may_be_live(broker, trade, monkeypatch, fails_in):
+    """The tool answered order_sent=false for its own bug, and one in the route was a wrong parameter."""
+    def fails(*_args, **_kwargs):
+        raise TypeError("bug")
+
+    monkeypatch.setattr(fails_in, fails)
+    response = trade(DONE)
+    assert broker.sent and response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert (response.json()["success"], result["order_sent"], result["execution_status"]) == (False, True, "unverified")
+    assert "may have been carried out" in result["error"] and "trade_get_open" in result["remediation"]
+
+
+def test_a_refused_order_is_an_error_that_no_client_repeats_by_itself(broker, trade, monkeypatch):
+    response = trade(REJECTED)
+    assert (response.status_code, response.json()["retcode"]) == (400, REJECTED)
+
+    def connection_lost(*_args, **_kwargs):
+        raise MT5ConnectionError("terminal went away")
+
+    monkeypatch.setattr(web_api_tools, "shape_public_tool_output", connection_lost)
+    assert trade(REJECTED).status_code == 500
+
+
+def test_nothing_was_sent_while_the_terminal_is_closed(broker, trade):
+    broker.up = False
+    response = trade(DONE)
+    assert (response.status_code, broker.sent) == (503, [])
+
+
+def test_a_repeated_key_gets_the_first_answer_again(client, trade, monkeypatch):
+    first = {"success": False, "error_code": "protection_not_verified", "execution_status": "complete"}
+    replay = _idempotency_duplicate_response(key="k1", original_outcome=first)
+    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"trade_place": lambda **_: replay})
+    response = trade(DONE)
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert response.json()["result"]["original_outcome"]["execution_status"] == "complete"

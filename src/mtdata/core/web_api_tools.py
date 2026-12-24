@@ -6,11 +6,22 @@ import copy
 import difflib
 import inspect
 import logging
-from typing import Any, Dict, List, Literal, Optional, Sequence, get_args
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Optional,
+    Sequence,
+    get_args,
+)
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from mtdata.shared.error_envelope import build_error_payload
+from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import build_pagination_meta
 
 from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
@@ -28,7 +39,8 @@ from ._mcp_tools import (
 )
 from .schema_attach import get_public_tool_schema
 from .tool_calling import resolve_sync_tool_result, unwrap_tool_callable
-from .web_api_errors import http_error, require_success
+from .trading.gateway import watch_sent_requests
+from .web_api_errors import error_for_exception, http_error, require_success
 
 logger = logging.getLogger(__name__)
 
@@ -455,28 +467,60 @@ def invoke_tool_for_webapi(
                     ),
                 },
             )
-        result = resolve_sync_tool_result(target(**args))
-        result = shape_public_tool_output(
-            result,
-            tool_name=name,
-            contract_state=contract_state,
-            output_fields=output_fields,
-        )
+        inspect.signature(target).bind(**args)
     except (TypeError, ValueError) as exc:
         raise http_error(
             f"Invalid parameters for {name}: {exc}",
             code="tool_param_error",
             operation=name,
         ) from exc
-    result = _task_goes_on(result)
-    require_success(result, operation=name)
-
+    result = _run_tool(name, lambda: shape_public_tool_output(
+        resolve_sync_tool_result(target(**args)),
+        tool_name=name,
+        contract_state=contract_state,
+        output_fields=output_fields,
+    ))
     return {
-        "success": True,
+        "success": infer_result_success(result),
         "tool": name,
         "surface": classify_tool_surface(name),
         "result": result,
     }
+
+
+def _run_tool(name: str, call: Callable[[], Any]) -> Dict[str, Any]:
+    """Return the answer of a tool, or raise the HTTP error for a failure.
+
+    Programs repeat a request after 502, 503 and 504 by themselves, and people correct and repeat it after any other
+    error. So a request that the broker accepted, or may have accepted, never ends with an error status.
+    """
+    result: Dict[str, Any] = {}
+    with watch_sent_requests() as sent:
+        try:
+            result = call()
+            if not any(sent) and not result.get("duplicate"):
+                return require_success(_task_goes_on(result), operation=name)
+        except Exception as exc:
+            if not any(sent):
+                error = error_for_exception(exc, operation=name)
+                if sent:
+                    error.status_code = min(error.status_code, 500)
+                raise error from None
+            logger.exception("transport=web_api operation=%s failed after a request was sent to the broker", name)
+    if any(sent) and (not result or result.get("order_sent") is False):
+        return {
+            **build_error_payload(
+                "The request went to the broker, but its answer could not be processed. It may have been carried out.",
+                code="order_send_ambiguous",
+                operation=name,
+                remediation="Look at trade_get_open, trade_get_pending and trade_history before you send it again.",
+                details={"problem": result["error"]} if result.get("error") else None,
+            ),
+            "order_sent": True,
+            "ambiguous": True,
+            "execution_status": "unverified",
+        }
+    return result
 
 
 def _task_goes_on(result: Any) -> Any:

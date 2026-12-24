@@ -69,7 +69,9 @@ class Broker(Terminal):
         module.symbol_select.side_effect = lambda name, *_: self.up and name == self.info.name
         module.symbols_get.side_effect = self._if_up(lambda: (self.info,))
         module.initialize.side_effect = lambda *_args, **_kwargs: self.up
-        module.terminal_info.side_effect = self._if_up(lambda: SimpleNamespace(connected=True, company="Broker"))
+        module.terminal_info.side_effect = self._if_up(lambda: SimpleNamespace(
+            connected=True, company="Broker", trade_allowed=True, tradeapi_disabled=False,
+        ))
         module.account_info.side_effect = self._if_up(lambda: SimpleNamespace(
             login=1, trade_mode=0, leverage=30, balance=10_000.0, equity=10_000.0, profit=0.0, margin=0.0,
             margin_free=10_000.0, margin_level=0.0, currency="USD", server="Demo", company="Broker", name="Tester",

@@ -444,8 +444,22 @@ guardrails. `forecast_task_cancel` has no dry-run flag, so it always
 needs confirm. See [TRADING_SAFETY.md](TRADING_SAFETY.md) and
 [WEBUI_TOOL_COVERAGE.md](WEBUI_TOOL_COVERAGE.md).
 
+**Read `success` after a live order, not only the status.** Once the broker has
+accepted a request, the answer is HTTP 200, also if something went wrong
+afterwards. An error status would make you, or your HTTP library, send the order
+again. Then `success` is `false`, and `result` says what is known:
+
+- `execution_status=complete` with `error_code=protection_not_verified`: the
+  position is open, but its stop loss or take profit could not be confirmed.
+- `error_code=order_send_ambiguous`: nobody knows yet whether the order was
+  carried out. Look at `trade_get_open`, `trade_get_pending`, and
+  `trade_history` before you do anything else.
+
+Statuses 502, 503, and 504, which many HTTP libraries repeat by themselves, mean
+for an order that nothing was sent.
+
 A successful invoke returns HTTP 200 with `{success: true, tool, surface, result}`.
-Every failed invoke returns HTTP 4xx/5xx with the canonical error envelope at
+Every other failed invoke returns HTTP 4xx/5xx with the canonical error envelope at
 the top level: `{success: false, error, error_code, operation, request_id}`.
 The envelope may include `details`. Confirmation blocks use `error_code=confirmation_required`
 and keep `requires_confirmation`, `safety`, and `hint` under `details`. Unknown
