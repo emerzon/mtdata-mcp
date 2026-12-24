@@ -11,7 +11,7 @@ This is a **research example**, not financial advice. The numbers below are hypo
 **Related:** [Glossary](GLOSSARY.md) · [CLI](CLI.md) · [Same flow in the Web UI](SAMPLE-TRADE-WEBUI.md) · [Advanced playbook](SAMPLE-TRADE-ADVANCED.md)
 
 Prefer clicking to typing? Use [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md).
-When you are comfortable with this flow, continue to [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) for regimes, HAR-RV, tested forecast ranges, Monte Carlo barriers, and tighter risk gates.
+When you are comfortable with this flow, continue to [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) for regimes, HAR-RV, tested forecast ranges, a search for TP/SL levels, and tighter risk gates.
 
 ### Fast path
 

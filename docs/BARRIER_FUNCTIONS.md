@@ -132,7 +132,7 @@ TP and SL set how often you win and how much, but they add nothing to the averag
 | `review` | A clear past trend would pay for the trade. Look for reasons of your own |
 | `trade` | You expect a trend yourself and passed it as `mu`, all costs are known, and at least half of the trades reach a level in time |
 
-Why a clear past trend is not enough: on past prices of 13 symbols, the 12 bars after one went *against* it on average, by 0.01 usual moves on M5 and H1 and by 0.24 on D1. One in twenty price series without any trend also shows a clear one by chance, on H1, H4 and D1 alike.
+Why a clear past trend is not enough: on past prices of 13 symbols, the 12 bars after one moved between 0.08 usual moves against it (H4) and 0.11 with it (D1) on average. Chance explains both. One in twenty price series without any trend also shows a clear one, on H1, H4 and D1 alike.
 
 **If you expect a move yourself**, turn it into `mu`, an annual log return:
 
@@ -167,6 +167,7 @@ A long trade is bought at the ask and closed at the bid, a short trade the other
 
 - The spread comes from the current quote, or from `--spread-bps` if you pass it. Both give the same odds. `spread_source` is `live_quote`, `last_quote` (an old one, for example on a weekend), `given`, `entry` or `missing`.
 - `--commission-bps-per-side` and `--slippage-bps` count per fill and are charged twice. They are deducted from every result.
+- Stops are filled at their level. `gap_aware_stops=true` in `--params` of the search fills them at the first bar close beyond it instead, which is more careful if your stops often slip. What that loses without a trend is part of `ev_without_trend`.
 - `trading_costs.missing_assumptions` lists what the search does not know. Pass `0` for costs that you do not pay. `forecast_barrier_prob` knows only the spread.
 - Costs in `--params`, such as `spread_pips`, `slippage_bps` or `commission_pct`, are totals of a round trip, not per fill.
 - With `--as-of`, `--start` or `--end`, prices start at a past close without a spread. Such answers never recommend a trade.
@@ -233,7 +234,7 @@ M15 and D1 look alike. Within about one and a half usual moves you can take the 
 
 ### Assumed and waiting entries
 
-Pass `--entry '{"type":"hypothetical","price":45950,"spread":5}'` to either tool to assume a fill at that price. The spread is in price units, so a short trade is closed from 45,955. Do not pass another spread.
+Pass `--entry '{"type":"hypothetical","price":45950,"spread":5}'` to either tool to assume a fill at that price. The spread is in price units, so a short trade is closed from 45,955. Do not pass another spread. Without one, the costs count as unknown.
 
 A waiting order needs `expiry_bars`, the bars until it is cancelled:
 
@@ -300,7 +301,7 @@ Everything in this section goes into `--params`, except where an option is shown
 
 You may pass only some of the limits. A missing one is taken from the usual range of the symbol. `tp_steps`, `sl_steps` and `ratio_steps` set how many levels are tried.
 
-No level is closer than twice the costs (`min_barrier_multiplier`), or than `min_barrier_pct`, `min_barrier_pips` or `min_barrier_ticks`, whichever fits your `--mode`. Pairs that round to the same prices are tried once.
+No level is closer than twice the costs (`min_barrier_multiplier`), or than `min_barrier_pct`, `min_barrier_pips` or `min_barrier_ticks`, whichever fits your `--mode`. Pairs that round to the same prices are tried once. `vol_window=100` measures the usual move over the last 100 bars only.
 
 ```bash
 mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --mode pips --params "tp_min=20 tp_max=60 sl_min=15 sl_max=40"
@@ -356,7 +357,7 @@ If no pair meets them, `status` is `no_candidates` and the reason names the limi
 
 ### Average several models
 
-`--method ensemble` scores every pair with each of its models and takes the median, or the average with `ensemble_agg=weighted_mean` and optional `ensemble_weights`. The default members are `mc_gbm_bb` and `heston`. Every larger combination was less accurate on past prices. `ensemble_agg=performance` sets the weights from recent outcomes. `member_metrics` shows what each model says about the best pair. An ensemble searches the grid only, without `refine`, Optuna or checks.
+`--method ensemble` scores every pair with each of its models and takes the median, or the average with `ensemble_agg=weighted_mean` and optional `ensemble_weights`. The default members are `mc_gbm_bb` and `heston`. Every larger combination was less accurate on past prices. `ensemble_agg=performance` sets the weights from recent outcomes. `member_metrics` (standard detail) shows what each model says about the best pair. An ensemble searches the grid only, without `refine`, Optuna or checks.
 
 ### Check the best pair
 
@@ -367,7 +368,7 @@ One setting for each question:
 | `enable_drift_stress` | What if the trend is weaker or stronger? (`drift_stress_multipliers`) | `checks.drift_stress` |
 | `enable_sensitivity_analysis` | What if one level is 10 or 20% nearer or farther? | `checks.sensitivity_analysis` |
 | `enable_oos_validation` | What did the same search choose at past closes, and what happened next? (`oos_folds`, `oos_holdout_bars`) | `checks.walk_forward_oos` |
-| `boundary_expansion` (up to 0.5) | Is there a better pair just outside the range? | `boundary_analysis` |
+| `boundary_expansion` (up to 0.5) | Is there a better pair just outside the range? | `boundary_analysis`: `better_beyond` |
 
 `statistical_robustness=true` turns on the first three. If the pairs chosen at past closes lost money on average, the recommendation becomes `avoid`. A handful of past trades rarely proves anything, which `realized_ev_se` shows.
 
@@ -388,7 +389,7 @@ result = forecast_barrier_optimize("EURUSD", "H1", 12, enable_drift_stress=True,
 
 ## More detail in the answer
 
-`--detail standard` adds the ten best pairs, the odds without a trend (`odds_without_trend`), times (`time_to_tp_bars` and `time_to_sl_bars`, or `t_hit_tp_median` and `t_hit_sl_median` of a searched pair, all in bars), and what to try next (`remediation`). `--detail full` adds every pair with every number, the chance to have reached each level by each bar (`tp_hit_prob_by_t`, `sl_hit_prob_by_t`), and the parameters that a simulator learned (`model_parameters`).
+`--detail standard` adds the ten best pairs that are worth a look (`--candidate-filter all` for the ten best of all), the odds without a trend (`odds_without_trend`), times (`time_to_tp_bars` and `time_to_sl_bars`, or `t_hit_tp_median` and `t_hit_sl_median` of a searched pair, all in bars), and what to try next (`remediation`). `--detail full` lists all of them with every number, the chance to have reached each level by each bar (`tp_hit_prob_by_t`, `sl_hit_prob_by_t`), and the parameters that a simulator learned (`model_parameters`).
 
 `execution_blockers` lists what stands in the way of a live trade, such as an old quote. The recommendation is then `avoid`, whatever the numbers say.
 

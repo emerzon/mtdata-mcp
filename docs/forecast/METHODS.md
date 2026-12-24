@@ -191,7 +191,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc
   now, and how many bars it lasts on average. The same `seed` gives the same range.
 
 For the chance that a price level is reached, use the
-[barrier tools](../BARRIER_FUNCTIONS.md), which simulate paths with these and other models.
+[barrier tools](../BARRIER_FUNCTIONS.md), which know these and other models.
 
 ---
 

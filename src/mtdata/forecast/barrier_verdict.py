@@ -6,8 +6,8 @@ from ..utils.coercion import round_significant
 from .barrier_model import BarrierModel
 
 # Chance alone gives a trend a t-value beyond 2 in one of twenty histories. Even then it says
-# little: on past prices of 13 symbols, the 12 bars after such a trend went against it on
-# average, by 0.01 usual moves on M5 and H1 and up to 0.24 on D1. So it leads to a review at most.
+# little: on past prices of 13 symbols, the next 12 bars moved by -0.08 (H4) to +0.11 (D1) usual
+# moves in its direction, which chance explains as well (t at most 1.6). So it leads to a review at most.
 _CLEAR_TREND = 2.0
 _RARE_TARGET = 0.05
 _MOSTLY_OPEN = 0.5

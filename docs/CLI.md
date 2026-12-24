@@ -338,8 +338,9 @@ Free-form `--params` and detector `--config` mappings are strict: an unknown
 key fails before data fetching or model execution and reports the valid keys
 for the selected method, with close-name suggestions when available. Put
 command options at the top level. On `forecast_barrier_optimize`, grid
-inclusion follows `--detail`: `full` lists every pair, `standard` the ten best,
-and `compact` none unless you set `--top-k`.
+inclusion follows `--detail`: `full` lists every viable pair, `standard` the ten
+best, and `compact` none unless you set `--top-k`. `--candidate-filter all` adds
+those that are not viable.
 
 ---
 
@@ -456,9 +457,9 @@ task state can survive process restarts. See
 ### Risk Analysis
 | Command | Description |
 |---------|-------------|
-| `forecast_barrier_prob` | Calculate TP/SL hit probabilities |
+| `forecast_barrier_prob` | [Odds and average result of one TP/SL pair](BARRIER_FUNCTIONS.md) |
 | `forecast_barrier_backtest` | [Check TP/SL calibration on completed bars](BARRIER_FUNCTIONS.md#validate-probabilities-on-history) |
-| `forecast_barrier_optimize` | Find optimal TP/SL levels |
+| `forecast_barrier_optimize` | Search for TP/SL levels and judge the best pair |
 | `labels_triple_barrier` | Label data with barrier outcomes |
 | `regime_detect` | Detect market regimes and change points |
 

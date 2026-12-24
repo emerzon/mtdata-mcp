@@ -4,7 +4,7 @@
 
 Builds on the [basic sample trade](SAMPLE-TRADE.md) (one barrier pair via
 `forecast_barrier_prob`) with **regime filters**, **tested forecast ranges**,
-**HAR-RV volatility**, **Monte Carlo barrier grids**, and **disciplined
+**HAR-RV volatility**, **a search for TP/SL levels**, and **disciplined
 risk/execution gates**. Modular by design: run each block, inspect the output,
 and only continue when your own thresholds (calibrated via backtests) say so.
 
@@ -217,7 +217,7 @@ Plan B – Mean‑reversion in range regime (reduced size)
 2) Calibrate risk with HAR‑RV; set budget.
 3) Denoise + quick TI context (EMA/RSI/MACD).
 4) Forecast with a tested range; gate by the range.
-5) Optimize TP/SL via MC; sanity‑check with GBM closed‑form.
+5) Search for TP/SL levels; check the odds on past prices.
 6) (Optional) Label history with triple‑barrier; tune thresholds.
 7) Preview with fixed-fraction sizing, account risk caps, a time stop, and costs.
 8) Walk‑forward checks; adjust thresholds and monitoring cadence.
