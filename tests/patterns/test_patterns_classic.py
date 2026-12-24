@@ -311,7 +311,6 @@ def test_classic_once_excludes_terminal_unconfirmed_pivots(monkeypatch):
         "detect_triangles",
         "detect_wedges",
         "detect_broadening",
-        "detect_diamonds",
         "detect_tops_bottoms",
         "detect_head_shoulders",
         "detect_rounding",
@@ -388,7 +387,6 @@ def test_detect_classic_patterns_historical_scan_recomputes_prefix_pivots(monkey
         return np.array([], dtype=int), np.array([], dtype=int)
 
     monkeypatch.setattr(classic_mod, "_detect_pivots_close", _fake_pivots)
-    monkeypatch.setattr(classic_mod, "detect_diamonds", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         classic_mod, "detect_flags_pennants", lambda *args, **kwargs: []
     )
@@ -1245,172 +1243,6 @@ def test_detect_channels_require_breakout_for_completed_status(monkeypatch):
     assert out_break[0].end_index == n - 1
     assert out_break[0].details["breakout_direction"] == "up"
     assert out_break[0].details["breakout_index"] == n - 1
-
-
-def test_detect_diamonds_respects_geometry_threshold(monkeypatch):
-    from mtdata.patterns.classic_impl import shapes
-
-    n = 200
-    close = np.linspace(100.0, 101.0, n)
-    close[-1] = 111.0
-    peaks = np.array([30, 60, 90, 130, 160], dtype=int)
-    troughs = np.array([20, 50, 100, 140, 170], dtype=int)
-
-    def _fake_fit(x, y):
-        _ = y
-        xs = tuple(int(v) for v in x.tolist())
-        if xs == tuple(peaks[peaks < 100].tolist()):
-            return 0.05, 102.0, 0.9
-        if xs == tuple(troughs[troughs < 100].tolist()):
-            return -0.05, 98.0, 0.9
-        if xs == tuple(peaks[peaks >= 100].tolist()):
-            return -0.05, 115.0, 0.9
-        if xs == tuple(troughs[troughs >= 100].tolist()):
-            return 0.05, 85.0, 0.9
-        return 0.0, 100.0, 0.0
-
-    monkeypatch.setattr(
-        shapes, "_detect_pivots_close", lambda seg, cfg, *args: (peaks, troughs)
-    )
-    monkeypatch.setattr(shapes, "_fit_line", _fake_fit)
-
-    out_strict = shapes.detect_diamonds(
-        close,
-        np.arange(n, dtype=float),
-        ClassicDetectorConfig(
-            use_robust_fit=False,
-            diamond_min_boundary_r2=0.0,
-            diamond_min_width_ratio=1.5,
-            breakout_lookahead=40,
-            completion_lookback_bars=40,
-        ),
-    )
-    out_relaxed = shapes.detect_diamonds(
-        close,
-        np.arange(n, dtype=float),
-        ClassicDetectorConfig(
-            use_robust_fit=False,
-            diamond_min_boundary_r2=0.0,
-            diamond_min_width_ratio=1.2,
-            breakout_lookahead=40,
-            completion_lookback_bars=40,
-        ),
-    )
-
-    assert out_strict == []
-    assert out_relaxed
-    assert out_relaxed[0].status == "completed"
-    assert out_relaxed[0].details["diamond_split_index"] == 100
-    assert out_relaxed[0].details["prior_pole_span_bars"] > 0
-    assert 0.0 < out_relaxed[0].details["geometry_score"] < 1.0
-
-
-def test_detect_diamonds_forward_high_low_arrays_to_pivot_detection(monkeypatch):
-    from mtdata.patterns.classic_impl import shapes
-
-    n = 150
-    close = np.linspace(100.0, 105.0, n)
-    high = close + 1.0
-    low = close - 1.0
-    captured = {}
-
-    def _fake_pivots(seg, cfg, seg_h, seg_l):
-        _ = seg
-        _ = cfg
-        captured["high"] = seg_h.copy()
-        captured["low"] = seg_l.copy()
-        return np.array([], dtype=int), np.array([], dtype=int)
-
-    monkeypatch.setattr(shapes, "_detect_pivots_close", _fake_pivots)
-
-    out = shapes.detect_diamonds(
-        close, np.arange(n, dtype=float), ClassicDetectorConfig(), high, low
-    )
-
-    assert out == []
-    assert np.array_equal(captured["high"], high[-n:])
-    assert np.array_equal(captured["low"], low[-n:])
-
-
-def test_detect_diamonds_accepts_asymmetric_split_with_stricter_default_r2(monkeypatch):
-    from mtdata.patterns.classic_impl import shapes
-
-    n = 200
-    close = np.linspace(100.0, 101.0, n)
-    close[-1] = 111.0
-    peaks = np.array([10, 30, 50, 160, 180], dtype=int)
-    troughs = np.array([5, 25, 49, 170, 190], dtype=int)
-
-    def _fake_fit(x, y):
-        _ = y
-        xs = tuple(int(v) for v in x.tolist())
-        if xs == tuple(peaks[peaks < 50].tolist()):
-            return 0.05, 102.0, 0.75
-        if xs == tuple(troughs[troughs < 50].tolist()):
-            return -0.05, 98.0, 0.75
-        if xs == tuple(peaks[peaks >= 50].tolist()):
-            return -0.02, 105.5, 0.75
-        if xs == tuple(troughs[troughs >= 50].tolist()):
-            return 0.02, 94.5, 0.75
-        return 0.0, 100.0, 0.0
-
-    monkeypatch.setattr(
-        shapes, "_detect_pivots_close", lambda seg, cfg, *args: (peaks, troughs)
-    )
-    monkeypatch.setattr(shapes, "_fit_line", _fake_fit)
-
-    out = shapes.detect_diamonds(
-        close,
-        np.arange(n, dtype=float),
-        ClassicDetectorConfig(
-            use_robust_fit=False,
-            breakout_lookahead=40,
-            completion_lookback_bars=40,
-        ),
-    )
-
-    assert out
-    assert out[0].details["diamond_split_index"] in {49, 50}
-
-
-def test_detect_diamonds_reject_disjoint_split_boundaries(monkeypatch):
-    from mtdata.patterns.classic_impl import shapes
-
-    n = 200
-    close = np.linspace(100.0, 101.0, n)
-    peaks = np.array([30, 60, 90, 130, 160], dtype=int)
-    troughs = np.array([20, 50, 100, 140, 170], dtype=int)
-
-    def _fake_fit(x, y):
-        _ = y
-        xs = tuple(int(v) for v in x.tolist())
-        if xs == tuple(peaks[peaks < 100].tolist()):
-            return 0.05, 102.0, 0.9
-        if xs == tuple(troughs[troughs < 100].tolist()):
-            return -0.05, 98.0, 0.9
-        if xs == tuple(peaks[peaks >= 100].tolist()):
-            return -0.05, 130.0, 0.9
-        if xs == tuple(troughs[troughs >= 100].tolist()):
-            return 0.05, 70.0, 0.9
-        return 0.0, 100.0, 0.0
-
-    monkeypatch.setattr(
-        shapes, "_detect_pivots_close", lambda seg, cfg, *args: (peaks, troughs)
-    )
-    monkeypatch.setattr(shapes, "_fit_line", _fake_fit)
-
-    out = shapes.detect_diamonds(
-        close,
-        np.arange(n, dtype=float),
-        ClassicDetectorConfig(
-            use_robust_fit=False,
-            diamond_min_boundary_r2=0.0,
-            breakout_lookahead=40,
-            completion_lookback_bars=40,
-        ),
-    )
-
-    assert out == []
 
 
 def test_detect_tops_bottoms_merges_connected_same_level_cluster():

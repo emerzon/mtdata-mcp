@@ -352,9 +352,8 @@ class TestMeasuredTouchCounts:
         assert confidence[0] < confidence[1]
 
 
-class TestDiamondSlopeScaling:
-    """The diamond gate used max_flat_slope directly, while every other shape
-    detector scales it by median price."""
+class TestFlatSlopeScaling:
+    """A slope counts as flat relative to the price."""
 
     def test_threshold_scales_with_price_level(self):
         from mtdata.patterns.classic_impl.utils import _effective_flat_slope

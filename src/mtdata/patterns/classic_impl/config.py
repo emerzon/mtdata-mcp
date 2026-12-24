@@ -108,19 +108,6 @@ class ClassicDetectorConfig:
     cup_handle_confidence_base: float = 0.55
     cup_handle_confidence_depth_weight: float = 0.25
     cup_handle_confidence_symmetry_weight: float = 0.20
-    # Diamond ratios compare the broadening and contracting halves of the
-    # formation: width ratios describe how much the middle expands, while split
-    # fractions define where the widest section is allowed to occur.
-    diamond_min_window_bars: int = 120
-    diamond_max_window_bars: int = 240
-    diamond_min_pivots_per_side: int = 2
-    diamond_min_boundary_r2: float = 0.6
-    diamond_min_width_ratio: float = 1.15
-    diamond_target_width_ratio: float = 1.5
-    diamond_max_split_gap_ratio: float = 0.35
-    diamond_split_min_frac: float = 0.25
-    diamond_split_max_frac: float = 0.75
-    diamond_prior_pole_return_pct: float = 2.0
     convergence_fallback_scale: float = (
         1.2  # fallback widening factor when no past window exists
     )
@@ -264,8 +251,6 @@ def validate_classic_detector_config(
         "breakout_lookahead",
         "cup_handle_min_window_bars",
         "cup_handle_max_window_bars",
-        "diamond_min_window_bars",
-        "diamond_max_window_bars",
         "rounding_window_bars",
         "max_consolidation_bars",
         "volume_confirm_lookback_bars",
@@ -296,12 +281,6 @@ def validate_classic_detector_config(
             f"cup_handle_min_window_bars ({cfg.cup_handle_min_window_bars}) exceeds "
             f"cup_handle_max_window_bars ({cfg.cup_handle_max_window_bars})"
         )
-    if cfg.diamond_min_window_bars > cfg.diamond_max_window_bars:
-        warnings.append(
-            f"diamond_min_window_bars ({cfg.diamond_min_window_bars}) exceeds "
-            f"diamond_max_window_bars ({cfg.diamond_max_window_bars})"
-        )
-
     # Non-negative percentages/thresholds
     for attr in (
         "min_prominence_pct",

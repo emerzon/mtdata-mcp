@@ -20,7 +20,6 @@ from .classic_impl.reversal import (
 )
 from .classic_impl.shapes import (
     detect_broadening,
-    detect_diamonds,
     detect_rectangles,
     detect_triangles,
     detect_wedges,
@@ -82,7 +81,6 @@ def _detect_classic_patterns_once(
     results.extend(detect_triangles(c, peaks, troughs, t, cfg, high=h, low=l))
     results.extend(detect_wedges(c, peaks, troughs, t, cfg, high=h, low=l))
     results.extend(detect_broadening(c, peaks, troughs, t, cfg, high=h, low=l))
-    results.extend(detect_diamonds(c, t, cfg, h, l, peaks=peaks, troughs=troughs))
     results.extend(
         detect_tops_bottoms(c, peaks, troughs, t, cfg, high=h, low=l)
     )

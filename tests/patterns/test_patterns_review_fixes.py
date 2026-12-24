@@ -116,5 +116,4 @@ def test_engine_still_rejects_unknown_names() -> None:
 def test_classic_span_default_keeps_rounding_sized_windows() -> None:
     cfg = ClassicDetectorConfig()
     assert cfg.max_pattern_span_bars >= cfg.rounding_window_bars
-    assert cfg.max_pattern_span_bars >= cfg.diamond_max_window_bars
     assert cfg.max_pattern_span_bars >= cfg.cup_handle_max_window_bars
