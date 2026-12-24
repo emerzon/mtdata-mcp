@@ -134,6 +134,7 @@ class SourceContext:
     server: Optional[str] = None
     context_id: Optional[str] = None
     context_available: Optional[bool] = None
+    others: Mapping[str, Any] = field(default_factory=dict)  # such as holiday_provider
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> Optional[SourceContext]:
@@ -147,12 +148,14 @@ class SourceContext:
         if not provider:
             return None
         available = source.get("context_available")
+        known = {"provider", "broker_company", "server", "source_context_id", "context_available"}
         return cls(
             provider=provider,
             broker_company=_clean_text(source.get("broker_company")),
             server=_clean_text(source.get("server")),
             context_id=_clean_text(source.get("source_context_id")),
             context_available=available if isinstance(available, bool) else None,
+            others={key: value for key, value in source.items() if key not in known},
         )
 
     def compact(self, *, include_context_id: bool = False) -> Dict[str, Any]:
@@ -171,7 +174,7 @@ class SourceContext:
             out["context_id"] = self.context_id
         if self.context_available is not None:
             out["context_available"] = self.context_available
-        return out
+        return {**out, **self.others}
 
 
 @dataclass(frozen=True)

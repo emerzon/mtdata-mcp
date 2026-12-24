@@ -19,6 +19,7 @@ def test_source_context_has_compact_and_full_renderings() -> None:
                 "server": "Broker-Demo",
                 "source_context_id": "abc123",
                 "context_available": True,
+                "holiday_provider": "python_holidays",
             }
         }
     )
@@ -31,6 +32,7 @@ def test_source_context_has_compact_and_full_renderings() -> None:
         "server": "Broker-Demo",
         "context_id": "abc123",
         "context_available": True,
+        "holiday_provider": "python_holidays",
     }
 
 
