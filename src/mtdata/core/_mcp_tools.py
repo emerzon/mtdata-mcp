@@ -21,6 +21,7 @@ from typing import (
     get_origin,
 )
 
+import anyio
 from pydantic import BaseModel, Field
 
 from mtdata.shared.error_envelope import (
@@ -35,7 +36,11 @@ from mtdata.shared.output_contract import (
     build_pagination_meta,
     resolve_output_contract,
 )
-from mtdata.shared.request_context import ensure_request_id_scope
+from mtdata.shared.request_context import (
+    CallAbandoned,
+    begin_client_call,
+    ensure_request_id_scope,
+)
 
 from ..shared.annotations import get_runtime_annotations, get_runtime_signature
 from ..shared.feature_flags import (
@@ -1903,6 +1908,17 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                     kw["denoise"] = _norm_dn(kw.get("denoise"))
 
                 out = func(*a, **kw)
+            except CallAbandoned as exc:
+                out = build_error_payload(
+                    exc,
+                    code="cancelled_before_send",
+                    operation=getattr(func, "__name__", "tool"),
+                    remediation=(
+                        "Check the price, and call again if you still want it. "
+                        "An idempotency_key of this call can be used again."
+                    ),
+                )
+                out["order_sent"] = False
             except Exception as exc:
                 is_denoise_error = (
                     exc.__class__.__name__
@@ -2006,23 +2022,28 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                 exc,
             )
 
-        # Register an async wrapper with FastMCP so sync tool execution does not
-        # block the event loop while the underlying work runs in a worker thread.
-        # Keep the transport attached until completion: Python cannot safely
-        # cancel a running worker thread, so returning a timeout would falsely
-        # imply that broker or analysis work had stopped.
         @_wraps(func)
         async def _async_wrapped(*a, **kw):
-            worker = asyncio.create_task(asyncio.to_thread(_wrapped, *a, **kw))
-            try:
-                return await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                # The thread cannot be stopped safely. Keep this handler
-                # attached until the operation reaches a terminal state so a
-                # cancellation acknowledgement cannot imply that a mutating
-                # broker call was aborted.
-                await worker
-                raise
+            """Run the tool in a thread, so that the server can answer other requests meanwhile."""
+            call = begin_client_call()
+            with ensure_request_id_scope() as request_id:
+                worker = asyncio.create_task(asyncio.to_thread(_wrapped, *a, **kw))
+                try:
+                    return await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    # The library has told the client already that the request was cancelled, or the client is gone.
+                    # The thread goes on: an order that was not sent yet stays unsent, and a wait ends.
+                    call.cancelled.set()
+                    with anyio.CancelScope(shield=True):
+                        await asyncio.wait({worker})
+                    if call.reached_broker:
+                        outcome = " ".join(str(worker.exception() or worker.result()).split())
+                        logger.warning(
+                            "operation=%s request_id=%s The client gave up on this call after its request had gone to "
+                            "the broker, and does not know the outcome: %.500s",
+                            func.__name__, request_id, outcome,
+                        )
+                    raise
 
         try:
             _async_wrapped.__annotations__ = getattr(_wrapped, "__annotations__", {})

@@ -1,6 +1,6 @@
 # core/ — API-Facing Layer
 
-All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server transport logic live here. This is the largest module.
+All MCP tools, CLI commands, web API endpoints, and server transport logic live here. This is the largest module.
 
 ## FILE MAP
 
@@ -102,7 +102,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `../shared/execution_logging.py` | Execution/query logging |
 | `../shared/output_contract.py` | Transport-independent output detail and pagination |
 | `../shared/runtime_metadata.py` | Source provenance and runtime timezone metadata |
-| `../shared/request_context.py` | Request correlation context |
+| `../shared/request_context.py` | The identifier of a request, and whether its client still waits for the answer |
 | `../shared/symbol_catalog.py` | Pure symbol classification, matching, and ranking |
 | `../shared/market_sessions.py` | Hours, holidays, and half days of the stock exchanges, from `exchange_calendars` |
 | `../analytics/requests.py` | Validated analytics inputs |

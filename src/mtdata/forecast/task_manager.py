@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 import psutil
 
 from ..bootstrap.env import get_float_env, get_int_env
+from ..shared.request_context import pause
 from .forecast_registry import ForecastRegistry
 from .interface import TrainedModelHandle
 from .job_store import FINAL_STATUSES, JobStore, TrainingJob
@@ -381,7 +382,7 @@ class TaskManager:
             remaining = deadline - time.monotonic()
             if job.status in FINAL_STATUSES or remaining <= 0:
                 return job
-            time.sleep(min(remaining, max(0.05, float(poll_interval))))
+            pause(min(remaining, max(0.05, float(poll_interval))))
 
     def cancel(self, task_id: str) -> Optional[TrainingJob]:
         """Stop a job of any program: at once while it waits, else as soon as its program has noticed."""

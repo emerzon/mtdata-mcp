@@ -196,6 +196,9 @@ is the baseline risk warning for leveraged short-horizon operation.
 - On a trade error or ambiguous result, do not resend immediately. Refresh open
   positions, pending orders, account readiness, symbol constraints, and quote;
   then use history if the broker outcome is still unclear.
+- `error_code=cancelled_before_send` means that nothing reached the broker: the
+  call was cancelled, or had to wait too long for MetaTrader. Refresh the quote
+  and check the setup before you send it again; its idempotency key is free.
 - Retry a broker action at most once, with the same idempotency key, and only
   after identifying a correctable cause. Do not retry into a widening spread,
   stale quote, event blackout, hard blocker, or invalid geometry.

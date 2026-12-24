@@ -5,19 +5,37 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from mcp import ClientSession
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import CallToolResult
+from mcp.types import (
+    CallToolResult,
+    CancelledNotification,
+    CancelledNotificationParams,
+    ClientNotification,
+)
 
 from mtdata.core._mcp_instance import mcp
+
+
+def session():
+    """Open a session, as an async context manager."""
+    return create_connected_server_and_client_session(mcp)
 
 
 def call(name: str, **arguments: Any) -> CallToolResult:
     """Call one tool in a session of its own."""
     async def _call() -> CallToolResult:
-        async with create_connected_server_and_client_session(mcp) as session:
-            return await session.call_tool(name, arguments)
+        async with session() as client:
+            return await client.call_tool(name, arguments)
 
     return asyncio.run(_call())
+
+
+async def cancel_last_request(client: ClientSession) -> None:
+    """Tell the server to stop the call that was started last, as a client does when the user presses stop."""
+    await client.send_notification(ClientNotification(CancelledNotification(
+        method="notifications/cancelled", params=CancelledNotificationParams(requestId=client._request_id - 1),
+    )))
 
 
 def text_of(result: CallToolResult) -> str:

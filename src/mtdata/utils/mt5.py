@@ -29,6 +29,7 @@ from ..shared.constants import (
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
 )
+from ..shared.request_context import confirm_first_order
 from ..shared.symbols import (
     _alnum_upper,
     is_probably_crypto_symbol,
@@ -197,6 +198,7 @@ class MT5Adapter:
             on_terminal = _to_server_query_dt(expiration, mode=clock.mode) if clock.ahead is None else expiration + clock.ahead
             request = {**request, "expiration": int(on_terminal)}
         with _mt5_lock:
+            confirm_first_order()
             return module.order_send(request)
 
     def _read_open(self, method_name, filters):

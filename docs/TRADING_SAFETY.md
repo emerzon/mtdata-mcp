@@ -153,6 +153,15 @@ stops after reserving a key but before recording the broker outcome, retries for
 that key fail closed. Reconcile the order or modification in MT5 before removing
 the unresolved database row; never clear it merely to make a retry proceed.
 
+**If you press stop in a chat.** An assistant can give up on a call while mtdata
+still waits for MetaTrader. An order, change or close that was not sent yet then
+stays unsent. The same holds if a live call had to wait for more than 30 seconds:
+it answers `error_code=cancelled_before_send` with `order_sent=false`, because the
+price may have moved and nobody may be waiting for the answer any more. A request
+that has gone out is completed, and a position that is open gets its stop. After
+a call that ended without an answer, look at `trade_get_open` and
+`trade_get_pending`, or repeat it with the same `idempotency_key`.
+
 ```bash
 # Preview a market buy with protective levels
 mtdata-cli trade_place EURUSD --volume 0.10 --order-type BUY --stop-loss 1.0850 --take-profit 1.0950 --dry-run true

@@ -1,0 +1,152 @@
+"""Calls whose client gives up: a live order that was not sent yet stays unsent, and waits end."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import threading
+import time
+
+import pytest
+from mcp.shared.exceptions import McpError
+
+from mtdata.shared import request_context
+from tests.core._terminal import Result, Terminal, connect
+from tests.core.mcp_server._client import call, cancel_last_request, session, text_of
+
+_mt5_stub = Terminal()
+
+ORDER = {
+    "symbol": "XRPUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1.06, "take_profit": 1.08, "dry_run": False,
+}
+
+
+@pytest.fixture(autouse=True)
+def terminal(monkeypatch):
+    return connect(monkeypatch, _mt5_stub)
+
+
+@pytest.fixture
+def slow_quote(terminal, monkeypatch):
+    """The terminal answers questions for a quote only after ``release``, as if it was busy with a long history."""
+    asked, release = threading.Event(), threading.Event()
+
+    def symbol_info_tick(symbol):
+        asked.set()
+        assert release.wait(10.0)
+        return Terminal.symbol_info_tick(terminal, symbol)
+
+    monkeypatch.setattr(terminal, "symbol_info_tick", symbol_info_tick)
+    return asked, release
+
+
+def fill(terminal, *, protected=True):
+    """Fill orders as a broker does. Without ``protected`` it ignores the stop, so that the tool has to set it later."""
+    def reply(request):
+        if request["action"] == terminal.TRADE_ACTION_SLTP:
+            terminal.positions[-1] = terminal.positions[-1]._replace(sl=request["sl"], tp=request["tp"])
+        else:
+            levels = {"sl": request["sl"], "tp": request["tp"]} if protected else {}
+            terminal.positions.append(terminal._position(
+                90_001, request["symbol"], request["type"], request["volume"], request["price"], **levels,
+                magic=request["magic"],
+            ))
+        return Result(10009, 0, 90_001, request.get("volume", 0.0), 1.07006, 1.06998, 1.07006, "done", 1, 0, request)
+
+    terminal.reply = reply
+
+
+@pytest.mark.parametrize("give_up", ["cancel", "close the session"])
+def test_an_order_that_waits_for_the_terminal_is_not_sent(terminal, slow_quote, give_up):
+    """The client was told that the request was cancelled, and the order went out as soon as the terminal was free."""
+    asked, release = slow_quote
+
+    async def user_presses_stop():
+        async with session() as client:
+            order = asyncio.create_task(client.call_tool("trade_place", {**ORDER, "idempotency_key": give_up}))
+            assert await asyncio.to_thread(asked.wait, 10.0)
+            if give_up == "cancel":
+                await cancel_last_request(client)
+                with pytest.raises(McpError, match="Request cancelled"):
+                    await order
+            else:
+                threading.Timer(0.2, release.set).start()  # The server ends only after its last call.
+                return
+            release.set()
+
+    asyncio.run(user_presses_stop())
+    assert terminal.sent == []
+
+    fill(terminal)
+    again = text_of(call("trade_place", **ORDER, idempotency_key=give_up))
+    assert "order_sent: true" in again and "duplicate" not in again
+    assert len(terminal.sent) == 1
+
+
+def test_a_late_order_is_not_sent_and_its_key_stays_free(terminal, monkeypatch):
+    """Not every client says that it has given up. The Python client does not."""
+    with monkeypatch.context() as patch:
+        patch.setattr(request_context, "ORDER_WAIT_LIMIT_SECONDS", 0.0)
+        late = call("trade_place", **ORDER, idempotency_key="late")
+
+    assert "error_code: cancelled_before_send" in text_of(late) and "order_sent: false" in text_of(late)
+    assert terminal.sent == []
+
+    fill(terminal)
+    assert "order_sent: true" in text_of(call("trade_place", **ORDER, idempotency_key="late"))
+    assert len(terminal.sent) == 1
+
+
+def test_a_filled_position_gets_its_stop_although_the_client_has_given_up(terminal, monkeypatch, caplog):
+    fill(terminal, protected=False)
+    fill_order = terminal.reply
+    sent, cancelled = threading.Event(), threading.Event()
+
+    def reply(request):
+        sent.set()
+        assert cancelled.wait(10.0)
+        return fill_order(request)
+
+    terminal.reply = reply
+
+    async def user_presses_stop():
+        async with session() as client:
+            order = asyncio.create_task(client.call_tool("trade_place", ORDER))
+            assert await asyncio.to_thread(sent.wait, 10.0)
+            await cancel_last_request(client)
+            with pytest.raises(McpError, match="Request cancelled"):
+                await order
+            cancelled.set()
+
+    asyncio.run(user_presses_stop())
+
+    assert [request["action"] for request in terminal.sent] == [terminal.TRADE_ACTION_DEAL, terminal.TRADE_ACTION_SLTP]
+    assert (terminal.positions[-1].sl, terminal.positions[-1].tp) == (1.06, 1.08)
+    assert "does not know the outcome: success: true" in caplog.text
+
+
+@pytest.mark.parametrize("arguments", [{"max_wait_seconds": 60}, {"timeframe": "D1"}])
+def test_a_wait_ends_when_its_client_cancels_it(arguments):
+    """It held a thread until its end, and the server could not stop before."""
+    async def user_presses_stop():
+        async with session() as client:
+            wait = asyncio.create_task(client.call_tool("wait_event", arguments))
+            await asyncio.sleep(0.2)
+            await cancel_last_request(client)
+            with pytest.raises(McpError, match="Request cancelled"):
+                await wait
+
+    started = time.monotonic()
+    asyncio.run(user_presses_stop())
+    assert time.monotonic() - started < 10.0
+
+
+def test_a_pause_ends_as_soon_as_the_client_cancels():
+    def wait():
+        given_up = request_context.begin_client_call()
+        request_context.pause(0.0)
+        given_up.cancelled.set()
+        request_context.pause(60.0)
+
+    with pytest.raises(request_context.CallAbandoned):
+        contextvars.copy_context().run(wait)

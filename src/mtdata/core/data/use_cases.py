@@ -10,6 +10,7 @@ import numpy as np
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
+from mtdata.shared.request_context import pause
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...services.data_service.errors import attach_empty_range_weekend_context
@@ -220,7 +221,7 @@ def run_wait_event(
     request: WaitEventRequest,
     *,
     gateway: Any,
-    sleep_impl: Any = time.sleep,
+    sleep_impl: Any = pause,
     monotonic_impl: Any = time.monotonic,
     now_utc_impl: Any = None,
 ) -> Dict[str, Any]:

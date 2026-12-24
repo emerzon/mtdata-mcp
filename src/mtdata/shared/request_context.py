@@ -1,8 +1,10 @@
-"""Request-scoped identifiers shared by HTTP envelopes and operation logs."""
+"""What belongs to one request: its identifier, and whether its client still waits for the answer."""
 
 from __future__ import annotations
 
 import re
+import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator, Optional
@@ -13,6 +15,65 @@ _REQUEST_ID: ContextVar[Optional[str]] = ContextVar(
     "mtdata_request_id",
     default=None,
 )
+
+
+# Clients give up on a call after 60 seconds or less, and not all of them say so.
+ORDER_WAIT_LIMIT_SECONDS = 30.0
+
+
+class CallAbandoned(BaseException):
+    """Ends a call that its client does not wait for any more.
+
+    Like asyncio.CancelledError it is no Exception, so that no handler of failures takes it for one.
+    """
+
+
+class ClientCall:
+    """One call of a client that can give up on it, as MCP clients do."""
+
+    def __init__(self) -> None:
+        self.arrived = time.monotonic()
+        self.cancelled = threading.Event()
+        self.reached_broker = False
+
+
+_CLIENT_CALL: ContextVar[Optional[ClientCall]] = ContextVar("mtdata_client_call", default=None)
+
+
+def begin_client_call() -> ClientCall:
+    """Bind a new call to the current context, and to the threads that get a copy of it."""
+    call = ClientCall()
+    _CLIENT_CALL.set(call)
+    return call
+
+
+def confirm_first_order() -> None:
+    """Call this right before a request goes to the broker. It raises if the client may have given up.
+
+    Only the first request of a call can be held back. Later ones set the stop of a position that is open already,
+    or close it.
+    """
+    call = _CLIENT_CALL.get()
+    if call is None or call.reached_broker:
+        return
+    if call.cancelled.is_set():
+        raise CallAbandoned("The client cancelled the call before anything was sent to the broker.")
+    waited = time.monotonic() - call.arrived
+    if waited > ORDER_WAIT_LIMIT_SECONDS:
+        raise CallAbandoned(
+            f"Nothing was sent to the broker. The call had to wait {waited:.0f} s for MetaTrader, "
+            "and by now the price may have moved."
+        )
+    call.reached_broker = True
+
+
+def pause(seconds: float) -> None:
+    """Sleep, but end the call as soon as its client cancels it."""
+    call = _CLIENT_CALL.get()
+    if call is None:
+        time.sleep(seconds)
+    elif call.cancelled.wait(min(seconds, threading.TIMEOUT_MAX)):
+        raise CallAbandoned("The client cancelled the call.")
 
 
 def current_request_id() -> Optional[str]:

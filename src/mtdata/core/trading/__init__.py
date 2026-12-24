@@ -41,6 +41,8 @@ def trade_place(request: TradePlaceRequest) -> dict:
     """Place a market or pending order.
 
     Defaults to preview mode. Set `dry_run=false` explicitly to send an order.
+    If a live call was cancelled or timed out, look at trade_get_open and
+    trade_get_pending, or repeat it with the same idempotency_key.
     Required inputs: symbol, volume, order_type.
     - BUY/SELL: market orders; omit `price`.
     - BUY_LIMIT/BUY_STOP/SELL_LIMIT/SELL_STOP: pending (requires `price`).
@@ -108,7 +110,8 @@ def trade_modify(request: TradeModifyRequest) -> dict:
     expiration, clear_stop_loss, or clear_take_profit. MT5 cannot retag an
     existing ticket; set the comment when placing or closing instead.
     Defaults to preview mode. Set `dry_run=false` explicitly to send a live
-    modify request.
+    modify request. If a live call was cancelled or timed out, look at
+    trade_get_open, or repeat it with the same idempotency_key.
     Risk-increasing pending-order and position-protection changes can be
     blocked by configured trade guardrails, while close/reduce flows remain
     allowed.
@@ -147,7 +150,8 @@ def trade_close(request: TradeCloseRequest) -> dict:
     Set `volume` only to partially close a specific open position by ticket.
     `volume` is invalid without `ticket`.
     Defaults to preview mode. Set `dry_run=false` explicitly to send a live
-    close/cancel request.
+    close/cancel request. If a live call was cancelled or timed out, look at
+    trade_get_open, or repeat it with the same idempotency_key.
     Optional `idempotency_key` values durably suppress duplicate retries for
     the same close/cancel payload, including ambiguous broker responses.
     Responses include a correlation_id shared with execution logs.
