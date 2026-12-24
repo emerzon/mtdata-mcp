@@ -45,6 +45,13 @@ def test_without_a_symbol_the_news_are_market_wide(feed, symbol):
     assert [row["title"] for row in result["general_news"]] == [f"Headline {n} of thirty" for n in range(20)]
 
 
+def test_a_row_without_a_title_is_no_headline(feed):
+    feed.general = [headline(""), headline("Shop opens")]
+    feed.companies["AAPL"] = [headline("  ")]
+    answer = feed.news("AAPL.NAS")
+    assert "related_news" not in answer and titles(answer, "general_news") == ["Shop opens"]
+
+
 def test_broken_quotes_of_a_provider_are_repaired(feed):
     feed.general = [headline("HPE\u00d4\u00c7\u00d6s stock soars")]
     assert titles(feed.news(), "general_news") == ["HPE\u2019s stock soars"]

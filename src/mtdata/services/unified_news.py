@@ -600,19 +600,23 @@ class FinvizNewsSource:
         if request.with_prices and context is not None and context.finviz_row:
             yield "market_context", lambda: self._market_row(context, request.now)
 
-    def _item(self, row: Dict[str, Any], **fields: Any) -> NewsItem:
-        return NewsItem(
-            title=_safe_text(row.get("Title")),
-            provider=self.name,
-            source=_safe_text(row.get("Source")) or "Finviz",
-            url=_safe_text(row.get("Link")) or None,
-            **_finviz_publication_fields(row.get("Date")),
-            **fields,
-        )
+    def _headlines(self, rows: List[Dict[str, Any]], category: str) -> List[NewsItem]:
+        return [
+            NewsItem(
+                title=title,
+                provider=self.name,
+                source=_safe_text(row.get("Source")) or "Finviz",
+                url=_safe_text(row.get("Link")),
+                category=category,
+                **_finviz_publication_fields(row.get("Date")),
+            )
+            for row in rows
+            if (title := _safe_text(row.get("Title")))
+        ]
 
     def _market_news(self, request: NewsRequest) -> List[NewsItem]:
-        rows = _rows_of(get_general_news(news_type="news", limit=_FINVIZ_ROWS, page=1), "items")
-        items = [self._item(row, category="market_news") for row in rows]
+        answer = get_general_news(news_type="news", limit=_FINVIZ_ROWS, page=1)
+        items = self._headlines(_rows_of(answer, "items"), "market_news")
         _note_reach(request, "finviz", items)
         return items
 
@@ -626,15 +630,13 @@ class FinvizNewsSource:
             if context.metadata_hints:
                 return []  # the broker lists it, but Finviz does not
             raise NewsSymbolUnavailableError(f"Symbol '{context.symbol}' was not found by the equity news provider.")
-        rows, company = _rows_of(answer, "news"), answer.get("company") or context.description or ""
-        items = []
-        for row in rows:
-            item = self._item(row, category="symbol_news")
+        items = self._headlines(_rows_of(answer, "news"), "symbol_news")
+        company = answer.get("company") or context.description or ""
+        for item in items:
             evidence = headline_evidence(item.title, ticker=ticker, company=company)
             item.kind = "direct_symbol" if evidence else "provider_associated"
             if evidence:
                 item.metadata["match_reason"] = {"basis": evidence}
-            items.append(item)
         _note_reach(request, f"finviz {ticker}", items)
         request.notes[self.name] = {"ticker": ticker}
         return items
