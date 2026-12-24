@@ -8,7 +8,6 @@ from ._mcp_tools import shape_public_tool_output
 from .radar import MarketRadarRequest, run_market_radar
 from .tool_calling import call_tool_sync_structured
 from .web_api_errors import error_for_exception, require_success
-from .web_api_geometry import count_rows
 
 
 def get_radar_response(
@@ -65,7 +64,7 @@ def get_session_strip_response(*, symbol: Optional[str]) -> Dict[str, Any]:
     if account := read("account", trade_account_info):
         answer["account"] = pick(account, "server", "company", "equity", "balance", "currency", "is_demo")
     if positions := read("exposure", trade_get_open, request=TradeGetOpenRequest(limit=1)):
-        answer["exposure_count"] = count_rows(positions)
+        answer["exposure_count"] = positions["pagination"]["total"]
     if symbol and (market := read("market_status", market_status, symbol=symbol)):
         answer["market_status"] = pick(market, "status", "can_open_new_positions", "reason")
     if failed:
