@@ -3,6 +3,7 @@
 from random import Random
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from ._market import CODES, times
@@ -47,6 +48,28 @@ def test_few_bars_are_loaded_to_find_the_first_one(market, period):
     assert times(answer)[0] == f"{np.datetime64(int(first - market.offset(first)), 's')}"[:16] + "Z"
     assert sum(bars for _, bars in market.reads) <= 10 * 288 + 20
     assert len(market.reads) <= 25  # The adapter repeats the eight that MT5 answers with an error.
+
+
+def test_a_terminal_that_does_not_answer_is_not_taken_for_a_missing_history(market, monkeypatch):
+    """A terminal that downloads old bars is silent for a while. Then the answer left out years without a word."""
+    market = market()
+    market.load("BTCUSD", "D1", 4000)
+    request = {"start": "1990-01-01", "limit": 5}
+    silent_at, error = "2020-01-01", [(1, "Success")]
+    honest = market.copy_rates_from
+
+    def read(name, timeframe, until, count):
+        busy = until < pd.Timestamp(silent_at, tz="UTC")
+        error[0] = (-10005, "IPC timeout") if busy else (1, "Success")
+        return None if busy else honest(name, timeframe, until, count)
+
+    monkeypatch.setattr(market, "copy_rates_from", read)
+    monkeypatch.setattr(market, "last_error", lambda: error[0])
+
+    answer = market.ask("BTCUSD", "D1", **request)
+
+    assert answer["error_code"] == "data_fetch_candles_provider_failure"
+    assert answer["details"]["mt5_error_code"] == -10005
 
 
 @pytest.mark.parametrize("timeframe", ["M1", "H1"])

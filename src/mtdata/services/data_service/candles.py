@@ -86,8 +86,10 @@ from ...utils.market_metadata import (
 from ...utils.mt5 import (
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
+    _mt5_error_code,
     _rates_to_df,
     _symbol_info_from_source,
+    _terminal_was_unreachable,
     broker_connection_warning,
     broker_now,
     broker_now_epoch,
@@ -559,8 +561,12 @@ def _fetch_rates_with_warmup(  # noqa: C901
         return rows
 
     def _opened_by(moment: datetime) -> Optional[datetime]:
-        """Return when the last bar up to a moment opened."""
+        """Return when the last bar up to a moment opened. For a time before its history, MT5 reports an error."""
         rows = _read_until(moment, 1)
+        if rows is None:
+            error = getattr(mt5 if gateway is None else gateway, "last_error", lambda: None)()
+            if _terminal_was_unreachable(_mt5_error_code(error)):
+                raise ConnectionError("MT5 did not answer, so nobody knows whether it has older bars.")
         opened = [] if rows is None or not len(rows) else [at for at in rows["time"] if at <= moment.timestamp()]
         return datetime.fromtimestamp(opened[-1], dt_timezone.utc) if opened else None
 
@@ -604,8 +610,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
             elif len(part):
                 rows = pd.concat([rows, part[part["time"] > begin.timestamp()]], ignore_index=True)
             found = _count(rows)
-            # A page needs one bar more than it shows. Loaders for analyses have no pages.
-            page_filled = found >= candles + int(diagnostics is not None)
+            # One bar more than wanted shows that there is another page, or too much for an analysis.
+            page_filled = found > candles
             if page_filled or until >= last:
                 break
             begin, span = until, min(longest, 2 * span)
@@ -713,6 +719,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
             rates = _fetch()
         except _RateDataShapeError as exc:
             return None, exc.payload
+        except ConnectionError:
+            return None, None
         except OSError as exc:
             if exc.errno == errno.EINVAL:
                 return None, _MT5_INVALID_DATE_RANGE_ERROR

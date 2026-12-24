@@ -572,7 +572,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
 
         self.assertIsNone(err)
         self.assertEqual(result.to_dict('records'), rates)
-        self.assertEqual(mock_range.call_args.args[2], first_bar)
+        self.assertEqual(min(call.args[2] for call in mock_range.call_args_list), first_bar)
 
     @patch(_RATES_RANGE)
     def test_pre_epoch_start_only_is_rejected_before_mt5_call(

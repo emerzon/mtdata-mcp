@@ -1062,10 +1062,15 @@ def _enforce_read_spacing() -> None:
     _mt5_last_read_ts = time.monotonic()
 
 
+def _terminal_was_unreachable(error_code: Optional[int]) -> bool:
+    """Tell whether a read failed because the terminal gave no answer. It may have the data."""
+    return error_code is not None and error_code <= -10_000
+
+
 def _attempts_worth_making(error_code: Optional[int]) -> int:
     """Tell how often to try a read that failed with this code of MetaTrader."""
-    if error_code is not None and error_code <= -10_000:
-        return 3  # The terminal could not be reached. It may come back.
+    if _terminal_was_unreachable(error_code):
+        return 3  # It may come back.
     if error_code in {-2, -3, -5, -6, -7}:
         return 1  # Wrong parameters, memory, version, login, unsupported: it would fail again.
     return 2  # The cause is unclear. The terminal may have started to download the history.
