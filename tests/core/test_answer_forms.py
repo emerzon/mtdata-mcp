@@ -227,7 +227,7 @@ def assert_all_say_the_same(answer):
 
 def is_a_number_as_text(place, value):
     looks = isinstance(value, str) and re.fullmatch(r"-?\d+(\.\d+)?|nan|inf|true|false", value.lower())
-    return looks and not place.endswith(("_exact", "version"))
+    return looks and not place.endswith(("_exact", "version", "_id"))  # A random id can consist of digits alone.
 
 
 def is_an_age_with_decimals(place, value):
