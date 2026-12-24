@@ -883,7 +883,9 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     ] = "mc_gbm_bb"
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field("sl_first", description=_SAME_BAR_POLICY)
-    mode: Literal["pct", "ticks", "pips"] = "pct"
+    mode: Literal["pct", "ticks", "pips"] = Field(
+        "pct", description="Unit of distances and results: percent, the broker's trade ticks, or pips.",
+    )
     params: Optional[Dict[str, Any]] = Field(
         None,
         description=(
@@ -897,8 +899,8 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
         "robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev",
         "edge", "prob_tp_first", "prob_resolve", "kelly", "kelly_cond", "ev",
         "ev_cond", "ev_per_bar", "profit_factor", "min_loss_prob", "utility"
-    ] = "ev"
-    top_k: Optional[int] = Field(None, ge=1)
+    ] = Field("ev", description="What pairs are ranked by. The default is the average result after costs.")
+    top_k: Optional[int] = Field(None, ge=1, description="List this many pairs, best first.")
     candidate_filter: Literal["all", "viable"] = "viable"
     min_ev: Optional[FiniteFloat] = None
     min_edge: Optional[FiniteFloat] = None

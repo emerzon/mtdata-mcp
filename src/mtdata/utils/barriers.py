@@ -64,37 +64,6 @@ def normalize_same_bar_policy(value: Any) -> SameBarPolicy:
     return policy  # type: ignore[return-value]
 
 
-def resolve_same_bar_probabilities(
-    *,
-    tp_strict: float,
-    sl_strict: float,
-    same_bar: float,
-    no_hit: float,
-    policy: Any,
-) -> Dict[str, float]:
-    """Return raw and policy-resolved mutually exclusive barrier probabilities."""
-    normalized = normalize_same_bar_policy(policy)
-    tp_resolved = float(tp_strict)
-    sl_resolved = float(sl_strict)
-    unresolved = float(no_hit)
-    if normalized == "sl_first":
-        sl_resolved += float(same_bar)
-    elif normalized == "tp_first":
-        tp_resolved += float(same_bar)
-    else:
-        unresolved += float(same_bar)
-    return {
-        "prob_tp_strict_first": float(tp_strict),
-        "prob_sl_strict_first": float(sl_strict),
-        "prob_same_bar": float(same_bar),
-        "prob_no_hit": float(no_hit),
-        "prob_tp_first": tp_resolved,
-        "prob_sl_first": sl_resolved,
-        "prob_resolve": tp_resolved + sl_resolved,
-        "prob_unresolved": unresolved,
-    }
-
-
 def first_hit_probabilities(payload: Dict[str, Any]) -> Optional[Tuple[float, float]]:
     """Validate mutually exclusive outcomes, allowing for six-place display rounding."""
     values = {}
