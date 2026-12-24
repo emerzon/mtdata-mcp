@@ -66,13 +66,13 @@ This is not an order.
 | Timezone | How timestamps are *shown*: UTC, your computer local time, or the broker server clock. |
 | Timeframe | How big each candle is (`M5`, `H1`, `D1`, …). |
 | Reload | Fetch the chart again. |
-| Pivot / S-R | Draw formula pivot levels and data-driven support/resistance. **Levels** also toggles confluence zones, volume-profile POC/VAH/VAL, and read-only open/pending exposure. |
+| Pivot / S-R | Draw formula pivot levels and data-driven support/resistance. **Levels** also toggles confluence zones, volume-profile POC/VAH/VAL, and read-only open/pending exposure. A profile line "from M1 bars" is an estimate from one-minute bars. |
 | Indicators | Overlay moving averages on price and open RSI / MACD / volume panes. Start with **Sample trade** for EMA 20/50, RSI 14, and MACD. These are research overlays, not signals. |
 | Bid / Ask / Last | Draw the live buy price, sell price, and last trade (when the broker sends one). |
 | Denoise | Smooth the line so structure is easier to see. This changes the *display*, not your broker history. |
 | Forecast | Side panel for price forecast, volatility (“how far might it move?”), and a rolling backtest. |
 | Idea | Preview-only compose: narrative, TP/SL, size, gates, and dry-run. Draws entry/TP/SL on the chart. Cannot place an order. |
-| Watch | Persistent watchlist with quote, spread, change, and a read-only session strip. Click a row to load the chart; Compose opens a preview-only idea. |
+| Watch | Persistent watchlist with quote, spread, and change. Above it stand your equity, your open positions, and the news and next event for the symbol on the chart. Click a row to load the chart; Compose opens a preview-only idea. |
 | Tools | Search-and-run form for the full tool list (news, reports, orders, …). |
 | Auth | Paste the server's `WEBAPI_AUTH_TOKEN`. It is required for mutation-capable Tools calls, including dry-run previews. It stays in this tab’s memory and clears on reload. |
 
@@ -119,7 +119,7 @@ fill the form, and run.
 | Tool | Why | Use instead |
 |------|-----|-------------|
 | `wait_event` | It can **block** for a long time waiting for a candle close or a fill. | [CLI / MCP wait guide](WAIT_EVENT.md) |
-| `forecast_tune_optuna`, `forecast_tune_genetic` | They can run longer than an HTTP request and have no progress bar here. | CLI or MCP |
+| `forecast_tune_optuna`, `forecast_tune_genetic` | They can run longer than an HTTP request and have no progress bar here. | `forecast_optimize_hints` with one timeframe, or CLI or MCP |
 
 ---
 
