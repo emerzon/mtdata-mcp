@@ -832,7 +832,7 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 | `--magic` | `trade_place`, `trade_get_open`, `trade_get_pending`, `trade_close`, `trade_history`, `trade_journal_analyze` | MT5 unsigned 64-bit magic number (`0..18446744073709551615`); zero is a valid exact filter. History and journal filtering happens before pagination and aggregation. |
 | `--require-sl-tp` | `trade_place` | Require both stop-loss and take-profit on market and pending orders. |
 | `--expiration` | `trade_place`, `trade_modify` | Future expiration for pending orders (`dateparser` or positive UTC epoch seconds); use literal `GTC` for no expiration. Invalid or past values are rejected locally. |
-| `--idempotency-key` | `trade_place`, `trade_modify` | Durable dedupe key shared by CLI and server processes within the configured retention window. |
+| `--idempotency-key` | `trade_place`, `trade_modify`, `trade_close` | A repeated request with the same key does not trade twice ([how it works](TRADING_SAFETY.md#trade_place)). |
 | `--target` | `trade_close` | Select `positions` (default), `pending`, or `all_exposure`. |
 | `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only. |
 | `--close-all` | `trade_close` | Select the whole account when ticket, symbol, side, and magic are omitted. |

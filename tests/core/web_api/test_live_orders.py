@@ -10,7 +10,6 @@ import pytest
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api, web_api_tools
 from mtdata.core.trading.requests import TradePlaceRequest
-from mtdata.core.trading.use_cases.common import _idempotency_duplicate_response
 from mtdata.utils.mt5 import MT5ConnectionError
 
 DONE, REJECTED, TIMEOUT = 10009, 10006, 10012
@@ -134,14 +133,13 @@ def test_tools_without_a_key_ignore_the_header(broker, client):
     assert response.status_code == 200, response.text
 
 
-def test_a_repeated_key_gets_the_first_answer_again(client, trade, monkeypatch):
-    first = {"success": False, "error_code": "protection_not_verified", "execution_status": "complete"}
-
-    def trade_place(request: TradePlaceRequest):
-        return _idempotency_duplicate_response(key="k1", original_outcome=first)
-
-    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"trade_place": trade_place})
-    response = trade(DONE)
+def test_a_repeated_key_gets_the_first_answer_again(broker, trade):
+    key = uuid4().hex
+    first = trade(DONE, key=key).json()["result"]
+    response = trade(DONE, key=key)
     assert response.status_code == 200
     assert response.json()["success"] is False
-    assert response.json()["result"]["original_outcome"]["execution_status"] == "complete"
+    again = response.json()["result"]
+    assert again["duplicate"] is True and again["sent_by_this_call"] is False
+    for field in ("error", "error_code", "execution_status", "order"):
+        assert again[field] == first[field], field

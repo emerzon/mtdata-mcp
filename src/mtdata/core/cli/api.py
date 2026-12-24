@@ -2562,8 +2562,8 @@ def _main():  # noqa: C901
         if isinstance(status, int):
             return int(status)
         return 0
-    except KeyboardInterrupt:
-        print("\nAborted by user", file=sys.stderr)
+    except KeyboardInterrupt as exc:
+        print("\nAborted by user", *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
         return 1
     except Exception as e:
         if _debug_enabled():

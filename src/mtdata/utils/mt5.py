@@ -66,6 +66,10 @@ _QUOTE_WATCH_POLL_SECONDS = 0.1
 _BROKER_RETRY_SECONDS = 60.0
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
 _VISIBILITY_LOCK_TIMEOUT = 15.0
+# With these codes the package gives up before a request leaves the computer: invalid arguments, automatic trading
+# switched off, or no way to reach the terminal.
+_NOT_SENT_CODES = frozenset({-2, -8, -10001, -10003, -10004})
+ORDER_NOT_SENT = 0  # The retcode of such a request. No server uses it.
 
 
 class MT5ConnectionError(RuntimeError):
@@ -198,8 +202,17 @@ class MT5Adapter:
             on_terminal = _to_server_query_dt(expiration, mode=clock.mode) if clock.ahead is None else expiration + clock.ahead
             request = {**request, "expiration": int(on_terminal)}
         with _mt5_lock:
+            module.terminal_info()  # A call that works clears older errors, so that the error below is of this request.
+            cleared = _mt5_error_code(module.last_error()) == 1
             confirm_first_order()
-            return module.order_send(request)
+            result = module.order_send(request)
+            error = module.last_error() if result is None else None
+        if cleared and _mt5_error_code(error) in _NOT_SENT_CODES:
+            return SimpleNamespace(
+                retcode=ORDER_NOT_SENT, comment=str(error[1]), deal=0, order=0, volume=0.0, price=0.0, bid=0.0, ask=0.0,
+                request_id=0,
+            )
+        return result
 
     def _read_open(self, method_name, filters):
         """Read positions or orders. A wrong time must never keep anybody from seeing and closing them."""

@@ -16,7 +16,7 @@ from ...shared.market_units import (
 )
 from ...utils.coercion import coerce_optional_bool, round_finite
 from ...utils.freshness import QUOTE_LIVE_SECONDS
-from ...utils.mt5 import broker_now, broker_now_epoch
+from ...utils.mt5 import ORDER_NOT_SENT, broker_now, broker_now_epoch
 from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
 from ...utils.utils import _utc_epoch_seconds
@@ -897,6 +897,13 @@ def _submit_order_request(
         return None, failure
 
     retcode = _order_result_value(result, "retcode")
+    if retcode == ORDER_NOT_SENT:
+        return None, {
+            "error": f"The order did not leave this computer. MetaTrader says: {_order_result_value(result, 'comment')}.",
+            "error_code": "order_not_sent",
+            "order_sent": False,
+            "remediation": "Correct what MetaTrader names, or check that the terminal is running, and send the order again.",
+        }
     if not validation._retcode_is_accepted(mt5, retcode):
         error_message = base_error
         ambiguous = validation._ambiguous_trade_retcode(mt5, retcode)

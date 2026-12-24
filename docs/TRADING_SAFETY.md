@@ -140,7 +140,7 @@ Requires `symbol`, `volume`, and `order_type`.
 | `--expiration` | — | Future pending-order expiry (`dateparser` or positive UTC epoch seconds); literal `GTC` means no expiry |
 | `--magic` | `MTDATA_ORDER_MAGIC` | Strategy identifier stamped on the order |
 | `--comment` | — | Free-text order comment |
-| `--idempotency-key` | — | Durable dedupe shared across processes/restarts (24-hour default retention) |
+| `--idempotency-key` | — | Any text that you use for this order only. A repeated request with it does not trade twice (kept for 24 hours) |
 | `--dry-run` | `true` | Set `false` explicitly for live execution |
 | `--detail` | `compact` | Use `full` for execution diagnostics |
 
@@ -154,10 +154,22 @@ always attempts to close the unprotected position. This fail-safe is not optiona
 Over HTTP, the header `Idempotency-Key` does the same as `--idempotency-key`
 ([how to use it](WEB_API.md#post-apitoolstool_nameinvoke)).
 
-Idempotency outcomes are stored in `MTDATA_TRADE_IDEMPOTENCY_DB`. If a process
-stops after reserving a key but before recording the broker outcome, retries for
-that key fail closed. Reconcile the order or modification in MT5 before removing
-the unresolved database row; never clear it merely to make a retry proceed.
+**Give each live order a key of its own.** If the connection breaks before you
+have the answer, you cannot know whether the order went out. Send the same
+request with the same `--idempotency-key` again:
+
+- If the broker accepted the first request, or may have, nothing is sent. You get
+  the first result again, with `duplicate=true` and `sent_by_this_call=false`.
+- If the broker clearly refused it, or nothing had been sent, the order is sent now.
+- If another order was sent under this key, the answer has
+  `error_code=idempotency_key_conflict`, names what differs, and says what became
+  of the first order. Take a new key only if you want both.
+
+A key belongs to one account, so a rehearsal on a demo account does not get in the
+way of the real order. Keys are stored in `MTDATA_TRADE_IDEMPOTENCY_DB`. If mtdata
+is interrupted after an order may have left, for example with Ctrl-C, a retry
+answers `idempotency_request_in_progress`. Look at your positions and orders then,
+and use a new key only if the order was not carried out.
 
 **If you press stop in a chat.** An assistant can give up on a call while mtdata
 still waits for MetaTrader. An order, change or close that was not sent yet then
@@ -228,7 +240,7 @@ remove protection.
 | `--clear-stop-loss` | `false` | Explicitly remove the stop-loss |
 | `--clear-take-profit` | `false` | Explicitly remove the take-profit |
 | `--expiration` | — | New future pending-order expiry, or literal `GTC` |
-| `--idempotency-key` | — | Durable dedupe shared across processes/restarts |
+| `--idempotency-key` | — | The same as for `trade_place` |
 | `--dry-run` | `true` | Preview by default; set `false` explicitly for a live modification |
 
 ```bash

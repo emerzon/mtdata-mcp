@@ -43,7 +43,6 @@ from mtdata.core.trading.orders import (
     _submit_order_request,
 )
 from mtdata.core.trading.requests import TradePlaceRequest
-from mtdata.core.trading.use_cases.common import _should_persist_idempotency_outcome
 
 # ===================================================================
 # Helpers
@@ -178,18 +177,6 @@ def test_place_retries_fill_mode_only_after_invalid_fill():
     assert result.retcode == 10009
     assert len(attempts) == 2
     assert mt5.order_send.call_count == 2
-
-
-def test_ambiguous_order_send_outcome_is_idempotency_safe():
-    assert _should_persist_idempotency_outcome(
-        {"error_code": "order_send_ambiguous", "ambiguous": True}
-    )
-
-
-def test_dry_run_preview_is_not_persisted_as_idempotent_outcome():
-    assert not _should_persist_idempotency_outcome(
-        {"success": True, "dry_run": True, "no_action": True}
-    )
 
 
 def test_order_preflight_blocks_critical_account_margin_before_symbol_lookup():

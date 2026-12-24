@@ -1258,7 +1258,7 @@ class TestClosePositions:
             None,
             _order_result(volume=0.5),
         ]
-        mt5.last_error.side_effect = [(0, ""), (1, "IPC timeout")]
+        mt5.last_error.return_value = (1, "IPC timeout")
         from mtdata.core.trading import _close_positions
 
         result = _close_positions(

@@ -797,15 +797,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Pending-order filter: BUY_LIMIT, BUY_STOP, BUY_STOP_LIMIT, SELL_LIMIT, "
         "SELL_STOP, or SELL_STOP_LIMIT."
     ),
-    ("trade_modify", "idempotency_key"): (
-        "Durable dedupe key shared by CLI and server processes. Reusing the same "
-        "key and payload within the retention window replays the prior outcome."
-    ),
-    ("trade_place", "idempotency_key"): (
-        "Durable dedupe key for live submissions shared by CLI and server "
-        "processes. Reusing the same key and payload within the retention window "
-        "replays the prior live outcome. Dry-run previews are not stored."
-    ),
     ("trade_place", "order_type"): (
         "Order type: BUY/SELL for market orders, or pending types such as "
         "BUY_LIMIT and SELL_STOP."

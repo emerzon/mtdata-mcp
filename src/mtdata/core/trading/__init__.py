@@ -58,12 +58,9 @@ def trade_place(request: TradePlaceRequest) -> dict:
       protection, the tool always attempts to close it defensively.
     - Environment guardrails can block orders before MT5 submission based on
       configured symbol policies, volume caps, or wallet/account risk limits.
-    - idempotency_key: optional durable dedupe key with a configurable 24-hour
-      retention window. The SQLite store is shared across restarts and workers.
-      Reusing a key with the same payload replays the prior outcome instead of
-      sending another order; changed payloads require a new key.
-    - Responses include a correlation_id shared with execution logs. Idempotent
-      replays also identify the original invocation.
+    - idempotency_key: any text that you use for this order only. If the answer
+      gets lost, repeat the request with the same key: it does not trade twice.
+    - Responses include a correlation_id shared with execution logs.
     """
     correlation_id = new_request_id()
 
@@ -83,6 +80,7 @@ def trade_place(request: TradePlaceRequest) -> dict:
             close_positions=_close_positions,
             safe_int_ticket=validation._safe_int_ticket,
             build_dry_run_preview=build_trade_place_dry_run_preview,
+            gateway=gateway,
             correlation_id=correlation_id,
         )
         if isinstance(result, dict):
@@ -116,9 +114,7 @@ def trade_modify(request: TradeModifyRequest) -> dict:
     Risk-increasing pending-order and position-protection changes can be
     blocked by configured trade guardrails, while close/reduce flows remain
     allowed.
-    Optional idempotency_key values suppress duplicate retries for the same
-    payload using a durable SQLite store with a configurable 24-hour retention
-    window. This does not provide broker-side idempotency.
+    With an idempotency_key, a repeated request does not act twice.
     Responses include a correlation_id shared with execution logs.
     """
     correlation_id = new_request_id()
@@ -132,6 +128,7 @@ def trade_modify(request: TradeModifyRequest) -> dict:
             normalize_pending_expiration=time._normalize_pending_expiration,
             modify_pending_order=_modify_pending_order,
             modify_position=_modify_position,
+            gateway=create_trading_gateway(),
             correlation_id=correlation_id,
         ),
     )
@@ -153,8 +150,7 @@ def trade_close(request: TradeCloseRequest) -> dict:
     side, and magic are omitted.
     Set `volume` only to partially close a specific open position by ticket.
     `volume` is invalid without `ticket`.
-    Optional `idempotency_key` values durably suppress duplicate retries for
-    the same close/cancel payload, including ambiguous broker responses.
+    With an `idempotency_key`, a repeated request does not act twice.
     Responses include a correlation_id shared with execution logs.
     """
     correlation_id = new_request_id()
@@ -171,6 +167,7 @@ def trade_close(request: TradeCloseRequest) -> dict:
             cancel_pending=_cancel_pending,
             lookup_ticket_history=lookup_trade_ticket_history,
             resolve_close_target=_resolve_close_dry_run_target,
+            gateway=create_trading_gateway(),
             correlation_id=correlation_id,
         ),
     )

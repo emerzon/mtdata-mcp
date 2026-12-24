@@ -323,7 +323,6 @@ def test_protection_writes_stop_on_uncertain_or_final_replies(monkeypatch, reply
     outcome = orders._attach_post_fill_protection(
         broker, symbol="EURUSD", side="BUY", volume=.1, position_ticket_candidates=[7],
         stop_loss=95., take_profit=None, symbol_info=SimpleNamespace(digits=2, point=.01),
-        comment="test", request_comment="test",
     )
     broker.order_send.assert_called_once()
     assert outcome["sl_tp_result"]["status"] == expected
@@ -429,28 +428,3 @@ def test_requote_rechecks_guardrails_at_new_price(monkeypatch):
     assert result["error"] == "risk limit exceeded"
     assert [call.kwargs["entry_price"] for call in guard.call_args_list] == [101., 104.]
     broker.order_send.assert_called_once()
-
-
-@pytest.mark.parametrize("child", [
-    {"ambiguous": True, "error": "timeout"},
-    {"success": False, "execution_status": "queued"},
-    {"success": False, "execution_status": "partial", "filled_volume": .01},
-])
-def test_all_exposure_retains_unfinished_sends_across_replay(tmp_path, child):
-    request = TradeCloseRequest(
-        magic=3, target="all_exposure", dry_run=False, confirm_close_all=True, idempotency_key="bulk",
-    )
-    close = Mock(return_value={"success": False, "closed_count": 0, "results": [child]})
-    cancel = Mock(return_value={"cancelled_count": 0})
-
-    def invoke():
-        return run_trade_close(
-            request, close_positions=close, cancel_pending=cancel,
-            idempotency_store=SQLiteIdempotencyStore(tmp_path / "outcomes.db"),
-        )
-
-    first = invoke()
-    assert first["success"] is False and first["order_sent"] is True
-    assert invoke()["duplicate"] is True
-    close.assert_called_once()
-    cancel.assert_called_once()

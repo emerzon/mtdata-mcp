@@ -312,7 +312,10 @@ PARAM_HINTS = {
     ),
     "stop_limit_price": "Limit price activated after a stop-limit order's trigger price.",
     "require_sl_tp": "Require both stop_loss and take_profit for market and pending orders and fail if protection cannot be attached. Defaults to true.",
-    "idempotency_key": "Optional durable SQLite dedupe key for retrying the same live request. Dry-run previews are not stored; completed live outcomes persist across processes and restarts for the configured TTL (24 hours by default).",
+    "idempotency_key": (
+        "Any text that you use for this live request only. A repeated request with the same key does not trade twice, "
+        "but returns the first result again, for 24 hours. Previews ignore it."
+    ),
     "ticket": "Ticket/order ID.",
     "expiration": (
         "Expiration time/date. Trade-order YYYY-MM-DD values last through 23:59:59 "

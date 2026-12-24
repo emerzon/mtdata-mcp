@@ -6,17 +6,14 @@ import time
 from typing import Any, Dict, Optional
 
 from mtdata.core.trading import comments, validation
+from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.requests import TradeCloseRequest
 from mtdata.core.trading.use_cases.common import (
-    _TRADE_IDEMPOTENCY_STORE,
-    TradeIdempotencyStore,
     _attach_trade_attempt_markers,
-    _attach_trade_correlation,
     _compact_close_preview_payload,
-    _log_trade_correlation,
-    _TradeIdempotencyLifecycle,
     logger,
 )
+from mtdata.core.trading.use_cases.keys import run_once_per_key
 from mtdata.shared.error_envelope import normalize_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
@@ -120,7 +117,6 @@ def _run_trade_close_once(  # noqa: C901
                 request_id=correlation_id,
                 operation="trade_close",
             )
-        result = _attach_trade_correlation(result, correlation_id=correlation_id)
         log_operation_finish(
             logger,
             operation="trade_close",
@@ -824,51 +820,12 @@ def _run_trade_close_once(  # noqa: C901
 def run_trade_close(
     request: TradeCloseRequest,
     *,
-    close_positions: Any,
-    cancel_pending: Any,
-    lookup_ticket_history: Any = None,
-    resolve_close_target: Any = None,
-    idempotency_store: Optional[TradeIdempotencyStore] = _TRADE_IDEMPOTENCY_STORE,
+    idempotency_store: Optional[TradeIdempotencyStoreProtocol] = None,
+    gateway: Any = None,
     correlation_id: Optional[str] = None,
+    **steps: Any,
 ) -> Dict[str, Any]:
-    """Run a close/cancel operation with the shared durable dedupe lifecycle."""
-    idempotency = _TradeIdempotencyLifecycle(request, idempotency_store)
-    duplicate_result = idempotency.begin()
-    if duplicate_result is not None:
-        started_at = time.perf_counter()
-        log_operation_start(
-            logger,
-            operation="trade_close",
-            correlation_id=correlation_id,
-            ticket=request.ticket,
-            duplicate=True,
-        )
-        result = idempotency.annotate(duplicate_result)
-        result = _attach_trade_correlation(result, correlation_id=correlation_id)
-        _log_trade_correlation(operation="trade_close", result=result)
-        log_operation_finish(
-            logger,
-            operation="trade_close",
-            started_at=started_at,
-            success=infer_result_success(result),
-            correlation_id=correlation_id,
-            ticket=request.ticket,
-            duplicate=True,
-        )
-        return result
-
-    try:
-        result = _run_trade_close_once(
-            request,
-            close_positions=close_positions,
-            cancel_pending=cancel_pending,
-            lookup_ticket_history=lookup_ticket_history,
-            resolve_close_target=resolve_close_target,
-            correlation_id=correlation_id,
-        )
-        result = idempotency.annotate(result)
-        idempotency.settle(result)
-        _log_trade_correlation(operation="trade_close", result=result)
-        return result
-    finally:
-        idempotency.release()
+    return run_once_per_key(
+        request, lambda: _run_trade_close_once(request, correlation_id=correlation_id, **steps),
+        operation="trade_close", store=idempotency_store, gateway=gateway, correlation_id=correlation_id,
+    )

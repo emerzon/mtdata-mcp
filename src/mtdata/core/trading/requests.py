@@ -28,6 +28,11 @@ MAGIC_NUMBER_DESCRIPTION = (
     "strategy trades. Accepted range is 0..18446744073709551615; zero is valid. "
     "Use as a filter for one strategy; omit for all magic numbers."
 )
+IDEMPOTENCY_KEY_DESCRIPTION = (
+    "Any text that you use for this live request only. If the answer gets lost, repeat the request with the same key: "
+    "it does not trade twice, but returns the first result again, for 24 hours. After a clear refusal by the broker the "
+    "same key sends again. A key belongs to one account. Previews ignore it."
+)
 HISTORY_MAGIC_NUMBER_DESCRIPTION = (
     "Strategy magic filter. Deal history and journal analysis attribute every "
     "position leg to the earliest opening deal available in the requested window, "
@@ -233,13 +238,7 @@ class TradePlaceRequest(BaseModel):
     )
     idempotency_key: Optional[str] = Field(
         default=None,
-        description=(
-            "Optional durable dedupe key with a configurable 24-hour TTL. "
-            "Reusing the same key with the same live payload replays the prior "
-            "result instead of sending another order. Dry-run previews are not "
-            "stored. The SQLite store is shared across processes and restarts; "
-            "this is not broker-side idempotency."
-        ),
+        description=IDEMPOTENCY_KEY_DESCRIPTION,
     )
 
     @field_validator("order_type", mode="before")
@@ -305,12 +304,7 @@ class TradeModifyRequest(BaseModel):
     )
     idempotency_key: Optional[str] = Field(
         default=None,
-        description=(
-            "Optional durable dedupe key with a configurable 24-hour TTL. "
-            "Reusing the same key with the same payload replays the prior "
-            "result instead of sending another modify request. The SQLite store "
-            "is shared across processes and restarts; this is not broker-side idempotency."
-        ),
+        description=IDEMPOTENCY_KEY_DESCRIPTION,
     )
 
 
@@ -385,11 +379,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
     deviation: TradeDeviation = Field(default=20, ge=0)
     idempotency_key: Optional[str] = Field(
         default=None,
-        description=(
-            "Optional durable dedupe key with a configurable 24-hour TTL. "
-            "Reusing the same key with the same payload replays the prior "
-            "close/cancel outcome instead of sending another broker request."
-        ),
+        description=IDEMPOTENCY_KEY_DESCRIPTION,
     )
 
     @field_validator("symbol", mode="before")

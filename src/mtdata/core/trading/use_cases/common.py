@@ -2,29 +2,20 @@
 
 from __future__ import annotations
 
-import copy
-import json
 import logging
 import math
 from typing import Any, Dict, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import safety, validation
-from mtdata.core.trading.idempotency import (
-    TradeIdempotencyStoreProtocol,
-    create_default_idempotency_store,
-)
 from mtdata.core.trading.requests import TradePlaceRequest
 from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
-from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import resolve_output_contract
 from mtdata.utils.coercion import exact_integer, round_finite
 from mtdata.utils.journal_costs import normalize_deal_money
-from mtdata.utils.mt5 import mt5_adapter
+from mtdata.utils.mt5 import ORDER_NOT_SENT, mt5_adapter
 
 logger = logging.getLogger("mtdata.core.trading.use_cases")
-TradeIdempotencyStore = TradeIdempotencyStoreProtocol
-_TRADE_IDEMPOTENCY_STORE = create_default_idempotency_store()
 
 
 def _invalid_order_type_payload(message: str) -> Dict[str, Any]:
@@ -453,7 +444,7 @@ def _has_submission_evidence(result: Any) -> bool:
         or result.get("ambiguous") is True
         or result.get("error_code") == "order_send_ambiguous"
         or result.get("execution_status") in ("queued", "partial", "complete")
-        or result.get("retcode") is not None
+        or result.get("retcode") not in (None, ORDER_NOT_SENT)
     ):
         return True
     rows = result.get("results")
@@ -665,261 +656,6 @@ def _best_effort_trade_guardrail_pending_orders() -> Optional[List[Any]]:
     except Exception:
         return None
     return None if pending_orders is None else list(pending_orders)
-
-
-def _normalize_idempotency_key(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    key = str(value).strip()
-    return key or None
-
-
-def _annotate_idempotency_scope(
-    result: Dict[str, Any],
-    key: Optional[str],
-    store: Optional[TradeIdempotencyStore],
-) -> Dict[str, Any]:
-    if key is not None:
-        result.setdefault("idempotency_key", key)
-        result.setdefault("idempotency_scope", getattr(store, "scope", "unknown"))
-        if result.get("dry_run") or result.get("no_action"):
-            result["idempotency_durable"] = False
-            result["idempotency_applies"] = "live_only"
-        else:
-            result.setdefault(
-                "idempotency_durable", bool(getattr(store, "durable", False))
-            )
-    return result
-
-
-def _build_trade_request_signature(request: Any) -> Optional[str]:
-    if request is None:
-        return None
-    try:
-        payload = request.model_dump(mode="json")
-    except Exception:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    payload.pop("idempotency_key", None)
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
-
-
-def _idempotency_duplicate_response(
-    *,
-    key: str,
-    original_outcome: Dict[str, Any],
-) -> Dict[str, Any]:
-    return {
-        "success": infer_result_success(original_outcome),
-        "duplicate": True,
-        "idempotency_key": key,
-        "message": "Duplicate request suppressed by idempotency key.",
-        "original_outcome": original_outcome,
-    }
-
-
-def _should_persist_idempotency_outcome(result: Any) -> bool:
-    """Return True when *result* is safe to cache for idempotent retries.
-
-    Transient preflight failures must not stick for the TTL. Ambiguous live
-    submissions are deliberately retained so the same key cannot submit a
-    second order while the broker outcome is unknown.
-    """
-    if not isinstance(result, dict):
-        return False
-    if result.get("dry_run") or result.get("no_action"):
-        return False
-    if result.get("duplicate"):
-        return True
-    if _has_submission_evidence(result):
-        return True
-    if infer_result_success(result):
-        return True
-    for count_key in ("closed_count", "cancelled_count"):
-        try:
-            if int(result.get(count_key) or 0) > 0:
-                return True
-        except (TypeError, ValueError):
-            pass
-    try:
-        if float(result.get("filled_volume") or 0.0) > 0.0:
-            return True
-    except (TypeError, ValueError):
-        pass
-    nested_results = result.get("results")
-    if isinstance(nested_results, list):
-        for nested in nested_results:
-            if not isinstance(nested, dict):
-                continue
-            if infer_result_success(nested):
-                return True
-    for key in (
-        "deal",
-        "order",
-        "order_ticket",
-        "deal_ticket",
-    ):
-        value = result.get(key)
-        if value in (None, "", 0, "0"):
-            continue
-        try:
-            if int(value) != 0:
-                return True
-        except (TypeError, ValueError):
-            return True
-    # Nested auto-close after a partial fill is also a durable side effect.
-    if isinstance(result.get("auto_close_result"), dict):
-        nested = result["auto_close_result"]
-        for key in ("deal", "order"):
-            if nested.get(key) not in (None, "", 0, "0"):
-                return True
-    return False
-
-
-def _record_or_release_idempotency(
-    store: Optional[TradeIdempotencyStore],
-    key: Optional[str],
-    result: Any,
-    *,
-    request_signature: Optional[str],
-) -> bool:
-    """Persist or release an idempotency reservation. Returns True if handled."""
-    if store is None or key is None:
-        return False
-    if _should_persist_idempotency_outcome(result):
-        store.record(
-            key,
-            copy.deepcopy(result) if isinstance(result, dict) else result,
-            request_signature=request_signature,
-        )
-    else:
-        store.release(key, request_signature=request_signature)
-    return True
-
-
-def _begin_trade_idempotency(
-    *,
-    idempotency_store: Optional[TradeIdempotencyStore],
-    key: Optional[str],
-    request_signature: Optional[str],
-) -> tuple[Optional[Dict[str, Any]], bool]:
-    if idempotency_store is None or key is None:
-        return None, False
-    duplicate = idempotency_store.reserve(
-        key,
-        request_signature=request_signature,
-    )
-    if duplicate is None:
-        return None, True
-    stored_signature = duplicate.get("request_signature")
-    if (
-        stored_signature is not None
-        and request_signature is not None
-        and stored_signature != request_signature
-    ):
-        return {
-            "error": (
-                "Idempotency key was already used for a different trade request. "
-                "Use a new idempotency_key when changing parameters."
-            ),
-            "idempotency_key": key,
-            "idempotency_conflict": True,
-        }, False
-    if duplicate.get("in_progress"):
-        return {
-            "error": (
-                "An earlier request with this idempotency key is still unresolved. "
-                "The retry was suppressed to avoid a duplicate live trade."
-            ),
-            "error_code": "idempotency_request_in_progress",
-            "idempotency_key": key,
-            "idempotency_in_progress": True,
-        }, False
-    original_outcome = duplicate.get("original_outcome")
-    if not isinstance(original_outcome, dict):
-        return {
-            "error": "Stored idempotency outcome is invalid; use a new idempotency_key.",
-            "idempotency_key": key,
-            "idempotency_conflict": True,
-        }, False
-    return _idempotency_duplicate_response(
-        key=key,
-        original_outcome=copy.deepcopy(original_outcome),
-    ), False
-
-
-class _TradeIdempotencyLifecycle:
-    """Own one trade request's durable reservation from begin through cleanup.
-
-    Dry-run requests deliberately never enter the durable store. Live requests
-    retain an unresolved reservation only across abrupt process failure; normal
-    exceptions release it through :meth:`release` in the owning use case's
-    ``finally`` block.
-    """
-
-    def __init__(
-        self,
-        request: Any,
-        store: Optional[TradeIdempotencyStore],
-    ) -> None:
-        self.store = store
-        self.key = _normalize_idempotency_key(
-            getattr(request, "idempotency_key", None)
-        )
-        self.dry_run = bool(getattr(request, "dry_run", False))
-        self.request_signature = (
-            _build_trade_request_signature(request)
-            if self.key is not None and not self.dry_run
-            else None
-        )
-        self._begun = False
-        self._reservation_active = False
-
-    def begin(self) -> Optional[Dict[str, Any]]:
-        if self._begun:
-            raise RuntimeError("Trade idempotency lifecycle already began.")
-        self._begun = True
-        if self.dry_run:
-            return None
-        duplicate, reserved = _begin_trade_idempotency(
-            idempotency_store=self.store,
-            key=self.key,
-            request_signature=self.request_signature,
-        )
-        self._reservation_active = reserved
-        return duplicate
-
-    def annotate(self, result: Dict[str, Any]) -> Dict[str, Any]:
-        return _annotate_idempotency_scope(result, self.key, self.store)
-
-    def settle(self, result: Any) -> bool:
-        """Record a durable outcome or release a retryable reservation."""
-        if not self._reservation_active:
-            return False
-        handled = _record_or_release_idempotency(
-            self.store,
-            self.key,
-            result,
-            request_signature=self.request_signature,
-        )
-        if handled:
-            self._reservation_active = False
-        return handled
-
-    def release(self) -> None:
-        """Release an unfinished live reservation after normal exception unwind."""
-        if (
-            not self._reservation_active
-            or self.store is None
-            or self.key is None
-        ):
-            return
-        self.store.release(
-            self.key,
-            request_signature=self.request_signature,
-        )
-        self._reservation_active = False
 
 
 def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:

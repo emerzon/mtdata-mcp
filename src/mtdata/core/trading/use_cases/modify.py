@@ -6,18 +6,15 @@ import time
 from typing import Any, Dict, Optional
 
 from mtdata.core.trading import validation
+from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.requests import TradeModifyRequest
 from mtdata.core.trading.use_cases.common import (
-    _TRADE_IDEMPOTENCY_STORE,
-    TradeIdempotencyStore,
     _attach_live_guardrail_status,
     _attach_trade_attempt_markers,
-    _attach_trade_correlation,
     _invalid_pending_expiration_payload,
-    _log_trade_correlation,
-    _TradeIdempotencyLifecycle,
     logger,
 )
+from mtdata.core.trading.use_cases.keys import run_once_per_key
 from mtdata.shared.error_envelope import normalize_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
@@ -29,14 +26,26 @@ from mtdata.shared.execution_logging import (
 def run_trade_modify(
     request: TradeModifyRequest,
     *,
+    idempotency_store: Optional[TradeIdempotencyStoreProtocol] = None,
+    gateway: Any = None,
+    correlation_id: Optional[str] = None,
+    **steps: Any,
+) -> Dict[str, Any]:
+    return run_once_per_key(
+        request, lambda: _modify(request, correlation_id=correlation_id, **steps),
+        operation="trade_modify", store=idempotency_store, gateway=gateway, correlation_id=correlation_id,
+    )
+
+
+def _modify(
+    request: TradeModifyRequest,
+    *,
     normalize_pending_expiration: Any,
     modify_pending_order: Any,
     modify_position: Any,
-    idempotency_store: Optional[TradeIdempotencyStore] = _TRADE_IDEMPOTENCY_STORE,
     correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     started_at = time.perf_counter()
-    idempotency = _TradeIdempotencyLifecycle(request, idempotency_store)
     log_operation_start(
         logger,
         operation="trade_modify",
@@ -66,10 +75,6 @@ def run_trade_modify(
                 operation="trade_modify",
             )
         result = _attach_live_guardrail_status(result, dry_run=request.dry_run)
-        result = idempotency.annotate(result)
-        result = _attach_trade_correlation(result, correlation_id=correlation_id)
-        idempotency.settle(result)
-        _log_trade_correlation(operation="trade_modify", result=result)
         log_operation_finish(
             logger,
             operation="trade_modify",
@@ -156,76 +161,69 @@ def run_trade_modify(
             }
         )
 
-    duplicate_result = idempotency.begin()
-    if duplicate_result is not None:
-        return _finish(duplicate_result)
-
+    price_val = request.price
+    resolved_sl = 0.0 if request.clear_stop_loss else request.stop_loss
+    resolved_tp = 0.0 if request.clear_take_profit else request.take_profit
     try:
-        price_val = request.price
-        resolved_sl = 0.0 if request.clear_stop_loss else request.stop_loss
-        resolved_tp = 0.0 if request.clear_take_profit else request.take_profit
-        try:
-            _, expiration_specified = normalize_pending_expiration(request.expiration)
-        except (TypeError, ValueError) as ex:
-            return _finish(
-                _invalid_pending_expiration_payload(
-                    ex,
-                    dry_run=bool(request.dry_run),
-                )
-            )
-
-        if (
-            price_val is not None
-            or request.stop_limit_price is not None
-            or expiration_specified
-        ):
-            result = modify_pending_order(
-                ticket=request.ticket,
-                price=price_val,
-                stop_limit_price=request.stop_limit_price,
-                stop_loss=resolved_sl,
-                take_profit=resolved_tp,
-                expiration=request.expiration,
+        _, expiration_specified = normalize_pending_expiration(request.expiration)
+    except (TypeError, ValueError) as ex:
+        return _finish(
+            _invalid_pending_expiration_payload(
+                ex,
                 dry_run=bool(request.dry_run),
             )
-            if validation.is_ticket_not_found(result):
-                return _finish(
-                    validation.ticket_not_found_error(
-                        request.ticket,
-                        checked_scopes=["pending_orders"],
-                        note="Note: price/expiration only apply to pending orders.",
-                    ),
-                    pending=True,
-                )
-            return _finish(result, pending=True)
+        )
 
-        position_result = modify_position(
+    if (
+        price_val is not None
+        or request.stop_limit_price is not None
+        or expiration_specified
+    ):
+        result = modify_pending_order(
             ticket=request.ticket,
+            price=price_val,
+            stop_limit_price=request.stop_limit_price,
             stop_loss=resolved_sl,
             take_profit=resolved_tp,
+            expiration=request.expiration,
             dry_run=bool(request.dry_run),
         )
-        if position_result.get("success"):
-            return _finish(position_result, pending=False)
-        if validation.is_ticket_not_found(position_result):
-            pending_result = modify_pending_order(
-                ticket=request.ticket,
-                price=None,
-                stop_limit_price=request.stop_limit_price,
-                stop_loss=resolved_sl,
-                take_profit=resolved_tp,
-                expiration=None,
-                dry_run=bool(request.dry_run),
+        if validation.is_ticket_not_found(result):
+            return _finish(
+                validation.ticket_not_found_error(
+                    request.ticket,
+                    checked_scopes=["pending_orders"],
+                    note="Note: price/expiration only apply to pending orders.",
+                ),
+                pending=True,
             )
-            if validation.is_ticket_not_found(pending_result):
-                return _finish(
-                    validation.ticket_not_found_error(
-                        request.ticket,
-                        checked_scopes=["positions", "pending_orders"],
-                    ),
-                    pending=None,
-                )
-            return _finish(pending_result, pending=True)
+        return _finish(result, pending=True)
+
+    position_result = modify_position(
+        ticket=request.ticket,
+        stop_loss=resolved_sl,
+        take_profit=resolved_tp,
+        dry_run=bool(request.dry_run),
+    )
+    if position_result.get("success"):
         return _finish(position_result, pending=False)
-    finally:
-        idempotency.release()
+    if validation.is_ticket_not_found(position_result):
+        pending_result = modify_pending_order(
+            ticket=request.ticket,
+            price=None,
+            stop_limit_price=request.stop_limit_price,
+            stop_loss=resolved_sl,
+            take_profit=resolved_tp,
+            expiration=None,
+            dry_run=bool(request.dry_run),
+        )
+        if validation.is_ticket_not_found(pending_result):
+            return _finish(
+                validation.ticket_not_found_error(
+                    request.ticket,
+                    checked_scopes=["positions", "pending_orders"],
+                ),
+                pending=None,
+            )
+        return _finish(pending_result, pending=True)
+    return _finish(position_result, pending=False)

@@ -156,9 +156,10 @@ class Broker(Terminal):
     # --- the server
 
     def reply(self, retcode: int, request: dict, *, volume: float = 0.0, price: float = 0.0, deal: int = 0, order: int = 0):
-        tick = self.symbol_info_tick(request["symbol"])
+        tick = self.symbol_info_tick(request.get("symbol"))
         return SimpleNamespace(
-            retcode=retcode, deal=deal, order=order, volume=volume, price=price, bid=tick.bid, ask=tick.ask,
+            retcode=retcode, deal=deal, order=order, volume=volume, price=price,
+            bid=getattr(tick, "bid", 0.0), ask=getattr(tick, "ask", 0.0),
             comment="Request executed" if retcode == self.TRADE_RETCODE_DONE else "", request_id=7,
         )
 
@@ -190,6 +191,16 @@ class Broker(Terminal):
             else:
                 self._change(request["position"], sl=levels[0], tp=levels[1])
             return self.reply(done, request)
+        if action in (self.TRADE_ACTION_MODIFY, self.TRADE_ACTION_REMOVE):
+            waiting = next((row for row in self.orders if row.ticket == request["order"]), None)
+            if waiting is None:
+                return self.reply(self.TRADE_RETCODE_INVALID_ORDER, request)
+            self.orders.remove(waiting)
+            if action == self.TRADE_ACTION_MODIFY:
+                self.orders.append(waiting._replace(
+                    price_open=request["price"], sl=request.get("sl", 0.0), tp=request.get("tp", 0.0),
+                ))
+            return self.reply(done, request, order=waiting.ticket)
         return self.reply(self.TRADE_RETCODE_INVALID, request)
 
     def _to_utc(self, raw: float) -> float:
@@ -303,6 +314,20 @@ def place(symbol: str = "EURUSD", volume: float = 0.1, order_type: str = "BUY", 
 
     request = {"dry_run": False, **request}
     return trade_place(request=TradePlaceRequest(symbol=symbol, volume=volume, order_type=order_type, **request), __cli_raw=True)
+
+
+def modify(ticket: int, **request: Any) -> dict[str, Any]:
+    from mtdata.core.trading import trade_modify
+    from mtdata.core.trading.requests import TradeModifyRequest
+
+    return trade_modify(request=TradeModifyRequest(ticket=ticket, **{"dry_run": False, **request}), __cli_raw=True)
+
+
+def close(**request: Any) -> dict[str, Any]:
+    from mtdata.core.trading import trade_close
+    from mtdata.core.trading.requests import TradeCloseRequest
+
+    return trade_close(request=TradeCloseRequest(**{"dry_run": False, **request}), __cli_raw=True)
 
 
 def preview(symbol: str = "EURUSD", volume: float = 0.1, order_type: str = "BUY", **request: Any) -> dict[str, Any]:

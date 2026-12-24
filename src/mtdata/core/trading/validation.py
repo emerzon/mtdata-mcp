@@ -435,12 +435,19 @@ def _retcode_is_accepted(
 
 
 def _ambiguous_trade_retcode(mt5: Any, retcode: Any) -> bool:
-    """A timeout or unreadable reply cannot establish rejection."""
+    """Whether the broker may have carried out the request all the same.
+
+    MetaTrader does not say that nothing happened after a processing error, a timeout or a lost connection.
+    """
     try:
         code = exact_integer(retcode)
     except ValueError:
         return True
-    return code == _safe_int_attr(mt5, "TRADE_RETCODE_TIMEOUT", 10012)
+    return code in {
+        _safe_int_attr(mt5, "TRADE_RETCODE_ERROR", 10011),
+        _safe_int_attr(mt5, "TRADE_RETCODE_TIMEOUT", 10012),
+        _safe_int_attr(mt5, "TRADE_RETCODE_CONNECTION", 10031),
+    }
 
 
 def _trade_execution_status(mt5: Any, retcode: Any) -> str:

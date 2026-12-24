@@ -29,15 +29,18 @@ def watch_sent_requests() -> Iterator[List[bool]]:
     Each request adds a value: False if the broker refused it, True if it accepted it or may have accepted it.
     """
     watched: List[bool] = []
+    outer = _watched_requests.get()
     token = _watched_requests.set(watched)
     try:
         yield watched
     finally:
         _watched_requests.reset(token)
+        if outer is not None:
+            outer.extend(watched)
 
 
 def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
-    """Preserve the ambiguous-send path if the adapter loses the reply."""
+    """Send one request. Without a reply, nobody knows whether the broker has carried it out."""
     watched = _watched_requests.get()
     if watched is None:
         watched = []
@@ -51,7 +54,11 @@ def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
         return None, {"operation": "order_send", "exception": type(exc).__name__}
     if result is not None:
         retcode = getattr(result, "retcode", None)
-        watched[-1] = _retcode_is_accepted(mt5, retcode) or _ambiguous_trade_retcode(mt5, retcode)
+        # "No changes" counts as accepted: a late retry could undo what somebody has changed in the meantime.
+        watched[-1] = (
+            _retcode_is_accepted(mt5, retcode) or _ambiguous_trade_retcode(mt5, retcode)
+            or retcode == getattr(mt5, "TRADE_RETCODE_NO_CHANGES", 10025)
+        )
     return result, _safe_last_error(mt5)
 
 

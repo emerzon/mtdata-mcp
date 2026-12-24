@@ -9,7 +9,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Protocol
+from typing import Any, ContextManager, Dict, Iterator, Optional, Protocol
 
 from mtdata.bootstrap.env import get_float_env
 
@@ -22,6 +22,9 @@ class TradeIdempotencyStoreProtocol(Protocol):
 
     scope: str
     durable: bool
+
+    def check(self, key: Optional[str]) -> Optional[Dict[str, Any]]:
+        ...
 
     def reserve(
         self,
@@ -54,12 +57,14 @@ def _build_duplicate_payload(
     request_signature: Optional[str],
     *,
     in_progress: bool,
+    created_at: float,
     original_outcome: Any = None,
 ) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "duplicate": True,
         "idempotency_key": key,
         "request_signature": request_signature,
+        "created_at": created_at,
     }
     if in_progress:
         payload["in_progress"] = True
@@ -74,6 +79,9 @@ class SQLiteIdempotencyStore:
     In-progress reservations are deliberately fail-closed after a process
     crash. Automatically recycling one could submit a second live trade when
     the first broker response was lost.
+
+    The file is opened when a live request brings the first key, so that a damaged
+    or locked one stops nothing else.
     """
 
     scope = "sqlite"
@@ -84,15 +92,21 @@ class SQLiteIdempotencyStore:
         database_path: str | os.PathLike[str],
         ttl_seconds: float = _DEFAULT_TTL_SECONDS,
     ) -> None:
-        self._path = Path(database_path).expanduser().resolve()
+        self.path = Path(database_path).expanduser().resolve()
         self._ttl = float(ttl_seconds)
         self._owner = uuid.uuid4().hex
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        self._initialized = False
+
+    def _connect(self) -> ContextManager[sqlite3.Connection]:
+        if not self._initialized:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
+            self._initialized = True
+        return self._open()
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self._path, timeout=10.0)
+    def _open(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self.path, timeout=10.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 10000")
         try:
@@ -105,7 +119,7 @@ class SQLiteIdempotencyStore:
             connection.close()
 
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._open() as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 """
@@ -143,26 +157,18 @@ class SQLiteIdempotencyStore:
             row["key"],
             row["request_signature"],
             in_progress=not complete,
+            created_at=row["created_at"],
             original_outcome=json.loads(row["outcome_json"]) if complete else None,
         )
 
     def check(self, key: Optional[str]) -> Optional[Dict[str, Any]]:
-        if key is None:
-            return None
-        now = time.time()
+        """Return what is stored under a key, without reserving it."""
         with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                """DELETE FROM trade_idempotency
-                   WHERE status = 'complete' AND updated_at < ?""",
-                (now - self._ttl,),
-            )
             row = connection.execute(
-                "SELECT * FROM trade_idempotency WHERE key = ?", (key,)
+                "SELECT * FROM trade_idempotency WHERE key = ? AND (status <> 'complete' OR updated_at >= ?)",
+                (key, time.time() - self._ttl),
             ).fetchone()
-            if row is None:
-                return None
-            return self._duplicate_payload(row)
+        return None if row is None else self._duplicate_payload(row)
 
     def reserve(
         self,

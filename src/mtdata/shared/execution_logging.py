@@ -97,6 +97,7 @@ def run_logged_operation(
     **fields: Any,
 ) -> ResultT:
     started_at = time.perf_counter()
+    active = _ACTIVE_OPERATIONS.get()
     log_operation_start(logger, operation=operation, **fields)
     try:
         result = func()
@@ -123,6 +124,8 @@ def run_logged_operation(
             **finish_fields,
         )
         return result
+    finally:
+        _ACTIVE_OPERATIONS.set(active)  # Ctrl-C leaves operations behind that never end.
 
 
 def _elapsed_ms(started_at: float) -> float:

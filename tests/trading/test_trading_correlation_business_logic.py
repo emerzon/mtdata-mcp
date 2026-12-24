@@ -24,6 +24,9 @@ class _FakeIdempotencyStore:
     def __init__(self) -> None:
         self._complete: Dict[str, Dict[str, Any]] = {}
 
+    def check(self, key: Optional[str]) -> None:
+        return None
+
     def reserve(
         self,
         key: Optional[str],

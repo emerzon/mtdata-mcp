@@ -32,7 +32,6 @@ def _protect(gateway, order=23, deal=41):
         gateway, symbol="EURUSD", side="BUY", volume=.1, magic=9,
         position_ticket_candidates=[order] if order else [], deal_ticket=deal,
         stop_loss=95., take_profit=None, symbol_info=SimpleNamespace(point=.01),
-        comment=None, request_comment="test",
     )
 
 
