@@ -230,7 +230,7 @@ class Terminal(ModuleType):
                 field: int(self.raw(value / 1000) * 1000) if field.endswith("_msc") else int(self.raw(value))
                 for field, value in row._asdict().items() if field.startswith("time") and value
             }
-            if row.time <= self.now:
+            if getattr(row, "time", getattr(row, "time_setup", 0)) <= self.now:
                 served.append(row._replace(**times))
         return tuple(served)
 
