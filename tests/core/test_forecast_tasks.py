@@ -697,7 +697,6 @@ class TestForecastTrain:
         assert result["status"] == "completed"
         assert result["model_id"] == "mlf_rf/EURUSD_H1/abc"
         assert result["foreground_wait"] is True
-        assert "process_lifetime_warning" not in result
         mock_tm.wait_for_status.assert_called_once_with(
             "task-train-1", timeout_seconds=30.0
         )

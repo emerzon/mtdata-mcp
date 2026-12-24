@@ -735,18 +735,11 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
         if task.status in _FINAL:
             _mark_terminal_task_failure(payload, task)
             return payload
-        state = "running" if task.status == "running" else "queued"
-        prefix = "Training task" if submitted else "Existing training task"
-        payload["message"] = (
-            f"{prefix} {state}. Poll forecast_task_status or use forecast_task_wait "
-            "to observe completion from the same long-lived process."
+        note = (
+            "The training runs in the background and ends with this program." if submitted else
+            "This model is being trained already, for an earlier request."
         )
-        payload["process_lifetime_warning"] = (
-            "Tasks run in the submitting process. For CLI use, submit and poll from "
-            "an interactive mtdata-cli shell; MCP and Web API servers remain active "
-            "while running. Set wait=true when the caller must remain attached until "
-            "the model is stored."
-        )
+        payload["message"] = f"{note} forecast_task_wait(task_id='{task_id}') returns as soon as the model is ready."
         return payload
 
     return run_logged_operation(

@@ -151,6 +151,7 @@ def test_training_submits_the_canonical_catalog_method(manager):
     ):
         result = unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="MLF-RF"))
     assert result["requested_method"] == "MLF-RF"
+    assert result["message"].startswith("The training runs in the background and ends with this program. ")
     assert build.call_args.kwargs["method"] == "mlf_rf"
 
 
@@ -161,7 +162,7 @@ def test_background_training_preserves_immediate_terminal_outcome(manager, monke
     monkeypatch.setattr(tasks, "_get_model_store", lambda: store)
     result = _train(manager, status)
     assert result["status"] == status and result["success"] is (status == "completed")
-    assert "process_lifetime_warning" not in result and "queued" not in result.get("message", "")
+    assert "forecast_task_wait" not in result.get("message", "")
     if status == "completed":
         assert "forecast_generate uses this model" in result["message"]
     else:
@@ -169,8 +170,11 @@ def test_background_training_preserves_immediate_terminal_outcome(manager, monke
     manager.wait_for_status.assert_not_called()
 
 
-def test_existing_running_training_is_not_reported_as_newly_queued(manager):
-    assert "Existing training task running" in _train(manager, "running")["message"]
+def test_training_that_runs_already_is_not_reported_as_a_new_one(manager):
+    assert _train(manager, "running")["message"] == (
+        "This model is being trained already, for an earlier request. "
+        "forecast_task_wait(task_id='fast') returns as soon as the model is ready."
+    )
     assert _train(manager, None)["error_code"] == "forecast_task_not_found"
 
 
