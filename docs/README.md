@@ -46,7 +46,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 |----------|----------|-------------|
 | [SETUP.md](SETUP.md) | User | Installation, MetaTrader 5 connection, first workflow |
 | [WEBUI.md](WEBUI.md) | User | Chart workspace at `/app` |
-| [MCP.md](MCP.md) | User | AI assistant setup (stdio / SSE) |
+| [MCP.md](MCP.md) | User | AI assistant setup (stdio / HTTP) |
 | [CLI.md](CLI.md) | User | Command conventions, help, output formats |
 | [GLOSSARY.md](GLOSSARY.md) | User | Dense terms — BOCPD, Kelly, VaR, … ([quick find](GLOSSARY.md#quick-find)) |
 | [LIMITATIONS.md](LIMITATIONS.md) | User | Practical caveats |

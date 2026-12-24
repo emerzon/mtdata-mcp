@@ -139,8 +139,9 @@ If yours gives up anyway:
   `async_mode=true` and ask for them later with `forecast_task_status`.
 
 Up to 16 waits run at a time. A wait that its client has forgotten counts until it
-ends. [Trading safety](TRADING_SAFETY.md#trade_place) says what becomes of an
-order whose client has given up.
+ends, at the latest 25 hours after the last request of that client over streamable
+HTTP. [Trading safety](TRADING_SAFETY.md#trade_place) says what becomes of an order
+whose client has given up.
 
 ---
 

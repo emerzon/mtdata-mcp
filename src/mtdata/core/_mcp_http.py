@@ -18,8 +18,8 @@ from ..bootstrap.runtime import McpRuntimeSettings, token_matches
 
 _LOGGER = logging.getLogger(__name__)
 
-# Clients that vanish never close their session. The timeout also ends calls that still run, so it is longer than the
-# longest wait, that for the close of a D1 bar.
+# Clients that vanish never close their session. The timeout also ends calls that still run, so it is longer than a wait
+# for the close of a D1 bar.
 _SESSION_IDLE_SECONDS = 25 * 3600
 
 
