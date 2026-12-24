@@ -22,7 +22,7 @@ Exported from `__init__.py`:
 | `ensemble.py` | — | One row for a chart pattern that several engines or swing sizes found |
 | `fractal.py` | — | Fractal highs and lows, by the rule of MetaTrader's indicator |
 | `harmonic.py` | — | Harmonic patterns on the shared swings |
-| `common.py` | 298 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
+| `common.py` | 243 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
 
 ### classic_impl/ — Pattern Algorithms
 
