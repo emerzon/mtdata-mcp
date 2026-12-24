@@ -15,10 +15,8 @@ import pandas as pd
 from mtdata.forecast.interface import (
     CancelToken,
     ForecastMethod,
-    ForecastResult,
     TrainedModelHandle,
     TrainingProgress,
-    TrainResult,
 )
 from mtdata.forecast.job_store import JobRecord, JobStore
 from mtdata.forecast.model_store import ModelStore
@@ -29,65 +27,19 @@ from mtdata.forecast.task_manager import (
     _snapshot,
     _TrainingSpec,
 )
-
-# Longest wait for a worker. On a busy computer, starting Python alone takes seconds.
-WORKER_SECONDS = 60.0
-
-
-def _make_series(n: int = 100) -> pd.Series:
-    rng = np.random.RandomState(42)
-    return pd.Series(np.linspace(100, 120, n) + rng.normal(0, 0.5, n))
-
-
-class _FakeMethod(ForecastMethod):
-    def __init__(self, name: str = "fake", delay: float = 0.05, fail: bool = False):
-        self._name = name
-        self._delay = delay
-        self._fail = fail
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def supports_training(self) -> bool:
-        return True
-
-    @property
-    def training_category(self) -> str:
-        return "fast"
-
-    @property
-    def train_supports_cancel(self) -> bool:
-        return True
-
-    @property
-    def train_supports_progress(self) -> bool:
-        return True
-
-    def forecast(self, series, horizon, seasonality, params, **kw) -> ForecastResult:
-        return ForecastResult(forecast=np.ones(horizon), params_used=params)
-
-    def train(self, series, horizon, seasonality, params, *, progress_callback=None, cancel_token=None, **kw) -> TrainResult:
-        if progress_callback:
-            progress_callback(TrainingProgress(step=0, total_steps=2))
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
-        time.sleep(self._delay)
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
-        if self._fail:
-            raise RuntimeError("training boom")
-        if progress_callback:
-            progress_callback(TrainingProgress(step=2, total_steps=2))
-        return TrainResult(artifact_bytes=b"model-data", params_used=params or {})
+from tests.forecast.training._made_up import (
+    WORKER_SECONDS,
+    MadeUp,
+    Workers,
+    prices,
+    registered,
+)
 
 
-class _FakeHeavyMethod(_FakeMethod):
-    @property
-    def training_category(self) -> str:
-        return "heavy"
-
+def _offer_made_up_methods(case: unittest.TestCase) -> None:
+    offer = registered()
+    next(offer)
+    case.addCleanup(next, offer, None)
 
 class _TaskManagerTestCase(unittest.TestCase):
     def setUp(self):
@@ -97,6 +49,8 @@ class _TaskManagerTestCase(unittest.TestCase):
         self._store = ModelStore(root=self._tmpdir)
         self._job_store = JobStore(path=os.path.join(self._tmpdir, "jobs.sqlite"))
         self.tm = TaskManager(max_workers=2, heavy_limit=1, store=self._store, job_store=self._job_store)
+        self.tm._mp_context = Workers()
+        _offer_made_up_methods(self)
 
     def tearDown(self):
         self.tm.shutdown(wait=True)
@@ -164,24 +118,19 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertNotIn("old-completed", [task.task_id for task in self.tm.list_tasks()])
 
     def test_submit_and_complete(self):
-        fake = _FakeMethod(delay=0.01)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
+        task_id, is_new = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        self.assertTrue(is_new)
 
-            task_id, is_new = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.assertTrue(is_new)
-
-            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
-            self.assertIsNotNone(final)
-            self.assertEqual(final.status, "completed")
-            self.assertIsInstance(final.result, TrainedModelHandle)
-            self.assertIsNotNone(final.started_at)
-            self.assertIsNotNone(final.completed_at)
-            deadline = time.time() + WORKER_SECONDS
-            while task_id in self.tm._futures and time.time() < deadline:
-                time.sleep(0.01)
-            self.assertNotIn(task_id, self.tm._futures)
+        final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        self.assertIsNotNone(final)
+        self.assertEqual(final.status, "completed")
+        self.assertIsInstance(final.result, TrainedModelHandle)
+        self.assertIsNotNone(final.started_at)
+        self.assertIsNotNone(final.completed_at)
+        deadline = time.time() + WORKER_SECONDS
+        while task_id in self.tm._futures and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertNotIn(task_id, self.tm._futures)
 
     def test_mutation_holds_manager_lock_through_persistence(self):
         task = self.tm._create_task("fake", "EURUSD_H1", "hash-lock")
@@ -209,26 +158,16 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertEqual(persisted.status, "completed")
 
     def test_failed_task_persists_error(self):
-        fake = _FakeMethod(delay=0.01, fail=True)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {"error": "training boom"}, "EURUSD_H1")
+        final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(final.status, "failed")
         self.assertIn("training boom", final.error)
 
     def test_canonical_hash_dedups_identical_submissions(self):
-        fake = _FakeMethod(delay=0.2)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            series = _make_series()
-            tid1, new1 = self.tm.submit("fake", series, 5, 1, {"lr": 0.01}, "EURUSD_H1")
-            tid2, new2 = self.tm.submit("fake", series, 5, 1, {"lr": 0.01}, "EURUSD_H1")
+        series = prices()
+        tid1, new1 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.2}, "EURUSD_H1")
+        tid2, new2 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.2}, "EURUSD_H1")
 
         self.assertTrue(new1)
         self.assertFalse(new2)
@@ -267,25 +206,19 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertFalse(is_new)
 
     def test_different_params_do_not_dedup(self):
-        fake = _FakeMethod(delay=0.2)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            series = _make_series()
-            tid1, new1 = self.tm.submit("fake", series, 5, 1, {"lr": 0.01}, "EURUSD_H1")
-            tid2, new2 = self.tm.submit("fake", series, 5, 1, {"lr": 0.1}, "EURUSD_H1")
+        series = prices()
+        tid1, new1 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.01}, "EURUSD_H1")
+        tid2, new2 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.1}, "EURUSD_H1")
 
         self.assertTrue(new1)
         self.assertTrue(new2)
         self.assertNotEqual(tid1, tid2)
 
     def test_forecast_request_hash_uses_resolved_training_context(self):
-        fake = _FakeMethod()
         context = SimpleNamespace(
-            method_l="fake",
+            method_l="made_up",
             data_scope="EURUSD_H1",
-            target_series=_make_series(),
+            target_series=prices(),
             horizon=5,
             seasonality=18,
             method_params={"lr": 0.01},
@@ -294,22 +227,16 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         )
 
         with (
-            patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg,
             patch(
                 "mtdata.forecast.forecast_engine.build_training_context",
                 return_value=context,
             ) as build_context,
             patch.object(self.tm, "_submit_spec", return_value=("task-1", True)) as submit,
         ):
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {
-                "training_category": "fast",
-                "supports_training": True,
-            }
             result = self.tm.submit_forecast_request(
                 symbol="EURUSD",
                 timeframe="H1",
-                method_name="fake",
+                method_name="made_up",
                 horizon=5,
                 start="2025-01-01",
                 end="2025-12-31",
@@ -319,7 +246,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertEqual(result, ("task-1", True))
         spec = submit.call_args.args[0]
         expected_hash = ForecastMethod.hash_fingerprint(
-            fake.training_fingerprint(
+            MadeUp().training_fingerprint(
                 horizon=5,
                 seasonality=18,
                 params={"lr": 0.01, "quantity": "price"},
@@ -341,7 +268,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         build_context.assert_called_once_with(
             symbol="EURUSD",
             timeframe="H1",
-            method="fake",
+            method="made_up",
             horizon=5,
             lookback=None,
             as_of=None,
@@ -359,18 +286,17 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         }
         spec = _TrainingSpec(
             task_kind="prepared",
-            method_name="fake",
+            method_name="made_up",
             data_scope="EURUSD_H1",
             params_hash="window-hash",
             horizon=5,
             seasonality=1,
             params={"_training_context": {"training_end_epoch": 1_700_000_000.0}},
             timeframe="H1",
-            series=_make_series(),
-            method_object=_FakeMethod(delay=0.0),
+            series=prices(),
             training_window=training_window,
             compatibility_fingerprint={
-                "method": "fake",
+                "method": "made_up",
                 "horizon": 5,
                 "seasonality": 1,
                 "timeframe": "H1",
@@ -407,7 +333,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
             {
                 "symbol": "EURUSD",
                 "timeframe": "H1",
-                "method": "fake",
+                "method": "made_up",
                 "horizon": 5,
                 "quantity": "price",
                 "params": {"alpha": 0.1},
@@ -418,26 +344,16 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         )
 
     def test_progress_and_heartbeat_update_task(self):
-        fake = _FakeMethod(delay=0.05)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertIsNotNone(final.progress)
         self.assertEqual(final.progress.total_steps, 2)
         self.assertIsNotNone(final.heartbeat_at)
 
     def test_wait_for_status_returns_terminal_snapshot(self):
-        fake = _FakeMethod(delay=0.01)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            waited = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        waited = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(waited.status, "completed")
 
@@ -450,6 +366,8 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
         self._store = ModelStore(root=self._tmpdir)
         self._job_store = JobStore(path=os.path.join(self._tmpdir, "jobs.sqlite"))
         self.tm = TaskManager(max_workers=1, heavy_limit=1, store=self._store, job_store=self._job_store)
+        self.tm._mp_context = Workers()
+        _offer_made_up_methods(self)
 
     def tearDown(self):
         self.tm.shutdown(wait=True)
@@ -466,40 +384,25 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
         self.assertFalse(result["cancel_requested"])
 
     def test_cancel_pending_task(self):
-        fake = _FakeMethod(delay=0.4)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            self.tm.submit("fake", _make_series(), 5, 1, {"lr": 0.01}, "EURUSD_H1")
-            task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {"lr": 0.02}, "EURUSD_H1")
-            result = self.tm.cancel(task_id)
-            final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        self.tm.submit("made_up", prices(), 5, 1, {"seconds": 0.4}, "EURUSD_H1")
+        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {"seconds": 0.5}, "EURUSD_H1")
+        result = self.tm.cancel(task_id)
+        final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertTrue(result["cancel_requested"])
         self.assertEqual(final.status, "cancelled")
 
     def test_cancel_completed_task(self):
-        fake = _FakeMethod(delay=0.01)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
-            result = self.tm.cancel(task_id)
+        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        result = self.tm.cancel(task_id)
 
         self.assertEqual(result["status"], "completed")
         self.assertFalse(result["cancel_requested"])
 
     def test_list_tasks_with_filter(self):
-        fake = _FakeMethod(delay=0.01)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            task_id, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
+        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         completed = self.tm.list_tasks(status="completed")
         pending = self.tm.list_tasks(status="pending")
@@ -509,27 +412,17 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
 
 class TestTaskManagerCleanup(_TaskManagerTestCase):
     def test_cleanup_removes_old_tasks(self):
-        fake = _FakeMethod(delay=0.01)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            tid, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
-            removed = self.tm.cleanup_completed(max_age_seconds=0.0)
+        tid, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
+        removed = self.tm.cleanup_completed(max_age_seconds=0.0)
 
         self.assertGreaterEqual(removed, 1)
         self.assertIsNone(self.tm.get_status(tid))
 
     def test_cleanup_keeps_recent_tasks(self):
-        fake = _FakeMethod(delay=0.01)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            tid, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
-            removed = self.tm.cleanup_completed(max_age_seconds=3600.0)
+        tid, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
+        removed = self.tm.cleanup_completed(max_age_seconds=3600.0)
 
         self.assertEqual(removed, 0)
         self.assertIsNotNone(self.tm.get_status(tid))
@@ -537,7 +430,6 @@ class TestTaskManagerCleanup(_TaskManagerTestCase):
 
 class TestHeavyRuntimeScheduling(_TaskManagerTestCase):
     def test_heavy_tasks_use_separate_executor_budget(self):
-        fake = _FakeHeavyMethod(delay=0.01)
         active_count = [0]
         max_concurrent = [0]
         lock = threading.Lock()
@@ -556,15 +448,9 @@ class TestHeavyRuntimeScheduling(_TaskManagerTestCase):
                 heartbeat_at=time.time(),
             )
 
-        with (
-            patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg,
-            patch.object(self.tm, "_run_heavy_task", side_effect=_fake_heavy_runner),
-        ):
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "heavy", "supports_training": True}
-
-            t1, _ = self.tm.submit("heavy_a", _make_series(), 5, 1, {"x": 1}, "EURUSD_H1")
-            t2, _ = self.tm.submit("heavy_b", _make_series(), 5, 1, {"x": 2}, "GBPUSD_H1")
+        with patch.object(self.tm, "_run_heavy_task", side_effect=_fake_heavy_runner):
+            t1, _ = self.tm.submit("made_up_heavy", prices(), 5, 1, {"x": 1}, "EURUSD_H1")
+            t2, _ = self.tm.submit("made_up_heavy", prices(), 5, 1, {"x": 2}, "GBPUSD_H1")
             self.tm.wait_for_status(t1, timeout_seconds=WORKER_SECONDS)
             self.tm.wait_for_status(t2, timeout_seconds=WORKER_SECONDS)
 
@@ -738,7 +624,7 @@ class TestTaskManagerShutdown(unittest.TestCase):
         tm.shutdown(wait=False)
 
         with self.assertRaises(RuntimeError):
-            tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
+            tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
 
         import shutil
 
@@ -747,15 +633,10 @@ class TestTaskManagerShutdown(unittest.TestCase):
 
 class TestSnapshotImmutability(_TaskManagerTestCase):
     def test_get_status_returns_snapshot_not_live_ref(self):
-        fake = _FakeMethod(delay=0.2)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-
-            tid, _ = self.tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            snap1 = self.tm.get_status(tid)
-            snap1.status = "cancelled"
-            snap2 = self.tm.get_status(tid)
+        tid, _ = self.tm.submit("made_up", prices(), 5, 1, {"seconds": 0.2}, "EURUSD_H1")
+        snap1 = self.tm.get_status(tid)
+        snap1.status = "cancelled"
+        snap2 = self.tm.get_status(tid)
 
         self.assertNotEqual(snap2.status, "cancelled")
 
@@ -774,13 +655,11 @@ class TestTaskManagerPersistence(unittest.TestCase):
         shutil.rmtree(self._tmpdir, ignore_errors=True)
 
     def test_completed_tasks_survive_manager_restart(self):
-        fake = _FakeMethod(delay=0.01)
+        _offer_made_up_methods(self)
         tm = TaskManager(max_workers=1, store=self._store, job_store=self._job_store)
-        with patch("mtdata.forecast.task_manager.ForecastRegistry") as mock_reg:
-            mock_reg.get.return_value = fake
-            mock_reg.get_method_info.return_value = {"training_category": "fast", "supports_training": True}
-            tid, _ = tm.submit("fake", _make_series(), 5, 1, {}, "EURUSD_H1")
-            tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
+        tm._mp_context = Workers()
+        tid, _ = tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
         tm.shutdown(wait=True)
 
         tm_restarted = TaskManager(max_workers=1, store=self._store, job_store=self._job_store)

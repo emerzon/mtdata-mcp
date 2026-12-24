@@ -286,7 +286,6 @@ class _TrainingSpec:
     series: Optional[pd.Series] = None
     exog: Optional[np.ndarray] = None
     request_payload: Optional[Dict[str, Any]] = None
-    method_object: Any = None
     training_window: Optional[Dict[str, Any]] = None
     compatibility_fingerprint: Optional[Dict[str, Any]] = None
 
@@ -477,7 +476,8 @@ def _execute_training_spec(
     _ensure_training_methods_registered()
     prepared = _prepare_spec_inputs(spec)
     cancel_token.raise_if_cancelled()
-    method_obj = spec.method_object or ForecastRegistry.get(prepared["method_name"])
+    # The spec carries only the name, because the classes behind names such as sf_theta cannot be pickled.
+    method_obj = ForecastRegistry.get(prepared["method_name"])
     training_params = dict(prepared["params"])
     training_context = training_params.pop("_training_context", None)
     result = method_obj.train(
@@ -1024,7 +1024,6 @@ class TaskManager:
             timeframe=str(timeframe or ""),
             series=series.copy(),
             exog=np.array(exog, copy=True) if isinstance(exog, np.ndarray) else exog,
-            method_object=ForecastRegistry.get(method_name),
             training_window=(dict(training_window) if training_window else None),
             compatibility_fingerprint=compatibility_fingerprint,
         )
@@ -1090,7 +1089,6 @@ class TaskManager:
                 if isinstance(context.exog_used, np.ndarray)
                 else context.exog_used
             ),
-            method_object=ForecastRegistry.get(context.method_l),
             training_window={
                 "mode": (
                     "as_of"
