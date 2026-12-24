@@ -2,6 +2,7 @@
 
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -58,6 +59,16 @@ def test_every_end_of_a_worker_ends_its_job(manager, store, caplog):
     assert all(job.created_at <= job.started_at <= job.completed_at for job in ends)
 
 
+def test_job_that_ends_does_no_harm_to_one_that_starts(manager):
+    """A worker opens its log about a second after its job began. Until then, only the folder is there."""
+    ending = manager.submit(training(seconds=0.3))[0]
+    _wait_until(lambda: manager.get_status(ending).stage == "fitting")
+    starting = manager.submit(training())[0]
+    for task in (ending, starting):
+        job = manager.wait_for_status(task, timeout_seconds=WORKER_SECONDS)
+        assert (job.status, job.error) == ("completed", None)
+
+
 def test_training_that_takes_too_long_is_stopped(manager, monkeypatch):
     monkeypatch.setenv("MTDATA_TRAIN_TIMEOUT_FAST_SECONDS", "1")
     job = manager.wait_for_status(manager.submit(training(seconds=60))[0], timeout_seconds=WORKER_SECONDS)
@@ -74,6 +85,23 @@ def test_same_model_is_trained_once_at_a_time(manager, held):
     held.set()
     manager.wait_for_status(first[0])
     assert manager.submit(training(seconds=1))[1] is True
+
+
+def test_another_request_that_was_faster_but_has_ended_makes_room(manager, held, monkeypatch):
+    add = manager._jobs.add
+
+    def add_after_another(job):
+        monkeypatch.setattr(manager._jobs, "add", add)
+        add(replace(job, task_id="faster"))
+        try:
+            add(job)
+        finally:
+            manager._jobs.change("faster", status="cancelled")
+
+    monkeypatch.setattr(manager._jobs, "add", add_after_another)
+    task, is_new = manager.submit(training())
+    assert is_new
+    _wait_until(lambda: manager.get_status(task).status == "running")
 
 
 def test_heavy_trainings_have_their_own_queue(manager, held):

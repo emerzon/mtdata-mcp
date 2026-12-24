@@ -135,14 +135,12 @@ def _read_training_diagnostic_tail(path: str | Path) -> str:
         return ""
 
 
-def _remove_training_diagnostic(path: str | Path) -> None:
-    target = Path(path)
+def _remove_training_diagnostic(path: Path) -> None:
+    """The folder stays, because the worker of another job may be about to open its file there."""
     try:
-        target.unlink(missing_ok=True)
-        target.parent.rmdir()
+        path.unlink(missing_ok=True)
     except OSError:
-        if target.exists():
-            logger.debug("Failed to remove training diagnostic file %s", path, exc_info=True)
+        logger.debug("Failed to remove training diagnostic file %s", path, exc_info=True)
 
 
 def _write_output_to(path: str) -> None:
@@ -248,21 +246,18 @@ class TaskManager:
             owner_pid=os.getpid(),
             owner_started=psutil.Process().create_time(),
         )
-        same_model = (spec.method, spec.data_scope, spec.params_hash)
-        running = self._jobs.find_active(*same_model)
-        if running is None:
+        while (running := self._jobs.find_active(spec.method, spec.data_scope, spec.params_hash)) is None:
             try:
                 self._jobs.add(job)
             except sqlite3.IntegrityError:
-                running = self._jobs.find_active(*same_model)  # another program was faster
-                if running is None:
-                    raise
-        if running is not None:
-            return running.task_id, False
-        watcher = threading.Thread(target=self._run_job, args=(job.task_id, spec, answer), name=f"training-{job.task_id}", daemon=True)
-        self._watchers[job.task_id] = watcher
-        watcher.start()
-        return job.task_id, True
+                continue  # another request was faster
+            watcher = threading.Thread(
+                target=self._run_job, args=(job.task_id, spec, answer), name=f"training-{job.task_id}", daemon=True,
+            )
+            self._watchers[job.task_id] = watcher
+            watcher.start()
+            return job.task_id, True
+        return running.task_id, False
 
     def _run_job(
         self, task_id: str, spec: TrainingSpec, answer: Optional[Callable[[TrainedModelHandle], Dict[str, Any]]]
