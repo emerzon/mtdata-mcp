@@ -616,28 +616,29 @@ def test_market_scan_freshness_refuses_single_as_of_for_mixed_bar_times():
     assert "not clock-aligned" in result["comparison_warning"]
 
 
-def test_market_scan_freshness_summary_labels_closed_weekend_snapshot():
+@pytest.mark.parametrize(("now", "symbols", "status"), [
+    ("2026-06-06T12:00", ("EURUSD", "GBPUSD"), "closed_weekend"),
+    ("2026-12-08T22:30", ("US500", "GER40"), "closed_daily_break"),
+    ("2026-12-25T12:00", ("EURUSD", "US500"), "closed_holiday"),
+    ("2026-12-08T22:30", ("US500", "TSLA.NAS"), "closed"),
+])
+def test_market_scan_freshness_summary_says_why_markets_are_closed(now, symbols, status):
     from mtdata.core.symbols import _market_scan_freshness_summary
 
-    saturday = datetime(2026, 6, 6, 12, tzinfo=timezone.utc).timestamp()
-    with patch("mtdata.core.symbols.time.time", return_value=saturday):
-        result = _market_scan_freshness_summary(
-            [
-                {"symbol": "EURUSD", "data_stale": False},
-                {"symbol": "GBPUSD", "data_stale": False},
-            ]
-        )
+    moment = datetime.fromisoformat(now).replace(tzinfo=timezone.utc).timestamp()
+    with patch("mtdata.core.symbols.time.time", return_value=moment):
+        result = _market_scan_freshness_summary([{"symbol": symbol, "data_stale": False} for symbol in symbols])
 
     assert result["stale_rows"] == 0
-    assert result["session_status"] == "closed_weekend"
-    assert result["freshness"] == "closed_weekend_snapshot"
+    assert result["session_status"] == status
+    assert result["freshness"] == f"{status}_snapshot"
 
 
 def test_market_scan_freshness_summary_labels_mixed_closed_weekend():
     from mtdata.core import symbols as symbols_mod
 
     def _fake_closed(symbol, *, now_epoch=None):
-        return str(symbol) == "EURUSD"
+        return {"market_status_reason": "weekend"} if symbol == "EURUSD" else None
 
     with patch.object(symbols_mod.scan, "closed_session_context", _fake_closed):
         result = symbols_mod._market_scan_freshness_summary(

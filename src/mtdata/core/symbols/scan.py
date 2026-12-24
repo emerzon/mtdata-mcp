@@ -1079,19 +1079,18 @@ def _market_scan_freshness_summary(
         out["quote_rank_comparable"] = aligned_quotes
 
     now_epoch = broker_now_epoch()
-    closed_count = sum(
-        1
+    closures = [
+        closure["market_status_reason"]
         for row in rows
-        if closed_session_context(row.get("symbol"), now_epoch=now_epoch)
-    )
-    if closed_count == row_count:
-        out["session_status"] = "closed_weekend"
+        if (closure := closed_session_context(row.get("symbol"), now_epoch=now_epoch))
+    ]
+    if closures:
+        label = f"closed_{closures[0]}" if len(set(closures)) == 1 else "closed"
+        if len(closures) < row_count:
+            label = f"mixed, {len(closures)}/{row_count} {label}"
+        out["session_status"] = label
         if stale_count == 0:
-            out["freshness"] = "closed_weekend_snapshot"
-    elif closed_count:
-        out["session_status"] = f"mixed, {closed_count}/{row_count} closed_weekend"
-        if stale_count == 0:
-            out["freshness"] = f"mixed, {closed_count}/{row_count} closed_weekend_snapshot"
+            out["freshness"] = f"{label}_snapshot"
     return out
 
 def _namespace_market_scan_quote_freshness(row: Dict[str, Any]) -> None:
