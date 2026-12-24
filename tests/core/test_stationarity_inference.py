@@ -27,6 +27,20 @@ def test_censored_kpss_p_value_cannot_vote_beyond_the_table(bound, p, alpha):
     assert result["conclusion"] == "inconclusive"
 
 
+def test_an_answer_leaves_out_what_the_library_plans_for_later_versions():
+    def kpss(*args, **kwargs):
+        warnings.warn("kpss currently returns a plain tuple. Release 0.16 will change that.", FutureWarning, stacklevel=2)
+        return (0.2, 0.08, 2, {"5%": 0.463})
+
+    frame = pd.DataFrame({"time": 1704067200 + np.arange(100) * 3600, "close": np.arange(100) + 1.0})
+    with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
+        diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
+    ), patch("statsmodels.tsa.stattools.kpss", kpss):
+        result = diagnostics.stationarity_test.__wrapped__("TEST", tests="kpss")
+    assert result["conclusion"] == "stationary"
+    assert "warnings" not in result
+
+
 def test_kpss_rejects_at_exact_critical_value():
     assert diagnostics._kpss_is_stationary(
         p_value=0.05, statistic=0.463, critical_values={"5%": 0.463}, alpha=0.05,

@@ -166,6 +166,12 @@ def _suppress_noisy_third_party_logs() -> None:
             category=ImportWarning,
             module=r"umap(\..*)?$",
         )
+        # statsmodels 0.15 announces what adfuller and kpss return from 0.16 on. pyproject.toml keeps 0.16 out.
+        warnings.filterwarnings(
+            "ignore",
+            message=r"\w+ currently returns a plain tuple",
+            category=FutureWarning,
+        )
         warnings.filterwarnings(
             "ignore",
             message=(

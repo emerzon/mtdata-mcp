@@ -501,6 +501,8 @@ def stationarity_test(
 
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
+                # What later versions of statsmodels will change is no news for users.
+                warnings.simplefilter("ignore", FutureWarning)
                 result = kpss(values, regression=trend, nlags="auto")
             kpss_warnings = [_clean_stationarity_warning(item) for item in caught]
             rows.append(
