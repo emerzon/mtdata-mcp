@@ -32,16 +32,7 @@ from ._mcp_instance import mcp
 
 logger = logging.getLogger(__name__)
 
-_NEWS_COMPACT_TOP_LEVEL_KEYS = frozenset(
-    {
-        "instrument",
-        "sources_used",
-        "source_details",
-        "matching",
-        "market_context",
-    }
-)
-
+_ONLY_IN_FULL_DETAIL = {"instrument", "sources_used", "source_details", "matching", "market_context"}
 _NEWS_BUCKET_KEYS = (
     "related_news",
     "general_news",
@@ -126,211 +117,79 @@ def _normalize_news_item_timestamps(value: Any) -> Any:
     return out
 
 
-def _compact_news_provider_failures(value: Any) -> Dict[str, Any]:
-    if not isinstance(value, dict):
-        return {}
-
+def _compact_news_failures(failures: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Sum up the failed parts of each provider in one entry."""
     compact: Dict[str, Any] = {}
-    for provider, provider_failure in sorted(value.items()):
-        if not isinstance(provider_failure, dict):
-            if provider_failure not in (None, ""):
-                compact[str(provider)] = str(provider_failure)
+    for provider, parts in sorted(failures.items()):
+        if "endpoints" in parts:  # summed up already
+            compact[provider] = parts
             continue
-
-        if (
-            isinstance(provider_failure.get("endpoints"), list)
-            and provider_failure.get("error") not in (None, "")
-        ):
-            compact[str(provider)] = dict(provider_failure)
-            continue
-
-        endpoint_failures: list[tuple[str, Dict[str, Any]]] = []
-        if provider_failure.get("error") not in (None, ""):
-            endpoint = str(provider_failure.get("endpoint") or "provider")
-            endpoint_failures.append((endpoint, provider_failure))
-        else:
-            endpoint_failures.extend(
-                (str(endpoint), detail)
-                for endpoint, detail in sorted(provider_failure.items())
-                if isinstance(detail, dict)
-                and detail.get("error") not in (None, "")
-            )
-        if not endpoint_failures:
-            continue
-
-        primary = endpoint_failures[0][1]
-        summary: Dict[str, Any] = {
-            "error": str(primary["error"]),
-            "error_code": str(
-                primary.get("error_code") or "provider_request_failed"
-            ),
-            "retryable": any(
-                detail.get("retryable") is True
-                for _endpoint, detail in endpoint_failures
-            ),
-            "endpoints": [endpoint for endpoint, _detail in endpoint_failures],
+        errors = [parts[endpoint] for endpoint in sorted(parts)]
+        compact[provider] = {
+            "error": errors[0]["error"],
+            "error_code": errors[0]["error_code"],
+            "retryable": any(error["retryable"] for error in errors),
+            "endpoints": sorted(parts),
         }
-        error_codes = sorted(
-            {
-                str(detail.get("error_code"))
-                for _endpoint, detail in endpoint_failures
-                if detail.get("error_code") not in (None, "")
-            }
-        )
-        if len(error_codes) > 1:
-            summary["error_codes"] = error_codes
-        retry_after_seconds = next(
-            (
-                detail.get("retry_after_seconds")
-                for _endpoint, detail in endpoint_failures
-                if detail.get("retry_after_seconds") not in (None, "")
-            ),
-            None,
-        )
-        if retry_after_seconds is not None:
-            summary["retry_after_seconds"] = retry_after_seconds
-        if len(endpoint_failures) > 1:
-            summary["failure_count"] = len(endpoint_failures)
-        compact[str(provider)] = summary
+        codes = {error["error_code"] for error in errors}
+        if len(codes) > 1:
+            compact[provider]["error_codes"] = sorted(codes)
+        waits = [error["retry_after_seconds"] for error in errors if error.get("retry_after_seconds")]
+        if waits:
+            compact[provider]["retry_after_seconds"] = max(waits)
     return compact
 
 
-def _news_queried_providers(result: Dict[str, Any]) -> list[str]:
-    for key in ("providers_queried", "sources_used", "providers_used"):
-        values = result.get(key)
-        if not isinstance(values, list):
-            continue
-        providers = [
-            str(provider).strip()
-            for provider in values
-            if str(provider or "").strip()
-        ]
-        if providers:
-            return list(dict.fromkeys(providers))
-    source_details = result.get("source_details")
-    if isinstance(source_details, dict):
-        return [
-            str(provider)
-            for provider in source_details
-            if str(provider or "").strip()
-        ]
-    return []
+def _news_providers_queried(result: Dict[str, Any]) -> list[str]:
+    keys = ("providers_queried", "sources_used", "providers_used")
+    return next((list(result[key]) for key in keys if result.get(key)), [])
 
 
-def _news_provider_failures(result: Dict[str, Any]) -> Dict[str, Any]:
-    existing = result.get("provider_failures")
-    if isinstance(existing, dict):
-        return _compact_news_provider_failures(existing)
-    source_details = result.get("source_details")
-    return _compact_news_provider_failures({
-        str(provider): details
-        for provider, details in (
-            source_details.items() if isinstance(source_details, dict) else []
-        )
-        if isinstance(details, dict)
-        and details.get("success") is False
-        and details.get("error") not in (None, "")
-    })
+def normalize_news_output(result: Dict[str, Any], *, detail: Any = None) -> Dict[str, Any]:
+    """Give the times of all rows one form, and leave out what only full detail shows. Doing it twice changes nothing."""
+    buckets = {
+        key: [_normalize_news_item_timestamps(row) for row in result[key]]
+        for key in _NEWS_BUCKET_KEYS
+        if isinstance(result.get(key), list)
+    }
+    if normalize_output_verbosity_detail(detail) == "full":
+        return result | buckets
 
-
-def _retain_beyond_total_news_provenance(
-    out: Dict[str, Any],
-    *,
-    pre_pagination: Dict[str, Any],
-    normalized: Dict[str, Any],
-) -> None:
-    pagination = out.get("pagination")
-    if (
-        not isinstance(pagination, dict)
-        or pagination.get("page_beyond_total") is not True
-    ):
-        return
-    queried = _news_queried_providers(pre_pagination)
-    if not queried:
-        queried = _news_queried_providers(normalized)
-    out["providers_queried"] = queried
-    provider_failures = _news_provider_failures(pre_pagination)
-    if provider_failures:
-        out["provider_failures"] = provider_failures
-
-
-def normalize_news_output(
-    result: Dict[str, Any],
-    *,
-    detail: Any = None,
-) -> Dict[str, Any]:
-    if not isinstance(result, dict):
-        return dict(result)
-
-    detail_mode = normalize_output_verbosity_detail(detail)
-    if detail_mode == "full":
-        out = dict(result)
-        for bucket in _NEWS_BUCKET_KEYS:
-            rows = out.get(bucket)
-            if not isinstance(rows, list):
-                continue
-            out[bucket] = [
-                _normalize_news_item_timestamps(item) for item in rows
-            ]
-        return out
-
-    out: Dict[str, Any] = {}
-    rows = [row for bucket in _NEWS_BUCKET_KEYS for row in result.get(bucket) or [] if isinstance(row, dict)]
+    rows = [row for bucket in buckets.values() for row in bucket if isinstance(row, dict)]
     providers = sorted({row["provider"] for row in rows if row.get("provider")})
-    single_provider = len(providers) < 2
-    for key, subvalue in result.items():
-        key_text = str(key)
-        if key_text in _NEWS_COMPACT_TOP_LEVEL_KEYS:
-            continue
-        if key_text == "provider_failures":
-            provider_failures = _compact_news_provider_failures(subvalue)
-            if provider_failures:
-                out[key] = provider_failures
-            continue
-        if key_text == "symbol" and subvalue is None:
-            continue
-        if key_text == "sources_skipped":
-            # Most installations go without the ycnbc package.
-            skipped = {name: reason for name, reason in subvalue.items() if name != "ycnbc"}
-            if skipped:
-                out[key] = skipped
-            continue
-        if key_text in _NEWS_BUCKET_KEYS and isinstance(subvalue, list):
-            if not subvalue:
-                continue
-            hidden = {"provider"} if single_provider else set()
-            if key_text != "related_news":
-                hidden.add("relevance_score")
-            out[key] = [_compact_news_row(_normalize_news_item_timestamps(row), hidden) for row in subvalue]
-            continue
-        out[key] = subvalue
+    left_out_if_empty = {"symbol", *_NEWS_BUCKET_KEYS}
+    out = {
+        key: value
+        for key, value in result.items()
+        if key not in _ONLY_IN_FULL_DETAIL and (value or key not in left_out_if_empty)
+    }
+    for key in buckets.keys() & out.keys():
+        hidden = {"provider"} if len(providers) < 2 else set()
+        if key != "related_news":
+            hidden.add("relevance_score")
+        out[key] = [_compact_news_row(row, hidden) for row in buckets[key]]
+    # Most installations go without the ycnbc package.
+    skipped = {name: reason for name, reason in (out.pop("sources_skipped", None) or {}).items() if name != "ycnbc"}
+    if skipped:
+        out["sources_skipped"] = skipped
+    if out.get("provider_failures"):
+        out["provider_failures"] = _compact_news_failures(out["provider_failures"])
     if providers:
         out["providers_used"] = providers
-    visible_bucket_keys = tuple(
-        key for key in _NEWS_BUCKET_KEYS if key != "market_context"
-    )
-    has_visible_buckets = any(
-        isinstance(result.get(key), list) and bool(result.get(key))
-        for key in visible_bucket_keys
-    )
-    raw_items = result.get("items")
-    has_raw_items = isinstance(raw_items, list) and bool(raw_items)
-    if not has_visible_buckets and not has_raw_items:
-        if result.get("success") is False or result.get("error") not in (None, ""):
-            return out
-        queried = _news_queried_providers(result)
-        provider_failures = _news_provider_failures(result)
-        out["providers_queried"] = queried
-        if provider_failures:
-            out["provider_failures"] = provider_failures
-        else:
-            out["status"] = "no_results"
-            out.setdefault(
-                "hint",
-                "No headline or event rows were selected from the queried providers. "
-                "Use news(view='market', source='finviz') for a raw broad-market feed.",
-            )
-        out["related_tools"] = ["news", "calendar"]
+
+    shown = any(out.get(key) for key in (*_NEWS_BUCKET_KEYS, "items"))
+    beyond_total = (out.get("pagination") or {}).get("page_beyond_total")
+    if shown or beyond_total or out.get("success") is False or out.get("error"):
+        return out
+    out["providers_queried"] = _news_providers_queried(result)
+    out["related_tools"] = ["news", "calendar"]
+    if not out.get("provider_failures"):
+        out["status"] = "no_results"
+        out.setdefault(
+            "hint",
+            "No headline or event rows were selected from the queried providers. "
+            "Use news(view='market', source='finviz') for a raw broad-market feed.",
+        )
     return out
 
 
@@ -457,35 +316,58 @@ def _normalize_news_pagination_controls(
     return limit_value, offset_value, limit_per_bucket_value
 
 
-def _parse_news_max_age_seconds(value: Any) -> tuple[Optional[int], Optional[Dict[str, Any]]]:
-    """Read "90m", "1d12h" or a plain number of seconds."""
-    if value in (None, ""):
-        return None, None
+def _seconds_of(duration: Any) -> Optional[int]:
+    """Read "90m", "1d12h" or a plain number of seconds. Return None if it is no positive number of whole seconds."""
     from pandas import Timedelta
 
-    text = re.sub(r"(sec|min|hr)s\b", r"\1", str(value).strip().lower())
+    text = re.sub(r"(sec|min|hr)s\b", r"\1", str(duration).strip().lower())
     with suppress(ValueError, OverflowError):
         seconds = Timedelta(f"{text}s" if re.fullmatch(r"\d+(?:\.\d+)?", text) else text).total_seconds()
         if seconds >= 1 and seconds == int(seconds):
-            return int(seconds), None
-    return None, build_error_payload(
-        "max_age must be a positive duration in whole seconds.",
-        code="invalid_parameter",
-        operation="news",
-        remediation="Pass seconds or a duration such as 3600, 60m, 1.5h or 2d.",
-    )
+            return int(seconds)
+    return None
 
 
-def _parse_news_bound(value: Optional[str], *, inclusive_end: bool) -> Optional[datetime]:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    parsed = (
-        _parse_end_datetime(text) if inclusive_end else _parse_start_datetime(text)
-    )
-    if parsed is None:
-        return None
-    return parsed.replace(tzinfo=timezone.utc)
+def _parse_news_window(
+    start: Optional[str], end: Optional[str], max_age: Any, now: datetime
+) -> tuple[Optional[datetime], Optional[datetime], Optional[int]] | Dict[str, Any]:
+    """Return the first and the last moment that are wanted, and max_age in seconds. Or return an error."""
+
+    def error(message: str, remediation: str, code: str = "invalid_parameter", **more: Any) -> Dict[str, Any]:
+        return build_error_payload(message, code=code, operation="news", remediation=remediation, **more)
+
+    bounds = []
+    for name, value, parse in (("start", start, _parse_start_datetime), ("end", end, _parse_end_datetime)):
+        moment = parse(str(value).strip()) if value else None
+        if value and moment is None:
+            return error(
+                f"Invalid {name} {value!r}. Use an ISO timestamp or YYYY-MM-DD.",
+                f"Pass {name} as UTC ISO, for example 2026-08-26T12:00:00Z.",
+                "invalid_date",
+            )
+        bounds.append(moment.replace(tzinfo=timezone.utc) if moment else None)
+    first, last = bounds
+    seconds = None
+    if max_age not in (None, ""):
+        seconds = _seconds_of(max_age)
+        if seconds is None:
+            return error(
+                "max_age must be a positive duration in whole seconds.",
+                "Pass seconds or a duration such as 3600, 60m, 1.5h or 2d.",
+            )
+        try:
+            oldest = now - timedelta(seconds=seconds)
+        except OverflowError:
+            return error("max_age exceeds the available datetime range.", "Choose a shorter duration.")
+        first, last = max(first or oldest, oldest), last or now
+    if first and last and last < first:
+        return error(
+            "end must be on or after start",
+            "Set end to a timestamp on or after start.",
+            "invalid_date_range",
+            details={"start": format_datetime_utc(first), "end": format_datetime_utc(last)},
+        )
+    return first, last, seconds
 
 
 def _news_row_collections(result: Dict[str, Any]) -> list[str]:
@@ -895,53 +777,10 @@ def news(
         )
 
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    max_age_seconds, max_age_error = _parse_news_max_age_seconds(max_age)
-    if max_age_error is not None:
-        return max_age_error
-    start_dt = None
-    end_dt = None
-    if start not in (None, ""):
-        start_dt = _parse_news_bound(start, inclusive_end=False)
-        if start_dt is None:
-            return build_error_payload(
-                f"Invalid start {start!r}. Use an ISO timestamp or YYYY-MM-DD.",
-                code="invalid_date",
-                operation="news",
-                remediation="Pass start as UTC ISO, for example 2026-08-26T12:00:00Z.",
-            )
-    if end not in (None, ""):
-        end_dt = _parse_news_bound(end, inclusive_end=True)
-        if end_dt is None:
-            return build_error_payload(
-                f"Invalid end {end!r}. Use an ISO timestamp or YYYY-MM-DD.",
-                code="invalid_date",
-                operation="news",
-                remediation="Pass end as UTC ISO, for example 2026-08-26T13:00:00Z.",
-            )
-    if max_age_seconds is not None:
-        try:
-            max_age_start = now - timedelta(seconds=max_age_seconds)
-        except OverflowError:
-            return build_error_payload(
-                "max_age exceeds the available datetime range.",
-                code="invalid_parameter",
-                operation="news",
-                remediation="Choose a shorter duration.",
-            )
-        start_dt = max_age_start if start_dt is None else max(start_dt, max_age_start)
-        if end_dt is None:
-            end_dt = now
-    if start_dt is not None and end_dt is not None and end_dt < start_dt:
-        return build_error_payload(
-            "end must be on or after start",
-            code="invalid_date_range",
-            operation="news",
-            details={
-                "start": format_datetime_utc(start_dt),
-                "end": format_datetime_utc(end_dt),
-            },
-            remediation="Set end to a timestamp on or after start.",
-        )
+    window = _parse_news_window(start, end, max_age, now)
+    if isinstance(window, dict):
+        return window
+    start_dt, end_dt, max_age_seconds = window
     recency_requested = start_dt is not None or end_dt is not None
 
     def _fetch_raw_provider_page() -> Dict[str, Any]:
@@ -1015,11 +854,8 @@ def news(
             limit_per_bucket=limit_per_bucket_value,
             offset=offset_value,
         )
-        _retain_beyond_total_news_provenance(
-            out,
-            pre_pagination=raw,
-            normalized=normalized,
-        )
+        if out["pagination"].get("page_beyond_total"):
+            out["providers_queried"] = _news_providers_queried(raw)
         out = _attach_news_row_keys(out)
         out.setdefault("data_fetched_at", format_datetime_utc(now))
         if detail_mode == "full":

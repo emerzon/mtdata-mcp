@@ -121,14 +121,6 @@ class NewsItem:
             self.published_at = None
         self.url = _article_url(self.url, self.provider)
 
-    def search_text(self) -> str:
-        parts = [self.title, self.summary or "", self.category or "", self.source, self.provider]
-        for key in ("search_text", "event_for", "market", "ticker"):
-            value = self.metadata.get(key)
-            if isinstance(value, str) and value:
-                parts.append(value)
-        return " ".join(part for part in parts if part)
-
     def dedupe_key(self) -> str:
         title = " ".join(self.title.casefold().split())
         if self.kind == "economic_event":
@@ -145,9 +137,6 @@ class NewsItem:
         if self.url:
             return self.url.strip().lower()
         return f"{self.provider}:{self.published_at or self.publication_date or ''}:{title}"
-
-    def event_time(self) -> Optional[datetime]:
-        return self.scheduled_at if self.kind == "economic_event" else self.published_at
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {

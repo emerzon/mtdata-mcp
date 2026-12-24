@@ -78,6 +78,21 @@ def test_a_long_window_reads_the_weeks_around_today_only(feed, window):
     assert len(weeks) <= 3 and ("calendar", "2026-11-30", "2026-12-06") in weeks
 
 
+@pytest.mark.parametrize(
+    ("window", "code"),
+    [
+        ({"start": "2026-13-01"}, "invalid_date"),
+        ({"end": "some day"}, "invalid_date"),
+        ({"start": "2026-12-02", "end": "2026-12-01"}, "invalid_date_range"),
+        ({"end": "2026-12-01", "max_age": "1h"}, "invalid_date_range"),
+    ],
+)
+def test_a_window_that_makes_no_sense_is_refused_before_anything_is_loaded(feed, window, code):
+    answer = feed.news(**window)
+    assert (answer["success"], answer["error_code"]) == (False, code)
+    assert feed.asked == []
+
+
 @pytest.mark.parametrize(("max_age", "kept"), [("1d", {"02"}), ("3d", {"02", "01"}), ("6d", {"02", "01", "28"})])
 def test_a_headline_with_only_a_date_counts_if_its_whole_day_lies_in_the_window(feed, max_age, kept):
     feed.general = [headline("From this morning", 60)]

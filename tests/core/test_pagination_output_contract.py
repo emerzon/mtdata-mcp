@@ -288,9 +288,14 @@ def test_news_page_beyond_total_keeps_pre_pagination_provider_provenance(
         lambda **_kwargs: {
             "success": True,
             "sources_used": ["finviz", "mt5"],
-            "source_details": {
-                "finviz": {"success": True},
-                "mt5": {"success": False, "error": "terminal unavailable"},
+            "provider_failures": {
+                "mt5": {
+                    "general_news": {
+                        "error": "terminal unavailable",
+                        "error_code": "provider_request_failed",
+                        "retryable": False,
+                    }
+                }
             },
             "general_news": [
                 {"title": "One", "provider": "finviz"},
@@ -311,8 +316,9 @@ def test_news_page_beyond_total_keeps_pre_pagination_provider_provenance(
             "error": "terminal unavailable",
             "error_code": "provider_request_failed",
             "retryable": False,
-            "endpoints": ["provider"],
+            "endpoints": ["general_news"],
         }
     }
     assert result["empty_reason"] == "page_beyond_total"
+    assert "status" not in result
     assert result["pagination"]["suggested_offset"] == 1

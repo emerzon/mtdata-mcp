@@ -241,7 +241,7 @@ def test_a_provider_that_does_not_answer_is_not_asked_again_in_a_request(feed, m
     assert titles(answer, "related_news") == ["Apple rises"]
     failure = answer["provider_failures"]["finviz"]
     assert failure["endpoints"] == ["general_news", "related_news", "upcoming_events"]
-    assert (failure["error"], failure["failure_count"]) == (str(error) if isinstance(error, Exception) else error["error"], 3)
+    assert failure["error"] == (str(error) if isinstance(error, Exception) else error["error"])
 
 
 def test_a_page_that_has_changed_costs_only_that_page(feed):
