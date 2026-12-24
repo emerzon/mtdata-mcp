@@ -3,9 +3,11 @@
 import threading
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from mtdata.forecast.interface import ForecastResult
 from mtdata.forecast.requests import ForecastGenerateRequest
 from tests.forecast.training._made_up import MadeUp
 
@@ -59,11 +61,15 @@ def test_second_request_for_the_same_model_is_told_to_ask_again(tools, manager):
     assert tools.wait(task_id=first["task_id"])["forecast_answer"]["ci_alpha"] == 0.1
 
 
-def test_failed_forecast_does_not_take_the_model_away(tools, store, monkeypatch):
-    monkeypatch.setattr(MadeUp, "predict_with_model", Mock(side_effect=ValueError("no such horizon")))
+@pytest.mark.parametrize("prediction, error", [
+    (Mock(side_effect=ValueError("no such horizon")), "ValueError: no such horizon"),
+    (Mock(return_value=ForecastResult(np.array([1.0]))), "Method 'made_up' must return exactly 12 finite forecast values."),
+])
+def test_failed_forecast_does_not_take_the_model_away(tools, store, monkeypatch, prediction, error):
+    monkeypatch.setattr(MadeUp, "predict_with_model", prediction)
     answer = tools.wait(task_id=tools.generate(method="made_up", async_mode=True)["task_id"])
     assert answer["status"] == "completed"
-    assert answer["forecast_answer"] == {"success": False, "error": "ValueError: no such horizon"}
+    assert (answer["forecast_answer"]["success"], answer["forecast_answer"]["error"]) == (False, error)
     assert store.get(answer["model_id"]) is not None
 
 

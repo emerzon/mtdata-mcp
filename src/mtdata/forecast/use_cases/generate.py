@@ -205,8 +205,7 @@ def run_forecast_generate(  # noqa: C901
             if not isinstance(out, dict) or out.get("task_id"):
                 return out
             out = _attach_invalid_method_guidance(out)
-            if "success" not in out and infer_result_success(out):
-                out["success"] = True
+            out.setdefault("success", infer_result_success(out))
             if proxy_defaulted and not out.get("error"):
                 others = " or ".join(name for name in VOLATILITY_PROXY_VALUES if name != DEFAULT_VOLATILITY_PROXY)
                 default_warning = (
