@@ -538,8 +538,9 @@ def _attach_forming_candle_update_freshness(
     data_window = payload.get("data_window")
     if not isinstance(data_window, dict) or data_window.get("latest_bar_complete") is not False:
         return
+    symbol = str(payload.get("symbol") or request.symbol)
     try:
-        tick = gateway.symbol_info_tick(request.symbol)
+        tick = gateway.symbol_info_tick(symbol)
     except Exception:
         return
     tick_msc = getattr(tick, "time_msc", None) if tick is not None else None
@@ -552,7 +553,7 @@ def _attach_forming_candle_update_freshness(
         return
     now_epoch = broker_now_epoch()
     tick_freshness = build_tick_freshness_context(
-        request.symbol,
+        symbol,
         tick_epoch=tick_epoch,
         now_epoch=now_epoch,
         item="market tick",
@@ -728,7 +729,7 @@ def _normalize_candle_query_error(  # noqa: C901
         empty_reason = str(details.get("no_data_reason") or "no_candles_in_range")
         payload: Dict[str, Any] = {
             "success": True,
-            "symbol": request.symbol,
+            "symbol": result.get("symbol") or request.symbol,
             "timeframe": request.timeframe,
             "count": 0,
             "data": [],

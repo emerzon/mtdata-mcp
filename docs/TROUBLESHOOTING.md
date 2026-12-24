@@ -239,6 +239,8 @@ mtdata-cli data_fetch_candles EURUSD --limit 200 --indicators "rsi(14)"
 - Time range has no data: a weekend, a holiday, or the daily pause of index CFDs
   from 17:00 to 18:00 in New York. [MARKET.md](MARKET.md) lists the trading hours
 - Broker doesn't provide history for this symbol
+- MT5 answers with an error (`data_fetch_candles_provider_failure`): it has no
+  connection, or its history begins after the period that you asked for
 
 **Solution:**
 ```bash

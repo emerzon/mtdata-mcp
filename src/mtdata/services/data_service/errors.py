@@ -44,6 +44,31 @@ def _describe_rate_fetch_error(symbol: str, *, info_before: Any = None) -> str:
     return f"Failed to get rates for {symbol}: {error_text}"
 
 
+def _build_rate_fetch_error(symbol: str, timeframe: str, *, info_before: Any, dated: bool) -> Dict[str, Any]:
+    """Say that MT5 answered a request for bars with an error."""
+    try:
+        error = mt5.last_error()
+    except Exception:
+        error = None
+    message = _describe_rate_fetch_error(symbol, info_before=info_before)
+    if info_before is None:
+        return {"error": message}
+    return build_error_payload(
+        message,
+        code="data_fetch_candles_provider_failure",
+        operation="data_fetch_candles",
+        details={
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "mt5_error_code": error[0] if isinstance(error, tuple) and error else None,
+        },
+        remediation=(
+            "Check the MT5 connection and broker data feed, then retry."
+            + (" MT5 also fails if its history begins after the requested period." if dated else "")
+        ),
+    )
+
+
 def _bounded_closed_session_no_data_context(
     symbol: str,
     start_datetime: Optional[str],
@@ -238,6 +263,7 @@ def _build_no_data_error_with_context(
             end=end_datetime,
             limit=None,
         )
+    payload["symbol"] = symbol
     if bar_is_forming:
         payload["hint"] = "Set include_incomplete=true to include the latest forming candle."
     return payload

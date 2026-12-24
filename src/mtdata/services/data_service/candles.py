@@ -133,6 +133,7 @@ from ...utils.utils import (
 )
 from .errors import (
     _build_no_data_error_with_context,
+    _build_rate_fetch_error,
     _describe_rate_fetch_error,
     _future_start_error,
 )
@@ -1926,7 +1927,9 @@ def fetch_candles(  # noqa: C901
         # visibility handled by _symbol_ready_guard
         
         if rates is None:
-            return {"error": _describe_rate_fetch_error(symbol, info_before=_info_before)}
+            return _build_rate_fetch_error(
+                symbol, timeframe, info_before=_info_before, dated=historical_bounds_requested,
+            )
 
         # Generate tabular format with dynamic column filtering
         if len(rates) == 0:
