@@ -13,7 +13,7 @@ from ..utils.denoise import DenoiseCausalityError, split_denoise_companion_param
 from ..utils.denoise.parameters import require_filter_inputs
 from ..utils.utils import parse_kv_or_json
 from ._mcp_tools import shape_public_tool_output
-from .data.requests import DATA_FETCH_CANDLES_DEFAULT_LIMIT, DataFetchCandlesRequest
+from .data.requests import DataFetchCandlesRequest
 from .data.use_cases import run_data_fetch_candles
 from .mt5_gateway import create_mt5_gateway
 from .tool_calling import resolve_sync_tool_result
@@ -344,6 +344,7 @@ def get_history_response(  # noqa: C901
     limit: Optional[int],
     start: Optional[str],
     end: Optional[str],
+    cursor: Optional[str],
     ohlcv: Optional[str],
     include_spread: bool,
     include_incomplete: bool,
@@ -404,6 +405,7 @@ def get_history_response(  # noqa: C901
         "timeframe": timeframe,
         "start": start,
         "end": end,
+        "cursor": cursor,
         "ohlcv": ohlcv,
         "include_spread": include_spread,
         "indicators": indicators,
@@ -413,12 +415,9 @@ def get_history_response(  # noqa: C901
         "timestamp_format": timestamp_format,
         "detail": detail,
     }
-    # The Web API deliberately keeps a small default page for every history
-    # query. Passing it explicitly prevents the core tool's omitted-limit
-    # bounded-range contract from expanding an HTTP request to its safety cap.
-    request_values["limit"] = (
-        DATA_FETCH_CANDLES_DEFAULT_LIMIT if limit is None else limit
-    )
+    # The answer tells whether the limit is the caller's own or the default of the tool.
+    if limit is not None:
+        request_values["limit"] = limit
     request = DataFetchCandlesRequest(**request_values)
     _require_mt5_connection()
     result = require_success(

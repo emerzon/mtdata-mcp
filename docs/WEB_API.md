@@ -164,8 +164,10 @@ Fetch OHLCV candles for a symbol.
 - **Query Params:**
   - `symbol` (string, required): e.g., "EURUSD".
   - `timeframe` (string): Default "H1".
-  - `limit` (int): Number of bars (default 20, matching the data tool default).
+  - `limit` (int): Number of bars (default 20, like the data tool; at most 100,000).
   - `start`, `end` (string, optional): ISO dates or relative strings.
+  - `cursor` (string, optional): If a range has more bars than `limit`, the answer has
+    `pagination.next_cursor`. Repeat the request with it to get the next bars.
   - `ohlcv` (string): Column selector (default "ohlc").
   - `include_spread` (bool): Append the historical candle `spread` field without changing the default row shape.
   - `include_incomplete` (bool): Include the latest forming candle.

@@ -439,6 +439,10 @@ def get_history(
     ] = None,
     start: Annotated[Optional[str], Query()] = None,
     end: Annotated[Optional[str], Query()] = None,
+    cursor: Annotated[
+        Optional[str],
+        Query(description="pagination.next_cursor of the last answer, to get the next page of the same range."),
+    ] = None,
     ohlcv: Annotated[Optional[str], Query()] = "ohlc",
     include_spread: Annotated[
         bool,
@@ -473,6 +477,7 @@ def get_history(
         limit=limit,
         start=start,
         end=end,
+        cursor=cursor,
         ohlcv=ohlcv,
         include_spread=include_spread,
         include_incomplete=include_incomplete,
