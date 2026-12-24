@@ -47,9 +47,13 @@ class InvalidTimezoneConfiguration(ValueError):
 
 
 class _ZoneFromRule(ZoneInfo):
-    """A zone that is in no database, but can be copied and pickled like any other."""
+    """A zone that is in no database, but can be copied and pickled like any other.
 
-    def __reduce__(self) -> tuple:
+    pickle and copy ask __reduce_ex__ first. __reduce__ has to keep refusing, because pandas 3 asks it
+    whether the zone can be loaded by its name.
+    """
+
+    def __reduce_ex__(self, _protocol: int) -> tuple:
         return load_timezone, (self.key,)
 
 
