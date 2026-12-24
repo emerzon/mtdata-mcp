@@ -473,7 +473,8 @@ def normalize_error_payload(
     )
     # Advice for a general code does not fit the exact one that was found in the message.
     outdated_guidance = error_code != original_error_code and (
-        original_error_code.lower() in {*_GENERIC_ERROR_CODES, f"{operation_value.lower()}_error"}
+        error_code == "mt5_clock_error"
+        or original_error_code.lower() in {*_GENERIC_ERROR_CODES, f"{operation_value.lower()}_error"}
     )
     rid = str(out.get("request_id") or "").strip() or (request_id or new_request_id())
 

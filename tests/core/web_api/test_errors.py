@@ -96,6 +96,7 @@ def test_a_wrong_clock_is_named_on_every_route(broker, client, monkeypatch, path
     response = _ask(client, path)
     assert (response.status_code, response.json()["error_code"]) == (503, "mt5_clock_error"), response.text
     assert text in response.json()["error"]
+    assert response.json()["remediation"].startswith("Correct the clock that the error names.")
 
 
 @pytest.mark.parametrize("tool", TOOLS)
