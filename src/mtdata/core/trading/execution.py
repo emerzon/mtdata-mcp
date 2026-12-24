@@ -1078,12 +1078,7 @@ def _modify_pending_order(  # noqa: C901
                 if current_type_time is not None:
                     request["type_time"] = current_type_time
                     if current_type_time == mt5.ORDER_TIME_SPECIFIED and current_expiration:
-                        try:
-                            request["expiration"] = int(current_expiration)
-                        except Exception:
-                            if isinstance(current_expiration, datetime):
-                                server_dt = time._to_server_time_naive(current_expiration)
-                                request["expiration"] = time._server_time_naive_to_mt5_timestamp(server_dt)
+                        request["expiration"] = int(current_expiration)
 
             if dry_run:
                 preview = {

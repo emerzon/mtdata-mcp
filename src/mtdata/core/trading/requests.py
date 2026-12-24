@@ -168,6 +168,12 @@ class _SideNormalizedRequest(BaseModel):
         return normalized
 
 
+EXPIRATION_DESCRIPTION = (
+    "When a pending order ends: '2 hours', a time, a date (its end), UTC epoch seconds, DAY for the end of the trading "
+    "day, or GTC for never, which is the default."
+)
+
+
 class TradePlaceRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
@@ -197,7 +203,7 @@ class TradePlaceRequest(BaseModel):
     )
     stop_loss: Optional[TradePrice] = None
     take_profit: Optional[TradePrice] = None
-    expiration: Optional[ExpirationValue] = None
+    expiration: Optional[ExpirationValue] = Field(default=None, description=EXPIRATION_DESCRIPTION)
     comment: Optional[str] = None
     magic: Optional[MT5Magic] = Field(
         default=None,

@@ -841,8 +841,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("trade_execution_quality", "limit"): (
         "Maximum eligible fills to analyze (default 200)."
     ),
-    ("trade_modify", "expiration"): "Future pending-order expiration (dateparser string or positive UTC epoch seconds); use the literal GTC token for no expiration.",
-    ("trade_place", "expiration"): "Future pending-order expiration (dateparser string or positive UTC epoch seconds); use the literal GTC token for no expiration.",
+    ("trade_modify", "expiration"): (
+        "New end of a pending order: '2 hours', a time, a date (its end), UTC epoch seconds, or GTC for none."
+    ),
     ("wait_event", "symbol"): (
         "Single trading symbol (e.g. EURUSD). Cannot be combined with symbols. "
         "Omit symbol and symbols for a clock-only boundary or duration timer. "

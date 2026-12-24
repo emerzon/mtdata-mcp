@@ -44,10 +44,6 @@ from mtdata.core.trading.requests import (
     TradeHistoryRequest,
     TradePlaceRequest,
 )
-from mtdata.core.trading.time import (
-    _server_time_naive_to_mt5_timestamp,
-    _to_server_time_naive,
-)
 from mtdata.core.trading.use_cases import run_trade_place
 from mtdata.core.trading.validation import (
     _candidate_fill_modes,
@@ -141,76 +137,9 @@ def test_candidate_fill_modes_decodes_symbol_filling_bitmask():
 #  _server_time_naive_to_mt5_timestamp (pure)
 # ===================================================================
 
-class TestServerTimeNaiveToMT5Timestamp:
-
-    def test_epoch_zero(self):
-        assert _server_time_naive_to_mt5_timestamp(datetime(1970, 1, 1)) == 0
-
-    def test_known_timestamp(self):
-        dt = datetime(2024, 1, 1, 0, 0, 0)
-        expected = int((dt - datetime(1970, 1, 1)).total_seconds())
-        assert _server_time_naive_to_mt5_timestamp(dt) == expected
-
-    def test_strips_tzinfo(self):
-        dt = datetime(2024, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
-        result = _server_time_naive_to_mt5_timestamp(dt)
-        expected = int((datetime(2024, 6, 15, 12, 0, 0) - datetime(1970, 1, 1)).total_seconds())
-        assert result == expected
-
-    def test_truncates_microseconds(self):
-        dt = datetime(2024, 1, 1, 0, 0, 0, 500000)
-        result = _server_time_naive_to_mt5_timestamp(dt)
-        assert result == int((datetime(2024, 1, 1) - datetime(1970, 1, 1)).total_seconds())
-
-    @patch("mtdata.core.trading.time.mt5_config")
-    def test_applies_server_offset_when_datetime_is_server_local(self, mock_cfg):
-        mock_cfg.get_server_tz.return_value = None
-        mock_cfg.get_time_offset_seconds.return_value = 7200
-
-        dt = datetime(2024, 1, 1, 14, 0, 0)
-        result = _server_time_naive_to_mt5_timestamp(dt)
-
-        expected = int(datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp())
-        assert result == expected
-
-
 # ===================================================================
 #  _to_server_time_naive (config-dependent)
 # ===================================================================
-
-class TestToServerTimeNaive:
-
-    @patch("mtdata.core.trading.time.mt5_config")
-    def test_naive_utc_no_tz_config(self, mock_config):
-        mock_config.get_server_tz.side_effect = Exception("no tz")
-        mock_config.get_client_tz.side_effect = Exception("no tz")
-        mock_config.get_time_offset_seconds.return_value = 0
-        dt = datetime(2024, 1, 1, 12, 0, 0)
-        result = _to_server_time_naive(dt)
-        assert result.tzinfo is None
-        assert result == datetime(2024, 1, 1, 12, 0, 0)
-
-    @patch("mtdata.core.trading.time.mt5_config")
-    def test_applies_offset_seconds(self, mock_config):
-        mock_config.get_server_tz.return_value = None
-        mock_config.get_client_tz.return_value = None
-        mock_config.get_time_offset_seconds.return_value = 3600  # +1h
-        dt = datetime(2024, 1, 1, 12, 0, 0)
-        result = _to_server_time_naive(dt)
-        assert result.tzinfo is None
-        assert result == datetime(2024, 1, 1, 13, 0, 0)
-
-    @patch("mtdata.core.trading.time.mt5_config")
-    def test_aware_input_without_tz_config(self, mock_config):
-        mock_config.get_server_tz.return_value = None
-        mock_config.get_client_tz.return_value = None
-        mock_config.get_time_offset_seconds.return_value = 0
-        dt = datetime(2024, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
-        result = _to_server_time_naive(dt)
-        assert result.tzinfo is None
-        # With no configured server timezone/offset, aware input is normalized to UTC.
-        assert result == datetime(2024, 1, 1, 12, 0, 0)
-
 
 # ===================================================================
 #  _validate_volume (pure with symbol_info mock)

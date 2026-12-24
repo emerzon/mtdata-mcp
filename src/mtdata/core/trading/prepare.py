@@ -16,9 +16,11 @@ from ...utils.mt5 import (
     _symbol_ready_guard,
     _symbol_suggestion_suffix,
     broker_now_epoch,
+    describe_mt5_time_normalization,
 )
 from ...utils.mt5_enums import symbol_filling_modes
 from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
+from ...utils.time import format_epoch_utc
 from . import comments, common, time, validation
 from .safety import (
     _account_uses_netting,
@@ -37,6 +39,11 @@ _OPPOSITE = {"BUY": "SELL", "SELL": "BUY"}
 _ORDER_TYPE_CODES = {name: code for code, name in enumerate(
     ("BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT")
 )}
+# The ways in which a pending order can end: the constant for the request, and the flag in expiration_mode.
+_EXPIRATIONS = {
+    "gtc": ("ORDER_TIME_GTC", 0), "day": ("ORDER_TIME_DAY", 1), "time": ("ORDER_TIME_SPECIFIED", 2),
+    "date": ("ORDER_TIME_SPECIFIED_DAY", 3),
+}
 # Slippage that an order allows if nobody says otherwise, in points. Where brokers enforce it, 20 points are half a
 # percent for LTCUSD, but only a 25th of the usual spread of BTCUSD. With twice the spread, the price moves away by more
 # between two ticks in at most 1.1% of the cases for each of 15 symbols (31% for BTCUSD with 20 points), measured on
@@ -716,14 +723,40 @@ def _build_request(
 
 def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expiration: Any) -> None:
     try:
-        ends, _given = time._normalize_pending_expiration(expiration)
+        wanted = time.read_expiration(expiration)
     except time.PendingExpirationValidationError as exc:
         plan.refuse(exc.error_code, str(exc), expiration_context=dict(exc.context))
         return
-    plan.expiration_shown = {"expiration_policy": "gtc" if ends is None else "ends_at"}
-    if ends is not None:
-        request.update(type_time=mt5.ORDER_TIME_SPECIFIED, expiration=ends)
-        plan.expiration_shown.update(time.expiration_preview(ends))
+    flags = validation._safe_int_attr(plan.info, "expiration_mode", 0) or 15
+    kinds = [kind for kind, (_name, bit) in _EXPIRATIONS.items() if flags & 1 << bit]
+    kind, ends = wanted or time.PendingExpiration("gtc" if "gtc" in kinds or "day" not in kinds else "day")
+    if wanted is None and kind == "day":
+        plan.warn("order_ends_today", f"The broker keeps orders for {plan.symbol} only until the end of the trading day.")
+    if kind == "date" and "time" in kinds:
+        kind = "time"
+    if kind not in kinds:
+        names = {"gtc": "GTC", "day": "DAY", "time": "a date with a time", "date": "a date"}
+        plan.refuse(
+            "expiration_not_allowed", f"The broker does not take this expiration for {plan.symbol}.",
+            f"It allows {', '.join(names[one] for one in kinds)}.",
+        )
+        return
+    request["type_time"] = validation._safe_int_attr(mt5, *_EXPIRATIONS[kind])
+    plan.expiration_shown = {"expiration_policy": {"time": "ends_at", "date": "ends_with_date"}.get(kind, kind)}
+    if ends is None:
+        return
+    request["expiration"] = ends
+    plan.expiration_shown.update(time.expiration_preview(ends))
+    clock = describe_mt5_time_normalization()
+    if clock.get("clock_basis") == "assumed":
+        offset = clock.get("broker_utc_offset_seconds")
+        other = f"at {format_epoch_utc(ends + offset)} if it keeps UTC" if offset else (
+            "2 or 3 hours earlier if it keeps the time of the broker, which is usual"
+        )
+        plan.warn("expiration_clock_assumed", (
+            f"No quote shows at present which clock MetaTrader keeps. The order ends at {format_epoch_utc(ends)} if mtdata "
+            f"assumes the right one, and {other}."
+        ))
 
 
 def _configured_order_magic() -> int:

@@ -6,8 +6,8 @@ import math
 import re
 import time
 from contextlib import suppress
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple, Union
+from datetime import datetime, timedelta, timezone, tzinfo
+from typing import Any, Dict, NamedTuple, Optional, Tuple, Union
 
 from ...bootstrap.settings import mt5_config
 from ...shared.constants import TIMEFRAME_SECONDS
@@ -23,8 +23,13 @@ from ...utils.time import (
 )
 
 ExpirationValue = Union[int, float, str, datetime]
-_GTC_EXPIRATION_TOKENS = {"GTC"}
 _SIMPLE_RELATIVE_PATTERN = re.compile(r"^(?:in\s+)?(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$", re.IGNORECASE)
+_CLOCK_UNIT = re.compile(r"\d\s*(?:h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?)\b", re.IGNORECASE)
+_DURATIONS = {
+    **dict.fromkeys(("s", "sec", "second"), 1), **dict.fromkeys(("m", "min", "minute"), 60),
+    **dict.fromkeys(("h", "hr", "hour"), 3600), **dict.fromkeys(("d", "day"), 86_400),
+    **dict.fromkeys(("w", "wk", "week"), 604_800),
+}
 
 
 class PendingExpirationValidationError(ValueError):
@@ -155,77 +160,19 @@ def _validate_expiration_local_time(
         )
 
 
-def _expiration_to_server_time_naive(
-    value: datetime,
-    *,
-    expiration: object,
-) -> datetime:
-    _validate_expiration_local_time(value, expiration=expiration)
-    return _to_server_time_naive(value)
+def _epoch_of(value: datetime, *, expiration: object) -> int:
+    """Read a time without a zone on the client's clock."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        _validate_expiration_local_time(value, expiration=expiration)
+        value = value.replace(tzinfo=_client_zone())
+    return int(value.timestamp())
 
 
-def _to_server_time_naive(dt: datetime) -> datetime:
-    """Convert a datetime into broker/server-local naive time."""
+def _client_zone() -> tzinfo:
     try:
-        server_tz = mt5_config.get_server_tz()
-        client_tz = mt5_config.get_client_tz()
+        return mt5_config.get_client_tz() or timezone.utc
     except Exception:
-        server_tz = None
-        client_tz = None
-
-    aware = dt
-    try:
-        if dt.tzinfo is None:
-            if client_tz is not None:
-                aware = dt.replace(tzinfo=client_tz)
-            else:
-                aware = dt.replace(tzinfo=timezone.utc)
-    except Exception:
-        aware = dt.replace(tzinfo=timezone.utc)
-
-    if server_tz is not None:
-        try:
-            server_aware = aware.astimezone(server_tz)
-            return server_aware.replace(tzinfo=None)
-        except Exception:
-            pass
-
-    try:
-        offset_sec = int(mt5_config.get_time_offset_seconds())
-    except Exception:
-        offset_sec = 0
-    try:
-        utc_dt = aware.astimezone(timezone.utc)
-    except Exception:
-        utc_dt = aware if aware.tzinfo is not None else aware.replace(tzinfo=timezone.utc)
-    server_dt = utc_dt + timedelta(seconds=offset_sec)
-    return server_dt.replace(tzinfo=None)
-
-
-def _server_time_naive_to_mt5_timestamp(dt: datetime) -> int:
-    """Convert a server-local naive datetime into an MT5-compatible timestamp."""
-    utc_dt = _server_time_naive_to_utc(dt.replace(microsecond=0))
-    return int(utc_dt.timestamp())
-
-
-def _server_time_naive_to_utc(dt: datetime) -> datetime:
-    """Convert a server-local naive datetime into UTC."""
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc)
-
-    try:
-        server_tz = mt5_config.get_server_tz()
-    except Exception:
-        server_tz = None
-
-    if server_tz is not None:
-        return dt.replace(tzinfo=server_tz).astimezone(timezone.utc)
-
-    try:
-        offset_sec = int(mt5_config.get_time_offset_seconds())
-    except Exception:
-        offset_sec = 0
-    return (dt - timedelta(seconds=offset_sec)).replace(tzinfo=timezone.utc)
+        return timezone.utc
 
 
 def market_closure(symbol: Optional[str], now_utc: datetime) -> Dict[str, Any]:
@@ -340,193 +287,80 @@ def _sleep_until_next_candle(
     return payload
 
 
-def _relative_expiration_base(*, now_utc: Optional[datetime] = None) -> datetime:
-    """Return a naive dateparser base in the configured client timezone."""
-    current_utc = now_utc or broker_now()
-    if current_utc.tzinfo is None:
-        current_utc = current_utc.replace(tzinfo=timezone.utc)
-    else:
-        current_utc = current_utc.astimezone(timezone.utc)
-    try:
-        client_tz = mt5_config.get_client_tz()
-    except Exception:
-        client_tz = None
-    if client_tz is not None:
-        try:
-            return current_utc.astimezone(client_tz).replace(tzinfo=None)
-        except Exception:
-            pass
-    return current_utc.replace(tzinfo=None)
+class PendingExpiration(NamedTuple):
+    """When a pending order ends: never (gtc), with the trading day (day), at a time, or with a date."""
+
+    kind: str
+    ends: Optional[int] = None  # UTC
 
 
-def _normalize_pending_expiration(  # noqa: C901
-    expiration: Optional[ExpirationValue],
-) -> Tuple[Optional[int], bool]:
-    """Convert user-supplied expiration data into an MT5-compatible timestamp."""
+def read_expiration(expiration: Optional[ExpirationValue]) -> Optional[PendingExpiration]:
+    """Understand an expiration as people write it. None if there is none.
+
+    A date without a time of day means the end of that day on the client's clock, in every spelling.
+    """
     if expiration is None:
-        return None, False
-
+        return None
+    if isinstance(expiration, bool) or not isinstance(expiration, (int, float, str, datetime)):
+        raise TypeError(f"Unsupported expiration type: {type(expiration).__name__}")
     if isinstance(expiration, datetime):
-        server_dt = _expiration_to_server_time_naive(
-            expiration,
-            expiration=expiration,
-        )
-        timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-        return _validate_pending_expiration_timestamp(
-            timestamp,
-            expiration=expiration,
-        ), True
-
-    if isinstance(expiration, (int, float)):
-        if not math.isfinite(expiration) or expiration <= 0:
+        return _ends_at(_epoch_of(expiration, expiration=expiration), expiration)
+    text = str(expiration).strip().strip("\"'")
+    if not text:
+        return None
+    if text.upper() in ("GTC", "DAY"):
+        return PendingExpiration(text.lower())
+    try:
+        number = float(text)
+    except ValueError:
+        number = None
+    if number is not None:
+        if not math.isfinite(number) or not 0 < number < 253_402_300_800:
             raise _invalid_pending_expiration(
-                expiration,
-                reason="nonpositive_or_nonfinite",
-                message="expiration must be a positive finite UTC epoch timestamp or the GTC token.",
+                expiration, reason="nonpositive_or_nonfinite",
+                message="expiration must be a time in the future, such as '2 hours', a date, UTC epoch seconds, GTC or DAY.",
             )
-        try:
-            server_dt = _to_server_time_naive(datetime.fromtimestamp(expiration, tz=timezone.utc))
-            timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-            return _validate_pending_expiration_timestamp(
-                timestamp,
-                expiration=expiration,
-            ), True
-        except (OverflowError, OSError) as exc:
-            raise _invalid_pending_expiration(
-                expiration,
-                reason="timestamp_out_of_range",
-                message=f"Expiration timestamp out of range: {expiration}",
-            ) from exc
-
-    if isinstance(expiration, str):
-        cleaned = expiration.strip().strip('"').strip("'")
-        if cleaned == "":
-            return None, False
-
-        upper_cleaned = cleaned.upper()
-        if upper_cleaned in _GTC_EXPIRATION_TOKENS:
-            return None, True
-
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", cleaned):
-            try:
-                end_of_client_day = datetime.fromisoformat(cleaned).replace(
-                    hour=23,
-                    minute=59,
-                    second=59,
-                    microsecond=999999,
-                )
-            except ValueError as exc:
-                raise _invalid_pending_expiration(
-                    expiration,
-                    reason="unsupported_format",
-                    message=f"Unsupported expiration format: {expiration}",
-                ) from exc
-            server_dt = _expiration_to_server_time_naive(
-                end_of_client_day,
-                expiration=expiration,
-            )
-            timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-            return _validate_pending_expiration_timestamp(
-                timestamp,
-                expiration=expiration,
-            ), True
-
-        match = _SIMPLE_RELATIVE_PATTERN.match(cleaned)
-        if match:
-            value = float(match.group(1))
-            unit = match.group(2).lower()
-            delta = None
-            if unit in ("s", "sec", "secs", "second", "seconds"):
-                delta = timedelta(seconds=value)
-            elif unit in ("m", "min", "mins", "minute", "minutes"):
-                delta = timedelta(minutes=value)
-            elif unit in ("h", "hr", "hrs", "hour", "hours"):
-                delta = timedelta(hours=value)
-            elif unit in ("d", "day", "days"):
-                delta = timedelta(days=value)
-            elif unit in ("w", "wk", "weeks"):
-                delta = timedelta(weeks=value)
-            if delta is not None:
-                server_dt = _to_server_time_naive(broker_now() + delta)
-                timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-                return _validate_pending_expiration_timestamp(
-                    timestamp,
-                    expiration=expiration,
-                ), True
-
-        try:
-            numeric = float(cleaned)
-        except ValueError:
-            numeric = None
-        if numeric is not None:
-            if not math.isfinite(numeric) or numeric <= 0:
-                raise _invalid_pending_expiration(
-                    expiration,
-                    reason="nonpositive_or_nonfinite",
-                    message="expiration must be a positive finite UTC epoch timestamp or the GTC token.",
-                )
-            try:
-                server_dt = _to_server_time_naive(
-                    datetime.fromtimestamp(numeric, tz=timezone.utc)
-                )
-                timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-                return _validate_pending_expiration_timestamp(
-                    timestamp,
-                    expiration=expiration,
-                ), True
-            except (OverflowError, OSError) as exc:
-                raise _invalid_pending_expiration(
-                    expiration,
-                    reason="timestamp_out_of_range",
-                    message=f"Expiration timestamp out of range: {expiration}",
-                ) from exc
-
-        try:
-            iso_datetime = datetime.fromisoformat(cleaned)
-        except ValueError:
-            iso_datetime = None
-        if iso_datetime is not None:
-            server_dt = _expiration_to_server_time_naive(
-                iso_datetime,
-                expiration=expiration,
-            )
-            timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-            return _validate_pending_expiration_timestamp(
-                timestamp,
-                expiration=expiration,
-            ), True
-
-        try:
-            import dateparser  # type: ignore
-        except Exception:
-            dateparser = None
-        if dateparser is not None:
-            try:
-                dt = dateparser.parse(
-                    cleaned,
-                    settings={
-                        "RETURN_AS_TIMEZONE_AWARE": False,
-                        "PREFER_DATES_FROM": "future",
-                        "RELATIVE_BASE": _relative_expiration_base(),
-                    },
-                )
-            except Exception:
-                dt = None
-            if dt is not None:
-                server_dt = _expiration_to_server_time_naive(
-                    dt,
-                    expiration=expiration,
-                )
-                timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
-                return _validate_pending_expiration_timestamp(
-                    timestamp,
-                    expiration=expiration,
-                ), True
-
+        return _ends_at(int(number), expiration)
+    duration = _SIMPLE_RELATIVE_PATTERN.match(text)
+    unit = _DURATIONS.get(duration.group(2).lower().rstrip("s") or "s") if duration else None
+    if unit:
+        return _ends_at(int(broker_now_epoch() + float(duration.group(1)) * unit), expiration)
+    moment, has_time = _parse_moment(text)
+    if moment is None:
         raise _invalid_pending_expiration(
-            expiration,
-            reason="unsupported_format",
-            message=f"Unsupported expiration format: {expiration}",
+            expiration, reason="unsupported_format",
+            message=f"Unsupported expiration format: {expiration}. Use '2 hours', a date or time, GTC or DAY.",
         )
+    if has_time:
+        return _ends_at(_epoch_of(moment, expiration=expiration), expiration)
+    moment = moment.replace(hour=23, minute=59, second=59, microsecond=0)
+    return _ends_at(_epoch_of(moment, expiration=expiration), expiration, kind="date")
 
-    raise TypeError(f"Unsupported expiration type: {type(expiration).__name__}")
+
+def _ends_at(epoch: int, expiration: object, kind: str = "time") -> PendingExpiration:
+    return PendingExpiration(kind, _validate_pending_expiration_timestamp(epoch, expiration=expiration))
+
+
+def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
+    """Return the moment, and whether the text names a time of day."""
+    now = datetime.fromtimestamp(broker_now_epoch(), _client_zone()).replace(tzinfo=None)
+    if text.lower() in ("eod", "end of day", "today"):
+        return now, False
+    with suppress(ValueError):
+        return datetime.fromisoformat(text), len(text) > 10
+    from dateparser.date import DateDataParser
+
+    found = DateDataParser(settings={
+        "PREFER_DATES_FROM": "future", "RELATIVE_BASE": now, "RETURN_TIME_AS_PERIOD": True,
+    }).get_date_data(text)
+    return found.date_obj, found.period == "time" or bool(_CLOCK_UNIT.search(text))
+
+
+def _normalize_pending_expiration(expiration: Optional[ExpirationValue]) -> Tuple[Optional[int], bool]:
+    """The end of a changed order in UTC, and whether one is given at all. None with True means GTC."""
+    wanted = read_expiration(expiration)
+    if wanted is not None and wanted.kind == "day":
+        raise _invalid_pending_expiration(
+            expiration, reason="unsupported_format", message="DAY is only for new orders. Give a time, a date or GTC.",
+        )
+    return (None, False) if wanted is None else (wanted.ends, True)

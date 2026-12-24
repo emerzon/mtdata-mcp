@@ -388,6 +388,7 @@ def _patch_forecast_barrier_optimize_schema(schema: Dict[str, Any]) -> None:
 
 
 def _patch_trade_place_schema(schema: Dict[str, Any]) -> None:
+    from .trading.requests import EXPIRATION_DESCRIPTION
     from .trading.validation import _SUPPORTED_ORDER_TYPE_ORDER
 
     params_obj = _schema_obj(schema)
@@ -411,7 +412,7 @@ def _patch_trade_place_schema(schema: Dict[str, Any]) -> None:
                 {"type": "number"},
                 {"type": "null"},
             ],
-            "description": "Dateparser input, UTC epoch seconds, or GTC token.",
+            "description": EXPIRATION_DESCRIPTION,
         }
     market_orders = ["BUY", "SELL"]
     stop_limit_orders = ["BUY_STOP_LIMIT", "SELL_STOP_LIMIT"]

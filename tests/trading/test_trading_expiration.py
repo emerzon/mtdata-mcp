@@ -14,7 +14,6 @@ from mtdata.bootstrap import settings as mt5_config_module
 from mtdata.core.trading.time import (
     PendingExpirationValidationError,
     _normalize_pending_expiration,
-    _relative_expiration_base,
     mt5_config,
 )
 
@@ -96,29 +95,6 @@ def test_normalize_pending_expiration_preserves_absolute_epoch_with_server_tz() 
         exp, specified = _normalize_pending_expiration(4070908800)
         assert specified is True
         assert exp == 4070908800
-    finally:
-        _restore_tz_config(original)
-
-
-def test_relative_expiration_base_uses_utc_without_client_timezone() -> None:
-    original = _with_clean_tz_config()
-    try:
-        base = _relative_expiration_base(
-            now_utc=datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
-        )
-        assert base == datetime(2026, 6, 15, 12, 0)
-    finally:
-        _restore_tz_config(original)
-
-
-def test_relative_expiration_base_uses_configured_client_timezone() -> None:
-    original = _with_clean_tz_config()
-    try:
-        mt5_config.client_tz_name = "America/New_York"
-        base = _relative_expiration_base(
-            now_utc=datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
-        )
-        assert base == datetime(2026, 6, 15, 8, 0)
     finally:
         _restore_tz_config(original)
 

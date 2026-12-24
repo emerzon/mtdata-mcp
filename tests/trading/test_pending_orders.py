@@ -73,11 +73,57 @@ def test_an_old_quote_is_only_a_warning(monkeypatch):
     assert len(broker.orders) == 1
 
 
+@pytest.mark.parametrize("expiration, ends", [
+    (None, None), ("GTC", None), ("2 hours", "2026-12-22 16:00:00"), ("90 min", "2026-12-22 15:30:00"),
+    ("1 hour 30 minutes", "2026-12-22 15:30:00"), ("2026-12-23 09:00", "2026-12-23 14:00:00"),
+    ("2026-12-23T09:00:00Z", "2026-12-23 09:00:00"), ("18:00 UTC", "2026-12-22 18:00:00"), (1798459200, "2026-12-28 12:00:00"),
+    *((text, "2027-01-01 04:59:59") for text in ("2026-12-31", "12/31/2026", "31.12.2026", "Dec 31 2026", "2026/12/31")),
+    ("friday", "2026-12-26 04:59:59"), ("tomorrow", "2026-12-24 04:59:59"), ("tomorrow 17:00", "2026-12-23 22:00:00"),
+    ("eod", "2026-12-23 04:59:59"), ("end of day", "2026-12-23 04:59:59"),
+])
+def test_a_date_lasts_until_its_end_in_every_spelling(broker, monkeypatch, expiration, ends):
+    """'2026-12-31' lasted until the end of that day, and '12/31/2026' or 'friday' only until its start."""
+    from mtdata.bootstrap.settings import mt5_config
+
+    monkeypatch.setattr(mt5_config, "client_tz_name", "America/New_York")
+    answer = place(**WAITING, expiration=expiration)
+    assert answer["success"] is True, answer
+    expected = ends.replace(" ", "T") + "Z" if ends else None
+    assert answer.get("expiration_resolved_utc") == expected
+    assert broker.sent[0]["type_time"] == (broker.ORDER_TIME_SPECIFIED if ends else broker.ORDER_TIME_GTC)
+    assert "requested_expiration" not in answer
+
+
 @pytest.mark.parametrize("expiration", ["2020-01-01", "gibberish", "-5", "nan", 0])
 def test_an_expiration_that_makes_no_sense_never_becomes_an_order_without_one(broker, expiration):
     for answer in (preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)):
         assert answer["error_code"] == "invalid_pending_expiration"
     assert not broker.sent
+
+
+@pytest.mark.parametrize("allowed, expiration, sent", [
+    (15, "DAY", "ORDER_TIME_DAY"), (2, None, "ORDER_TIME_DAY"), (2, "GTC", None), (2, "2 hours", None),
+    (1, "2 hours", None), (8, "2026-12-31", "ORDER_TIME_SPECIFIED_DAY"), (4, "2026-12-31", "ORDER_TIME_SPECIFIED"),
+])
+def test_only_expirations_that_the_symbol_allows_are_sent(monkeypatch, allowed, expiration, sent):
+    """A symbol that takes only day orders could not be used at all, and the preview called every order fine."""
+    broker = Broker().add(expiration_mode=allowed).install(monkeypatch)
+    shown, done = preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)
+    assert shown["preview_ok"] is done["success"] is bool(sent)
+    if sent:
+        assert broker.sent[0]["type_time"] == getattr(broker, sent)
+    else:
+        assert done["error_code"] == "expiration_not_allowed" and "It allows" in done["remediation"]
+    assert ("order_ends_today" in codes(done)) is (allowed == 2 and expiration is None)
+
+
+def test_an_assumed_clock_is_named_with_both_times(monkeypatch):
+    """At the weekend nothing shows which clock the terminal keeps. The order could end hours off without a word."""
+    broker = Broker("2026-12-22 14:00").add(last_quote="2026-12-21 20:00").install(monkeypatch)
+    answer = place(**WAITING, expiration="2026-12-28 12:00Z")
+    (warning,) = [row["message"] for row in answer["warnings"] if "code" in row and row["code"] == "expiration_clock_assumed"]
+    assert "2026-12-28T12:00:00Z" in warning and "2026-12-28T14:00:00Z if it keeps UTC" in warning
+    assert broker.orders[0].time_expiration == 1798459200
 
 
 def test_a_broker_that_takes_only_so_many_orders(broker, monkeypatch):

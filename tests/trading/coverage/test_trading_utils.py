@@ -36,9 +36,7 @@ from mtdata.core.trading.comments import (
     _normalize_trade_comment,
 )
 from mtdata.core.trading.time import (
-    _GTC_EXPIRATION_TOKENS,
     _normalize_pending_expiration,
-    _server_time_naive_to_mt5_timestamp,
 )
 from mtdata.core.trading.validation import (
     _DEFAULT_TICK_MAX_AGE_SECONDS,
@@ -205,6 +203,7 @@ class TestTickUtils:
 # ===================================================================
 
 class TestEdgeCases:
+
     def test_supported_order_types_are_canonical_trade_place_names(self):
         assert set(_SUPPORTED_ORDER_TYPE_ORDER) == {
             "BUY",
@@ -216,11 +215,6 @@ class TestEdgeCases:
             "SELL_STOP",
             "SELL_STOP_LIMIT",
         }
-
-
-    def test_gtc_tokens_all_uppercase(self):
-        for token in _GTC_EXPIRATION_TOKENS:
-            assert token == token.upper()
 
     def test_validate_volume_exactly_at_min(self):
         vol, err = _validate_volume(0.01, _sym(volume_min=0.01))
@@ -237,43 +231,3 @@ class TestEdgeCases:
     def test_trade_comment_preserves_zero_input(self):
         result = _normalize_trade_comment(0, default="x")
         assert result == "0"
-
-    def test_server_time_naive_large_timestamp(self):
-        dt = datetime(2099, 12, 31, 23, 59, 59)
-        result = _server_time_naive_to_mt5_timestamp(dt)
-        assert result > 0
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_expiration_relative_minutes_variants(self, _mock):
-        for variant in ("30min", "30 mins", "30 minute", "30 minutes"):
-            val, explicit = _normalize_pending_expiration(variant)
-            assert isinstance(val, int) and explicit is True, f"Failed for: {variant}"
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_expiration_relative_hours_variants(self, _mock):
-        for variant in ("2h", "2 hr", "2 hrs", "2 hour", "2 hours"):
-            val, explicit = _normalize_pending_expiration(variant)
-            assert isinstance(val, int) and explicit is True, f"Failed for: {variant}"
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_expiration_relative_seconds_variants(self, _mock):
-        for variant in ("60s", "60 sec", "60 secs", "60 second", "60 seconds"):
-            val, explicit = _normalize_pending_expiration(variant)
-            assert isinstance(val, int) and explicit is True, f"Failed for: {variant}"
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_expiration_relative_days_variants(self, _mock):
-        for variant in ("1d", "1 day", "1 days"):
-            val, explicit = _normalize_pending_expiration(variant)
-            assert isinstance(val, int) and explicit is True, f"Failed for: {variant}"
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_expiration_relative_weeks_variants(self, _mock):
-        for variant in ("1w", "1 wk", "1 weeks"):
-            val, explicit = _normalize_pending_expiration(variant)
-            assert isinstance(val, int) and explicit is True, f"Failed for: {variant}"
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_expiration_in_prefix(self, _mock):
-        val, explicit = _normalize_pending_expiration("in 5 minutes")
-        assert isinstance(val, int) and explicit is True

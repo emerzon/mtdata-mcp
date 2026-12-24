@@ -105,7 +105,8 @@ likely to be rejected. Many brokers ignore it and fill at their own price
 ### GTC vs expiration
 - **GTC** (“good till cancelled”): a pending order stays until you cancel it or
   it fills.
-- **Expiration**: the pending order dies at a time you set.
+- **Expiration**: the pending order dies at a time you set, or with the trading
+  day (`DAY`).
 
 ### Commission vs spread
 The **spread** is the bid/ask gap — a cost you pay on every round trip.

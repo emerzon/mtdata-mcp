@@ -140,7 +140,7 @@ Requires `symbol`, `volume`, and `order_type`.
 | `--take-profit` | — | Take-profit price |
 | `--deviation` | twice the spread, at least 20 | How many points the price of a market order may be worse than the quote ([more](#slippage)) |
 | `--require-stop-loss` | `true` | Refuse an order without a stop loss |
-| `--expiration` | — | Future pending-order expiry (`dateparser` or positive UTC epoch seconds); literal `GTC` means no expiry |
+| `--expiration` | `GTC` | When a pending order ends ([more](#when-a-pending-order-ends)) |
 | `--magic` | `MTDATA_ORDER_MAGIC` | Strategy identifier stamped on the order |
 | `--comment` | mtdata's own | Free text, at most 29 characters |
 | `--idempotency-key` | — | Any text that you use for this order only. A repeated request with it does not trade twice (kept for 24 hours) |
@@ -231,6 +231,16 @@ a new price in between. A configured
 their own price, whatever you allow ("market execution"). The preview says so if you
 set `--deviation` for such a symbol.
 
+### When a pending order ends
+
+Without `--expiration`, or with `GTC` ("good till cancelled"), an order waits until it
+is filled or cancelled. `DAY` ends it with the trading day. You can also give a
+duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock of
+`CLIENT_TZ`, UTC epoch seconds, or a date, which means the end of that day. mtdata
+refuses times in the past and expirations that the broker does not allow for the
+symbol, and then names those that it allows. A broker that takes only orders for the
+day gets them without `--expiration`, too, and the answer says so.
+
 ### Accounts with one position per symbol
 
 On a netting account, all orders for a symbol go into one position, with one stop and
@@ -291,7 +301,7 @@ remove protection.
 | `--take-profit` | — | New take-profit price. Zero is rejected |
 | `--clear-stop-loss` | `false` | Explicitly remove the stop-loss |
 | `--clear-take-profit` | `false` | Explicitly remove the take-profit |
-| `--expiration` | — | New future pending-order expiry, or literal `GTC` |
+| `--expiration` | — | New end of a pending order, as for `trade_place` but without `DAY`; `GTC` removes it |
 | `--idempotency-key` | — | The same as for `trade_place` |
 | `--dry-run` | `true` | Preview by default; set `false` explicitly for a live modification |
 
@@ -392,7 +402,7 @@ when exposure or wallet-risk caps must be enforced across clients.
 Even with guardrails off, mtdata checks each order before it goes out, in a preview and live:
 
 - **Account** — trading is allowed in the terminal and by the broker, and the margin level is not critical. Reducing a netting position is allowed with a full margin, too.
-- **Symbol** — the broker takes this direction (some symbols can only be bought, or only be closed), and this order type, and its limits on the volume in one direction and on the number of pending orders are not used up.
+- **Symbol** — the broker takes this direction (some symbols can only be bought, or only be closed), this order type, and this expiration, and its limits on the volume in one direction and on the number of pending orders are not used up.
 - **Volume** — must be numeric, positive, finite, within the symbol's `volume_min`/`volume_max`, and aligned to `volume_step` (misaligned sizes are rejected with an aligned suggestion).
 - **Quote** — bid and ask from the last 60 seconds, and not two clearly different quotes for the same moment. A pending order may go out while the market is closed; you get a warning then, because the broker may refuse it.
 - **Pending price side** — `buy_limit` must sit below ask, `buy_stop` above ask, `sell_limit` above bid, `sell_stop` below bid.

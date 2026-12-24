@@ -41,7 +41,6 @@ from mtdata.core.trading.comments import (
     _send_order_with_comment_fallback,
 )
 from mtdata.core.trading.time import (
-    _GTC_EXPIRATION_TOKENS,
     PendingExpirationValidationError,
     _normalize_pending_expiration,
 )
@@ -275,7 +274,7 @@ class TestNormalizePendingExpiration:
         val, explicit = _normalize_pending_expiration("   ")
         assert val is None and explicit is False
 
-    @pytest.mark.parametrize("token", list(_GTC_EXPIRATION_TOKENS))
+    @pytest.mark.parametrize("token", ["GTC"])
     def test_gtc_tokens(self, token):
         val, explicit = _normalize_pending_expiration(token)
         assert val is None and explicit is True
@@ -296,49 +295,6 @@ class TestNormalizePendingExpiration:
         with pytest.raises(PendingExpirationValidationError):
             _normalize_pending_expiration(float("inf"))
 
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_datetime_returns_timestamp(self, _mock):
-        dt = datetime(2099, 6, 1, 12, 0, 0)
-        val, explicit = _normalize_pending_expiration(dt)
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_positive_numeric_epoch(self, _mock):
-        ts = 4083998400.0
-        val, explicit = _normalize_pending_expiration(ts)
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_string_numeric_epoch(self, _mock):
-        val, explicit = _normalize_pending_expiration("4083998400")
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_iso8601_string(self, _mock):
-        val, explicit = _normalize_pending_expiration("2099-06-01T12:00:00")
-        assert isinstance(val, int) and explicit is True
-
-    def test_date_only_expiration_is_good_through_client_day(self):
-        with patch(
-            "mtdata.core.trading.time._to_server_time_naive",
-            side_effect=lambda dt: dt,
-        ), patch(
-            "mtdata.core.trading.time._server_time_naive_to_mt5_timestamp",
-            side_effect=lambda dt: int(dt.replace(tzinfo=timezone.utc).timestamp()),
-        ):
-            value, explicit = _normalize_pending_expiration("2099-08-20")
-
-        assert explicit is True
-        assert datetime.fromtimestamp(value, tz=timezone.utc) == datetime(
-            2099,
-            8,
-            20,
-            23,
-            59,
-            59,
-            tzinfo=timezone.utc,
-        )
-
     def test_string_negative_numeric(self):
         with pytest.raises(PendingExpirationValidationError):
             _normalize_pending_expiration("-1")
@@ -346,31 +302,6 @@ class TestNormalizePendingExpiration:
     def test_unsupported_type_raises(self):
         with pytest.raises(TypeError, match="Unsupported expiration type"):
             _normalize_pending_expiration([1, 2, 3])
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_relative_time_30m(self, _mock):
-        val, explicit = _normalize_pending_expiration("30m")
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_relative_time_in_2_hours(self, _mock):
-        val, explicit = _normalize_pending_expiration("in 2 hours")
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_relative_time_1d(self, _mock):
-        val, explicit = _normalize_pending_expiration("1d")
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_relative_time_seconds(self, _mock):
-        val, explicit = _normalize_pending_expiration("60s")
-        assert isinstance(val, int) and explicit is True
-
-    @patch("mtdata.core.trading.time._to_server_time_naive", side_effect=lambda dt: dt.replace(tzinfo=None) if dt.tzinfo else dt)
-    def test_relative_time_weeks(self, _mock):
-        val, explicit = _normalize_pending_expiration("2w")
-        assert isinstance(val, int) and explicit is True
 
     def test_string_inf_rejected(self):
         with pytest.raises(PendingExpirationValidationError):
