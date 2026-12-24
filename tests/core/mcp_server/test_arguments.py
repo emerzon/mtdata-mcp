@@ -35,7 +35,7 @@ def refused(name, **arguments):
 
 def test_an_order_with_an_unknown_name_is_not_sent(terminal):
     """The library dropped ``sl`` without a word, and the position was opened without a stop."""
-    answer = refused("trade_place", **ORDER, sl=1.05, tp=1.08, require_sl_tp=False)
+    answer = refused("trade_place", **ORDER, sl=1.05, tp=1.08, require_stop_loss=False)
 
     assert "sl (use stop_loss), tp (use take_profit)" in answer
     assert terminal.sent == []

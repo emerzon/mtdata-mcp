@@ -87,7 +87,9 @@ class Broker(Terminal):
     def account_info(self):
         if not self.answers:
             return None
-        margin = self.margin + sum(self.order_calc_margin(BUY, row.symbol, row.volume, row.price_open) for row in self.positions)
+        margin = self.margin + sum(
+            self.order_calc_margin(BUY, row.symbol, row.volume, row.price_open) for row in self.positions
+        )
         return SimpleNamespace(
             login=self.login, server=self.server, trade_mode=0 if self.demo else 2, currency="USD", company="Made Up Ltd",
             leverage=self.leverage, limit_orders=200, trade_allowed=True, trade_expert=True,
@@ -132,7 +134,9 @@ class Broker(Terminal):
     def orders_get(self, **filters):
         return super().orders_get(**filters) if self.answers else None
 
-    def order_calc_margin(self, _action, name, volume, price):
+    def order_calc_margin(self, action, name, volume, price):
+        if action not in (BUY, SELL):  # Like the package, which knows no margin of pending orders.
+            return None
         return volume * self.symbols[name].trade_contract_size * price / self.leverage
 
     def order_calc_profit(self, action, name, volume, opened, closed):
@@ -175,9 +179,10 @@ class Broker(Terminal):
         if action == self.TRADE_ACTION_PENDING:
             number = self._next()
             self.orders.append(self.row(
-                "TradeOrder", ticket=number, time_setup=int(self.now), type=request["type"], type_time=request["type_time"],
-                time_expiration=int(self._to_utc(request.get("expiration", 0))), state=1, magic=request["magic"], volume_initial=request["volume"],
-                volume_current=request["volume"], price_open=request["price"], sl=request.get("sl", 0.0),
+                "TradeOrder", ticket=number, time_setup=int(self.now), type=request["type"],
+                type_time=request["type_time"], time_expiration=int(self._to_utc(request.get("expiration", 0))), state=1,
+                magic=request["magic"], volume_initial=request["volume"], volume_current=request["volume"],
+                price_open=request["price"], sl=request.get("sl", 0.0),
                 tp=request.get("tp", 0.0), price_stoplimit=request.get("stoplimit", 0.0), symbol=request["symbol"],
                 comment=request.get("comment", ""), price_current=request["price"], position_id=0,
             ))
@@ -282,7 +287,9 @@ class Broker(Terminal):
                 if left:  # The position turns round. It keeps its identifier and gets the ticket of the order.
                     self.open(side, -left, price, sl=sl, tp=tp, magic=request["magic"], symbol=name, ticket=order)
                     self._change(order, identifier=number)
-        self._record_deal(order, deal, side, entry, number, volume, price, request.get("magic", 0), name, request.get("comment", ""))
+        self._record_deal(
+            order, deal, side, entry, number, volume, price, request.get("magic", 0), name, request.get("comment", ""),
+        )
         return self.reply(done, request, volume=volume, price=price, deal=deal, order=order)
 
     def _record_deal(self, order, deal, side, entry, number, volume, price, magic, name, comment, reason=3) -> None:
@@ -312,8 +319,13 @@ def place(symbol: str = "EURUSD", volume: float = 0.1, order_type: str = "BUY", 
     from mtdata.core.trading import trade_place
     from mtdata.core.trading.requests import TradePlaceRequest
 
-    request = {"dry_run": False, **request}
-    return trade_place(request=TradePlaceRequest(symbol=symbol, volume=volume, order_type=order_type, **request), __cli_raw=True)
+    request = {"symbol": symbol, "volume": volume, "order_type": order_type, "dry_run": False, **request}
+    return trade_place(request=TradePlaceRequest(**request), __cli_raw=True)
+
+
+def codes(answer: dict[str, Any]) -> list[str]:
+    """The codes of the warnings."""
+    return [warning["code"] for warning in answer.get("warnings", ()) if isinstance(warning, dict)]
 
 
 def modify(ticket: int, **request: Any) -> dict[str, Any]:

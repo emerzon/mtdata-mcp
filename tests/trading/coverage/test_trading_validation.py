@@ -39,7 +39,6 @@ _mt5_stub.POSITION_TYPE_SELL = 1
 from pydantic import ValidationError
 
 from mtdata.core.trading import time, validation
-from mtdata.core.trading.orders import _evaluate_requested_protection
 from mtdata.core.trading.requests import (
     TradeCloseRequest,
     TradeHistoryRequest,
@@ -52,7 +51,6 @@ from mtdata.core.trading.time import (
 from mtdata.core.trading.use_cases import run_trade_place
 from mtdata.core.trading.validation import (
     _candidate_fill_modes,
-    _normalize_order_type_input,
     _normalize_protection_level,
     _protection_level_tolerance,
     _protection_levels_match,
@@ -138,112 +136,6 @@ def test_candidate_fill_modes_decodes_symbol_filling_bitmask():
 # ===================================================================
 #  _normalize_order_type_input  (pure)
 # ===================================================================
-
-class TestNormalizeOrderTypeInput:
-    """Exhaustive tests for _normalize_order_type_input."""
-
-    def test_none_returns_error(self):
-        t, err = _normalize_order_type_input(None)
-        assert t is None and "required" in err
-
-    @pytest.mark.parametrize("val", [
-        0, 1, 2, 3, 4, 5,
-    ])
-    def test_numeric_ints_rejected(self, val):
-        t, err = _normalize_order_type_input(val)
-        assert t is None and "canonical string" in err
-
-    @pytest.mark.parametrize("val", [
-        0.0, 1.0, 5.0,
-    ])
-    def test_numeric_floats_whole_rejected(self, val):
-        t, err = _normalize_order_type_input(val)
-        assert t is None and "canonical string" in err
-
-    def test_numeric_float_non_integer_rejected(self):
-        t, err = _normalize_order_type_input(1.5)
-        assert t is None and "Unsupported" in err
-
-    def test_numeric_out_of_range(self):
-        t, err = _normalize_order_type_input(99)
-        assert t is None and "canonical string" in err
-
-    def test_numeric_negative(self):
-        t, err = _normalize_order_type_input(-1)
-        assert t is None
-
-    def test_inf_rejected(self):
-        t, err = _normalize_order_type_input(float("inf"))
-        assert t is None
-
-    def test_nan_rejected(self):
-        t, err = _normalize_order_type_input(float("nan"))
-        assert t is None
-
-    def test_bool_rejected(self):
-        t, err = _normalize_order_type_input(True)
-        assert t is None and "Unsupported" in err
-
-    @pytest.mark.parametrize("text,expected", [
-        ("BUY", "BUY"),
-        ("sell", "SELL"),
-        ("Buy_Limit", "BUY_LIMIT"),
-        ("SELL-STOP", "SELL_STOP"),
-        ("buy limit", "BUY_LIMIT"),
-        ("sell  stop", "SELL_STOP"),
-    ])
-    def test_text_canonical_and_variations(self, text, expected):
-        t, err = _normalize_order_type_input(text)
-        assert t == expected and err is None
-
-    def test_text_alias_long_rejected(self):
-        t, err = _normalize_order_type_input("LONG")
-        assert t is None and "Use BUY/SELL" in err
-
-    def test_text_alias_short_rejected(self):
-        t, err = _normalize_order_type_input("SHORT")
-        assert t is None and "Use BUY/SELL" in err
-
-    def test_text_mt5_prefix_rejected(self):
-        t, err = _normalize_order_type_input("MT5.ORDER_TYPE_BUY_LIMIT")
-        assert t is None and "Unsupported" in err
-
-    def test_text_order_type_prefix_rejected(self):
-        t, err = _normalize_order_type_input("ORDER_TYPE_SELL_STOP")
-        assert t is None and "Unsupported" in err
-
-    def test_empty_string(self):
-        t, err = _normalize_order_type_input("")
-        assert t is None and "required" in err
-
-    def test_whitespace_only(self):
-        t, err = _normalize_order_type_input("   ")
-        assert t is None and "required" in err
-
-    def test_unsupported_text(self):
-        t, err = _normalize_order_type_input("MARKET_BUY")
-        assert t is None and "Unsupported" in err
-
-    def test_string_numeric_rejected(self):
-        t, err = _normalize_order_type_input("0")
-        assert t is None and "canonical string" in err
-
-    def test_string_numeric_float_rejected(self):
-        t, err = _normalize_order_type_input("3.0")
-        assert t is None and "canonical string" in err
-
-    def test_string_numeric_out_of_range(self):
-        t, err = _normalize_order_type_input("99")
-        assert t is None
-
-    def test_string_inf_rejected(self):
-        t, err = _normalize_order_type_input("inf")
-        assert t is None
-
-    def test_negative_float(self):
-        t, err = _normalize_order_type_input(-0.5)
-        assert t is None
-
 
 # ===================================================================
 #  _server_time_naive_to_mt5_timestamp (pure)
@@ -426,34 +318,6 @@ def test_protection_level_normalization_uses_shared_tolerance() -> None:
     assert _normalize_protection_level(float("nan"), tol=tolerance) is None
 
 
-def test_post_fill_protection_reports_adjustment_above_shared_tolerance() -> None:
-    confirmed, adjusted, adjustment = _evaluate_requested_protection(
-        requested_sl=1.1,
-        requested_tp=None,
-        applied_sl=1.10005,
-        applied_tp=None,
-        symbol_info=SimpleNamespace(point=0.0001),
-    )
-
-    assert confirmed is True
-    assert adjusted is True
-    assert adjustment == {"sl": {"requested": 1.1, "applied": 1.10005}}
-
-
-def test_post_fill_protection_ignores_sub_tolerance_noise() -> None:
-    confirmed, adjusted, adjustment = _evaluate_requested_protection(
-        requested_sl=1.1,
-        requested_tp=None,
-        applied_sl=1.100005,
-        applied_tp=None,
-        symbol_info=SimpleNamespace(point=0.0001),
-    )
-
-    assert confirmed is True
-    assert adjusted is False
-    assert adjustment is None
-
-
 # ===================================================================
 #  _validate_deviation (pure)
 # ===================================================================
@@ -504,30 +368,6 @@ def test_trade_place_request_rejects_invalid_volume(volume, order_type, dry_run,
             order_type=order_type,
             dry_run=dry_run,
         )
-
-
-def test_trade_place_accepts_positive_volume_in_dry_run():
-    request = TradePlaceRequest(
-        symbol="EURUSD",
-        volume=0.01,
-        order_type="BUY",
-        dry_run=True,
-        require_sl_tp=False,
-    )
-    result = run_trade_place(
-        request,
-        normalize_order_type_input=validation._normalize_order_type_input,
-        normalize_pending_expiration=time._normalize_pending_expiration,
-        prevalidate_trade_place_market_input=validation._prevalidate_trade_place_market_input,
-        place_market_order=MagicMock(),
-        place_pending_order=MagicMock(),
-        close_positions=MagicMock(),
-        safe_int_ticket=validation._safe_int_ticket,
-    )
-
-    assert result.get("success") is True
-    assert result.get("dry_run") is True
-    assert result.get("volume") == 0.01
 
 
 def test_normalize_trade_side_filter_directional_collapse() -> None:

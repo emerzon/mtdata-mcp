@@ -102,7 +102,7 @@ def _binding(
     if (
         binding["value_format"] == "boolean"
         and option
-        and parameter_name not in {"json", "dry_run", "require_sl_tp"}
+        and parameter_name not in {"json", "dry_run", "require_stop_loss"}
     ):
         binding["negated_option"] = f"--no-{parameter_name.replace('_', '-')}"
     return binding

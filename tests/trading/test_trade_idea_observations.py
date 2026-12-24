@@ -93,10 +93,8 @@ def test_sizing_requires_confirmed_candidate_even_with_positive_volume():
 
 @pytest.mark.parametrize("override", [
     {"success": False}, {"error": "unavailable"}, {"dry_run": None}, {"would_send_order": True},
-    {"order_sent": True}, {"validation": {}}, {"validation": {"live_submission_eligible": False}},
-    {"validation": {"live_submission_eligible": True, "blockers": ["quote_stale"]}},
-    {"guardrails_preview": {"would_block_live": True}}, {"live_submission_eligible": False},
-    {"blockers": ["quote_not_live_ready"]}, {"validation_passed": False},
+    {"order_sent": True},
+    {"blockers": ["quote_stale"]},
 ])
 def test_positive_preview_flag_does_not_override_failed_checks(override):
     result, calls = _compose(preview={**_preview(), **override})

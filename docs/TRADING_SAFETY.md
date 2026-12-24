@@ -29,7 +29,7 @@ If you only skim one trading doc, make it this one. The `trade_*` tools send **r
 2. **Demo while learning** — no simulated mode except an MT5 demo.
 3. **Enable guardrails** on any account that can place orders ([Account guardrails](#account-guardrails)).
 4. **Exact tickets** for modify/close; treat `--close-all` as nuclear.
-5. **Protective levels** — market and pending orders require SL **and** TP by default (`--require-sl-tp`). If a filled market order cannot attach those levels, mtdata always tries to close the unprotected position; that fail-safe is not a CLI flag.
+5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens a position without the levels that you asked for, mtdata closes it again. That fail-safe cannot be switched off.
 6. **Confirm the account** — compact `trade_account_info` does not include the raw login. Use `account_context_id` (a hash of login + server) to tell two logins on the same broker apart. Full detail still includes `login` when you need the exact number. Compact `trade_risk_analyze` follows the same rule.
 
 MT5 tickets and magic numbers are unsigned 64-bit identifiers. Ticket inputs
@@ -45,39 +45,43 @@ canonical decimal string and set
 
 ## Preview with `--dry-run`
 
-A dry run routes and validates the request **without sending it to MT5**.
-Successful `trade_place`, `trade_modify`, and `trade_close` previews expose
-`dry_run=true`, `preview_ok=true`, and `would_send_order=false`. Modify and
-close previews also retain `actionability=preview_only` and a
-`preview_scope_summary` that states no request was sent, including in compact
-TOON output. The `trade_place` preview returns these additional markers you can
-assert on:
+A dry run checks the request **without sending it to MT5**. Previews of
+`trade_place`, `trade_modify`, and `trade_close` have `dry_run=true`,
+`would_send_order=false`, and `preview_ok`, which says whether the request could
+go out now. Those of modify and close also have `actionability=preview_only` and
+a `preview_scope_summary`.
+
+The preview of `trade_place` takes the same steps as the live order, so both
+refuse the same things:
 
 ```jsonc
 {
-  "dry_run": true,
-  "no_action": true,
-  "would_send_order": false,
-  "dry_run_simulated": true,
+  "success": true,
   "preview_ok": true,
-  "validation_passed": true,
-  "validation_scope": "local_preview_plus_estimates",
-  "preview_checks_performed": [ /* checks actually completed */ ],
-  "checks_not_performed": [ /* for example, margin_estimate when unavailable */ ],
-  "broker_validation_not_performed": [ /* broker acceptance/enforcement, margin reservation, fillability, SL/TP attachment */ ],
-  "guardrails_preview": { /* which guardrails would apply */ }
+  "dry_run": true,
+  "would_send_order": false,
+  "blockers": [],             // the codes of everything that would stop the order
+  "estimated_fill_price": 1.1001,
+  "sl_distance_pips": 51.0,   // in points if the symbol has no pips
+  "candidate_risk": {         // in the currency of your account
+    "risk_currency": 51.0,
+    "risk_pct_of_equity": 0.51,
+    "reward_currency": 99.0,
+    "reward_risk_ratio": 1.94
+  },
+  "margin_required": 110.01,
+  "margin_level_after_pct": 9090.1,
+  "warnings": [ /* what you should know, but what does not stop the order */ ]
 }
 ```
 
-Eligible previews return `success=true` and `preview_ok=true`. A preview that is
-not eligible for live submission because of a local safety failure, such as a
-missing required SL/TP, a closed market, or a stale quote, returns
-`success=false`, `preview_ok=false`, and `error_code=preview_blocked` or a more
-exact code such as `symbol_not_in_allowlist`. It names its actionable
-`blockers`. If account guardrails refuse the order, it has `guardrail_blocked=true`
-and names the broken limits in `violations` instead. The limits on symbol and
-volume come first and those on the risk of the account last, so another limit can
-turn up once the order respects the first ones.
+An order that would not go out gives `success=false` and `preview_ok=false`.
+`error` names all reasons at once, `blockers` their codes, and `remediation` what
+you can do. `error_code` is the first of them, such as `missing_stop_loss`,
+`quote_stale`, or `symbol_close_only`. If account guardrails refuse the order, it
+also has `guardrail_blocked=true` and names the broken limits in `violations`. The
+limits on symbol and volume come first and those on the risk of the account last,
+so another limit can turn up once the order respects the first ones.
 
 Ticketless bulk `trade_close` dry runs are different: when selection
 and local validation succeed they return `success=true` and `preview_ok=true`
@@ -86,16 +90,17 @@ with `authorization_status=required`, `required_confirmation`, and
 `--dry-run false`. The CLI prints blocked safety previews and exits `1`; an
 eligible preview, including an unconfirmed bulk dry run, exits `0`.
 
-Compact output of an eligible preview always retains these gate fields and the
-broker-validation limitations. Its `guardrails_preview` summary retains `enabled`,
-`blocked`, `ignored_for_demo`, `would_block_live`, `live_projection`, and
-`checks_not_performed`; standard/full detail includes the complete guardrail
-diagnostics. A blocked preview says why instead, and leaves out the figures of the
-order that is not sent, such as margin and distances; `--detail full` shows them.
-When demo enforcement is disabled, `blocked` remains the decision
-for the demo account while `live_projection.blocked` and `would_block_live`
-show what the same request would do on a live account. A projected live block
-makes the dry-run preview ineligible (`preview_ok=false`).
+A blocked preview leaves out the figures of the order that is not sent, such as
+margin and distances. `--detail full` shows them, and for every preview the quote
+with its age, the state of the account, the smallest distance that the broker
+allows for stops, and all limits in `guardrails_preview`.
+If your guardrails do not count on a demo account but would stop the same order on
+a real one, the preview says so with the blocker `guardrails_would_block_live`.
+
+An order without a comment gets one from mtdata, with a mark of its own:
+`mtdata order 3f9a1c2b`. If MetaTrader's answer gets lost, mtdata finds the order
+by this mark. Your own comment goes out as you wrote it, because you may look for
+your positions by it.
 
 Trade previews and live submissions report `requested_comment` and
 `applied_comment` for the outbound order tag. Live broker status text from
@@ -108,18 +113,16 @@ structured sanitization or truncation metadata and a warning. For
 `target=all_exposure`, `comment_previews` shows the separate close and
 pending-cancel forms because their limits differ.
 
-**What a dry run *does* check:** required fields, order-type validity,
-market-vs-pending routing, an indicative margin estimate when MT5 exposes one,
-and a guardrails preview. Candidate stop risk uses the broker's loss-side tick
-value while target reward uses its profit-side tick value; each falls back only
-to another positive broker tick value. For pending orders, `margin_required_when_filled` is
-calculated with the corresponding active BUY/SELL action at the requested entry
-price; `margin_estimate_basis` records that assumption.
+**What mtdata checks itself,** in the preview and again before the live order: the
+account, what the broker allows for the symbol, volume, quote, and prices with
+their smallest distance from the market ([the whole list](#pre-trade-validation--broker-behavior)).
+Margin, the loss at the stop, and the gain at the target come from MT5's own
+calculators in your terminal, for a pending order at its entry price.
 
-**What a dry run *cannot* check** (only a live send confirms these): final broker
-acceptance, live price-distance/stops rules, the final margin reservation and
-funds decision, fillability, and SL/TP attachment after a market fill. Treat a
-clean preview as necessary, not sufficient.
+**What only the broker decides,** when the order arrives: the price, how much of the
+order it fills, whether the margin still suffices, and whether it takes the stop and
+target although the price has moved. mtdata does not use MT5's own trial check
+(`order_check`). A clean preview is therefore necessary, not sufficient.
 
 ---
 
@@ -136,10 +139,10 @@ Requires `symbol`, `volume`, and `order_type`.
 | `--stop-loss` | — | Stop-loss price |
 | `--take-profit` | — | Take-profit price |
 | `--deviation` | `20` | Max slippage in points (market orders) |
-| `--require-sl-tp` | `true` | Require both SL and TP on market and pending orders |
+| `--require-stop-loss` | `true` | Refuse an order without a stop loss |
 | `--expiration` | — | Future pending-order expiry (`dateparser` or positive UTC epoch seconds); literal `GTC` means no expiry |
 | `--magic` | `MTDATA_ORDER_MAGIC` | Strategy identifier stamped on the order |
-| `--comment` | — | Free-text order comment |
+| `--comment` | mtdata's own | Free text, at most 29 characters |
 | `--idempotency-key` | — | Any text that you use for this order only. A repeated request with it does not trade twice (kept for 24 hours) |
 | `--dry-run` | `true` | Set `false` explicitly for live execution |
 | `--detail` | `compact` | Use `full` for execution diagnostics |
@@ -148,8 +151,9 @@ The answer to a live order names it in `ticket`: that is the number which
 `trade_modify` and `trade_close` take. It is missing if the position of a filled
 order could not be found; look at `trade_get_open` then.
 
-If required SL/TP protection cannot be attached after a market fill, mtdata
-always attempts to close the unprotected position. This fail-safe is not optional.
+The stop loss and take profit go out with the order. mtdata then looks at the
+position, and sets them in a second request if the broker has left them out. If they
+still do not arrive, it closes the position again. This fail-safe is not optional.
 
 Over HTTP, the header `Idempotency-Key` does the same as `--idempotency-key`
 ([how to use it](WEB_API.md#post-apitoolstool_nameinvoke)).
@@ -191,10 +195,47 @@ mtdata-cli trade_place EURUSD --volume 0.10 --order-type BUY --stop-loss 1.0850 
 A wrong PC clock does not block an order as long as quotes arrive: mtdata
 measures the clock against them and rates the quote by the corrected time. If no
 new quote arrives to check the clock, a quote up to 30 seconds ahead of the PC
-is still accepted; the preview then shows `clock_reconciled` and
-`local_clock_lag_seconds`. Larger leads, old quotes, and quotes without a bid, without an
-ask, or with an ask below the bid remain hard blockers. A spread of zero is fine. See
+is still accepted; `--detail full` then shows `clock_reconciled` and
+`local_clock_lag_seconds`. Larger leads and quotes older than 60 seconds stop a market
+order; a pending order gets a warning. Quotes without a bid, without an ask, or with an
+ask below the bid stop both. A spread of zero is fine. See
 [If the PC clock is wrong](TIMESTAMPS.md#if-the-pc-clock-is-wrong).
+
+### What became of a live order
+
+`success=true` means that the whole market order is filled and has the stop and
+target that you asked for, or that a pending order is waiting. Otherwise look at
+`error_code`, and at `remediation`, which names the next step:
+
+| `error_code` | What happened |
+|--------------|---------------|
+| `order_send_ambiguous` | MetaTrader gave no clear answer, and mtdata did not find the order. It may still be carried out, so look at your positions and orders before you send it again. |
+| `partially_filled` | Only a part was filled, and the rest is cancelled. Do not send the full volume again. |
+| `order_queued` | The broker has taken the order, but not filled it yet. |
+| `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
+| `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
+| `order_not_sent` | The order did not leave your computer. |
+
+Other codes with `order_accepted=false` are refusals of the broker, for example
+`market_closed` or `not_enough_money`. `retryable=true` means that the same order can
+work a moment later.
+
+### Accounts with one position per symbol
+
+On a netting account, all orders for a symbol go into one position, with one stop and
+one target. MetaTrader gives it those of the latest order, and none if that order has
+none. Therefore:
+
+- An order that **adds** to a position or **reduces** it keeps its stop and target.
+  Leave out `--stop-loss` and `--take-profit`, or the order is refused. Move them with
+  `trade_modify`.
+- An order that is larger than an opposite position turns it round. It needs a stop of
+  its own.
+- A pending order brings its own stop and target when it is filled. The preview warns
+  that they replace those of the position.
+
+`position_effect` says whether an order opens, increases, reduces, or reverses the
+position. The preview also names its volume afterwards, in `position_volume_after`.
 
 ### Order types
 
@@ -337,16 +378,21 @@ when exposure or wallet-risk caps must be enforced across clients.
 
 ## Pre-trade validation & broker behavior
 
-Even with guardrails off, mtdata validates each order against broker constraints before submission:
+Even with guardrails off, mtdata checks each order before it goes out, in a preview and live:
 
+- **Account** — trading is allowed in the terminal and by the broker, and the margin level is not critical. Reducing a netting position is allowed with a full margin, too.
+- **Symbol** — the broker takes this direction (some symbols can only be bought, or only be closed), and this order type, and its limits on the volume in one direction and on the number of pending orders are not used up.
 - **Volume** — must be numeric, positive, finite, within the symbol's `volume_min`/`volume_max`, and aligned to `volume_step` (misaligned sizes are rejected with an aligned suggestion).
+- **Quote** — bid and ask from the last 60 seconds, and not two clearly different quotes for the same moment. A pending order may go out while the market is closed; you get a warning then, because the broker may refuse it.
 - **Pending price side** — `buy_limit` must sit below ask, `buy_stop` above ask, `sell_limit` above bid, `sell_stop` below bid.
-- **Stops distance** — SL/TP and pending prices must respect the broker's minimum stops/freeze level.
-- **Symbol readiness** — the symbol must be selectable and have live bid/ask.
+- **Stop and target** — on the right side of the price, and at least the broker's minimum distance (`trade_stops_level`) away from it. The error names the nearest price that works. A target between bid and ask is refused, because it would close the trade with a loss.
+- **Loss at the stop** — more than the equity of the account is refused: such a "price" is usually a distance. Above 2% you get a warning.
+- **Margin** — an order that needs more than the free margin is refused. A warning tells if the margin level would become dangerous.
 - **Filling mode** — mtdata resolves a broker-compatible filling mode for market fills and closes.
-- **Margin** — a market-order preview estimates required margin.
 
-Because these depend on **live** broker state, they are only fully enforced on a real send — another reason to keep position sizes small when first going live.
+The preview of a market order also warns if the spread is more than five times its usual width of the last day.
+
+The market moves on after a preview, and the broker has the last word — another reason to keep position sizes small when first going live.
 
 ---
 
@@ -355,7 +401,7 @@ Because these depend on **live** broker state, they are only fully enforced on a
 1. Confirm the account: `mtdata-cli trade_account_info --json` (verify it's the intended demo/live account).
 2. Snapshot context: `mtdata-cli trade_session_context EURUSD --json`.
 3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check in a preview that they are active: `guardrails_enabled` is true then. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
-4. Preview: run the order with `--dry-run true`; inspect `guardrails_preview`, `preview_checks_performed`, `checks_not_performed`, and `broker_validation_not_performed`. A margin estimate appears under performed checks only when MT5 returned a finite estimate.
+4. Preview: run the order with `--dry-run true`; inspect `preview_ok`, `blockers`, `warnings`, `candidate_risk`, and `margin_level_after_pct`.
 5. Go live with a **small** size and `--dry-run false`.
 6. Verify: `mtdata-cli trade_get_open --json`, then manage with `trade_modify` / `trade_close`.
 

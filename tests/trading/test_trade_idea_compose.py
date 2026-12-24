@@ -41,7 +41,7 @@ def _session(*, usable: bool = True, tradable: bool = True) -> Dict[str, Any]:
             "spread": 0.0002,
             "usable_for_live_trading": usable,
             "data_stale": not usable,
-            "execution_blockers": [] if usable else ["quote_not_live_ready"],
+            "execution_blockers": [] if usable else ["quote_stale"],
         },
         "source": {"provider": "mt5"},
     }
@@ -206,8 +206,7 @@ def _preview(*, preview_ok: bool = True) -> Dict[str, Any]:
         "preview_ok": preview_ok,
         "would_send_order": False,
         "actionability": "preview_only",
-        "blockers": [] if preview_ok else ["quote_not_live_ready"],
-        "validation": {"live_submission_eligible": preview_ok},
+        "blockers": [] if preview_ok else ["quote_stale"],
         "guardrails_preview": {"enabled": True, "blocked": False},
     }
 
@@ -588,7 +587,6 @@ def test_trade_idea_compose_explicit_direction_fails_closed_when_barriers_are_we
     assert idea["overall_gate_status"] == "fail"
     assert idea["sizing"]["suggested_volume"] == 0.0
     assert idea["preview"]["preview_ok"] is False
-    assert idea["preview"]["live_submission_eligible"] is False
 
 
 def test_trade_idea_compose_explicit_direction_fails_closed_on_alignment_gate() -> None:

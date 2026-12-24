@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import risk as core_trading_risk
 from mtdata.core.trading import trade_risk_analyze as _trade_risk_analyze_tool
-from mtdata.core.trading.orders import _candidate_risk_preview_fields
+from mtdata.core.trading.prepare import OrderPlan, _check_money
 from mtdata.core.trading.requests import TradeRiskAnalyzeRequest
 from mtdata.core.trading.safety import evaluate_trade_guardrails
 from mtdata.core.trading.sizing import (
@@ -1806,15 +1806,9 @@ def test_directional_tick_values_match_risk_sizing_and_dry_run_preview() -> None
             take_profit=120.0,
         )
 
-    preview = _candidate_risk_preview_fields(
-        symbol_info=symbol_info,
-        account_info=account,
-        volume=1.0,
-        entry_price=100.0,
-        stop_loss=90.0,
-        take_profit=120.0,
-        side="BUY",
-    )
+    plan = OrderPlan("EURUSD", "BUY", 1.0, info=symbol_info, levels={"sl": 90.0, "tp": 120.0})
+    _check_money(None, plan, account, 100.0, 0.0)
+    preview = plan.shown["candidate_risk"]
 
     assert out["trade_evaluation"]["risk_per_lot"] == 20.0
     assert out["trade_evaluation"]["reward_per_lot"] == 20.0

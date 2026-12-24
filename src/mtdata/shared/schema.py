@@ -305,13 +305,11 @@ PARAM_HINTS = {
     "order_type": "Required order type: BUY/SELL for market orders, or BUY_LIMIT/BUY_STOP/SELL_LIMIT/SELL_STOP for pending orders.",
     "price": "Entry price (required for pending).",
     "stop_loss": (
-        "Stop-loss price. Required for trade_place unless --require-sl-tp false."
+        "Stop-loss price. Required for trade_place unless --require-stop-loss false."
     ),
-    "take_profit": (
-        "Take-profit price. Required for trade_place unless --require-sl-tp false."
-    ),
+    "take_profit": "Take-profit price.",
     "stop_limit_price": "Limit price activated after a stop-limit order's trigger price.",
-    "require_sl_tp": "Require both stop_loss and take_profit for market and pending orders and fail if protection cannot be attached. Defaults to true.",
+    "require_stop_loss": "Refuse an order without a stop-loss price. Defaults to true.",
     "idempotency_key": (
         "Any text that you use for this live request only. A repeated request with the same key does not trade twice, "
         "but returns the first result again, for 24 hours. Previews ignore it."

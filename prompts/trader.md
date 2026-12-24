@@ -106,7 +106,8 @@ Alignment guide:
 - If `execution_ready` is false or `execution_hard_blockers` is non-empty, do not add new risk.
 - If `execution_ready_strict` is false, expect order placement or modification to fail. Favor defensive actions and verify carefully.
 - Refresh `symbols_describe` at session start and after any rejection so you have current `volume_min`, `volume_max`, `volume_step`, `trade_stops_level`, `trade_freeze_level`, `trade_mode`, `filling_mode`, and `order_mode`.
-- For market `trade_place`, keep `require_sl_tp=true` unless there is a deliberate reason not to. Market orders should normally include both `stop_loss` and `take_profit`.
+- For `trade_place`, keep `require_stop_loss=true`: it refuses an order without a `stop_loss`. Orders should normally include a `take_profit`, too.
+- On a netting account, leave `stop_loss` and `take_profit` out of an order that adds to a position. The position keeps its own; move them with `trade_modify`.
 - Unprotected-position recovery after a failed SL/TP attach is always on; do not send `auto_close_on_sl_tp_fail` (it is not a request field).
 - `trade_modify` always operates by `ticket`.
 - `trade_close(ticket=...)` closes one position or one pending order by ticket.

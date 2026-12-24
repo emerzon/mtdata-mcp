@@ -334,6 +334,12 @@ def test_default_toon_parse_errors_use_structured_stdout_envelope(
     ("command", "message", "argv", "remediation_fragment"),
     [
         (
+            "trade_place",
+            "unrecognized arguments: --require-sl-tp false",
+            ["mtdata-cli", "trade_place", "EURUSD", "--require-sl-tp", "false"],
+            "now called --require-stop-loss",
+        ),
+        (
             "patterns_detect",
             "unrecognized arguments: --limit 100",
             ["mtdata-cli", "patterns_detect", "--limit", "100"],
@@ -2114,7 +2120,7 @@ class TestResolveParamKwargs:
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="trade_modify")
         assert "trade_place" not in kwargs["help"]
-        assert "require-sl-tp" not in kwargs["help"]
+        assert "require-stop-loss" not in kwargs["help"]
         assert "clear-stop-loss" in kwargs["help"]
 
     def test_asset_performance_universe_help_is_not_symbol_scan(self):
@@ -2563,8 +2569,8 @@ class TestResolveParamKwargs:
             None,
             cmd_name="trade_place",
         )
-        require_sl_tp_kwargs, _ = _resolve_param_kwargs(
-            {"name": "require_sl_tp", "type": bool, "required": False, "default": True},
+        require_stop_loss_kwargs, _ = _resolve_param_kwargs(
+            {"name": "require_stop_loss", "type": bool, "required": False, "default": True},
             None,
             cmd_name="trade_place",
         )
@@ -2595,12 +2601,11 @@ class TestResolveParamKwargs:
         )
 
         assert "without sending it to the broker" in place_dry_run_kwargs["help"]
-        assert "require_sl_tp parameter" != require_sl_tp_kwargs["help"]
-        assert "stop_loss and take_profit" in require_sl_tp_kwargs["help"]
+        assert "without a stop-loss" in require_stop_loss_kwargs["help"]
         assert "whole account" in close_all_kwargs["help"]
         assert "never cancels pending orders" in close_target_kwargs["help"]
         assert close_dry_run_kwargs["default"] is True
-        assert "dedupe key" in modify_key_kwargs["help"]
+        assert "does not trade twice" in modify_key_kwargs["help"]
 
     def test_screener_filters_help_is_command_specific(self):
         param = {

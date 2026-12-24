@@ -1,0 +1,130 @@
+"""Orders on netting accounts, where a symbol has one position with one stop and one target.
+
+MetaTrader gives such a position the levels of the latest order, and takes them away if that order has none.
+"""
+
+import pytest
+
+from tests.trading._broker import BUY, SELL, Broker, codes, place, preview
+
+HELD = ("BUY", 0.5, 1.095, 1.11)
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.open(BUY, 0.5, sl=1.095, tp=1.11)
+    return broker
+
+
+def test_an_order_that_adds_to_a_position_keeps_its_levels(broker):
+    """The order went out without levels, so the whole position lost its stop, and nobody was told."""
+    shown = preview()
+    assert (shown["preview_ok"], shown["position_effect"]) == (True, "increases")
+    assert (shown["stop_loss"], shown["take_profit"]) == (1.095, 1.11)
+    answer = place()
+    assert (broker.sent[0]["sl"], broker.sent[0]["tp"]) == (1.095, 1.11)
+    assert broker.book == [("BUY", 0.6, 1.095, 1.11)]
+    assert (answer["success"], answer["protection_status"], answer["position_volume"]) == (True, "protected", 0.6)
+    for told in (shown, answer):
+        assert "position_levels_kept" in codes(told)
+
+
+def test_own_levels_for_a_part_of_a_position_are_refused(broker):
+    """The preview said yes and the live order no."""
+    for answer in (preview(stop_loss=1.09, take_profit=1.12), place(stop_loss=1.09, take_profit=1.12)):
+        assert answer["error_code"] == "netting_position_protection_conflict"
+        assert "Leave stop_loss and take_profit out" in answer["remediation"]
+        assert "trade_modify --ticket 1001" in answer["remediation"]
+    assert broker.book == [HELD]
+
+
+def test_a_position_without_a_stop_gets_one_before_it_grows(broker):
+    broker._change(1001, sl=0.0)
+    for answer in (preview(), place()):
+        assert answer["error_code"] == "position_without_stop_loss"
+        assert "trade_modify --ticket 1001 --stop-loss" in answer["remediation"]
+    assert place(require_stop_loss=False)["success"] is True
+    assert broker.book == [("BUY", 0.6, 0.0, 1.11)]
+
+
+@pytest.mark.parametrize("volume, left", [(0.2, [("BUY", 0.3, 1.095, 1.11)]), (0.5, [])])
+def test_an_order_that_only_reduces_needs_no_stop(broker, volume, left):
+    shown, answer = preview(order_type="SELL", volume=volume), place(order_type="SELL", volume=volume)
+    assert (shown["preview_ok"], answer["success"], answer["position_effect"]) == (True, True, "reduces")
+    assert broker.book == left and "margin_required" not in shown
+
+
+def test_a_used_up_margin_does_not_stop_an_order_that_reduces(monkeypatch):
+    broker = Broker(netting=True, equity=600.0).add().install(monkeypatch)
+    broker.open(BUY, 0.5, sl=1.095)
+    for answer in (preview(order_type="SELL", volume=0.5), place(order_type="SELL", volume=0.5)):
+        assert answer["success"] is True, answer
+    assert not broker.book
+    broker.open(BUY, 0.5, sl=1.095)
+    assert place()["error_code"] == "trade_blocked_account_state"
+
+
+def test_a_position_that_turns_round_needs_levels_of_its_own(broker):
+    turn = {"order_type": "SELL", "volume": 0.8}
+    assert place(**turn)["error_code"] == preview(**turn)["error_code"] == "missing_stop_loss"
+    answer = place(**turn, stop_loss=1.105, take_profit=1.09)
+    assert (answer["success"], answer["protection_status"], answer["position_volume"]) == (True, "protected", 0.3)
+    assert broker.book == [("SELL", 0.3, 1.105, 1.09)] and len(broker.sent) == 1
+
+
+def test_a_position_can_turn_round_without_a_stop_if_that_is_wanted(broker):
+    answer = place(order_type="SELL", volume=0.8, require_stop_loss=False)
+    assert answer["success"] is True and "no_stop_loss" in codes(answer)
+    assert broker.book == [("SELL", 0.3, 0.0, 0.0)]
+
+
+@pytest.mark.parametrize("levels, words", [
+    ({"stop_loss": 1.1, "take_profit": 1.13}, "the whole position gets the stop loss 1.1 and target 1.13 of this order"),
+    ({"require_stop_loss": False}, "the position loses them, because this order has none"),
+])
+def test_a_pending_order_says_what_its_fill_does_to_the_position(broker, levels, words):
+    order = {"order_type": "BUY_STOP", "price": 1.12, **levels}
+    for answer in (preview(**order), place(**order)):
+        (warning,) = [row["message"] for row in answer["warnings"] if row["code"] == "position_levels_replaced"]
+        assert "stop loss 1.095 and target 1.11" in warning and words in warning
+
+
+def test_a_pending_order_that_reduces_leaves_the_levels_alone(broker):
+    answer = preview(order_type="SELL_LIMIT", price=1.105, volume=0.2, stop_loss=1.12)
+    assert "position_levels_replaced" not in codes(answer)
+
+
+def test_levels_that_get_lost_are_set_again(broker):
+    broker.takes_levels = False
+    assert place()["protection_status"] == "protected"
+    assert broker.book == [("BUY", 0.6, 1.095, 1.11)] and len(broker.sent) == 2
+
+
+def test_a_position_is_not_closed_because_an_addition_cost_its_stop(broker):
+    broker.takes_levels = False
+    broker.replies = [broker.execute, broker.TRADE_RETCODE_INVALID_STOPS]
+    answer = place()
+    assert (answer["success"], answer["error_code"]) == (False, "position_levels_lost")
+    assert "trade_modify --ticket 1001 --stop-loss 1.095 --take-profit 1.11" in answer["remediation"]
+    assert broker.book == [("BUY", 0.6, 0.0, 0.0)]
+
+
+def test_a_position_that_turned_round_without_its_stop_is_closed_as_a_whole(broker):
+    broker.takes_levels = False
+    broker.replies = [broker.execute, broker.TRADE_RETCODE_INVALID_STOPS]
+    answer = place(order_type="SELL", volume=0.8, stop_loss=1.105)
+    assert answer["protection_status"] == "auto_closed_after_sl_tp_fail" and not broker.book
+
+
+def test_a_partial_fill_names_the_position_as_it_is_now(broker):
+    broker.replies = [lambda request: broker.execute(request, volume=0.04, retcode=broker.TRADE_RETCODE_DONE_PARTIAL)]
+    answer = place()
+    assert answer["protection_status"] == "protected" and "The position now has 0.54 lots" in answer["error"]
+
+
+def test_a_short_position_works_the_same_way(monkeypatch):
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.open(SELL, 0.5, sl=1.105, tp=1.09)
+    assert place(order_type="SELL")["position_volume"] == 0.6
+    assert place(order_type="BUY", volume=0.6)["position_effect"] == "reduces" and not broker.book

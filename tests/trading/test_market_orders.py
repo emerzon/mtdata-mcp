@@ -1,0 +1,225 @@
+"""Market orders of trade_place, from the request that reaches the broker to what the answer says about the fill."""
+
+import pytest
+
+from tests.core._terminal import json_answer, text_answer
+from tests.trading._broker import BUY, SELL, Broker, codes, place, preview
+
+LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
+FOR_SELL = {"order_type": "SELL", "stop_loss": 1.105, "take_profit": 1.09}
+
+
+@pytest.mark.parametrize("order, side, price", [(LEVELS, BUY, 1.1001), (FOR_SELL, SELL, 1.1)])
+def test_a_market_order_goes_out_with_its_levels(broker, order, side, price):
+    answer = place(**order)
+    (request,) = broker.sent
+    assert (request["type"], request["price"], request["sl"], request["tp"]) == (
+        side, price, order["stop_loss"], order["take_profit"],
+    )
+    assert (answer["success"], answer["filled_volume"]) == (True, 0.1)
+    assert (answer["price"], answer["position_ticket"]) == (price, 1001)
+    assert answer["protection_status"] == "protected"
+
+
+@pytest.mark.parametrize("wrong, code, word", [
+    ({"stop_loss": 1.1}, "invalid_stop_loss", "below the bid 1.1"),
+    ({"stop_loss": 1.2}, "invalid_stop_loss", "below the bid 1.1"),
+    ({"take_profit": 1.09}, "invalid_take_profit", "above the entry price 1.1001"),
+    ({**FOR_SELL, "stop_loss": 1.09}, "invalid_stop_loss", "above the ask 1.1001"),
+    ({**FOR_SELL, "take_profit": 1.2}, "invalid_take_profit", "below the entry price 1.1"),
+    ({"volume": 0.001}, "invalid_volume", "0.01"),
+    ({"price": 1.1}, "price_not_allowed", "BUY_LIMIT"),
+    ({"expiration": "2 hours"}, "expiration_not_allowed", "Only pending orders expire"),
+    ({"stop_limit_price": 1.1}, "stop_limit_price_not_allowed", "BUY_STOP_LIMIT"),
+    ({"symbol": "NOPE"}, "symbol_not_found", "NOPE"),
+])
+def test_a_wrong_order_is_refused_with_a_code_of_its_own(broker, wrong, code, word):
+    """All of these answered trade_place_error, so a program could not tell a wrong request from a passing problem."""
+    for answer in (place(**{**LEVELS, **wrong}), preview(**{**LEVELS, **wrong})):
+        assert (answer["success"], answer["error_code"]) == (False, code)
+        assert word in answer["error"] and code in answer["blockers"]
+    assert not broker.sent
+
+
+def test_a_symbol_without_decimals_can_be_traded(monkeypatch):
+    broker = Broker().add("JP225", price=40_000.0, digits=0, point=1.0, trade_contract_size=1.0).install(monkeypatch)
+    assert preview(symbol="JP225", stop_loss=39_500, take_profit=41_000)["sl_distance_points"] == 510
+    answer = place(symbol="JP225", stop_loss=39_500.4, take_profit=41_000)
+    assert (answer["success"], codes(answer)[0]) == (True, "price_rounded")
+    assert broker.book == [("BUY", 0.1, 39_500.0, 41_000.0)]
+
+
+def test_a_target_between_bid_and_ask_is_refused(broker):
+    """Its price was reached as soon as it was set, and the trade closed with a loss."""
+    broker.quote(1.1, 1.101)
+    for answer in (preview(stop_loss=1.095, take_profit=1.1005), place(stop_loss=1.095, take_profit=1.1005)):
+        assert answer["error_code"] == "invalid_take_profit" and "with a loss" in answer["error"]
+
+
+def test_the_freeze_level_does_not_stop_new_orders(monkeypatch):
+    """It is about changing orders that exist. For new ones only trade_stops_level counts."""
+    broker = Broker().add(trade_freeze_level=1000, trade_stops_level=50).install(monkeypatch)
+    assert place(stop_loss=1.099, take_profit=1.11)["success"] is True
+    answer = place(stop_loss=1.0997)
+    assert "at least 50 points" in answer["error"] and "The nearest price is 1.0995" in answer["error"]
+    assert len(broker.sent) == 1
+
+
+def test_a_stop_typed_as_a_distance_is_no_protection(broker):
+    """SELL EURUSD with stop_loss=50 was sent and called protected. The loss there would be 489,000 USD."""
+    order = {"order_type": "SELL", "stop_loss": 50, "take_profit": 0.5}
+    for answer in (preview(**order), place(**order)):
+        assert answer["error_code"] == "stop_loss_exceeds_equity" and "489,000" in answer["error"]
+    assert not broker.sent
+
+
+def test_an_order_needs_a_stop_but_no_target(broker):
+    """A stop without a target was refused as unprotected, and the only way around also switched off the stop."""
+    for answer in (preview(stop_loss=1.095), place(stop_loss=1.095)):
+        assert answer["success"] is True and "no_take_profit" in codes(answer)
+    assert answer["protection_status"] == "protected"
+    for answer in (preview(), place()):
+        assert answer["error_code"] == "missing_stop_loss" and "require_stop_loss=false" in answer["remediation"]
+    assert len(broker.sent) == 1
+    without = place(require_stop_loss=False)
+    assert without["success"] is True and "no_stop_loss" in codes(without)
+
+
+def test_the_old_switch_is_refused_with_the_name_of_the_new_one():
+    with pytest.raises(ValueError, match="require_sl_tp is now called require_stop_loss"):
+        place(require_sl_tp=False)
+
+
+def test_prices_are_rounded_to_the_steps_of_the_symbol_and_the_answer_says_so(monkeypatch):
+    """The preview showed the prices as typed, and nobody was told that others were sent."""
+    broker = Broker().add(
+        "US500", price=7300.0, spread=2, digits=2, point=0.25, trade_tick_size=0.25, trade_contract_size=1.0,
+    ).install(monkeypatch)
+    order = {"symbol": "US500", "stop_loss": 7250.13, "take_profit": 7400.0}
+    shown, done = preview(**order), place(**order)
+    assert (shown["stop_loss"], broker.sent[0]["sl"]) == (7250.25, 7250.25)
+    for answer in (shown, done):
+        assert codes(answer)[0] == "price_rounded" and "7250.13 is sent as 7250.25" in answer["warnings"][0]["message"]
+
+
+def test_a_partial_fill_says_what_to_do(broker):
+    """The answer was only success=false, and an agent sent the full volume again."""
+    broker.replies = [lambda request: broker.execute(request, volume=0.04, retcode=broker.TRADE_RETCODE_DONE_PARTIAL)]
+    text = text_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, **LEVELS)
+    for part in (
+        "error_code: partially_filled", "Only 0.04 of 0.1 lots were filled", "ticket 1001",
+        "Do not send the full volume again",
+        "filled_volume: 0.04", "remaining_volume: 0.06", "protection_status: protected",
+    ):
+        assert part in text, part
+
+
+def test_an_order_that_waits_for_its_fill_is_no_failure_without_a_word(broker):
+    broker.replies = [broker.TRADE_RETCODE_PLACED]
+    answer = place(**LEVELS)
+    assert (answer["success"], answer["error_code"], answer["filled_volume"]) == (False, "order_queued", 0)
+    assert "trade_get_open" in answer["error"] and "position_ticket" not in answer
+
+
+@pytest.mark.parametrize("name, code, retryable", [
+    ("NO_MONEY", "not_enough_money", False), ("MARKET_CLOSED", "market_closed", False),
+    ("CLIENT_DISABLES_AT", "autotrading_disabled", False), ("TOO_MANY_REQUESTS", "too_many_requests", True),
+    ("INVALID_STOPS", "invalid_stops", False), ("REJECT", "request_rejected", False),
+])
+def test_a_refusal_by_the_broker_has_a_reason_and_a_remedy(broker, name, code, retryable):
+    """Twelve different codes read 'Failed to send order', next to a warning about the trade that was submitted."""
+    broker.replies = [getattr(broker, f"TRADE_RETCODE_{name}")]
+    answer = place(**LEVELS)
+    assert (answer["error_code"], answer["retryable"]) == (code, retryable)
+    assert answer["error"].startswith("The broker refused the order: ") and answer["remediation"]
+    assert (answer["order_sent"], answer["order_accepted"]) == (True, False)
+    assert "guardrails_not_configured" not in codes(answer)
+
+
+def test_the_first_request_uses_a_fill_mode_that_the_symbol_allows(monkeypatch):
+    for allowed, mode in ((1, 0), (2, 1), (3, 1), (0, 1)):
+        broker = Broker().add(filling_mode=allowed).install(monkeypatch)
+        broker.strict = bool(allowed)
+        assert place(**LEVELS)["success"] is True
+        assert [request["type_filling"] for request in broker.sent] == [mode]
+
+
+def test_the_price_of_a_fill_comes_from_the_deal_if_the_reply_has_none(broker):
+    """Some live accounts answer with a price of zero, and the answer had no price at all."""
+    def without_price(request):
+        reply = broker.execute(request)
+        reply.price = 0.0
+        return reply
+
+    broker.replies = [without_price]
+    answer = place(**LEVELS)
+    assert (answer["price"], answer["price_source"]) == (1.1001, "deal")
+
+
+def requoted(broker, points):
+    def reply(_request):
+        bid = broker.symbols["EURUSD"].price + points * 1e-5
+        broker.quote(bid, bid + 1e-4)
+        return broker.TRADE_RETCODE_REQUOTE
+    return reply
+
+
+def test_the_price_is_read_after_the_pause_and_not_before(broker):
+    moments = []
+    broker.on_send = lambda request: moments.append((broker.now, request["price"]))
+    broker.replies = [requoted(broker, 5)]
+    place(**LEVELS)
+    assert moments[1][0] - moments[0][0] == pytest.approx(0.15, abs=1e-3) and moments[1][1] == pytest.approx(1.10015)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_symbol_outside_market_watch_waits_for_its_first_quote(monkeypatch, dry_run):
+    """The first order failed, and the preview blamed the stop because bid and ask were still zero."""
+    broker = Broker().add(visible=False).install(monkeypatch)
+    broker.first_quote_after = 0.3
+    answer = place(**LEVELS, dry_run=dry_run)
+    assert answer["success"] is True, answer
+    assert broker.symbols["EURUSD"].visible is not dry_run
+
+
+def test_a_symbol_that_cannot_be_switched_on_is_refused(broker, monkeypatch):
+    broker.symbols["EURUSD"].visible = False
+    monkeypatch.setattr(broker, "symbol_select", lambda *_args: False)
+    assert place(**LEVELS)["error_code"] == "symbol_unavailable" and not broker.sent
+
+
+def test_an_old_quote_stops_a_market_order_after_a_minute(monkeypatch):
+    for seconds, sent in ((45, 1), (75, 0)):
+        broker = Broker().add(every=1000.0).install(monkeypatch)
+        broker.now = broker.now // 1000 * 1000 + seconds
+        answer = place(**LEVELS)
+        assert len(broker.sent) == sent, answer
+    assert answer["error_code"] == "quote_stale" and "s old. Orders need one of the last 60 s" in answer["error"]
+
+
+def test_a_closed_market_is_named(monkeypatch):
+    broker = Broker("2026-12-19 12:00").add(last_quote="2026-12-18 21:59").install(monkeypatch)
+    for answer in (preview(**LEVELS), place(**LEVELS)):
+        assert answer["error_code"] == "market_closed_weekend"
+        assert "2026-12-20T22:00:00Z" in answer["error"]
+    assert not broker.sent
+
+
+def test_what_an_order_leaves_of_the_margin_is_a_warning(monkeypatch):
+    """8.5 lots went out without a word, and after the fill mtdata itself called the margin critical."""
+    Broker().add().install(monkeypatch)
+    shown = preview(volume=8.5, **LEVELS)
+    assert shown["preview_ok"] is True and shown["margin_level_after_pct"] == pytest.approx(106.9)
+    assert codes(shown) == ["high_risk", "margin_critical_after"]
+    assert codes(preview(**LEVELS)) == []
+
+
+def test_too_large_an_order_is_refused_with_the_volume_that_fits(broker):
+    for answer in (preview(volume=10, **LEVELS), place(volume=10, **LEVELS)):
+        assert (answer["error_code"], answer["remediation"]) == ("margin_insufficient", "The free margin covers 9.09 lots.")
+    assert place(volume=9.09, **LEVELS)["success"] is True
+
+
+def test_an_answer_shows_the_same_in_json(broker):
+    answer = json_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, **LEVELS)
+    assert (answer["price"], answer["sl_tp_result"]["status"]) == (1.1001, "applied")

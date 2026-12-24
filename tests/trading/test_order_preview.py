@@ -1,0 +1,84 @@
+"""What the preview of an order says: the decision first, then the order and what it can cost."""
+
+import numpy as np
+import pytest
+
+from tests.core._terminal import json_answer, text_answer
+from tests.trading._broker import BUY, Broker, preview
+
+ORDER = {"symbol": "EURUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1.095, "take_profit": 1.11}
+
+
+def test_a_healthy_preview_is_short_and_says_each_thing_once(broker):
+    """It had 54 lines, and said six times that nothing was sent."""
+    lines = text_answer("trade_place", **ORDER).splitlines()
+    assert lines[:5] == ["success: true", "preview_ok: true", "dry_run: true", "would_send_order: false", "blockers[0]:"]
+    assert lines[5].startswith("message:") and "broker has not seen this order" in lines[5]
+    assert len(lines) <= 30, lines
+    text = "\n".join(lines)
+    for shown in ("bid: 1.1", "ask: 1.1001", "spread_pips: 1", "sl_distance_pips: 51", "risk_currency: 51", "risk_pct_of_equity: 0.51",
+                  "reward_currency: 99", "margin_required: 110.01", "guardrails_enabled: false"):
+        assert shown in text, shown
+    for gone in ("units", "quote_context", "account_state", "comment", "actionability", "validation", "checks_performed"):
+        assert gone not in text, gone
+
+
+def test_the_full_preview_adds_quote_account_and_limits(broker):
+    answer = json_answer("trade_place", **ORDER, detail="full")
+    assert answer["account_state"]["margin_stress"]["status"] == "healthy"
+    assert answer["quote_context"]["usable_for_live_trading"] is True
+    assert (answer["deviation"], answer["magic"]) == (20, 234000)
+    assert answer["applied_comment"] == "mtdata order"
+
+
+def test_a_blocked_preview_leaves_out_what_only_matters_for_an_order(broker):
+    broker.margin = 9_500.0
+    answer = json_answer("trade_place", **{**ORDER, "stop_loss": 1.2})
+    assert (answer["success"], answer["preview_ok"]) == (False, False)
+    assert answer["blockers"] == ["critical_margin_stress", "invalid_stop_loss"]
+    assert "margin level is 105.26%" in answer["error"] and "below the bid 1.1" in answer["error"]
+    assert not {"candidate_risk", "margin_required", "sl_distance_pips", "message"} & answer.keys()
+
+
+def bars_with_spread(broker, points):
+    broker.add_bars("EURUSD", 1, [broker.now - 60 * minute for minute in range(1, 1500)])
+    broker.bars["EURUSD", 1]["spread"] = np.where(np.arange(1499) % 3, points, 0)
+
+
+@pytest.mark.parametrize("spread, usual, warned", [(46, 1, True), (46, 12, False), (8, 0, False), (10, 1, True)])
+def test_a_spread_far_above_the_usual_one_is_named(monkeypatch, spread, usual, warned):
+    """In the hour after the daily break an order costs many times as much as at other times."""
+    broker = Broker().add(spread=spread).install(monkeypatch)
+    bars_with_spread(broker, usual)
+    warnings = preview(volume=1.0, stop_loss=1.095, take_profit=1.11).get("warnings", ())
+    messages = [row["message"] for row in warnings if row["code"] == "wide_spread"]
+    assert bool(messages) is warned
+    if spread == 46 and warned:
+        assert "The spread is 46 points, usually it is 1. This order costs about 45.00 more" in messages[0]
+
+
+def test_without_bars_there_is_no_comparison(broker):
+    assert "warnings" not in preview(stop_loss=1.095, take_profit=1.11)
+
+
+def test_limits_that_would_only_count_on_a_real_account_block_the_preview(broker, limits):
+    limits(MAX_VOLUME="0.05", GUARDRAILS_IGNORE_ON_DEMO="true")
+    answer = preview(stop_loss=1.095)
+    assert answer["blockers"] == ["guardrails_would_block_live"] and "0.05" in answer["error"]
+    broker.demo = False
+    answer = preview(stop_loss=1.095)
+    assert answer["guardrail_blocked"] is True and answer["error_code"] == "trade_guardrail_blocked"
+
+
+def test_a_preview_names_the_position_that_it_would_change(monkeypatch):
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.open(BUY, 0.5, sl=1.095)
+    text = text_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY")
+    assert "position_effect: increases" in text and "position_volume_after: 0.6" in text
+
+
+def test_a_trade_idea_understands_the_answer(broker):
+    from mtdata.core.trading.ideas import _preview_eligible
+
+    assert _preview_eligible(preview(stop_loss=1.095)) is True
+    assert _preview_eligible(preview()) is False

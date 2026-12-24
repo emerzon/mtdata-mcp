@@ -132,7 +132,9 @@ class _Key:
             what = ", ".join(f"{name} was {old} and is now {new}" for name, (old, new) in changed.items())
             return {
                 "success": False,
-                "error": f"This idempotency_key was already used for a different trade request: {what}. Nothing was sent. {story}",
+                "error": (
+                    f"This idempotency_key was already used for a different trade request: {what}. Nothing was sent. {story}"
+                ),
                 "error_code": "idempotency_key_conflict",
                 "remediation": "Use a new idempotency_key only if you want this order in addition to the first one.",
             }

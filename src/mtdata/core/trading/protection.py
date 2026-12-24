@@ -1,0 +1,221 @@
+"""Stop loss and target of a position that has just been opened."""
+
+from __future__ import annotations
+
+import logging
+import math
+import time as _stdlib_time
+from typing import Any, Dict, Optional
+
+from ...utils.mt5_enums import deal_entry_action, trade_direction
+from . import validation
+from .gateway import send_order_once
+from .outcome import recent_deals
+from .positions import _resolve_fill_identity
+from .refusals import refusal_reason
+
+logger = logging.getLogger(__name__)
+
+# The terminal's lists follow the broker with a delay: wait this long for a new position, and for changed levels.
+_POSITION_WAITS = (0.0, 0.15, 0.3, 0.6, 1.2, 2.4)
+_LEVEL_WAITS = (0.0, 0.1, 0.3, 0.6, 1.0)
+_EXIT_REASONS = {4: "its stop loss", 5: "its target", 6: "a stop-out of the account"}  # DEAL_REASON_SL, _TP and _SO
+
+
+def find_fill(
+    mt5: Any, *, order: Optional[int], deal: Optional[int], symbol: str, side: str, volume: float, magic: Optional[int],
+    since: float, netting_volume: Optional[float] = None,
+) -> tuple[Any, Optional[int], Dict[str, Any]]:
+    """Find the position of a fill, with its ticket and how it was identified."""
+    if netting_volume is not None:
+        return _netting_position(mt5, symbol, side, netting_volume)
+    if order is None and deal is None:
+        return None, None, {"matched": False, "rejected_reason": "missing_execution_identity"}
+    try:
+        position_id = _position_id(mt5, order=order, deal=deal, symbol=symbol, side=side, since=since)
+    except ValueError as exc:
+        return None, None, {"matched": False, "rejected_reason": str(exc)}
+    # MT5 normally uses the opening order number as position identifier. A deal
+    # number can only match an explicit deal field, never a position ticket.
+    position, ticket, how = _resolve_fill_identity(
+        mt5, position_id=position_id, order=order, deal=deal, symbol=symbol, side=side, volume=volume, magic=magic,
+    )
+    return position, ticket, {**how, "matched": position is not None and ticket is not None}
+
+
+def _netting_position(mt5: Any, symbol: str, side: str, volume: float) -> tuple[Any, Optional[int], Dict[str, Any]]:
+    """Symbol and side identify the position, because a netting account has only one per symbol.
+
+    A list that still shows another volume is from before the fill.
+    """
+    for row in mt5.positions_get(symbol=symbol) or ():
+        if (
+            getattr(row, "symbol", None) == symbol
+            and validation._resolve_position_side(row, mt5) == side
+            and math.isclose(validation._safe_float_attr(row, "volume"), volume, abs_tol=1e-8)
+        ):
+            ticket = validation._safe_int_ticket(row.ticket)
+            return row, ticket, {"method": "netting_position", "position_volume": volume, "matched": ticket is not None}
+    return None, None, {"method": "netting_position", "matched": False}
+
+
+def _position_id(
+    mt5: Any, *, order: Optional[int], deal: Optional[int], symbol: str, side: str, since: float,
+) -> Optional[int]:
+    """Return the originating position ID, or reject conflicting execution evidence."""
+    position_ids: set[int] = set()
+    for row in recent_deals(mt5, since):
+        row_order = validation._safe_int_ticket(getattr(row, "order", None))
+        if validation._safe_int_ticket(getattr(row, "ticket", None)) != deal if deal is not None else row_order != order:
+            continue
+        if (
+            (order is not None and hasattr(row, "order") and row_order != order)
+            or getattr(row, "symbol", symbol) != symbol
+            or (hasattr(row, "entry") and deal_entry_action(row.entry) != "open")
+            or (hasattr(row, "type") and trade_direction(row.type) != side)
+        ):
+            raise ValueError("conflicting_fill_history")
+        for field in ("position_id", "position"):
+            raw = getattr(row, field, None)
+            if raw is not None:
+                position_id = validation._safe_int_ticket(raw)
+                if position_id is None:
+                    raise ValueError("invalid_fill_position_id")
+                position_ids.add(position_id)
+    if len(position_ids) > 1:
+        raise ValueError("conflicting_fill_position_ids")
+    return next(iter(position_ids), None)
+
+
+def protect_fill(
+    mt5: Any, *, symbol: str, stop_loss: Optional[float], take_profit: Optional[float], symbol_info: Any,
+    order: Optional[int], deal: Optional[int], since: float, **fill: Any,
+) -> Dict[str, Any]:
+    """Make sure that a new position has the levels of its order.
+
+    Brokers normally set them with the fill. If they are missing, they are set in a request of their own. The status is
+    applied, failed, unverified, or closed if the position has already ended.
+    """
+    wanted = {name: level for name, level in (("sl", stop_loss), ("tp", take_profit)) if level is not None}
+    result: Dict[str, Any] = {"status": "unverified", "requested": wanted}
+    out: Dict[str, Any] = {"position_ticket": None, "sl_tp_result": result}
+    position, how = None, {}
+    for attempt, wait in enumerate(_POSITION_WAITS, 1):
+        if wait:
+            _stdlib_time.sleep(wait)
+        position, out["position_ticket"], how = find_fill(mt5, order=order, deal=deal, symbol=symbol, since=since, **fill)
+        out["position_ticket_resolution"] = {**how, "attempts": attempt}
+        if position is not None or how.get("rejected_reason"):
+            break
+        if _note_exit(mt5, out, order, deal, since):
+            return out
+    if position is None:
+        result["error"] = "The position of this order could not be found, so its levels are not verified."
+        return _finish(out)
+    ticket = out["position_ticket"]
+    if _compare(result, position, symbol_info):
+        return _finish(out)
+
+    current = dict(zip(("sl", "tp"), validation._position_protection_levels(position)))
+    request = {
+        "action": mt5.TRADE_ACTION_SLTP, "symbol": symbol, "position": ticket,
+        **{name: float(wanted.get(name) or current[name] or 0.0) for name in ("sl", "tp")},
+    }
+    magic = validation._safe_int_magic(getattr(position, "magic", None))
+    if magic is not None:
+        request["magic"] = magic
+    reply, error = _set_levels(mt5, request, result)
+    retcode = getattr(reply, "retcode", None)
+    done = validation._trade_execution_status(mt5, retcode) == "complete" or retcode == validation._safe_int_attr(
+        mt5, "TRADE_RETCODE_NO_CHANGES", 10025,
+    )
+    if reply is not None and not done and not (
+        validation._ambiguous_trade_retcode(mt5, retcode) or validation._retcode_is_accepted(mt5, retcode)
+    ):
+        reason = refusal_reason(retcode, getattr(reply, "comment", None))
+        result.update(status="failed", error=f"The broker refused the levels: {reason}.")
+        return _finish(out)
+
+    # The broker has the request, or may have it. The levels decide, not the reply.
+    for wait in _LEVEL_WAITS:
+        if wait:
+            _stdlib_time.sleep(wait)
+        try:
+            position = validation._exact_ticket_row(mt5.positions_get(ticket=ticket), ticket)
+        except Exception as exc:
+            logger.warning("SL/TP verification failed for ticket %s: %s", ticket, exc)
+            position = None
+        if position is None:
+            if _note_exit(mt5, out, order, deal, since):
+                return out
+        elif _compare(result, position, symbol_info):
+            return _finish(out)
+    if position is None:
+        result.update(
+            status="unverified", verification_failed=True, error="The position could not be read after its levels were set.",
+        )
+    else:
+        said = "accepted the levels, but" if done else f"did not confirm the levels{f' ({error})' if error else ''}, and"
+        result.update(status="failed", error=f"The broker {said} the position does not show them.")
+    return _finish(out)
+
+
+def _set_levels(mt5: Any, request: Dict[str, Any], result: Dict[str, Any]) -> tuple[Any, Any]:
+    again = {
+        validation._safe_int_attr(mt5, "TRADE_RETCODE_REQUOTE", 10004),
+        validation._safe_int_attr(mt5, "TRADE_RETCODE_PRICE_CHANGED", 10020),
+    }
+    reply = error = None
+    for attempt in range(1, 6):
+        if attempt > 1:
+            _stdlib_time.sleep(0.35)
+        reply, error = send_order_once(mt5, request)
+        result.update(attempts=attempt, last_retcode=getattr(reply, "retcode", None))
+        if getattr(reply, "retcode", None) not in again:
+            break
+    return reply, error
+
+
+def _compare(result: Dict[str, Any], position: Any, symbol_info: Any) -> bool:
+    """Note the levels that the position has. A broker may adjust them a little, but must not leave one out."""
+    has = dict(zip(("sl", "tp"), validation._position_protection_levels(position)))
+    applied = {name: level for name, level in has.items() if level is not None}
+    result["applied"] = applied
+    if not result["requested"].keys() <= applied.keys():
+        return False
+    tolerance = validation._protection_level_tolerance(point=validation._safe_float_attr(symbol_info, "point") or 0.0)
+    adjusted = {
+        name: {"requested": level, "applied": applied[name]}
+        for name, level in result["requested"].items() if abs(level - applied[name]) > tolerance
+    }
+    result["status"] = "applied"
+    if adjusted:
+        result.update(broker_adjusted=True, adjustment=adjusted)
+    return True
+
+
+def _note_exit(mt5: Any, out: Dict[str, Any], order: Optional[int], deal: Optional[int], since: float) -> bool:
+    """A stop can be hit right after the fill. Then the position is gone, and nothing is wrong."""
+    for row in recent_deals(mt5, since):
+        if (
+            order is not None
+            and validation._safe_int_ticket(getattr(row, "position_id", None)) == order
+            and deal_entry_action(getattr(row, "entry", None)) in ("close", "close_by")
+            and (validation._safe_int_ticket(getattr(row, "ticket", None)) or 0) > (deal or 0)
+        ):
+            reason = _EXIT_REASONS.get(getattr(row, "reason", None), "another request")
+            out["sl_tp_result"]["status"] = "closed"
+            out["protection_status"] = "position_closed_already"
+            out["exit"] = {
+                "price": row.price, "deal": row.ticket, "profit": getattr(row, "profit", None), "reason": reason,
+            }
+            return True
+    return False
+
+
+def _finish(out: Dict[str, Any]) -> Dict[str, Any]:
+    out["sl_tp_result"] = {name: value for name, value in out["sl_tp_result"].items() if value not in (None, {})}
+    out["protection_status"] = {
+        "applied": "protected", "failed": "unprotected_position", "unverified": "protection_unverified",
+    }[out["sl_tp_result"]["status"]]
+    return out

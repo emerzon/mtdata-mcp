@@ -42,8 +42,7 @@ from mtdata.core.trading.time import (
 )
 from mtdata.core.trading.validation import (
     _DEFAULT_TICK_MAX_AGE_SECONDS,
-    _SUPPORTED_ORDER_TYPES,
-    _normalize_order_type_input,
+    _SUPPORTED_ORDER_TYPE_ORDER,
     _tick_age_seconds,
     _tick_clock_reference,
     _validate_tick_freshness,
@@ -206,9 +205,8 @@ class TestTickUtils:
 # ===================================================================
 
 class TestEdgeCases:
-
     def test_supported_order_types_are_canonical_trade_place_names(self):
-        assert _SUPPORTED_ORDER_TYPES == {
+        assert set(_SUPPORTED_ORDER_TYPE_ORDER) == {
             "BUY",
             "SELL",
             "BUY_LIMIT",
@@ -219,17 +217,10 @@ class TestEdgeCases:
             "SELL_STOP_LIMIT",
         }
 
+
     def test_gtc_tokens_all_uppercase(self):
         for token in _GTC_EXPIRATION_TOKENS:
             assert token == token.upper()
-
-    def test_normalize_order_type_with_double_underscores(self):
-        t, err = _normalize_order_type_input("BUY__LIMIT")
-        assert t == "BUY_LIMIT"
-
-    def test_normalize_order_type_with_dashes(self):
-        t, err = _normalize_order_type_input("sell-limit")
-        assert t == "SELL_LIMIT"
 
     def test_validate_volume_exactly_at_min(self):
         vol, err = _validate_volume(0.01, _sym(volume_min=0.01))

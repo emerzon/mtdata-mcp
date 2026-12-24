@@ -222,24 +222,31 @@ class TradePlaceRequest(BaseModel):
     detail: Literal["compact", "standard", "full"] = Field(
         default="compact",
         description=(
-            "Response detail level. Compact returns the lean dry-run preview; "
-            "standard adds local validation context; full keeps all "
-            "preview diagnostics."
+            "compact shows what decides the order. standard and full add the quote, the account and the limits "
+            "behind a preview."
         ),
     )
-    require_sl_tp: StrictTradeBool = Field(
+    require_stop_loss: StrictTradeBool = Field(
         default=True,
         description=(
-            "Require both stop_loss and take_profit for market and pending "
-            "orders and fail if protection cannot be attached. Filled market "
-            "orders that cannot attach protection always use the internal "
-            "unprotected-position recovery fail-safe. Accepts only true or false."
+            "Refuse an order without a stop_loss. Set it to false only for an order that really shall have none. "
+            "A position that is opened without the stop or target of its order is always closed again."
         ),
     )
     idempotency_key: Optional[str] = Field(
         default=None,
         description=IDEMPOTENCY_KEY_DESCRIPTION,
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _name_the_new_switch(cls, values: Any) -> Any:
+        if isinstance(values, dict) and "require_sl_tp" in values:
+            raise ValueError(
+                "require_sl_tp is now called require_stop_loss, and nothing was sent. It is true by default and demands "
+                "only a stop_loss. require_stop_loss=false places an order without one."
+            )
+        return values
 
     @field_validator("order_type", mode="before")
     @classmethod

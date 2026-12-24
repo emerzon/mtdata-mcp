@@ -6,7 +6,7 @@ from mtdata.shared.error_envelope import new_request_id
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from .._mcp_instance import mcp
-from . import time, validation
+from . import time
 from .account import (
     lookup_trade_ticket_history,
     trade_account_info,
@@ -26,7 +26,7 @@ from .ideas import trade_idea_compose
 from .orders import (
     _place_market_order,
     _place_pending_order,
-    build_trade_place_dry_run_preview,
+    plan_order,
 )
 from .positions import trade_get_open, trade_get_pending
 from .requests import TradeCloseRequest, TradeModifyRequest, TradePlaceRequest
@@ -49,13 +49,14 @@ def trade_place(request: TradePlaceRequest) -> dict:
     - BUY_LIMIT/BUY_STOP/SELL_LIMIT/SELL_STOP: pending (requires `price`).
     - BUY_STOP_LIMIT/SELL_STOP_LIMIT: pending; `price` is the trigger and
       `stop_limit_price` is the limit order price activated by that trigger.
-    - dry_run: validate routing and preview the order without sending it to MT5.
-      Use `detail="compact"|"standard"|"full"` to control preview depth.
-    - require_sl_tp: for market orders, require both SL and TP inputs before order
-      submission. Requested SL/TP levels are sent atomically with the order.
-      Defaults to True for safer automation behavior.
+    - The preview takes the same steps as the live order. It lists everything
+      that speaks against the order in `blockers`.
+    - Every order needs a stop_loss, unless you set require_stop_loss=false.
+      A take_profit is optional. Both are sent with the order.
     - If a filled market order is reported without the requested TP/SL
       protection, the tool always attempts to close it defensively.
+    - On netting accounts an order that adds to a position takes over its stop
+      and target. Leave stop_loss and take_profit out then.
     - Environment guardrails can block orders before MT5 submission based on
       configured symbol policies, volume caps, or wallet/account risk limits.
     - idempotency_key: any text that you use for this order only. If the answer
@@ -72,14 +73,10 @@ def trade_place(request: TradePlaceRequest) -> dict:
         )
         result = run_trade_place(
             resolved_request,
-            normalize_order_type_input=validation._normalize_order_type_input,
-            normalize_pending_expiration=time._normalize_pending_expiration,
-            prevalidate_trade_place_market_input=validation._prevalidate_trade_place_market_input,
+            plan_order=plan_order,
             place_market_order=_place_market_order,
             place_pending_order=_place_pending_order,
             close_positions=_close_positions,
-            safe_int_ticket=validation._safe_int_ticket,
-            build_dry_run_preview=build_trade_place_dry_run_preview,
             gateway=gateway,
             correlation_id=correlation_id,
         )

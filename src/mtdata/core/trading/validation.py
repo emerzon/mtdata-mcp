@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, Dict, Literal, Optional, Tuple, Union
+from typing import Any, Dict, Literal, Optional, Tuple, Union
 
 from ...shared.market_units import (
     snap_to_increment,
 )
 from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
-from ...utils.coercion import coerce_finite_float, coerce_scalar, exact_integer
+from ...utils.coercion import coerce_finite_float, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS
 from ...utils.mt5 import broker_now_epoch
-from ...utils.mt5_enums import deal_entry_action, symbol_filling_modes, trade_direction
+from ...utils.mt5_enums import (
+    deal_entry_action,
+    symbol_filling_modes,
+    symbol_trade_mode_name,
+    trade_direction,
+)
 from ...utils.quote import (
     positive_quote_value,
     tick_age_error,
@@ -22,10 +27,6 @@ from ...utils.quote import (
 )
 from .sizing import _floor_volume_steps
 
-if TYPE_CHECKING:
-    from .gateway import MT5TradingGateway
-
-MarketOrderTypeLiteral = Literal["BUY", "SELL"]
 OrderTypeLiteral = Literal[
     "BUY",
     "SELL",
@@ -37,10 +38,6 @@ OrderTypeLiteral = Literal[
     "SELL_STOP_LIMIT",
 ]
 
-MarketOrderTypeInput = MarketOrderTypeLiteral | str
-OrderTypeInput = OrderTypeLiteral | str
-
-_MARKET_ORDER_TYPES = frozenset({"BUY", "SELL"})
 _STOP_LIMIT_ORDER_TYPES = frozenset({"BUY_STOP_LIMIT", "SELL_STOP_LIMIT"})
 _PENDING_ORDER_TYPES = frozenset({
     "BUY_LIMIT",
@@ -60,7 +57,6 @@ _SUPPORTED_ORDER_TYPE_ORDER = (
     "SELL_STOP",
     "SELL_STOP_LIMIT",
 )
-_SUPPORTED_ORDER_TYPES = frozenset(_SUPPORTED_ORDER_TYPE_ORDER)
 
 
 def _protection_level_tolerance(*, point: float) -> float:
@@ -122,38 +118,6 @@ def _canonical_enum_token(text: str) -> str:
     while "__" in normalized:
         normalized = normalized.replace("__", "_")
     return normalized
-
-
-def _normalize_order_type_input(order_type: Any) -> Tuple[Optional[str], Optional[str]]:
-    """Normalize order_type inputs from MCP clients into canonical MT5 order names."""
-    if order_type is None:
-        return None, "order_type is required."
-
-    if isinstance(order_type, bool):
-        return None, f"Unsupported order_type '{order_type}'."
-    if isinstance(order_type, (int, float)):
-        return None, f"Unsupported order_type '{order_type}'. Use canonical string order types."
-
-    text = str(order_type).strip()
-    if not text:
-        return None, "order_type is required."
-
-    scalar = coerce_scalar(text)
-    if isinstance(scalar, (int, float)) and not isinstance(scalar, bool):
-        return None, f"Unsupported order_type '{order_type}'. Use canonical string order types."
-
-    normalized = _canonical_enum_token(text)
-    if normalized in _SUPPORTED_ORDER_TYPES:
-        return normalized, None
-
-    return (
-        None,
-        (
-            f"Unsupported order_type '{order_type}'. "
-            "Use BUY/SELL, BUY_LIMIT/BUY_STOP/BUY_STOP_LIMIT, or "
-            "SELL_LIMIT/SELL_STOP/SELL_STOP_LIMIT."
-        ),
-    )
 
 
 def _normalize_trade_side_filter(
@@ -296,6 +260,61 @@ def _validate_volume(volume: Union[int, float], symbol_info: Any) -> Tuple[Optio
             return None, f"volume must be <= {max_vol}"
 
     return vol, None
+
+
+_NEW_POSITIONS = {"FULL": "both", "LONGONLY": "long", "SHORTONLY": "short", "CLOSEONLY": "close_only", "DISABLED": "none"}
+_ORDER_MODE_FLAGS = {"LIMIT": 2, "STOP": 4, "STOP_LIMIT": 8}  # SYMBOL_ORDER_LIMIT and so on; 1 is a market order.
+
+
+def allowed_direction(mt5: Any, symbol_info: Any) -> Optional[str]:
+    """Which new positions the broker allows: both, long, short, close_only or none. None if it does not say."""
+    return _NEW_POSITIONS.get(symbol_trade_mode_name(mt5, getattr(symbol_info, "trade_mode", None)))
+
+
+def direction_problem(mt5: Any, symbol_info: Any, side: str) -> Optional[Tuple[str, str]]:
+    """Error code and reason if the broker allows no new position on this side."""
+    allowed, name = allowed_direction(mt5, symbol_info), getattr(symbol_info, "name", "this symbol")
+    if allowed in (None, "both") or allowed == {"BUY": "long", "SELL": "short"}[side]:
+        return None
+    return {
+        "none": ("symbol_trading_disabled", f"The broker has switched off trading in {name}."),
+        "close_only": ("symbol_close_only", f"Positions in {name} can only be closed at the moment, not opened."),
+        "long": ("symbol_long_only", f"The broker allows only BUY orders for {name}."),
+        "short": ("symbol_short_only", f"The broker allows only SELL orders for {name}."),
+    }[allowed]
+
+
+def allows_order_type(symbol_info: Any, order_type: str) -> bool:
+    allowed = _safe_int_attr(symbol_info, "order_mode", 0)
+    return not allowed or bool(allowed & _ORDER_MODE_FLAGS.get(order_type.partition("_")[2], 1))
+
+
+def volume_limit(symbol_info: Any) -> Optional[float]:
+    """The most lots in one direction, positions and pending orders together."""
+    return positive_quote_value(getattr(symbol_info, "volume_limit", None))
+
+
+def volume_room(mt5: Any, symbol_info: Any, side: str, positions: Any, orders: Any) -> Optional[float]:
+    """How many lots of this limit are left on one side. None if there is no limit."""
+    most = volume_limit(symbol_info)
+    if most is None:
+        return None
+    symbol = getattr(symbol_info, "name", None)
+    used = sum(
+        _safe_float_attr(row, "volume") for row in positions or ()
+        if getattr(row, "symbol", None) == symbol and _resolve_position_side(row, mt5) == side
+    ) + sum(
+        _safe_float_attr(row, "volume_current") for row in orders or ()
+        if getattr(row, "symbol", None) == symbol and _pending_order_side(getattr(row, "type", None), mt5) == side
+    )
+    return max(0.0, round(most - used, 8))
+
+
+def describe_volume_room(symbol_info: Any, room: float) -> str:
+    return (
+        f"The broker allows {volume_limit(symbol_info):g} lots of {symbol_info.name} in one direction, positions and "
+        f"pending orders together. {room:g} are left."
+    )
 
 
 def _validate_deviation(deviation: Union[int, float]) -> Tuple[Optional[int], Optional[str]]:
@@ -495,7 +514,7 @@ def _market_fill_observation(mt5: Any, result: Any, requested: float) -> Dict[st
         "execution_status": status,
         "requested_volume": requested,
         "filled_volume": volume,
-        "remaining_volume": max(0., requested - volume),
+        "remaining_volume": max(0., round(requested - volume, 8)),
         "volume": volume,
         "price": positive_quote_value(getattr(result, "price", None)) if volume else None,
     }
@@ -1135,101 +1154,6 @@ def snapshot_unavailable_error(
     return payload
 
 
-def _validate_basic_protection_levels(
-    *,
-    side: str,
-    stop_loss: Optional[float],
-    take_profit: Optional[float],
-    entry_price: Optional[float] = None,
-) -> Optional[Dict[str, Any]]:
-    """Validate protection geometry that does not require broker metadata."""
-    normalized: Dict[str, Optional[float]] = {}
-    for name, raw_value in (("stop_loss", stop_loss), ("take_profit", take_profit)):
-        if raw_value in (None, 0):
-            normalized[name] = None
-            continue
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError, OverflowError):
-            return {
-                "error": f"{name} must be a finite positive price.",
-                "error_code": "invalid_protection_levels",
-            }
-        if not math.isfinite(value) or value <= 0.0:
-            return {
-                "error": f"{name} must be a finite positive price.",
-                "error_code": "invalid_protection_levels",
-            }
-        normalized[name] = value
-
-    sl = normalized["stop_loss"]
-    tp = normalized["take_profit"]
-    side_norm = str(side or "").strip().upper()
-    if sl is not None and tp is not None and math.isclose(sl, tp, rel_tol=1e-12):
-        return {
-            "error": "stop_loss and take_profit must be different prices.",
-            "error_code": "invalid_protection_levels",
-            "stop_loss": sl,
-            "take_profit": tp,
-        }
-    if sl is not None and tp is not None:
-        if side_norm.startswith("BUY") and tp < sl:
-            return {
-                "error": "take_profit must be above stop_loss for BUY orders.",
-                "error_code": "invalid_protection_levels",
-                "stop_loss": sl,
-                "take_profit": tp,
-            }
-        if side_norm.startswith("SELL") and sl < tp:
-            return {
-                "error": "stop_loss must be above take_profit for SELL orders.",
-                "error_code": "invalid_protection_levels",
-                "stop_loss": sl,
-                "take_profit": tp,
-            }
-
-    if entry_price in (None, 0):
-        return None
-    try:
-        entry = float(entry_price)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(entry) or entry <= 0.0:
-        return None
-
-    if side_norm.startswith("BUY"):
-        if sl is not None and sl >= entry:
-            return {
-                "error": "stop_loss must be below entry for BUY orders.",
-                "error_code": "invalid_protection_levels",
-                "entry_price": entry,
-                "stop_loss": sl,
-            }
-        if tp is not None and tp <= entry:
-            return {
-                "error": "take_profit must be above entry for BUY orders.",
-                "error_code": "invalid_protection_levels",
-                "entry_price": entry,
-                "take_profit": tp,
-            }
-    elif side_norm.startswith("SELL"):
-        if sl is not None and sl <= entry:
-            return {
-                "error": "stop_loss must be above entry for SELL orders.",
-                "error_code": "invalid_protection_levels",
-                "entry_price": entry,
-                "stop_loss": sl,
-            }
-        if tp is not None and tp >= entry:
-            return {
-                "error": "take_profit must be below entry for SELL orders.",
-                "error_code": "invalid_protection_levels",
-                "entry_price": entry,
-                "take_profit": tp,
-            }
-    return None
-
-
 def _validate_trading_symbol(gateway: Any, symbol: Optional[str]) -> Optional[Dict[str, Any]]:
     _, error = _lookup_trading_symbol(gateway, symbol)
     return error
@@ -1265,44 +1189,6 @@ def _lookup_trading_symbol(
         ),
         "related_tools": ["symbols_list"],
     }
-
-
-def _prevalidate_trade_place_market_input(
-    symbol: str,
-    volume: Any,
-    gateway: Optional[MT5TradingGateway] = None,
-) -> Optional[Dict[str, Any]]:
-    """Validate symbol and volume before market-order SL/TP enforcement returns."""
-    from .gateway import create_trading_gateway, trading_connection_error
-
-    mt5 = create_trading_gateway(gateway=gateway)
-    connection_error = trading_connection_error(mt5)
-    if connection_error is not None:
-        return connection_error
-
-    def _prevalidate():
-        symbol_info = mt5.symbol_info(symbol)
-        if symbol_info is None:
-            return {"error": f"Symbol {symbol} not found"}
-
-        if not getattr(symbol_info, "visible", True):
-            if not mt5.symbol_select(symbol, True):
-                return {"error": f"Failed to select symbol {symbol}"}
-
-        _, volume_error = _validate_volume(volume, symbol_info)
-        if volume_error:
-            return {"error": volume_error}
-        return {"success": True}
-
-    result = _prevalidate()
-    if isinstance(result, dict):
-        err = result.get("error")
-        if isinstance(err, str):
-            if err.strip():
-                return result
-        elif err not in (None, False):
-            return result
-    return None
 
 
 def _parse_mt5_ticket(value: Any, *, name: str = "ticket") -> Optional[int]:

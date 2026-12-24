@@ -20,10 +20,10 @@ from mtdata.core.trading.gateway import (
 )
 from mtdata.core.trading.orders import (
     _TRADE_DECISION_LOCK,
-    _evaluate_live_trade_guardrails,
     _place_market_order,
     _place_pending_order,
 )
+from mtdata.core.trading.prepare import OrderPlan
 
 
 @pytest.fixture
@@ -148,88 +148,16 @@ def test_modify_pending_order_blocks_failed_position_snapshot(
     assert result["guardrail_rule"] == "snapshot_integrity"
 
 
-def test_trade_guardrails_block_failed_pending_order_snapshot(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.account_risk_limits.max_total_exposure_lots = 5.0
-    patch_gateway.orders_get = lambda *args, **kwargs: None
-    patch_gateway.last_error = lambda: (1, "snapshot unavailable")
-
-    result = _evaluate_live_trade_guardrails(
-        create_real_trading_gateway(
-            adapter=patch_gateway,
-            ensure_connection_impl=lambda: None,
-        ),
-        symbol="EURUSD",
-        volume=1.0,
-        stop_loss=1.09,
-        deviation=20,
-        side="BUY",
-        entry_price=1.1,
-        symbol_info=patch_gateway.symbol_info("EURUSD"),
-    )
-
-    assert result is not None
-    assert result["guardrail_blocked"] is True
-    assert result["error_code"] == "orders_snapshot_unavailable"
-    assert result["guardrail_rule"] == "snapshot_integrity"
-
-
-@pytest.mark.parametrize(
-    ("place_order", "kwargs"),
-    [
-        (_place_market_order, {"order_type": "BUY", "stop_loss": 1.09}),
-        (
-            _place_pending_order,
-            {"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 1.08},
-        ),
-    ],
-)
-def test_live_order_entry_points_block_wallet_risk_before_order_send(
-    restore_trade_guardrails,
-    patch_gateway,
-    place_order,
-    kwargs,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.ignore_on_demo = False
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 0.1
-    patch_gateway.order_send = MagicMock()
-    gateway = create_real_trading_gateway(
-        adapter=patch_gateway,
-        ensure_connection_impl=lambda: None,
-    )
-
-    result = place_order(
-        "EURUSD",
-        100.0,
-        gateway=gateway,
-        **kwargs,
-    )
-
-    assert result["guardrail_blocked"] is True
-    assert result["guardrail_rule"] == "wallet_risk"
-    patch_gateway.order_send.assert_not_called()
-
-
 def test_market_order_decision_is_serialized_across_threads():
     entered_decision = threading.Event()
 
-    def _symbol_context(*_args, **_kwargs):
+    def _checks(*_args, **_kwargs):
         entered_decision.set()
-        return None, {"error": "stop after lock assertion"}
+        return OrderPlan("EURUSD", "BUY", 0.6, problems=[{"error": "stop after lock assertion", "error_code": "stopped"}])
 
     with (
-        patch(
-            "mtdata.core.trading.orders._prepare_order_gateway",
-            return_value=(MagicMock(), None),
-        ),
-        patch(
-            "mtdata.core.trading.orders._prepare_order_symbol_context",
-            side_effect=_symbol_context,
-        ),
+        patch("mtdata.core.trading.orders._prepare_order_gateway", return_value=(MagicMock(), None)),
+        patch("mtdata.core.trading.orders.prepare_order", side_effect=_checks),
         ThreadPoolExecutor(max_workers=1) as executor,
     ):
         with _TRADE_DECISION_LOCK:

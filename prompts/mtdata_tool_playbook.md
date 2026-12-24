@@ -105,7 +105,9 @@ positions, as on a hedging account. On a netting account, same-symbol orders can
 merge into one net position and magic ownership is not a safe mutation
 boundary. If netting behavior is configured or observed, allow only one
 risk-adding profile to own a symbol; the account-wide supervisor may still
-protect or reduce the resulting net position.
+protect or reduce the resulting net position. An order that adds to a net position
+takes over its stop and target: leave `stop_loss` and `take_profit` out of it, and
+move them with `trade_modify`.
 
 Before every risk-increasing action: refresh account and exposure state, check
 market status and quote freshness, account for spread and slippage, size with
@@ -124,17 +126,20 @@ Example preview payload:
   "take_profit": 1.0900,
   "magic": 71001,
   "dry_run": true,
-  "require_sl_tp": true,
+  "require_stop_loss": true,
   "idempotency_key": "scalp-eurusd-20260710-001"
 }
 ```
 
 Filled market orders that cannot attach SL/TP always use the internal
 unprotected-position recovery fail-safe; do not send
-`auto_close_on_sl_tp_fail` (`extra="forbid"` rejects it). Do not reuse an
-idempotency key for a different payload. The key is a durable SQLite dedupe
-shared across processes and restarts (configurable TTL), not broker-side
-idempotency.
+`auto_close_on_sl_tp_fail` (`extra="forbid"` rejects it).
+
+Use a new idempotency key for each new order. If the answer to an order gets lost,
+repeat the same payload with the same key: `duplicate=true` means that it was not
+sent again and shows the first result. After a clear refusal the key is free, so
+the corrected order can use it. The key is a durable SQLite dedupe shared across
+processes and restarts (configurable TTL), not broker-side idempotency.
 
 ## Asset Context Routing
 
@@ -205,6 +210,11 @@ is the baseline risk warning for leveraged short-horizon operation.
   Repeat `wait_event` with `max_wait_seconds=50`, and set
   `max_search_time_seconds` for searches. `error_code=too_many_waits` means that
   16 waits run already: read quotes and positions directly instead.
+- Do first what `remediation` says. `partially_filled` means that a smaller
+  position is open: manage it, and do not send the full volume again. After
+  `order_queued` or `order_send_ambiguous` the order may still be filled. After
+  `protection_not_applied`, `protection_not_verified`, or `position_levels_lost`,
+  make sure at once that the position has its stop, or is closed.
 - Retry a broker action at most once, with the same idempotency key, and only
   after identifying a correctable cause. Do not retry into a widening spread,
   stale quote, event blackout, hard blocker, or invalid geometry.

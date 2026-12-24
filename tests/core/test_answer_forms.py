@@ -288,20 +288,19 @@ def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
 
 def test_an_order_without_protection_says_so_in_codes(monkeypatch):
     """The made-up broker fills the order, but shows no position for it."""
-    monkeypatch.setattr("mtdata.core.trading.orders._POSITION_RESOLUTION_WAIT_SCHEDULE_SECONDS", ())
+    monkeypatch.setattr("mtdata.core.trading.protection._POSITION_WAITS", (0.0,))
 
     answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, dry_run=False)
 
-    assert [warning["code"] for warning in answer["warnings"]] == [
-        "protection_unverified", "auto_close_failed", "guardrails_not_configured",
-    ]
-    assert all(warning["message"] for warning in answer["warnings"])
+    assert (answer["error_code"], answer["protection_status"]) == ("protection_not_verified", "protection_unverified")
+    assert "trade_get_open" in answer["remediation"] and "--stop-loss 1.065" in answer["remediation"]
+    assert [warning["code"] for warning in answer["warnings"]] == ["guardrails_not_configured"]
 
 
 def test_a_warning_without_a_code_of_its_own_gets_none():
-    answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, dry_run=True)
+    answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, comment="a: b", detail="standard")
 
-    assert answer["warnings"][0]["message"].startswith("Dry run only.")
+    assert answer["warnings"][0]["message"].startswith("Comment will be sanitized")
     assert all("code" not in warning for warning in answer["warnings"])
 
 

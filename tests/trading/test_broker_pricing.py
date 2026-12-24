@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from mtdata.core.trading.orders import _candidate_risk_preview_fields
+from mtdata.core.trading.prepare import OrderPlan, _check_money
 from mtdata.core.trading.requests import (
     TradeRiskAnalyzeRequest,
     TradeStressTestRequest,
@@ -253,17 +253,11 @@ def test_order_preview_agrees_with_the_risk_tool():
         TradeRiskAnalyzeRequest(symbol="USDJPY", direction="long", detail="full", **levels), gateway=broker,
     )["trade_evaluation"]
 
-    def preview(gateway):
-        return _candidate_risk_preview_fields(
-            symbol_info=broker.symbol_info("USDJPY"), account_info=broker.account_info(), volume=1.0,
-            entry_price=150.0, stop_loss=142.5, take_profit=165.0, side="BUY", gateway=gateway,
-        )
-
-    priced = preview(broker)
-    assert priced["basis"] == "broker_profit_calculator"
+    plan = OrderPlan("USDJPY", "BUY", 1.0, info=broker.symbol_info("USDJPY"), levels={"sl": 142.5, "tp": 165.0})
+    _check_money(broker, plan, broker.account_info(), 150.0, 0.0)
+    priced = plan.shown["candidate_risk"]
     assert priced["risk_currency"] == evaluation["risk_per_lot"] == pytest.approx(5_263.16)
     assert priced["reward_currency"] == evaluation["reward_per_lot"] == pytest.approx(9_090.91)
-    assert preview(None)["basis"] == "tick_value_linear_sensitivity"
 
 
 def test_var_reports_the_notional_and_prices_losses_from_the_exposure():

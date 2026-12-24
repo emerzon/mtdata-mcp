@@ -70,13 +70,10 @@ class _FakeIdempotencyStore:
 
 def _place_kwargs(*, place_market_order, store):
     return {
-        "normalize_order_type_input": lambda value: ("BUY", None),
-        "normalize_pending_expiration": lambda value: (value, False),
-        "prevalidate_trade_place_market_input": lambda symbol, volume: None,
+        "plan_order": MagicMock(),
         "place_market_order": place_market_order,
         "place_pending_order": MagicMock(),
         "close_positions": lambda **kwargs: {"closed_count": 1},
-        "safe_int_ticket": lambda value: value,
         "idempotency_store": store,
     }
 
@@ -150,7 +147,7 @@ def test_trade_place_replay_links_current_original_and_mt5_ids(caplog):
         symbol="EURUSD",
         volume=0.1,
         order_type="BUY",
-        require_sl_tp=False,
+        require_stop_loss=False,
         idempotency_key="correlated-place",
         dry_run=False,
     )

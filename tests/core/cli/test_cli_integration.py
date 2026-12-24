@@ -3636,7 +3636,7 @@ class TestPrintExtendedHelp:
             comment: str | None = None,
             deviation: int = 20,
             dry_run: bool = True,
-            require_sl_tp: bool = True,
+            require_stop_loss: bool = True,
         ):
             """Place a market or pending order."""
             pass
@@ -3653,8 +3653,8 @@ class TestPrintExtendedHelp:
         _print_extended_help(fns, "trade_place")
         out = capsys.readouterr().out
         assert "dry_run=true" in out
-        assert "require_sl_tp=true" in out
-        assert "market and pending orders default to require_sl_tp=true" in out
+        assert "require_stop_loss=true" in out
+        assert "every order needs --stop-loss" in out
         assert "unprotected market fill is always closed defensively" in out
         assert (
             "dry_run=true is the default; set --dry-run false explicitly to send an order to MT5"

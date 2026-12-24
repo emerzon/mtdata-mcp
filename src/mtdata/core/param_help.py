@@ -804,9 +804,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("trade_place", "dry_run"): (
         "Preview the order without sending it to the broker."
     ),
-    ("trade_place", "detail"): (
-        "Dry-run preview detail: compact for key checks, full for execution diagnostics."
-    ),
     ("trade_place", "stop_limit_price"): (
         "Limit price activated by a BUY_STOP_LIMIT or SELL_STOP_LIMIT trigger."
     ),
@@ -817,9 +814,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("trade_stress_test", "shock_pct"): (
         "Uniform percentage shock for every open position, for example -2."
-    ),
-    ("trade_place", "require_sl_tp"): (
-        "Require both stop_loss and take_profit for market and pending orders."
     ),
     ("trade_history", "minutes_back"): (
         "History lookback in minutes. Defaults to 10080 minutes (7 days) when "

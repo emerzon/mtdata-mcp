@@ -545,6 +545,10 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
         "trade_place uses --order-type/--side (BUY/SELL), not --direction. "
         "--direction belongs to trade_idea_compose."
     ),
+    ("trade_place", "--require-sl-tp"): (
+        "--require-sl-tp is now called --require-stop-loss. It is true by default and demands only a stop-loss; "
+        "--require-stop-loss false places an order without one."
+    ),
     ("patterns_detect", "--limit"): (
         "patterns_detect does not take --limit. Use --lookback for history bars "
         "and --top-k to cap result rows."
@@ -2044,7 +2048,8 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
             )
         if name == "trade_place":
             print(
-                "  Safety: market and pending orders default to require_sl_tp=true; add both stop_loss and take_profit or explicitly set --require-sl-tp false."
+                "  Safety: every order needs --stop-loss, unless you explicitly set --require-stop-loss false. "
+                "--take-profit is optional."
             )
             print("  Recovery: an unprotected market fill is always closed defensively.")
             print(

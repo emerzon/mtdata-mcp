@@ -787,47 +787,23 @@ def _compact_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
-# Left out of the compact form of a blocked preview: figures of an order that is not sent, checks that
-# were not reached, and fields that repeat the error or the request.
+# Left out of the compact form of a blocked preview: figures of an order that is not sent.
 _BLOCKED_PREVIEW_OMIT = frozenset(
     {
-        "account_state",
-        "applied_comment",
         "ask",
-        "auto_close_on_sl_tp_fail",
         "bid",
-        "broker_validation_not_performed",
         "candidate_risk",
-        "checks_not_performed",
-        "comment",
-        "comment_max_length",
-        "dry_run_note",
+        "entry_price",
         "estimated_fill_price",
         "guardrails_enabled",
-        "magic",
-        "margin_action",
-        "margin_estimate_basis",
-        "message",
-        "min_distance_points",
+        "margin_level_after_pct",
         "order_sent",
-        "order_type_category",
-        "preview_checks_performed",
-        "preview_error",
-        "preview_error_code",
-        "requested_comment",
-        "sl_distance_pct",
         "sl_distance_pips",
         "sl_distance_points",
-        "spread_pct",
         "spread_pips",
         "spread_points",
-        "tp_distance_pct",
         "tp_distance_pips",
         "tp_distance_points",
-        "units",
-        "validation",
-        "validation_code",
-        "validation_scope",
     }
 )
 
@@ -903,17 +879,12 @@ def _omit(payload: Mapping[str, Any], names: Iterable[str]) -> Dict[str, Any]:
 def _compact_blocked_preview(payload: Mapping[str, Any]) -> Dict[str, Any]:
     """What was asked for, what blocks it, and what to do about it."""
     out = _omit(payload, _BLOCKED_PREVIEW_OMIT)
-    for key, same in (("sl_tp_error", "error"), ("validation_error", "error"), ("suggestion", "remediation")):
-        if out.get(key) == out.get(same):
-            out.pop(key, None)
-    if out.get("margin_sufficient") is not False:
-        _drop_keys(out, {"margin_free", "margin_required", "margin_required_when_filled", "margin_sufficient"})
-    for key in ("guardrail_context", "guardrails_preview"):
-        if isinstance(out.get(key), Mapping):
-            out[key] = _omit(out[key], payload)  # The root says these already.
-    guardrails = out.get("guardrails_preview") or {}
-    if not any(guardrails.get(key) for key in ("blocked", "would_block_live", "checks_not_performed")):
-        out.pop("guardrails_preview", None)
+    if out.get("suggestion") == out.get("remediation"):
+        out.pop("suggestion", None)
+    if "margin_insufficient" not in (payload.get("blockers") or ()):
+        _drop_keys(out, {"margin_free", "margin_required"})
+    if isinstance(out.get("guardrail_context"), Mapping):
+        out["guardrail_context"] = _omit(out["guardrail_context"], payload)  # The root says these already.
     return _without_empty(out, keep_false=True)
 
 

@@ -903,46 +903,21 @@ def _eligible_sizing_volume(payload: Any) -> Optional[float]:
 def _compact_preview(payload: Any) -> Dict[str, Any]:
     if not isinstance(payload, dict):
         return {}
-    compact: Dict[str, Any] = {}
-    for key in (
-        "dry_run",
-        "preview_ok",
-        "actionability",
-        "blockers",
-        "would_send_order",
-        "no_action",
-        "guardrails_preview",
-    ):
-        if payload.get(key) not in (None, ""):
-            compact[key] = payload[key]
-    validation = payload.get("validation")
-    if isinstance(validation, dict) and validation.get("live_submission_eligible") is not None:
-        compact["live_submission_eligible"] = validation.get("live_submission_eligible")
-    elif payload.get("live_submission_eligible") is not None:
-        compact["live_submission_eligible"] = payload.get("live_submission_eligible")
-    return compact
+    return {
+        key: payload[key] for key in ("dry_run", "preview_ok", "blockers", "would_send_order")
+        if payload.get(key) not in (None, "")
+    }
 
 
 def _preview_eligible(payload: Any) -> bool:
-    if _section_failed(payload) or payload.get("preview_ok") is not True:
-        return False
-    validation = payload.get("validation", {})
-    guardrails = payload.get("guardrails_preview", {})
-    if not isinstance(validation, dict) or not isinstance(guardrails, dict):
-        return False
-    if validation.get("live_submission_eligible", payload.get("live_submission_eligible")) is not True:
-        return False
+    """Only a plain yes counts: the preview of an order that could be sent, and was not."""
     return (
-        payload.get("dry_run") is True
+        not _section_failed(payload)
+        and payload.get("preview_ok") is True
+        and payload.get("dry_run") is True
         and payload.get("would_send_order") is False
         and payload.get("order_sent", False) is False
-        and payload.get("live_submission_eligible", True) is True
-        and payload.get("validation_passed", True) is True
-        and validation.get("local_requirements_passed", True) is True
-        and not any(source.get("blockers") for source in (payload, validation))
-        and not payload.get("account_blockers")
-        and not guardrails.get("blocked")
-        and not guardrails.get("would_block_live")
+        and not payload.get("blockers")
     )
 
 
@@ -1094,7 +1069,6 @@ def _default_call_section(name: str, kwargs: Dict[str, Any]) -> Any:
                 stop_loss=kwargs.get("stop_loss"),
                 take_profit=kwargs.get("take_profit"),
                 dry_run=True,
-                require_sl_tp=True,
                 detail="compact",
             ),
         )
@@ -1734,20 +1708,17 @@ def run_trade_idea_compose(  # noqa: C901
         preview_compact.setdefault("would_send_order", False)
         if not idea_eligible:
             preview_compact["preview_ok"] = False
-            preview_compact["live_submission_eligible"] = False
         idea["preview"] = preview_compact
     elif actionability == "preview_only":
         idea["preview"] = {
             "dry_run": True,
             "preview_ok": False,
-            "live_submission_eligible": False,
             "would_send_order": False,
         }
     else:
         idea["preview"] = {
             "dry_run": True,
             "preview_ok": False,
-            "live_submission_eligible": False,
             "would_send_order": False,
             "skipped": True,
         }

@@ -439,7 +439,7 @@ def test_tools_catalog_full_exposes_trading_defaults_and_venue_namespace():
         row for row in full["tools"] if row["name"] == "trade_place"
     )
     assert trade_place["parameters"]["dry_run"]["default"] is True
-    assert trade_place["parameters"]["require_sl_tp"]["default"] is True
+    assert trade_place["parameters"]["require_stop_loss"]["default"] is True
     assert "Preview" in trade_place["parameters"]["dry_run"]["description"]
     assert trade_place["parameters"]["volume"]["exclusiveMinimum"] == 0.0
     assert trade_place["parameters"]["symbol"]["cli"]["forms"] == [

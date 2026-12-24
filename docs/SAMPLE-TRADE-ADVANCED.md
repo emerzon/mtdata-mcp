@@ -165,7 +165,7 @@ standard sample, while `--detail full` returns the complete labeled series.
   - TP/SL from optimizer; time stop at horizon if neither is hit.
   - Optional partial TP at 0.5×TP; move stop to breakeven.
 - Costs: pass commission and slippage to the search. The spread is in the odds already.
-- If you convert a plan into a live order, start with `trade_place --dry-run true` and review the CLI trade controls (`--require-sl-tp`, `--magic`, `--expiration`) before removing the preview. The unprotected-position close fail-safe is always enabled.
+- If you convert a plan into a live order, start with `trade_place --dry-run true` and review the CLI trade controls (`--require-stop-loss`, `--magic`, `--expiration`) before removing the preview. The unprotected-position close fail-safe is always enabled.
 
 ---
 

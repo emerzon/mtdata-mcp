@@ -7,90 +7,13 @@ import math
 from typing import Any, Dict, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
-from mtdata.core.trading import safety, validation
-from mtdata.core.trading.requests import TradePlaceRequest
+from mtdata.core.trading import validation
 from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
-from mtdata.shared.output_contract import resolve_output_contract
 from mtdata.utils.coercion import exact_integer, round_finite
 from mtdata.utils.journal_costs import normalize_deal_money
-from mtdata.utils.mt5 import ORDER_NOT_SENT, mt5_adapter
+from mtdata.utils.mt5 import ORDER_NOT_SENT
 
 logger = logging.getLogger("mtdata.core.trading.use_cases")
-
-
-def _invalid_order_type_payload(message: str) -> Dict[str, Any]:
-    return {
-        "error": message,
-        "error_code": "invalid_order_type",
-        "valid_values": {"order_type": list(validation._SUPPORTED_ORDER_TYPE_ORDER)},
-        "remediation": "Choose a market side or an explicit pending-order type.",
-        "example": "mtdata-cli trade_place EURUSD --order-type BUY --volume 0.01",
-    }
-
-
-def _market_closure_blocker(quote_context: Any) -> Optional[str]:
-    if not isinstance(quote_context, dict):
-        return None
-    reason = str(quote_context.get("market_status_reason") or "").strip().lower()
-    status = str(quote_context.get("market_status") or "").strip().lower()
-    if reason == "weekend" or "weekend" in status:
-        return "market_closed_weekend"
-    if reason == "holiday" or "holiday" in status:
-        return "market_closed_holiday"
-    return None
-
-
-def _next_market_open(quote_context: Any) -> Optional[str]:
-    if not isinstance(quote_context, dict):
-        return None
-    for key in ("assumed_closure_end", "next_market_open", "next_open"):
-        value = quote_context.get(key)
-        if value not in (None, ""):
-            return str(value)
-    return None
-
-
-def _dry_run_blocker_error(blockers: Any, quote_context: Any = None) -> str:
-    blocker_list = [str(item).strip() for item in list(blockers or []) if str(item).strip()]
-    blocker_set = set(blocker_list)
-    if {"missing_stop_loss", "missing_take_profit"}.issubset(blocker_set):
-        return (
-            "stop_loss and take_profit are required when require_sl_tp=true. "
-            "Provide both levels or explicitly set require_sl_tp=false."
-        )
-    if "missing_stop_loss" in blocker_set:
-        return "stop_loss is required when require_sl_tp=true."
-    if "missing_take_profit" in blocker_set:
-        return "take_profit is required when require_sl_tp=true."
-    if "margin_insufficient" in blocker_set:
-        return "Estimated free margin is insufficient for this order."
-    if "market_closed_weekend" in blocker_set:
-        next_open = _next_market_open(quote_context)
-        if next_open:
-            return (
-                "Market is closed for the weekend; live quotes will not be "
-                f"available until the next session open ({next_open})."
-            )
-        return (
-            "Market is closed for the weekend; live quotes will not be "
-            "available until the next session open."
-        )
-    if "market_closed_holiday" in blocker_set:
-        next_open = _next_market_open(quote_context)
-        if next_open:
-            return (
-                "Market is closed for a holiday; live quotes will not be "
-                f"available until the next session open ({next_open})."
-            )
-        return (
-            "Market is closed for a holiday; live quotes will not be "
-            "available until the next session open."
-        )
-    if "quote_not_live_ready" in blocker_set:
-        return "The current quote is not usable for live submission; refresh it and retry."
-    if blocker_list:
-        return "Dry-run preview blocked by: " + ", ".join(blocker_list) + "."
-    return "Dry-run preview is not eligible for live submission."
 
 
 def _invalid_pending_expiration_payload(
@@ -127,99 +50,6 @@ def _invalid_pending_expiration_payload(
             }
         )
     return payload
-
-
-_TRADE_PLACE_PREVIEW_KEYS = (
-    "success",
-    "status",
-    "error",
-    "error_code",
-    "remediation",
-    "related_tools",
-    "dry_run",
-    "no_action",
-    "no_action_reason",
-    "would_send_order",
-    "symbol",
-    "symbol_input",
-    "order_type",
-    "pending",
-    "order_type_category",
-    "action",
-    "volume",
-    "bid",
-    "ask",
-    "spread_points",
-    "spread_pips",
-    "spread_pct",
-    "estimated_fill_price",
-    "entry_price",
-    "trigger_price",
-    "stop_limit_price",
-    "margin_required",
-    "margin_required_when_filled",
-    "margin_free",
-    "margin_sufficient",
-    "margin_action",
-    "margin_estimate_basis",
-    "account_state",
-    "account_blockers",
-    "sl_distance_points",
-    "sl_distance_pips",
-    "sl_distance_pct",
-    "tp_distance_points",
-    "tp_distance_pips",
-    "tp_distance_pct",
-    "candidate_risk",
-    "min_distance_points",
-    "sl_tp_valid",
-    "sl_tp_error",
-    "validation_error",
-    "validation_code",
-    "blockers",
-    "preview_error",
-    "preview_error_code",
-    "units",
-    "message",
-    "dry_run_note",
-    "preview_ok",
-    "staging_valid",
-    "validation_passed",
-    "validation",
-    "validation_scope",
-    "preview_checks_performed",
-    "checks_not_performed",
-    "broker_validation_not_performed",
-    "warnings",
-    "require_sl_tp",
-    "auto_close_on_sl_tp_fail",
-    "protection_status",
-    "guardrails_enabled",
-    "guardrails_preview",
-    "magic",
-    "comment",
-    "requested_comment",
-    "applied_comment",
-    "comment_max_length",
-    "comment_changed",
-    "comment_sanitization",
-    "comment_truncation",
-    "requested_price",
-    "requested_stop_limit_price",
-    "stop_loss",
-    "take_profit",
-    "expiration",
-    "expiration_policy",
-    "expiration_explicit",
-    "expiration_normalized",
-    "expiration_resolved_utc",
-    "expiration_broker_time",
-    "expiration_context",
-    "quote_context",
-    "market_status",
-    "market_status_reason",
-    "next_market_open",
-)
 
 
 def _linearized_account_currency_notional(
@@ -288,23 +118,6 @@ def _sort_close_positions(
     return sorted(positions, key=size_rank, reverse=True)
 
 
-_TRADE_PLACE_BASIC_KEYS = _TRADE_PLACE_PREVIEW_KEYS + (
-    "no_action",
-    "would_send_order",
-    "dry_run_simulated",
-    "validation_passed",
-    "actionability",
-    "actionability_reason",
-    "validation",
-    "preview_checks_performed",
-    "broker_validation_not_performed",
-    "preview_scope_summary",
-    "checks_not_performed",
-    "validation_not_performed",
-    "warnings",
-)
-
-
 def _human_join(items: List[str]) -> str:
     if not items:
         return ""
@@ -354,85 +167,6 @@ def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any, deals: bool = False) 
         if key in frame.columns:
             frame[key] = pd_module.Series([row.get(key) for row in row_dicts], dtype=object)
     return frame
-
-
-def _resolve_trade_place_preview_detail(request: TradePlaceRequest) -> str:
-    contract = resolve_output_contract(
-        request,
-        detail=request.detail,
-        default_detail="compact",
-    )
-    if contract.shape_detail == "full":
-        return "full"
-    if contract.detail in {"standard", "summary"}:
-        return "basic"
-    return "preview"
-
-
-def _shape_trade_place_preview(
-    payload: Dict[str, Any], *, detail: str
-) -> Dict[str, Any]:
-    if detail == "full":
-        return dict(payload)
-    keys = _TRADE_PLACE_BASIC_KEYS if detail == "basic" else _TRADE_PLACE_PREVIEW_KEYS
-    out = {key: payload[key] for key in keys if key in payload}
-    if detail == "preview" and isinstance(out.get("guardrails_preview"), dict):
-        preview = out["guardrails_preview"]
-        out["guardrails_preview"] = {
-            key: preview[key]
-            for key in (
-                "enabled",
-                "blocked",
-                "ignored_for_demo",
-                "would_block_live",
-                "live_projection",
-                "checks_not_performed",
-            )
-            if key in preview
-        }
-    if detail == "preview" and isinstance(out.get("quote_context"), dict):
-        quote = out["quote_context"]
-        out["quote_context"] = {
-            key: quote[key]
-            for key in (
-                "usable_for_live_trading",
-                "freshness_state",
-                "quote_time",
-                "market_status",
-                "market_status_reason",
-                "assumed_closure_end",
-                "send_path_tick_fresh",
-                "send_path_freshness_error",
-                "send_path_tick_age_status",
-            )
-            if key in quote
-        }
-    if detail == "preview" and isinstance(out.get("validation"), dict):
-        validation_payload = out["validation"]
-        out["validation"] = {
-            key: validation_payload[key]
-            for key in (
-                "local_requirements_passed",
-                "live_submission_eligible",
-                "staging_valid",
-                "blockers",
-            )
-            if key in validation_payload
-        }
-    if detail == "preview" and isinstance(out.get("candidate_risk"), dict):
-        risk = out["candidate_risk"]
-        out["candidate_risk"] = {
-            key: risk[key]
-            for key in (
-                "status",
-                "risk_currency",
-                "risk_pct_of_equity",
-                "reward_currency",
-                "reward_risk_ratio",
-            )
-            if key in risk
-        }
-    return out
 
 
 def _has_submission_evidence(result: Any) -> bool:
@@ -526,7 +260,7 @@ def _attach_live_guardrail_status(
     dry_run: bool,
 ) -> Dict[str, Any]:
     """Make the configured safety state explicit on submitted trade outcomes."""
-    if dry_run or not isinstance(result, dict):
+    if dry_run or not isinstance(result, dict) or result.get("order_accepted") is False:
         return result
     if not (
         result.get("order_sent") is True
@@ -612,50 +346,6 @@ def _log_trade_correlation(
     if result.get("duplicate") is True:
         fields.append("duplicate=True")
     logger.info("event=trade_result operation=%s %s", operation, " ".join(fields))
-
-
-def _sl_tp_result_details(result: Dict[str, Any]) -> tuple[bool, str]:
-    sl_tp_result = result.get("sl_tp_result")
-    if isinstance(sl_tp_result, dict):
-        requested = sl_tp_result.get("requested")
-        requested_bool = isinstance(requested, dict) and bool(requested)
-        status = str(sl_tp_result.get("status") or "").lower()
-        return requested_bool, status
-    return False, ""
-
-
-def _guardrail_order_side(order_type: Optional[str]) -> Optional[str]:
-    side = safety._infer_side_from_order_type(order_type)
-    return side if side in {"BUY", "SELL"} else None
-
-
-def _best_effort_trade_guardrail_account_info() -> Any:
-    if not trade_guardrails_config.is_enabled():
-        return None
-    try:
-        return mt5_adapter.account_info()
-    except Exception:
-        return None
-
-
-def _best_effort_trade_guardrail_positions() -> Optional[List[Any]]:
-    if not trade_guardrails_config.is_enabled():
-        return []
-    try:
-        positions = mt5_adapter.positions_get()
-    except Exception:
-        return None
-    return None if positions is None else list(positions)
-
-
-def _best_effort_trade_guardrail_pending_orders() -> Optional[List[Any]]:
-    if not trade_guardrails_config.is_enabled():
-        return []
-    try:
-        pending_orders = mt5_adapter.orders_get()
-    except Exception:
-        return None
-    return None if pending_orders is None else list(pending_orders)
 
 
 def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:

@@ -962,7 +962,7 @@ def add_dynamic_arguments(  # noqa: C901
                     hidden_kwargs = dict(local_kwargs)
                     hidden_kwargs["help"] = argparse.SUPPRESS
                     parser.add_argument(*hidden_option_flags, **hidden_kwargs)
-                if param["name"] not in {"dry_run", "require_sl_tp"}:
+                if param["name"] not in {"dry_run", "require_stop_loss"}:
                     no_flags, no_hidden_flags = _split_visible_and_hidden_flags(
                         f"--no-{param['name'].replace('_', '-')}",
                         f"--no_{param['name']}",

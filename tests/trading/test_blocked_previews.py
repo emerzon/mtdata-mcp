@@ -32,9 +32,7 @@ def test_a_preview_names_every_violated_limit(monkeypatch, terminal, detail):
     answer = json_answer("trade_place", **ORDER, detail=detail)
 
     assert answer["preview_ok"] is False
-    assert answer["validation_passed"] is False
     assert answer["guardrail_blocked"] is True
-    assert answer["guardrails_preview"]["blocked"] is True
     assert ["allowlist" in answer["violations"][0], "max volume" in answer["violations"][1]] == [True, True]
     assert answer["allowed_symbols_sample"] == ["BTCUSD", "ETHUSD"]
     assert answer["error_code"] == "symbol_not_in_allowlist"
@@ -47,7 +45,7 @@ def test_a_limit_without_a_code_of_its_own_blocks_the_preview(monkeypatch, limit
 
     answer = json_answer("trade_place", **ORDER)
 
-    assert answer["error_code"] == "preview_blocked"
+    assert answer["error_code"] == "trade_guardrail_blocked"
     assert {} not in answer.values()
 
 
@@ -99,17 +97,16 @@ def test_a_preview_with_an_old_quote_gives_the_reason_once(terminal):
 
     answer = json_answer("trade_place", **ORDER)
 
-    said = [warning["message"] for warning in answer["warnings"]]
-    assert any("stale" in message for message in said)
-    assert not set(said) & set(answer["quote_context"].values())
+    assert answer["error_code"] == "quote_stale" and "11m 40s old" in answer["error"]
+    assert "warnings" not in answer and "quote_context" not in answer
 
 
 def test_a_new_field_of_a_blocked_preview_reaches_the_reader():
     from mtdata.core.output_profiles import apply_public_output_profile
 
-    failed = {"success": False, "error": "No.", "dry_run": True, "preview_ok": False, "account_state": {"equity": 1.0}}
+    failed = {"success": False, "error": "No.", "dry_run": True, "preview_ok": False, "candidate_risk": {"risk_currency": 1.0}}
 
     shown = apply_public_output_profile({**failed, "new_reason": "spread"}, tool_name="trade_place", detail="compact")
 
     assert shown["new_reason"] == "spread"
-    assert "account_state" not in shown
+    assert "candidate_risk" not in shown

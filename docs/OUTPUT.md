@@ -151,8 +151,9 @@ threshold, reason, or policy fields. A non-nominal condition appears once:
 
 Every warning has a `message`. It also has a `code` where a program may have to
 react, for example `data_stale`, `history_too_short`, or `ranking_incomplete`,
-and after a live order `unprotected_position`, `protection_unverified`,
-`auto_close_failed`, or `guardrails_not_configured`. The CLI passes on remarks
+and for orders `high_risk`, `wide_spread`, `reply_missing`, or
+`guardrails_not_configured`. What went wrong with an order is not a warning, but
+its [`error_code`](TRADING_SAFETY.md#what-became-of-a-live-order). The CLI passes on remarks
 of Python libraries as `library_warning`. `scope` names the part of the answer
 that is meant, and further keys give details.
 

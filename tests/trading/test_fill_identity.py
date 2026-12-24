@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from mtdata.core.trading import orders
+from mtdata.core.trading import protection
 
 
 def _position(**changes):
@@ -20,7 +20,7 @@ def _deal(**changes):
 
 @pytest.fixture
 def gateway(monkeypatch):
-    monkeypatch.setattr(orders, "_POSITION_RESOLUTION_WAIT_SCHEDULE_SECONDS", ())
+    monkeypatch.setattr(protection, "_POSITION_WAITS", (0.,))
     return SimpleNamespace(
         positions_get=Mock(return_value=[_position()]), history_deals_get=Mock(return_value=[_deal()]),
         TRADE_ACTION_SLTP=6, order_send=Mock(),
@@ -28,9 +28,8 @@ def gateway(monkeypatch):
 
 
 def _protect(gateway, order=23, deal=41):
-    return orders._attach_post_fill_protection(
-        gateway, symbol="EURUSD", side="BUY", volume=.1, magic=9,
-        position_ticket_candidates=[order] if order else [], deal_ticket=deal,
+    return protection.protect_fill(
+        gateway, symbol="EURUSD", side="BUY", volume=.1, magic=9, order=order, deal=deal, since=0.,
         stop_loss=95., take_profit=None, symbol_info=SimpleNamespace(point=.01),
     )
 
@@ -68,8 +67,9 @@ def test_deal_number_alone_is_not_a_position_ticket(gateway):
 
 
 def test_lagging_history_resolves_changed_ticket_without_reusing_deal_ids(monkeypatch, gateway):
-    monkeypatch.setattr(orders, "_POSITION_RESOLUTION_WAIT_SCHEDULE_SECONDS", (0.,))
-    gateway.history_deals_get.side_effect = [[], [_deal()], [_deal(ticket=77, position_id=99)]]
+    monkeypatch.setattr(protection, "_POSITION_WAITS", (0., 0.))
+    known = [[_deal(ticket=77, position_id=99)], [_deal()], [], []]
+    gateway.history_deals_get.side_effect = lambda *_bounds: known.pop()
     gateway.positions_get.return_value = [_position(ticket=89, identifier=77)]
     result = _protect(gateway)
     assert result["position_ticket"] == 89 and result["position_ticket_resolution"]["attempts"] == 2

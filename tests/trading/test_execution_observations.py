@@ -4,7 +4,15 @@ from unittest.mock import Mock
 
 import pytest
 
-from mtdata.core.trading import comments, common, execution, orders, safety, validation
+from mtdata.core.trading import (
+    comments,
+    common,
+    execution,
+    orders,
+    prepare,
+    safety,
+    validation,
+)
 from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
 from mtdata.core.trading.requests import TradeCloseRequest, TradePlaceRequest
 from mtdata.core.trading.use_cases.close import _run_trade_close_once, run_trade_close
@@ -68,17 +76,15 @@ def test_strict_preflight_requires_verified_binary_permissions(section, field, i
     ({"execution_ready_strict": True}, {"margin_free": True}, "margin_state_unverified"),
     ({"execution_ready_strict": True}, {"margin": None}, "margin_state_unverified"),
 ])
-def test_order_preflight_blocks_unverified_readiness_before_symbol_lookup(preflight, changes, reason):
+def test_an_account_that_may_not_trade_for_certain_blocks_an_order(preflight, changes, reason):
     account = SimpleNamespace(**{"trade_allowed": True, "equity": 100., "margin": 0., "margin_free": 100., **changes})
     broker = SimpleNamespace(
         account_info=Mock(return_value=account), build_trade_preflight=Mock(return_value=preflight),
-        symbol_info=Mock(),
     )
-    context, error = orders._prepare_order_symbol_context(broker, symbol="EURUSD", volume=.1, defer_margin_block=True)
-    assert context is None and reason in error["blockers"]
+    _account, state, refusal = prepare._assess_order_account_state(broker)
+    assert reason in refusal["blockers"] and state["new_exposure_allowed"] is False
     broker.build_trade_preflight.assert_called_once_with(account_info=account)
     broker.account_info.assert_called_once()
-    broker.symbol_info.assert_not_called()
 
 
 @pytest.mark.parametrize("code,message", [
@@ -155,21 +161,14 @@ def test_queued_close_has_no_realized_fill_or_pnl(volume):
 
 
 @pytest.mark.parametrize("volume", [None, True, 0., -.1, .2, float("inf"), float("nan")])
-def test_invalid_fill_cannot_confirm_close_or_trigger_position_recovery(monkeypatch, volume):
+def test_invalid_fill_cannot_confirm_close(volume):
     broker = _broker(volume=volume)
     close = _close(broker)
     broker.history_deals_get.assert_not_called()
     assert close["position_volume_remaining_estimate"] is close["pnl"] is close["close_price"] is None
-    market = _market_broker(monkeypatch, [(100., 101.), (100., 101.)])
-    market.order_send.return_value = broker.order_send.return_value
-    attach = Mock()
-    monkeypatch.setattr(orders, "_attach_post_fill_protection", attach)
-    placed = orders._place_market_order("EURUSD", .1, "BUY", stop_loss=95., gateway=market)
-    attach.assert_not_called()
-    for outcome in (close, placed):
-        assert outcome["success"] is False and outcome["ambiguous"] is True
-        assert outcome["error_code"] == "fill_volume_unverified"
-        assert outcome["filled_volume"] is outcome["remaining_volume"] is None
+    assert close["success"] is False and close["ambiguous"] is True
+    assert close["error_code"] == "fill_volume_unverified"
+    assert close["filled_volume"] is close["remaining_volume"] is None
 
 
 @pytest.mark.parametrize("invalid", [False, float("inf"), float("nan")])
@@ -208,44 +207,18 @@ def test_profit_needs_current_execution_identity_and_unambiguous_quantity():
     assert _close(broker)["pnl"] == 0.
 
 
-def test_queued_market_order_cannot_auto_close_a_candidate_ticket(monkeypatch):
-    broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.)])
-    broker.order_send.return_value.retcode = 10008
-    close = Mock()
-    result = run_trade_place(
-        TradePlaceRequest(
-            symbol="EURUSD", volume=.1, order_type="BUY", stop_loss=95., take_profit=110., dry_run=False,
-        ),
-        normalize_order_type_input=validation._normalize_order_type_input,
-        normalize_pending_expiration=lambda value: (value, False),
-        prevalidate_trade_place_market_input=lambda symbol, volume: None,
-        place_market_order=orders._place_market_order, place_pending_order=Mock(),
-        close_positions=close, safe_int_ticket=validation._safe_int_ticket, idempotency_store=None,
-    )
-    assert result["execution_status"] == "queued" and result["order_sent"] is True
-    assert result["protection_status"] == "pending_fill"
-    assert result["filled_volume"] == 0. and result["remaining_volume"] == .1
-    assert "auto_close_result" not in result
-    close.assert_not_called()
-    broker.order_send.assert_called_once()
-
-
 def _protection_recovery(close, **changes):
     return run_trade_place(
         TradePlaceRequest(
             symbol="EURUSD", volume=.1, order_type="BUY", stop_loss=95., take_profit=110., dry_run=False, magic=7,
         ),
-        normalize_order_type_input=validation._normalize_order_type_input,
-        normalize_pending_expiration=lambda value: (value, False),
-        prevalidate_trade_place_market_input=lambda symbol, volume: None,
-        place_market_order=lambda **_: {
+        plan_order=Mock(), place_market_order=lambda **_: {
             "retcode": 10010, "execution_status": "partial", "filled_volume": .04,
             "order": 23, "deal": 41, "position_ticket_candidates": [23, 41],
-            "position_ticket": 92, "position_ticket_resolution": {"matched": True},
+            "position_ticket": 92, "position_ticket_resolution": {"matched": True, "magic_filter": 7},
             "sl_tp_result": {"status": "failed", "requested": {"sl": 95.}}, **changes,
         },
-        place_pending_order=Mock(), close_positions=close, safe_int_ticket=validation._safe_int_ticket,
-        idempotency_store=None,
+        place_pending_order=Mock(), close_positions=close,
     )
 
 
@@ -270,19 +243,12 @@ def test_recovery_restricts_close_to_actual_fill_and_position_scope():
 
 
 @pytest.mark.parametrize("retcode", [10012, "10012", None, 10009.5])
-def test_ambiguous_close_and_place_replies_require_reconciliation(retcode):
+def test_an_ambiguous_reply_to_a_close_requires_reconciliation(retcode):
     close_broker = _broker(retcode=retcode, comment="Timeout")
     close = _close(close_broker)
     close_broker.order_send.assert_called_once()
-    place_broker = _broker(retcode=retcode, comment="Timeout")
-    outcome, failure = orders._submit_order_request(
-        place_broker, {"type_filling": 0}, base_error="Rejected", invalid_comment_error="Invalid comment",
-    )
-    place_broker.order_send.assert_called_once()
-    assert outcome is None
-    for result in (close, failure):
-        assert result["error_code"] == "order_send_ambiguous"
-        assert result["ambiguous"] is True
+    assert close["error_code"] == "order_send_ambiguous"
+    assert close["ambiguous"] is True
 
 
 def test_transport_exception_during_send_retains_ambiguous_outcome(tmp_path):
@@ -297,36 +263,6 @@ def test_transport_exception_during_send_retains_ambiguous_outcome(tmp_path):
     assert result["ambiguous"] is True and result["last_error"]["exception"] == "TimeoutError"
     assert run_trade_close(request, **kwargs)["duplicate"] is True
     broker.order_send.assert_called_once()
-
-
-def test_transport_exception_after_invalid_fill_does_not_reuse_the_rejection():
-    broker = _broker(retcode=10030)
-    broker.order_send.side_effect = [broker.order_send.return_value, ConnectionError()]
-    _, failure = orders._submit_order_request(
-        broker, {"type_filling": 0}, base_error="rejected", invalid_comment_error="invalid comment",
-    )
-    assert failure["ambiguous"] is True
-    assert failure["last_error"]["exception"] == "ConnectionError"
-    assert broker.order_send.call_count == 2
-
-
-@pytest.mark.parametrize("reply,expected", [
-    (10012, "unverified"), (10008, "unverified"), (10010, "unverified"), (None, "unverified"),
-    (10009.5, "unverified"), (10006, "failed"), ("10009", "applied"), (10025, "applied"),
-])
-def test_protection_writes_stop_on_uncertain_or_final_replies(monkeypatch, reply, expected):
-    broker = _broker(retcode=reply)
-    broker.TRADE_ACTION_SLTP = 6
-    broker.positions_get = Mock(return_value=[SimpleNamespace(ticket=7, sl=95., tp=0.)])
-    monkeypatch.setattr(orders, "_resolve_fill_identity", lambda *a, **kw: (SimpleNamespace(sl=0., tp=0.), 7, {}))
-    monkeypatch.setattr(orders._stdlib_time, "sleep", lambda _: None)
-    outcome = orders._attach_post_fill_protection(
-        broker, symbol="EURUSD", side="BUY", volume=.1, position_ticket_candidates=[7],
-        stop_loss=95., take_profit=None, symbol_info=SimpleNamespace(digits=2, point=.01),
-    )
-    broker.order_send.assert_called_once()
-    assert outcome["sl_tp_result"]["status"] == expected
-    assert broker.positions_get.call_count == int(expected == "applied")
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -388,43 +324,3 @@ def test_requote_budget_is_not_reset_by_switching_fill_modes(monkeypatch):
     sent = [call.args[0] for call in broker.order_send.call_args_list]
     assert [request["price"] for request in sent] == [101., 102., 103.]
     assert {request["type_filling"] for request in sent} == {0}
-
-
-@pytest.mark.parametrize("bid,ask", [(True, 101.), (102., 101.), (0., 100.)])
-def test_market_send_requires_a_valid_final_quote(monkeypatch, bid, ask):
-    broker = _market_broker(monkeypatch, [(100., 101.), (bid, ask)])
-    result = orders._place_market_order("EURUSD", .1, "BUY", gateway=broker)
-    assert result["error_code"] == "invalid_market_quote"
-    broker.order_send.assert_not_called()
-
-
-def _market_broker(monkeypatch, quotes):
-    broker = _broker(retcode=10020, comment="Price changed")
-    broker.ORDER_TYPE_BUY = 0
-    broker.symbol_info_tick.side_effect = [SimpleNamespace(bid=bid, ask=ask, time=time()) for bid, ask in quotes]
-    monkeypatch.setattr(orders, "_prepare_order_gateway", lambda _: (broker, None))
-    monkeypatch.setattr(orders, "_prepare_order_symbol_context", lambda *a, **kw: ({
-        "symbol_info": SimpleNamespace(point=.01, digits=2), "volume": .1,
-    }, None))
-    monkeypatch.setattr(orders, "_evaluate_live_trade_guardrails", Mock(return_value=None))
-    return broker
-
-
-@pytest.mark.parametrize("retcode", [10020, 10030])
-def test_retry_revalidates_stop_side_before_resubmission(monkeypatch, retcode):
-    broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.), (94., 95.)])
-    broker.order_send.return_value.retcode = retcode
-    result = orders._place_market_order("EURUSD", .1, "BUY", stop_loss=95., gateway=broker)
-    assert "stop_loss" in result["error"]
-    assert result["fill_mode_attempts"][0]["retcode"] == retcode
-    broker.order_send.assert_called_once()
-
-
-def test_requote_rechecks_guardrails_at_new_price(monkeypatch):
-    broker = _market_broker(monkeypatch, [(100., 101.), (100., 101.), (103., 104.)])
-    guard = orders._evaluate_live_trade_guardrails
-    guard.side_effect = [None, {"error": "risk limit exceeded"}]
-    result = orders._place_market_order("EURUSD", .1, "BUY", gateway=broker)
-    assert result["error"] == "risk limit exceeded"
-    assert [call.kwargs["entry_price"] for call in guard.call_args_list] == [101., 104.]
-    broker.order_send.assert_called_once()
