@@ -411,6 +411,8 @@ Even with guardrails off, mtdata checks each order before it goes out, in a prev
 - **Margin** — an order that needs more than the free margin is refused. A warning tells if the margin level would become dangerous.
 - **Filling mode** — mtdata resolves a broker-compatible filling mode for market fills and closes.
 
+Changes of positions and orders follow the same rules for prices. In addition the broker freezes them while the market is within `trade_freeze_level` points of their present stop, target, or entry price.
+
 The preview of a market order also warns if the spread is more than five times its usual width of the last day.
 
 The market moves on after a preview, and the broker has the last word — another reason to keep position sizes small when first going live.

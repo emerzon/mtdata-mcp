@@ -432,7 +432,7 @@ class TestModifyPosition:
         from mtdata.core.trading import _modify_position
         result = _modify_position(ticket=1, take_profit=1.13)
         assert "error" in result
-        assert "stop_loss is too close" in result["error"]
+        assert (result["error_code"], "1.10495 is too close to the bid" in result["error"]) == ("invalid_stop_loss", True)
         mt5.order_send.assert_not_called()
 
     @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
@@ -771,7 +771,9 @@ class TestModifyPendingOrder:
         from mtdata.core.trading import _modify_pending_order
         result = _modify_pending_order(ticket=100, take_profit=1.1100)
         assert "error" in result
-        assert "take_profit must be below entry for SELL orders" in result["error"]
+        assert result["error"] == (
+            "take_profit 1.11 must be below the entry price 1.105 for SELL_LIMIT, or it closes the trade with a loss."
+        )
 
     @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
     def test_pending_modify_rejects_entry_inside_broker_stop_distance(self):
@@ -785,5 +787,6 @@ class TestModifyPendingOrder:
         from mtdata.core.trading import _modify_pending_order
         result = _modify_pending_order(ticket=100, price=1.1000)
         assert "error" in result
-        assert "pending entry is too close" in result["error"]
-        assert "min_distance_points=30" in result["error"]
+        assert result["error"] == (
+            "price 1.1 is too close to the ask 1.1002: the broker wants at least 30 points. The nearest price is 1.0999."
+        )

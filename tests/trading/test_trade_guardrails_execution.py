@@ -289,22 +289,16 @@ def test_modify_buy_stop_limit_uses_buy_side_risk_logic(
     trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 5.0
     order = patch_gateway.orders_get()[0]
     order.type = patch_gateway.ORDER_TYPE_BUY_STOP_LIMIT
+    order.price_open = 1.1010
     order.price_stoplimit = 1.0998
     order.sl = 1.0995
     patch_gateway.orders_get = lambda *args, **kwargs: [order]
 
     with patch(
-        "mtdata.core.trading.execution.validation._validate_pending_order_levels",
-        return_value=None,
-    ), patch(
         "mtdata.core.trading.execution.pending_order_risk_increased",
         return_value=False,
     ) as mock_risk:
-        result = _modify_pending_order(
-            ticket=100,
-            price=1.1000,
-            stop_loss=1.0995,
-        )
+        result = _modify_pending_order(ticket=100, price=1.1012, stop_loss=1.0995)
 
     assert result["success"] is True
     assert mock_risk.call_args.kwargs["side"] == "BUY"

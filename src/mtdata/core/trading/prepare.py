@@ -509,7 +509,8 @@ def _why_quote_is_unusable(symbol: str, context: Dict[str, Any]) -> tuple[str, s
 def _check_levels(plan: OrderPlan, entry: Optional[float], quote: Dict[str, float]) -> None:
     """Compare entry, stop and target with the market, by the rules that a broker applies to new prices.
 
-    The broker's minimum distance is trade_stops_level. The freeze level only concerns changes of existing orders.
+    The broker's minimum distance is trade_stops_level. The freeze level only concerns the prices that an order or
+    position has already, see ``refused_change``.
     """
     name = plan.quote_side
     if not plan.pending:
@@ -544,6 +545,30 @@ def check_stop_and_target(plan: OrderPlan, closes_at: float, name: str, entry: O
         ))
     elif tp is not None:
         _check_distance(plan, "invalid_take_profit", "take_profit", tp, closes_at, name, sign)
+
+
+def refused_change(plan: OrderPlan, current: Dict[str, Any], tick: Any) -> Optional[Dict[str, Any]]:
+    """Check the new prices of a position or a waiting order. ``current`` are the prices that it has now.
+
+    As long as the market is within the freeze level of one of those, the broker allows no change.
+    """
+    bid, ask = validation._tick_bid_ask(tick)
+    if not bid or not ask:
+        return {
+            "success": False, "error_code": "quote_unavailable",
+            "error": f"There is no current quote for {plan.symbol}, so the new prices cannot be checked.",
+        }
+    quote, name = {"bid": bid, "ask": ask}, plan.quote_side
+    points = max(0, validation._safe_int_attr(plan.info, "trade_freeze_level", 0))
+    distance = points * validation._safe_float_attr(plan.info, "point")
+    for what, price in current.items():
+        if price and abs(quote[name] - price) < distance - _tolerance(plan):
+            plan.refuse("order_frozen", (
+                f"The {name} {quote[name]} is within {points} points of the current {what} {price}. "
+                "The broker allows no change until the price has moved away."
+            ))
+    _check_levels(plan, plan.request.get("stoplimit") or plan.request.get("price"), quote)
+    return refusal(plan.problems) if plan.problems else None
 
 
 def _tolerance(plan: OrderPlan) -> float:

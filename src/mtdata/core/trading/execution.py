@@ -12,10 +12,14 @@ from ...utils.mt5 import broker_now
 from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import compute_spread_metrics, positive_quote_value, tick_value
 from ...utils.utils import _utc_epoch_seconds
-from . import comments, time, validation
+from . import comments, prepare, time, validation
 from .common import resolve_trade_quote_context
 from .gateway import MT5TradingGateway, create_trading_gateway, trading_connection_error
-from .positions import _resolve_open_position, _resolve_pending_order
+from .positions import (
+    _canonical_trade_history_order_type,
+    _resolve_open_position,
+    _resolve_pending_order,
+)
 from .safety import (
     _build_guardrail_block,
     _guardrail_snapshot,
@@ -528,17 +532,6 @@ def _modify_position(  # noqa: C901
                     else float(existing_tp or 0.0)
                 )
             )
-            validate_sl = (
-                float(norm_sl)
-                if not explicit_remove_sl and float(norm_sl) > 0.0
-                else None
-            )
-            validate_tp = (
-                float(norm_tp)
-                if not explicit_remove_tp and float(norm_tp) > 0.0
-                else None
-            )
-
             price_tol = _protection_level_tolerance(point=point)
             current_sl = _normalize_protection_level(existing_sl, tol=price_tol)
             current_tp = _normalize_protection_level(existing_tp, tol=price_tol)
@@ -559,18 +552,14 @@ def _modify_position(  # noqa: C901
             side = validation._resolve_position_side(position, mt5)
             if side is None:
                 return {"error": "Unable to determine position side for protection validation."}
-            tick = mt5.symbol_info_tick(position.symbol)
-            if tick is None:
-                return {"error": f"Failed to get current price for {position.symbol}"}
-            live_protection_error = validation._validate_live_protection_levels(
-                symbol_info=symbol_info,
-                tick=tick,
-                side=side,
-                stop_loss=validate_sl,
-                take_profit=validate_tp,
+            plan = prepare.OrderPlan(position.symbol, side, 0.0, info=symbol_info, levels={
+                name: level for name, level in (("sl", norm_sl), ("tp", norm_tp)) if level > 0.0
+            })
+            refused = prepare.refused_change(
+                plan, {"stop_loss": existing_sl, "take_profit": existing_tp}, mt5.symbol_info_tick(position.symbol),
             )
-            if live_protection_error is not None:
-                return live_protection_error
+            if refused is not None:
+                return refused
 
             guardrail_block = _evaluate_position_modify_guardrails(
                 mt5,
@@ -835,10 +824,13 @@ def _modify_pending_order(  # noqa: C901
             symbol_info = mt5.symbol_info(order.symbol)
             if symbol_info is None:
                 return {"error": f"Failed to get symbol info for {order.symbol}"}
-            tick = mt5.symbol_info_tick(order.symbol)
-            if tick is None:
-                return {"error": f"Failed to get current price for {order.symbol}"}
             order_type_value = validation._safe_int_attr(order, "type", -1)
+            side = validation._pending_order_side(order_type_value, mt5)
+            if side is None:
+                return {
+                    "error": f"Unsupported pending order type {order_type_value}.",
+                    "error_code": "unsupported_pending_order_type",
+                }
             stop_limit_types = {
                 validation._safe_int_attr(mt5, "ORDER_TYPE_BUY_STOP_LIMIT", 6),
                 validation._safe_int_attr(mt5, "ORDER_TYPE_SELL_STOP_LIMIT", 7),
@@ -913,22 +905,17 @@ def _modify_pending_order(  # noqa: C901
                 )
             )
 
-            pending_level_error = validation._validate_pending_order_levels(
-                symbol_info=symbol_info,
-                tick=tick,
-                order_type_value=order_type_value,
-                price=float(normalized_price),
-                stop_loss=None if request_sl == 0.0 else float(request_sl),
-                take_profit=None if request_tp == 0.0 else float(request_tp),
-                mt5=mt5,
-                stop_limit_price=(
-                    None
-                    if normalized_stop_limit is None
-                    else float(normalized_stop_limit)
-                ),
-            )
-            if pending_level_error is not None:
-                return pending_level_error
+            def refused_now() -> Optional[dict]:
+                plan = prepare.OrderPlan(
+                    order.symbol, _canonical_trade_history_order_type(order_type_value), 0.0, info=symbol_info,
+                    levels={name: level for name, level in (("sl", request_sl), ("tp", request_tp)) if level > 0.0},
+                    request={"price": normalized_price, "stoplimit": normalized_stop_limit if is_stop_limit else None},
+                )
+                return prepare.refused_change(plan, {"price": order.price_open}, mt5.symbol_info_tick(order.symbol))
+
+            refused = refused_now()
+            if refused is not None:
+                return refused
 
             current_volume = validation._safe_float_attr(
                 order, "volume_current", None
@@ -959,12 +946,6 @@ def _modify_pending_order(  # noqa: C901
             )
             candidate_stop_loss = None if request_sl == 0.0 else float(request_sl)
             current_stop_loss = existing_sl
-            side = validation._pending_order_side(order_type_value, mt5)
-            if side is None:
-                return {
-                    "error": f"Unsupported pending order type {order_type_value}.",
-                    "error_code": "unsupported_pending_order_type",
-                }
             candidate_entry_price = float(
                 normalized_stop_limit
                 if normalized_stop_limit is not None
@@ -1126,25 +1107,9 @@ def _modify_pending_order(  # noqa: C901
                     preview["protection_removed"] = removed
                 return preview
 
-            send_tick = mt5.symbol_info_tick(order.symbol)
-            if send_tick is None:
-                return {"error": f"Failed to refresh current price for {order.symbol}"}
-            send_level_error = validation._validate_pending_order_levels(
-                symbol_info=symbol_info,
-                tick=send_tick,
-                order_type_value=order_type_value,
-                price=float(normalized_price),
-                stop_loss=None if request_sl == 0.0 else float(request_sl),
-                take_profit=None if request_tp == 0.0 else float(request_tp),
-                mt5=mt5,
-                stop_limit_price=(
-                    None
-                    if normalized_stop_limit is None
-                    else float(normalized_stop_limit)
-                ),
-            )
-            if send_level_error is not None:
-                return send_level_error
+            refused = refused_now()  # The price may have moved while the guardrails were checked.
+            if refused is not None:
+                return refused
 
             result, comment_fallback, last_error = comments._send_order_with_comment_fallback(
                 mt5,

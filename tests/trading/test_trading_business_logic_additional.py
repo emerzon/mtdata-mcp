@@ -29,8 +29,6 @@ from mtdata.core.trading.validation import (
     _safe_float_attr,
     _trade_accepted_codes,
     _validate_deviation,
-    _validate_live_protection_levels,
-    _validate_pending_order_levels,
     _validate_volume,
 )
 
@@ -95,122 +93,6 @@ def test_trade_prices_snap_to_trade_tick_size_when_coarser_than_point():
     assert normalized["price"] == 2654.55
     assert normalized["stop_loss"] == 2650.0
     assert normalized["take_profit"] == 2660.05
-
-
-def test_validate_live_protection_levels_accepts_negative_quotes():
-    symbol_info = SimpleNamespace(point=0.01, trade_stops_level=0, trade_freeze_level=0)
-    tick = SimpleNamespace(bid=-37.64, ask=-37.63)
-
-    result = _validate_live_protection_levels(
-        symbol_info=symbol_info,
-        tick=tick,
-        side="BUY",
-        stop_loss=-37.80,
-        take_profit=-37.20,
-    )
-
-    assert result is None
-
-
-def test_protection_validators_accept_mapping_ticks():
-    symbol_info = SimpleNamespace(
-        point=0.0001,
-        trade_stops_level=0,
-        trade_freeze_level=0,
-    )
-    tick = {"bid": 1.1, "ask": 1.1002}
-
-    live_result = _validate_live_protection_levels(
-        symbol_info=symbol_info,
-        tick=tick,
-        side="BUY",
-        stop_loss=1.09,
-        take_profit=1.11,
-    )
-    pending_result = _validate_pending_order_levels(
-        symbol_info=symbol_info,
-        tick=tick,
-        order_type_value=2,
-        price=1.099,
-        stop_loss=1.09,
-        take_profit=1.11,
-        mt5=SimpleNamespace(
-            ORDER_TYPE_BUY_LIMIT=2,
-            ORDER_TYPE_SELL_LIMIT=3,
-            ORDER_TYPE_BUY_STOP=4,
-            ORDER_TYPE_SELL_STOP=5,
-        ),
-    )
-
-    assert live_result is None
-    assert pending_result is None
-
-
-@pytest.mark.parametrize(
-    ("order_type", "trigger", "limit_price"),
-    [(6, 1.1010, 1.1008), (7, 1.0990, 1.0992)],
-)
-def test_stop_limit_levels_accept_directional_price_relationship(
-    order_type, trigger, limit_price
-):
-    result = _validate_pending_order_levels(
-        symbol_info=SimpleNamespace(
-            point=0.0001,
-            trade_stops_level=0,
-            trade_freeze_level=0,
-        ),
-        tick=SimpleNamespace(bid=1.1000, ask=1.1002),
-        order_type_value=order_type,
-        price=trigger,
-        stop_limit_price=limit_price,
-        stop_loss=1.09 if order_type == 6 else 1.11,
-        take_profit=1.12 if order_type == 6 else 1.08,
-        mt5=SimpleNamespace(
-            ORDER_TYPE_BUY_LIMIT=2,
-            ORDER_TYPE_SELL_LIMIT=3,
-            ORDER_TYPE_BUY_STOP=4,
-            ORDER_TYPE_SELL_STOP=5,
-            ORDER_TYPE_BUY_STOP_LIMIT=6,
-            ORDER_TYPE_SELL_STOP_LIMIT=7,
-        ),
-    )
-
-    assert result is None
-
-
-@pytest.mark.parametrize(
-    ("order_type", "trigger", "limit_price", "message"),
-    [
-        (6, 1.1010, 1.1012, "at or below"),
-        (7, 1.0990, 1.0988, "at or above"),
-    ],
-)
-def test_stop_limit_levels_reject_reversed_price_relationship(
-    order_type, trigger, limit_price, message
-):
-    result = _validate_pending_order_levels(
-        symbol_info=SimpleNamespace(
-            point=0.0001,
-            trade_stops_level=0,
-            trade_freeze_level=0,
-        ),
-        tick=SimpleNamespace(bid=1.1000, ask=1.1002),
-        order_type_value=order_type,
-        price=trigger,
-        stop_limit_price=limit_price,
-        stop_loss=None,
-        take_profit=None,
-        mt5=SimpleNamespace(
-            ORDER_TYPE_BUY_LIMIT=2,
-            ORDER_TYPE_SELL_LIMIT=3,
-            ORDER_TYPE_BUY_STOP=4,
-            ORDER_TYPE_SELL_STOP=5,
-            ORDER_TYPE_BUY_STOP_LIMIT=6,
-            ORDER_TYPE_SELL_STOP_LIMIT=7,
-        ),
-    )
-
-    assert message in result["error"]
 
 
 def test_run_trade_close_rejects_conflicting_profit_and_loss_filters():
