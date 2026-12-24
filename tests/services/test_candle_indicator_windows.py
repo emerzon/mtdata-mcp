@@ -22,7 +22,7 @@ def _fetch(*snapshots, cutoff=1800000000, **kwargs):
         patch.object(candles, "get_symbol_info_cached", return_value=None),
         patch.object(candles, "_symbol_ready_guard", return_value=nullcontext((None, None))),
         patch.object(candles, "_fetch_rates_with_warmup", side_effect=[(rates, None) for rates in snapshots]) as read,
-        patch.object(candles, "_resolve_live_bar_reference_epoch", return_value=cutoff),
+        patch.object(candles, "broker_now_epoch", return_value=cutoff),
     ):
         result = candles.fetch_candles("TEST", time_as_epoch=True, **kwargs)
     return result, read

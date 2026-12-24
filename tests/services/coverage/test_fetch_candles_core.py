@@ -396,7 +396,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         mock_cfg.get_server_tz.return_value = None
         mock_cfg.get_time_offset_seconds.return_value = 0
         mock_from.return_value = _make_rates(6, base_ts=base_ts, step=3600)
-        with patch(f'{_DS}._utc_epoch_seconds', return_value=base_ts - 60):
+        with patch(f'{_DS}.broker_now_epoch', return_value=base_ts - 60):
             result = fetch_candles(
                 'EURUSD',
                 timeframe='H1',
@@ -425,7 +425,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         mock_cfg.get_server_tz.return_value = None
         mock_cfg.get_time_offset_seconds.return_value = 0
         mock_from.return_value = _make_rates_array(7, base_ts=base_ts, step=3600)
-        with patch(f'{_DS}._utc_epoch_seconds', return_value=base_ts - 60):
+        with patch(f'{_DS}.broker_now_epoch', return_value=base_ts - 60):
             result = fetch_candles(
                 'EURUSD',
                 timeframe='H1',
@@ -487,7 +487,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         mock_cfg.get_server_tz.return_value = None
         mock_cfg.get_time_offset_seconds.return_value = 0
         mock_from.return_value = _make_rates(6, base_ts=base_ts, step=3600)
-        with patch(f'{_DS}._utc_epoch_seconds', return_value=base_ts + 7200):
+        with patch(f'{_DS}.broker_now_epoch', return_value=base_ts + 7200):
             result = fetch_candles(
                 'EURUSD',
                 timeframe='H1',
@@ -621,7 +621,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         mock_cfg.get_time_offset_seconds.return_value = 0
         bar_20 = datetime(2026, 8, 13, 20, tzinfo=_UTC).timestamp()
         now = datetime(2026, 8, 13, 22, 3, tzinfo=_UTC).timestamp()
-        rates = _make_rates(5, base_ts=bar_20, step=3600)
+        rates = _make_rates(6, base_ts=bar_20, step=3600)
         rates.append(
             {
                 'time': bar_20 + 7200,
@@ -636,11 +636,11 @@ class TestFetchCandlesCore(unittest.TestCase):
         )
         mock_from.return_value = rates
 
-        with patch(f'{_DS}._utc_epoch_seconds', return_value=now):
+        with patch(f'{_DS}.broker_now_epoch', return_value=now):
             result = fetch_candles(
                 'XAGUSD',
                 timeframe='H1',
-                limit=5,
+                limit=6,
                 allow_stale=True,
             )
 
@@ -880,21 +880,21 @@ class TestFetchCandlesCore(unittest.TestCase):
         self, mock_warmup, mock_ctz, mock_info, mock_range, mock_cfg
     ):
         mock_cfg.get_time_offset_seconds.return_value = 0
-        base = datetime(1990, 1, 4, 22, tzinfo=_UTC).timestamp()
-        mock_range.return_value = _make_rates(2, base_ts=base, step=86_400)
+        base = datetime(1990, 1, 8, 22, tzinfo=_UTC).timestamp()
+        mock_range.return_value = _make_rates(6, base_ts=base, step=86_400)
 
         result = fetch_candles(
             'EURUSD',
             timeframe='H1',
             limit=10,
             start='1990-01-01',
-            end='1990-01-05',
+            end='1990-01-10',
         )
 
         self.assertTrue(result['success'])
         self.assertTrue(result['timeframe_spacing_mismatch'])
         self.assertFalse(result['bar_spacing']['spacing_matches_timeframe'])
-        self.assertEqual(result['bar_spacing']['intervals_checked'], 1)
+        self.assertEqual(result['bar_spacing']['intervals_checked'], 5)
         self.assertEqual(result['bar_spacing']['observed_median_bar_seconds'], 86_400)
         self.assertTrue(any('does not match' in warning for warning in result['warnings']))
 
@@ -979,7 +979,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         )
 
         with patch(
-            f'{_DS}._resolve_live_bar_reference_epoch',
+            f'{_DS}.broker_now_epoch',
             return_value=live_now,
         ):
             result = fetch_candles(

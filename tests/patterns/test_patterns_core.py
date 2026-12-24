@@ -54,9 +54,9 @@ def test_bounded_pattern_fetch_drops_forming_tail(monkeypatch):
     monkeypatch.setattr(core_patterns, "_mt5_copy_rates_from", lambda *_args: rates)
     monkeypatch.setattr(core_patterns, "_should_drop_last_pattern_bar", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
-        data_service_mod,
-        "_resolve_live_bar_reference_epoch",
-        lambda *_args: rates[-1]["time"] + 1800,
+        core_patterns,
+        "broker_now_epoch",
+        lambda: rates[-1]["time"] + 1800,
     )
 
     frame, error = core_patterns._fetch_pattern_data(
@@ -111,9 +111,9 @@ def test_bounded_historical_pattern_fetch_skips_wall_clock_staleness(monkeypatch
         core_patterns, "_should_drop_last_pattern_bar", lambda *_args, **_kwargs: False
     )
     monkeypatch.setattr(
-        data_service_mod,
-        "_resolve_live_bar_reference_epoch",
-        lambda *_args: rates[-1]["time"] + 3600,
+        core_patterns,
+        "broker_now_epoch",
+        lambda: rates[-1]["time"] + 3600,
     )
 
     bounded, bounded_error = core_patterns._fetch_pattern_data(
@@ -182,9 +182,9 @@ def test_historical_pattern_fetch_keeps_bars_closed_at_cutoff(
     monkeypatch.setattr(core_patterns, "datetime", _FrozenDateTime)
     monkeypatch.setattr(core_patterns, "_mt5_copy_rates_from", lambda *_args: rates)
     monkeypatch.setattr(
-        data_service_mod,
-        "_resolve_live_bar_reference_epoch",
-        lambda *_args: datetime(2026, 8, 14, 15, 0, tzinfo=timezone.utc).timestamp(),
+        core_patterns,
+        "broker_now_epoch",
+        lambda: datetime(2026, 8, 14, 15, 0, tzinfo=timezone.utc).timestamp(),
     )
 
     frame, error = core_patterns._fetch_pattern_data(

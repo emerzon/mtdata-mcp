@@ -320,12 +320,6 @@ def _indicator_validation_error(
     )
 
 
-def _resolve_live_bar_reference_epoch(symbol: Optional[str], timeframe: str) -> float:
-    """Use the broker's present time to tell whether the latest bar is still forming."""
-    del symbol, timeframe
-    return float(_utc_epoch_seconds(broker_now()))
-
-
 def _build_candle_freshness_diagnostics(
     *,
     last_bar_epoch: Any,
@@ -882,7 +876,7 @@ def _eligible_range_count(
         include_forming=include_incomplete and live,
     )
     if not include_incomplete:
-        clock = _resolve_live_bar_reference_epoch(None, timeframe)
+        clock = broker_now_epoch()
         eligible, _ = _drop_incomplete_tail_df(
             eligible, timeframe,
             current_time_epoch=min(clock, snapshot.timestamp()) if snapshot is not None else clock,
@@ -1386,57 +1380,23 @@ def _missing_bars_warning(holes: List[Tuple[int, float, float]]) -> Optional[Dic
     }
 
 
-def _spacing_interval_measurements(
-    epochs: pd.Series,
-    *,
-    expected: float,
-) -> Optional[tuple[pd.Series, float, float]]:
-    """Return positive interval diffs plus median and matching-interval percent."""
-    diffs = epochs.diff().dropna()
-    diffs = diffs[diffs > 0]
-    if diffs.empty:
-        return None
-    median_seconds = float(diffs.median())
-    matching_pct = round(
-        float(diffs.between(expected * 0.75, expected * 1.5).mean()) * 100.0,
-        2,
-    )
-    return diffs, median_seconds, matching_pct
-
-
-def _candle_spacing_quality(
-    df: pd.DataFrame,
-    *,
-    timeframe: TimeframeLiteral,
-) -> Optional[Dict[str, Any]]:
-    """Describe whether the dominant spacing resembles the requested timeframe."""
-    expected = float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0)
-    if expected <= 0 or "__epoch" not in df.columns or df.empty:
-        return None
-    measured = _spacing_interval_measurements(
-        pd.to_numeric(df["__epoch"], errors="coerce"),
-        expected=expected,
-    )
-    if measured is None:
-        return {
-            "requested_bar_seconds": expected,
-            "observed_median_bar_seconds": None,
-            "intervals_checked": 0,
-            "matching_interval_pct": None,
-            "spacing_matches_timeframe": None,
-            "status": "insufficient_sample",
-        }
-    diffs, median_seconds, matching_pct = measured
-    spacing_matches = not (
-        median_seconds > expected * 1.5 and matching_pct < 20.0
-    )
+def _bar_spacing(epochs: pd.Series, timeframe: str) -> Dict[str, Any]:
+    """Tell whether bars are as far apart as their timeframe says. Of fewer than five intervals, one can be a weekend."""
+    expected = TIMEFRAME_SECONDS[timeframe]
+    intervals = pd.to_numeric(epochs, errors="coerce").diff()
+    intervals = intervals[intervals > 0]
+    median = share = matches = None
+    if len(intervals) >= 5:
+        median = round(float(intervals.median()), 3)
+        share = round(float(intervals.between(expected * 0.75, expected * 1.5).mean()) * 100.0, 2)
+        matches = not (median > expected * 1.5 and share < 20.0)
     return {
         "requested_bar_seconds": expected,
-        "observed_median_bar_seconds": round(median_seconds, 3),
-        "intervals_checked": int(len(diffs)),
-        "matching_interval_pct": matching_pct,
-        "spacing_matches_timeframe": spacing_matches,
-        "status": "ok" if spacing_matches else "timeframe_mismatch",
+        "observed_median_bar_seconds": median,
+        "intervals_checked": len(intervals),
+        "matching_interval_pct": share,
+        "spacing_matches_timeframe": matches,
+        "status": {None: "insufficient_sample", True: "ok", False: "timeframe_mismatch"}[matches],
     }
 
 
@@ -1514,33 +1474,6 @@ def _public_simplify_meta(meta: Any) -> Optional[Dict[str, Any]]:
         if value is not None:
             out[key] = value
     return out or None
-
-
-def _history_spacing_quality(
-    df: pd.DataFrame,
-    *,
-    timeframe: str,
-) -> Optional[Dict[str, Any]]:
-    """Detect a materially coarser provider cadence before analysis."""
-    expected = float(TIMEFRAME_SECONDS.get(str(timeframe).upper(), 0) or 0)
-    if expected <= 0 or "time" not in df.columns or len(df) < 6:
-        return None
-    measured = _spacing_interval_measurements(
-        pd.to_numeric(df["time"], errors="coerce"),
-        expected=expected,
-    )
-    if measured is None or len(measured[0]) < 5:
-        return None
-    diffs, median_seconds, matching_pct = measured
-    return {
-        "requested_bar_seconds": int(expected),
-        "observed_median_bar_seconds": round(median_seconds, 3),
-        "matching_interval_pct": matching_pct,
-        "intervals_checked": int(len(diffs)),
-        "spacing_matches_timeframe": not (
-            median_seconds > expected * 1.5 and matching_pct < 20.0
-        ),
-    }
 
 
 class NoHistory(ValueError):
@@ -1748,8 +1681,8 @@ def fetch_history_frame(  # noqa: C901
             if lower < epoch <= upper and (include_incomplete or bar_close_epoch(epoch, timeframe) <= upper)
         )
 
-    spacing = _history_spacing_quality(df, timeframe=timeframe)
-    if spacing is not None and not spacing["spacing_matches_timeframe"]:
+    spacing = _bar_spacing(df["time"], timeframe)
+    if spacing["spacing_matches_timeframe"] is False:
         raise RuntimeError(
             "Observed candle cadence does not match the requested timeframe: "
             f"requested_bar_seconds={spacing['requested_bar_seconds']}, "
@@ -1946,7 +1879,7 @@ def fetch_candles(  # noqa: C901
             include_incomplete and not include_forming and not names_a_period(end_datetime)
             and last_opens[-1] < ends_at < bar_close_epoch(last_opens[-1], timeframe)
         )
-        live_bar_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)
+        live_bar_reference_epoch = broker_now_epoch()
         if snapshot is not None:
             live_bar_reference_epoch = min(live_bar_reference_epoch, snapshot.timestamp())
         # Requested bounds only clip the returned window. Bar completion is a
@@ -2067,7 +2000,7 @@ def fetch_candles(  # noqa: C901
             starts, _ = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
             before_first = np.array([_utc_epoch_seconds(starts), page_opens[0]])
             history_starts_later = bool(_worth_naming(describe_pauses(before_first)[1], expected_bar_seconds))
-        spacing_quality = _candle_spacing_quality(df, timeframe=timeframe)
+        spacing_quality = _bar_spacing(df["__epoch"], timeframe)
         gap_after_last_bar: Optional[Dict[str, Any]] = None
         if incomplete_candles_skipped and not historical_bounds_requested and len(last_opens) == 2:
             if source_epochs[-1] == last_opens[0]:
@@ -2080,11 +2013,10 @@ def fetch_candles(  # noqa: C901
                 }
             )
             session_gaps.append(gap_after_last_bar)
-        if spacing_quality is not None:
-            spacing_quality["spacing_complete"] = not bool(session_gaps)
-            spacing_quality["session_gap_count"] = len(session_gaps)
-            if session_gaps and spacing_quality.get("status") == "ok":
-                spacing_quality["status"] = "session_gaps_detected"
+        spacing_quality["spacing_complete"] = not session_gaps
+        spacing_quality["session_gap_count"] = len(session_gaps)
+        if session_gaps and spacing_quality["status"] == "ok":
+            spacing_quality["status"] = "session_gaps_detected"
 
         # Reformat time consistently across rows for display, unless caller
         # explicitly requests numeric UTC epoch seconds.
@@ -2106,14 +2038,11 @@ def fetch_candles(  # noqa: C901
         df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, _normalize_simplify_spec(simplify))
         if simplify_meta is not None and len(df) < original_rows:
             source_spacing_quality = spacing_quality
-            spacing_quality = _candle_spacing_quality(df, timeframe=timeframe)
-            if spacing_quality is not None:
-                spacing_quality["spacing_complete"] = bool(
-                    spacing_quality.get("spacing_matches_timeframe") is True
-                )
-                spacing_quality["session_gap_count"] = len(session_gaps)
-                if spacing_quality.get("spacing_matches_timeframe") is not True:
-                    spacing_quality["status"] = "simplified_irregular"
+            spacing_quality = _bar_spacing(df["__epoch"], timeframe)
+            spacing_quality["spacing_complete"] = spacing_quality["spacing_matches_timeframe"] is True
+            spacing_quality["session_gap_count"] = len(session_gaps)
+            if not spacing_quality["spacing_complete"]:
+                spacing_quality["status"] = "simplified_irregular"
         # If simplify changed representation, respect returned headers
         if simplify_meta is not None and 'headers' in simplify_meta and isinstance(simplify_meta['headers'], list):
             headers = [h for h in simplify_meta['headers'] if isinstance(h, str)]
@@ -2294,21 +2223,18 @@ def fetch_candles(  # noqa: C901
                 },
             },
         })
-        if spacing_quality is not None:
-            payload["bar_spacing"] = spacing_quality
-            simplified_rows_reduced = simplify_meta is not None and len(df) < original_rows
-            if simplified_rows_reduced:
-                payload["source_bar_spacing"] = source_spacing_quality
-            if spacing_quality.get("spacing_matches_timeframe") is False:
-                if simplified_rows_reduced:
-                    payload["returned_spacing_irregular"] = True
-                else:
-                    payload["timeframe_spacing_mismatch"] = True
-                    payload.setdefault("warnings", []).append(
-                        "Observed candle spacing does not match the requested "
-                        f"{timeframe} timeframe; treat this history as partial or "
-                        "coarser broker data."
-                    )
+        payload["bar_spacing"] = spacing_quality
+        if simplify_meta is not None and len(df) < original_rows:
+            payload["source_bar_spacing"] = source_spacing_quality
+            if spacing_quality["spacing_matches_timeframe"] is False:
+                payload["returned_spacing_irregular"] = True
+        elif spacing_quality["spacing_matches_timeframe"] is False:
+            payload["timeframe_spacing_mismatch"] = True
+            payload.setdefault("warnings", []).append(
+                "Observed candle spacing does not match the requested "
+                f"{timeframe} timeframe; treat this history as partial or "
+                "coarser broker data."
+            )
         if broker_time_check_result is not None:
             payload["meta"]["diagnostics"]["mt5_time_alignment"] = (
                 dict(broker_time_check_result)

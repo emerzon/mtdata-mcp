@@ -28,6 +28,20 @@ def test_usual_pauses_are_not_mentioned(market, symbol, timeframe):
         assert codes(answer) == [], texts(answer)
 
 
+@pytest.mark.parametrize(("symbol", "timeframe", "request_"), [
+    ("EURUSD", "D1", {"limit": 2}), ("EURUSD", "D1", {"start": "2026-12-18", "end": "2026-12-21"}),
+    ("TSLA.NAS", "H1", {"limit": 2, "end": "2026-12-21T15:00Z"}),
+])
+def test_two_bars_around_a_closure_are_no_coarser_data(market, symbol, timeframe, request_):
+    """The distance over a weekend was taken for the wrong timeframe, and the period for incomplete."""
+    market = market()
+    market.load(symbol, timeframe, 60)
+    answer = market.ask(symbol, timeframe, **request_)
+    assert len(answer["data"]) == 2
+    assert codes(answer) == [] and texts(answer) == ""
+    assert answer.get("range_complete", True) is True
+
+
 @pytest.mark.parametrize("limit", [100, 250, 500])
 def test_a_hole_on_an_ordinary_day_is_named(market, limit):
     market = market()

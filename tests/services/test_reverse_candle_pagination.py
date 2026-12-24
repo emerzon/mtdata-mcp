@@ -223,7 +223,7 @@ def real_candle_pages(monkeypatch):
     monkeypatch.setattr(candles, "_symbol_ready_guard", guard)
     monkeypatch.setattr(candles, "_mt5_copy_rates_from", provider)
     monkeypatch.setattr(candles, "_mt5_copy_rates_range", range_provider)
-    monkeypatch.setattr(candles, "_resolve_live_bar_reference_epoch", lambda *_args: datetime(2026, 9, 1, tzinfo=timezone.utc).timestamp())
+    monkeypatch.setattr(candles, "broker_now_epoch", lambda: datetime(2026, 9, 1, tzinfo=timezone.utc).timestamp())
     monkeypatch.setattr(candles, "describe_mt5_time_normalization", lambda **kwargs: {})
     monkeypatch.setattr(query, "_broker_calendar_timezone", lambda *_args: broker_tz)
     monkeypatch.setattr(time_utils, "_broker_calendar_timezone", lambda *_args: broker_tz)
@@ -333,7 +333,7 @@ def test_reverse_lookahead_counts_only_requested_candle_completion_state(real_ca
     set_history, fetch = real_candle_pages
     set_history([f"2026-05-01T{hour:02d}:00:00Z" for hour in range(10, 13)])
     now_epoch = datetime.fromisoformat("2026-05-01T12:30:00Z").timestamp()
-    monkeypatch.setattr(candles, "_resolve_live_bar_reference_epoch", lambda *_args: now_epoch)
+    monkeypatch.setattr(candles, "broker_now_epoch", lambda: now_epoch)
     result = fetch(DataFetchCandlesRequest(
         symbol="EURUSD", timeframe="H1", end="2026-05-01T14:00:00Z",
         selection="last_n", limit=2, include_incomplete=include_incomplete,

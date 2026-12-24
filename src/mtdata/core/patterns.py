@@ -40,6 +40,7 @@ from ..utils.mt5 import (
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
     broker_now,
+    broker_now_epoch,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
     mt5,
@@ -354,7 +355,6 @@ def _fetch_pattern_data_after_select(  # noqa: C901
     warnings_out.extend(quality_warnings)
 
     # Drop bars that had not closed at the historical cutoff, then the live tail.
-    from ..services.data_service.candles import _resolve_live_bar_reference_epoch
     from ..services.data_service.query import bar_completion_cutoff
 
     cutoff_epoch = closed_bar_cutoff_epoch(
@@ -366,7 +366,7 @@ def _fetch_pattern_data_after_select(  # noqa: C901
             return None, {"error": f"No valid bars available for {symbol}"}
         drop_reference_epoch = cutoff_epoch
     else:
-        drop_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)
+        drop_reference_epoch = broker_now_epoch()
     if _should_drop_last_pattern_bar(
         df,
         timeframe,

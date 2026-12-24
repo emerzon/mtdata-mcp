@@ -932,9 +932,3 @@ def test_a_date_that_cannot_be_read_selects_nothing(bounds):
 
 if __name__ == '__main__':
     unittest.main()
-def test_live_bar_reference_uses_wall_clock_when_tick_is_stale(monkeypatch):
-    from mtdata.services import data_service
-
-    monkeypatch.setattr(data_service.candles, "_utc_epoch_seconds", lambda _value: 1_000.0)
-
-    assert data_service.candles._resolve_live_bar_reference_epoch("EURUSD", "M1") == 1_000.0

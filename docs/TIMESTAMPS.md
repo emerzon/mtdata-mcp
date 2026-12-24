@@ -186,12 +186,12 @@ sessions whose UTC open falls on the preceding calendar date.
 
 Requests that end now, whether or not they name an end, exclude the forming
 candle by default. `--include-incomplete true` adds it. For an end in the past
-there is no such candle: its values at that moment cannot be recovered. If the
-forming candle starts after a broker session break, the response still retains
-the observed discontinuity in `session_gaps` and `gap_after_last_bar`. In that case,
-`bar_spacing.status=session_gaps_detected`; `spacing_matches_timeframe` may
-remain true because it describes the dominant interval, while
-`spacing_complete=false` describes the missing session interval.
+there is no such candle: its values at that moment cannot be recovered.
+
+With `--detail full`, `meta.quality` lists every pause between two candles in
+`session_gaps`, also the one before a forming candle that was left out. Its
+`bar_spacing` tells whether most candles are as far apart as the timeframe says.
+That needs at least six candles, because two can have a weekend between them.
 
 If you ask for the newest bars, mtdata compares the last complete one with the
 one that should be there by now:
