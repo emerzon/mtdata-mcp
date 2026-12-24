@@ -6,11 +6,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast.barrier_robustness import add_scenario_scores, boundary_check
+from mtdata.forecast.barrier_robustness import (
+    add_neighborhood_score,
+    add_scenario_scores,
+    boundary_check,
+)
 from mtdata.forecast.barriers_optimization import forecast_barrier_optimize
 from mtdata.forecast.monte_carlo import simulate_bootstrap_mc
 
-from ._helpers import FREE, RESEARCH, SIMULATORS, climb, walk
+from ._helpers import FREE, RESEARCH, SIMULATORS, climb, pair_table, walk
 
 COARSE = {**FREE, "viable_only": False, "tp_steps": 2, "sl_steps": 2}
 
@@ -131,6 +135,39 @@ def test_a_better_pair_beyond_the_range_is_named(market):
         "tp_min": 0.2, "tp_max": 0.4, "sl_min": 1, "sl_max": 2, "boundary_expansion": 0.2, "drift_mode": "historical",
     })["boundary_analysis"]
     assert tied.get("better_beyond") is False
+
+
+def _rising(market, objective, *, tick=0.0001, **params):
+    """A market in which wide pairs pay their costs and narrow ones do not."""
+    frame = walk(1500, seed=1, growth=4e-4)
+    market(frame, bid=100.0, ask=100.0, tick=tick)
+    return _search(as_of=None, objective=objective, params={
+        "spread_bps": 8, "min_barrier_multiplier": 0, "tp_steps": 5, "sl_steps": 5, "boundary_expansion": 0.3, **params,
+    })
+
+
+def test_a_losing_pair_inside_the_range_is_not_better_beyond_it(market):
+    """By the chance to win, the nearest target ranks first. It was named as better than the chosen pair and outside."""
+    result = _rising(market, "prob_tp_first")
+    assert result["ranked_candidates"][0]["ev"] < 0 < result["best"]["ev"]
+    check = result["boundary_analysis"]
+    assert check["better_beyond"] and check["tp"] == result["best"]["tp"]
+    assert check["sl"] > result["search_config"]["sl_range"][1] * 1.2
+
+
+def test_the_edge_of_the_range_is_noticed_with_coarse_ticks_as_well(market):
+    # The farthest stop of 1.08 is rounded to 1.
+    result = _rising(market, "ev", tick=0.2)
+    assert result["best"]["sl"] == 1.0 and result["boundary_analysis"]["sl_at_upper_bound"]
+
+
+def test_finer_steps_are_judged_together_with_the_first_ones(market):
+    """Pairs next to the best one only had each other as neighbors, and a single one no neighbor to be marked down by."""
+    result = _rising(market, "stability_adjusted_ev", refine=True)
+    table = pair_table(result)
+    assert len(table) == result["candidates_evaluated"] > 25
+    again = add_neighborhood_score(table, penalty=1)
+    np.testing.assert_allclose(table["stability_adjusted_ev"], again["stability_adjusted_ev"])
 
 
 class TestPastBars:

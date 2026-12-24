@@ -26,7 +26,11 @@ from .barrier_entries import BarrierEntry, entry_report
 from .barrier_grid import Geometry, candidate_pairs
 from .barrier_model import BarrierModel, learn
 from .barrier_outcomes import combine_outcomes
-from .barrier_robustness import add_scenario_scores, boundary_check
+from .barrier_robustness import (
+    add_neighborhood_score,
+    add_scenario_scores,
+    boundary_check,
+)
 from .barrier_selection import (
     bars_to_compare,
     compare_models,
@@ -143,6 +147,8 @@ class _Search:
         """Pairs within the limits, best first. Equal ones follow the order of the grid."""
         if not len(scored):
             return scored
+        if self.objective == "stability_adjusted_ev":
+            scored = add_neighborhood_score(scored, penalty=self.settings.robust_penalty)
         keep = np.ones(len(scored), dtype=bool)
         for column, lowest, limit in self.limits().values():
             # Rounding to ticks can move a requested ratio slightly past an inclusive limit.
@@ -358,6 +364,30 @@ def _checks(search: _Search, model: BarrierModel, best: pd.Series, market: Marke
     if settings.enable_oos_validation:
         report["walk_forward_oos"] = _walk_forward(search, model.method, market.history, market.frame)
     return report
+
+
+def _beyond_the_range(
+    search: _Search, score: Callable[[pd.DataFrame], pd.DataFrame], tried: pd.DataFrame, scored: pd.DataFrame,
+    best: pd.Series, model: BarrierModel,
+) -> Dict[str, Any]:
+    """Whether the best pair lies at the edge of the levels ``tried``, and a pair one step outside would be better."""
+    settings = search.settings
+    flags, probes = boundary_check(best, list(zip(tried["tp"], tried["sl"])), settings.boundary_expansion)
+    outside = search.geometry.table(probes if settings.style != "ratio" else [])
+    if not len(outside):
+        return flags
+    everything = pd.concat([scored.assign(outside=False), score(outside).assign(outside=True)], ignore_index=True)
+    ranked = search.ranked(everything)
+    here = ranked[~ranked["outside"] & (ranked["tp_price"] == best["tp_price"]) & (ranked["sl_price"] == best["sl_price"])]
+    others = ranked[ranked["outside"]]
+    row, viable = search.choice(others, model)
+    flags["better_beyond"] = False
+    # A pair that is not worth a look is no improvement on one that is.
+    if viable or len(others) and not search.verdict(best, model).viable:
+        better = others.iloc[row]
+        if better["rank_value"] > here["rank_value"].iloc[0]:
+            flags |= {"better_beyond": True, "tp": better["tp"], "sl": better["sl"]}
+    return flags
 
 
 def _ensemble_methods(settings: SearchSettings) -> List[str]:
@@ -609,12 +639,7 @@ def forecast_barrier_optimize(  # noqa: C901
                     found["stability"] = window_stability(history, given, lambda part: search.learn(
                         model.method, part, n_seeds=chosen.n_seeds,
                     ).score(best["tp_price"], best["sl_price"], **costs.trade))
-                flags, probes = boundary_check(best, pairs, chosen.boundary_expansion)
-                beyond = geometry.table(probes) if chosen.style != "ratio" else geometry.table([])
-                if len(beyond):
-                    better = search.ranked(pd.concat([scored, score(beyond)], ignore_index=True)).iloc[0]
-                    flags |= {"better_beyond": bool(better["rank_value"] > best["rank_value"]), "tp": better["tp"], "sl": better["sl"]}
-                found["boundary_analysis"] = flags
+                found["boundary_analysis"] = _beyond_the_range(search, score, table, scored, best, model)
             found["trend"] = trend_answer(
                 model, exposure=float(best["exposure"]), cost_pct=loss / geometry.units_per_pct, long=long,
             )

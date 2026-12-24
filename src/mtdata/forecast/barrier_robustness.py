@@ -15,18 +15,22 @@ def add_scenario_scores(scored: pd.DataFrame, scenarios: pd.DataFrame, *, penalt
     but a minimum over it could only be positive by mistake.
     """
     average, scatter = scenarios.mean(axis=1), scenarios.std(axis=1, ddof=0)
-    out = scored.assign(
+    return scored.assign(
         robust_ev=average - penalty * scatter,
         worst_case_ev=scenarios.drop(columns="zero_drift", errors="ignore").min(axis=1),
         ev_lower_bound=scored["ev"] - 1.96 * scored["ev_se"],
         scenario_ev=scenarios.to_dict("records"),
     )
+
+
+def add_neighborhood_score(scored: pd.DataFrame, *, penalty: float) -> pd.DataFrame:
+    """Mark down pairs whose neighbors do worse. It takes all pairs at once, or some would lack their neighbors."""
     # Relative distance keeps the neighborhood invariant to tick/percent units.
-    points = np.log(out[["tp", "sl"]].to_numpy())
+    points = np.log(scored[["tp", "sl"]].to_numpy())
     _, nearest = KDTree(points).query(points, k=min(5, len(points)))
-    local = out["robust_ev"].to_numpy()[np.reshape(nearest, (len(points), -1))]
-    return out.assign(
-        stability_adjusted_ev=np.minimum(out["robust_ev"], local.mean(axis=1)) - penalty * local.std(axis=1),
+    local = scored["robust_ev"].to_numpy()[np.reshape(nearest, (len(points), -1))]
+    return scored.assign(
+        stability_adjusted_ev=np.minimum(scored["robust_ev"], local.mean(axis=1)) - penalty * local.std(axis=1),
     )
 
 
