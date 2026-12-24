@@ -93,36 +93,6 @@ def test_prepare_ohlc_accepts_datetime64_index_column() -> None:
     assert float(times[0]) == pytest.approx(df["time"].iloc[0].timestamp(), abs=1.0)
 
 
-def test_fractal_datetime_times_are_epoch_seconds(monkeypatch) -> None:
-    n = 80
-    times = pd.date_range("2024-01-01", periods=n, freq="h", tz="UTC")
-    close = np.linspace(1.0, 1.2, n)
-    df = pd.DataFrame(
-        {
-            "time": times,
-            "open": close,
-            "high": close + 0.01,
-            "low": close - 0.01,
-            "close": close,
-        }
-    )
-    captured: list[np.ndarray] = []
-    real = _coerce_pattern_time_epoch
-
-    def _capture(values, expected_size):
-        out = real(values, expected_size)
-        captured.append(out)
-        return out
-
-    monkeypatch.setattr("mtdata.patterns.fractal._coerce_pattern_time_epoch", _capture)
-    detect_fractal_patterns(df)
-    assert len(captured) == 1
-    for seconds in captured:
-        assert seconds.size == n
-        assert float(np.nanmax(seconds)) < 1e12
-        assert seconds[0] == pytest.approx(times[0].timestamp(), abs=1.0)
-
-
 def test_invalid_elliott_scan_timeframes_do_not_become_m1() -> None:
     cfg = ElliottWaveConfig(scan_timeframes=["HOUR", "H1h"], max_scan_timeframes=3)
     assert _resolve_elliott_scan_timeframes(cfg) == []

@@ -402,7 +402,7 @@ PARAM_HINTS = {
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
     "series_time": "Series timestamp format (string or epoch).",
     "include_completed": (
-        "Include completed lifecycle structures alongside forming results. "
+        "Include completed chart patterns and broken fractal levels. "
         "Candlestick mode always scans closed-bar detections; use last_n_bars "
         "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),

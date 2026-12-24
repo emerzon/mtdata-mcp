@@ -158,26 +158,6 @@ class TestCandlestickOnlyDefaults:
 # ── Fractal stale levels ─────────────────────────────────────────────────
 
 
-class TestStaleLevelVisibility:
-    ROWS = [
-        {"status": "active"},
-        {"status": "stale"},
-        {"status": "broken"},
-    ]
-
-    def test_stale_hidden_by_default(self):
-        visible = _visible_pattern_rows(self.ROWS, include_completed=False)
-
-        assert [row["status"] for row in visible] == ["active"]
-
-    def test_stale_opt_in_is_honoured(self):
-        visible = _visible_pattern_rows(
-            self.ROWS, include_completed=False, include_stale=True
-        )
-
-        assert [row["status"] for row in visible] == ["active", "stale"]
-
-
 # ── Candlestick geometry and direction ───────────────────────────────────
 
 

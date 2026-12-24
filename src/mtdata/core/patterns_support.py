@@ -172,15 +172,8 @@ def _visible_pattern_rows(
     rows: List[Dict[str, Any]],
     *,
     include_completed: bool,
-    include_stale: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Rows a caller sees by default.
-
-    ``include_stale`` exists because the fractal detector has its own
-    ``include_stale_levels`` opt-in. This allowlist silently discarded the rows
-    that flag turned on, so the opt-in only worked in combination with the
-    unrelated ``include_completed``.
-    """
+    """Rows a caller sees by default."""
     if include_completed:
         return rows
     return [
@@ -188,8 +181,6 @@ def _visible_pattern_rows(
         for row in rows
         if _pattern_has_status(row, "forming")
         or _pattern_has_status(row, "detected")
-        or _pattern_has_status(row, "active")
-        or (include_stale and _pattern_has_status(row, "stale"))
     ]
 
 
@@ -708,7 +699,6 @@ def _compact_patterns_payload(  # noqa: C901
         "warnings",
         "note",
         "completed_patterns_hidden",
-        "broken_levels_hidden",
     ):
         value = payload.get(key)
         if value not in (None, "", [], {}):
@@ -821,11 +811,6 @@ _ALL_COMPACT_CLASSIC_KEYS = (
     "reference_price", "target_price", "invalidation_price",
     "bars_to_completion", "start_date", "end_date",
 )
-_ALL_COMPACT_FRACTAL_KEYS = (
-    "timeframe", "name", "status", "confidence", "direction", "bias",
-    "level_price", "reference_price", "level_state",
-    "confirmation_date", "breakout_direction", "breakout_date", "breakout_price",
-)
 
 _HIGHLIGHT_KEYS = (
     "section", "timeframe", "name", "direction", "status",
@@ -835,7 +820,6 @@ _HIGHLIGHT_KEYS = (
 # Section weight multipliers for highlight ranking
 _SECTION_WEIGHT = {
     "classic": 1.0,
-    "fractal": 0.75,
     "candlestick": 0.5,
 }
 
@@ -1001,20 +985,6 @@ def _build_highlights(
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["classic"],
         })
 
-    for row in eligible("fractal"):
-        candidates.append({
-            "section": "fractal",
-            "timeframe": row.get("timeframe"),
-            "name": row.get("name"),
-            "direction": row.get("bias") or row.get("direction"),
-            "status": row.get("level_state") or row.get("status"),
-            "confidence": row.get("confidence"),
-            "time": row.get("breakout_date", row.get("confirmation_date", row.get("time"))),
-            "bar_index": row.get("breakout_index", row.get("confirmation_index", row.get("end_index"))),
-            "price": row.get("level_price", row.get("price")),
-            "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["fractal"],
-        })
-
     if diversify:
         candidates.sort(key=lambda r: r.get("_relevance", 0), reverse=True)
 
@@ -1084,6 +1054,7 @@ def _compact_all_mode_payload(
         "mode": "all",
         "timeframes": payload.get("timeframes"),
         "result_limit": payload.get("result_limit"),
+        **{key: payload[key] for key in ("current_price", "price_precision") if key in payload},
     }
 
     # Top-level highlights — the trader's quick-read (most important)
@@ -1104,32 +1075,17 @@ def _compact_all_mode_payload(
     else:
         compact["candlestick"] = {"by_timeframe": {}}
 
-    for section_name in ("harmonic", "elliott"):
-        compact[section_name] = payload.get(section_name, {"patterns": []})
+    # Classic: trimmed pattern list.
+    section = payload.get("classic", {})
+    compact["classic"] = {
+        "patterns": _trim_section_rows(section.get("patterns", []), _ALL_COMPACT_CLASSIC_KEYS, limit=preview_limit),
+    }
+    if section.get("signal_bias"):
+        compact["classic"]["signal_bias"] = section["signal_bias"]
 
-    # Classic + Fractal: trimmed pattern lists.
-    for section_name, keys in (
-        ("classic", _ALL_COMPACT_CLASSIC_KEYS),
-        ("fractal", _ALL_COMPACT_FRACTAL_KEYS),
-    ):
-        section = payload.get(section_name, {})
-        rows = section.get("patterns", [])
-        trimmed = (
-            _trim_section_rows(rows, keys, limit=preview_limit)
-            if rows
-            else []
-        )
-        result: Dict[str, Any] = {
-            "patterns": trimmed,
-        }
-        bias = section.get("signal_bias")
-        if bias:
-            result["signal_bias"] = bias
-        for key in ("active_levels", "latest_breakouts"):
-            value = section.get(key)
-            if value not in (None, "", [], {}):
-                result[key] = value
-        compact[section_name] = result
+    # The other sections come with short rows.
+    for section_name in ("harmonic", "elliott", "fractal"):
+        compact[section_name] = payload.get(section_name, {"patterns": []})
 
     errors = payload.get("errors")
     if errors:
@@ -1173,8 +1129,9 @@ def _highlights_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             continue
         rows = section.get("patterns")
         if isinstance(rows, list):
-            section_counts[section_name] = len(rows)
-            signal_inputs.extend(row for row in rows if isinstance(row, dict))
+            section_counts[section_name] = section.get("n_patterns", len(rows))
+            if section_name in ("candlestick", "classic"):
+                signal_inputs.extend(row for row in rows if isinstance(row, dict))
 
     if section_counts:
         compact["section_counts"] = section_counts

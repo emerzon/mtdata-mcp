@@ -17,7 +17,6 @@ class TestPatternStatusHelpers:
         rows = [
             {"status": " forming "},
             {"status": "detected"},
-            {"status": "active"},
             {"status": "COMPLETED"},
             {"status": "broken"},
             {"status": "other"},
@@ -25,7 +24,7 @@ class TestPatternStatusHelpers:
 
         visible = _visible_pattern_rows(rows, include_completed=False)
 
-        assert visible == rows[:3]
+        assert visible == rows[:2]
         assert _count_patterns_with_status(rows, "forming") == 1
         assert _count_patterns_with_status(rows, "completed") == 1
         assert _count_patterns_with_status(rows, "broken") == 1

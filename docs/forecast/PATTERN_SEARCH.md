@@ -216,35 +216,58 @@ current wave and no next target.
 the bar that confirmed a count, you find the same count in about 70% of the cases. So ask again
 with `--end` for every point in time instead of using `confirmation_date`.
 
-### Fractal Patterns
+### Fractal Levels
 
-Bill Williams-style bullish and bearish fractal levels with confirmation and breakout context.
+A fractal is a high that tops the two bars before and after it, or a low that undercuts them.
+Bill Williams made them popular, and many traders use them as support and resistance. This mode
+finds the same points as the Fractals indicator of MetaTrader and shows the nearest ones that
+the price has not closed beyond.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --lookback 300
 ```
 
-**Useful fractal config:**
-```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config "left_bars=2 right_bars=2 breakout_basis=high_low"
+The rows show the levels above the price and then those below it, nearest first:
+
+```
+name,status,level_price,distance_atr,date,bars_since_confirmation
+resistance,active,1.07035,2.2,"2026-12-23T01:00Z",3
+support,active,1.06748,0.4,"2026-12-22T08:00Z",20
 ```
 
-**Common output fields:**
 | Field | Meaning |
 |-------|---------|
-| `level_price` | Confirmed fractal high/low level |
-| `status` | Level lifecycle: `active` or `broken` (not pattern completion) |
-| `level_state` | `active` when unbroken, `broken` after price breaches the level |
-| `confirmation_date` | When the fractal became knowable after the right-side bars closed |
-| `breakout_direction` | Direction of the later level break (`bullish` or `bearish`) |
-| `breakout_date` | When the breakout occurred, if any |
+| `name` | `resistance` is a high above the price, `support` a low below it |
+| `distance_atr` | Distance from the last close (`current_price`) in average bar ranges ([ATR](../GLOSSARY.md#atr-average-true-range)) |
+| `date` | The bar that made the high or low |
+| `bars_since_confirmation` | Bars since the two bars to its right had closed. Nobody could know the level before that. |
+| `status` | `active` until a bar closes beyond the level, then `broken` |
 
-Active levels are informational support/resistance context and have neutral
-signal bias. A broken level takes the breakout direction as its bias. By
-default, active levels are returned while broken and stale levels are hidden;
-`--include-completed true` adds both, and `--config '{"include_stale_levels":
-true}'` adds only the stale ones. Whatever is withheld is counted in
-`broken_levels_hidden` and `stale_levels_hidden`.
+`--top-k` is the number of levels on each side, 3 by default. `broken_levels_hidden` counts the
+levels that are already broken. `--include-completed true` adds the latest of them with
+`breakout_date`, the close of the bar that broke them.
+
+**What to expect.** A fractal holds no better than any other price. We followed 168,920 levels
+on 13 markets from M5 to D1. Only the distance mattered, and a price at the same distance on the
+other side, where nothing had happened, was crossed just as often:
+
+| Distance from the price | Crossed by a close within 20 bars |
+|-------------------------|-----------------------------------|
+| up to 0.5 ATR | 78% |
+| 0.5 to 1 ATR | 67% |
+| 1 to 1.5 ATR | 55% |
+| 1.5 to 2 ATR | 46% |
+| 2 to 3 ATR | 35% |
+| more than 3 ATR | 22% |
+
+Settings: `left_bars` and `right_bars` set how many neighbours a high or low has to top.
+`breakout_basis=high_low` counts a level as broken as soon as the price passes it, without
+waiting for a close. `volume_profile=true` compares the levels with a
+[volume profile](../LEVELS.md) and names the volume level next to each of them.
+
+```bash
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left_bars":3,"right_bars":3}'
+```
 
 ### Parameters
 
@@ -256,9 +279,9 @@ true}'` adds only the stale ones. Whatever is withheld is counted in
 | `--whitelist` | — | Comma-separated list of specific patterns |
 | `--min-strength` | 0.70 | Minimum OHLC-geometry and pattern-reliability strength score (0.0-1.0). Candlestick and all modes only; other modes reject a non-default value rather than ignoring it. |
 | `--min-gap` | 3 | Minimum bars between returned candlestick detections. Candlestick and all modes only. Spacing is applied among detections that meet `--min-strength`. |
-| `--top-k` | `3` | Candidate/collision budget and compact, summary, or standard row cap; it is not a global cap for `--detail full` |
+| `--top-k` | `3` | Candidate/collision budget and compact, summary, or standard row cap; it is not a global cap for `--detail full`. In fractal mode it counts the levels on each side of the price. |
 | `--last-n-bars` | — | Candlestick-only recency window for returned detections; use it to bound a full scan |
-| `--config` | — | Settings of the detector, see the section of each mode. Fractals support `left_bars`, `right_bars`, `breakout_basis`, `min_prominence_pct`, and `confidence_prominence_cap_pct`. |
+| `--config` | — | Settings of the detector, see the section of each mode |
 
 Detector config is strict. Candlestick mode accepts
 `use_volume_confirmation`, `volume_confirm_breakout_bars`,
@@ -473,7 +496,7 @@ very differently, which is the usual case.
 | Chart patterns | `mtdata-cli patterns_detect EURUSD --mode classic` |
 | Harmonic patterns | `mtdata-cli patterns_detect EURUSD --mode harmonic` |
 | Elliott waves | `mtdata-cli patterns_detect EURUSD --mode elliott` |
-| Fractal levels and breakouts | `mtdata-cli patterns_detect EURUSD --mode fractal` |
+| Nearest fractal levels | `mtdata-cli patterns_detect EURUSD --mode fractal` |
 | Analog forecast | `mtdata-cli forecast_generate EURUSD --method analog --ci-alpha 0.1` |
 
 ---

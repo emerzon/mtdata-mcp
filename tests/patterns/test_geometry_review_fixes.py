@@ -375,33 +375,3 @@ class TestDiamondSlopeScaling:
         assert candidate_slope < _effective_flat_slope(np.full(200, 5000.0), cfg)
 
 
-class TestFractalGeometryDisclosure:
-    """A close-only frame produced a payload indistinguishable from the OHLC case."""
-
-    @staticmethod
-    def _frame(*, with_extremes: bool) -> pd.DataFrame:
-        close = np.array(
-            [10.0, 11.0, 12.5, 11.0, 10.0, 9.0, 8.5, 9.5, 10.5, 11.5, 10.5],
-            dtype=float,
-        )
-        data = {"time": np.arange(close.size, dtype=float), "close": close}
-        if with_extremes:
-            data["high"] = close + 0.5
-            data["low"] = close - 0.5
-        return pd.DataFrame(data)
-
-    def test_close_only_frame_is_labelled(self):
-        cfg = FractalDetectorConfig(left_bars=2, right_bars=2)
-        found = detect_fractal_patterns(self._frame(with_extremes=False), cfg)
-        assert found
-        assert all(
-            item.details["geometry_price_source"] == "close" for item in found
-        )
-
-    def test_ohlc_frame_is_labelled(self):
-        cfg = FractalDetectorConfig(left_bars=2, right_bars=2)
-        found = detect_fractal_patterns(self._frame(with_extremes=True), cfg)
-        assert found
-        assert all(
-            item.details["geometry_price_source"] == "high_low" for item in found
-        )

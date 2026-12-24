@@ -9,7 +9,7 @@ import pytest
 from mtdata.core import patterns as core_patterns
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.patterns.common import median_atr, ohlc_arrays
-from tests.patterns._bars import WAVES, bars, bars_through, random_bars
+from tests.patterns._bars import WAVES, bars_through, random_bars
 
 # A bullish ABCD that completes at 130 in bar 80, with its first target at 149.1
 ABCD = [(0, 175.0), (20, 200.0), (40, 150.0), (60, 180.0), (80, 130.0)]
@@ -289,19 +289,87 @@ def test_an_empty_harmonic_answer_names_the_bars_that_were_searched(ask):
     assert answer["note"] == "No harmonic patterns in the last 200 H1 bars. A longer lookback searches more history."
 
 
+# ── Fractal levels ───────────────────────────────────────────────────────
+
+
+def test_the_nearest_unbroken_levels_come_first_on_both_sides(ask):
+    """The rows were once ranked by how far a level stood out, so the nearest one was missing in 3 of 4 answers."""
+    answer = ask({"H1": bars_through(WAVES)}, mode="fractal", timeframe="H1", top_k=2)
+
+    assert answer["current_price"] == 108.0
+    assert [(row["name"], row["level_price"]) for row in answer["top_patterns"]] == [
+        ("resistance", 119.0), ("resistance", 125.0), ("support", 100.0), ("support", 95.0),
+    ]
+    assert {row["status"] for row in answer["top_patterns"]} == {"active"}
+    assert answer["broken_levels_hidden"] > 0
+
+
+def test_a_level_tells_its_distance_and_when_it_was_known(ask):
+    frame = bars_through(WAVES)
+    atr = median_atr(*ohlc_arrays(frame)[1:])
+    row, *_ = ask({"H1": frame}, mode="fractal", timeframe="H1", detail="full")["patterns"]
+
+    assert row == {
+        "name": "support",
+        "status": "active",
+        "level_price": 100.0,
+        "distance_atr": round(8.0 / atr, 1),
+        "date": time_of(frame, 121),  # opens at the low that bar 120 closed at
+        "bars_since_confirmation": 7,
+        "index": 121,
+        "confirmation_date": time_of(frame, 123, closed=True),
+    }
+
+
+def test_broken_levels_follow_on_request_with_the_close_that_broke_them(ask):
+    frame = bars_through(WAVES)
+    answer = ask({"H1": frame}, mode="fractal", timeframe="H1", detail="full", include_completed=True)
+    broken = [row for row in answer["patterns"] if row["status"] == "broken"]
+    breaks = [row["bars_since_breakout"] for row in broken]
+
+    assert "broken_levels_hidden" not in answer
+    assert answer["patterns"][-len(broken):] == broken and breaks == sorted(breaks)
+    first_wave = next(row for row in broken if row["level_price"] == 102.0)
+    crossed = next(bar for bar in range(27, 131) if frame["close"][bar] > 102.0)
+    assert first_wave["name"] == "resistance"
+    assert first_wave["breakout_date"] == time_of(frame, crossed, closed=True)
+    assert first_wave["bars_since_breakout"] == 130 - crossed
+    short = ask({"H1": frame}, mode="fractal", timeframe="H1", include_completed=True, top_k=1)["top_patterns"]
+    assert [row["status"] for row in short] == ["active", "active", "broken"]
+
+
 # ── All modes ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
-def test_a_scan_of_all_modes_has_the_same_elliott_rows(ask, monkeypatch, detail):
+@pytest.fixture
+def ask_all(ask, monkeypatch):
     monkeypatch.setattr(core_patterns, "_detect_candlestick_patterns", lambda **_: {"data": []})
-    frame = bars_through([*WAVES, (160, 101.0)])
-    section = ask({"H1": frame}, mode="all", timeframe="H1", detail=detail)["elliott"]
-    alone = ask({"H1": frame}, mode="elliott", timeframe="H1", detail=detail)
+    return lambda frames, **request: ask(frames, mode="all", **request)
 
-    assert section["n_patterns"] == alone["n_patterns"] >= 2
-    assert section["patterns"] == [
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+@pytest.mark.parametrize("mode", ["harmonic", "elliott", "fractal"])
+def test_a_scan_of_all_modes_has_the_same_rows_as_the_mode_alone(ask, ask_all, mode, detail):
+    frame = bars_through([*WAVES, (150, 88.0), (165, 96.0)])
+    answer = ask_all({"H1": frame}, timeframe="H1", detail=detail)
+    alone = ask({"H1": frame}, mode=mode, timeframe="H1", detail=detail)
+
+    assert answer["current_price"] == 96.0
+    assert answer[mode]["n_patterns"] == alone["n_patterns"] >= 1
+    assert answer[mode]["patterns"] == [
         {"timeframe": "H1", **row} for row in alone["top_patterns" if detail == "compact" else "patterns"]
+    ]
+
+
+def test_a_level_of_several_timeframes_is_listed_once_for_the_largest(ask_all):
+    """All timeframes have the same bars here. The last close comes from the bars that reach furthest."""
+    frames = {name: bars_through(WAVES, timeframe=name) for name in ("M30", "H1", "H4", "D1", "W1")}
+    frames["W1"].loc[130, ["high", "close"]] = 121.0
+    answer = ask_all(frames, top_k=2)
+
+    assert answer["current_price"] == 121.0
+    assert [(row["timeframe"], row["name"], row["level_price"]) for row in answer["fractal"]["patterns"]] == [
+        ("W1", "resistance", 125.0), ("W1", "support", 100.0), ("W1", "support", 95.0),
     ]
 
 
@@ -315,7 +383,7 @@ FORECAST_WORDS = {
 
 
 @pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
-@pytest.mark.parametrize("mode", ["elliott", "harmonic"])
+@pytest.mark.parametrize("mode", ["elliott", "harmonic", "fractal"])
 def test_wave_answers_hold_no_score_and_no_suggestion(ask, mode, detail):
     """The moves after 13,815 wave counts went their way in half of the cases, whatever the score."""
     answer = ask({"H1": bars_through([*WAVES, (150, 88.0), (165, 96.0)])}, mode=mode, timeframe="H1", detail=detail)
@@ -325,7 +393,8 @@ def test_wave_answers_hold_no_score_and_no_suggestion(ask, mode, detail):
     assert answer["is_signal"] is False
 
 
-def test_flat_prices_are_an_empty_answer_and_no_error(ask):
-    flat = bars(*[bars_through([(0, 5.0), (199, 5.0)])["close"].to_numpy()] * 2)
+@pytest.mark.parametrize("mode", ["elliott", "harmonic", "fractal"])
+def test_flat_prices_are_an_empty_answer_and_no_error(ask, mode):
+    answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode=mode, timeframe="H1")
 
-    assert ask({"H1": flat}, mode="elliott", timeframe="H1")["n_patterns"] == 0
+    assert answer["n_patterns"] == 0 and "in the last 200 H1 bars" in answer["note"]

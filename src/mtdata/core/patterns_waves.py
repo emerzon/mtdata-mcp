@@ -1,51 +1,56 @@
-"""Rows and answers of the pattern modes that name price swings: elliott and harmonic.
+"""Rows and answers of the pattern modes that name price swings: elliott, harmonic and fractal.
 
-The rows hold facts, newest first: name, direction, state, times, prices and distances. They carry no score
-and no bias, because the shapes say nothing about the next move (docs/forecast/PATTERN_SEARCH.md).
+The rows hold facts, newest or nearest first: name, direction, state, times, prices and distances. They carry
+no score and no bias, because the shapes say nothing about the next move (docs/forecast/PATTERN_SEARCH.md).
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
 from ..patterns.common import Swing, median_atr, ohlc_arrays
 from ..patterns.elliott import ElliottWaveConfig, detect_elliott_waves
+from ..patterns.fractal import FractalDetectorConfig, detect_fractal_patterns
 from ..patterns.harmonic import HarmonicDetectorConfig, detect_harmonic_patterns
 from ..utils.time import _format_time_minimal, bar_close_epoch
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import _pattern_series
 
-WAVE_MODES = ("elliott", "harmonic")
-_LABELS = {"elliott": "Elliott waves", "harmonic": "harmonic patterns"}
+WAVE_MODES = ("harmonic", "elliott", "fractal")
+_LABELS = {"harmonic": "harmonic patterns", "elliott": "Elliott waves", "fractal": "unbroken fractal levels"}
 # The price has met the target or the invalidation of these patterns
 _FINISHED = ("target_reached", "invalidated")
 # Only full detail shows these
 _FULL_DETAIL_KEYS = (
-    "confirmed_at_index", "target_price_2", "zone_low", "zone_high", "ratios", "expected_ratios", "points",
+    "index", "confirmed_at_index", "confirmation_date", "target_price_2", "zone_low", "zone_high", "ratios",
+    "expected_ratios", "points",
 )
 
 
 class _Bars:
-    """Times and prices of the analysed bars, rounded and formatted for rows."""
+    """Times, prices and distances of the analysed bars, rounded and formatted for rows."""
 
     def __init__(self, df: pd.DataFrame) -> None:
         _, high, low, close = ohlc_arrays(df)
         self.count = len(df)
         self.atr = median_atr(high, low, close)
         self.last_close = float(close[-1])
+        self._digits = df.attrs.get("price_digits")
         self._times = df["time"].to_numpy(dtype=float)
         self._timeframe = df.attrs.get("timeframe")
-        self.digits = df.attrs.get("price_digits")
 
     def price(self, value: float) -> float:
-        return round(float(value), 8 if self.digits is None else self.digits)
+        return round(float(value), 8 if self._digits is None else self._digits)
 
-    def distance(self, price: float) -> float:
+    def distance(self, price: float) -> Optional[float]:
         """From the last close, in ATR."""
-        return round(abs(price - self.last_close) / self.atr, 1)
+        return round(abs(price - self.last_close) / self.atr, 1) if self.atr else None
+
+    def age(self, index: int) -> int:
+        return self.count - 1 - index
 
     def opened(self, index: int) -> str:
         return _format_time_minimal(self._times[index])
@@ -85,7 +90,7 @@ def elliott_rows(df: pd.DataFrame, config: ElliottWaveConfig) -> List[Dict[str, 
             "end_price": bars.price(last.price),
         }
         if wave.confirmed_at_index is not None:
-            row["bars_since_confirmation"] = bars.count - 1 - wave.confirmed_at_index
+            row["bars_since_confirmation"] = bars.age(wave.confirmed_at_index)
             row["confirmed_at_index"] = wave.confirmed_at_index
         row["points"] = bars.points(wave.labels, wave.swings)
         rows.append(row)
@@ -109,7 +114,7 @@ def harmonic_rows(df: pd.DataFrame, config: HarmonicDetectorConfig) -> List[Dict
             "completion_price": bars.price(last.price),
             "target_price": bars.price(target),
             "invalidation_price": bars.price(pattern.invalidation_price),
-            "age_bars": bars.count - 1 - last.index,
+            "age_bars": bars.age(last.index),
         }
         if pattern.status not in _FINISHED:
             row["target_distance_atr"] = bars.distance(target)
@@ -126,23 +131,105 @@ def harmonic_rows(df: pd.DataFrame, config: HarmonicDetectorConfig) -> List[Dict
     return rows
 
 
-def sorted_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def fractal_rows(df: pd.DataFrame, config: FractalDetectorConfig) -> List[Dict[str, Any]]:
+    """One row per level: a high above the price is a resistance, a low below it a support."""
+    bars = _Bars(df)
+    rows = []
+    for level in detect_fractal_patterns(df, config):
+        row: Dict[str, Any] = {
+            "name": "resistance" if level.kind == "high" else "support",
+            "status": "active" if level.broken_at is None else "broken",
+            "level_price": bars.price(level.price),
+            "distance_atr": bars.distance(level.price),
+            "date": bars.opened(level.index),
+            "bars_since_confirmation": bars.age(level.confirmed_at),
+            "index": level.index,
+            "confirmation_date": bars.closed(level.confirmed_at),
+        }
+        if level.broken_at is not None:
+            row["breakout_date"] = bars.closed(level.broken_at)
+            row["bars_since_breakout"] = bars.age(level.broken_at)
+        rows.append(row)
+    return rows
+
+
+def _sorted_waves(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Newest first, also across timeframes. Patterns that met their target or invalidation follow the others."""
     newest = sorted(rows, key=lambda row: str(row.get("end_date") or ""), reverse=True)
     return sorted(newest, key=lambda row: row.get("status") in _FINISHED)
 
 
-def short_rows(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
-    """The first ``limit`` rows without the points. Every timeframe gets one row before one gets a second."""
+def _first_waves(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    """The first rows, but every timeframe gets one before another gets its second."""
     seen: Counter = Counter()
-    turn = []
+    turns = []
     for place, row in enumerate(rows):
-        turn.append((seen[row.get("timeframe")], place))
+        turns.append((seen[row.get("timeframe")], place))
         seen[row.get("timeframe")] += 1
-    return [
-        {key: value for key, value in rows[place].items() if key not in _FULL_DETAIL_KEYS}
-        for place in sorted(place for _, place in sorted(turn)[:limit])
-    ]
+    return [rows[place] for place in sorted(place for _, place in sorted(turns)[:limit])]
+
+
+def _sorted_levels(rows: List[Dict[str, Any]], price: float) -> List[Dict[str, Any]]:
+    """Unbroken levels by their distance from the price, then the broken ones, latest break first."""
+    unbroken = [row for row in rows if row.get("status") != "broken"]
+    broken = [row for row in rows if row.get("status") == "broken"]
+    return sorted(unbroken, key=lambda row: abs(row["level_price"] - price)) + sorted(
+        broken, key=lambda row: str(row.get("breakout_date") or ""), reverse=True
+    )
+
+
+def _nearest_levels(rows: List[Dict[str, Any]], price: float, limit: int) -> List[Dict[str, Any]]:
+    """The next unbroken levels above and below the price, ``limit`` on each side, and as many recent breaks."""
+    nearest: List[Dict[str, Any]] = []
+    for name, sign in (("resistance", 1.0), ("support", -1.0)):
+        # One high can be a level on several timeframes: the row of the largest, which comes last, stays
+        side = {
+            row["level_price"]: row
+            for row in rows
+            if row["name"] == name and row["status"] != "broken" and sign * (row["level_price"] - price) >= 0
+        }
+        nearest += list(side.values())[:limit]
+    return nearest + [row for row in rows if row["status"] == "broken"][:limit]
+
+
+def _short_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    short = {key: value for key, value in row.items() if key not in _FULL_DETAIL_KEYS}
+    near = short.pop("volume_profile_confluence", None)
+    if near is not None:
+        short["volume_profile_level"] = near.get("level") if near.get("within_tolerance") else None
+    return short
+
+
+def wave_section(
+    mode: str, rows: List[Dict[str, Any]], price: float, *, limit: Optional[int], include_broken: bool
+) -> Dict[str, Any]:
+    """The rows of one mode in order: all of them with every field, or the first ``limit`` in short form."""
+    hidden = 0
+    if mode == "fractal":
+        found = len(rows)
+        rows = [row for row in _sorted_levels(rows, price) if include_broken or row.get("status") != "broken"]
+        hidden = found - len(rows)
+    else:
+        rows = _sorted_waves(rows)
+    section: Dict[str, Any] = {"n_patterns": len(rows)}
+    if limit is not None:
+        first = _nearest_levels(rows, price, limit) if mode == "fractal" else _first_waves(rows, limit)
+        if len(first) < len(rows):
+            section["patterns_shown"] = len(first)
+        rows = [_short_row(row) for row in first]
+    if hidden:
+        section["broken_levels_hidden"] = hidden
+    section["patterns"] = rows
+    return section
+
+
+def price_fields(frames: Iterable[pd.DataFrame]) -> Dict[str, Any]:
+    """The last close, of several timeframes that of the newest bar."""
+    df = max(frames, key=lambda frame: float(frame["time"].iloc[-1]))
+    digits = df.attrs.get("price_digits")
+    if digits is None:
+        return {"current_price": round(float(df["close"].iloc[-1]), 8)}
+    return {"current_price": round(float(df["close"].iloc[-1]), digits), "price_precision": digits}
 
 
 def wave_response(
@@ -155,33 +242,33 @@ def wave_response(
 ) -> Dict[str, Any]:
     """Answer for the bars and rows of one timeframe, or of a scan over several. A scan lists the numbers that
     differ per timeframe in ``timeframe_findings``."""
-    bars = {timeframe: _Bars(df) for timeframe, (df, _) in found.items()}
+    price = price_fields(df for df, _ in found.values())
     facts = {}
-    for timeframe, (_, rows) in found.items():
-        own = bars[timeframe]
-        facts[timeframe] = {"n_patterns": len(rows), "searched_bars": own.count, "atr": own.price(own.atr)}
+    for timeframe, (df, _) in found.items():
+        bars = _Bars(df)
+        facts[timeframe] = {"searched_bars": bars.count, "atr": bars.price(bars.atr)}
         if swing_atr is not None:
-            facts[timeframe]["swing_size"] = own.price(swing_atr * own.atr)
-    rows = sorted_rows(
-        [{"timeframe": timeframe, **row} if scan else row for timeframe, (_, own) in found.items() for row in own]
+            facts[timeframe]["swing_size"] = bars.price(swing_atr * bars.atr)
+    section = wave_section(
+        request.mode,
+        [{"timeframe": timeframe, **row} if scan else row for timeframe, (_, own) in found.items() for row in own],
+        price["current_price"],
+        limit=None if request.detail == "full" else request.top_k,
+        include_broken=request.include_completed,
     )
-    full = request.detail == "full"
-    shown = rows if full else short_rows(rows, request.top_k)
-    newest = max(found, key=lambda timeframe: float(found[timeframe][0]["time"].iloc[-1]))
+    rows = section.pop("patterns")
 
     out: Dict[str, Any] = {
         "success": True,
         "symbol": request.symbol,
-        "timeframe": "ALL" if scan else newest,
+        "timeframe": "ALL" if scan else next(iter(found)),
         "mode": request.mode,
-        "current_price": bars[newest].price(bars[newest].last_close),
-        "n_patterns": len(rows),
+        **price,
+        **section,
+        "patterns" if request.detail in ("standard", "full") else "top_patterns": rows,
     }
-    if len(shown) < len(rows):
-        out["patterns_shown"] = len(shown)
-    out["patterns" if request.detail in ("standard", "full") else "top_patterns"] = shown
     if not rows:
-        searched = ", ".join(f"{own.count} {timeframe}" for timeframe, own in bars.items())
+        searched = ", ".join(f"{own['searched_bars']} {timeframe}" for timeframe, own in facts.items())
         out["note"] = f"No {_LABELS[request.mode]} in the last {searched} bars. A longer lookback searches more history."
     warnings = [
         f"{timeframe}: {warning}" if scan else str(warning)
@@ -194,12 +281,12 @@ def wave_response(
         out["failed_timeframes"] = failed_timeframes
     out["lookback"] = request.lookback
     if scan:
-        out["timeframe_findings"] = [{"timeframe": timeframe, **own} for timeframe, own in facts.items()]
+        out["timeframe_findings"] = [
+            {"timeframe": timeframe, "n_patterns": len(found[timeframe][1]), **own} for timeframe, own in facts.items()
+        ]
     else:
-        out.update(facts[newest])
-    if bars[newest].digits is not None:
-        out["price_precision"] = bars[newest].digits
+        out.update(*facts.values())
     if request.include_series:
         series = {timeframe: _pattern_series(df, request.series_time) for timeframe, (df, _) in found.items()}
-        out.update({"series_by_timeframe": series} if scan else series[newest])
+        out.update({"series_by_timeframe": series} if scan else next(iter(series.values())))
     return out

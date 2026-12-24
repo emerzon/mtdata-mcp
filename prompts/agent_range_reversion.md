@@ -109,7 +109,7 @@ Do not immediately fade the first break back toward the old range.
 - Price trades outside a known envelope, fails to continue, then a completed
   M5 candle reclaims the full zone.
 - Raw structure, not a pattern label, defines the reclaim. A robust recent
-  candlestick/fractal result may add context.
+  candlestick pattern or a nearby fractal level may add context.
 - A change-point or trend-expansion result vetoes the trade even if the reclaim
   candle looks attractive.
 

@@ -1,145 +1,103 @@
-from typing import get_args, get_type_hints
+"""Fractal highs and lows on made-up bars."""
 
-import pandas as pd
+from __future__ import annotations
+
+import numpy as np
+import pytest
 
 from mtdata.patterns.fractal import (
     FractalDetectorConfig,
-    FractalPatternResult,
     detect_fractal_patterns,
+    validate_fractal_detector_config,
 )
+from tests.patterns._bars import bars, random_bars
 
 
-def test_fractal_status_annotation_matches_runtime_lifecycle():
-    status_type = get_type_hints(FractalPatternResult)["status"]
-
-    assert set(get_args(status_type)) == {"active", "broken", "stale"}
-
-
-def _fractal_breakout_frame(close_breakout: bool = True) -> pd.DataFrame:
-    bearish_break_close = 12.8 if close_breakout else 11.8
-    return pd.DataFrame(
-        {
-            "time": [float(i) for i in range(11)],
-            "open": [8.4, 9.0, 10.5, 9.2, 7.8, 6.2, 7.0, 8.0, 10.8, 12.2, 4.8],
-            "high": [9.0, 10.0, 12.0, 10.0, 9.0, 8.0, 9.0, 10.0, 11.0, 13.0, 12.0],
-            "low": [8.0, 8.5, 9.0, 8.5, 7.0, 5.0, 6.0, 7.0, 8.0, 9.0, 4.0],
-            "close": [8.5, 9.5, 11.0, 9.0, 7.5, 6.0, 7.0, 8.0, 11.5, bearish_break_close, 4.5],
-        }
-    )
+def frame_of(highs, *, closes=None):
+    """Bars with these highs, one point high, that close in the middle."""
+    highs = np.asarray(highs, dtype=float)
+    frame = bars(highs - 0.5, highs - 0.5)
+    frame["high"], frame["low"] = highs, highs - 1.0
+    if closes is not None:
+        frame["close"] = np.asarray(closes, dtype=float)
+    return frame
 
 
-def _fractal_active_frame() -> pd.DataFrame:
-    return pd.DataFrame(
-        {
-            "time": [float(i) for i in range(9)],
-            "open": [8.4, 9.0, 10.5, 9.2, 7.8, 6.2, 7.0, 8.0, 8.3],
-            "high": [9.0, 10.0, 12.0, 10.0, 9.0, 8.0, 9.0, 10.0, 9.5],
-            "low": [8.0, 8.5, 9.0, 8.5, 7.0, 5.0, 6.0, 7.0, 6.4],
-            "close": [8.5, 9.5, 11.0, 9.0, 7.5, 6.0, 7.0, 8.0, 8.8],
-        }
-    )
+def levels(frame, kind="high", **settings):
+    return [
+        (level.index, level.price, level.confirmed_at, level.broken_at)
+        for level in detect_fractal_patterns(frame, FractalDetectorConfig(**settings))
+        if level.kind == kind
+    ]
 
 
-def test_detect_fractal_patterns_repairs_inverted_high_low() -> None:
-    frame = _fractal_active_frame()
-    unrepaired = detect_fractal_patterns(frame.copy(), FractalDetectorConfig())
-    frame.loc[2, "high"] = float(frame.loc[1, "high"]) - 0.1
-    repaired = detect_fractal_patterns(frame, FractalDetectorConfig())
+def test_a_high_above_two_bars_on_each_side_is_a_level():
+    frame = frame_of([10, 11, 14, 12, 11, 10, 9])
 
-    assert frame.attrs["pattern_ohlc_fallback"]["repaired_high_bars"] == 1
-    unrepaired_names = {result.name for result in unrepaired}
-    repaired_names = {result.name for result in repaired}
-    assert unrepaired_names == repaired_names
-    assert "Bearish Fractal" in repaired_names
+    assert levels(frame) == [(2, 14.0, 4, None)]
+    assert levels(frame, left_bars=1, right_bars=1) == [(2, 14.0, 3, None)]
+    assert levels(frame, left_bars=3) == []
 
 
-def test_detect_fractal_patterns_marks_broken_levels_and_breakout_direction():
-    results = detect_fractal_patterns(_fractal_breakout_frame(), FractalDetectorConfig())
-
-    by_direction = {result.direction: result for result in results}
-    bearish = by_direction["bearish"]
-    bullish = by_direction["bullish"]
-
-    assert bearish.name == "Bearish Fractal"
-    assert bearish.status == "broken"
-    assert bearish.details["bias"] == "bullish"
-    assert bearish.details["breakout_direction"] == "bullish"
-    assert bearish.details["level_state"] == "broken"
-    assert bearish.end_index == bearish.details["breakout_index"]
-
-    assert bullish.name == "Bullish Fractal"
-    assert bullish.status == "broken"
-    assert bullish.details["bias"] == "bearish"
-    assert bullish.details["breakout_direction"] == "bearish"
-    assert bullish.details["level_state"] == "broken"
-    assert bullish.end_index == bullish.details["breakout_index"]
+def test_a_low_below_two_bars_on_each_side_is_a_level():
+    assert levels(frame_of([14, 13, 10, 12, 13, 14, 15]), "low") == [(2, 9.0, 4, None)]
 
 
-def test_detect_fractal_patterns_keeps_unbroken_levels_active_and_neutral():
-    results = detect_fractal_patterns(_fractal_active_frame(), FractalDetectorConfig())
-
-    by_direction = {result.direction: result for result in results}
-    bearish = by_direction["bearish"]
-    bullish = by_direction["bullish"]
-
-    assert bearish.status == "active"
-    assert bearish.details["bias"] == "neutral"
-    assert bearish.details["level_state"] == "active"
-    assert bearish.details["lifecycle_state"] == "active"
-    assert "breakout_direction" not in bearish.details
-
-    assert bullish.status == "active"
-    assert bullish.details["bias"] == "neutral"
-    assert bullish.details["level_state"] == "active"
-    assert bullish.details["lifecycle_state"] == "active"
-    assert "breakout_direction" not in bullish.details
+@pytest.mark.parametrize(
+    "highs, tops",
+    [
+        ([10, 11, 14, 14, 12, 11, 10], [3]),
+        ([10, 14, 11, 14, 12, 11, 10], [3]),
+        ([10, 11, 14, 14, 14, 12, 11], [4]),
+        ([10, 11, 14, 12, 14, 12, 11], [4]),
+    ],
+)
+def test_equal_highs_make_one_level_at_the_last_of_them(highs, tops):
+    """MetaTrader's indicator draws a fractal at a double top; the tool once left it out."""
+    assert [index for index, *_ in levels(frame_of(highs))] == tops
+    mirrored = frame_of([30 - high for high in highs])
+    assert [index for index, *_ in levels(mirrored, "low")] == tops
 
 
-def test_detect_fractal_patterns_supports_high_low_breakout_basis():
-    frame = _fractal_breakout_frame(close_breakout=False)
+@pytest.mark.parametrize("seed", range(4))
+def test_levels_follow_the_rule_of_the_terminals_indicator(seed):
+    """MQL5/Indicators/Examples/Fractals.mq5: >= on the left, > on the right."""
+    frame = random_bars(500, seed).round(1)
+    high = frame["high"].to_numpy()
+    drawn = [
+        i for i in range(2, 498)
+        if high[i] > high[i + 1] and high[i] > high[i + 2] and high[i] >= high[i - 1] and high[i] >= high[i - 2]
+    ]
 
-    close_results = detect_fractal_patterns(frame, FractalDetectorConfig())
-    high_low_results = detect_fractal_patterns(
-        frame,
-        FractalDetectorConfig(breakout_basis="high_low"),
-    )
-
-    close_bearish = next(result for result in close_results if result.direction == "bearish")
-    high_low_bearish = next(
-        result for result in high_low_results if result.direction == "bearish"
-    )
-
-    assert close_bearish.status == "active"
-    assert high_low_bearish.status == "broken"
-    assert high_low_bearish.details["breakout_direction"] == "bullish"
+    assert sorted(index for index, *_ in levels(frame)) == drawn
 
 
-def test_detect_fractal_patterns_marks_old_active_levels_stale_by_default():
-    results = detect_fractal_patterns(
-        _fractal_active_frame(),
-        FractalDetectorConfig(max_age_bars=2),
-    )
+def test_a_level_breaks_at_the_first_close_beyond_it():
+    highs = [10, 11, 14, 12, 11, 13, 15, 16, 12]
+    closes = [9.5, 10.5, 13.5, 11.5, 10.5, 12.5, 13.9, 15.5, 11.5]
 
-    assert [result.direction for result in results] == ["bullish"]
-    assert results[0].details["lifecycle_state"] == "active"
+    assert levels(frame_of(highs, closes=closes))[-1] == (2, 14.0, 4, 7)
+    assert levels(frame_of(highs, closes=closes), breakout_basis="high_low")[-1] == (2, 14.0, 4, 6)
 
 
-def test_detect_fractal_patterns_can_include_stale_active_levels():
-    results = detect_fractal_patterns(
-        _fractal_active_frame(),
-        FractalDetectorConfig(max_age_bars=2, include_stale_levels=True),
-    )
+def test_levels_of_any_age_are_found():
+    """Unbroken levels older than 300 bars were once dropped without a word."""
+    frame = frame_of([10, 11, 14, 12, *[11] * 600])
 
-    by_direction = {result.direction: result for result in results}
-    assert by_direction["bearish"].details["lifecycle_state"] == "stale"
-    assert by_direction["bullish"].details["lifecycle_state"] == "active"
+    assert levels(frame) == [(2, 14.0, 4, None)]
 
 
-def test_detect_fractal_patterns_keeps_broken_levels_visible_when_old():
-    results = detect_fractal_patterns(
-        _fractal_breakout_frame(),
-        FractalDetectorConfig(max_age_bars=1),
-    )
+def test_fewer_bars_than_a_level_needs_give_no_levels():
+    assert detect_fractal_patterns(frame_of([10, 14, 10])) == []
 
-    assert sorted(result.direction for result in results) == ["bearish", "bullish"]
-    assert {result.details["lifecycle_state"] for result in results} == {"broken"}
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [({"left_bars": 0}, "left_bars"), ({"right_bars": -1}, "right_bars"), ({"breakout_basis": "body"}, "breakout_basis")],
+)
+def test_senseless_settings_are_named(settings, message):
+    problems = validate_fractal_detector_config(FractalDetectorConfig(**settings))
+
+    assert len(problems) == 1 and message in problems[0]
+    with pytest.raises(ValueError, match=message):
+        levels(frame_of([10, 11, 14, 12, 11]), **settings)

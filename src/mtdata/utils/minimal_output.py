@@ -1757,6 +1757,8 @@ def _normalize_patterns_payload(
         "mode",
         "timeframe",
         "timeframes",
+        "current_price",
+        "price_precision",
         "total_patterns",
         "n_patterns",
         "count",
@@ -1772,7 +1774,7 @@ def _normalize_patterns_payload(
             _project_pattern_row_context(row) if isinstance(row, dict) else row
             for row in rows
         ]
-    for key in ("summary", "signal_bias", "active_levels", "warnings", "errors"):
+    for key in ("summary", "signal_bias", "harmonic", "elliott", "fractal", "warnings", "errors"):
         value = payload.get(key)
         if not _is_empty_value(value):
             out[key] = value

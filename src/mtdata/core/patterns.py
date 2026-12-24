@@ -28,7 +28,6 @@ from ..patterns.common import (
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
 from ..patterns.enrichment import observed_confidence
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
-from ..patterns.fractal import detect_fractal_patterns as _detect_fractal_patterns
 from ..patterns.fractal import (
     validate_fractal_detector_config as _validate_fractal_detector_config,
 )
@@ -90,6 +89,7 @@ from .patterns_support import (
 from .patterns_use_cases import PatternsDetectDeps, run_patterns_detect
 from .patterns_waves import WAVE_MODES
 from .patterns_waves import elliott_rows as _format_elliott_patterns
+from .patterns_waves import fractal_rows as _format_fractal_patterns
 from .patterns_waves import harmonic_rows as _format_harmonic_patterns
 from .volume_profile import compute_volume_profile_payload
 
@@ -461,7 +461,6 @@ def _patterns_detect_deps() -> PatternsDetectDeps:
         validate_classic_config_errors=_fatal_classic_detector_config_errors,
         validate_fractal_config=_validate_fractal_detector_config,
         validate_harmonic_config=_validate_harmonic_detector_config,
-        summarize_fractal_context=_summarize_fractal_context,
         compute_volume_profile_payload=compute_volume_profile_payload,
         annotate_level_confluence=annotate_level_confluence,
         format_time_minimal=_format_time_minimal,
@@ -538,7 +537,6 @@ def _build_pattern_response(  # noqa: C901
     df: pd.DataFrame,
     detail: PatternsDetailLiteral = "compact",
     top_k: int = 8,
-    include_stale: bool = False,
 ) -> Dict[str, Any]:
     """Build the response dict for pattern detection results."""
     mode_value = str(mode).lower()
@@ -546,24 +544,8 @@ def _build_pattern_response(  # noqa: C901
     # include_completed is not a meaningful lifecycle filter for that mode.
     include_completed = bool(include_completed or mode_value == "candlestick")
     # Filter patterns based on include_completed
-    filtered = _visible_pattern_rows(
-        patterns,
-        include_completed=include_completed,
-        include_stale=include_stale,
-    )
-    hidden_status = "broken" if str(mode).lower() == "fractal" else "completed"
-    completed_hidden = (
-        0
-        if include_completed
-        else _count_patterns_with_status(patterns, hidden_status)
-    )
-    # Stale rows were hidden by the allowlist above but never counted, so the
-    # disclosed hidden total understated what was withheld.
-    stale_hidden = (
-        0
-        if include_completed or include_stale
-        else _count_patterns_with_status(patterns, "stale")
-    )
+    filtered = _visible_pattern_rows(patterns, include_completed=include_completed)
+    completed_hidden = 0 if include_completed else _count_patterns_with_status(patterns, "completed")
 
     resp: Dict[str, Any] = {
         "success": True,
@@ -582,24 +564,8 @@ def _build_pattern_response(  # noqa: C901
             "recency_control": "last_n_bars",
         }
     if completed_hidden > 0:
-        hidden_count_key = (
-            "broken_levels_hidden"
-            if str(mode).lower() == "fractal"
-            else "completed_patterns_hidden"
-        )
-        resp[hidden_count_key] = int(completed_hidden)
-        hidden_label = "broken fractal level(s)" if str(mode).lower() == "fractal" else "completed pattern(s)"
-        resp["note"] = f"{int(completed_hidden)} {hidden_label} hidden; set include_completed=true to include them."
-    if stale_hidden > 0:
-        resp["stale_levels_hidden"] = int(stale_hidden)
-        stale_note = (
-            f"{int(stale_hidden)} stale fractal level(s) hidden; set "
-            "config.include_stale_levels=true to include them."
-        )
-        existing_note = resp.get("note")
-        resp["note"] = (
-            f"{existing_note} {stale_note}" if existing_note else stale_note
-        )
+        resp["completed_patterns_hidden"] = int(completed_hidden)
+        resp["note"] = f"{int(completed_hidden)} completed pattern(s) hidden; set include_completed=true to include them."
     if int(len(filtered)) == 0 and "note" not in resp:
         # Without observed_bars the note asserts a pattern-absence conclusion
         # over bars that were never fetched, and recommends more lookback when
@@ -729,170 +695,6 @@ def _build_pattern_response(  # noqa: C901
             }
         return compact_resp
     return _dedupe_repeated_regime_context(resp)
-
-
-def _format_pattern_timestamp(epoch_value: Any) -> Optional[str]:
-    try:
-        epoch = float(epoch_value)
-    except Exception:
-        return None
-    if not np.isfinite(epoch):
-        return None
-    return _format_time_minimal(epoch)
-
-
-def _format_fractal_patterns(
-    df: pd.DataFrame,
-    cfg: _FractalCfg,
-) -> List[Dict[str, Any]]:
-    pats = _detect_fractal_patterns(df, cfg)
-    out_list: List[Dict[str, Any]] = []
-    close_arr = __to_float_np(df.get("close"))
-    current_close: Optional[float] = None
-    if close_arr.size > 0:
-        last_close = float(close_arr[-1])
-        if np.isfinite(last_close):
-            current_close = float(last_close)
-
-    for p in pats:
-        try:
-            confidence = observed_confidence(p.confidence)
-            if confidence is None:
-                continue
-            start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
-            details = {k: _round_value(v) for k, v in (p.details or {}).items()}
-            bias = str(details.get("bias") or p.direction or "").strip().lower()
-            if bias not in {"bullish", "bearish", "neutral", "mixed"}:
-                bias = str(p.direction).strip().lower()
-            row: Dict[str, Any] = {
-                "name": p.name,
-                "status": p.status,
-                "confidence": confidence,
-                "start_index": int(p.start_index),
-                "end_index": int(p.end_index),
-                "start_date": start_date,
-                "end_date": end_date,
-                "direction": str(p.direction),
-                "bias": bias,
-                "price": _round_value(p.price),
-                "level_price": _round_value(p.price),
-                "details": details,
-            }
-            if current_close is not None:
-                row["reference_price"] = float(current_close)
-            for key in (
-                "level_state",
-                "level_role",
-                "confirmation_index",
-                "bars_since_confirmation",
-                "breakout_direction",
-                "breakout_index",
-                "breakout_price",
-                "breakout_bars_after_confirmation",
-                "breakout_basis",
-                "prominence_pct",
-            ):
-                value = details.get(key)
-                if value not in (None, ""):
-                    row[key] = value
-            confirmation_date = _format_pattern_timestamp(details.get("confirmation_time"))
-            if confirmation_date:
-                row["confirmation_date"] = confirmation_date
-            breakout_date = _format_pattern_timestamp(details.get("breakout_time"))
-            if breakout_date:
-                row["breakout_date"] = breakout_date
-            out_list.append(row)
-        except Exception:
-            logger.debug("Dropping fractal pattern during formatting", exc_info=True)
-            continue
-    return out_list
-
-
-def _summarize_fractal_context(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    active_levels: Dict[str, Dict[str, Any]] = {}
-    latest_breakouts: Dict[str, Dict[str, Any]] = {}
-
-    def _latest_row(
-        candidates: List[Dict[str, Any]],
-        event: str,
-    ) -> Optional[Dict[str, Any]]:
-        # Index 100 on M30 and index 30 on W1 are not comparable clocks.
-        use_dates = len({row.get("timeframe") for row in candidates}) > 1
-        latest = None
-        latest_value = float("-inf")
-        for row in candidates:
-            try:
-                if use_dates:
-                    details = row.get("details") or {}
-                    epoch = details.get(f"{event}_time")
-                    if epoch is None:
-                        date = row.get(f"{event}_date")
-                        if not isinstance(date, str):
-                            continue
-                        epoch = pd.to_datetime(date, utc=True).timestamp()
-                    if isinstance(epoch, bool) or not np.isfinite(float(epoch)):
-                        continue
-                    value = float(epoch)
-                else:
-                    value = exact_integer(row.get(f"{event}_index"))
-                    if value < 0:
-                        continue
-            except (ValueError, TypeError, OverflowError):
-                continue
-            if value > latest_value:
-                latest = row
-                latest_value = value
-        return latest
-
-    for direction in ("bullish", "bearish"):
-        active_candidates = [
-            row
-            for row in rows
-            if str(row.get("direction", "")).strip().lower() == direction
-            and str(row.get("level_state", "")).strip().lower() == "active"
-        ]
-        latest_active = _latest_row(active_candidates, "confirmation")
-        if latest_active is not None:
-            item: Dict[str, Any] = {
-                "pattern": latest_active.get("name"),
-                "level_price": latest_active.get("level_price", latest_active.get("price")),
-                "status": latest_active.get("status"),
-                "bias": latest_active.get("bias"),
-            }
-            for key in ("timeframe", "confirmation_date", "bars_since_confirmation", "reference_price"):
-                value = latest_active.get(key)
-                if value not in (None, ""):
-                    item[key] = value
-            active_levels[direction] = item
-
-    for breakout_direction in ("bullish", "bearish"):
-        breakout_candidates = [
-            row
-            for row in rows
-            if str(row.get("breakout_direction", "")).strip().lower() == breakout_direction
-        ]
-        latest_breakout = _latest_row(breakout_candidates, "breakout")
-        if latest_breakout is not None:
-            item = {
-                "pattern": latest_breakout.get("name"),
-                "breakout_direction": latest_breakout.get("breakout_direction"),
-                "level_price": latest_breakout.get("level_price", latest_breakout.get("price")),
-                "breakout_price": latest_breakout.get("breakout_price"),
-                "status": latest_breakout.get("status"),
-                "bias": latest_breakout.get("bias"),
-            }
-            for key in ("timeframe", "breakout_date", "confirmation_date", "reference_price"):
-                value = latest_breakout.get(key)
-                if value not in (None, ""):
-                    item[key] = value
-            latest_breakouts[breakout_direction] = item
-
-    out: Dict[str, Any] = {}
-    if active_levels:
-        out["active_levels"] = active_levels
-    if latest_breakouts:
-        out["latest_breakouts"] = latest_breakouts
-    return out
 
 
 def _format_classic_native_patterns(df: pd.DataFrame, cfg: _ClassicCfg) -> List[Dict[str, Any]]:
@@ -1543,7 +1345,8 @@ def patterns_detect(
         - "candlestick": Japanese candlestick patterns (Doji, Hammer, Engulfing, etc.)
         - "classic": Chart patterns (Head & Shoulders, Triangles, Flags, etc.)
         - "harmonic": Fibonacci-ratio patterns (ABCD, Gartley, Bat, Butterfly, Crab, etc.)
-        - "fractal": Bill Williams-style bullish/bearish fractal levels with breakout context
+        - "fractal": nearest unbroken fractal highs and lows (Bill Williams) as resistance
+          and support, with their distance from the last close
         - "elliott": five-wave impulses and three-wave corrections with their
           start and end prices
 
@@ -1608,10 +1411,10 @@ def patterns_detect(
         - scan_timeframes: what to scan when no timeframe is given
         Elliott mode counts waves of one size on highs and lows. It names no
         waves inside waves, no current wave number and no next leg.
-        Useful fractal options include:
-        - left_bars, right_bars
-        - breakout_basis: "close" or "high_low"
-        - min_prominence_pct, confidence_prominence_cap_pct
+        Fractal options:
+        - left_bars, right_bars: how many neighbours a high or low must top (default 2)
+        - breakout_basis: "close" (default) or "high_low"
+        - volume_profile: true to compare the levels with a volume profile
         Harmonic options:
         - pattern_types: list[str] (for example ["gartley", "bat", "crab", "abcd"])
         - swing_atr: smallest leg in average bar ranges (default 3)
@@ -1639,7 +1442,7 @@ def patterns_detect(
         Time format for series data
     
     include_completed : bool, optional (default=False)
-        Include completed lifecycle structures alongside forming results.
+        Include completed chart patterns and broken fractal levels.
         Candlestick mode always scans closed-bar detections; use
         `last_n_bars` to restrict their recency. Harmonic and Elliott modes
         always return both states.
@@ -1751,9 +1554,6 @@ def patterns_detect(
                     def _qualify_causality(value: Any) -> None:
                         if isinstance(value, dict):
                             basis = value.get("status_basis")
-                            # Only classic/elliott/fractal bases start with
-                            # "causal"; harmonic's is confirmation-based, so a
-                            # prefix test left its rows unqualified.
                             if isinstance(basis, str) and basis:
                                 value["status_basis"] = (
                                     "retrospective_zero_phase_preprocessing"

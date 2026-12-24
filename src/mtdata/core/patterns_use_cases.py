@@ -28,7 +28,7 @@ from .patterns_support import (
     score_all_mode_patterns,
     validate_ensemble_weights,
 )
-from .patterns_waves import WAVE_MODES, short_rows, sorted_rows, wave_response
+from .patterns_waves import price_fields, wave_response, wave_section
 
 _ALL_MODE_TIMEFRAMES = ("M30", "H1", "H4", "D1", "W1")
 _ALL_MODE_SECTIONS = ("candlestick", "classic", "harmonic", "elliott", "fractal")
@@ -480,7 +480,6 @@ class PatternsDetectDeps:
     validate_classic_config_errors: Any
     validate_fractal_config: Any
     validate_harmonic_config: Any
-    summarize_fractal_context: Any
     compute_volume_profile_payload: Any
     annotate_level_confluence: Any
     format_time_minimal: Any
@@ -872,7 +871,7 @@ def run_patterns_detect(  # noqa: C901
         if err:
             return err
 
-        out_list = deps.format_fractal_patterns(df, cfg)
+        levels = deps.format_fractal_patterns(df, cfg)
         vp_payload = None
         if _config_bool(request.config, "volume_profile", False):
             vp_source = (
@@ -907,8 +906,8 @@ def run_patterns_detect(  # noqa: C901
                     "Volume profile unavailable.", code="volume_profile_unavailable", operation="patterns_detect",
                 )
             if vp_payload.get("success") is True and not vp_payload.get("error"):
-                out_list = deps.annotate_level_confluence(
-                    out_list,
+                levels = deps.annotate_level_confluence(
+                    levels,
                     profile_level_rows(vp_payload),
                     tolerance_points=_config_float(
                         request.config, "volume_profile_tolerance_points", 25.0
@@ -916,43 +915,18 @@ def run_patterns_detect(  # noqa: C901
                     price_point=vp_payload.get("price_point"),
                     price_key="level_price",
                 )
-        # The detector's own opt-in; without honouring it here the flag is a
-        # no-op unless include_completed is also set.
-        include_stale = bool(getattr(cfg, "include_stale_levels", False))
-        visible_rows = _visible_pattern_rows(
-            out_list, include_completed=request.include_completed, include_stale=include_stale,
-        )
-        resp = deps.build_pattern_response(
-            request.symbol,
-            tf_single,
-            request.lookback,
-            mode_value,
-            out_list,
-            request.include_completed,
-            request.include_series,
-            request.series_time,
-            df,
-            detail=detail_value,
-            top_k=request.top_k,
-            include_stale=include_stale,
-        )
-        fractal_context = deps.summarize_fractal_context(visible_rows)
-        if fractal_context:
-            resp.update(fractal_context)
+        resp = wave_response(request, {tf_single: (df, levels)})
         if vp_payload is not None:
             resp["volume_profile"] = vp_payload
-            comparisons = [
-                (row.get("volume_profile_confluence") or {}).get("within_tolerance")
-                for row in visible_rows
-            ]
+            visible = [row for row in levels if request.include_completed or row.get("status") != "broken"]
+            comparisons = [(row.get("volume_profile_confluence") or {}).get("within_tolerance") for row in visible]
             resp["n_volume_profile_compared"] = sum(isinstance(value, bool) for value in comparisons)
             if (
-                resp["n_volume_profile_compared"] == len(visible_rows)
+                resp["n_volume_profile_compared"] == len(visible)
                 and vp_payload.get("success") is True and not vp_payload.get("error")
             ):
                 resp["n_volume_profile_confluences"] = sum(value is True for value in comparisons)
-        _attach_signal_bias_summary(resp, deps)
-        return _project_rows(resp)
+        return resp
 
     if mode_value == "harmonic":
         tf_single = tf_norm or "H1"
@@ -1050,6 +1024,7 @@ def run_patterns_detect(  # noqa: C901
         harmonic_patterns: List[Dict[str, Any]] = []
         elliott_patterns: List[Dict[str, Any]] = []
         fractal_patterns: List[Dict[str, Any]] = []
+        frames: List[Any] = []
         series_by_timeframe: Dict[str, Dict[str, Any]] = {}
         section_errors: Dict[str, Dict[str, str]] = {}
 
@@ -1060,7 +1035,6 @@ def run_patterns_detect(  # noqa: C901
 
         # Age/span limits are set per-timeframe in the loop below via
         # _timeframe_aware_age_limits(), unless the user provided overrides.
-        fractal_cfg.max_age_bars = max(100, request.lookback // 3)
 
         classic_options = _section_config(
             request.config, "classic", extra_keys=_CLASSIC_CONFIG_EXTRA_KEYS, detector=classic_cfg,
@@ -1167,8 +1141,6 @@ def run_patterns_detect(  # noqa: C901
                 classic_cfg.max_pattern_age_bars = age_bars
             if "max_pattern_span_bars" not in classic_options:
                 classic_cfg.max_pattern_span_bars = span_bars
-            if "max_age_bars" not in fractal_options:
-                fractal_cfg.max_age_bars = age_bars
 
             # ── Candlestick ──
             if tf not in section_errors.get("candlestick", {}):
@@ -1229,6 +1201,7 @@ def run_patterns_detect(  # noqa: C901
                     section_errors.setdefault(section, {}).setdefault(tf, err_msg)
                 continue
 
+            frames.append(df)
             if request.include_series:
                 series_by_timeframe[tf] = _pattern_series(
                     df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,
@@ -1274,45 +1247,48 @@ def run_patterns_detect(  # noqa: C901
             # ── Fractal ──
             if tf not in section_errors.get("fractal", {}):
                 try:
-                    fractal_rows = deps.format_fractal_patterns(df, fractal_cfg)
-                    for row in fractal_rows:
-                        if isinstance(row, dict):
-                            fractal_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
+                    fractal_patterns += [
+                        {"timeframe": tf, **row} for row in deps.format_fractal_patterns(df, fractal_cfg)
+                    ]
                 except Exception as exc:
                     section_errors.setdefault("fractal", {})[tf] = str(exc)
 
-        # Filter completed patterns for classic/fractal
+        # Filter completed classic patterns
         if not request.include_completed:
             classic_patterns = [
                 r
                 for r in classic_patterns
                 if str(r.get("status", "")).lower() != "completed"
             ]
-            fractal_patterns = [
-                r
-                for r in fractal_patterns
-                if str(r.get("status", "")).lower() != "broken"
-            ]
 
         # Score and sort each section by relevance (confidence + recency)
         score_all_mode_patterns(candlestick_patterns, request.lookback)
         score_all_mode_patterns(classic_patterns, request.lookback)
-        score_all_mode_patterns(fractal_patterns, request.lookback)
         for section_rows in (
             candlestick_patterns,
             classic_patterns,
-            fractal_patterns,
         ):
             for row in section_rows:
                 if isinstance(row, dict):
                     row.pop("_data_length", None)
 
+        price = price_fields(frames) if frames else {}
+        waves = {
+            section: wave_section(
+                section,
+                rows,
+                price.get("current_price", 0.0),
+                limit=None if detail_value == "full" else request.top_k,
+                include_broken=request.include_completed,
+            )
+            for section, rows in (
+                ("harmonic", harmonic_patterns), ("elliott", elliott_patterns), ("fractal", fractal_patterns),
+            )
+        }
         total = (
             len(candlestick_patterns)
             + len(classic_patterns)
-            + len(harmonic_patterns)
-            + len(elliott_patterns)
-            + len(fractal_patterns)
+            + sum(section["n_patterns"] for section in waves.values())
         )
 
         failed_items = _all_mode_failed_items(section_errors)
@@ -1345,6 +1321,7 @@ def run_patterns_detect(  # noqa: C901
             "symbol": request.symbol,
             "mode": "all",
             "timeframes": timeframes,
+            **price,
             "candlestick": {
                 "n_patterns": len(candlestick_patterns),
                 "patterns": candlestick_patterns,
@@ -1353,18 +1330,7 @@ def run_patterns_detect(  # noqa: C901
                 "n_patterns": len(classic_patterns),
                 "patterns": classic_patterns,
             },
-            "harmonic": {
-                "n_patterns": len(harmonic_patterns),
-                "patterns": sorted_rows(harmonic_patterns),
-            },
-            "elliott": {
-                "n_patterns": len(elliott_patterns),
-                "patterns": sorted_rows(elliott_patterns),
-            },
-            "fractal": {
-                "n_patterns": len(fractal_patterns),
-                "patterns": fractal_patterns,
-            },
+            **waves,
             "total_patterns": total,
             "requested_count": requested_count,
             "succeeded_count": succeeded_count,
@@ -1380,13 +1346,6 @@ def run_patterns_detect(  # noqa: C901
             bias = deps.summarize_pattern_bias(classic_patterns)
             if bias:
                 resp["classic"]["signal_bias"] = bias
-        if fractal_patterns:
-            bias = deps.summarize_pattern_bias(fractal_patterns)
-            if bias:
-                resp["fractal"]["signal_bias"] = bias
-            fractal_context = deps.summarize_fractal_context(fractal_patterns)
-            if fractal_context:
-                resp["fractal"].update(fractal_context)
 
         if section_errors:
             resp["errors"] = section_errors
@@ -1401,8 +1360,6 @@ def run_patterns_detect(  # noqa: C901
         if detail_value == "summary":
             projected = _highlights_all_mode_payload(resp)
         elif detail_value in ("compact", "standard"):
-            for section in WAVE_MODES:
-                resp[section]["patterns"] = short_rows(resp[section]["patterns"], request.top_k)
             projected = _compact_all_mode_payload(resp, preview_limit=request.top_k)
         else:
             projected = _dedupe_repeated_regime_context(resp)

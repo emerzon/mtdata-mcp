@@ -1577,7 +1577,8 @@ class TestFormatResultMinimal:
         assert "source_tool_calls" not in compact
         assert "source_tool_calls" in verbose
 
-    def test_compact_patterns_output_prefers_highlights(self):
+    def test_compact_patterns_output_shows_highlights_and_waves(self):
+        """Waves have no score to rank them among the highlights, so their sections are shown as they are."""
         payload = {
             "success": True,
             "symbol": "EURUSD",
@@ -1585,7 +1586,7 @@ class TestFormatResultMinimal:
             "total_patterns": 12,
             "highlights": [{"pattern": "triangle", "bias": "bullish"}],
             "classic": {"patterns": [{"pattern": "triangle", "details": {"x": 1}}]},
-            "fractal": {"patterns": [{"pattern": "breakout"}]},
+            "fractal": {"n_patterns": 7, "patterns": [{"name": "support", "level_price": 1.08}]},
         }
 
         compact = format_result_minimal(
@@ -1596,7 +1597,7 @@ class TestFormatResultMinimal:
 
         assert "highlights[1]{pattern,bias}:" in compact
         assert "classic:" not in compact
-        assert "fractal:" not in compact
+        assert "fractal:" in compact and "support,1.08" in compact
 
     def test_patterns_output_promotes_nested_context_fields(self):
         payload = {

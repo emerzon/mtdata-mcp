@@ -1,198 +1,87 @@
+"""Fractal levels compared with a volume profile, which a caller has to ask for."""
+
 from dataclasses import replace
+from unittest.mock import Mock
 
+import pytest
+
+from mtdata.core import volume_profile as vp
+from mtdata.core.patterns import _patterns_detect_deps
 from mtdata.core.patterns_requests import PatternsDetectRequest
-from mtdata.core.patterns_use_cases import PatternsDetectDeps, run_patterns_detect
-from mtdata.utils.volume_profile import annotate_level_confluence
+from mtdata.core.patterns_use_cases import run_patterns_detect
+from tests.levels._terminal import Terminal
+from tests.patterns._bars import bars_through
+
+SUPPORT = {"name": "support", "status": "active", "level_price": 1.08505}
+BROKEN = {"name": "resistance", "status": "broken", "level_price": 1.0800}
 
 
-def test_fractals_compare_unrounded_levels():
-    """At four digits, 1.08505 is 1.0850 or 1.0851, a whole point away from the level."""
-    asked = []
-
-    def profile(**settings):
-        asked.append(settings)
-        return {"success": True, "price_point": 0.0001, "poc": 1.08505, "vah": 1.09, "val": 1.08}
-
+def ask(levels, profile, *, config=None, detail="full", **request):
+    """Fractal answer for these rows and this profile, or a function that computes one."""
     deps = replace(
-        _fractal_deps(profile),
-        format_fractal_patterns=lambda *_: [{"name": "Support", "status": "active", "level_price": 1.08505}],
-        annotate_level_confluence=annotate_level_confluence,
+        _patterns_detect_deps(),
+        fetch_pattern_data=lambda *_, **__: (bars_through([(0, 1.08), (149, 1.09)]), None),
+        format_fractal_patterns=lambda *_: [dict(level) for level in levels],
+        compute_volume_profile_payload=profile if callable(profile) else lambda **_: profile,
     )
-    result = run_patterns_detect(PatternsDetectRequest(
-        symbol="EURUSD", timeframe="H1", mode="fractal",
-        config={"volume_profile": True, "volume_profile_tolerance_points": 0.1},
-    ), deps)
-    assert asked[0]["round_prices"] is False
-    assert result["patterns"][0]["volume_profile_confluence"]["level"] == "POC"
-    assert result["n_volume_profile_compared"] == result["n_volume_profile_confluences"] == 1
-
-
-def test_fractal_mode_opt_in_volume_profile_enriches_rows():
-    volume_profile_calls = []
-
-    def compute_volume_profile_payload(**kwargs):
-        volume_profile_calls.append(kwargs)
-        return {
-            "success": True,
-            "price_point": 0.0001,
-            "poc": 1.0855,
-        }
-
-    deps = PatternsDetectDeps(
-        compact_patterns_payload=lambda *args, **kwargs: {},
-        fetch_pattern_data=lambda *args, **kwargs: (_FakeFrame(), None),
-        classic_cfg_cls=object,
-        elliott_cfg_cls=object,
-        fractal_cfg_cls=_FakeFractalCfg,
-        harmonic_cfg_cls=object,
-        apply_config_to_obj=lambda cfg, config: [
-            key
-            for key in (config or {})
-            if key not in {"volume_profile", "volume_profile_tolerance_points"}
-        ],
-        select_classic_engines=lambda *args, **kwargs: [],
-        available_classic_engines=lambda: [],
-        run_classic_engine=lambda *args, **kwargs: [],
-        resolve_engine_weights=lambda *args, **kwargs: {},
-        merge_classic_ensemble=lambda *args, **kwargs: [],
-        enrich_classic_patterns=lambda *args, **kwargs: [],
-        summarize_engine_findings=lambda *args, **kwargs: {},
-        summarize_pattern_bias=lambda rows: {},
-        build_pattern_response=lambda symbol, timeframe, limit, mode, patterns, *args, **kwargs: {
-            "success": True,
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "lookback": limit,
-            "mode": mode,
-            "patterns": list(patterns),
-            "n_patterns": len(patterns),
-        },
-        format_elliott_patterns=lambda *args, **kwargs: [],
-        format_fractal_patterns=lambda *args, **kwargs: [
-            {
-                "name": "Bullish Fractal",
-                "status": "forming",
-                "level_price": 1.0850,
-            }
-        ],
-        format_harmonic_patterns=lambda *args, **kwargs: [],
-        detect_candlestick_patterns=lambda *args, **kwargs: {},
-        resolve_elliott_scan_timeframes=lambda *args, **kwargs: [],
-        validate_classic_config_errors=lambda cfg: [],
-        validate_fractal_config=lambda cfg: [],
-        validate_harmonic_config=lambda cfg: [],
-        summarize_fractal_context=lambda rows: {},
-        compute_volume_profile_payload=compute_volume_profile_payload,
-        annotate_level_confluence=_annotate,
-        format_time_minimal=lambda value: str(value),
-        to_float_np=lambda value: value,
-    )
-
-    result = run_patterns_detect(
-        PatternsDetectRequest(
-            symbol="EURUSD",
-            timeframe="H1",
-            mode="fractal",
-            config={"volume_profile": True, "volume_profile_tolerance_points": 6},
-        ),
+    return run_patterns_detect(
+        PatternsDetectRequest(**{
+            "symbol": "EURUSD", "timeframe": "H1", "mode": "fractal", "detail": detail,
+            "config": {"volume_profile": True, **(config or {})}, **request,
+        }),
         deps,
     )
 
-    assert result["volume_profile"]["success"] is True
-    assert volume_profile_calls[0]["max_tick_window_days"] == 1
-    assert result["patterns"][0]["volume_profile_confluence"]["level"] == "POC"
-    assert result["n_volume_profile_confluences"] == 1
 
-
-def test_fractal_volume_profile_config_uses_safe_shared_coercion():
-    calls = []
-
-    deps = _fractal_deps(
-        lambda **kwargs: calls.append(kwargs) or {"success": False}
-    )
-    run_patterns_detect(
-        PatternsDetectRequest(
-            symbol="EURUSD",
-            timeframe="H1",
-            mode="fractal",
-            config={
-                "volume_profile": "yes",
-                "volume_profile_max_tick_window_days": -4,
-                "volume_profile_max_ticks": "invalid",
-                "volume_profile_tolerance_points": "nan",
-            },
-        ),
-        deps,
+def test_levels_are_compared_with_the_unrounded_real_profile(mt5_module, monkeypatch):
+    """The middle of the quotes 1.0850 and 1.0851 is 1.08505. Rounded to the four digits of the symbol, it would be
+    half a point away from a level at this price."""
+    Terminal([1.085] * 600, step=60, spread=0.0001, point=0.0001, digits=4).plug_in(mt5_module, monkeypatch)
+    answer = ask(
+        [SUPPORT], vp.compute_volume_profile_payload, symbol="BTCUSD", config={"volume_profile_tolerance_points": 0.1},
     )
 
-    assert calls[0]["max_tick_window_days"] == 0
-    assert calls[0]["max_ticks"] == 50_000
+    assert "buckets" not in answer["volume_profile"]
+    assert answer["patterns"][0]["volume_profile_confluence"]["level"] == "POC"
+    assert answer["n_volume_profile_compared"] == answer["n_volume_profile_confluences"] == 1
 
 
-class _FakeFractalCfg:
-    pass
+@pytest.mark.parametrize("tolerance, level", [(6, "POC"), (1, None)])
+def test_short_rows_name_the_volume_level_next_to_them(tolerance, level):
+    profile = {"success": True, "price_point": 0.0001, "poc": 1.0855, "vah": 1.09, "val": 1.08}
+    answer = ask([SUPPORT], profile, config={"volume_profile_tolerance_points": tolerance}, detail="compact")
+
+    assert answer["top_patterns"] == [{**SUPPORT, "volume_profile_level": level}]
+    assert answer["n_volume_profile_confluences"] == (level is not None)
 
 
-class _FakeFrame:
-    pass
+def test_a_hidden_break_or_a_wide_bucket_does_not_count_as_confluence():
+    profile = {"success": True, "price_point": 0.01, "bucket_size": 1.0, "poc": 1.08}
+    hidden = ask([BROKEN, {**SUPPORT, "level_price": 0.5}], profile)
+    shown = ask([BROKEN, {**SUPPORT, "level_price": 0.5}], profile, include_completed=True)
+
+    assert (hidden["n_volume_profile_compared"], hidden["n_volume_profile_confluences"]) == (1, 0)
+    assert (shown["n_volume_profile_compared"], shown["n_volume_profile_confluences"]) == (2, 1)
 
 
-def _annotate(rows, levels, **kwargs):
-    out = []
-    for row in rows:
-        enriched = dict(row)
-        enriched["volume_profile_confluence"] = {
-            "level": levels[0]["level"],
-            "within_tolerance": True,
-        }
-        out.append(enriched)
-    return out
+def test_without_a_point_size_nothing_is_called_confluence():
+    answer = ask([SUPPORT], {"success": True, "price_point": None, "bucket_size": 1.0, "poc": 1.0855})
+
+    assert answer["n_volume_profile_compared"] == 0 and "n_volume_profile_confluences" not in answer
+    assert "within_tolerance" not in answer["patterns"][0]["volume_profile_confluence"]
 
 
-def _fractal_deps(compute_volume_profile_payload):
-    return PatternsDetectDeps(
-        compact_patterns_payload=lambda *args, **kwargs: {},
-        fetch_pattern_data=lambda *args, **kwargs: (_FakeFrame(), None),
-        classic_cfg_cls=object,
-        elliott_cfg_cls=object,
-        fractal_cfg_cls=_FakeFractalCfg,
-        harmonic_cfg_cls=object,
-        apply_config_to_obj=lambda cfg, config: [
-            key for key in (config or {}) if key not in {
-                "volume_profile",
-                "volume_profile_tolerance_points",
-                "volume_profile_max_tick_window_days",
-                "volume_profile_max_ticks",
-            }
-        ],
-        select_classic_engines=lambda *args, **kwargs: [],
-        available_classic_engines=lambda: [],
-        run_classic_engine=lambda *args, **kwargs: [],
-        resolve_engine_weights=lambda *args, **kwargs: {},
-        merge_classic_ensemble=lambda *args, **kwargs: [],
-        enrich_classic_patterns=lambda *args, **kwargs: [],
-        summarize_engine_findings=lambda *args, **kwargs: {},
-        summarize_pattern_bias=lambda rows: {},
-        build_pattern_response=lambda symbol, timeframe, limit, mode, patterns, *args, **kwargs: {
-            "success": True,
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "lookback": limit,
-            "mode": mode,
-            "patterns": list(patterns),
-            "n_patterns": len(patterns),
-        },
-        format_elliott_patterns=lambda *args, **kwargs: [],
-        format_fractal_patterns=lambda *args, **kwargs: [],
-        format_harmonic_patterns=lambda *args, **kwargs: [],
-        detect_candlestick_patterns=lambda *args, **kwargs: {},
-        resolve_elliott_scan_timeframes=lambda *args, **kwargs: [],
-        validate_classic_config_errors=lambda cfg: [],
-        validate_fractal_config=lambda cfg: [],
-        validate_harmonic_config=lambda cfg: [],
-        summarize_fractal_context=lambda rows: {},
-        compute_volume_profile_payload=compute_volume_profile_payload,
-        annotate_level_confluence=_annotate,
-        format_time_minimal=lambda value: str(value),
-        to_float_np=lambda value: value,
-    )
+def test_profile_settings_use_safe_shared_coercion():
+    profile = Mock(return_value={"success": False})
+    ask([SUPPORT], profile, config={
+        "volume_profile": "yes",
+        "volume_profile_max_tick_window_days": -4,
+        "volume_profile_max_ticks": "invalid",
+        "volume_profile_tolerance_points": "nan",
+    })
+
+    assert profile.call_args.kwargs["max_tick_window_days"] == 0
+    assert profile.call_args.kwargs["max_ticks"] == 50_000
+    profile = Mock(return_value={"success": False})
+    ask([SUPPORT], profile)
+    assert profile.call_args.kwargs["max_tick_window_days"] == 1

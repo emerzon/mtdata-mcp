@@ -605,40 +605,6 @@ class TestPatternsDetect:
             _call_patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
         mock_fetch.assert_called_once()
 
-    @patch("mtdata.core.patterns._format_fractal_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_fractal_mode_success(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = [
-            {
-                "name": "Bullish Fractal",
-                "status": "active",
-                "confidence": 0.82,
-                "direction": "bullish",
-                "bias": "neutral",
-                "level_state": "active",
-                "price": 1.101,
-                "level_price": 1.101,
-                "reference_price": 1.108,
-                "start_index": 120,
-                "end_index": 122,
-                "confirmation_index": 122,
-                "confirmation_date": "2024-01-01 00:00",
-            }
-        ]
-
-        result = _call_patterns_detect(
-            symbol="EURUSD",
-            mode="fractal",
-            timeframe="H1",
-            detail="full",
-        )
-
-        assert result.get("success") is True
-        assert result.get("mode") == "fractal"
-        assert result.get("active_levels", {}).get("bullish", {}).get("level_price") == 1.101
-
     @patch("mtdata.core.patterns._fetch_pattern_data")
     def test_fractal_invalid_config_key_returns_error_before_fetch(self, mock_fetch):
         result = _call_patterns_detect(
@@ -733,18 +699,9 @@ class TestPatternsDetectAllMode:
             "start_date": "2024-01-01", "end_date": "2024-01-10",
         }]
         mock_fractal.return_value = [{
-            "name": "Bearish Fractal",
+            "name": "resistance",
             "status": "active",
-            "confidence": 0.76,
-            "direction": "bearish",
-            "bias": "neutral",
-            "level_state": "active",
-            "price": 1.2,
             "level_price": 1.2,
-            "start_index": 12,
-            "end_index": 14,
-            "confirmation_index": 14,
-            "confirmation_date": "2024-01-05",
         }]
         mock_harmonic.return_value = [{
             "name": "Gartley",
@@ -782,60 +739,6 @@ class TestPatternsDetectAllMode:
         assert result["timeframes"] == ["M15"]
 
     @patch("mtdata.core.patterns._format_fractal_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_fractal_mode_hides_completed_levels_by_default(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = [
-            {
-                "name": "Bullish Fractal",
-                "status": "active",
-                "confidence": 0.82,
-                "direction": "bullish",
-                "bias": "neutral",
-                "level_state": "active",
-                "price": 1.101,
-                "level_price": 1.101,
-                "reference_price": 1.108,
-                "start_index": 120,
-                "end_index": 122,
-                "confirmation_index": 122,
-                "confirmation_date": "2024-01-01 00:00",
-            },
-            {
-                "name": "Bearish Fractal",
-                "status": "broken",
-                "confidence": 0.78,
-                "direction": "bearish",
-                "bias": "bullish",
-                "level_state": "broken",
-                "price": 1.205,
-                "level_price": 1.205,
-                "breakout_direction": "bullish",
-                "breakout_price": 1.21,
-                "breakout_date": "2024-01-02 00:00",
-                "start_index": 100,
-                "end_index": 130,
-                "confirmation_index": 102,
-                "confirmation_date": "2024-01-01 08:00",
-            },
-        ]
-
-        result = _call_patterns_detect(
-            symbol="EURUSD",
-            mode="fractal",
-            timeframe="H1",
-            detail="full",
-        )
-
-        assert result.get("success") is True
-        assert [row["name"] for row in result["patterns"]] == ["Bullish Fractal"]
-        assert result["broken_levels_hidden"] == 1
-        assert "completed_patterns_hidden" not in result
-        assert "latest_breakouts" not in result
-        assert result.get("active_levels", {}).get("bullish", {}).get("level_price") == 1.101
-
-    @patch("mtdata.core.patterns._format_fractal_patterns")
     @patch("mtdata.core.patterns._format_elliott_patterns")
     @patch("mtdata.core.patterns._run_classic_engine")
     @patch("mtdata.core.patterns._fetch_pattern_data")
@@ -854,22 +757,9 @@ class TestPatternsDetectAllMode:
         mock_engine.return_value = ([], None)
         mock_elliott.return_value = []
         mock_fractal.return_value = [
-            {
-                "name": f"Fractal {i}",
-                "status": "active",
-                "confidence": 0.8,
-                "direction": "bullish" if i % 2 == 0 else "bearish",
-                "bias": "neutral",
-                "level_state": "active",
-                "price": 1.1 + (i * 0.01),
-                "level_price": 1.1 + (i * 0.01),
-                "reference_price": 1.2,
-                "start_index": i,
-                "end_index": 150 + i,
-                "confirmation_index": 150 + i,
-                "confirmation_date": "2024-01-01",
-            }
-            for i in range(12)
+            {"name": name, "status": "active", "level_price": level}
+            for step in range(6)
+            for name, level in (("resistance", 1.2 + step), ("support", 1.0 - step / 10))
         ]
 
         result = _call_patterns_detect(
@@ -880,8 +770,8 @@ class TestPatternsDetectAllMode:
         )
 
         assert result["success"] is True
-        assert "fractal" in result
-        assert len(result["fractal"]["patterns"]) <= 8
+        assert result["fractal"]["n_patterns"] == 12 and result["fractal"]["patterns_shown"] == 6
+        assert [row["level_price"] for row in result["fractal"]["patterns"]] == [1.2, 2.2, 3.2, 1.0, 0.9, 0.8]
 
     @patch("mtdata.core.patterns._format_harmonic_patterns")
     @patch("mtdata.core.patterns._format_fractal_patterns")
@@ -919,70 +809,6 @@ class TestPatternsDetectAllMode:
         assert result["success"] is True
         assert result["harmonic"]["n_patterns"] == 12
         assert [row["name"] for row in result["harmonic"]["patterns"]] == ["Harmonic 11", "Harmonic 10", "Harmonic 9"]
-
-    @patch("mtdata.core.patterns._format_fractal_patterns")
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._run_classic_engine")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    @patch("mtdata.core.patterns._detect_candlestick_patterns")
-    def test_all_mode_filters_completed_fractal_levels(
-        self,
-        mock_candle,
-        mock_fetch,
-        mock_engine,
-        mock_elliott,
-        mock_fractal,
-    ):
-        df = _make_ohlcv_df(200)
-        mock_candle.return_value = {"data": []}
-        mock_fetch.return_value = (df, None)
-        mock_engine.return_value = ([], None)
-        mock_elliott.return_value = []
-        mock_fractal.return_value = [
-            {
-                "name": "Active Fractal",
-                "status": "active",
-                "confidence": 0.8,
-                "direction": "bullish",
-                "bias": "neutral",
-                "level_state": "active",
-                "price": 1.1,
-                "level_price": 1.1,
-                "start_index": 10,
-                "end_index": 12,
-                "confirmation_index": 12,
-                "confirmation_date": "2024-01-01",
-            },
-            {
-                "name": "Broken Fractal",
-                "status": "broken",
-                "confidence": 0.9,
-                "direction": "bearish",
-                "bias": "bullish",
-                "level_state": "broken",
-                "price": 1.2,
-                "level_price": 1.2,
-                "breakout_direction": "bullish",
-                "breakout_price": 1.22,
-                "breakout_date": "2024-01-02",
-                "start_index": 5,
-                "end_index": 30,
-                "confirmation_index": 7,
-                "confirmation_date": "2024-01-01",
-            },
-        ]
-
-        result = _call_patterns_detect(
-            symbol="EURUSD",
-            mode="all",
-            timeframe="H1",
-            top_k=1,
-        )
-
-        assert [row["name"] for row in result["fractal"]["patterns"]] == ["Active Fractal"]
-        assert "latest_breakouts" not in result["fractal"]
-        highlight_names = [row["name"] for row in result.get("highlights", []) if row.get("section") == "fractal"]
-        assert "Broken Fractal" not in highlight_names
 
     @patch("mtdata.core.patterns._format_elliott_patterns")
     @patch("mtdata.core.patterns._run_classic_engine")
@@ -1324,7 +1150,7 @@ class TestPatternsDetectAllMode:
         assert result["result_limit"]["requested_top_k"] == 1
         assert all(
             len(result[section]["patterns"]) <= 1
-            for section in ("classic", "harmonic", "elliott", "fractal")
+            for section in ("classic", "harmonic", "elliott")
         )
         # Each highlight has section, name, confidence
         for h in highlights:

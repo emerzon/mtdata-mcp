@@ -342,10 +342,10 @@ def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
     assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
 
 
-@pytest.mark.parametrize("mode", ["candlestick", "classic", "fractal"])
+@pytest.mark.parametrize("mode", ["candlestick", "classic"])
 def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
     rows = [
-        {"name": name, "pattern": name, "wave_type": name, "status": "active" if mode == "fractal" else "forming",
+        {"name": name, "pattern": name, "status": "forming",
          "bias": "bullish" if score > .5 else "bearish", "confidence": score, "end_index": end, "start_index": 0}
         for name, score, end in [
             ("Low", .3, 2), ("First", .8, 1), ("Latest", .8, 2), ("Tie", .8, 1), ("Best", .80001, 0),
@@ -353,7 +353,6 @@ def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
     ]
     all_modes.detect_candlestick_patterns.return_value = {"data": rows, "count": len(rows)}
     all_modes.run_classic_engine.return_value = (rows, None)
-    all_modes.format_fractal_patterns.return_value = rows
     request = PatternsDetectRequest(symbol="TEST", mode=mode, timeframe="H1", top_k=3)
     for detail in ("compact", "standard", "summary", "full"):
         output = run_patterns_detect(request.model_copy(update={"detail": detail}), all_modes)
@@ -364,7 +363,7 @@ def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
             assert [row["name"] for row in shown] == ["Best", "Latest", "First"]
         if detail == "standard":
             assert output["available_count"] == 5
-            if mode in {"classic", "fractal"}:
+            if mode == "classic":
                 assert output["summary"]["signal_bias"]["bearish_patterns"] == 1
 
 
@@ -384,43 +383,6 @@ def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, 
         assert output["classic"]["patterns"][0]["name"] == "Best"
     if detail == "full":
         assert output["classic"]["patterns"][-1]["relevance"] is None
-
-
-def test_latest_fractal_context_compares_event_times_across_timeframes(all_modes):
-    def observations(index, date):
-        return [
-            {"name": "Support", "level_state": "active", "direction": "bullish", "confidence": .7,
-             "confirmation_index": index, "confirmation_date": date, "level_price": 1.},
-            {"name": "Break", "level_state": "broken", "breakout_direction": "bearish", "confidence": .7,
-             "breakout_index": index, "breakout_date": date, "level_price": 1.},
-        ]
-
-    all_modes.format_fractal_patterns.side_effect = [
-        observations(140, "2026-03-01T10:00Z"), [], [], observations(2, "2026-03-02T10:00Z"), [],
-    ]
-    result = run_patterns_detect(_all(include_completed=True), all_modes)["fractal"]
-    assert result["active_levels"]["bullish"]["timeframe"] == "D1"
-    assert result["latest_breakouts"]["bearish"]["timeframe"] == "D1"
-
-
-@pytest.mark.parametrize("point", [None, .01])
-def test_hidden_breaks_and_bucket_width_cannot_supply_fractal_confluence(all_modes, point):
-    all_modes.format_fractal_patterns.return_value = [
-        {"name": "Break", "status": "broken", "level_price": 10., "confidence": .7},
-        {"name": "Support", "status": "active", "level_price": 11., "confidence": .6},
-    ]
-    deps = replace(all_modes, compute_volume_profile_payload=lambda **_: {
-        "success": True, "price_point": point, "bucket_size": 1., "poc": 10.,
-    })
-    result = run_patterns_detect(PatternsDetectRequest(
-        mode="fractal", symbol="TEST", config={"volume_profile": True}, detail="full",
-    ), deps)
-    assert result["n_patterns"] == 1
-    if point is None:
-        assert result["n_volume_profile_compared"] == 0 and "n_volume_profile_confluences" not in result
-        assert "within_tolerance" not in result["patterns"][0]["volume_profile_confluence"]
-    else:
-        assert result["n_volume_profile_compared"] == 1 and result["n_volume_profile_confluences"] == 0
 
 
 def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypatch):
