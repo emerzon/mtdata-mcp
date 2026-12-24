@@ -74,12 +74,10 @@ def _without_local_paths(text: str) -> str:
     return re.sub(r"(?<!\w)/(?:[^\s/'\"]+/)+[^\s'\"]+", "<local-path>", text)
 
 
-def _public_training_error(message: Any, *, exception_type: Any = None) -> str:
+def _public_training_error(exc: BaseException) -> str:
     """Return a bounded one-line worker error without local filesystem paths."""
-    text = _without_local_paths(" ".join(str(message or "Training failed").split()))
-    error_type = str(exception_type or "").strip()
-    if error_type and not text.startswith(f"{error_type}:"):
-        text = f"{error_type}: {text}"
+    # Some errors have no message, for example MemoryError.
+    text = ": ".join(filter(None, (type(exc).__name__, _without_local_paths(" ".join(str(exc).split())))))
     if len(text) > _PUBLIC_TRAINING_ERROR_LIMIT:
         text = text[: _PUBLIC_TRAINING_ERROR_LIMIT - 3].rstrip() + "..."
     return text
@@ -182,7 +180,7 @@ def _run_worker(spec: TrainingSpec, task_id: str, store_root: str, outbox: Any, 
         outbox.send({"status": "completed", "result": model})
     except BaseException as exc:
         traceback.print_exc()
-        outbox.send({"status": "failed", "error": _public_training_error(exc, exception_type=type(exc).__name__)})
+        outbox.send({"status": "failed", "error": _public_training_error(exc)})
 
 
 def _forecast_of(answer: Callable[[TrainedModelHandle], Dict[str, Any]], model: TrainedModelHandle) -> Dict[str, Any]:
@@ -190,7 +188,7 @@ def _forecast_of(answer: Callable[[TrainedModelHandle], Dict[str, Any]], model: 
         return answer(model)
     except Exception as exc:  # The model is there all the same.
         logger.exception("The forecast with the new model %s failed", model.model_id)
-        return {"success": False, "error": _public_training_error(exc, exception_type=type(exc).__name__)}
+        return {"success": False, "error": _public_training_error(exc)}
 
 
 class TaskManager:
@@ -275,8 +273,7 @@ class TaskManager:
                     self._jobs.change(task_id, **outcome, completed_at=time.time())
         except Exception as exc:
             logger.exception("event=forecast_training_failed task_id=%s method=%s", task_id, spec.method)
-            error = _public_training_error(exc, exception_type=type(exc).__name__)
-            self._jobs.change(task_id, status="failed", error=error, completed_at=time.time())
+            self._jobs.change(task_id, status="failed", error=_public_training_error(exc), completed_at=time.time())
         finally:
             self._watchers.pop(task_id, None)
 

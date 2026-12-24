@@ -227,9 +227,10 @@ def test_cancelling_an_ended_or_unknown_job_says_so(manager, held, tools):
     (ValueError("no price in /home/jane/.mtdata/x.bin, 1/2 of the bars"),
      "ValueError: no price in <local-path> 1/2 of the bars"),
     (ValueError("first line\n  second line"), "ValueError: first line second line"),
+    (MemoryError(), "MemoryError"),
 ])
 def test_public_error_is_one_line_without_the_name_of_the_user(error, public):
-    assert _public_training_error(error, exception_type=type(error).__name__) == public
+    assert _public_training_error(error) == public
 
 
 def test_worker_exit_names_the_cause():
