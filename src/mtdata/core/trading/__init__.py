@@ -17,6 +17,7 @@ from .context import trade_session_context
 from .execution import (
     _cancel_pending,
     _close_positions,
+    _find_exposure,
     _modify_pending_order,
     _modify_position,
     _resolve_close_dry_run_target,
@@ -164,6 +165,7 @@ def trade_close(request: TradeCloseRequest) -> dict:
             cancel_pending=_cancel_pending,
             lookup_ticket_history=lookup_trade_ticket_history,
             resolve_close_target=_resolve_close_dry_run_target,
+            find_exposure=_find_exposure,
             gateway=create_trading_gateway(),
             correlation_id=correlation_id,
         ),

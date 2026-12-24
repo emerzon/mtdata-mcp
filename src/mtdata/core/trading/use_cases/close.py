@@ -30,6 +30,7 @@ def _run_trade_close_once(  # noqa: C901
     cancel_pending: Any,
     lookup_ticket_history: Any = None,
     resolve_close_target: Any = None,
+    find_exposure: Any = None,
     correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     started_at = time.perf_counter()
@@ -194,7 +195,9 @@ def _run_trade_close_once(  # noqa: C901
     def _combine_exposure_legs(
         position_result: Dict[str, Any],
         pending_result: Dict[str, Any],
+        left: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        """``left`` is what a last look finds still open in the scope. After a live run, only that decides."""
         def _leg_failed(leg: Dict[str, Any]) -> bool:
             return bool(
                 str(leg.get("error") or "").strip()
@@ -203,8 +206,10 @@ def _run_trade_close_once(  # noqa: C901
                 or leg.get("ambiguous")
             )
 
-        position_error = _leg_failed(position_result)
-        pending_error = _leg_failed(pending_result)
+        position_error, pending_error = (
+            _leg_failed(leg) if left is None else left[name] is None or bool(left[name])
+            for name, leg in (("positions", position_result), ("pending_orders", pending_result))
+        )
         matched_positions_count = _leg_count(
             position_result, "matched_count", "closed_count"
         )
@@ -233,7 +238,7 @@ def _run_trade_close_once(  # noqa: C901
                 "positions": "error" if position_error else "ok",
                 "pending_orders": "error" if pending_error else "ok",
             },
-            "partial_failure": len(failed_legs) == 1 or bool(failed_legs and (closed_count or cancelled_count)),
+            "partial_failure": bool(failed_legs and (closed_count or cancelled_count)),
             "failed_legs": failed_legs,
         }
         if request.dry_run:
@@ -273,6 +278,15 @@ def _run_trade_close_once(  # noqa: C901
             out["error"] = "All-exposure operation failed for: " + ", ".join(
                 failed_legs
             )
+        if left is not None and failed_legs:
+            names = {"positions": "open", "pending_orders": "waiting"}
+            out["error"] = " ".join(
+                f"The {name.replace('_', ' ')} could not be read afterwards, so some may still be {names[name]}."
+                if left[name] is None else
+                f"Still {names[name]}: {name.replace('_', ' ')} {', '.join(map(str, left[name]))}."
+                for name in failed_legs
+            )
+            out.update({f"{name}_left": left[name] for name in failed_legs if left[name] is not None})
         return out
 
     magic_kwargs = {"magic": request.magic} if request.magic is not None else {}
@@ -691,6 +705,13 @@ def _run_trade_close_once(  # noqa: C901
         return _finish(pending_result, scope="pending_orders")
 
     if target == "all_exposure":
+        # Orders first: one that is filled in the meantime is a position by the time the positions are read.
+        pending_result = cancel_pending(
+            symbol=request.symbol,
+            **magic_kwargs,
+            comment=request.comment,
+            dry_run=False,
+        )
         position_result = close_positions(
             symbol=request.symbol,
             **magic_kwargs,
@@ -703,14 +724,9 @@ def _run_trade_close_once(  # noqa: C901
             deviation=request.deviation,
             dry_run=False,
         )
-        pending_result = cancel_pending(
-            symbol=request.symbol,
-            **magic_kwargs,
-            comment=request.comment,
-            dry_run=False,
-        )
+        left = find_exposure(symbol=request.symbol, magic=request.magic, side=request.side) if find_exposure else None
         return _finish(
-            _combine_exposure_legs(position_result, pending_result),
+            _combine_exposure_legs(position_result, pending_result, left),
             scope="all_exposure",
         )
 

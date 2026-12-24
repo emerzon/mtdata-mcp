@@ -2563,3 +2563,31 @@ def _cancel_pending(  # noqa: C901
             return {"error": str(e)}
 
     return _cancel_pending()
+
+
+def _find_exposure(
+    *, symbol: Optional[str], magic: Optional[int], side: Optional[str], gateway: Optional[MT5TradingGateway] = None,
+) -> Dict[str, Optional[List[int]]]:
+    """Tickets of the open positions and pending orders in a scope. None if a list cannot be read.
+
+    The terminal's lists follow the broker with a delay, so a list that is not empty is read again for about a second.
+    """
+    mt5 = create_trading_gateway(gateway=gateway)
+    found: Dict[str, Optional[List[int]]] = {}
+    for name, read in (("positions", mt5.positions_get), ("pending_orders", mt5.orders_get)):
+        for wait in (0.0, 0.1, 0.3, 0.6):
+            if wait:
+                _stdlib_time.sleep(wait)
+            try:
+                rows = read()
+            except Exception:
+                rows = None
+            found[name] = None if rows is None else [
+                row.ticket for row in rows
+                if (symbol is None or str(row.symbol).upper() == symbol.upper())
+                and (magic is None or validation._safe_int_magic(getattr(row, "magic", None)) == magic)
+                and (side is None or name != "positions" or validation._resolve_position_side(row, mt5) == side)
+            ]
+            if found[name] == []:
+                break
+    return found

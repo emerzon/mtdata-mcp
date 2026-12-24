@@ -1,0 +1,103 @@
+"""target=all_exposure: whatever happens while it runs, the answer must not say that the account is flat if it is not."""
+
+import pytest
+
+from tests.trading._broker import BUY, SELL, Broker, close, place
+
+EVERYTHING = {"target": "all_exposure", "close_all": True, "confirm_close_all": True}
+
+
+def wait_for(broker, order_type="SELL_STOP", price=1.095, volume=0.3, **order):
+    """Place a pending order, and forget how it got there."""
+    stop = {"SELL_STOP": 1.11, "BUY_LIMIT": 1.08}[order_type]
+    ticket = place(order_type=order_type, price=price, volume=volume, stop_loss=stop, **order)["order"]
+    broker.sent.clear()
+    return ticket
+
+
+def filled_before(broker, ticket, number):
+    """The order is filled right before the request with this number arrives."""
+    def meanwhile(_request):
+        if len(broker.sent) == number and any(row.ticket == ticket for row in broker.orders):
+            broker.fill(ticket)
+        return broker.execute(_request)
+
+    broker.replies = [meanwhile] * 10
+
+
+@pytest.mark.parametrize("scope", [{"close_all": True}, {"symbol": "EURUSD"}, {"magic": 234000}])
+@pytest.mark.parametrize("number", [1, 2, 3, 4])
+def test_an_order_that_is_filled_while_everything_is_closed_does_not_stay_open(broker, number, scope):
+    """The orders came last, so the new position stayed open, and the answer was success=true."""
+    for _ in range(3):
+        broker.open(BUY, 0.1)
+    filled_before(broker, wait_for(broker), number)
+    answer = close(target="all_exposure", confirm_close_all=True, **scope)
+    assert answer["success"] is True, answer
+    assert not broker.book and not broker.orders
+
+
+def test_waiting_orders_are_cancelled_first(broker):
+    broker.open(BUY, 0.1)
+    wait_for(broker)
+    answer = close(**EVERYTHING)
+    assert [request["action"] for request in broker.sent] == [broker.TRADE_ACTION_REMOVE, broker.TRADE_ACTION_DEAL]
+    assert (answer["success"], answer["closed_count"], answer["cancelled_count"]) == (True, 1, 1)
+
+
+def test_an_order_that_cannot_be_cancelled_is_no_success(broker):
+    broker.open(BUY, 0.1)
+    ticket = wait_for(broker)
+    broker.replies = [broker.TRADE_RETCODE_MARKET_CLOSED]
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["pending_orders_left"]) == (False, [ticket])
+    assert (answer["closed_count"], answer["partial_failure"]) == (1, True) and not broker.book
+
+
+def test_a_position_that_cannot_be_closed_is_no_success(broker):
+    ticket = broker.open(BUY, 0.1)
+    wait_for(broker)
+    broker.replies = [broker.execute, broker.TRADE_RETCODE_MARKET_CLOSED]
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["positions_left"], answer["cancelled_count"]) == (False, [ticket], 1)
+    assert str(ticket) in answer["error"]
+
+
+def test_nothing_done_is_no_partial_failure(broker):
+    """partial_failure was true, although both closes were refused and no order was waiting."""
+    for _ in range(2):
+        broker.open(BUY, 0.1)
+    broker.replies = [broker.TRADE_RETCODE_MARKET_CLOSED] * 2
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["partial_failure"], answer["closed_count"]) == (False, False, 0)
+
+
+def test_the_side_limits_the_positions_and_not_the_orders(broker):
+    broker.open(BUY, 0.1)
+    broker.open(SELL, 0.2)
+    wait_for(broker, "BUY_LIMIT", 1.09)
+    answer = close(target="all_exposure", symbol="EURUSD", side="BUY", confirm_close_all=True)
+    assert answer["success"] is True, answer
+    assert broker.book == [("SELL", 0.2, 0.0, 0.0)] and not broker.orders
+
+
+def test_other_symbols_and_strategies_stay_as_they_are(monkeypatch):
+    broker = Broker().add().add("GBPUSD", price=1.25).install(monkeypatch)
+    broker.open(BUY, 0.1, magic=1)
+    broker.open(BUY, 0.2, magic=2)
+    broker.open(BUY, 0.3, 1.25, symbol="GBPUSD", magic=1)
+    assert close(target="all_exposure", symbol="EURUSD", magic=1, confirm_close_all=True)["success"] is True
+    assert [volume for _side, volume, _sl, _tp in broker.book] == [0.2, 0.3]
+
+
+def test_an_account_that_cannot_be_read_afterwards_is_not_called_flat(broker, monkeypatch):
+    broker.open(BUY, 0.1)
+    broker.on_send = lambda _request: monkeypatch.setattr(broker, "positions_get", lambda **_filters: None)
+    answer = close(**EVERYTHING)
+    assert answer["success"] is False and answer["order_sent"] is True
+    assert "could not be read" in answer["error"]
+
+
+def test_a_flat_account_needs_no_requests(broker):
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["no_action"], broker.sent) == (True, True, [])

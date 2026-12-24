@@ -371,9 +371,14 @@ the bid. Brokers with market or exchange execution need no price at all. While t
 market is known to be closed, for example at the weekend, the preview is blocked. A live
 close is sent all the same, because the broker knows its hours best.
 
-For `all_exposure`, the response keeps `closed_positions` and
-`cancelled_pending_orders` as separate result legs and reports partial failures;
-one failed leg does not prevent the other from being attempted. There is no
+`--target all_exposure` cancels the pending orders first and closes the positions
+afterwards, so that an order which is filled in between is closed, too. Then mtdata reads
+both lists once more, and only this last look decides: `success=true` means that nothing
+in your scope is open or waiting any more. Otherwise `positions_left` and
+`pending_orders_left` name the tickets. The response keeps `closed_positions` and
+`cancelled_pending_orders` as separate legs, and one that fails does not stop the other.
+On a netting account a stop order can protect a position. It is gone a moment before the
+position is closed. There is no
 separate "confirm" token for `trade_place`/`trade_modify`; the extra
 `--confirm-close-all` gate applies to every ticketless live bulk close.
 Dry-run bulk previews can enumerate matching exposure without the flag. They

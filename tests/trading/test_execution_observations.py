@@ -279,7 +279,7 @@ def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_ac
     )
     assert result["success"] is False
     assert result["failed_legs"] == ["positions"]
-    assert result["partial_failure"] is True
+    assert result["partial_failure"] is not dry_run
     assert result["closed_count"] == result["cancelled_count"] == (0 if dry_run else 1)
     if dry_run:
         assert result["matched_positions_count"] == 3

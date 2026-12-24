@@ -220,9 +220,10 @@ class Broker(Terminal):
 
     def _refusal(self, request: dict) -> int:
         """What MetaTrader's return codes say about requests that the settings of a symbol do not allow."""
-        info, action, kind = self.symbols[request["symbol"]], request["action"], request.get("type")
+        action, kind = request["action"], request.get("type")
         if action not in (self.TRADE_ACTION_DEAL, self.TRADE_ACTION_PENDING):
             return 0
+        info = self.symbols[request["symbol"]]
         side = SELL if kind in (1, 3, 5, 7) else BUY
         own = [row for row in self.positions if row.symbol == info.name]
         opposite = sum(row.volume for row in own if row.type != side)
@@ -311,6 +312,16 @@ class Broker(Terminal):
             position_id=number, reason=reason, volume=volume, price=price, commission=0.0, swap=0.0, profit=0.0, fee=0.0,
             symbol=name, comment=comment, external_id="",
         ))
+
+    def fill(self, ticket: int) -> None:
+        """Carry out a waiting order at its price, as the market does when it gets there."""
+        order = next(row for row in self.orders if row.ticket == ticket)
+        self.orders.remove(order)
+        side = SELL if order.type in (3, 5, 7) else BUY
+        self.open(side, order.volume_current, order.price_open, sl=order.sl, tp=order.tp, magic=order.magic,
+                  symbol=order.symbol, comment=order.comment, ticket=ticket)
+        self._record_deal(ticket, self._next(), side, 0, ticket, order.volume_current, order.price_open, order.magic,
+                          order.symbol, order.comment)
 
     def hit_stop(self, ticket: int) -> None:
         """Close a position at its stop loss."""
