@@ -79,6 +79,7 @@ def tools(market, manager, monkeypatch):
         wait=public(forecast_tasks.forecast_task_wait, forecast_tasks.ForecastTaskWaitRequest, timeout_seconds=60),
         cancel=public(forecast_tasks.forecast_task_cancel, forecast_tasks.ForecastTaskCancelRequest),
         cancel_all=public(forecast_tasks.forecast_task_cancel_all, forecast_tasks.ForecastTaskCancelAllRequest),
+        cleanup=public(forecast_tasks.forecast_models_cleanup, forecast_tasks.ForecastModelsCleanupRequest),
         tasks=lambda **settings: forecast_tasks.forecast_task_list(**settings, __cli_raw=True)["tasks"],
         models=lambda **settings: forecast_tasks.forecast_models_list(**settings, __cli_raw=True)["models"],
     )

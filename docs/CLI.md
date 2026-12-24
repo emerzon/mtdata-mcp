@@ -434,7 +434,7 @@ retrieval.
 | `forecast_task_list` | List active and recent training tasks |
 | `forecast_models_list` | List trained models cached on disk |
 | `forecast_models_delete` | Preview one stored model; confirmed apply permanently deletes it |
-| `forecast_models_cleanup` | Preview or delete stale/expired stored models |
+| `forecast_models_cleanup` | Preview or delete stored models that nobody has used for a while |
 
 Trained models are written under `~/.mtdata/models/` by default and reused by
 live `forecast_generate` calls with the same method, symbol, timeframe, horizon,

@@ -398,7 +398,7 @@ mtdata-cli forecast_models_list --json
 mtdata-cli forecast_models_list --limit 50 --json  # Larger explicit page
 mtdata-cli forecast_models_delete "nhits/EURUSD_H1/abc123"  # preview only
 mtdata-cli forecast_models_delete "nhits/EURUSD_H1/abc123" --dry-run false --confirm-model-id "nhits/EURUSD_H1/abc123"
-mtdata-cli forecast_models_cleanup --json          # preview stale/expired
+mtdata-cli forecast_models_cleanup --older-than-days 2 --json   # preview only
 ```
 
 Single-model deletion is also preview-first. The default command reports the
@@ -408,10 +408,10 @@ size without changing the store. Permanent deletion requires both
 mismatched confirmation fails without mutation. Confirmed deletion removes the
 artifact permanently, so it cannot be recovered from the model store.
 
-Cleanup is deterministic and batch-safe: `--limit` caps both the preview and
-the apply scope, while `--offset` selects the same model-ID page in either
-mode. Re-run the preview with identical filters before setting
-`--dry-run false`.
+Models that nobody has used for a week expire, and the store removes them by
+itself once a day. To free space earlier, use `forecast_models_cleanup
+--older-than-days 2`. It shows what would go; add `--dry-run false` to delete
+the same models, up to 500 at once.
 
 The compact listing defaults to ten models and returns reusable model IDs plus
 pagination when another page exists. Incompatibility status and its reason are

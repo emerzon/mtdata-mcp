@@ -258,19 +258,20 @@ class ForecastModelsCleanupRequest(BaseModel):
         description="Response detail level: compact returns model IDs; full includes age and size fields.",
     )
     limit: Annotated[int, BeforeValidator(exact_integer)] = Field(
-        10,
-        ge=1,
-        le=500,
-        description=(
-            "Maximum matching models targeted by this cleanup page. Preview and "
-            "apply use the same deterministic model IDs."
-        ),
+        500, ge=1, le=500, description="Most models to preview or delete at once.",
     )
     offset: Annotated[int, BeforeValidator(exact_integer)] = Field(
-        0,
-        ge=0,
-        description="Zero-based offset into deterministic model-id order.",
+        0, ge=0, description="Models to skip in a preview, which is sorted by model ID.",
     )
+
+    @model_validator(mode="after")
+    def _delete_from_the_start(self) -> "ForecastModelsCleanupRequest":
+        if self.offset and not self.dry_run:
+            raise ValueError(
+                "offset is only for previews. Each deletion makes the list shorter, so another page would skip models. "
+                "Repeat the call without offset until nothing is left."
+            )
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1335,11 +1336,11 @@ def forecast_models_delete(request: ForecastModelsDeleteRequest) -> Dict[str, An
 
 @mcp.tool()
 def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, Any]:
-    """Preview or delete stale stored forecast models.
+    """Preview or delete stored forecast models that nobody has used for a while.
 
-    Candidate output is deterministically paged with ``limit`` and ``offset``;
-    a non-dry-run cleanup targets only the IDs returned by that page.
-    Unverified ages are skipped and reported separately.
+    Without ``older_than_days`` these are the expired ones, which the store also
+    removes by itself once a day. A deletion covers the models that a preview
+    with the same settings shows.
     """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(request.detail)
@@ -1357,56 +1358,44 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
         for handle in handles:
             try:
                 info = store.describe_model(handle, include_size=detail_mode == "full")
-                if not isinstance(info, dict):
-                    raise ValueError("Missing model description")
-                if request.older_than_days is None:
-                    matched = info.get("expired")
-                    if not isinstance(matched, bool):
-                        raise ValueError("Unknown TTL status")
-                    reason = "expired_by_ttl"
-                else:
-                    idle = info.get("idle_seconds")
-                    if isinstance(idle, bool) or not 0 <= float(idle) < math.inf:
-                        raise ValueError("Invalid model idle age")
-                    matched = float(idle) >= request.older_than_days * 86400.0
-                    reason = "idle_age"
-            except (OSError, RuntimeError, TypeError, ValueError, OverflowError):
+            except (OSError, ValueError):
                 unverified.append(handle.model_id)
                 continue
+            if request.older_than_days is None:
+                matched = info["expired"]
+            else:
+                matched = info["idle_seconds"] >= request.older_than_days * 86400.0
             if not matched:
                 continue
-            usage_at_selection[handle.model_id] = (info.get("created_at"), info.get("last_used"))
-            row: Dict[str, Any] = {
-                "model_id": handle.model_id,
-                "method": handle.method,
-                "adapter_method": _adapter_method(handle.method),
-                "reason": reason,
-            }
+            usage_at_selection[handle.model_id] = (info["created_at"], info["last_used"])
+            row: Dict[str, Any] = {"model_id": handle.model_id}
             if detail_mode == "full":
                 row.update(
                     {
+                        "method": handle.method,
+                        "adapter_method": _adapter_method(handle.method),
                         "data_scope": handle.data_scope,
-                        "created_at": format_epoch_utc(info.get("created_at")),
-                        "last_used": format_epoch_utc(info.get("last_used")),
-                        "age_days": _days(info.get("age_seconds")),
-                        "idle_days": _days(info.get("idle_seconds")),
-                        "expires_in_days": _days(info.get("expires_in_seconds")),
-                        "size_bytes": int(info.get("size_bytes") or 0),
+                        "created_at": format_epoch_utc(info["created_at"]),
+                        "last_used": format_epoch_utc(info["last_used"]),
+                        "age_days": _days(info["age_seconds"]),
+                        "idle_days": _days(info["idle_seconds"]),
+                        "expires_in_days": _days(info["expires_in_seconds"]),
+                        "size_bytes": info["size_bytes"],
                     }
                 )
             matches.append(row)
 
-        matches = sorted(matches, key=lambda row: str(row.get("model_id") or ""))
+        matches.sort(key=lambda row: row["model_id"])
         total_matches = len(matches)
-        preview = matches[int(request.offset) : int(request.offset) + int(request.limit)]
+        preview = matches[request.offset : request.offset + request.limit]
         deleted = 0
         failed = []
         if not request.dry_run:
             for row in preview:
                 model_id = row["model_id"]
                 try:
-                    row["deleted"] = bool(store.delete(model_id, expected_usage=usage_at_selection[model_id]))
-                except (OSError, RuntimeError):
+                    row["deleted"] = store.delete(model_id, expected_usage=usage_at_selection[model_id])
+                except OSError:
                     logger.warning("Model cleanup failed for %s", model_id, exc_info=True)
                     row["deleted"] = False
                 if row["deleted"]:
@@ -1430,8 +1419,8 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
             "pagination": build_pagination_meta(
                 total=total_matches,
                 returned=len(preview),
-                limit=int(request.limit),
-                offset=int(request.offset),
+                limit=request.limit,
+                offset=request.offset,
             ),
             "generated_at": format_epoch_utc(generated_at),
         }
