@@ -51,7 +51,10 @@ Candidate validation splits geometry from sizing eligibility.
 consistent. `sizing_eligible` is true only when a proposed volume can be
 executed under account safety and mtdata volume guardrails.
 `candidate_valid: true` means both the geometry is valid and, when sizing was
-requested, the candidate is sizeable. If direction, stop, or target is invalid,
+requested, the candidate is sizeable. A trade that `trade_place` would refuse is
+blocked too: the symbol does not allow the direction, or the stop or target is
+closer to the price than the broker allows. The error then names the nearest
+price that works. If direction, stop, or target is invalid,
 or sizing was requested and blocked (critical margin, guardrail volume, or a
 non-live quote), the response returns `success: false`, `candidate_valid: false`,
 `candidate_status: invalid` or `blocked`, and a structured `error_code` or
@@ -61,7 +64,8 @@ were still read, as `portfolio_snapshot_status: available` says, and
 `--detail full` shows their figures.
 
 Suggested volume is clamped to the same symbol volume guardrails that
-`trade_place` enforces; when no compliant size exists,
+`trade_place` enforces, and to what is left if your broker limits the total
+volume in one direction; when no compliant size exists,
 `recommendation_status` is `blocked` and the binding rule is included. If free
 margin is too low for the suggested volume, `position_sizing_error` includes
 `affordable_volume`, a size that would fit.

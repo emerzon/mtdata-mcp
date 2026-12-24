@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
 from mtdata.core.trading.common import account_context_id, build_trade_quote_context
+from mtdata.core.trading.prepare import OrderPlan, check_stop_and_target
 from mtdata.core.trading.requests import (
     TradeRiskAnalyzeRequest,
     TradeStressTestRequest,
@@ -129,6 +130,29 @@ def _observed_stop(value: Any) -> Optional[float]:
     if price is None:
         raise ValueError("Invalid broker stop-loss price.")
     return price
+
+
+def _broker_refusal(
+    gateway: Any, symbol_info: Any, trade: Dict[str, Any], quote: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """What trade_place would refuse about a trade: a direction that the broker does not allow, or levels too close.
+
+    With ``quote`` the entry is the market price, and the levels count from the price that would close the position.
+    """
+    side, entry = "BUY" if trade["direction"] == "long" else "SELL", trade["entry"]
+    levels = {name: trade[name] for name in ("sl", "tp") if trade[name] is not None}
+    plan = OrderPlan(str(trade["symbol"]), side, 0.0, info=symbol_info, levels=levels)
+    forbidden = validation.direction_problem(gateway, symbol_info, side)
+    if forbidden:
+        plan.refuse(*forbidden)
+    else:
+        closes_at = positive_quote_value((quote or {}).get(plan.quote_side))
+        check_stop_and_target(plan, *((closes_at, plan.quote_side) if closes_at else (entry, "entry")), entry)
+    if not plan.problems:
+        return None
+    return _build_position_sizing_error(
+        code=plan.problems[0]["error_code"], reason=plan.problems[0]["error"], entry=entry,
+    )
 
 
 def _resolve_live_trade_risk_entry(
@@ -2174,6 +2198,12 @@ def run_trade_risk_analyze(  # noqa: C901
                     sym_info=candidate_symbol_info,
                     entry_source=entry_source,
                 )
+                if candidate_symbol_info is not None and result["trade_evaluation"]["status"] == "valid":
+                    quote = live_quote_context if str(entry_source or "").startswith("live_tick") else None
+                    refused = _broker_refusal(gateway, candidate_symbol_info, result["trade_evaluation"], quote)
+                    if refused:
+                        result["position_sizing_error"] = refused
+                        return result
 
             sizing_method, sizing_method_error = _normalize_trade_risk_sizing_method(
                 getattr(request, "sizing_method", "fixed_fraction")
@@ -2409,6 +2439,18 @@ def run_trade_risk_analyze(  # noqa: C901
                         details={"symbol": request.symbol},
                     )
                     return result
+                room = validation.volume_room(
+                    gateway, sym_info, "BUY" if result["trade_evaluation"]["direction"] == "long" else "SELL",
+                    positions, gateway.orders_get(symbol=request.symbol),
+                ) if validation.volume_limit(sym_info) else None
+                most = max_volume if room is None else min(
+                    max_volume, _floor_volume_steps(room, volume_step) * volume_step
+                )
+                if most < min_volume:
+                    result["position_sizing_error"] = _build_position_sizing_error(
+                        code="volume_limit_exceeded", reason=validation.describe_volume_room(sym_info, room),
+                    )
+                    return result
                 direction_norm, direction_error, direction_source = (
                     _resolve_trade_risk_direction(
                         direction=request.direction,
@@ -2611,11 +2653,12 @@ def run_trade_risk_analyze(  # noqa: C901
                         sizing_notes.append(
                             "Minimum trade volume forces the size up to the broker minimum."
                         )
-                    elif suggested_volume > max_volume:
-                        suggested_volume = max_volume
+                    elif suggested_volume > most:
+                        suggested_volume = most
                         rounding_mode = "clamped_to_max_volume"
                         sizing_notes.append(
                             "Maximum trade volume caps the size below the unconstrained target."
+                            if most == max_volume else validation.describe_volume_room(sym_info, room)
                         )
                     elif suggested_volume < raw_volume:
                         sizing_notes.append(
