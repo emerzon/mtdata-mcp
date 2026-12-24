@@ -98,7 +98,7 @@ def test_unknown_or_contradicting_regions_are_refused(site, filters, message):
 
 @pytest.mark.parametrize(
     ("ticker", "country"),
-    [("USURTOT", "US"), ("CPI YOY", "US"), ("NFP TCH", "US"), ("UNITEDKINGDOMCPI", "GB"), ("EUR CALENDAR", "EU"), (None, "US")],
+    [("USURTOT", "US"), ("CPI YOY", "US"), ("NFP TCH", "US"), ("UNITEDKINGDOMCPI", "GB"), ("UKRPCJYR", "GB"), ("EUR CALENDAR", "EU"), (None, "US")],
 )
 def test_the_country_rule_that_news_uses_as_well(ticker, country):
     assert economic_release_country(ticker) == country

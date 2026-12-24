@@ -31,6 +31,7 @@ _FOREIGN_TICKER_STARTS = {
     "EUROZONE": "EU",
     "EUR": "EU",
     "UNITEDKIN": "GB",
+    "UK": "GB",
     "GBP": "GB",
     "JAPAN": "JP",
     "JPY": "JP",
