@@ -1558,4 +1558,3 @@ class TestMethodsAvailabilityEdgeCases:
         assert res["methods"][0]["available"] is True
         assert res["methods"][0]["requires"] == ["chronos"]
         assert res["methods"][0]["namespace"] == "pretrained"
-
