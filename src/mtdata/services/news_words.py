@@ -55,7 +55,7 @@ def _pattern(terms: Tuple[str, ...]) -> re.Pattern[str]:
 
 
 def _found(terms: Iterable[str], text: str) -> List[str]:
-    terms = tuple(terms)
+    terms = tuple(filter(None, terms))  # nothing would match everywhere
     return list(dict.fromkeys(match[0] for match in _pattern(terms).finditer(text))) if terms else []
 
 

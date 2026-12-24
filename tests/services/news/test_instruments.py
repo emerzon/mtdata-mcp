@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.services.news_markets import describe_instrument
+from mtdata.services.news_words import related_words
 
 
 def described(symbol, group, description, base="USD", profit="USD"):
@@ -59,6 +60,9 @@ def test_the_brokers_group_makes_a_share_a_share(symbol, group, description, ass
         ("GER30", "Indices", "Germany 30 Index", "EUR", "EUR", ("index", "DAX", None)),
         ("EURUSDm", "Forex", "Euro vs US Dollar", "EUR", "USD", ("forex", "EUR", "USD")),
         ("US10Y", "Bonds", "US 10-Year Treasury Note", "USD", "USD", ("bond", None, None)),
+        # One currency is no pair, whatever the group is called.
+        ("DXY", "Forex", "US Dollar Index", "USD", "USD", ("index", "DXY", None)),
+        ("USDX", "FX Majors", "US Dollar Index", "USD", "USD", ("index", "DXY", None)),
     ],
 )
 def test_other_kinds_come_from_the_group_and_the_table(symbol, group, description, base, profit, expected):
@@ -110,6 +114,11 @@ def test_an_index_or_currency_outside_the_tables_takes_its_words_from_the_broker
     assert "Hong Kong" in hong_kong.market_names
     lira = described("USDTRY", "Forex\\Exotics", "US Dollar vs Turkish Lira", "USD", "TRY")
     assert {"turkish", "lira"} <= {*lira.names} and "Fed" in lira.market_names
+
+
+def test_a_name_without_letters_does_not_match_every_headline():
+    context = described("!!", "Crypto", "", "", "EUR")
+    assert related_words("Coffee chain, bakery - open (new) shops", context) == ([], [])
 
 
 def test_the_yuan_is_one_currency_at_home_and_abroad():

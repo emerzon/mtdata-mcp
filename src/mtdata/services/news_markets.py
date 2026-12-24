@@ -247,15 +247,18 @@ def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
     # Without what brokers put around a name: "US500" for .US500, [US500] or US500.cash.
     name = next(iter(re.findall(r"[A-Z0-9/]+", symbol.upper())), "").replace("/", "")
     broker_says = SimpleNamespace(name=symbol, path=hints.get("path", ""), description=description)
+    pair = hints.get("currency_base", "").upper(), profit
+    if len({*filter(None, pair)}) < 2:
+        pair = (name[:3], name[3:6]) if is_probably_forex_symbol(name[:6]) else None
     category = _symbol_category(broker_says) if hints else "other"
+    if category == "forex" and pair is None:
+        category = "other"  # the dollar index in a group of currencies
     asset_class = _ASSET_CLASSES.get(category) or _guess_by_name(name) or "equity"
     base = quote = None
     names: tuple[str, ...] = ()
     market: tuple[str, ...] = ()
     if asset_class == "forex":
-        base, quote = hints.get("currency_base", "").upper(), profit
-        if not base or not quote or base == quote:
-            base, quote = name[:3], name[3:6]
+        base, quote = pair
         first, _vs, second = re.sub(r"\s(?:vs?\.?|versus|to|/)\s", "/", description, flags=re.IGNORECASE).partition("/")
         words = {base: _currency_words(base, first), quote: _currency_words(quote, second)}
         market = words.pop("USD", ())
