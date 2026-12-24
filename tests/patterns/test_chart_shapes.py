@@ -284,10 +284,14 @@ def test_a_flag_that_breaks_against_its_pole_is_none():
         [(0, 100.0), (30, 99.0), *[(bar, price) for bar, price in FLAG if bar > 70]],
         [*FLAG[:5], (88, 109.5), (94, 111.0), (100, 108.3), (106, 111.0), (112, 107.1), (117, 109.0)],
         [*FLAG[:5], (88, 108.0), (104, 110.0), (110, 107.0), (117, 109.0)],
+        [*FLAG[:4], (77, 119.0), (80, 108.0), *FLAG[4:]],
+        [*FLAG[:5], (85, 109.0), (90, 115.0), (96, 105.5), (102, 112.0), (108, 105.7), (114, 109.0), (117, 107.0)],
     ],
-    ids=["gives back most of the pole", "a slow rise in place of a pole", "widens", "two points on each side"],
+    ids=["gives back most of the pole", "a slow rise in place of a pole", "widens", "two points on each side",
+         "a rebound from far beyond the tip", "a move that went on after the tip"],
 )
 def test_other_pauses_are_no_flags(points):
+    """The last two were three of four flags: the tip was any high, so that the pause gave back far more than half."""
     names = [pattern.name for pattern in patterns_in(points)]
 
     assert not [name for name in names if "Flag" in name or "Pennant" in name]

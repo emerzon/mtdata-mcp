@@ -42,10 +42,18 @@ def _flag(chart: Chart, swings: Sequence[Swing], side: int) -> Optional[ClassicP
             continue
         pole = side * (tip.price - float(inner[start]))
         given_back = side * (tip.price - inner[tip.index + 1 : pair.at])
+        # The tip is the end of the move, so nothing until the break goes far beyond it
+        beyond = side * chart.atr(chart.extremes(side)[start : pair.at], tip.price)
         runs_on = side * (pair.upper_rise if side > 0 else pair.lower_rise) > FLAT_SHARE
         widens = pair.upper_rise - pair.lower_rise > FLAT_SHARE
         breaks_back = pair.broken is not None and side_of(pair.broken.touches[0]) != side
-        if given_back.max() > MAX_GIVE_BACK * pole or runs_on or widens or breaks_back:
+        if (
+            beyond.max() > chart.cfg.tolerance_atr
+            or given_back.max() > MAX_GIVE_BACK * pole
+            or runs_on
+            or widens
+            or breaks_back
+        ):
             continue
         narrows = pair.lower_rise - pair.upper_rise > FLAT_SHARE
         name = f"{'Bull' if side > 0 else 'Bear'} {'Pennant' if narrows else 'Flag'}"
