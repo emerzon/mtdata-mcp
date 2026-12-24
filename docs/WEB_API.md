@@ -85,7 +85,7 @@ WEBAPI_AUTH_TOKEN=replace-with-a-long-random-secret
 curl -X POST http://127.0.0.1:8000/api/v1/tools/trade_place/invoke \
   -H "Authorization: Bearer $WEBAPI_AUTH_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"arguments":{"symbol":"EURUSD","volume":0.01,"order_type":"BUY","dry_run":true},"confirm":false}'
+  -d '{"arguments":{"symbol":"EURUSD","volume":0.01,"order_type":"BUY","stop_loss":1.0,"dry_run":true},"confirm":false}'
 ```
 
 The bundled Web UI has an **Auth** control in the chart toolbar. Enter the

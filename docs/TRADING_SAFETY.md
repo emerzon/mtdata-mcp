@@ -219,6 +219,7 @@ look at `error_code`, and at `remediation`, which names the next step:
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
+| `cancelled_before_send` | Only over MCP: the call was cancelled, or had to wait too long for MetaTrader. Nothing was sent. |
 
 Other codes with `order_accepted=false` are refusals of the broker, for example
 `market_closed` or `not_enough_money`. `retryable=true` means that the same order can

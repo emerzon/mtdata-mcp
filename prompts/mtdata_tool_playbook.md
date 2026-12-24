@@ -203,6 +203,11 @@ is the baseline risk warning for leveraged short-horizon operation.
 - On a trade error or ambiguous result, do not resend immediately. Refresh open
   positions, pending orders, account readiness, symbol constraints, and quote;
   then use history if the broker outcome is still unclear.
+- Do first what `remediation` says. `partially_filled` means that a smaller
+  position is open: manage it, and do not send the full volume again. After
+  `order_queued` or `order_send_ambiguous` the order may still be filled. After
+  `protection_not_applied`, `protection_not_verified`, or `position_levels_lost`,
+  make sure at once that the position has its stop, or is closed.
 - `error_code=cancelled_before_send` means that nothing reached the broker: the
   call was cancelled, or had to wait too long for MetaTrader. Refresh the quote
   and check the setup before you send it again; its idempotency key is free.
@@ -210,11 +215,6 @@ is the baseline risk warning for leveraged short-horizon operation.
   Repeat `wait_event` with `max_wait_seconds=50`, and set
   `max_search_time_seconds` for searches. `error_code=too_many_waits` means that
   16 waits run already: read quotes and positions directly instead.
-- Do first what `remediation` says. `partially_filled` means that a smaller
-  position is open: manage it, and do not send the full volume again. After
-  `order_queued` or `order_send_ambiguous` the order may still be filled. After
-  `protection_not_applied`, `protection_not_verified`, or `position_levels_lost`,
-  make sure at once that the position has its stop, or is closed.
 - Retry a broker action at most once, with the same idempotency key, and only
   after identifying a correctable cause. Do not retry into a widening spread,
   stale quote, event blackout, hard blocker, or invalid geometry.
