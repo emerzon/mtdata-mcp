@@ -28,20 +28,6 @@ def test_finviz_news_rejects_pair_style_symbol_before_service_call() -> None:
     mock_news.assert_not_called()
 
 
-def test_get_stock_news_returns_clean_message_for_404_like_errors() -> None:
-    class Boom:
-        def __init__(self, *_args, **_kwargs):
-            raise RuntimeError("404 Client Error: Not Found for url: https://finviz.com/quote.ashx?t=BTCUSD")
-
-    with patch("mtdata.services.finviz.api.apply_finvizfinance_timeout_patch", lambda: None), patch.dict(
-        "sys.modules",
-        {"finvizfinance.quote": type("Q", (), {"finvizfinance": Boom})},
-    ):
-        out = get_stock_news("BTCUSD", limit=5, page=1)
-
-    assert out["error"] == "BTCUSD is not a Finviz-supported symbol. finviz_news only covers US equities."
-
-
 def test_finviz_news_logs_finish_event_for_success(caplog) -> None:
     raw = _unwrap(finviz_news)
 

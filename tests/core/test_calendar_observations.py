@@ -17,8 +17,8 @@ def test_economic_filters_apply_to_the_full_period_before_local_paging(monkeypat
     ]
     events.append({"calendarId": 506, "event": "Late release", "date": "2026-01-05T16:00:00"})
     monkeypatch.setattr(
-        "mtdata.services.finviz.api._fetch_finviz_economic_calendar_items",
-        lambda **kwargs: events,
+        "mtdata.services.finviz.api.economic_page",
+        lambda *_dates: events,
     )
     args = dict(start="2026-01-05T20:00:00Z", end="2026-01-05T22:00:00Z", limit=1)
     result = run_finviz_calendar(**args)
@@ -40,7 +40,7 @@ def test_economic_date_filter_and_order_use_new_york_day_and_absolute_instant(mo
         {"calendarId": 8, "event": "Conflict", "date": "2026-01-05 13:00"},
     ]
     monkeypatch.setattr(
-        "mtdata.services.finviz.api._fetch_finviz_economic_calendar_items", lambda **kwargs: events,
+        "mtdata.services.finviz.api.economic_page", lambda *_dates: events,
     )
     result = get_economic_calendar(date_from="2026-01-05", date_to="2026-01-05")
     assert [row["event"] for row in result["items"]] == ["Date token", "Evening", "Later", "Conflict"]
@@ -117,7 +117,7 @@ def test_calendar_and_news_require_exact_provider_importance_levels(monkeypatch)
         for i, value in enumerate(["3", 3.0, 3.9, True, float("inf")])
     ]
     monkeypatch.setattr(
-        "mtdata.services.finviz.api._fetch_finviz_economic_calendar_items", lambda **kw: items,
+        "mtdata.services.finviz.api.economic_page", lambda *_dates: items,
     )
     filtered = run_finviz_calendar(start="2026-01-05", end="2026-01-05", impact="high")
     assert [item["event"] for item in filtered["items"]] == ["Event 0", "Event 1"]

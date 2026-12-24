@@ -228,7 +228,7 @@ mtdata-cli asset_performance --universe insider --option "top week buys" --json
 | `--universe` | `forex` | `forex`, `crypto`, `futures`, or `insider`. |
 | `--symbol` | (none) | Optional forex, crypto, or futures filter such as `EURUSD`, `BTC`/`BTCUSD`, or the provider ticker/name. Crypto is USD-quoted; `BTC/EUR` and other non-USD pairs are rejected. |
 | `--option` | `latest` | Insider slice: `latest`, `latest buys`, `latest sales`, `top week`, `top week buys`, `top week sales`, `top owner trade`, `top owner buys`, `top owner sales`. |
-| `--rank-by` | (none) | Forex/crypto: rank the fetched snapshot before paging (`5min`, `hour`, `day`, `week`, `month`, `quarter`, `half`, `year`, `ytd`). Futures currently only has `day`; other horizons fail before fetch with `valid_values.rank_by`. Rank keys `quarter` and `half` map to output fields `perf_quarter_pct` and `perf_half_year_pct`. Omit to keep `selection_order=provider_table_order`. |
+| `--rank-by` | (none) | Forex, crypto, and futures: rank the table before paging (`5min`, `hour`, `day`, `week`, `month`, `quarter`, `half`, `year`, `ytd`). Rank keys `quarter` and `half` map to output fields `perf_quarter_pct` and `perf_half_year_pct`. Omit to keep `selection_order=provider_table_order`. |
 | `--order` | `desc` with `--rank-by` | Rank direction: `desc` or `asc`. Requires `--rank-by`. |
 | `--limit` / `--offset` | `20` / `0` | Forex, crypto, and futures paging. Applied after `--rank-by`. |
 | `--page` | `1` | Insider paging. |
@@ -237,11 +237,12 @@ Metal futures use provider names `GOLD`/`SILVER` or contract tickers such as
 `GC`. Spot broker names `XAUUSD`/`XAGUSD` identify different instruments and
 return a complete command for requesting futures context explicitly.
 
-Forex, crypto, and futures rows share one schema: delayed `price` when the
-provider has one, and `perf_*_pct` as percent (`1.0 = 1%`). Quarter and
-half-year horizons are `perf_quarter_pct` and `perf_half_year_pct`. Check
-`units` and `performance_format`. Futures performance from this source does
-not include a live price or volume — `data_limitations.price` says so.
+Forex, crypto, and futures rows share one schema: the delayed `price`, and
+`perf_*_pct` as percent (`1.0 = 1%`). Quarter and half-year horizons are
+`perf_quarter_pct` and `perf_half_year_pct`. Check `units` and
+`performance_format`. Futures rows do not say which contract they stand for
+(`contract_identity_status=unavailable`), and rate futures such as `10Y` show
+a yield as their price.
 
 ---
 

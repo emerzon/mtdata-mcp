@@ -151,9 +151,8 @@ configured model on first use when it is not already cached.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FINVIZ_HTTP_TIMEOUT` | `15.0` | HTTP request timeout in seconds |
-| `FINVIZ_SCREENER_MAX_ROWS` | `5000` | Maximum rows returned by a single screener request |
-| `FINVIZ_PAGE_LIMIT_MAX` | `500` | Maximum pagination page limit |
+| `FINVIZ_HTTP_TIMEOUT` | `15.0` | HTTP request timeout in seconds. A request that times out is repeated twice. |
+| `FINVIZ_PAGE_LIMIT_MAX` | `500` | Largest `limit` of one answer. A screen reads one Finviz page per 20 rows, a calendar one per 50. |
 
 ---
 

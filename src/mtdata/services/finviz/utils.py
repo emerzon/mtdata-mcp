@@ -111,24 +111,10 @@ def crypto_price_display(value: Any) -> Optional[str]:
     return f"{num:.{decimals}f}"
 
 
-def apply_finvizfinance_timeout_patch() -> None:
-    """Apply the configured timeout to finvizfinance's HTTP helper."""
-    try:
-        import finvizfinance.util as _fv_util
-    except Exception:
-        return
-
-    from .client import get_finviz_http_timeout
-
-    _fv_util.timeout_value = get_finviz_http_timeout()
-    _fv_util._mtdata_timeout_configured = True  # type: ignore[attr-defined]
-
-
 __all__ = [
     "to_float_or_none",
     "finviz_percent_value",
     "values_equivalent",
     "crypto_day_week_identical",
     "crypto_price_display",
-    "apply_finvizfinance_timeout_patch",
 ]

@@ -12,7 +12,6 @@ from typing import (
 from pydantic import Field
 
 from mtdata.core.finviz.common import (
-    _FINVIZ_PERFORMANCE_RANK_BY_SUPPORTED,
     _finviz_error_payload,
     _normalize_finviz_market_payload,
     _resolve_finviz_performance_rank,
@@ -48,7 +47,6 @@ def _run_finviz_performance_market(
     operation: str,
     fetch: Callable[[], Any],
     rows_key: str,
-    rank_supported: Any,
     symbol: Optional[str],
     limit: int,
     offset: int,
@@ -87,7 +85,6 @@ def _run_finviz_performance_market(
             rank_by,
             order,
             operation=operation,
-            supported=rank_supported,
         )
         if rank_error is not None:
             return rank_error
@@ -147,7 +144,6 @@ def finviz_forex(
         operation="finviz_forex",
         fetch=get_forex_performance,
         rows_key="pairs",
-        rank_supported=_FINVIZ_PERFORMANCE_RANK_BY_SUPPORTED["pairs"],
         symbol=symbol,
         limit=limit,
         offset=offset,
@@ -195,7 +191,6 @@ def finviz_crypto(
         operation="finviz_crypto",
         fetch=get_crypto_performance,
         rows_key="coins",
-        rank_supported=_FINVIZ_PERFORMANCE_RANK_BY_SUPPORTED["coins"],
         symbol=symbol,
         limit=limit,
         offset=offset,
@@ -217,10 +212,9 @@ def finviz_futures(
     """
     Get futures market performance from Finviz.
     
-    This endpoint is a performance-only Finviz source. It returns daily percent
-    moves for major futures contracts across commodities, indices, bonds, and
-    currencies, but Finviz does not expose current price or volume in this
-    source. The response includes data_limitations.price when price is absent.
+    Returns the last price and the percent moves of major futures across
+    commodities, indices, bonds, and currencies. Which contract a row stands
+    for is not given.
     Use offset with limit to retrieve consecutive non-overlapping rows.
     
     Returns
@@ -232,7 +226,6 @@ def finviz_futures(
         operation="finviz_futures",
         fetch=get_futures_performance,
         rows_key="futures",
-        rank_supported=_FINVIZ_PERFORMANCE_RANK_BY_SUPPORTED["futures"],
         symbol=symbol,
         limit=limit,
         offset=offset,

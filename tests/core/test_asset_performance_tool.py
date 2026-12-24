@@ -158,22 +158,6 @@ def test_asset_performance_rank_by_is_applied_before_paging(monkeypatch) -> None
     assert result["selection_order"] == "perf_day_pct_descending"
 
 
-def test_asset_performance_rejects_non_day_futures_rank(monkeypatch) -> None:
-    def _boom():
-        raise AssertionError("unsupported futures rank must fail before fetch")
-
-    monkeypatch.setattr(
-        "mtdata.core.finviz.markets.get_futures_performance",
-        _boom,
-    )
-
-    result = _unwrap(asset_performance)(universe="futures", rank_by="week")
-
-    assert result["success"] is False
-    assert result["error_code"] == "finviz_futures_unsupported_rank_by"
-    assert result["valid_values"]["rank_by"] == ["day"]
-
-
 def test_asset_performance_order_requires_rank_by() -> None:
     result = _unwrap(asset_performance)(universe="forex", order="asc")
 
@@ -329,27 +313,10 @@ def test_non_forex_count_excludes_other_pairs_and_unranked_rows(monkeypatch):
     assert result["meta"]["stats"]["filtered_non_forex"] == 1
 
 
-def test_explicit_percentage_fields_override_fraction_aliases_without_rescaling(monkeypatch):
-    monkeypatch.setattr(
-        "mtdata.core.finviz.markets.get_crypto_performance",
-        lambda: {"success": True, "coins": [
-            {"Ticker": "A", "Perf %": "1.2%"},
-            {"Ticker": "B", "Perf": 0.015},
-            {"Ticker": "C", "Perf Day": 0.02, "perf_day_pct": 0.5, "perf_week_pct": 0.8, "Perf WTD": 0.5},
-        ]},
-    )
-    result = _unwrap(asset_performance)(universe="crypto", rank_by="day")
-    assert [(row["symbol"], row["perf_day_pct"]) for row in result["items"]] == [
-        ("B", 1.5), ("A", 1.2), ("C", 0.5),
-    ]
-    assert result["items"][-1]["perf_week_pct"] == 0.8
-    assert "perf_week_basis" not in result["items"][-1]
-
-
-def test_duplicate_week_detection_respects_units_and_independent_week_to_date():
-    rows = [{"Perf Day": 0.012, "Perf Week": "1.2%", "Perf WTD": "2%"}]
+def test_weekly_column_goes_if_it_only_repeats_the_day():
+    rows = [{"Perf Day": 0.012, "Perf Week": 0.012, "Perf MTD": 0.02}]
     assert _drop_duplicate_day_week_performance(rows)
-    assert rows == [{"Perf Day": 0.012, "Perf WTD": "2%"}]
+    assert rows == [{"Perf Day": 0.012, "Perf MTD": 0.02}]
 
 
 @pytest.mark.parametrize("other", [

@@ -381,10 +381,7 @@ def _run_logged_tool(
     )
 
 
-_FINVIZ_MARKET_KEY_ALIASES = {
-    "perf_quart": "perf_quarter",
-    "perf_half": "perf_half_year",
-}
+_FINVIZ_MARKET_KEY_ALIASES = {"perf_half": "perf_half_year"}
 
 
 def _snake_finviz_market_key(value: Any) -> str:
@@ -572,11 +569,6 @@ _FINVIZ_PERFORMANCE_RANK_BY = {
     "year": "perf_year_pct",
     "ytd": "perf_ytd_pct",
 }
-_FINVIZ_PERFORMANCE_RANK_BY_SUPPORTED = {
-    "pairs": tuple(_FINVIZ_PERFORMANCE_RANK_BY),
-    "coins": tuple(_FINVIZ_PERFORMANCE_RANK_BY),
-    "futures": ("day",),
-}
 _FINVIZ_CRYPTO_USD_QUOTES = ("USDT", "USDC", "USD")
 _FINVIZ_CRYPTO_OTHER_QUOTES = (
     "EUR",
@@ -676,33 +668,13 @@ def _append_finviz_warning(payload: Dict[str, Any], warning: str) -> None:
     payload["warnings"] = warnings
 
 
-def _normalize_finviz_market_performance_fields(
-    row: Dict[str, Any],
-    *,
-    rows_key: str,
-) -> Dict[str, Any]:
+def _normalize_finviz_market_performance_fields(row: Dict[str, Any]) -> Dict[str, Any]:
     """Use percentage-point performance fields for every market detail level."""
     out = dict(row)
-    if "perf_day_pct" not in out and "perf_pct" in out:
-        out["perf_day_pct"] = out["perf_pct"]
-    out.pop("perf_pct", None)
-    if "perf_week" not in out and "perf_week_pct" not in out and out.get("perf_wtd") not in (None, ""):
-        out["perf_week"] = out["perf_wtd"]
-        out["perf_week_basis"] = "week_to_date"
-    out.pop("perf_wtd", None)
-
     for field, value in tuple(out.items()):
-        if (
-            not field.startswith("perf_")
-            or field.endswith("_pct")
-            or field == "perf_week_basis"
-        ):
+        if not field.startswith("perf_") or field.endswith("_pct"):
             continue
-        pct_value = finviz_percent_value(
-            value,
-            fraction_input=rows_key != "futures",
-            decimals=None,
-        )
+        pct_value = finviz_percent_value(value, decimals=None)
         if pct_value is not None:
             out.setdefault(f"{field}_pct", pct_value)
         out.pop(field, None)
@@ -710,7 +682,7 @@ def _normalize_finviz_market_performance_fields(
 
 
 def _compact_finviz_market_row(row: Dict[str, Any], *, rows_key: str) -> Dict[str, Any]:
-    compact = _normalize_finviz_market_performance_fields(row, rows_key=rows_key)
+    compact = _normalize_finviz_market_performance_fields(row)
     if rows_key == "pairs" and not compact.get("name"):
         derived_name = _derive_forex_pair_name(compact.get("symbol"))
         if derived_name is not None:
@@ -721,8 +693,6 @@ def _compact_finviz_market_row(row: Dict[str, Any], *, rows_key: str) -> Dict[st
         for field in fields
         if field in compact and compact[field] not in (None, "")
     }
-    if compact.get("perf_week_basis") and "perf_week_pct" in out:
-        out["perf_week_basis"] = compact["perf_week_basis"]
     if rows_key == "futures":
         for field in ("contract_identity_status", "series_basis"):
             if compact.get(field) not in (None, ""):
@@ -985,7 +955,6 @@ def _resolve_finviz_performance_rank(
     order: Any,
     *,
     operation: str,
-    supported: Optional[tuple[str, ...]] = None,
 ) -> tuple[Optional[str], str, Optional[str], Optional[Dict[str, Any]]]:
     rank_key = None if rank_by in (None, "") else str(rank_by).strip().lower()
     order_key = None if order in (None, "") else str(order).strip().lower()
@@ -998,24 +967,14 @@ def _resolve_finviz_performance_rank(
                 details={"invalid": ["order"]},
             )
         return None, "desc", None, None
-    allowed = supported if supported is not None else tuple(_FINVIZ_PERFORMANCE_RANK_BY)
     field = _FINVIZ_PERFORMANCE_RANK_BY.get(rank_key)
-    if rank_key not in allowed or field is None:
-        known = rank_key in _FINVIZ_PERFORMANCE_RANK_BY
+    if field is None:
         return None, "desc", None, _finviz_error_payload(
-            (
-                f"rank_by={rank_by!r} is not supported for this universe."
-                if known
-                else "rank_by must be one of: " + ", ".join(allowed) + "."
-            ),
-            code=(
-                f"{operation}_unsupported_rank_by"
-                if known
-                else f"{operation}_invalid_rank_by"
-            ),
+            "rank_by must be one of: " + ", ".join(_FINVIZ_PERFORMANCE_RANK_BY) + ".",
+            code=f"{operation}_invalid_rank_by",
             operation=operation,
             details={"rank_by": rank_by},
-            valid_values={"rank_by": list(allowed)},
+            valid_values={"rank_by": list(_FINVIZ_PERFORMANCE_RANK_BY)},
             remediation="Choose a rank_by value from valid_values.rank_by.",
         )
     if order_key is None:
@@ -1091,18 +1050,13 @@ def _normalize_finviz_market_payload(  # noqa: C901
             normalized_rows.append(row)
             continue
         keyed = {key_normalizer(key): value for key, value in row.items()}
-        if rows_key in {"pairs", "coins", "futures"} and "perf" in keyed:
-            keyed.setdefault("perf_day", keyed.pop("perf"))
         normalized_row = _canonicalize_finviz_market_row(keyed)
         if rows_key == "stocks":
             normalized_row = _normalize_finviz_screen_numeric_fields(
                 normalized_row
             )
         if rows_key in {"pairs", "coins", "futures"}:
-            normalized_row = _normalize_finviz_market_performance_fields(
-                normalized_row,
-                rows_key=rows_key,
-            )
+            normalized_row = _normalize_finviz_market_performance_fields(normalized_row)
         normalized_rows.append(normalized_row)
     upstream_count = len(normalized_rows)
     filtered_non_forex = 0
@@ -1152,7 +1106,6 @@ def _normalize_finviz_market_payload(  # noqa: C901
                 request.get("rank_by"),
                 request.get("order"),
                 operation=tool,
-                supported=_FINVIZ_PERFORMANCE_RANK_BY_SUPPORTED.get(rows_key),
             )
         )
         if rank_error is not None:
@@ -1335,8 +1288,6 @@ def _normalize_finviz_market_payload(  # noqa: C901
             limitations["contract_identity"] = (
                 "expiry_exchange_and_roll_basis_unavailable"
             )
-            if not has_price:
-                limitations["price"] = "not_available_from_source"
         if limitations:
             out["data_limitations"] = limitations
     if detail_mode == "full":
@@ -1368,8 +1319,6 @@ def _canonicalize_finviz_market_row(row: Dict[str, Any]) -> Dict[str, Any]:
         out["name"] = out.pop("label")
     if "p_e" in out and "pe_ratio" not in out:
         out["pe_ratio"] = out.pop("p_e")
-    if "perf" in out and not any(key.startswith("perf_") for key in out):
-        out["perf_pct"] = out.pop("perf")
     if "change" in out and "change_pct" not in out:
         out["change_pct"] = out.pop("change")
     for source_key, distance_key in (

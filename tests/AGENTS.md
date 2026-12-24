@@ -50,6 +50,7 @@ Large modules use subdirectories for organization:
 | `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points | `test_patterns_business_logic.py` (3,736 lines) |
 | `tests/trading/coverage/` | 7 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
 | `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
+| `tests/services/finviz/` | Finviz tools on a stand-in site (`_site.py`) below the `finvizfinance` library, so that its parsers run too | `test_finviz_service_hardening.py` and parts of `test_finviz.py` |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
 | `tests/forecast/barriers/` | Focused barrier test files on made-up prices. The `market` fixture sets the bars and the quote that every barrier tool sees | `test_forecast_barriers.py` (2,723 lines) |
 | `tests/forecast/volatility/` | 10 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |

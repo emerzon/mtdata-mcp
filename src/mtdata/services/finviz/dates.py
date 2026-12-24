@@ -13,20 +13,17 @@ _FINVIZ_DATE_ONLY_TOKEN_RE = re.compile(
 )
 
 
+def finviz_now() -> datetime.datetime:
+    """The time in New York, which all dates of Finviz refer to."""
+    return datetime.datetime.now(_FINVIZ_CALENDAR_TZ)
+
+
 def _finviz_market_date(now: Optional[datetime.datetime] = None) -> datetime.date:
     """Return the current Finviz calendar date in US Eastern time."""
-    current = now or datetime.datetime.now(datetime.timezone.utc)
+    current = now or finviz_now()
     if current.tzinfo is None:
         current = current.replace(tzinfo=datetime.timezone.utc)
     return current.astimezone(_FINVIZ_CALENDAR_TZ).date()
-
-
-def _finviz_market_time(now: Optional[datetime.datetime] = None) -> datetime.time:
-    """Return the current wall-clock time in the Finviz calendar timezone."""
-    current = now or datetime.datetime.now(datetime.timezone.utc)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=datetime.timezone.utc)
-    return current.astimezone(_FINVIZ_CALENDAR_TZ).time().replace(tzinfo=None)
 
 
 def parse_iso_date_input(value: Any, *, field_name: str) -> datetime.date:
@@ -157,7 +154,7 @@ def parse_finviz_datetime(
         return None
     if parsed.tzinfo is None:
         if clock_only:
-            current = now or datetime.datetime.now(datetime.timezone.utc)
+            current = now or finviz_now()
             if current.tzinfo is None:
                 current = current.replace(tzinfo=datetime.timezone.utc)
             reference = current.astimezone(_FINVIZ_CALENDAR_TZ)

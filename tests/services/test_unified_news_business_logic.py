@@ -1279,7 +1279,7 @@ def test_market_snapshots_handle_lowercase_and_pair_keys(monkeypatch) -> None:
         "get_futures_performance",
         lambda: {
             "success": True,
-            "futures": [{"ticker": "NQ", "label": "Nasdaq 100 E-mini", "group": "Indices", "perf": "0.8%"}],
+            "futures": [{"Ticker": "NQ", "Label": "Nasdaq 100 E-mini", "Group": "Indices", "Perf Day": 0.008}],
         },
     )
     monkeypatch.setattr(
@@ -1311,7 +1311,7 @@ def test_market_snapshots_handle_lowercase_and_pair_keys(monkeypatch) -> None:
     }
     assert futures_result["market_context"][0]["title"] == "Nasdaq 100 E-mini market snapshot"
     assert "Label: Nasdaq 100 E-mini" in (futures_result["market_context"][0]["summary"] or "")
-    assert "Perf: 0.8%" in (futures_result["market_context"][0]["summary"] or "")
+    assert "Perf Day: 0.8%" in (futures_result["market_context"][0]["summary"] or "")
 
 
 def test_finviz_percent_normalizer_handles_fraction_string_zero_and_negative():

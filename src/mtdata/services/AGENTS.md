@@ -20,7 +20,7 @@ Thin service layer for external data sources. No business logic — data retriev
 
 - Services are consumed by `core/` tool modules (`core/data/`, `core/finviz/`, etc.) — never called directly by end users.
 - `data_service/` handles MT5 connection init, credential loading from `.env`, and all MetaTrader5 history API calls.
-- `finviz/` uses the `finvizfinance` library for web scraping — no API key required.
+- `finviz/` uses the `finvizfinance` library for web scraping — no API key required. Only `finviz/pages.py` loads pages: one function per page, which raises when the page is not the expected one.
 
 ## ANTI-PATTERNS
 

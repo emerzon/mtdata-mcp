@@ -1988,44 +1988,18 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
 
             summary_parts = []
             performance_fields: Dict[str, float] = {}
-            for display_key, row_keys, canonical_key, fraction_input in (
-                ("Label", ("Label", "label"), None, False),
-                ("Group", ("Group", "group"), None, False),
-                ("Price", ("Price", "price"), None, False),
-                ("Change", ("Change", "change"), "change_pct", True),
-                (
-                    "Perf",
-                    ("Perf", "perf"),
-                    "perf_pct",
-                    market != "futures",
-                ),
-                (
-                    "Perf Day",
-                    ("Perf Day", "perf_day"),
-                    "perf_day_pct",
-                    market != "futures",
-                ),
-                (
-                    "Perf Week",
-                    ("Perf Week", "perf_week"),
-                    "perf_week_pct",
-                    market != "futures",
-                ),
-                (
-                    "Perf WTD",
-                    ("Perf WTD", "perf_wtd"),
-                    "perf_wtd_pct",
-                    market != "futures",
-                ),
+            for display_key, canonical_key in (
+                ("Label", None),
+                ("Group", None),
+                ("Price", None),
+                ("Perf Day", "perf_day_pct"),
+                ("Perf Week", "perf_week_pct"),
             ):
-                value = _first_present(row, *row_keys)
+                value = row.get(display_key)
                 if value in (None, ""):
                     continue
                 if canonical_key is not None:
-                    pct_value = finviz_percent_value(
-                        value,
-                        fraction_input=fraction_input,
-                    )
+                    pct_value = finviz_percent_value(value)
                     if pct_value is not None:
                         performance_fields[canonical_key] = pct_value
                         display_value = f"{pct_value:.4f}".rstrip("0").rstrip(".")
