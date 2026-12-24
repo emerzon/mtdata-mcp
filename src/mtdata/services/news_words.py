@@ -97,7 +97,8 @@ def related_words(title: str, context: InstrumentContext) -> Tuple[List[str], Li
 # War, trade and politics matter with any country, large moves only with a market or the economy: "American Airlines
 # shares plunge" is news about one company.
 _POLITICS = re.compile(
-    r"\b(?:wars?|invasion|invad\w+|missiles?|air ?strikes?|strikes on|launch\w* strikes|attacks?|troops|military"
+    r"\b(?:wars?|invasion|invad\w+|missiles?|air ?strikes?|strikes on|strikes(?= (?:Iran|Israel|Russia|Ukrain|Leban|Gaza))"
+    r"|launch\w* strikes|attacks?|troops|military"
     r"|cease-?fire|truce|peace (?:deal|talks|plan)|sanctions?|embargo|blockade|coup|martial law|impeach\w*"
     r"|tariffs?|trade (?:deal|war|truce|talks)|export (?:ban|curb|control)s?"
     r"|(?:halt|suspend|ban)\w*\b.{0,20}\b(?:gas|oil|grain|exports?|imports?)"
@@ -110,14 +111,14 @@ _RATE_DECISION = (
 )
 _LARGE_MOVES = re.compile(
     r"\b(?:crash\w*|plung\w+|plummet\w*|tumbl\w+|slump\w*|sell-?off|rout|meltdown|turmoil|panic|crisis|soar\w*|surg\w+"
-    r"|spik\w+|contagion|emergency|surpris\w+|interven\w+|(?:highest|lowest|weakest|strongest) since"
+    r"|spik\w+|contagion|emergency|surpris\w+|interven\w+|circuit breakers?|(?:highest|lowest|weakest|strongest) since"
     r"|(?:worst|biggest|largest|steepest)\b.{0,20}\b(?:day|week|drop|fall|loss|decline|jump|gain|rally|rise)"
     rf"|(?:cut|slash|rais|hik|boost)\w*\b.{{0,20}}\b(?:output|production)|{_RATE_DECISION})\b",
     re.IGNORECASE,
 )
 _SYSTEMIC = re.compile(
     r"\b(?:(?:bank|lender|brokerage|insurer|hedge fund|exchange)s?\b.{0,12}\b(?:collapses?|failures?|run)"
-    r"|trading halted|(?:US|federal) government\b.{0,10}\bshut\w* ?down\w*)\b",
+    r"|trading halted|(?:US|federal) government\b.{0,10}\bshut\w* ?down\w*|government shutdown)\b",
     re.IGNORECASE,
 )
 SHOCK, ECONOMY, MARKET, ORDINARY = 3, 2, 1, 0
