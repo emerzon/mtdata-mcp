@@ -142,7 +142,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "of the answer have names like rsi_14."
     ),
     ("data_fetch_candles", "limit"): (
-        "Maximum candles to return. Without --start, the latest 20 by default. With --start, "
+        "Maximum candles to return. Without a start, the latest 20 by default. With one, "
         "the first 300 by default, and pagination.next_cursor for the others. The bars that "
         "indicators need before the first candle come on top."
     ),
