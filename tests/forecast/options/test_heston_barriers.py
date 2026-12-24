@@ -36,7 +36,8 @@ def test_almost_constant_variance_gives_the_black_scholes_price_and_greeks(contr
     assert result["price"] == pytest.approx(exact(), abs=0.004)
     assert result["delta"] == pytest.approx(slope(exact, 100.0, 0.05), abs=0.001)
     assert result["gamma"] == pytest.approx(curvature(exact, 100.0, 0.05), abs=0.0003)
-    assert result["vega"] is None
+    # Heston's model has five parameters and no single volatility.
+    assert "vega_per_vol_point" not in result
 
 
 # Prices from 60,000 paths with exact steps of the variance, 400 a contract, each accurate to about 0.5%.

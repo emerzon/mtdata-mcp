@@ -22,13 +22,8 @@ def test_prior_knockout_excludes_assumed_settled_rebate(barrier_type, barrier, v
     assert result["price"] == 0.0
     assert result["barrier_state_source"] == "explicit_prior_hit"
     assert result["option_status"] == "knocked_out"
-    assert result["rebate_cashflow"] == {
-        "amount": rebate,
-        "units": "per_underlying_unit",
-        "settlement": "assumed_paid_before_valuation",
-        "included_in_price": False,
-    }
-    assert result["delta"] == result["gamma"] == result["vega"] == 0.0
+    assert result.get("rebate_cashflow") == ("paid_before_valuation" if rebate else None)
+    assert result["delta"] == result["gamma"] == result["vega_per_vol_point"] == 0.0
 
 
 @pytest.mark.parametrize("barrier_type", ["up_out", "down_out"])
@@ -37,8 +32,8 @@ def test_knockout_at_valuation_includes_immediately_due_rebate(barrier_type):
     assert result["success"] is True
     assert result["price"] == 2.0
     assert result["barrier_state_source"] == "spot_at_or_beyond_barrier"
-    assert result["rebate_cashflow"]["settlement"] == "due_at_valuation"
-    assert result["rebate_cashflow"]["included_in_price"] is True
+    assert result["rebate"] == 2.0
+    assert result["rebate_cashflow"] == "due_now_and_included_in_price"
 
 
 @pytest.mark.parametrize("rebate", [-2.0, float("nan"), float("inf")])

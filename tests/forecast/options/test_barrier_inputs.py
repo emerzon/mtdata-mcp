@@ -151,7 +151,7 @@ def test_vega_of_a_part_of_a_day_refers_to_the_volatility_that_was_given():
     def exact(vol):
         return barrier_price(100.0, 101.0, 98.0, 1.5 / 365, vol, 0.02, **contract)
 
-    assert result["vega"] == pytest.approx(slope(exact, 0.2, 0.001), rel=1e-3)
+    assert result["vega_per_vol_point"] == pytest.approx(slope(exact, 0.2, 0.001) / 100, rel=1e-3)
 
 
 def test_business_days_follow_the_calendar_and_are_whole():

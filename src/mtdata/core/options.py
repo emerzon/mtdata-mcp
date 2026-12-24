@@ -88,6 +88,18 @@ _OPTIONS_CHAIN_REQUIRED_JSON_FIELDS = (
     "quote_freshness",
     "greeks_available",
 )
+_BARRIER_FULL_DETAIL_FIELDS = frozenset(
+    {
+        "barrier_already_hit",
+        "barrier_state_source",
+        "greeks_method",
+        "pricing_assumptions",
+        "time_to_maturity_years",
+        "units",
+        "valuation_date_source",
+        "valuation_timezone",
+    }
+)
 _OPTIONS_PROVIDER_STATUS_COMPACT_FIELDS = (
     "success",
     "error",
@@ -605,18 +617,6 @@ def _apply_options_detail(
     detail_mode = normalize_output_verbosity_detail(detail)
     out = dict(payload)
     out["detail"] = detail_mode
-    if kind == "barrier_price":
-        out.setdefault(
-            "units",
-            {
-                "price": "premium_per_underlying_unit",
-                "delta": "premium_change_per_underlying_price_unit",
-                "gamma": (
-                    "premium_change_per_squared_underlying_price_unit"
-                ),
-                "vega": "premium_change_per_1.0_decimal_volatility",
-            },
-        )
     if detail_mode == "full":
         return out
 
@@ -761,41 +761,7 @@ def _apply_options_detail(
                 compact.pop("option_contract_count", None)
         return compact
     if kind == "barrier_price":
-        return {
-            key: out[key]
-            for key in (
-                "success",
-                "option_type",
-                "barrier_type",
-                "barrier_type_derived",
-                "spot",
-                "strike",
-                "barrier",
-                "barrier_already_hit",
-                "barrier_state_source",
-                "maturity_days",
-                "valuation_date",
-                "valuation_timezone",
-                "valuation_date_source",
-                "maturity_date",
-                "time_to_maturity_years",
-                "option_status",
-                "status",
-                "price",
-                "rebate_cashflow",
-                "delta",
-                "gamma",
-                "vega",
-                "greeks_status",
-                "greeks_method",
-                "units",
-                "pricing_assumptions",
-                "pricing_inputs",
-                "warnings",
-                "detail",
-            )
-            if key in out
-        }
+        return {key: value for key, value in out.items() if key not in _BARRIER_FULL_DETAIL_FIELDS}
     if kind == "heston_calibrate":
         compact = {
             key: out[key]

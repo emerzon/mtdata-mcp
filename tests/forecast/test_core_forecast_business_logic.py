@@ -2397,7 +2397,6 @@ def test_options_barrier_compact_keeps_numeric_pricing_inputs():
     payload = {
         "success": True,
         "option_status": "knocked_out",
-        "status": "expired",
         "barrier_already_hit": True,
         "barrier_state_source": "explicit_prior_hit",
         "price": 1.23,
@@ -2421,9 +2420,9 @@ def test_options_barrier_compact_keeps_numeric_pricing_inputs():
         "volatility": 0.2,
     }
     assert result["option_status"] == "knocked_out"
-    assert result["status"] == "expired"
-    assert result["barrier_already_hit"] is True
-    assert result["barrier_state_source"] == "explicit_prior_hit"
+    assert "barrier_state_source" not in result
+    full = opt._apply_options_detail(payload, detail="full", kind="barrier_price")
+    assert full["barrier_state_source"] == "explicit_prior_hit"
 
 
 def test_options_tools_support_compact_and_full_detail(monkeypatch):
@@ -2560,10 +2559,11 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
             "price": 1.23,
             "delta": 0.4,
             "gamma": 0.01,
-            "vega": 0.2,
+            "vega_per_vol_point": 0.002,
             "valuation_date": kwargs.get("valuation_date") or "2026-07-03",
             "maturity_date": "2026-08-02",
             "time_to_maturity_years": 30 / 365,
+            "units": {"price": "per unit of the underlying"},
             "pricing_inputs": {
                 "risk_free_rate": kwargs["risk_free_rate"],
                 "dividend_yield": kwargs["dividend_yield"],
@@ -2656,17 +2656,12 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
     assert compact_price["price"] == 1.23
     assert compact_price["delta"] == 0.4
     assert compact_price["gamma"] == 0.01
-    assert compact_price["vega"] == 0.2
+    assert compact_price["vega_per_vol_point"] == 0.002
     assert compact_price["detail"] == "compact"
     assert compact_price["valuation_date"] == "2026-07-03"
     assert compact_price["maturity_date"] == "2026-08-02"
-    assert compact_price["time_to_maturity_years"] == 30 / 365
-    assert compact_price["units"] == {
-        "price": "premium_per_underlying_unit",
-        "delta": "premium_change_per_underlying_price_unit",
-        "gamma": "premium_change_per_squared_underlying_price_unit",
-        "vega": "premium_change_per_1.0_decimal_volatility",
-    }
+    assert "time_to_maturity_years" not in compact_price
+    assert "units" not in compact_price
     assert compact_price["pricing_inputs"] == {
         "risk_free_rate": 0.02,
         "dividend_yield": 0.0,
@@ -2674,13 +2669,8 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
     }
     full_price = raw_price(100, 105, 120, 30, detail="full")
     assert full_price["delta"] == 0.4
-    assert full_price["units"]["price"] == "premium_per_underlying_unit"
-    assert full_price["units"]["gamma"] == (
-        "premium_change_per_squared_underlying_price_unit"
-    )
-    assert full_price["units"]["vega"] == (
-        "premium_change_per_1.0_decimal_volatility"
-    )
+    assert full_price["units"] == {"price": "per unit of the underlying"}
+    assert full_price["time_to_maturity_years"] == 30 / 365
     compact_cal = raw_cal("AAPL", detail="compact")
     assert compact_cal["params"] == {"kappa": 1.0}
     assert compact_cal["spot_as_of"] == "2026-06-01T20:00:00Z"

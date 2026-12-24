@@ -239,13 +239,21 @@ The answer has a warning if the contract is probably not the one you mean: if
 price is beyond the barrier already, or if the option can never pay, such as an
 `up_out` call whose strike lies above the barrier.
 
-**Returns:** Option price and Greeks (delta, gamma, vega). Gamma is quoted per
-squared underlying-price unit. Vega is quoted per `1.0` change in decimal
-volatility, so a one-volatility-point (`0.01`) scenario uses `vega * 0.01`.
-The pricer cannot reconstruct a contract's path from current spot alone.
-`barrier_state_source` therefore reports `explicit_prior_hit`,
-`spot_at_or_beyond_barrier`, or `assumed_unhit_at_valuation`. An option that
-is already knocked in is priced as the plain European option it has become.
+**Returns:** the price per unit of the underlying and its Greeks, that is how
+much the price changes when something else does:
+
+| Field | Meaning |
+|-------|---------|
+| `delta` | Change of the price if spot rises by 1 |
+| `gamma` | Change of delta if spot rises by 1 |
+| `vega_per_vol_point` | Change of the price if volatility rises by one point, for example from 20% to 21%. Missing with `--model heston`, which has no single volatility |
+
+`option_status` appears if the option has already ended (`knocked_out`) or
+started (`knocked_in`). An option that is knocked in is priced as the plain
+European option it has become. The tool sees only the spot you give it, so tell
+it with `--barrier-already-hit` if price touched the barrier before. `--detail
+full` adds the units, the assumptions of the calculation, and how the state of
+the barrier was found (`barrier_state_source`).
 
 QuantLib prices Heston barriers on a grid. The grid gives wrong prices, often
 near zero, when variance is close to zero most of the time. mtdata therefore
@@ -254,13 +262,11 @@ grid misses them by more than 0.5% of the knock-out price, the answer is the
 error `heston_parameters_outside_engine_range` instead of a wrong price.
 Parameters from `options_heston_calibrate` normally pass.
 
-For a prior knock-out, `rebate_cashflow` reports the rebate amount separately
-with `settlement=assumed_paid_before_valuation` and `included_in_price=false`.
-Changing the valuation date does not count that past payment again. When spot
-first triggers a knock-out at valuation, the rebate is immediately due and
-included in `price`, with `settlement=due_at_valuation`. An unpaid rebate from
-an earlier hit is a separate receivable; this tool does not value its settlement
-delay or credit risk.
+A rebate is a consolation payment. If spot knocks the option out now, the
+rebate is due at once and is the whole price (`rebate_cashflow:
+due_now_and_included_in_price`). After an earlier hit it counts as paid
+(`paid_before_valuation`), so the price is 0. A rebate that somebody still owes
+you is not part of this calculation.
 
 ---
 

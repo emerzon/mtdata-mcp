@@ -41,7 +41,7 @@ def test_price_and_greeks_agree_with_the_closed_formula(barrier_type, option_typ
         assert result["delta"] == pytest.approx(slope(lambda spot: exact(spot=spot), 100.0, 0.05), abs=1e-6)
         assert result["gamma"] == pytest.approx(curvature(lambda spot: exact(spot=spot), 100.0, 0.05), abs=1e-5)
         vega = slope(lambda vol: exact(vol=vol), MARKET["vol"], 0.002)
-        assert result["vega"] == pytest.approx(vega, abs=0.05)
+        assert result["vega_per_vol_point"] == pytest.approx(vega / 100, abs=0.0005)
 
 
 @pytest.mark.parametrize("spot, barrier, vol", [
@@ -67,7 +67,7 @@ def test_vega_is_right_at_a_volatility_close_to_zero():
     def exact(vol):
         return barrier_price(100.0, 100.0, 101.0, 30 / 365, vol, **contract)
 
-    assert result["vega"] == pytest.approx(slope(exact, 0.001, 1e-5), rel=1e-3)
+    assert result["vega_per_vol_point"] == pytest.approx(slope(exact, 0.001, 1e-5) / 100, rel=1e-3)
 
 
 @pytest.mark.parametrize("already_hit", [False, True])

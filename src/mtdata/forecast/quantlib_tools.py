@@ -87,6 +87,12 @@ _BARRIER_MODELS = ("black_scholes_merton", "heston")
 _BARRIER_TYPES = ("up_in", "up_out", "down_in", "down_out")
 _CALENDAR_ALIASES = {"nyse": "unitedstates.nyse", "unitedstates": "unitedstates.nyse"}
 _DEFAULT_RATE = 0.02
+_BARRIER_UNITS = {
+    "price": "per unit of the underlying, in the currency of spot, strike and barrier",
+    "delta": "change of the price if spot rises by 1",
+    "gamma": "change of delta if spot rises by 1",
+    "vega_per_vol_point": "change of the price if volatility rises by 0.01",
+}
 _QUANTLIB_SETTINGS_LOCK = threading.RLock()
 
 
@@ -446,8 +452,8 @@ def _check_heston_grid(
     if not worst <= max(_GRID_ERROR_LIMIT * knock_out, _WORTHLESS * spot):
         ratio = 4 * model.kappa() * model.theta() / model.sigma() ** 2
         raise _OutsideEngineRange(
-            "QuantLib's grid cannot price barrier options with these Heston parameters: it misses plain options by up to "
-            f"{worst:.2g}. Variance is too often close to zero (4 * kappa * theta / sigma^2 is {ratio:.2g})."
+            "QuantLib's grid cannot price barrier options with these Heston parameters: even plain options come out "
+            f"wrong. Variance is too often close to zero (4 * kappa * theta / sigma^2 is {ratio:.2g})."
         )
 
 
@@ -583,42 +589,48 @@ def _price_contract(
             if values["price"] == 0.0:
                 warnings.append("The option is worth less than the calculation can resolve, so its price is shown as 0.")
 
-    greeks = {name: coerce_finite_float(values[name]) for name in ("delta", "gamma", "vega")}
-    rebate_cashflow = {
-        "amount": contract["rebate"],
-        "units": "per_underlying_unit",
-        "settlement": "assumed_paid_before_valuation" if already_hit else "due_at_valuation",
-        "included_in_price": not already_hit,
-    }
+    rebate = contract.pop("rebate")
+    if values["vega"] is not None:
+        values["vega_per_vol_point"] = 0.01 * values["vega"]
     return {
         "success": True,
         "price": values["price"],
-        **({"status": state, "option_status": state} if state else {}),
-        **({"rebate_cashflow": rebate_cashflow} if state == "knocked_out" else {}),
+        **{
+            name: coerce_finite_float(values[name])
+            for name in ("delta", "gamma", "vega_per_vol_point") if name in values
+        },
+        **({"option_status": state} if state else {}),
         **contract,
         **({"barrier_type_derived": True} if type_was_derived else {}),
+        **({"rebate": rebate} if rebate else {}),
+        **(
+            {"rebate_cashflow": "paid_before_valuation" if already_hit else "due_now_and_included_in_price"}
+            if rebate and state == "knocked_out" else {}
+        ),
         "maturity_days": int(days) if days == int(days) else days,
+        # With a part of a day the date depends on the hour of the valuation, which is not known.
+        **({"maturity_date": maturity.to_date().isoformat()} if time_share == 1.0 else {}),
+        "valuation_date": day.isoformat(),
+        "pricing_inputs": {
+            "model": model,
+            **({"volatility": vol} if vol is not None else {}),
+            **{f"heston_{name}": value for name, value in (parameters or {}).items()},
+            "risk_free_rate": rate,
+            "dividend_yield": dividend,
+        },
+        **({"warnings": warnings} if warnings else {}),
         "barrier_already_hit": already_hit,
         "barrier_state_source": (
             "explicit_prior_hit" if already_hit else "spot_at_or_beyond_barrier" if state
             else "assumed_unhit_at_valuation"
         ),
-        "valuation_date": day.isoformat(),
         "valuation_timezone": timezone,
         "valuation_date_source": day_source,
-        # With a part of a day the date depends on the hour of the valuation, which is not known.
-        **({"maturity_date": maturity.to_date().isoformat()} if time_share == 1.0 else {}),
         "time_to_maturity_years": years,
-        **greeks,
-        "greeks_status": (
-            "complete" if all(greeks[name] is not None for name in greeks if name != "vega" or parameters is None)
-            else "partial"
-        ),
         "greeks_method": (
             "knocked_out" if state == "knocked_out"
             else "central_difference" if parameters is None or state == "knocked_in" else "heston_grid"
         ),
-        **({"warnings": warnings} if warnings else {}),
         "pricing_assumptions": {
             **_quantlib_pricing_assumptions(
                 _barrier_model_label(model=model, heston_params=parameters, knocked_status=state),
@@ -627,13 +639,7 @@ def _price_contract(
             ),
             **({"heston_fd_grid": "t={},x={},v={}".format(*_HESTON_GRID)} if parameters and not state else {}),
         },
-        "pricing_inputs": {
-            "model": model,
-            **({"volatility": vol} if vol is not None else {}),
-            **{f"heston_{name}": value for name, value in (parameters or {}).items()},
-            "risk_free_rate": rate,
-            "dividend_yield": dividend,
-        },
+        "units": _BARRIER_UNITS,
     }
 
 
