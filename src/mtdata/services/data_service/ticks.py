@@ -1532,6 +1532,15 @@ def fetch_ticks(  # noqa: C901
                     last_quote["spread_pct"] = spread_pct
             payload.update(time_normalization)
             attach_clock_warning(payload)
+            doubtful = sum(
+                bool(tick["time_ambiguous"])
+                for tick in ticks
+                if "time_ambiguous" in (getattr(getattr(tick, "dtype", None), "names", None) or ())
+            )
+            if doubtful:
+                payload.setdefault("warnings", []).append(
+                    f"The broker's clock was set back or forward: the times of {doubtful} ticks may be an hour too late."
+                )
             if start or end or not _epochs:
                 return
             latest_tick_epoch = float(_epochs[-1])

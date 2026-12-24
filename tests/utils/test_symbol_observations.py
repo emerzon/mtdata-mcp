@@ -10,7 +10,7 @@ from mtdata.utils import mt5
 
 def test_metadata_fallback_keeps_normalized_quote_time_on_server_clock(monkeypatch):
     monkeypatch.setattr(mt5, "get_mt5_timestamp_mode", lambda: "server_clock")
-    monkeypatch.setattr(mt5, "_server_epoch_to_utc", lambda t: t - 7200)
+    monkeypatch.setattr(mt5.mt5_config, "time_offset_minutes", 120)
     info = SimpleNamespace(name="EURUSD", digits=5, time=1_704_110_400)
     with (
         patch.object(catalog, "create_mt5_gateway") as create,

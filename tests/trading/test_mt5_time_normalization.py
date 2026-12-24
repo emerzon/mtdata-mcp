@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import mtdata.utils.mt5 as mt5_mod
+from mtdata.bootstrap.settings import load_timezone
+from tests._terminal import utc
 
 
 @pytest.mark.parametrize(("zone", "minutes", "expected"), [
@@ -42,86 +44,6 @@ def test_normalize_times_in_struct_preserves_native_utc_epochs(monkeypatch) -> N
     assert result.tolist() == arr.tolist()
 
 
-def test_server_clock_struct_normalization_fails_closed(monkeypatch) -> None:
-    rows = np.array([(1_768_478_400.0,)], dtype=[("time", float)])
-    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0, raising=False)
-    monkeypatch.setattr(mt5_mod.mt5_config, "get_server_tz", lambda: None)
-    monkeypatch.setattr(
-        mt5_mod,
-        "_server_epoch_to_utc",
-        lambda value: (_ for _ in ()).throw(ValueError("bad server epoch")),
-    )
-
-    with pytest.raises(RuntimeError, match="cannot be returned safely"):
-        mt5_mod._normalize_times_in_struct(
-            rows,
-            mode=mt5_mod._MT5_TIMESTAMP_MODE_SERVER,
-        )
-
-
-def test_server_clock_object_normalization_fails_closed(monkeypatch) -> None:
-    tick = SimpleNamespace(time=1_768_478_400.0, bid=1.1)
-    monkeypatch.setattr(
-        mt5_mod,
-        "_server_epoch_to_utc",
-        lambda value: (_ for _ in ()).throw(ValueError("bad server epoch")),
-    )
-
-    with pytest.raises(RuntimeError, match="cannot be returned safely"):
-        mt5_mod._normalize_object_times(
-            tick,
-            mode=mt5_mod._MT5_TIMESTAMP_MODE_SERVER,
-        )
-
-
-@pytest.mark.parametrize(
-    ("zone_name", "local_time", "message"),
-    [
-        ("Europe/Athens", datetime(2026, 10, 25, 3, 30), "ambiguous"),
-        ("Europe/Athens", datetime(2026, 3, 29, 3, 30), "nonexistent"),
-        ("America/New_York", datetime(2026, 11, 1, 1, 30), "ambiguous"),
-        ("America/New_York", datetime(2026, 3, 8, 2, 30), "nonexistent"),
-    ],
-)
-def test_server_clock_scalar_rejects_dst_wall_time(
-    monkeypatch,
-    zone_name,
-    local_time,
-    message,
-) -> None:
-    raw_epoch = (local_time - datetime(1970, 1, 1)).total_seconds()
-    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
-    monkeypatch.setattr(
-        mt5_mod.mt5_config,
-        "get_server_tz",
-        lambda: ZoneInfo(zone_name),
-    )
-
-    with pytest.raises(ValueError, match=message):
-        mt5_mod._server_epoch_to_utc(raw_epoch)
-
-
-@pytest.mark.parametrize(
-    "local_time",
-    [datetime(2026, 10, 25, 3, 30), datetime(2026, 3, 29, 3, 30)],
-)
-def test_server_clock_struct_rejects_dst_wall_time(monkeypatch, local_time) -> None:
-    raw_epoch = (local_time - datetime(1970, 1, 1)).total_seconds()
-    rows = np.array([(raw_epoch,)], dtype=[("time", float)])
-    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
-    monkeypatch.setattr(
-        mt5_mod.mt5_config,
-        "get_server_tz",
-        lambda: ZoneInfo("Europe/Athens"),
-    )
-
-    with pytest.raises(RuntimeError, match="cannot be returned safely"):
-        mt5_mod._normalize_times_in_struct(
-            rows,
-            mode=mt5_mod._MT5_TIMESTAMP_MODE_SERVER,
-        )
-
-
 @pytest.mark.parametrize("month, offset", [(1, 7200), (7, 10800)])
 def test_server_clock_conversion_preserves_every_millisecond(monkeypatch, month, offset):
     monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
@@ -147,3 +69,18 @@ def test_nicosia_fall_back_bars_are_ordered(monkeypatch, repeat, step):
     result = mt5_mod._normalize_times_in_struct(rows, mode=mt5_mod._MT5_TIMESTAMP_MODE_SERVER)
     assert (np.diff(result["time"]) > 0).all()
     assert result["time"][1] == fold - (10800 if repeat else 7200)
+
+
+@pytest.mark.parametrize("zone", ["America/New_York+7", "Europe/Athens", "America/New_York"])
+def test_rows_and_arrays_are_converted_by_the_same_rule(monkeypatch, zone):
+    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
+    monkeypatch.setattr(mt5_mod.mt5_config, "server_tz_name", zone)
+    broker = np.arange(utc("2025-03-01"), utc("2025-11-15"), 1800)
+
+    converted, uncertain = mt5_mod._server_times_to_utc(broker, in_order=False)
+
+    assert [mt5_mod._server_epoch_to_utc(epoch) for epoch in broker] == list(zip(converted, uncertain))
+    # One hour occurs twice in autumn, and one does not exist in spring. Everything else converts back to itself.
+    assert uncertain.sum() == 4
+    back = pd.to_datetime(converted, unit="s", utc=True).tz_convert(load_timezone(zone)).tz_localize(None)
+    assert (back[~uncertain] == pd.to_datetime(broker, unit="s")[~uncertain]).all()

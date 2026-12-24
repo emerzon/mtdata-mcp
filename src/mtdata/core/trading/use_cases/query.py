@@ -448,6 +448,11 @@ def _apply_trade_query_limit(
     return out_df.loc[sorted_index[-limit_value:]].copy()
 
 
+def _doubtful_times(df: Any) -> Dict[str, Any]:
+    """Pass on the mark of rows whose time may be an hour off, because the broker changed its clock."""
+    return {"time_ambiguous": df["time_ambiguous"].eq(True)} if "time_ambiguous" in df.columns else {}
+
+
 def _build_trade_get_open_output(
     *,
     df: Any,
@@ -481,6 +486,7 @@ def _build_trade_get_open_output(
             "ticket": _pick_trade_series(open_df, pd_module, "ticket"),
             **identity,
             "time": time_txt,
+            **_doubtful_times(df),
             "side": _pick_trade_series(open_df, pd_module, "side"),
             "volume": _pick_trade_series(open_df, pd_module, "volume"),
             "entry_price": _pick_trade_series(open_df, pd_module, "price_open"),
@@ -562,6 +568,7 @@ def _build_trade_get_pending_output(
             "symbol": _pick_trade_series(pending_df, pd_module, "symbol"),
             "ticket": _pick_trade_series(pending_df, pd_module, "ticket"),
             "time": time_txt,
+            **_doubtful_times(df),
             "expiration": expiration,
             "side": _pick_trade_series(pending_df, pd_module, "side"),
             "order_type": _pick_trade_series(pending_df, pd_module, "order_type"),

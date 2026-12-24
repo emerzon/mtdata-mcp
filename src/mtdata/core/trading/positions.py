@@ -196,6 +196,7 @@ def _project_open_position_rows(payload: Dict[str, Any], *, request: Any) -> Non
         "position_identifier",
         "symbol",
         "time",
+        "time_ambiguous",
         "side",
         "volume",
         "contract_size",
@@ -678,6 +679,7 @@ _TRADE_MILLISECOND_TIME_FIELDS = {
 _TRADE_HISTORY_ROW_METADATA_FIELDS = {"timezone"}
 _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "fill_time",
+    "time_ambiguous",
     "deal_ticket",
     "order_ticket",
     "position_ticket",
@@ -723,6 +725,7 @@ _TRADE_HISTORY_ITEM_SCHEMA = "trade_history.v4"
 _TRADE_HISTORY_COMPACT_ORDER_FIELDS = (
     "placed_time",
     "done_time",
+    "time_ambiguous",
     "order_ticket",
     "position_ticket",
     "counter_position_ticket",

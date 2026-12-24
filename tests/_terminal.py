@@ -91,10 +91,12 @@ class Terminal(ModuleType):
         })
         return self
 
-    def add_bars(self, name: str, timeframe: int, opens: list[float]) -> None:
-        """Store bars that open at these UTC times."""
+    def add_bars(self, name: str, timeframe: int, quoted: list[float]) -> None:
+        """Store the bars that hold these UTC times. The terminal cuts them on its own clock."""
+        step = SECONDS[timeframe]
+        opens = np.unique([self.raw(epoch) // step * step for epoch in quoted])
         rows = np.zeros(len(opens), RATES)
-        rows["time"] = [self.raw(epoch) for epoch in opens]
+        rows["time"] = opens
         price = self.symbols[name].price * (1 + 1e-4 * np.sin(np.arange(len(opens))))
         for field in ("open", "high", "low", "close"):
             rows[field] = price
@@ -125,6 +127,7 @@ class Terminal(ModuleType):
         monkeypatch.setattr(mt5_config, "client_tz_name", "UTC")
         monkeypatch.setattr(mt5, "mt5_connection", mt5.MT5Connection())
         monkeypatch.setattr(mt5.mt5_service, "connection", mt5.mt5_connection)
+        monkeypatch.setattr(mt5, "_mt5_last_read_ts", 0.0)
         mt5.clear_mt5_timestamp_mode_cache()
         mt5.clear_symbol_info_cache()
         return self

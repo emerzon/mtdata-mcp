@@ -160,11 +160,8 @@ Trade-history payloads expose the same `raw_time_basis`, `time_basis`,
 `raw_timestamp_mode`, and `time_normalization` fields, including when no symbol
 filter was supplied.
 
-A server-clock epoch does not contain the daylight-saving `fold` bit. If such a
-terminal returns a repeated fall-back wall time or a nonexistent spring-forward
-wall time, mtdata fails the normalization instead of guessing or shifting the
-event. Native-UTC terminal timestamps and explicitly fixed offsets are not
-ambiguous in this way.
+When a broker changes its clock, one hour of broker time occurs twice in autumn
+and one does not exist in spring. See [Clock changes](#clock-changes).
 
 MT5 stamps candles at bar open. Daily, weekly, and monthly candle rows also
 include `broker_session_date`; D1 rows include `broker_trading_day`. These
@@ -254,12 +251,20 @@ tradable tick of the week or month. D1 and intraday projections retain their
 session/weekend handling.
 
 
-### Repeated broker hours
+### Clock changes
 
-For ordered server-clock bars, repeated fall-back hours follow observation order.
-When the broker supplies only one copy in an otherwise increasing sequence,
-mtdata uses standard time and logs a warning. This can leave a one-hour gap.
-Ambiguous individual ticks and nonexistent local times still fail normalization.
+Broker time has one hour twice when clocks go back and skips one when they go
+forward. Crypto trades in these hours, which lie on a Sunday.
+
+- **Bars**: if both passes of the repeated hour are there, their order tells
+  them apart. Otherwise the hour is read as standard time. Some brokers change
+  their clock a few minutes late and so use an hour that does not exist; those
+  bars are moved to their real time. If two bars then share a time, the later
+  one stays and a warning names the number.
+- **Deals, orders, positions and ticks** carry nothing that tells the two passes
+  apart. They are read as standard time and marked with `time_ambiguous: true`:
+  the shown time may be one hour too late. Nothing else in the row is affected,
+  and such a position can be closed like any other.
 
 
 ### Paging tick history

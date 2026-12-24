@@ -31,6 +31,7 @@ from .coercion import exact_integer
 from .freshness import forex_closure_window
 from .quote import positive_quote_value, tick_epoch
 from .symbol import symbol_suggestions_from_gateway
+from .time import _broker_calendar_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -629,41 +630,43 @@ def get_mt5_timestamp_mode() -> str:
     return _terminal_clock.mode if _terminal_clock is not None else _MT5_TIMESTAMP_MODE_NATIVE
 
 
-def _server_epoch_to_utc(epoch_seconds: float) -> float:
-    try:
-        static_offset_minutes = int(getattr(mt5_config, "time_offset_minutes", 0) or 0)
-    except Exception:
-        static_offset_minutes = 0
-    if static_offset_minutes:
-        return float(epoch_seconds) - float(static_offset_minutes * 60)
+def _server_epoch_to_utc(epoch_seconds: float) -> Tuple[float, bool]:
+    """Convert broker time to UTC, and tell whether the result may be off by an hour.
 
-    try:
-        server_tz = mt5_config.get_server_tz()
-    except Exception:
-        server_tz = None
-    if server_tz is None:
-        return float(epoch_seconds) - float(
-            _configured_server_offset_seconds(float(epoch_seconds))
-        )
+    When clocks go back, one hour occurs twice. When they go forward, one hour does not exist, but brokers
+    that change a few minutes late still use it. Both are read as standard time, unless that is yet to come.
+    """
+    local = datetime(1970, 1, 1) + timedelta(seconds=float(epoch_seconds))
+    zone = _broker_calendar_timezone(local.replace(tzinfo=timezone.utc))
+    offsets = [local.replace(tzinfo=zone, fold=fold).utcoffset().total_seconds() for fold in (0, 1)]
+    standard, summer = (epoch_seconds - pick(offsets) for pick in (min, max))
+    latest = time.time() + _CLOCK_TOLERANCE_SECONDS
+    return (summer if summer <= latest < standard else standard), standard != summer
 
-    local_naive = datetime(1970, 1, 1) + timedelta(seconds=float(epoch_seconds))
-    candidates: set[datetime] = set()
-    for fold in (0, 1):
-        local_aware = local_naive.replace(tzinfo=server_tz, fold=fold)
-        utc_value = local_aware.astimezone(timezone.utc)
-        if utc_value.astimezone(server_tz).replace(tzinfo=None) == local_naive:
-            candidates.add(utc_value)
-    if not candidates:
-        raise ValueError(
-            "Server-clock timestamp resolves to a nonexistent local wall time "
-            f"in {server_tz}; raw timestamp cannot be normalized safely."
-        )
-    if len(candidates) > 1:
-        raise ValueError(
-            "Server-clock timestamp resolves to an ambiguous repeated local wall "
-            f"time in {server_tz}; the source did not provide a DST fold."
-        )
-    return candidates.pop().timestamp()
+
+def _server_times_to_utc(seconds: Any, *, in_order: bool) -> Tuple[Any, Any]:
+    """Convert an array of whole seconds by the rule of ``_server_epoch_to_utc``.
+
+    ``in_order`` is for bars: if both passes of a repeated hour are there, their order tells them apart.
+    """
+    import numpy as np
+    import pandas as pd
+
+    zone = _broker_calendar_timezone(datetime.now(timezone.utc))
+    local, hour = pd.to_datetime(seconds.astype(np.int64), unit="s"), pd.Timedelta(hours=1)
+
+    def _read(ambiguous: Any, nonexistent: Any) -> Any:
+        times = local.tz_localize(zone, ambiguous=ambiguous, nonexistent=nonexistent)
+        return times.as_unit("s").asi8.astype(float)
+
+    standard = _read(np.zeros(len(local), dtype=bool), hour)
+    summer = _read(np.ones(len(local), dtype=bool), -hour)
+    uncertain = standard != summer
+    if in_order and uncertain.any() and not (np.diff(seconds) > 0).all():
+        with suppress(Exception):
+            return _read("infer", hour), uncertain
+    latest = time.time() + _CLOCK_TOLERANCE_SECONDS
+    return np.where((summer <= latest) & (standard > latest), summer, standard), uncertain
 
 
 def _mt5_epoch_to_utc(
@@ -675,7 +678,7 @@ def _mt5_epoch_to_utc(
     resolved = mode or get_mt5_timestamp_mode()
     if str(resolved) != _MT5_TIMESTAMP_MODE_SERVER:
         return float(epoch_seconds)
-    return _server_epoch_to_utc(float(epoch_seconds))
+    return _server_epoch_to_utc(float(epoch_seconds))[0]
 
 
 def _configured_clock() -> str:
@@ -792,181 +795,71 @@ _MT5_TIME_FIELDS = (
 )
 
 
-class MT5TimestampNormalizationError(RuntimeError):
-    """A deterministic broker-clock conversion failure with operator context."""
-
-    def __init__(self, cause: Exception, *, field: str | None = None) -> None:
-        self.details = {
-            "server_timezone": getattr(mt5_config, "server_tz_name", None),
-            "static_offset_minutes": getattr(mt5_config, "time_offset_minutes", 0),
-            "time_field": field,
-            "cause_type": type(cause).__name__,
-            "cause": str(cause),
-        }
-        self.remediation = (
-            "Verify MT5_SERVER_TZ and historical broker offsets against the reported "
-            "local timestamp and broker history. Correct the clock configuration or "
-            "history before retrying."
-        )
-        super().__init__(
-            "Failed to normalize MT5 server-clock rows to UTC; raw server epochs "
-            f"cannot be returned safely. Timezone={self.details['server_timezone']}; "
-            f"{type(cause).__name__}: {cause}. {self.remediation}"
-        )
-
-
-def _normalize_times_in_struct(
-    arr: Any,
-    *,
-    mode: str = _MT5_TIMESTAMP_MODE_NATIVE,
-):
-    """Normalize structured MT5 time fields when the terminal uses server time."""
-    if arr is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
+def _normalize_times_in_struct(arr: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE) -> Any:
+    """Convert the times of bars or ticks to UTC. Ticks with a doubtful hour get a field time_ambiguous."""
+    names = getattr(getattr(arr, "dtype", None), "names", None) or ()
+    fields = [field for field in _MT5_TIME_FIELDS if field in names]
+    if str(mode) != _MT5_TIMESTAMP_MODE_SERVER or not fields:
         return arr
-    names = getattr(getattr(arr, "dtype", None), "names", None)
-    if not names:
-        return arr
-    time_fields = [field for field in _MT5_TIME_FIELDS if field in names]
-    if not time_fields:
-        return arr
+    import numpy as np
+    from numpy.lib.recfunctions import append_fields
 
-    out = arr
-    flags = getattr(arr, "flags", None)
-    if flags is not None and not bool(getattr(flags, "writeable", True)):
-        out = arr.copy()
-    field = None
-    local_times = None
-    try:
-        import numpy as np
-        import pandas as pd
-
-        server_tz = mt5_config.get_server_tz()
-        static_offset_minutes = int(
-            getattr(mt5_config, "time_offset_minutes", 0) or 0
-        )
-        for field in time_fields:
-            values = np.asarray(out[field], dtype=float)
-            valid = np.isfinite(values) & (values > 0.0)
-            if not bool(valid.any()):
-                continue
-            scale = 1000.0 if field.endswith("_msc") else 1.0
-            normalized = values.copy()
-            if static_offset_minutes:
-                normalized[valid] = values[valid] - float(
-                    static_offset_minutes * 60
-                ) * scale
-            elif server_tz is not None:
-                # Resolve the offset at whole seconds. Keep the original tick
-                # remainder out of the floating-point datetime round trip.
-                seconds, remainder = np.divmod(values[valid], scale)
-                local_times = pd.to_datetime(
-                    seconds.astype(np.int64),
-                    unit="s",
-                    errors="raise",
-                )
-                # OHLC history is ordered. A repeated hour identifies both
-                # folds, while a single hour needs an explicit convention.
-                ambiguous = "raise"
-                if field == "time" and "close" in names and len(local_times) > 1:
-                    if local_times.is_monotonic_increasing and local_times.is_unique:
-                        ambiguous = False
-                    else:
-                        ambiguous = "infer"
-                utc_times = local_times.tz_localize(
-                    server_tz, ambiguous=ambiguous, nonexistent="raise",
-                ).tz_convert(timezone.utc)
-                if ambiguous is False and not utc_times.equals(
-                    local_times.tz_localize(server_tz, ambiguous=True).tz_convert(timezone.utc)
-                ):
-                    logger.warning("Ambiguous MT5 bars in %s use the standard-time fold.", server_tz)
-                normalized[valid] = utc_times.as_unit("s").asi8 * scale + remainder
-            else:
-                normalized[valid] = [
-                    _server_epoch_to_utc(value // scale) * scale + value % scale
-                    for value in values[valid]
-                ]
-            out[field] = normalized
-        return out
-    except Exception as exc:
-        logger.error(
-            "Failed to normalize MT5 server-clock rows: %s",
-            exc,
-        )
-        error = MT5TimestampNormalizationError(exc, field=field)
-        if local_times is not None and len(local_times):
-            error.details["raw_local_time_range"] = {
-                "start": str(local_times.min()), "end": str(local_times.max()),
-            }
-        raise error from exc
+    out = arr if arr.flags.writeable else arr.copy()
+    bars = "close" in names
+    ambiguous = np.zeros(len(out), dtype=bool)
+    for field in fields:
+        values = np.asarray(out[field], dtype=float)
+        valid = np.isfinite(values) & (values > 0.0)
+        if not valid.any():
+            continue
+        # Convert whole seconds, so that no rounding can touch the milliseconds of a tick.
+        scale = 1000.0 if field.endswith("_msc") else 1.0
+        seconds, remainder = np.divmod(values[valid], scale)
+        utc, uncertain = _server_times_to_utc(seconds, in_order=bars)
+        converted = values.copy()
+        converted[valid] = utc * scale + remainder
+        out[field] = converted
+        ambiguous[valid] |= uncertain
+    if ambiguous.any():
+        logger.warning("%d times may be off by an hour, because %s changed its clock.", ambiguous.sum(), _configured_clock())
+        if not bars:
+            out = append_fields(out, "time_ambiguous", ambiguous, usemask=False)
+    return out
 
 
-def _normalize_object_times(
-    obj: Any,
-    *,
-    mode: str = _MT5_TIMESTAMP_MODE_NATIVE,
-) -> Any:
-    """Normalize timestamp attributes while preserving namedtuple-like shapes."""
+def _normalize_object_times(obj: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE) -> Any:
+    """Convert the times of a quote, deal, order or position to UTC. A doubtful hour adds time_ambiguous."""
     if obj is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return obj
-    try:
-        if hasattr(obj, "_asdict"):
-            data = dict(obj._asdict())
-        elif hasattr(obj, "__dict__"):
-            data = {
-                key: value
-                for key, value in vars(obj).items()
-                if not key.startswith("_") and not callable(value)
-            }
-        else:
-            return obj
-        updates: Dict[str, Any] = {}
-        for field in _MT5_TIME_FIELDS:
-            if field not in data:
-                continue
-            try:
-                value = float(data[field])
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if not math.isfinite(value) or value <= 0.0:
-                continue
-            scale = 1000.0 if field.endswith("_msc") else 1.0
-            seconds, remainder = divmod(value, scale)
-            normalized = _server_epoch_to_utc(seconds) * scale + remainder
-            data[field] = normalized
-            updates[field] = normalized
-        if not updates:
-            return obj
-        replace = getattr(obj, "_replace", None)
-        if callable(replace):
-            try:
-                return replace(**updates)
-            except Exception:
-                pass
-        return SimpleNamespace(**data)
-    except Exception as exc:
-        logger.error("Failed to normalize MT5 object timestamps: %s", exc)
-        raise MT5TimestampNormalizationError(exc) from exc
+    if hasattr(obj, "_asdict"):
+        data = dict(obj._asdict())
+    elif hasattr(obj, "__dict__"):
+        data = {key: value for key, value in vars(obj).items() if not key.startswith("_") and not callable(value)}
+    else:
+        return obj
+    times: Dict[str, float] = {}
+    ambiguous = False
+    for field in _MT5_TIME_FIELDS:
+        value = positive_quote_value(data.get(field))
+        if value is None:
+            continue
+        scale = 1000.0 if field.endswith("_msc") else 1.0
+        seconds, remainder = divmod(value, scale)
+        utc, uncertain = _server_epoch_to_utc(seconds)
+        times[field] = utc * scale + remainder
+        ambiguous |= uncertain
+    if not times:
+        return obj
+    if ambiguous:
+        return SimpleNamespace(**{**data, **times, "time_ambiguous": True})
+    return obj._replace(**times) if hasattr(obj, "_replace") else SimpleNamespace(**{**data, **times})
 
 
-def _normalize_object_time_rows(
-    rows: Any,
-    *,
-    mode: str = _MT5_TIMESTAMP_MODE_NATIVE,
-) -> Any:
-    """Normalize timestamp attributes in MT5 object-row collections."""
+def _normalize_object_time_rows(rows: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE) -> Any:
+    """Convert the times of a list of deals, orders or positions to UTC."""
     if rows is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return rows
-    if isinstance(rows, tuple):
-        return tuple(_normalize_object_times(row, mode=mode) for row in rows)
-    if isinstance(rows, list):
-        return [_normalize_object_times(row, mode=mode) for row in rows]
-    try:
-        return type(rows)(_normalize_object_times(row, mode=mode) for row in rows)
-    except Exception as exc:
-        raise RuntimeError(
-            "Failed to preserve the MT5 row collection while normalizing server-clock "
-            "timestamps to UTC."
-        ) from exc
+    return (list if isinstance(rows, list) else tuple)(_normalize_object_times(row, mode=mode) for row in rows)
 
 
 # ---------------------------------------------------------------------------
