@@ -3,6 +3,7 @@ Forecast engine core logic and orchestration.
 """
 
 import logging
+from contextlib import suppress
 from datetime import datetime, timezone
 from typing import (
     TYPE_CHECKING,
@@ -876,8 +877,10 @@ def _lookback_of_model(model_id: str) -> Optional[int]:
     """The lookback that a stored model was trained with, if one was given."""
     from .model_store import model_store
 
-    handle = model_store.get(model_id)
-    return (handle.metadata.get("training_window") or {}).get("lookback") if handle else None
+    with suppress(OSError):  # reported when the model is needed
+        if handle := model_store.get(model_id):
+            return (handle.metadata.get("training_window") or {}).get("lookback")
+    return None
 
 
 def _find_stored_model(spec: TrainingSpec, model_id: Optional[str]) -> "TrainedModelHandle":
@@ -886,17 +889,19 @@ def _find_stored_model(spec: TrainingSpec, model_id: Optional[str]) -> "TrainedM
 
     if model_id and model_id.rpartition("/")[0] != spec.model_id.rpartition("/")[0]:
         raise _ModelUnusable(f"The model ID '{model_id}' does not belong to {spec.method} on {spec.data_scope}.")
-    handle = model_store.get(model_id or spec.model_id)
-    if handle is not None:
+    try:
+        handle = model_store.get(model_id or spec.model_id, include_expired=True)
+    except OSError as exc:
+        raise _ModelUnusable(f"The model store cannot be read: {exc.strerror or type(exc).__name__}.") from exc
+    if handle is not None and not model_store.has_expired(handle):
         return handle
     wanted = f"stored model '{model_id}'" if model_id else (
         f"stored model of {spec.method} for {spec.data_scope} with these settings"
     )
-    expired = model_store.get(model_id or spec.model_id, include_expired=True)
-    if expired is None:
+    if handle is None:
         raise _ModelUnusable(f"There is no {wanted}.")
     raise _ModelUnusable(
-        f"The {wanted} has expired. It was last used on {format_epoch_utc(expired.last_used)}, "
+        f"The {wanted} has expired. It was last used on {format_epoch_utc(handle.last_used)}, "
         f"and models are kept for {model_store.ttl_seconds / 86400:g} days without use."
     )
 
@@ -1144,13 +1149,18 @@ def _run_registered_forecast_method(
         trained = forecaster.train(
             target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe),
         )
+        res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
+        res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
         stored = None
         if model_cache == "reuse" and storable:
             from .model_store import model_store
 
-            stored = store_model(model_store, spec, trained)
-        res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
-        res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
+            try:
+                stored = store_model(model_store, spec, trained)
+            except OSError as exc:
+                logger.warning("Model %s could not be stored: %s", spec.model_id, exc)
+                reason = f"The model could not be stored: {exc.strerror or type(exc).__name__}."
+                res.metadata["warnings"] = [*(res.metadata.get("warnings") or []), reason]
         return answer(res, stored)
 
     res = forecaster.forecast(

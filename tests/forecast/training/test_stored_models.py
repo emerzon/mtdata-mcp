@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+from filelock import Timeout
 
 from mtdata.forecast import forecast_engine, forecast_preprocessing, interface
 from mtdata.utils.time import format_epoch_utc
@@ -138,6 +139,27 @@ def test_reason_of_a_failed_prediction_reaches_the_user(forecast, store, monkeyp
     assert f"Stored model {model.model_id} cannot be used" in caplog.text
     # The failure does not count as a use, which would keep the model longer.
     assert store.describe_model(model)["last_used"] == last_used
+
+
+@pytest.mark.parametrize("error, reason", [
+    (OSError(28, "No space left on device"), "No space left on device"),
+    (Timeout("C:/Users/me/.mtdata/models/.lock"), "Timeout"),
+])
+def test_forecast_survives_a_store_that_cannot_be_written(forecast, monkeypatch, error, reason):
+    expected = forecast(model_cache="ephemeral")["forecast"]
+    monkeypatch.setattr("mtdata.forecast.model_store.atomic_write_bytes", Mock(side_effect=error))
+    answer = forecast()
+    assert answer["forecast"] == expected
+    assert f"The model could not be stored: {reason}." in answer["warnings"]
+    assert "model_info" not in answer
+
+
+def test_forecast_survives_a_store_that_cannot_be_read(forecast, store, monkeypatch):
+    model_id = forecast()["model_info"]["model_id"]
+    monkeypatch.setattr(store, "_read_handle", Mock(side_effect=PermissionError(13, "Permission denied")))
+    assert forecast(model_cache="use_existing")["success"]
+    for request in ({"model_id": model_id}, {"model_cache": "require_existing"}):
+        assert forecast(**request)["error"] == "The model store cannot be read: Permission denied."
 
 
 def test_model_of_another_library_version_is_trained_again(forecast, monkeypatch):
