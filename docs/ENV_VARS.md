@@ -172,8 +172,8 @@ Provider configuration for the options-chain tools (`options_expirations`, `opti
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MTDATA_FORECAST_PROCESS_ISOLATION` | `gpu` | Forecast subprocess isolation policy: `gpu` isolates only GPU-capable forecast calls, `all` isolates every forecast tool call, and `off` keeps in-process execution. Child exit is the reliable way to release CUDA context memory after GPU inference. |
-| `MTDATA_FORECAST_PROCESS_TIMEOUT_SECONDS` | - | Optional wall-clock timeout for isolated forecast child processes. Leave unset or set `0` for no additional process timeout. |
+| `MTDATA_FORECAST_PROCESS_ISOLATION` | `gpu` | Which forecasts run in a process of their own. `gpu`: those that may use a graphics card, because only the end of a process gives all of its memory back. If the installed PyTorch cannot use one, or the request says `device=cpu`, they run in the server. `all`: every call of a forecast tool. `off`: none. |
+| `MTDATA_FORECAST_PROCESS_TIMEOUT_SECONDS` | - | Longest time for a forecast in a process of its own. Forecasts that run in the server have no limit. Without a value, or with `0`, there is none at all. |
 | `MTDATA_NF_ACCEL` | auto-detect | Accelerator for NeuralForecast models: `gpu` or `cpu` |
 | `CUDA_VISIBLE_DEVICES` | — | Restrict CUDA to specific GPU device(s). Auto-restricted to the first GPU when multiple are detected. |
 

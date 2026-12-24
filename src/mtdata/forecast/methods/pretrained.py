@@ -107,7 +107,7 @@ class PretrainedMethod(ForecastMethod):
         features = _features(exog_used, exog_future, len(history), horizon) if self.READS_FEATURES else None
         model_name = str(params.get("model_name") or self.MODEL)
         device = _device(params.get("device"))
-        model, _ = model_cache.get_or_load(f"{self.LIBRARY}:{model_name}:{device}", lambda: self._load(model_name, device))
+        model = model_cache.get_or_load(f"{self.LIBRARY}:{model_name}:{device}", lambda: self._load(model_name, device))
 
         levels, values = self.predict(model, history, horizon, features)
         if values.shape != (horizon, len(levels)):

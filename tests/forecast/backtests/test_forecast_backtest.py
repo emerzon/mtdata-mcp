@@ -411,6 +411,7 @@ def test_graphics_memory_is_released_after_large_models(monkeypatch, settings, c
     with (
         patch.object(backtest_engine, "forecast", return_value={"forecast_price": [100.0] * 12}),
         patch.object(backtest_engine, "cleanup_forecast_gpu_runtime") as cleanup,
+        patch("mtdata.forecast.gpu_runtime._pytorch_is_built_for_a_gpu", return_value=True),
         # The large models are not installed everywhere.
         patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
     ):

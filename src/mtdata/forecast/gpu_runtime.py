@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import gc
 import logging
+import runpy
 import sys
 import warnings
+from functools import lru_cache
+from importlib import metadata
 from typing import Any, Iterable, Mapping
 
 from .forecast_registry import PRETRAINED_METHODS
@@ -23,18 +26,24 @@ def _method_tokens(value: Any) -> list[str]:
     return [str(value).strip().lower()] if str(value).strip() else []
 
 
-def forecast_method_may_use_gpu(method: Any, params: Any = None) -> bool:
-    method_l = str(method or "").strip().lower()
-    method_tail = method_l.rsplit(":", 1)[-1]
-    if method_l in GPU_BACKED_FORECAST_METHODS or method_tail in GPU_BACKED_FORECAST_METHODS:
-        return True
-    if method_l != "ensemble" or not isinstance(params, Mapping):
+@lru_cache(maxsize=1)
+def _pytorch_is_built_for_a_gpu() -> bool:
+    """Read from a small file of the package, because importing PyTorch takes seconds."""
+    try:
+        version = runpy.run_path(str(metadata.distribution("torch").locate_file("torch/version.py")))
+    except (metadata.PackageNotFoundError, OSError):
         return False
-    return any(
-        token in GPU_BACKED_FORECAST_METHODS
-        or token.rsplit(":", 1)[-1] in GPU_BACKED_FORECAST_METHODS
-        for token in _method_tokens(params.get("methods"))
-    )
+    return bool(version.get("cuda") or version.get("hip"))
+
+
+def forecast_method_may_use_gpu(method: Any, params: Any = None) -> bool:
+    name = str(method or "").strip().lower().rsplit(":", 1)[-1]
+    params = params if isinstance(params, Mapping) else {}
+    if name == "ensemble":
+        settings = params.get("method_params")
+        return forecast_methods_may_use_gpu(params.get("methods"), params_per_method=settings)
+    on_cpu = str(params.get("device") or "").strip().lower().startswith("cpu")
+    return name in GPU_BACKED_FORECAST_METHODS and not on_cpu and _pytorch_is_built_for_a_gpu()
 
 
 def forecast_methods_may_use_gpu(

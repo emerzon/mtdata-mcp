@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 import warnings
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -10,7 +11,6 @@ import pytest
 from mtdata.core import forecast as core_forecast
 from mtdata.forecast import gpu_runtime
 from mtdata.forecast.exceptions import StoredModelError
-from mtdata.forecast.gpu_runtime import forecast_method_may_use_gpu
 
 
 class _DummyQueue:
@@ -38,23 +38,50 @@ def test_process_isolation_mode_aliases(monkeypatch):
     assert core_forecast._forecast_process_isolation_mode() == "gpu"
 
 
-def test_should_isolate_gpu_forecast_by_default(monkeypatch):
+@pytest.fixture
+def built_for_gpu(monkeypatch):
     monkeypatch.delenv("MTDATA_FORECAST_PROCESS_ISOLATION", raising=False)
     monkeypatch.delenv("MTDATA_FORECAST_PROCESS_CHILD", raising=False)
+    monkeypatch.setattr(gpu_runtime, "_pytorch_is_built_for_a_gpu", lambda: True)
 
-    assert core_forecast._should_isolate_forecast_operation(
-        "forecast_generate",
-        {"library": "pretrained", "method": "chronos2", "params": {}},
-    )
+
+@pytest.mark.parametrize("request_, isolated", [
+    ({"method": "chronos2"}, True),
+    ({"method": "pretrained:timesfm3"}, True),
+    ({"method": "chronos2", "params": {"device": "cuda:1"}}, True),
+    ({"method": "chronos2", "params": {"device": "cpu"}}, False),
     # Without a method, the library picks one of its own.
-    assert core_forecast._should_isolate_forecast_operation(
-        "forecast_generate",
-        {"library": "pretrained", "method": "ensemble", "params": {}},
+    ({"library": "pretrained", "method": "ensemble", "params": {}}, True),
+    ({"library": "pretrained", "method": "ensemble", "params": {"device": "cpu"}}, False),
+    ({"method": "ensemble", "params": {"methods": ["theta", "pretrained:timesfm"]}}, True),
+    ({"method": "ensemble", "params": {"methods": "theta,timesfm", "method_params": {"timesfm": {"device": "CPU"}}}}, False),
+    ({"method": "ensemble"}, False),
+    ({"library": "native", "method": "theta", "params": {}}, False),
+])
+def test_only_what_may_use_a_gpu_gets_its_own_process(built_for_gpu, monkeypatch, request_, isolated):
+    assert core_forecast._should_isolate_forecast_operation("forecast_generate", request_) is isolated
+    # Its own process gives the memory of the GPU back. Without a GPU, it only costs seconds.
+    monkeypatch.setattr(gpu_runtime, "_pytorch_is_built_for_a_gpu", lambda: False)
+    assert not core_forecast._should_isolate_forecast_operation("forecast_generate", request_)
+
+
+@pytest.mark.parametrize("version_file, gpu", [
+    ("cuda: Optional[str] = None\nhip: Optional[str] = None", False),
+    ("cuda: Optional[str] = '12.8'\nhip: Optional[str] = None", True),
+    ("cuda: Optional[str] = None\nhip: Optional[str] = '6.4'", True),
+])
+def test_installed_pytorch_says_whether_it_can_use_a_gpu(monkeypatch, tmp_path, version_file, gpu):
+    (tmp_path / "torch").mkdir()
+    (tmp_path / "torch" / "version.py").write_text(f"from typing import Optional\n{version_file}\n")
+    monkeypatch.setattr(
+        gpu_runtime.metadata, "distribution", lambda name: SimpleNamespace(locate_file=lambda file: tmp_path / file),
     )
-    assert not core_forecast._should_isolate_forecast_operation(
-        "forecast_generate",
-        {"library": "native", "method": "theta", "params": {}},
-    )
+    assert gpu_runtime._pytorch_is_built_for_a_gpu.__wrapped__() is gpu
+
+
+def test_no_pytorch_needs_no_gpu(monkeypatch):
+    monkeypatch.setattr(gpu_runtime.metadata, "distribution", Mock(side_effect=gpu_runtime.metadata.PackageNotFoundError))
+    assert gpu_runtime._pytorch_is_built_for_a_gpu.__wrapped__() is False
 
 
 def test_should_isolate_all_forecast_operations(monkeypatch):
@@ -83,15 +110,6 @@ def test_should_not_isolate_inside_child(monkeypatch):
     assert not core_forecast._should_isolate_forecast_operation(
         "forecast_generate",
         {"library": "pretrained", "method": "chronos2"},
-    )
-
-
-def test_capability_style_method_names_count_as_gpu_methods():
-    assert forecast_method_may_use_gpu("pretrained:chronos2")
-    assert forecast_method_may_use_gpu("pretrained:timesfm3")
-    assert forecast_method_may_use_gpu(
-        "ensemble",
-        {"methods": ["theta", "pretrained:timesfm"]},
     )
 
 

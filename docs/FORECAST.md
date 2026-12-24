@@ -170,11 +170,14 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method timestr
 [Foundation models](forecast/METHODS.md#foundation-models-pretrained) compares all of them, with
 their licenses and settings.
 
-GPU-backed forecast calls run in a short-lived child process by default
-(`MTDATA_FORECAST_PROCESS_ISOLATION=gpu`). This lets the child exit after
-inference so CUDA context memory is returned instead of staying reserved by a
-long MCP server session. Set `MTDATA_FORECAST_PROCESS_ISOLATION=all` to isolate
-every forecast tool call, or `off` to keep the previous in-process behavior.
+The first forecast with one of these models takes a few seconds longer, because the model has to be
+loaded. After that, a server keeps the last two models in memory. With a graphics card, each forecast
+runs in a process of its own instead, because only the end of that process gives all memory of the
+card back. [Forecasting & GPU](ENV_VARS.md#forecasting--gpu) shows how to change this.
+
+Does the answer say `device: cpu` (with `--detail standard`), although you have a graphics card? On
+Windows, `pip install torch` installs a PyTorch without support for it. The
+[PyTorch website](https://pytorch.org/get-started/locally/) shows the command for a version with CUDA.
 
 ### Simulated Paths
 

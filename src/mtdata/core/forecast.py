@@ -180,27 +180,19 @@ def _model_payload(request: Any) -> Dict[str, Any]:
     return dict(request or {})
 
 
-def _is_pretrained_gpu_request(payload: Dict[str, Any]) -> bool:
-    library = str(payload.get("library") or "native").strip().lower()
-    method = str(payload.get("method") or "").strip().lower()
-    if library == "pretrained":
-        return True
-    if method.startswith("pretrained:"):
-        return True
-    return False
-
-
 def _forecast_payload_may_use_gpu(operation: str, payload: Dict[str, Any]) -> bool:
     try:
+        from ..forecast.forecast_registry import PRETRAINED_METHODS
         from ..forecast.gpu_runtime import (
             forecast_method_may_use_gpu,
             forecast_methods_may_use_gpu,
         )
 
         if operation == "forecast_generate":
-            return _is_pretrained_gpu_request(payload) or forecast_method_may_use_gpu(
-                payload.get("method"), payload.get("params")
-            )
+            # Without a method, this library picks one of its own.
+            pretrained = str(payload.get("library") or "").strip().lower() == "pretrained"
+            method = PRETRAINED_METHODS[0] if pretrained else payload.get("method")
+            return forecast_method_may_use_gpu(method, payload.get("params"))
 
         if operation == "forecast_backtest_run":
             return forecast_methods_may_use_gpu(

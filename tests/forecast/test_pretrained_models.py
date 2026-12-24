@@ -11,7 +11,7 @@ import pytest
 
 from mtdata.forecast import backtest_engine
 from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
-from mtdata.forecast.gpu_runtime import forecast_method_may_use_gpu
+from mtdata.forecast.gpu_runtime import GPU_BACKED_FORECAST_METHODS
 from mtdata.forecast.methods import ensemble, pretrained
 from mtdata.forecast.model_cache import model_cache
 from mtdata.forecast.tuning_space import default_space
@@ -138,7 +138,7 @@ def test_every_list_of_these_methods_is_the_same():
     assert in_registry == set(PRETRAINED_METHODS) <= set(_FORECAST_METHODS)
     for name in PRETRAINED_METHODS:
         assert ForecastRegistry.get(name).name == name
-        assert forecast_method_may_use_gpu(name)
+        assert name in GPU_BACKED_FORECAST_METHODS
         assert list(default_space(name, "price")) == ["context_length"]
 
 
