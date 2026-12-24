@@ -535,6 +535,7 @@ export type SessionStripResponse = {
   market_status?: {
     status?: string
     can_open_new_positions?: boolean
+    allowed_direction?: 'both' | 'long' | 'short' | 'close_only' | 'none'
     reason?: string
   }
   partial_failure?: boolean

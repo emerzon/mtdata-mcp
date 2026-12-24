@@ -68,7 +68,7 @@ def get_session_strip_response(*, symbol: Optional[str]) -> Dict[str, Any]:
     if positions := read("exposure", trade_get_open, request=TradeGetOpenRequest(limit=1)):
         answer["exposure_count"] = positions["pagination"]["total"]
     if symbol and (market := read("market_status", market_status, symbol=symbol)):
-        answer["market_status"] = pick(market, "status", "can_open_new_positions", "reason")
+        answer["market_status"] = pick(market, "status", "can_open_new_positions", "allowed_direction", "reason")
     if failed:
         answer.update(partial_failure=True, failed_sections=failed)
     return answer
