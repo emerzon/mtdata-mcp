@@ -16,7 +16,7 @@ from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from .forecast_registry import ForecastRegistry
 from .interface import ForecastMethod, TrainedModelHandle, TrainResult
-from .model_compatibility import build_model_reuse_metadata
+from .model_compatibility import build_model_reuse_metadata, json_safe
 
 if TYPE_CHECKING:
     from .model_store import ModelStore
@@ -58,16 +58,6 @@ def training_window(
     return {"mode": mode, **{name: value for name, value in given.items() if value is not None}}
 
 
-def _plain(value: Any) -> Any:
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, dict):
-        return {str(key): _plain(item) for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
-
-
 def training_context(
     *,
     df: pd.DataFrame,
@@ -91,10 +81,10 @@ def training_context(
         "history_start_epoch": float(df["time"].iloc[0]),
         "training_end_epoch": float(df["time"].iloc[-1]),
         "base_col": str(base_col),
-        "denoise": _plain(denoise),
-        "features": _plain(features or {}),
-        "target_spec": _plain(target_spec),
-        "dimred": {"method": str(dimred_method), "params": _plain(dimred_params or {})} if dimred_method else None,
+        "denoise": json_safe(denoise),
+        "features": json_safe(features or {}),
+        "target_spec": json_safe(target_spec),
+        "dimred": {"method": str(dimred_method), "params": json_safe(dimred_params or {})} if dimred_method else None,
         "exog_columns": int(exog.shape[1]) if exog is not None and exog.ndim > 1 else 0,
         "training_window_mode": window["mode"],
     }

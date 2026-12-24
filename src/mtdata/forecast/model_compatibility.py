@@ -4,27 +4,26 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
-_FINGERPRINT_VERSION = 1
 _WINDOW_FIELDS = ("lookback", "as_of", "start", "end")
 
 
-def _json_safe(value: Any) -> Any:
-    """Return the typed JSON representation persisted by the model store."""
+def json_safe(value: Any) -> Any:
+    """A setting as the model store keeps it: plain values, and the keys of dictionaries in order."""
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if hasattr(value, "model_dump"):
-        return _json_safe(value.model_dump(mode="json"))
+        return json_safe(value.model_dump(mode="json"))
     if isinstance(value, Mapping):
         return {
-            str(key): _json_safe(item)
+            str(key): json_safe(item)
             for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
         }
     if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
+        return [json_safe(item) for item in value]
     item = getattr(value, "item", None)
     if callable(item):
         try:
-            return _json_safe(item())
+            return json_safe(item())
         except (TypeError, ValueError):
             pass
     return str(value)
@@ -36,7 +35,7 @@ def build_model_reuse_metadata(
     training_window: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build inspectable identity metadata and a replayable generate request."""
-    canonical = _json_safe(dict(fingerprint))
+    canonical = json_safe(dict(fingerprint))
     params = dict(canonical.get("params") or {})
     training_context = params.pop("_training_context", None)
     quantity = str(params.pop("quantity", "price"))
@@ -62,22 +61,18 @@ def build_model_reuse_metadata(
         ):
             value = training_context.get(context_field)
             if value not in (None, {}, []):
-                request[request_field] = _json_safe(value)
+                request[request_field] = json_safe(value)
     for field in _WINDOW_FIELDS:
         value = (training_window or {}).get(field)
         if value is not None:
-            request[field] = _json_safe(value)
+            request[field] = json_safe(value)
 
-    return {
-        "compatibility_fingerprint_version": _FINGERPRINT_VERSION,
-        "compatibility_fingerprint": canonical,
-        "reuse_request": request,
-    }
+    return {"compatibility_fingerprint": canonical, "reuse_request": request}
 
 
 def _settings(fingerprint: Mapping[str, Any]) -> Dict[str, Any]:
     """All parts of an identity on one level."""
-    values = _json_safe(dict(fingerprint))
+    values = json_safe(dict(fingerprint))
     params = values.pop("params", None) or {}
     return {**values, **(params.pop("_training_context", None) or {}), **params}
 
