@@ -72,7 +72,7 @@ def _ten_years(calendar: str, first_year: int) -> tuple[Dict[date, Session], Dic
     except ValueError:
         known, complete = exchange_calendars.get_calendar(calendar), False
     names = {day.date(): name for day, name in _regular_holidays(known, start, end)}
-    with suppress(NotImplementedError):  # This package has better names, but only for five of the exchanges.
+    with suppress(NotImplementedError):  # This package has better names, but not for all of the exchanges.
         names |= holidays.financial_holidays(
             {"XTKS": "XJPX"}.get(calendar, calendar), years=range(first_year, first_year + 10), language="en_US",
         )

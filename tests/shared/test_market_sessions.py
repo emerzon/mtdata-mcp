@@ -50,8 +50,8 @@ def test_closing_times(calendar, day, closes):
     ("XNYS", "2025-01-09", "Day of Mourning"),
     ("XNYS", "2026-10-12", None),  # Columbus Day is no holiday of the exchange
     ("XLON", "2026-08-31", "Summer Bank Holiday"),
-    ("XLON", "2022-09-19", "Exchange holiday"),
-    ("XPAR", "2025-12-26", "Boxing Day"),
+    ("XTKS", "2020-10-01", "Exchange holiday"),  # The computers had failed, so there is no name.
+    ("XPAR", "2025-12-25", "Christmas"),
     ("XASX", "2026-06-08", "Birthday"),
     ("XASX", "2026-12-28", "Boxing Day"),
     ("XTKS", "2026-09-22", "National Holiday"),
