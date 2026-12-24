@@ -27,6 +27,7 @@ def basis(site):
         ("ALL", "Allstate Corp (The)", "All Eyes on the Fed"),
         ("ON", "ON Semiconductor Corp", "Tariffs Weigh on Chip Makers"),
         ("OPEN", "Opendoor Technologies Inc", "Stocks open higher"),
+        ("OPEN", "Opendoor Technologies Inc", "STOCKS OPEN HIGHER"),
         ("AAPL", "Apple Inc", "Alphabet cloud margins expand"),
         ("CAT", "Caterpillar Inc", "$CATX jumps after trial data"),
         ("TGT", "Target Corp", "Three stocks that hit their target"),

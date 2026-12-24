@@ -156,10 +156,12 @@ def test_the_search_stops_when_the_page_is_full(site, new_york):
 
 
 def test_a_range_of_more_than_a_year_is_refused_before_a_request(site):
-    result = releases(start="2010-01-01", end="2026-12-31")
+    result = releases(start="2026-01-01", end="2027-01-03")
     assert result["error_code"] == "invalid_date_range"
     assert "at most one year" in result["error"]
     assert site.requests == []
+    site.pages["/api/calendar/economic"] = []
+    assert releases(start="2026-01-01", end="2027-01-01")["success"] is True
 
 
 def test_only_a_past_end_covers_the_week_before_it(site, new_york):
