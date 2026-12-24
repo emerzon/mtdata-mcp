@@ -923,12 +923,14 @@ def _fetch_rates_with_warmup(  # noqa: C901
             # The newest bar that can be complete ended here.
             cutoff = timeframe_bar_open_epoch(freshness_reference_ts, timeframe)
         forming = _is_last_bar_forming(rates, timeframe, current_time_epoch=wall_clock_ts)
-        complete_open = complete_at = None
         if forming and include_incomplete:
             complete_open = complete_at = last_open  # The forming bar itself shows that quotes arrive.
-        elif not forming or len(rates) >= 2:
-            complete_open = float(rates[-2 if forming else -1]["time"])
-            complete_at = bar_close_epoch(complete_open, timeframe)
+        else:
+            # Two bars can share a time after clocks have gone forward.
+            opens = [float(row["time"]) for row in rates[-3:]]
+            complete = [opened for opened in opens if opened < last_open or not forming]
+            complete_open = complete[-1] if complete else None
+            complete_at = bar_close_epoch(complete_open, timeframe) if complete else None
         meta = _build_candle_freshness_diagnostics(
             last_bar_epoch=complete_at,
             expected_end_epoch=expected_end_ts,

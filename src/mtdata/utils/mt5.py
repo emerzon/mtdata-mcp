@@ -795,7 +795,7 @@ def _server_epoch_to_utc(epoch_seconds: float) -> Tuple[float, bool]:
     zone = _broker_calendar_timezone(local.replace(tzinfo=timezone.utc))
     offsets = [local.replace(tzinfo=zone, fold=fold).utcoffset().total_seconds() for fold in (0, 1)]
     standard, summer = (epoch_seconds - pick(offsets) for pick in (min, max))
-    latest = time.time() + PC_CLOCK_TOLERANCE_SECONDS
+    latest = present().timestamp() + QUOTE_LIVE_SECONDS
     return (summer if summer <= latest < standard else standard), standard != summer
 
 
@@ -820,7 +820,7 @@ def _server_times_to_utc(seconds: Any, *, in_order: bool) -> Tuple[Any, Any]:
     if in_order and uncertain.any() and not (np.diff(seconds) > 0).all():
         with suppress(Exception):
             return _read("infer", hour), uncertain
-    latest = time.time() + PC_CLOCK_TOLERANCE_SECONDS
+    latest = present().timestamp() + QUOTE_LIVE_SECONDS
     return np.where((summer <= latest) & (standard > latest), summer, standard), uncertain
 
 

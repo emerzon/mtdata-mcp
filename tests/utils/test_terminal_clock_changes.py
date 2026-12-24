@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
+from mtdata.core.data import data_fetch_candles
+from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.core.trading import account, context, positions
 from mtdata.core.trading.requests import (
     TradeGetOpenRequest,
@@ -51,6 +53,35 @@ def test_crypto_bars_load_across_the_hour_that_the_zone_skips(monkeypatch, serve
     assert list(times) == list(np.arange(times[0], utc("2026-04-02"), HOUR))
     assert times[0] < utc(skipped)
     assert frame.attrs["warnings"] == ["Removed 1 duplicate candle timestamp(s)."]
+
+
+@pytest.mark.parametrize(("now", "newest"), [
+    ("2026-03-08 07:40", "2026-03-08T06:00Z"),  # Two bars open at 07:00, one of them in the late minutes.
+    (f"{AUTUMN} 05:50", f"{AUTUMN}T04:00Z"),  # The bar from 05:00 is not one from 06:00.
+])
+def test_the_newest_bars_are_not_taken_for_bars_from_the_future(monkeypatch, now, newest):
+    terminal = _crypto(monkeypatch, now, offset=_ten_minutes_late)
+    terminal.add_bars("BTCUSD", H1, list(np.arange(terminal.now - 5 * DAY, terminal.now, 600)))
+
+    answer = unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="BTCUSD", timeframe="H1", limit=2))
+
+    assert answer["data"][-1]["time"] == newest
+    assert answer["data_stale"] is False
+
+
+def test_in_the_late_minutes_the_error_does_not_blame_the_setting(monkeypatch):
+    """For ten minutes nobody can tell a late broker from a wrong PC clock. Quotes and closes still work."""
+    terminal = _crypto(monkeypatch, "2026-03-08 07:05", offset=_ten_minutes_late)
+    for name in ("EURUSD", "GBPUSD"):
+        terminal.add(name, last_quote="2026-03-06 21:59:59")
+        terminal.add_bars(name, H1, [utc("2026-03-01 22:00"), utc("2025-10-26 21:00"), utc("2025-10-19 21:00")])
+
+    with pytest.raises(mt5.MT5TimestampConfigurationError, match="PC clock is wrong.*wait some minutes"):
+        mt5.MT5Adapter().copy_rates_from_pos("BTCUSD", H1, 0, 1)
+    assert mt5.MT5Adapter().symbol_info_tick("BTCUSD").time == pytest.approx(terminal.now, abs=1)
+
+    terminal.wait(400)
+    mt5.MT5Adapter().copy_rates_from_pos("BTCUSD", H1, 0, 1)
 
 
 def test_bars_from_the_late_minutes_get_their_exact_times(monkeypatch):
