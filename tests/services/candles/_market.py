@@ -64,8 +64,9 @@ class Market(Terminal):
 
     def load(self, symbol: str, timeframe: str, days: float) -> np.ndarray:
         """Give a symbol a random walk of so many days until tomorrow."""
+        minutes = MINUTES.get(timeframe, 30 if symbol == "TSLA.NAS" else 60)  # The stock opens at half past nine.
         self.add_bars(symbol, CODES[timeframe], list(
-            quoted(symbol, self.now // DAY * DAY - days * DAY, self.now + DAY, MINUTES.get(timeframe, 60))
+            quoted(symbol, self.now // DAY * DAY - days * DAY, self.now + DAY, minutes)
         ))
         rows = self.bars[symbol, CODES[timeframe]]
         rng = np.random.default_rng(crc32(f"{symbol}{timeframe}".encode()))

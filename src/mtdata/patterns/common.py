@@ -1,14 +1,13 @@
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Iterator, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
 
-from ..shared.symbols import is_probably_crypto_symbol
 from ..utils.bar_completion import _is_last_bar_forming, closed_bar_count
-from ..utils.freshness import freshness_hole_explained_by_session
+from ..utils.freshness import find_holes
 from ..utils.time import format_epoch_utc
 from ..utils.utils import _utc_epoch_seconds
 
@@ -163,60 +162,6 @@ def interval_containment_ratio(
     return float(inter) / float(shorter)
 
 
-def _crosses_weekend(start_epoch: float, end_epoch: float) -> bool:
-    try:
-        start_dt = datetime.fromtimestamp(float(start_epoch), tz=timezone.utc)
-        end_dt = datetime.fromtimestamp(float(end_epoch), tz=timezone.utc)
-    except Exception:
-        return False
-    if end_dt <= start_dt:
-        return False
-    current = start_dt
-    while current <= end_dt:
-        if current.weekday() >= 5:
-            return True
-        current = (current + timedelta(days=1)).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-    return end_dt.weekday() >= 5
-
-
-def _holes(times: np.ndarray, seconds: float, symbol: Optional[str]) -> List[Tuple[int, float, float]]:
-    """Pauses in which the market was probably open: length in bars, with any closed hours in them, start and end.
-
-    No hole are: a weekend; a closing time that the session calendar knows; the daily break of up to 2.5 hours
-    around 22:00 UTC; a pause that starts at the same time of day at least three times and is not much longer
-    than usual; on daily bars up to two missing days (holidays). Crypto trades on weekends and holidays.
-    """
-    gaps = np.diff(times)
-    pauses = np.flatnonzero(gaps > 1.5 * seconds)
-    time_of_day = times[pauses] % 86400
-    crypto = is_probably_crypto_symbol(symbol)
-    holes = []
-    for pause, start_of_day in zip(pauses, time_of_day):
-        gap, start, end = float(gaps[pause]), float(times[pause]), float(times[pause + 1])
-        missing = round(gap / seconds) - 1
-        if seconds < 86400:
-            around_rollover = (start + seconds) % 86400 >= 20 * 3600 or end % 86400 <= 2 * 3600
-            alike = gaps[pauses[time_of_day == start_of_day]]
-            usual = (gap <= 2.5 * 3600 and around_rollover) or (
-                alike.size >= 3 and gap <= 1.5 * float(np.median(alike))
-            )
-        else:
-            usual = seconds == 86400 and not crypto and missing <= 2
-        weekend = not crypto and gap <= (3.2 if seconds < 86400 else 4.2) * 86400 and _crosses_weekend(start, end)
-        if not (
-            usual
-            or weekend
-            # Of an hour the helper forgives 15 minutes, for brokers that open a little later than the exchange
-            or freshness_hole_explained_by_session(
-                symbol, last_completed_epoch=start + seconds, cutoff_epoch=end, bar_seconds=max(seconds, 3600.0)
-            )
-        ):
-            holes.append((missing, start + seconds, end))
-    return holes
-
-
 def data_quality_warnings(  # noqa: C901
     df: Any,
     *,
@@ -250,7 +195,7 @@ def data_quality_warnings(  # noqa: C901
                 times = pd.to_numeric(df[time_col], errors="coerce").to_numpy(dtype=float, copy=False)
             except Exception:
                 times = np.asarray([], dtype=float)
-            holes = _holes(times[np.isfinite(times)], float(timeframe_seconds), symbol)
+            holes = find_holes(times[np.isfinite(times)], float(timeframe_seconds), symbol)
             # A single missing bar in a hundred changes no pattern
             if sum(bars for bars, *_ in holes) > 0.01 * len(df):
                 start, end = (format_epoch_utc(epoch, timespec="minutes") for epoch in max(holes)[1:])

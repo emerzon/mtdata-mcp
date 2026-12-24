@@ -381,7 +381,6 @@ def _run_data_fetch_candles_impl(
         if detail_mode == "compact":
             result = _compact_candles_payload(result)
             _slim_projected_candles_payload(result)
-            _drop_redundant_session_gap_warnings(result)
         elif detail_mode == "summary":
             result = _summary_candles_payload(result)
         elif detail_mode == "standard":
@@ -475,7 +474,8 @@ def _reconcile_returned_query_end_gap(payload: Dict[str, Any]) -> None:
         return
     if payload.get("data_as_of_basis") not in (None, "", "completed_bar_close"):
         return
-    end_epoch = _epoch_from_public_timestamp((payload.get("query_applied") or {}).get("resolved_end"))
+    query = payload.get("query_applied") or {}
+    end_epoch = _epoch_from_public_timestamp(query.get("effective_end") or query.get("resolved_end"))
     as_of_epoch = _epoch_from_public_timestamp(payload.get("data_as_of"))
     if end_epoch is None or as_of_epoch is None:
         return
@@ -1067,17 +1067,29 @@ def _attach_candle_page(
         # The forming bar belongs to a later page.
         result.pop("hint", None)
         result.update(forming_candle_status="none", has_forming_candle=False)
+    # A later page starts after the last candle of the page before it.
+    starts_later = query.get("history_starts_later") and not (request.cursor and from_start)
     missing = {
         "newest_bars_missing": query.get("newest_bars_missing"),
         "timeframe_spacing_mismatch": result.get("timeframe_spacing_mismatch"),
         # With an end alone, the limit says how many candles are wanted.
         "limit": more and request.start,
+        "history_starts_later": starts_later,
         "forming_bar_excluded": result.get("forming_candle_status") == "skipped" and request.start,
     }
     reason = next((name for name, found in missing.items() if found), None)
     result["range_complete"] = reason is None
     if reason:
         result["range_incomplete_reason"] = reason
+    if starts_later:
+        result.setdefault("warnings", []).append({
+            "code": "history_starts_later",
+            "scope": "candles",
+            "message": (
+                f"MT5 has no bars of this period before {format_epoch_utc(query['page_opens'][0], timespec='minutes')}. "
+                "It may still be loading them, or its setting \"Max bars in chart\" is too low."
+            ),
+        })
     if not more and not request.cursor:
         return
 
@@ -1949,29 +1961,6 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
                 if mt5_time_alignment.get(key) is not None
             }
     return public
-
-
-def _drop_redundant_session_gap_warnings(result: Dict[str, Any]) -> None:
-    if not result.get("session_gaps"):
-        return
-    warnings = result.get("warnings")
-    if not isinstance(warnings, list):
-        return
-    filtered = [
-        warning
-        for warning in warnings
-        if not (
-            isinstance(warning, str)
-            and (
-                warning.startswith("Detected session gaps larger than expected bar spacing")
-                or warning.startswith("Example gap:")
-            )
-        )
-    ]
-    if filtered:
-        result["warnings"] = filtered
-    else:
-        result.pop("warnings", None)
 
 
 def _prune_zero_candle_exclusions(result: Dict[str, Any]) -> None:

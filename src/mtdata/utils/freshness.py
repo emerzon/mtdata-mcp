@@ -7,6 +7,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from ..shared.constants import SANITY_BARS_TOLERANCE, TIMEFRAME_SECONDS
 from ..shared.market_sessions import MARKET_SESSIONS, holiday_name, session_on
 from ..shared.symbols import (
@@ -317,6 +319,54 @@ def freshness_hole_explained_by_session(
     unexplained = cutoff - last_epoch - overlap
     slack = min(3600.0, max(1.0, seconds_per_bar * 0.25))
     return unexplained <= slack
+
+
+def find_holes(
+    times: np.ndarray, bar_seconds: float, symbol: Any, symbol_info: Any = None,
+) -> list[tuple[int, float, float]]:
+    """Return the pauses between bars in which the market was probably open: missing bars, start and end of each.
+
+    No hole are: a weekend; a closing time that the session calendar knows; the daily break of up to 2.5 hours
+    around 22:00 UTC; a pause that starts at the same time of day at least three times and is not much longer
+    than usual; on daily bars up to two missing days (holidays). Crypto trades on weekends and holidays.
+    """
+    gaps = np.diff(times)
+    pauses = np.flatnonzero(gaps > 1.5 * bar_seconds)
+    if not pauses.size:
+        return []
+    time_of_day = times[pauses] % 86400
+    crypto = _trading_schedule(symbol, symbol_info)[0] == "crypto"
+    intraday = bar_seconds < 86400
+    holes = []
+    for pause, start_of_day in zip(pauses, time_of_day):
+        gap, start, end = float(gaps[pause]), float(times[pause]), float(times[pause + 1])
+        missing = round(gap / bar_seconds) - 1
+        if intraday:
+            around_rollover = (start + bar_seconds) % 86400 >= 20 * 3600 or end % 86400 <= 2 * 3600
+            alike = gaps[pauses[time_of_day == start_of_day]]
+            usual = (gap <= 2.5 * 3600 and around_rollover) or (
+                alike.size >= 3 and gap <= 1.5 * float(np.median(alike))
+            )
+        else:
+            usual = bar_seconds == 86400 and not crypto and missing <= 2
+        weekend = not crypto and gap <= (3.2 if intraday else 4.2) * 86400 and _crosses_weekend(start, end)
+        if not (
+            usual
+            or weekend
+            # Of an hour the helper forgives 15 minutes, for brokers that open a little later than the exchange
+            or freshness_hole_explained_by_session(
+                symbol, last_completed_epoch=start + bar_seconds, cutoff_epoch=end,
+                bar_seconds=max(bar_seconds, 3600.0), symbol_info=symbol_info,
+            )
+        ):
+            holes.append((missing, start + bar_seconds, end))
+    return holes
+
+
+def _crosses_weekend(start_epoch: float, end_epoch: float) -> bool:
+    """Tell whether a Saturday or Sunday in UTC lies between two times that are less than a week apart."""
+    start, end = (datetime.fromtimestamp(epoch, tz=timezone.utc).date() for epoch in (start_epoch, end_epoch))
+    return any((start + timedelta(days=offset)).weekday() >= 5 for offset in range((end - start).days + 1))
 
 
 def quote_beats_calendar(last_quote: Optional[float], closed_at: float, now_epoch: float) -> bool:

@@ -53,7 +53,7 @@ def test_a_period_that_is_not_over_is_read_until_now(market, timeframe, period):
             "H1": "2026-12-22T15:00Z" if extra else "2026-12-22T14:00Z",
             "D1": "2026-12-21T22:00Z" if extra else "2026-12-20T22:00Z" if period[0] != "today" else None,
         }[timeframe]
-        for field in ("range_complete", "range_incomplete_reason", "forming_candle_status"):
+        for field in ("range_complete", "range_incomplete_reason", "forming_candle_status", "query_end_gap"):
             assert answer.get(field) == until_now.get(field)
         assert answer["query_applied"]["effective_end"] == NOW
         assert answer["query_applied"]["end_clamped_to"] == "now"

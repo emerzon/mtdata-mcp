@@ -7,6 +7,7 @@ import time
 import warnings
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -58,6 +59,7 @@ from ...utils.denoise.parameters import require_filter_inputs
 from ...utils.freshness import (
     QUOTE_STALE_SECONDS,
     closed_session_context,
+    find_holes,
     freshness_hole_explained_by_session,
     quote_beats_calendar,
     round_age_seconds,
@@ -1438,74 +1440,45 @@ def _prepare_candle_window(
     return df, notices, original_count - clean_count, unfinished
 
 
-def _describe_session_gap(
-    previous_epoch: float,
-    current_epoch: float,
-    *,
-    expected_bar_seconds: float,
-    use_client_tz: bool,
-) -> Optional[Dict[str, Any]]:
-    """Describe a discontinuity between two observed broker bars."""
-    prev_t = float(previous_epoch)
-    curr_t = float(current_epoch)
-    if not (math.isfinite(prev_t) and math.isfinite(curr_t)):
-        return None
-    gap_seconds = float(curr_t - prev_t)
-    if expected_bar_seconds <= 0 or gap_seconds <= expected_bar_seconds * 1.5:
-        return None
+def _describe_pauses(
+    epochs: np.ndarray, *, bar_seconds: float, symbol: str, symbol_info: Any, use_client_tz: bool,
+) -> Tuple[List[Dict[str, Any]], List[Tuple[int, float, float]]]:
+    """List every pause between two bars, and separately the holes, which the usual trading hours do not explain."""
+    holes = find_holes(epochs, bar_seconds, symbol, symbol_info)
+    first_missing = {start for _bars, start, _end in holes}
+    show = _format_time_minimal_local if use_client_tz else _format_time_minimal
+    pauses = [
+        {
+            "from": show(before),
+            "to": show(after),
+            "gap_seconds": after - before,
+            "missing_bars_est": max(1, round((after - before) / bar_seconds) - 1),
+            "explained_by_trading_hours": before + bar_seconds not in first_missing,
+        }
+        for before, after in (epochs[at:at + 2].tolist() for at in np.flatnonzero(np.diff(epochs) > 1.5 * bar_seconds))
+    ]
+    return pauses, holes
 
-    if use_client_tz:
-        from_disp = _format_time_minimal_local(prev_t)
-        to_disp = _format_time_minimal_local(curr_t)
+
+def _worth_naming(holes: List[Tuple[int, float, float]], bar_seconds: float) -> List[Tuple[int, float, float]]:
+    """Leave out holes of up to three bars and less than an hour. Minutes without a quote have no bar."""
+    return [hole for hole in holes if hole[0] > SANITY_BARS_TOLERANCE or hole[0] * bar_seconds >= 3600]
+
+
+def _missing_bars_warning(holes: List[Tuple[int, float, float]]) -> Optional[Dict[str, Any]]:
+    if not holes:
+        return None
+    bars, start, end = max(holes)
+    span = f"from {format_epoch_utc(start, timespec='minutes')} to {format_epoch_utc(end, timespec='minutes')}"
+    if len(holes) == 1:
+        missing = f"{bars} bar{'s are' if bars > 1 else ' is'} missing {span}."
     else:
-        from_disp = _format_time_minimal(prev_t)
-        to_disp = _format_time_minimal(curr_t)
-
-    missing_bars_est = max(1, int(round(gap_seconds / expected_bar_seconds)) - 1)
-    prev_dt = datetime.fromtimestamp(prev_t, tz=dt_timezone.utc)
-    curr_dt = datetime.fromtimestamp(curr_t, tz=dt_timezone.utc)
-    crosses_weekend = (
-        prev_dt.weekday() >= 5
-        or curr_dt.weekday() >= 5
-        or gap_seconds >= (36.0 * 3600.0)
-    )
+        missing = f"{sum(hole[0] for hole in holes)} bars are missing in {len(holes)} places. The longest gap is {span}."
     return {
-        "from": from_disp,
-        "to": to_disp,
-        "gap_seconds": gap_seconds,
-        "expected_bar_seconds": expected_bar_seconds,
-        "missing_bars_est": int(missing_bars_est),
-        "context": "weekend/session break" if crosses_weekend else "session break",
+        "code": "missing_bars",
+        "scope": "candles",
+        "message": f"{missing} The usual trading hours do not explain this. It can be a holiday or a hole in the data.",
     }
-
-
-def _collect_session_gaps(
-    df: pd.DataFrame,
-    *,
-    timeframe: TimeframeLiteral,
-    use_client_tz: bool,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    session_gaps: List[Dict[str, Any]] = []
-    expected_bar_seconds = float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0)
-    if expected_bar_seconds <= 0 or '__epoch' not in df.columns or len(df) <= 1:
-        return session_gaps, None
-
-    try:
-        epochs = pd.to_numeric(df['__epoch'], errors='coerce').to_numpy(dtype=float)
-        for index in range(1, len(epochs)):
-            gap = _describe_session_gap(
-                float(epochs[index - 1]),
-                float(epochs[index]),
-                expected_bar_seconds=expected_bar_seconds,
-                use_client_tz=use_client_tz,
-            )
-            if gap is not None:
-                session_gaps.append(gap)
-    except Exception as exc:
-        logger.warning("Session gap diagnostics unavailable: %s", exc)
-        return session_gaps, "Session gap diagnostics unavailable."
-
-    return session_gaps, None
 
 
 def _spacing_interval_measurements(
@@ -1560,34 +1533,6 @@ def _candle_spacing_quality(
         "spacing_matches_timeframe": spacing_matches,
         "status": "ok" if spacing_matches else "timeframe_mismatch",
     }
-
-
-def _annotate_candle_gap_rows(
-    payload: Dict[str, Any],
-    session_gaps: List[Dict[str, Any]],
-) -> None:
-    rows = payload.get("data")
-    if not isinstance(rows, list) or not session_gaps:
-        return
-    gaps_by_to = {
-        str(gap.get("to")): {
-            "gap_seconds": gap.get("gap_seconds"),
-            "missing_bars_est": gap.get("missing_bars_est"),
-            "context": gap.get("context"),
-        }
-        for gap in session_gaps
-        if isinstance(gap, dict) and gap.get("to") not in (None, "")
-    }
-    if not gaps_by_to:
-        return
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        gap = gaps_by_to.get(str(row.get("time")))
-        if gap:
-            row["gap_before"] = {
-                key: value for key, value in gap.items() if value not in (None, "")
-            }
 
 
 def _format_candle_times(
@@ -2209,21 +2154,26 @@ def fetch_candles(  # noqa: C901
         # Ensure headers are unique and exist in df
         headers = [h for h in headers if h in df.columns]
 
-        # Detect large time discontinuities (e.g., closed session windows) and
-        # surface them explicitly so users can interpret forecast/analysis gaps.
-        session_gaps, session_gap_warning = _collect_session_gaps(
-            df,
-            timeframe=timeframe,
+        expected_bar_seconds = float(TIMEFRAME_SECONDS[timeframe])
+        describe_pauses = partial(
+            _describe_pauses, bar_seconds=expected_bar_seconds, symbol=symbol, symbol_info=_info or _info_before,
             use_client_tz=_use_ctz,
         )
+        source_epochs = df["__epoch"].to_numpy(dtype=float)
+        session_gaps, holes = describe_pauses(source_epochs)
+        after_pauses = np.diff(source_epochs) > 1.5 * expected_bar_seconds
+        gap_before = dict(zip(source_epochs[1:][after_pauses].tolist(), session_gaps))
+        history_starts_later = False
+        range_fetch = rate_fetch_diagnostics.get("range_fetch") or {}
+        if start_datetime and page_opens and not (range_selection == "last_n" and range_fetch.get("more_bars")):
+            starts, _ = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
+            before_first = np.array([_utc_epoch_seconds(starts), page_opens[0]])
+            history_starts_later = bool(_worth_naming(describe_pauses(before_first)[1], expected_bar_seconds))
         spacing_quality = _candle_spacing_quality(df, timeframe=timeframe)
-        expected_bar_seconds = float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0)
         gap_after_last_bar: Optional[Dict[str, Any]] = None
         if incomplete_candles_skipped and not historical_bounds_requested and len(last_opens) == 2:
-            if float(df["__epoch"].iloc[-1]) == last_opens[0]:
-                gap_after_last_bar = _describe_session_gap(
-                    *last_opens, expected_bar_seconds=expected_bar_seconds, use_client_tz=_use_ctz,
-                )
+            if source_epochs[-1] == last_opens[0]:
+                gap_after_last_bar = next(iter(describe_pauses(np.array(last_opens, dtype=float))[0]), None)
         if gap_after_last_bar is not None:
             gap_after_last_bar.update(
                 {
@@ -2326,6 +2276,10 @@ def fetch_candles(  # noqa: C901
                     forming_candle_included and index == len(data_rows) - 1
                 )
                 row["bar_state"] = "forming" if is_forming_row else "closed"
+            if gap_before:
+                for row, opened in zip(data_rows, df["__epoch"].tolist()):
+                    if pause := gap_before.get(opened):
+                        row["gap_before"] = {name: value for name, value in pause.items() if name not in ("from", "to")}
             if forming_candle_included and ti_added_cols:
                 payload["indicator_uses_incomplete_bar"] = True
 
@@ -2423,13 +2377,8 @@ def fetch_candles(  # noqa: C901
                         "rows_after_target_trim": rows_after_target_trim,
                         "quality_rows_removed": int(quality_rows_removed),
                         "page_opens": page_opens,
-                        **(
-                            dict(rate_fetch_diagnostics.get("range_fetch"))
-                            if isinstance(
-                                rate_fetch_diagnostics.get("range_fetch"), dict
-                            )
-                            else {}
-                        ),
+                        "history_starts_later": history_starts_later,
+                        **range_fetch,
                     },
                     "indicators": {
                         "requested": bool(ti_spec),
@@ -2438,9 +2387,6 @@ def fetch_candles(  # noqa: C901
                         **({"rsi_scales": rsi_scales} if rsi_scales else {}),
                         "volume_source": indicator_volume_source,
                         "index_time_basis": "utc_epoch" if ti_spec else None,
-                    },
-                    "session_gaps": {
-                        "expected_bar_seconds": float(expected_bar_seconds) if expected_bar_seconds > 0 else None,
                     },
                     "time_normalization": dict(time_normalization),
                 },
@@ -2532,8 +2478,6 @@ def fetch_candles(  # noqa: C901
             payload["hint"] = "Set include_incomplete=true to include the latest forming candle."
         if isinstance(freshness_diagnostics, dict):
             payload["meta"]["diagnostics"]["freshness"] = dict(freshness_diagnostics)
-        if session_gap_warning:
-            payload["meta"]["diagnostics"]["session_gaps"]["warning"] = session_gap_warning
         payload["timezone"] = display_timezone_label(
             use_client_tz=_use_ctz,
             client_tz=client_tz,
@@ -2632,37 +2576,11 @@ def fetch_candles(  # noqa: C901
                     warns.append(warning_text)
             payload['warnings'] = warns
         if session_gaps:
-            payload['session_gaps'] = session_gaps
+            payload["session_gaps"] = session_gaps
             if gap_after_last_bar is not None:
-                payload['gap_after_last_bar'] = gap_after_last_bar
-            _annotate_candle_gap_rows(payload, session_gaps)
-            warns = payload.get('warnings')
-            if not isinstance(warns, list):
-                warns = []
-            warns.append(
-                "Detected session gaps larger than expected bar spacing ({secs:.0f}s).".format(
-                    secs=expected_bar_seconds,
-                )
-            )
-            try:
-                first_gap = session_gaps[0]
-                warns.append(
-                    "Example gap: {from_} -> {to} ({missing} missing bars, likely {context}).".format(
-                        from_=str(first_gap.get("from")),
-                        to=str(first_gap.get("to")),
-                        missing=int(first_gap.get("missing_bars_est") or 0),
-                        context=str(first_gap.get("context") or "session break"),
-                    )
-                )
-            except Exception:
-                pass
-            payload['warnings'] = warns
-        elif session_gap_warning:
-            warns = payload.get('warnings')
-            if not isinstance(warns, list):
-                warns = []
-            warns.append(session_gap_warning)
-            payload['warnings'] = warns
+                payload["gap_after_last_bar"] = gap_after_last_bar
+        if missing_bars := _missing_bars_warning(_worth_naming(holes, expected_bar_seconds)):
+            payload.setdefault("warnings", []).append(missing_bars)
 
         return payload
     except DenoiseParameterError as exc:

@@ -165,9 +165,14 @@ Identical warning messages are emitted once, even when nested components
 discovered the same condition under different scopes; the most specific code and
 available context are retained. Warnings about different positions, symbols, or
 timeframes stay separate. Candle rows do not repeat `bar_state` or
-`gap_before`: a forming row is identified once by `forming_candle_index`, and
-session gaps produce one `session_gap` warning. Full output retains the
-complete gap and forming-bar diagnostics under `meta.quality`.
+`gap_before`: a forming row is identified once by `forming_candle_index`.
+
+Weekends, nights, holidays of stock exchanges, and daily pauses are no news. If
+bars are missing at other times, one `missing_bars` warning says how many, and
+where the longest gap is. It can still be a holiday that mtdata does not know.
+Holes of less than an hour count from four bars on, because MT5 makes no bar in
+a minute without a quote. Full output lists every pause under
+`meta.quality.session_gaps`, with `explained_by_trading_hours`.
 
 ---
 

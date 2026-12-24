@@ -2640,7 +2640,6 @@ def _shape_candles(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]
     out = dict(payload)
     freshness = FreshnessObservation.from_payload(payload, scope="candles")
     source = SourceContext.from_payload(payload)
-    gaps = _candle_gaps(payload)
     forming_index = _strip_candle_row_diagnostics(out)
     if forming_index is None and payload.get("forming_candle_status") == "included":
         rows = payload.get("data")
@@ -2674,8 +2673,6 @@ def _shape_candles(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]
     _compact_pagination(out)
 
     _normalize_warnings(out)
-    if gaps:
-        _drop_legacy_gap_warnings(out)
     if freshness and (warning := freshness.to_warning()):
         empty_result = payload.get("empty") is True
         pagination = payload.get("pagination")
@@ -2702,25 +2699,6 @@ def _shape_candles(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]
                 scope="candles",
                 message="The final candle is still forming and may change.",
                 context={"row_index": forming_index},
-            ),
-        )
-    if gaps:
-        first = gaps[0]
-        append_output_warning(
-            out,
-            OutputWarning(
-                code="session_gap",
-                scope="candles",
-                message=(
-                    "The returned series contains an expected session or feed gap."
-                ),
-                context={
-                    "count": len(gaps),
-                    "first_from": first.get("from"),
-                    "first_to": first.get("to"),
-                    "missing_bars_est": first.get("missing_bars_est"),
-                    "context": first.get("context"),
-                },
             ),
         )
     _drop_empty_warnings(out)
@@ -2986,21 +2964,6 @@ def _details_of_warning(warning: Mapping[str, Any]) -> int:
 def _drop_empty_warnings(payload: MutableMapping[str, Any]) -> None:
     if payload.get("warnings") == []:
         payload.pop("warnings", None)
-
-
-def _drop_legacy_gap_warnings(payload: MutableMapping[str, Any]) -> None:
-    warnings = payload.get("warnings")
-    if not isinstance(warnings, list):
-        return
-    payload["warnings"] = [
-        warning
-        for warning in warnings
-        if not (
-            isinstance(warning, Mapping)
-            and "code" not in warning
-            and "session gap" in str(warning.get("message") or "").lower()
-        )
-    ]
 
 
 def _without_empty(

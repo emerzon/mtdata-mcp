@@ -51,7 +51,14 @@ def _candle_payload() -> dict:
                 "from": "2026-08-29T02:45Z",
                 "to": "2026-08-29T03:45Z",
                 "missing_bars_est": 3,
-                "context": "session break",
+                "explained_by_trading_hours": False,
+            }
+        ],
+        "warnings": [
+            {
+                "code": "missing_bars",
+                "scope": "candles",
+                "message": "3 bars are missing from 2026-08-29T03:00Z to 2026-08-29T03:45Z.",
             }
         ],
         "source": {
@@ -95,21 +102,16 @@ def test_compact_candles_omit_nominal_metadata_and_row_diagnostics() -> None:
     assert all("bar_state" not in row and "gap_before" not in row for row in result["data"])
     assert result["warnings"] == [
         {
-            "code": "session_gap",
+            "code": "missing_bars",
             "scope": "candles",
-            "message": "The returned series contains an expected session or feed gap.",
-            "count": 1,
-            "first_from": "2026-08-29T02:45Z",
-            "first_to": "2026-08-29T03:45Z",
-            "missing_bars_est": 3,
-            "context": "session break",
+            "message": "3 bars are missing from 2026-08-29T03:00Z to 2026-08-29T03:45Z.",
         }
     ]
 
 
 def test_compact_candles_emit_one_actionable_stale_warning() -> None:
     payload = _candle_payload()
-    payload["session_gaps"] = []
+    payload["session_gaps"], payload["warnings"] = [], []
     payload["data_stale"] = True
     payload["history_policy_ok"] = False
     payload["freshness_reason"] = "latest_quote_stale"
@@ -135,7 +137,7 @@ def test_compact_candles_emit_one_actionable_stale_warning() -> None:
 
 def test_compact_candles_keep_skipped_forming_bar_hint() -> None:
     payload = _candle_payload()
-    payload["session_gaps"] = []
+    payload["session_gaps"], payload["warnings"] = [], []
     payload["hint"] = "Set include_incomplete=true to include the forming candle."
 
     result = shape_public_tool_output(
