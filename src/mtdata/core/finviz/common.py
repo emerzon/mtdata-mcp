@@ -486,24 +486,28 @@ def _finviz_crypto_row_matches_symbol(row: Any, requested: Any) -> bool:
     return False
 
 
-def _finviz_market_row_matches_symbol(row: Any, requested: Any) -> bool:
-    if not isinstance(row, dict):
-        return False
-    needle = _compact_finviz_market_symbol(requested)
-    if not needle:
-        return False
-    candidates: list[str] = []
-    for field in ("symbol", "ticker", "name"):
-        compact = _compact_finviz_market_symbol(row.get(field))
-        if compact:
-            candidates.append(compact)
-    for token in candidates:
-        if token == needle:
-            return True
-        shorter, longer = (needle, token) if len(needle) <= len(token) else (token, needle)
-        if len(shorter) >= 3 and longer.startswith(shorter):
-            return True
-    return False
+# The future on the foreign currency of a pair. All are quoted in US dollars, so those of USDJPY, USDCAD and USDCHF move
+# the other way round than the pair.
+_FUTURES_OF_PAIRS = {
+    "EURUSD": "6E",
+    "GBPUSD": "6B",
+    "AUDUSD": "6A",
+    "NZDUSD": "6N",
+    "USDJPY": "6J",
+    "USDCAD": "6C",
+    "USDCHF": "6S",
+}
+
+
+def _select_finviz_futures(rows: List[Dict[str, Any]], requested: str) -> List[Dict[str, Any]]:
+    """Find futures by ticker or name, else by the beginning of either. A currency pair means the future on it."""
+    pair = finviz_forex_symbol_to_mt5(requested)
+    wanted = _compact_finviz_market_symbol(requested) if pair is None else _FUTURES_OF_PAIRS.get(pair, "")
+    named = [(row, [_compact_finviz_market_symbol(row.get(field)) for field in ("symbol", "name")]) for row in rows]
+    exact = [row for row, names in named if wanted and wanted in names]
+    if exact or len(wanted) < 2:
+        return exact
+    return [row for row, names in named if any(name.startswith(wanted) for name in names)]
 
 
 def _scope_finviz_row_warnings(
@@ -714,11 +718,10 @@ def _normalize_finviz_market_payload(  # noqa: C901
                 rows = [row for row in rows if str(row.get("symbol") or "").upper() == symbol_filter_norm]
     elif symbol_filter not in (None, ""):
         symbol_filter_norm = str(symbol_filter).strip() or None
-        if symbol_filter_norm is not None:
-            matches = (
-                _finviz_crypto_row_matches_symbol if rows_key == "coins" else _finviz_market_row_matches_symbol
-            )
-            rows = [row for row in rows if matches(row, symbol_filter_norm)]
+        if symbol_filter_norm is not None and rows_key == "coins":
+            rows = [row for row in rows if _finviz_crypto_row_matches_symbol(row, symbol_filter_norm)]
+        elif symbol_filter_norm is not None:
+            rows = _select_finviz_futures(rows, symbol_filter_norm)
     unranked_count = 0
     rank_by_value, rank_order_value, rank_field, rank_error = _resolve_finviz_performance_rank(
         request.get("rank_by"),
@@ -774,10 +777,17 @@ def _normalize_finviz_market_payload(  # noqa: C901
         _append_finviz_warning(out, f"No Finviz {market} row matched symbol {symbol_filter_norm}.")
     if symbol_filter_norm is not None and rows_key != "pairs":
         out["requested_symbol"] = symbol_filter_norm
-        if rows and rows[0].get("symbol") not in (None, ""):
-            out["provider_symbol"] = out["symbol"] = str(rows[0]["symbol"])
+        if len(rows) == 1:
+            out["provider_symbol"] = out["symbol"] = rows[0]["symbol"]
     if rows_key == "futures":
         _append_finviz_warning(out, _FINVIZ_FUTURES_DELAYED_WARNING)
+        pair = finviz_forex_symbol_to_mt5(symbol_filter_norm)
+        if rows and pair is not None and pair.startswith("USD"):
+            _append_finviz_warning(
+                out,
+                f"{rows[0]['symbol']} is quoted in US dollars per {pair[3:]}, the other way round than {pair}, so its "
+                "performance has the opposite sign.",
+            )
     out["performance_format"] = "percent"
     if rank_field is not None:
         if unranked_count:

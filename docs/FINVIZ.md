@@ -268,6 +268,13 @@ Metal futures use provider names `GOLD`/`SILVER` or contract tickers such as
 `GC`. Spot broker names `XAUUSD`/`XAGUSD` identify different instruments and
 return a complete command for requesting futures context explicitly.
 
+Futures are found by ticker (`GC`), by name (`gold`), or by the beginning of
+either (`nasdaq`). A currency pair selects the future on that currency: `6E`
+for `EURUSD`, `6J` for `USDJPY`. The futures on the yen, the Canadian dollar and
+the Swiss franc are quoted in US dollars, the other way round than `USDJPY`,
+`USDCAD` and `USDCHF`, so they move in the opposite direction. A warning tells
+you when that is the case.
+
 Forex, crypto, and futures rows share one schema: the delayed `price`, and
 `perf_*_pct` as percent (`1.0 = 1%`). Quarter and half-year horizons are
 `perf_quarter_pct` and `perf_half_year_pct`. Check `units` and

@@ -501,38 +501,6 @@ class TestFinvizTools:
         ]
 
     @patch("mtdata.core.finviz.markets.get_futures_performance")
-    def test_finviz_futures_filters_symbol_against_ticker_and_name(
-        self,
-        mock_get_futures,
-    ):
-        from mtdata.core.finviz import finviz_futures
-
-        mock_get_futures.return_value = {
-            "success": True,
-            "market": "futures",
-            "futures": [
-                {"Ticker": "GC", "Label": "Gold", "Perf Day": 0.004},
-                {"Ticker": "NQ", "Label": "Nasdaq 100", "Price": 20100.5, "Perf Day": 0.008},
-            ],
-        }
-
-        raw = getattr(finviz_futures, "__wrapped__", finviz_futures)
-        result = raw(symbol="gc")
-
-        assert result["requested_symbol"] == "gc"
-        assert result["provider_symbol"] == "GC"
-        assert result["count"] == 1
-        assert result["items"][0]["symbol"] == "GC"
-
-        by_name = raw(symbol="Nasdaq 100")
-        assert by_name["provider_symbol"] == "NQ"
-        assert by_name["items"][0]["name"] == "Nasdaq 100"
-
-        missing = raw(symbol="XAUUSD")
-        assert missing["items"] == []
-        assert any("XAUUSD" in warning for warning in missing["warnings"])
-
-    @patch("mtdata.core.finviz.markets.get_futures_performance")
     def test_finviz_market_tools_accept_full_detail(self, mock_get_futures):
         from mtdata.core.finviz import finviz_futures
 

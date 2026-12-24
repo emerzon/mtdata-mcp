@@ -28,6 +28,49 @@ def test_futures_have_prices_and_all_periods(site):
     assert "price" not in result.get("data_limitations", {})
 
 
+FUTURES = {
+    "6A": "AUD", "6B": "GBP", "6C": "CAD", "6E": "EUR", "6J": "JPY", "6N": "NZD", "6S": "CHF", "DX": "USD", "GC": "Gold",
+    "SI": "Silver", "HG": "Copper", "ZC": "Corn", "ES": "S&P 500", "NQ": "Nasdaq 100", "ZN": "10 Year Note", "10Y": "10 Year Yield",
+}  # fmt: skip
+
+
+@pytest.fixture
+def future(site):
+    rows = [{"ticker": ticker, "label": label, "last": 1.5, "perfDayPct": 0.4} for ticker, label in FUTURES.items()]
+    site.pages["/futures_performance.ashx"] = performance_page("futures", rows)
+    return lambda symbol: asset_performance(universe="futures", symbol=symbol)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "tickers"),
+    [
+        ("gc", ["GC"]), ("Gold", ["GC"]), ("Nasdaq 100", ["NQ"]), ("nasdaq", ["NQ"]), ("S&P", ["ES"]), ("10 year", ["ZN", "10Y"]),
+        ("10Y", ["10Y"]), ("USD", ["DX"]), ("EUR", ["6E"]), ("Co", ["HG", "ZC"]),
+        ("EURUSD", ["6E"]), ("GBP/USD", ["6B"]), ("AUDUSD", ["6A"]), ("NZDUSD", ["6N"]),
+        # The request may be the beginning of a name, but not the other way round.
+        ("EURGBP", []), ("GBPJPY", []), ("GOLDMAN", []), ("SILVERGATE", []), ("G", []), ("&", []),
+    ],
+)  # fmt: skip
+def test_futures_are_found_by_ticker_name_or_pair(future, symbol, tickers):
+    result = future(symbol)
+    assert [row["symbol"] for row in result["items"]] == tickers
+    assert result["requested_symbol"] == symbol
+    assert result.get("provider_symbol") == (tickers[0] if len(tickers) == 1 else None)
+    assert (f"No Finviz futures row matched symbol {symbol}." in result["warnings"]) is not bool(tickers)
+    assert not [warning for warning in result["warnings"] if "opposite sign" in warning]
+
+
+@pytest.mark.parametrize(("pair", "ticker"), [("USDJPY", "6J"), ("USDCAD", "6C"), ("USD/CHF", "6S")])
+def test_a_future_that_is_quoted_the_other_way_round_says_so(future, pair, ticker):
+    result = future(pair)
+    assert [row["symbol"] for row in result["items"]] == [ticker]
+    code = pair[-3:]
+    assert result["warnings"][-1] == (
+        f"{ticker} is quoted in US dollars per {code}, the other way round than USD{code}, so its performance has the "
+        "opposite sign."
+    )
+
+
 def test_coin_prices_keep_their_digits_and_a_rounded_zero_is_no_price(site):
     coins = [("XRPUSD", 1.0349), ("ADAUSD", 0.176149), ("TINYUSD", 1.5e-09), ("SHIBUSD", 0)]
     rows = [{"ticker": ticker, "label": ticker, "last": price, "perfDayPct": 1.5, "perfWeekPct": 2.5} for ticker, price in coins]
