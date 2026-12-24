@@ -2,11 +2,6 @@
 
 from __future__ import annotations
 
-PRECISION_REL_TOL = 1e-6
-PRECISION_ABS_TOL = 1e-12
-PRECISION_MAX_LOSS_PCT = 1e-3
-PRECISION_MAX_DECIMALS = 10
-
 # MT5 order and position volume is expressed in broker-defined lots.
 BROKER_VOLUME_UNIT = "broker_lot"
 

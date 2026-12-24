@@ -360,7 +360,7 @@ def test_explicit_json_overrides_invalid_output_environment(monkeypatch, capsys)
     "argv",
     [
         ["--json", "no-such-command"],
-        ["--precision", "compact", "--json", "no-such-command"],
+        ["--precision", "auto", "--json", "no-such-command"],
         ["--output-fields", "success", "--json", "no-such-command"],
         ["--timeframe", "H1", "--json", "no-such-command"],
     ],
@@ -782,7 +782,7 @@ def test_shell_is_registered_and_has_help(monkeypatch, capsys):
     [
         ["shell", "--json"],
         ["--json", "shell"],
-        ["--precision", "full", "shell", "--precision", "compact", "--json"],
+        ["--precision", "full", "shell", "--precision", "auto", "--json"],
     ],
 )
 def test_shell_accepts_shared_options_before_or_after_command(

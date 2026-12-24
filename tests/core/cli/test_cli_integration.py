@@ -3012,7 +3012,7 @@ class TestEdgeCases:
         assert "symbol: EURUSD" in toon_output
         assert "trade_evaluation:" in toon_output
         assert "status: valid" in toon_output
-        assert "reward_risk_ratio: 2.0" in toon_output
+        assert "reward_risk_ratio: 2" in toon_output
         assert "account" not in toon_output
 
     @patch("mtdata.core.cli.api.discover_tools")

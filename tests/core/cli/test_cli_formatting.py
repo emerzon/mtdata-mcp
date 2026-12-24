@@ -101,7 +101,6 @@ def test_format_result_for_cli_does_not_mutate_candle_payload() -> None:
     rendered = _format_result_for_cli(
         payload,
         fmt="json",
-        cmd_name="data_fetch_candles",
     )
 
     rendered_payload = json.loads(rendered)
@@ -153,7 +152,7 @@ class TestFormatResultForCli:
 
     def test_json_format(self):
         result = _format_result_for_cli(
-            {"a": 1}, fmt="json", cmd_name="test"
+            {"a": 1}, fmt="json"
         )
         parsed = json.loads(result)
         assert parsed["a"] == 1
@@ -161,53 +160,15 @@ class TestFormatResultForCli:
     def test_json_format_with_datetime(self):
         dt = datetime(2025, 1, 1, tzinfo=timezone.utc)
         result = _format_result_for_cli(
-            {"dt": dt}, fmt="json", cmd_name="test"
+            {"dt": dt}, fmt="json"
         )
         parsed = json.loads(result)
         assert "2025" in parsed["dt"]
-
-    def test_toon_quote_fields_use_consistent_fixed_precision(self):
-        describe = _format_result_for_cli(
-            {
-                "success": True,
-                "details": {
-                    "digits": 5,
-                    "bid": 1.15279,
-                    "ask": 1.1528,
-                    "mid": 1.152795,
-                    "spread": 0.00001,
-                },
-            },
-            fmt="toon",
-            cmd_name="symbols_describe",
-        )
-        snapshot = _format_result_for_cli(
-            {
-                "success": True,
-                "snapshot": {
-                    "price_precision": 5,
-                    "bid": 1.15279,
-                    "ask": 1.1528,
-                    "mid": 1.152795,
-                    "spread": 0.00001,
-                },
-            },
-            fmt="toon",
-            cmd_name="market_snapshot",
-        )
-
-        for rendered in (describe, snapshot):
-            assert "bid: 1.15279" in rendered
-            assert "ask: 1.15280" in rendered
-            assert "mid: 1.152795" in rendered
-            assert "spread: 0.00001" in rendered
-            assert "1e-05" not in rendered
 
     def test_json_format_replaces_non_finite_with_null(self):
         result = _format_result_for_cli(
             {"nan": float("nan"), "pos_inf": float("inf"), "neg_inf": float("-inf")},
             fmt="json",
-            cmd_name="test",
         )
         parsed = json.loads(result)
         assert parsed["nan"] is None
@@ -262,7 +223,6 @@ class TestFormatResultForCli:
                 "details": {"did_you_mean": ["EURUSD"]},
             },
             fmt="toon",
-            cmd_name="market_ticker",
         )
 
         assert "success: false" in result
@@ -280,7 +240,6 @@ class TestFormatResultForCli:
         text = _format_result_for_cli(
             {"data": [{"note": f"Verify with symbols_list(search_term={quote}EURUSD{quote})."}]},
             fmt="json",
-            cmd_name="data_fetch_candles",
         )
 
         note = json.loads(text)["data"][0]["note"]
@@ -299,48 +258,12 @@ class TestFormatResultForCli:
                     ),
                 },
                 fmt="json",
-                cmd_name="market_ticker",
             )
         )
 
         assert payload["remediation"].endswith(
             "python -m mtdata symbols_list --search-term 'NOTASYM'."
         )
-
-    @pytest.mark.parametrize("precision", ["compact", "full"])
-    def test_confluence_toon_preserves_nested_symbol_price_precision(
-        self,
-        precision,
-    ):
-        result = _format_result_for_cli(
-            {
-                "success": True,
-                "symbol": "EURUSD",
-                "price_precision": 5,
-                "levels": [
-                    {
-                        "price": 1.14462,
-                        "range": {
-                            "low": 1.14328,
-                            "high": 1.14594,
-                            "width": 0.00266,
-                        },
-                        "score": 39.02,
-                        "confidence": {"low": 0.123456, "high": 0.654321},
-                    }
-                ],
-            },
-            fmt="toon",
-            cmd_name="confluence_levels",
-            precision=precision,
-        )
-
-        assert "1.14462,low=1.14328; high=1.14594; width=0.00266" in result
-        assert "low=1.143; high=1.146" not in result
-        if precision == "compact":
-            assert "confidence" in result
-            assert "low=0.1235; high=0.654" in result
-            assert "low=0.12346; high=0.65432" not in result
 
 
 # ========================================================================

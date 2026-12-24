@@ -184,9 +184,7 @@ class TestAnswer:
         assert set(answer) - {"source", "timezone"} == {
             "success", "symbol", "current_price", "current_price_source", "current_price_as_of", "position", "poc",
             "vah", "val", "window", "price_basis", "profile_source", "volume_kind", "bucket_size", "note",
-            "price_precision",
         }
-        assert f"poc: {answer['poc']:.2f}" in text
 
     def test_standard_shows_the_buckets_around_the_poc(self, market):
         market()

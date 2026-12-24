@@ -464,26 +464,26 @@ tools omit nominal time telemetry unless a dedicated route needs it.
 
 ## TOON vs JSON
 
-The canonical payload above is what you get with `--json`. Without `--json`,
-the CLI renders the same payload as compact **TOON** text and applies
-`--precision auto`. Format and precision are presentation-only: they never
-rewrite stored values or JSON numbers. See [CLI.md](CLI.md#output-contract)
-for details, and set `MTDATA_OUTPUT_FORMAT=json` to default all output to JSON.
+The canonical payload above is what you get with `--json` on the CLI and with
+`json=true` from an MCP tool. Without it, both write the same answer as compact
+text in the style of **TOON**: one line per field, and a table for a list of
+records. `MTDATA_OUTPUT_FORMAT=json` makes JSON the default of the CLI; an MCP
+client asks for it in each call.
 
-TOON is a display of that payload, not a second data contract. Remaining
-presentation deltas:
+The text is a display of that payload, not a second data contract: it has the
+same fields under the same names. Only this is different:
 
-- **Numbers.** Auto/compact TOON simplifies most values for readability
-  (~0.1% relative precision unless a field rule applies). Money fields
-  (`equity`, `balance`, `margin*`, `profit`, `*pnl*`, `commission`, `swap`,
-  `fee`, `*_before`, `*_after`) render at 2 decimals. Price fields use
-  symbol digits. Quote-summary `min`/`max` use the same decimals as `mean`.
-  `*_pct` cells use per-value decimals, not a column-wide choice. A
-  `p_value` of `0.0` displays as `<1e-6`. Use `--precision full` for
-  unrounded TOON numbers; `--json` always keeps machine-precision values.
-- **Empty collections.** Empty lists such as `items`, `data`, `rows`, and
-  `tasks` stay visible (`items[0]:`). Empty objects, nulls, and blank
-  strings may still be omitted.
+- **Numbers** have seven significant digits, but at least two decimals. Broker
+  prices stay exact that way. Numbers below 0.000001 have an exponent. The CLI
+  writes every digit with `--precision full`; JSON always has every digit.
+- A `p_value` of `0.0` displays as `<1e-6`, because tests round it.
+- **Fields without content** (nulls, blank strings, empty objects) are left out.
+  Empty lists such as `items`, `data`, `rows`, and `tasks` stay visible
+  (`items[0]:`), and a missing cell of a table is `null`.
+- **Strings** are quoted as in JSON if they contain a comma, colon, pipe, quote,
+  or line break, or if they look like a number, `true`, `false`, or `null`.
+- **Nested values in a table** are written as `low=1.07; high=1.08`, lists as
+  `a|b`, and braces show where a deeper level ends.
 - **Key order** follows payload insertion order and is not a public
   stability guarantee.
 

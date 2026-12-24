@@ -17,10 +17,7 @@ def _public_text(payload, *, tool_name, detail):
         tool_name=tool_name,
         contract_state=contract,
     )
-    return format_result_minimal(
-        public,
-        tool_name=tool_name,
-    )
+    return format_result_minimal(public)
 
 
 @pytest.mark.parametrize("detail", ["summary", "compact", "full"])
@@ -48,10 +45,10 @@ def test_barrier_optimizer_text_keeps_unit_costs_and_reason(detail, unit):
         payload["status_reason"],
         "viable: false",
         "prob_tp_first: 0.2512",
-        "ev: -0.0234567890123456",
+        "ev: -0.02345679",
         f"distance_unit: {unit}",
         "past_t_value: 1.234",
-        "cost_per_trade: 0.0123456789012345",
+        "cost_per_trade: 0.01234568",
         "commission",
         "method: bootstrap",
     ):

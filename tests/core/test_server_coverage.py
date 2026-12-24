@@ -931,7 +931,7 @@ class TestRecordingToolDecorator:
             assert "success: true" in result
             assert "symbol: EURUSD" in result
             assert "trade_evaluation:" in result
-            assert "reward_risk_ratio: 2.0" in result
+            assert "reward_risk_ratio: 2" in result
             assert "account" not in result
         finally:
             tools._ORIG_TOOL_DECORATOR = original

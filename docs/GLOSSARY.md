@@ -986,7 +986,7 @@ A standard way for AI assistants (and other clients) to call tools on a server. 
 **In mtdata:** [SETUP.md](SETUP.md#mcp-server) · [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ### TOON
-mtdata’s default **human-readable compact** CLI presentation (tabular-ish text with a schema hint). Use `--json` for scripts and agents.
+mtdata’s default **human-readable compact** text (one line per field, tables with a schema hint), in the CLI and from MCP tools. Use `--json` or `json=true` for scripts.
 
 ### NDJSON
 **Newline-delimited JSON** — one JSON object per line. The `mtdata-cli shell` batch mode prints this so a script can read each command’s result separately.

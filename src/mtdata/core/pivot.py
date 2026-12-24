@@ -359,8 +359,6 @@ def pivot_compute_points(
                 if detail_value == "full":
                     payload["methods"] = methods
             payload.update(period=period, timezone=timezone_label)
-            if digits is not None:
-                payload["price_precision"] = digits
             if warnings:
                 payload["warnings"] = warnings
             return payload

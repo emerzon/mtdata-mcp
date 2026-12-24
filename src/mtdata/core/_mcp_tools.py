@@ -2003,7 +2003,6 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
     def _wrap(func):  # noqa: C901
         def _invoke_wrapped(*a, **kw):
             raw_output = kw.pop("__cli_raw", False)
-            precision = kw.pop("precision", None)
             json_output = kw.pop("json", False)
             output_fields = kw.pop("output_fields", None)
             # Resolve the requested representation before any fallible argument
@@ -2096,7 +2095,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             if contract_state.json:
                 return public_out
 
-            return format_result_minimal(public_out, tool_name=fname, precision=precision)
+            return format_result_minimal(public_out)
 
         @_wraps(func)
         def _wrapped(*a, **kw):

@@ -476,7 +476,6 @@ def _render_cli_result(result: Any, *, args: Any, cmd_name: str) -> Any:
     output = _format_result_for_cli(
         display,
         fmt=fmt,
-        cmd_name=cmd_name,
         precision=getattr(args, "precision", None),
     )
     if output:
@@ -1960,9 +1959,8 @@ def _extract_help_query(argv: List[str]) -> Optional[str]:
 
 _GLOBAL_FLAG_HELP: Dict[str, str] = {
     "precision": (
-        "--precision {auto,compact,display,full,raw}: TOON numeric display precision "
-        "(auto compacts most tools but keeps full for forecast/trade analytics; JSON is "
-        "always full precision)."
+        "--precision {auto,full}: numbers in text with seven significant digits (auto) "
+        "or with every digit (full). JSON always has every digit."
     ),
     "output_fields": (
         "--output-fields FIELD[,FIELD...]: return only selected output fields plus "
@@ -1972,7 +1970,7 @@ _GLOBAL_FLAG_HELP: Dict[str, str] = {
         "e.g. data.time,data.close."
     ),
     "json": (
-        "--json: emit machine-readable JSON instead of TOON (always full precision)."
+        "--json: emit machine-readable JSON instead of TOON, with every digit of every number."
     ),
     "timeframe": (
         "--timeframe TF: default timeframe; may be supplied before the command for "

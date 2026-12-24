@@ -2158,12 +2158,7 @@ def run_report_generate(  # noqa: C901
                 except (TypeError, ValueError):
                     price_precision = None
                 if price is not None:
-                    price_text = (
-                        format_number(price, decimals=price_precision)
-                        if price_precision is not None
-                        else format_number(price)
-                    )
-                    summ.append(f"close={price_text}")
+                    summ.append(f"close={format_number(price)}")
                     market_summary["close"] = price
                     market_summary["price_source"] = "last_completed_candle_close"
                     bar_open = _parse_report_timestamp(last.get("time"))
@@ -2640,14 +2635,7 @@ def run_report_generate(  # noqa: C901
                 market_summary = summary_structured.get("market")
                 if isinstance(market_summary, dict) and market_summary.get("close") is not None:
                     trend_note = market_summary.get("trend")
-                    price_precision = market_summary.get("price_precision")
-                    close_text = (
-                        format_number(
-                            market_summary.get("close"), decimals=price_precision
-                        )
-                        if isinstance(price_precision, int)
-                        else format_number(market_summary.get("close"))
-                    )
+                    close_text = format_number(market_summary.get("close"))
                     as_of = market_summary.get("close_as_of")
                     as_of_suffix = (
                         f" as of {as_of} (completed bar)"
@@ -2680,18 +2668,10 @@ def run_report_generate(  # noqa: C901
                 if isinstance(summary_structured.get("levels"), list) and summary_structured["levels"]:
                     nearest = summary_structured["levels"][0]
                     if isinstance(nearest, dict) and nearest.get("price") is not None:
-                        level_precision = (
-                            market_summary.get("price_precision")
-                            if isinstance(market_summary, dict)
-                            else None
-                        )
-                        level_text = (
-                            format_number(nearest["price"], decimals=level_precision)
-                            if isinstance(level_precision, int)
-                            else format_number(nearest["price"])
-                        )
                         role = f" ({nearest['role']})" if nearest.get("role") else ""
-                        narrative_parts.append(f"The nearest confluence zone is {level_text}{role}.")
+                        narrative_parts.append(
+                            f"The nearest confluence zone is {format_number(nearest['price'])}{role}."
+                        )
                 if isinstance(summary_structured.get("barriers"), dict):
                     if summary_structured["barriers"].get("ev_edge_conflict"):
                         narrative_parts.append("Barrier EV and edge disagree; treat as lower confidence.")

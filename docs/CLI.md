@@ -176,26 +176,16 @@ environment or `.env` file. Accepted values are `json` and `toon`; an explicit
 a configuration error and exits with status 2 instead of changing formats.
 
 JSON preserves string contents and finite numeric values, including tiny and
-large values written with exponent notation. Text output uses `--precision
-auto`, which compacts most tools while preserving full precision for an
-explicit set of sensitive outputs, including trading, quotes, forecasts,
-reports, and price-level tools.
-
-Control display precision explicitly:
+large values written with exponent notation. Text writes numbers with seven
+significant digits, but at least two decimals, which keeps prices exact. Ask for
+every digit when you need more:
 ```bash
-# Preserve full numeric precision in TOON text
-mtdata-cli market_ticker EURUSD --precision full
-
-# Compact a large table for token-saving display
-mtdata-cli data_fetch_candles EURUSD --limit 200 --precision compact
-
+mtdata-cli options_barrier_price --spot 100 --strike 100 --barrier 120 --maturity-days 30 --precision full
 ```
 
-`--precision raw` is accepted as an alias for `full`, and `display` is accepted
-as an alias for `compact`. There is no global `--decimals` option; tools with a
-domain-specific decimal control document it in their own help. Precision
-controls only text presentation; internal tool processing and JSON/raw payloads
-keep numeric values.
+There is no global `--decimals` option; tools with a domain-specific decimal
+control document it in their own help. Precision controls only text
+presentation; internal tool processing and JSON payloads keep numeric values.
 
 ### Detail and field selection
 Compact output is implicit. `--detail` is a per-command domain parameter, not

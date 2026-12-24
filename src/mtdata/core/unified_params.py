@@ -8,7 +8,6 @@ import argparse
 from typing import Optional
 
 from ..shared.constants import DEFAULT_TIMEFRAME
-from ..shared.output_precision import PRECISION_CHOICES
 from ..shared.parameter_contracts import PARAMETER_HELP
 
 
@@ -78,14 +77,12 @@ def add_global_args_to_parser(
 
     if 'precision' not in exclude_params:
         precision_kwargs = {
-            "choices": PRECISION_CHOICES,
+            "choices": ("auto", "full"),
             "type": str.lower,
             "default": "auto",
             "help": (
-                "TOON numeric display precision: auto (compact for most tools, "
-                "full for forecast/trade analytics), compact/display to force "
-                "token-saving output, or full/raw to disable rounding. JSON output "
-                "is always full precision."
+                "Numbers in text: auto writes seven significant digits, full writes "
+                "every digit. JSON always has every digit."
             ),
         }
         if suppress_defaults:

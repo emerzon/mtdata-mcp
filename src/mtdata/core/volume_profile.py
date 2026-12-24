@@ -341,7 +341,9 @@ def _build_profile(
     return answer
 
 
-_STANDARD_ONLY = ("total_volume", "poc_volume_share", "value_area_volume_share", "m1_bars", "ticks", "buckets")
+_STANDARD_ONLY = (
+    "total_volume", "poc_volume_share", "value_area_volume_share", "m1_bars", "ticks", "buckets", "price_precision",
+)
 
 
 def _shape_profile(answer: Dict[str, Any], detail: str) -> Dict[str, Any]:

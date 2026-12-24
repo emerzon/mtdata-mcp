@@ -1,124 +1,44 @@
-"""Tests for src/mtdata/utils/formatting.py"""
-import math
+"""One rule writes all numbers of all tools: seven significant digits, but at least two decimals."""
 
+from __future__ import annotations
+
+import numpy as np
 import pytest
 
-from mtdata.utils.formatting import (
-    _adaptive_decimals,
-    format_float,
-    format_number,
-    optimal_decimals,
-)
+from mtdata.utils.formatting import format_number
 
 
-class TestFormatFloat:
-    def test_basic_integer(self):
-        assert format_float(3.0, 0) == "3"
-
-    def test_trailing_zeros_trimmed(self):
-        assert format_float(1.50, 2) == "1.5"
-
-    def test_all_zeros_trimmed(self):
-        assert format_float(2.0, 5) == "2"
-
-    def test_negative_zero(self):
-        assert format_float(-0.0, 2) == "0"
-
-    def test_precision_preserved(self):
-        assert format_float(1.234, 3) == "1.234"
-
-    def test_zero_decimals(self):
-        assert format_float(42.9, 0) == "43"
-
-    def test_large_number(self):
-        assert format_float(123456.789, 2) == "123456.79"
-
-    def test_small_number(self):
-        assert format_float(0.00123, 5) == "0.00123"
+@pytest.mark.parametrize("value, text", [
+    (1.06998, "1.06998"),
+    (161.868, "161.868"),
+    (64_123.45, "64123.45"),
+    (1_234_567.891, "1234567.89"),
+    (0.00057123456, "0.0005712346"),
+    (-0.0000014, "-0.0000014"),
+    (2.9e-34, "2.9e-34"),
+    (9.99999999, "10"),
+    (2.0, "2"),
+    (-0.0, "0"),
+    (1152921504606846977, "1152921504606846977"),
+    (np.float64(0.1 + 0.2), "0.3"),
+    (True, "true"),
+    (None, "null"),
+    (float("nan"), "null"),
+    ("0700", "0700"),
+])
+def test_numbers(value, text):
+    assert format_number(value) == text
 
 
-class TestFormatNumber:
-    def test_none_returns_null(self):
-        assert format_number(None) == "null"
+@pytest.mark.parametrize("low, high, digits", [
+    (0.5, 1.95, 5), (7.0, 12.0, 5), (90.0, 220.0, 3), (1_000.0, 9_999.0, 3), (10_000.0, 125_000.0, 2),
+])
+def test_no_price_changes(low, high, digits):
+    prices = np.random.default_rng(1).uniform(low, high, 2_000).round(digits).tolist()
 
-    def test_bool_true(self):
-        assert format_number(True) == "true"
-
-    def test_bool_false(self):
-        assert format_number(False) == "false"
-
-    def test_int_value(self):
-        result = format_number(42)
-        assert result == "42"
-
-    def test_float_value(self):
-        result = format_number(3.14)
-        assert "3.14" in result
-
-    def test_non_numeric_string(self):
-        assert format_number("hello") == "hello"
-
-    def test_inf_returns_null(self):
-        assert format_number(float('inf')) == "null"
-
-    def test_nan_returns_null(self):
-        assert format_number(float('nan')) == "null"
-
-    def test_explicit_decimals(self):
-        assert format_number(1.23456, decimals=2) == "1.23"
-
-    def test_zero(self):
-        assert format_number(0) == "0"
-
-    def test_negative(self):
-        result = format_number(-5.5, decimals=1)
-        assert result == "-5.5"
+    assert [float(format_number(price)) for price in prices] == prices
 
 
-class TestOptimalDecimals:
-    def test_empty_list(self):
-        assert optimal_decimals([]) == 0
-
-    def test_single_integer(self):
-        assert optimal_decimals([100.0]) == 0
-
-    def test_values_need_decimals(self):
-        result = optimal_decimals([1.001, 1.002, 1.003])
-        assert result >= 2
-
-    def test_non_finite_filtered(self):
-        result = optimal_decimals([1.0, float('nan'), float('inf'), 2.0])
-        assert isinstance(result, int)
-
-    def test_non_numeric_filtered(self):
-        result = optimal_decimals(["abc", 1.0, 2.0])
-        assert isinstance(result, int)
-
-    def test_identical_values(self):
-        result = optimal_decimals([5.0, 5.0, 5.0])
-        assert result == 0
-
-    def test_max_decimals_respected(self):
-        result = optimal_decimals([0.000000001, 0.000000002], max_decimals=4)
-        assert result <= 4
-
-    def test_nonzero_tiny_values_do_not_round_to_zero_in_wide_columns(self):
-        result = optimal_decimals([77000.0, 0.00001234])
-        assert round(0.00001234, result) != 0.0
-
-
-class TestAdaptiveDecimals:
-    def test_integer(self):
-        assert _adaptive_decimals(100.0) == 0
-
-    def test_small_fraction(self):
-        result = _adaptive_decimals(0.001)
-        assert result >= 2
-
-    def test_large_number(self):
-        result = _adaptive_decimals(100000.0)
-        assert result == 0
-
-    def test_max_decimals_cap(self):
-        result = _adaptive_decimals(0.000000001, max_decimals=3)
-        assert result <= 3
+@pytest.mark.parametrize("value", [1.234567891234, 9.491528415117369e-11, 2.0, 1e22])
+def test_full_writes_every_digit(value):
+    assert float(format_number(value, full=True)) == value

@@ -24,17 +24,20 @@ def digits(request, mt5_module, monkeypatch):
     return digits
 
 
-@pytest.mark.parametrize("precision", ["auto", "compact"])
-def test_zone_edges_and_sources(digits, precision):
+def _shown(price, digits):
+    return f"{price:.{digits}f}".rstrip("0").rstrip(".")
+
+
+def test_zone_edges_and_sources(digits):
     settings = {"tolerance_pct": 0.5 if digits == 2 else 0.05, "detail": "standard"}
-    text = confluence_levels("BTCUSD", precision=precision, **settings)
+    text = confluence_levels("BTCUSD", **settings)
     zones = confluence_levels("BTCUSD", json=True, **settings)["levels"]
     assert zones
     for zone in zones:
-        assert f"low={zone['range']['low']:.{digits}f}; high={zone['range']['high']:.{digits}f}" in text
+        low, high = _shown(zone["range"]["low"], digits), _shown(zone["range"]["high"], digits)
+        assert f"low={low}; high={high}" in text
         for source in zone["sources"]:
-            assert f"label={source['label']}; price={source['price']:.{digits}f}" in text
-    assert "price_precision" not in text
+            assert f"label={source['label']}; price={_shown(source['price'], digits)}" in text
 
 
 def test_every_pivot_method(digits):
@@ -43,12 +46,11 @@ def test_every_pivot_method(digits):
     header = re.search(r"levels\[\d+\]\{(.*?)\}", text).group(1).split(",")
     assert {"classic", "camarilla", "woodie", "demark", "fibonacci"} < set(header)
     for row in answer["levels"]:
-        cells = ["null" if row.get(name) is None else f"{row[name]:.{digits}f}" for name in header[1:]]
+        cells = ["null" if row.get(name) is None else _shown(row[name], digits) for name in header[1:]]
         assert ",".join([row["level"], *cells]) in text
-    assert "price_precision" not in text
 
 
 def test_nearest_pivots(digits):
     text = pivot_compute_points("BTCUSD")
     for row in pivot_compute_points("BTCUSD", json=True)["levels"]:
-        assert f"{row['level']},{row['price']:.{digits}f}," in text
+        assert f"{row['level']},{_shown(row['price'], digits)}," in text

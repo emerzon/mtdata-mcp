@@ -205,7 +205,7 @@ def format_root_help(program: str) -> str:
             "                          use dotted paths such as data.close.",
             "                          Quote trust fields stay with price",
             "                          projections.",
-            "  --precision MODE        TOON numeric display precision",
+            "  --precision MODE        Numbers in text: auto (seven digits) or full",
             "  --timeframe TIMEFRAME   Default MT5 timeframe for commands with a",
             "                          timeframe parameter; command-level",
             "                          --timeframe overrides it.",

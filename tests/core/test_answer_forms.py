@@ -15,7 +15,14 @@ from mtdata.core import _mcp_tools
 from mtdata.core import news as news_tool
 from mtdata.core.cli.api import _render_cli_result
 from mtdata.services.unified_news import NewsItem
-from tests.core._terminal import Result, Terminal, connect, raw_answer, text_answer
+from tests.core._terminal import (
+    Result,
+    Terminal,
+    connect,
+    json_answer,
+    raw_answer,
+    text_answer,
+)
 
 _mt5_stub = Terminal()
 
@@ -104,6 +111,14 @@ def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeyp
     assert ",high" in rows["US CPI"]
     assert ",low" in rows["Import prices"]
     assert "https://example.org/a" in rows["Euro slips"]
+
+
+def test_the_sentences_of_a_report_show_its_prices_exactly():
+    report = json_answer("report_generate", symbol=SYMBOL, template="basic", include_sections="pivot", detail="standard")
+
+    pivot = report["summary_structured"]["pivot"]
+    sentence = next(line for line in report["summary"] if line.startswith("pivot "))
+    assert f"PP={pivot['PP']} (R1={pivot['R1']}, S1={pivot['S1']})" in sentence
 
 
 @pytest.mark.parametrize("name, arguments", [

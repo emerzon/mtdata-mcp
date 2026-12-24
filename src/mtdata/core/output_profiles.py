@@ -1564,7 +1564,7 @@ def _compact_microstructure(payload: MutableMapping[str, Any]) -> None:
 
 
 def _compact_confluence(payload: MutableMapping[str, Any]) -> None:
-    _drop_keys(payload, {"forming_candle_status", "input_bar_policy", "latest_bar_complete"})
+    _drop_keys(payload, {"forming_candle_status", "input_bar_policy", "latest_bar_complete", "price_precision"})
 
 
 def _compact_portfolio_context(payload: MutableMapping[str, Any]) -> None:

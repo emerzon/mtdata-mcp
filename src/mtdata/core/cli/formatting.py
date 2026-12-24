@@ -1,5 +1,5 @@
 import re
-from typing import Any
+from typing import Any, Optional
 
 from ...utils.minimal_output import format_result_minimal
 from ..output_serialization import dumps_json
@@ -30,10 +30,10 @@ def _resolve_cli_formatter(args: Any) -> str:
     return resolve_cli_output_format_env()
 
 
-def _format_result_for_cli(result: Any, *, fmt: str, cmd_name: str = "", precision: Any = None) -> str:
+def _format_result_for_cli(result: Any, *, fmt: str, precision: Optional[str] = None) -> str:
     """Write an answer as JSON or as text."""
     if fmt == CLI_FORMAT_JSON:
         text = dumps_json({"text": result} if isinstance(result, str) else result)
     else:
-        text = format_result_minimal(result, tool_name=cmd_name, precision=precision)
+        text = format_result_minimal(result, precision=precision)
     return _with_cli_commands(text)
