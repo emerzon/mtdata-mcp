@@ -208,8 +208,10 @@ def _trade_side_filter_metadata(
     return {"dimension": dimension, "value": normalized.lower()}
 
 
-def _validate_volume(volume: Union[int, float], symbol_info: Any) -> Tuple[Optional[float], Optional[str]]:
-    """Validate lot size against symbol constraints."""
+def _validate_volume(
+    volume: Union[int, float], symbol_info: Any, *, one_order: bool = True,
+) -> Tuple[Optional[float], Optional[str]]:
+    """Validate lot size against symbol constraints. The largest volume only counts for ``one_order``."""
     vol = coerce_finite_float(volume)
     if vol is None:
         try:
@@ -227,7 +229,7 @@ def _validate_volume(volume: Union[int, float], symbol_info: Any) -> Tuple[Optio
     if min_vol is not None and min_vol <= 0:
         min_vol = None
 
-    max_vol = coerce_finite_float(getattr(symbol_info, "volume_max", None))
+    max_vol = coerce_finite_float(getattr(symbol_info, "volume_max", None)) if one_order else None
     if max_vol is not None and max_vol <= 0:
         max_vol = None
 
@@ -430,6 +432,23 @@ def _pending_order_side(order_type: Any, mt5: Any = None) -> Optional[str]:
     return None
 
 
+_ORDER_TYPE_NAMES = (
+    "BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT", "CLOSE_BY",
+)
+
+
+def order_type_name(value: Any) -> Any:
+    """The name of an order type, such as BUY_LIMIT, for its number or its label. Anything else comes back unchanged."""
+    if isinstance(value, bool):
+        return value
+    try:
+        code = exact_integer(value)
+    except ValueError:
+        text = str(value or "").strip()
+        return _canonical_enum_token(text).removeprefix("ORDER_TYPE_") if text else value
+    return _ORDER_TYPE_NAMES[code] if 0 <= code < len(_ORDER_TYPE_NAMES) else value
+
+
 def _trade_accepted_codes(mt5: Any) -> set[int]:
     return {
         _safe_int_attr(mt5, "TRADE_RETCODE_PLACED", 10008),
@@ -501,7 +520,7 @@ def _market_fill_observation(mt5: Any, result: Any, requested: float) -> Dict[st
             "ambiguous": True,
             "requested_volume": requested,
             "filled_volume": None,
-            "remaining_volume": None,
+            "unfilled_volume": None,
             "volume": None,
             "price": None,
         }
@@ -512,19 +531,22 @@ def _market_fill_observation(mt5: Any, result: Any, requested: float) -> Dict[st
         "execution_status": status,
         "requested_volume": requested,
         "filled_volume": volume,
-        "remaining_volume": max(0., round(requested - volume, 8)),
+        "unfilled_volume": max(0., round(requested - volume, 8)),
         "volume": volume,
         "price": positive_quote_value(getattr(result, "price", None)) if volume else None,
     }
 
 
 def _candidate_fill_modes(mt5: Any, symbol_info: Any = None) -> list[int]:
-    """Return deduplicated fill-mode candidates with stable MT5-compatible fallbacks."""
+    """The ways to fill a market order, best first. IOC takes what the market has, FOK all or nothing.
+
+    A part is better than nothing, above all for a close, so IOC comes first if the symbol allows both.
+    """
     fill_modes: list[int] = []
     # BOC (bit 4) is passive-only. RETURN is an order policy, not a symbol flag.
     supported = symbol_filling_modes(_safe_int_attr(symbol_info, "filling_mode", 0))
     defaults = {"IOC": 1, "FOK": 0, "RETURN": 2}
-    preferred = [name for name in supported if name in defaults]
+    preferred = [name for name in defaults if name in supported]
     for name in [*preferred, *defaults]:
         fill_mode = _safe_int_attr(mt5, f"ORDER_FILLING_{name}", defaults[name])
         if fill_mode not in fill_modes:

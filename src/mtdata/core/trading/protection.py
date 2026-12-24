@@ -5,13 +5,12 @@ from __future__ import annotations
 import logging
 import math
 import time as _stdlib_time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from ...utils.mt5_enums import deal_entry_action, trade_direction
 from . import validation
 from .gateway import send_order_once
 from .outcome import recent_deals
-from .positions import _resolve_fill_identity
 from .refusals import refusal_reason
 
 logger = logging.getLogger(__name__)
@@ -41,6 +40,73 @@ def find_fill(
         mt5, position_id=position_id, order=order, deal=deal, symbol=symbol, side=side, volume=volume, magic=magic,
     )
     return position, ticket, {**how, "matched": position is not None and ticket is not None}
+
+
+_MT5_TICKET_FIELDS = (
+    "ticket",
+    "identifier",
+    "position_id",
+    "position",
+    "order",
+    "deal",
+)
+
+
+def _ticket_fields(obj: Any) -> Dict[str, int]:
+    """Return valid values from the standard MT5 ticket fields."""
+    out: Dict[str, int] = {}
+    for field in _MT5_TICKET_FIELDS:
+        ticket = validation._safe_int_ticket(getattr(obj, field, None))
+        if ticket is not None:
+            out[field] = ticket
+    return out
+
+
+def _resolve_fill_identity(
+    mt5: Any, *, position_id: Optional[int], order: Optional[int], deal: Optional[int],
+    symbol: str, side: str, volume: float, magic: Optional[int],
+) -> Tuple[Optional[Any], Optional[int], Dict[str, Any]]:
+    """Require one open position consistent with the fill, even on a symbol-wide lookup."""
+    candidate = position_id or order
+    diag = {"method": "fill_identity", "position_id": position_id, "magic_filter": magic}
+
+    def matches(row: Any) -> bool:
+        fields = _ticket_fields(row)
+        if "ticket" not in fields or getattr(row, "symbol", None) != symbol:
+            return False
+        if validation._resolve_position_side(row, mt5) != side:
+            return False
+        if magic is not None and validation._safe_int_magic(getattr(row, "magic", None)) != magic:
+            return False
+        if not math.isclose(validation._safe_float_attr(row, "volume"), volume, rel_tol=0., abs_tol=1e-12):
+            return False
+        if any(
+            supplied is not None and name in fields and fields[name] != supplied
+            for name, supplied in (("order", order), ("deal", deal))
+        ):
+            return False
+        identifiers = {fields[k] for k in ("identifier", "position_id", "position") if k in fields}
+        if position_id is not None:
+            return identifiers == {position_id} if identifiers else fields["ticket"] == position_id
+        if deal is not None and fields.get("deal") == deal:
+            return True
+        return order is not None and (fields.get("order") == order or (
+            identifiers == {order} if identifiers else fields["ticket"] == order
+        ))
+
+    queries = [{"ticket": candidate}] if candidate else []
+    queries.append({"symbol": symbol})
+    for query in queries:
+        try:
+            rows = mt5.positions_get(**query)
+        except Exception:
+            continue
+        selected = [row for row in rows if matches(row)] if isinstance(rows, (list, tuple)) else []
+        if len(selected) > 1:
+            return None, None, {**diag, "rejected_reason": "ambiguous_fill_position"}
+        if selected:
+            return selected[0], validation._safe_int_ticket(selected[0].ticket), diag
+    return None, None, diag
 
 
 def _netting_position(mt5: Any, symbol: str, side: str, volume: float) -> tuple[Any, Optional[int], Dict[str, Any]]:

@@ -189,12 +189,11 @@ def _close_if_unprotected(answer: Dict[str, Any], request: TradePlaceRequest, cl
     answer.update(
         auto_close_result=closed, error_code="protection_not_applied" if status == "failed" else "protection_not_verified",
     )
-    if closed.get("success") is True or ("success" not in closed and closed.get("retcode") == 10009):
-        price = f" at {closed['close_price']}" if closed.get("close_price") else ""
-        profit = f", with a result of {closed['pnl']:.2f}" if closed.get("pnl") is not None else ""
-        said.append(
-            f"The position did not get the {levels} of its order, so mtdata closed it again{price}{profit}. {why}".strip()
-        )
+    if closed.get("result") in ("closed", "already_closed"):
+        price = f" at {closed['price']}" if closed.get("price") else ""
+        profit = f", with a result of {closed['net_pnl']:.2f}" if closed.get("net_pnl") is not None else ""
+        how = f"so mtdata closed it again{price}{profit}" if closed["result"] == "closed" else "and it is closed already"
+        said.append(f"The position did not get the {levels} of its order, {how}. {why}".strip())
         answer.update(error=" ".join(said), protection_status="auto_closed_after_sl_tp_fail")
         return answer
     said.append(

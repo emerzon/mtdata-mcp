@@ -1,847 +1,480 @@
-"""Trade close and cancel use cases."""
+"""Trade close and cancel use cases: checks of the request, and the answer, once for all kinds of clients."""
 
 from __future__ import annotations
 
-import time
-from typing import Any, Dict, Optional
+import math
+from typing import Any, Dict, List, Optional
 
-from mtdata.core.trading import comments, validation
+from mtdata.bootstrap.settings import mt5_config
+from mtdata.core.trading import closing, comments, validation
+from mtdata.core.trading.book import BookUnavailable, EndCall, HistoryLookup
+from mtdata.core.trading.closing import Run, Scope, Target
+from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
+from mtdata.core.trading.prepare import OrderPlan, _allowed_slippage, refusal
 from mtdata.core.trading.requests import TradeCloseRequest
-from mtdata.core.trading.use_cases.common import (
-    _attach_trade_attempt_markers,
-    _compact_close_preview_payload,
-    logger,
-)
-from mtdata.core.trading.use_cases.keys import run_once_per_key
-from mtdata.shared.error_envelope import normalize_error_payload
-from mtdata.shared.execution_logging import (
-    infer_result_success,
-    log_operation_finish,
-    log_operation_start,
-)
-from mtdata.utils.coercion import exact_integer
+from mtdata.core.trading.use_cases.common import _add_warning, open_result
+from mtdata.core.trading.use_cases.keys import WHERE_TO_LOOK, run_once_per_key
+from mtdata.utils.mt5 import broker_now_epoch
+from mtdata.utils.quote import positive_quote_value
 
-
-def _run_trade_close_once(  # noqa: C901
-    request: TradeCloseRequest,
-    *,
-    close_positions: Any,
-    cancel_pending: Any,
-    lookup_ticket_history: Any = None,
-    resolve_close_target: Any = None,
-    find_exposure: Any = None,
-    correlation_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    started_at = time.perf_counter()
-    log_operation_start(
-        logger,
-        operation="trade_close",
-        correlation_id=correlation_id,
-        ticket=request.ticket,
-        target=request.target,
-        close_all=request.close_all,
-        symbol=request.symbol,
-        side=request.side,
-        volume=request.volume,
-        profit_only=request.profit_only,
-        loss_only=request.loss_only,
-        dry_run=request.dry_run,
-        confirm_close_all=request.confirm_close_all,
-        magic=request.magic,
-    )
-    bulk_request = False
-
-    def _finish(
-        result: Dict[str, Any],
-        *,
-        scope: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        result = _attach_trade_attempt_markers(result, dry_run=request.dry_run)
-        if (
-            request.dry_run
-            and result.get("success") is True
-            and not str(result.get("error") or "").strip()
-            and result.get("preview_ok") is not False
-        ):
-            result.setdefault("preview_ok", True)
-            if request.target == "all_exposure":
-                result.setdefault(
-                    "comment_previews",
-                    {
-                        "positions": comments._attach_comment_preview_metadata(
-                            {},
-                            request.comment,
-                            default="mtdata close",
-                            close=True,
-                        ),
-                        "pending_orders": comments._attach_comment_preview_metadata(
-                            {},
-                            request.comment,
-                            default="mtdata cancel pending order",
-                        ),
-                    },
-                )
-                result.setdefault("requested_comment", request.comment)
-            else:
-                result = comments._attach_comment_preview_metadata(
-                    result,
-                    request.comment,
-                    default=(
-                        "mtdata cancel pending order"
-                        if request.target == "pending"
-                        else "mtdata close"
-                    ),
-                    close=request.target != "pending",
-                )
-        if request.detail == "compact":
-            result = _compact_close_preview_payload(result)
-        if isinstance(result, dict) and str(result.get("error") or "").strip():
-            error_text = str(result.get("error") or "").strip().lower()
-            if request.ticket is not None and (
-                "not found as position or pending order" in error_text
-                or (
-                    error_text.startswith(("position ", "pending order "))
-                    and " not found" in error_text
-                )
-                or (
-                    request.volume is not None
-                    and error_text.startswith("position ")
-                    and " not found" in error_text
-                )
-            ):
-                result.setdefault("error_code", "ticket_not_found")
-                result.setdefault("ticket", request.ticket)
-            result = normalize_error_payload(
-                result,
-                default_code="trade_close_error",
-                request_id=correlation_id,
-                operation="trade_close",
-            )
-        log_operation_finish(
-            logger,
-            operation="trade_close",
-            started_at=started_at,
-            success=infer_result_success(result),
-            correlation_id=correlation_id,
-            ticket=request.ticket,
-            target=request.target,
-            close_all=request.close_all,
-            symbol=request.symbol,
-            side=request.side,
-            volume=request.volume,
-            scope=scope,
-            profit_only=request.profit_only,
-            loss_only=request.loss_only,
-            dry_run=request.dry_run,
-            confirm_close_all=request.confirm_close_all,
-            magic=request.magic,
-        )
-        return result
-
-    def _mark_bulk_preview_unconfirmed(payload: Dict[str, Any]) -> Dict[str, Any]:
-        out = dict(payload)
-        preview_failed = (
-            out.get("success") is False
-            or bool(str(out.get("error") or "").strip())
-            or out.get("preview_ok") is False
-        )
-        if not preview_failed:
-            out["success"] = True
-            out.setdefault("preview_ok", True)
-            out.pop("error", None)
-            if out.get("error_code") == "preview_blocked":
-                out.pop("error_code", None)
-        out["required_confirmation"] = "--confirm-close-all true"
-        out["authorization_status"] = "required"
-        validation_payload = out.get("validation")
-        if not isinstance(validation_payload, dict):
-            validation_payload = {}
-        validation_payload["live_submission_eligible"] = False
-        blockers = [
-            str(item)
-            for item in list(validation_payload.get("blockers") or [])
-            if str(item).strip()
-        ]
-        if "confirmation_required" not in blockers:
-            blockers.append("confirmation_required")
-        validation_payload["blockers"] = blockers
-        out["validation"] = validation_payload
-        return out
-
-    def _with_no_action(
-        payload: Optional[Dict[str, Any]] = None,
-        *,
-        message: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        out: Dict[str, Any] = dict(payload or {})
-        if message and not str(out.get("message", "")).strip():
-            out["message"] = message
-        out.setdefault("success", True)
-        out["no_action"] = True
-        return out
-
-    def _leg_count(result: Any, *keys: str) -> int:
-        if not isinstance(result, dict):
-            return 0
-        for key in keys:
-            try:
-                if result.get(key) is not None:
-                    return max(0, exact_integer(result[key]))
-            except ValueError:
-                return 0
-        return 0
-
-    def _combine_exposure_legs(
-        position_result: Dict[str, Any],
-        pending_result: Dict[str, Any],
-        left: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """``left`` is what a last look finds still open in the scope. After a live run, only that decides."""
-        def _leg_failed(leg: Dict[str, Any]) -> bool:
-            return bool(
-                str(leg.get("error") or "").strip()
-                or leg.get("success", True) is not True
-                or leg.get("partial_failure")
-                or leg.get("ambiguous")
-            )
-
-        position_error, pending_error = (
-            _leg_failed(leg) if left is None else left[name] is None or bool(left[name])
-            for name, leg in (("positions", position_result), ("pending_orders", pending_result))
-        )
-        matched_positions_count = _leg_count(
-            position_result, "matched_count", "closed_count"
-        )
-        matched_pending_count = _leg_count(
-            pending_result, "matched_pending_count", "cancelled_count"
-        )
-        closed_count = 0 if request.dry_run else _leg_count(position_result, "closed_count")
-        cancelled_count = 0 if request.dry_run else _leg_count(pending_result, "cancelled_count")
-        failed_legs = [
-            name
-            for name, error in (
-                ("positions", position_error),
-                ("pending_orders", pending_error),
-            )
-            if error
-        ]
-        out: Dict[str, Any] = {
-            "success": not failed_legs,
-            "target": "all_exposure",
-            "dry_run": request.dry_run,
-            "closed_count": closed_count,
-            "cancelled_count": cancelled_count,
-            "closed_positions": position_result,
-            "cancelled_pending_orders": pending_result,
-            "leg_status": {
-                "positions": "error" if position_error else "ok",
-                "pending_orders": "error" if pending_error else "ok",
-            },
-            "partial_failure": bool(failed_legs and (closed_count or cancelled_count)),
-            "failed_legs": failed_legs,
-        }
-        if request.dry_run:
-            out["matched_positions_count"] = matched_positions_count
-            out["matched_pending_count"] = matched_pending_count
-            out["would_send_orders"] = matched_positions_count
-            out["would_cancel_pending_orders"] = matched_pending_count
-            out["would_cancel_pending_order"] = matched_pending_count > 0
-            out["actionability"] = "preview_only"
-            child_preview_ok = not failed_legs
-            for child in (position_result, pending_result):
-                if isinstance(child, dict) and child.get("preview_ok") is False:
-                    child_preview_ok = False
-                    break
-            out["preview_ok"] = child_preview_ok
-            if not child_preview_ok:
-                out["success"] = False
-                out.setdefault("error_code", "preview_blocked")
-                out.setdefault(
-                    "error",
-                    "One or more exposure legs are not live-ready.",
-                )
-        affected_count = (
-            matched_positions_count + matched_pending_count
-            if request.dry_run
-            else closed_count + cancelled_count
-        )
-        if out["success"] and affected_count == 0:
-            out["no_action"] = True
-            out["message"] = "No matching open positions or pending orders."
-        elif failed_legs:
-            out["error_code"] = (
-                "all_exposure_partial_failure"
-                if out["partial_failure"]
-                else "all_exposure_failed"
-            )
-            out["error"] = "All-exposure operation failed for: " + ", ".join(
-                failed_legs
-            )
-        if left is not None and failed_legs:
-            names = {"positions": "open", "pending_orders": "waiting"}
-            out["error"] = " ".join(
-                f"The {name.replace('_', ' ')} could not be read afterwards, so some may still be {names[name]}."
-                if left[name] is None else
-                f"Still {names[name]}: {name.replace('_', ' ')} {', '.join(map(str, left[name]))}."
-                for name in failed_legs
-            )
-            out.update({f"{name}_left": left[name] for name in failed_legs if left[name] is not None})
-        return out
-
-    magic_kwargs = {"magic": request.magic} if request.magic is not None else {}
-    side_kwargs = {"side": request.side} if request.side is not None else {}
-    target = request.target
-
-    if request.profit_only and request.loss_only:
-        return _finish(
-            {"error": "profit_only and loss_only cannot both be true."},
-            scope="positions",
-        )
-
-    if request.volume is not None:
-        if target != "positions":
-            return _finish(
-                {
-                    "error": "volume is valid only with target=positions.",
-                    "error_code": "invalid_close_target_options",
-                },
-                scope=target,
-            )
-        if request.ticket is None:
-            return _finish(
-                {
-                    "error": (
-                        "volume is only supported when closing a specific open position by ticket."
-                    )
-                },
-                scope="positions",
-            )
-        if request.profit_only or request.loss_only:
-            return _finish(
-                {
-                    "error": (
-                        "volume cannot be combined with profit_only or loss_only. "
-                        "Use ticket for a specific partial close."
-                    )
-                },
-                scope="positions",
-            )
-
-    if target != "positions" and (request.profit_only or request.loss_only):
-        return _finish(
-            {
-                "error": "pnl_filter is valid only with target=positions.",
-                "error_code": "invalid_close_target_options",
-            },
-            scope=target,
-        )
-
-    if target == "pending" and request.side is not None:
-        return _finish(
-            {
-                "error": "side is valid only when closing open positions.",
-                "error_code": "invalid_close_target_options",
-            },
-            scope=target,
-        )
-
-    if request.ticket is not None and target == "all_exposure":
-        return _finish(
-            {
-                "error": (
-                    "target=all_exposure requires a bulk symbol, magic, or "
-                    "account scope; it cannot be combined with ticket."
-                ),
-                "error_code": "invalid_close_target_options",
-            },
-            scope="ticket",
-        )
-
-    if (
-        target == "all_exposure" and request.side is not None
-        and request.symbol is None and request.magic is None and not request.close_all
-    ):
-        return _finish(
-            {
-                "error": (
-                    "side filters positions only. For target=all_exposure, specify symbol, magic, "
-                    "or close_all=true to define which pending orders to cancel."
-                ),
-                "error_code": "close_scope_required",
-            },
-            scope="request",
-        )
-
-    if request.ticket is not None and request.close_all:
-        return _finish(
-            {
-                "error": (
-                    "close_all cannot be combined with ticket. "
-                    "Use ticket for a specific position or pending order, "
-                    "or omit --ticket and pass --close-all true for a bulk close."
-                )
-            },
-            scope="ticket",
-        )
-
-    bulk_selector = bool(
-        request.symbol is not None
-        or request.magic is not None
-        or request.side is not None
-    )
-    bulk_request = request.ticket is None and bool(
-        request.close_all or bulk_selector
-    )
-    if bulk_request and not request.dry_run and not request.confirm_close_all:
-        return _finish(
-            {
-                "error": (
-                    "A live bulk operation requires explicit confirmation. Re-run with "
-                    "--dry-run true to preview, or pass --confirm-close-all true to "
-                    "execute the selected target and scope."
-                ),
-                "error_code": "confirmation_required",
-                "close_all": request.close_all,
-                "target": target,
-                "dry_run": False,
-                "required_confirmation": "--confirm-close-all true",
-                "alternatives": [
-                    "Pass --dry-run true to preview matching objects",
-                    "Pass --ticket <ticket_number> for a specific target object",
-                    "Pass --confirm-close-all true only after reviewing exposure",
-                ],
-                "remediation": (
-                    "Pass --dry-run true to preview matching objects, "
-                    "--ticket for a specific target, or --confirm-close-all true "
-                    "only after reviewing exposure."
-                ),
-            },
-            scope="bulk_confirmation",
-        )
-
-    if (
-        request.ticket is None
-        and request.symbol is None
-        and request.side is None
-        and not request.close_all
-        and request.magic is None
-        and request.dry_run
-    ):
-        return _finish(
-            {
-                "error": (
-                    "Close preview requires an explicit scope: specify --ticket <ticket>, "
-                    "--symbol <symbol>, --side BUY|SELL, --magic <number>, or "
-                    "--close-all true."
-                ),
-                "error_code": "close_scope_required",
-                "alternatives": [
-                    "Use --ticket <ticket_number> to preview a specific close",
-                    "Use --symbol <symbol> to preview positions for one symbol",
-                    "Use --side BUY|SELL to preview one side of open positions",
-                    "Use --magic <number> to preview one strategy's matching objects",
-                    "Pass --close-all true to preview the selected target account-wide",
-                ],
-                "remediation": (
-                    "Specify --ticket, --symbol, --side, --magic, or --close-all true, "
-                    "then retry trade_close."
-                ),
-            },
-            scope="request",
-        )
-
-    if (
-        request.ticket is None
-        and request.symbol is None
-        and request.side is None
-        and request.magic is None
-        and not request.close_all
-        and not request.dry_run
-    ):
-        return _finish(
-            {
-                "error": (
-                    "Bulk close requires explicit confirmation: pass --close-all true "
-                    "for an account-wide operation, or specify --ticket, --symbol, "
-                    "--side, or --magic."
-                ),
-                "error_code": "confirmation_required",
-                "suggestion": "Review matching positions before closing (irreversible action).",
-                "alternatives": [
-                    "Use --ticket <ticket_number> for one target object",
-                    "Use --symbol <symbol> or --magic <number> for a bounded bulk scope",
-                    "Use --side BUY|SELL for one side of open positions",
-                    "Use --close-all true for the selected target account-wide",
-                ],
-            },
-            scope="bulk_confirmation",
-        )
-
-    if request.dry_run:
-        target_result: Optional[Dict[str, Any]] = None
-        if request.ticket is not None and resolve_close_target is not None:
-            target_result = resolve_close_target(
-                ticket=request.ticket,
-                target=target,
-                symbol=request.symbol,
-                volume=request.volume,
-                magic=request.magic,
-                **side_kwargs,
-                profit_only=request.profit_only,
-                loss_only=request.loss_only,
-                close_priority=request.close_priority,
-            )
-            if isinstance(target_result, dict) and target_result.get("error"):
-                return _finish(
-                    target_result,
-                    scope=str(target_result.get("target_scope") or "ticket"),
-                )
-
-        scope = (
-            "ticket"
-            if request.ticket is not None
-            else f"symbol_{target}"
-            if request.symbol is not None
-            else target
-        )
-        operation = (
-            "partial_close_position"
-            if request.volume is not None
-            else f"{target}_ticket"
-            if request.ticket is not None
-            else "flatten_all_exposure"
-            if target == "all_exposure"
-            else "cancel_symbol_pending_orders"
-            if request.symbol is not None and target == "pending"
-            else "close_symbol_positions"
-            if request.symbol is not None
-            else "cancel_all_pending_orders"
-            if target == "pending"
-            else "close_all_positions"
-        )
-        preview: Dict[str, Any] = {
-            "success": True,
-            "dry_run": True,
-            "actionability": "preview_only",
-            "operation": operation,
-            "scope": scope,
-            "would_send_order": False,
-            "would_cancel_pending_order": False,
-            "preview_scope_summary": (
-                "Routing and request validation only; no close or cancel request was sent to MT5."
-            ),
-            "estimated": [
-                "operation",
-                "scope",
-                "routing",
-                "target_resolution" if request.ticket is not None else "filter_scope",
-            ],
-            "not_estimated": [
-                "realized_pnl",
-                "slippage",
-                "post_close_balance",
-                "tax_impact",
-            ],
-        }
-        if request.ticket is None:
-            position_preview: Dict[str, Any] = {}
-            pending_preview: Dict[str, Any] = {}
-            if target in {"positions", "all_exposure"}:
-                position_preview = close_positions(
-                    symbol=request.symbol,
-                    **magic_kwargs,
-                    **side_kwargs,
-                    volume=None,
-                    profit_only=request.profit_only,
-                    loss_only=request.loss_only,
-                    close_priority=request.close_priority,
-                    comment=request.comment,
-                    deviation=request.deviation,
-                    dry_run=True,
-                )
-            if target in {"pending", "all_exposure"}:
-                pending_preview = cancel_pending(
-                    symbol=request.symbol,
-                    **magic_kwargs,
-                    comment=request.comment,
-                    dry_run=True,
-                )
-            if target == "all_exposure":
-                combined = _combine_exposure_legs(
-                    position_preview,
-                    pending_preview,
-                )
-                combined.update(
-                    {
-                        "operation": operation,
-                        "scope": scope,
-                        "symbol": request.symbol,
-                        "magic": request.magic,
-                        "side": request.side,
-                        "close_all": request.close_all,
-                    }
-                )
-                if bulk_request and not request.confirm_close_all:
-                    combined = _mark_bulk_preview_unconfirmed(combined)
-                return _finish(
-                    {key: value for key, value in combined.items() if value is not None},
-                    scope=scope,
-                )
-            selected_preview = (
-                pending_preview if target == "pending" else position_preview
-            )
-            if isinstance(selected_preview, dict):
-                if selected_preview.get("error"):
-                    return _finish(selected_preview, scope=target)
-                for key in (
-                    "matched_count",
-                    "matched_positions",
-                    "total_volume",
-                    "total_profit",
-                    "filters_applied",
-                    "would_send_orders",
-                    "preview_ok",
-                    "warnings",
-                    "matched_pending_count",
-                    "matched_pending_orders",
-                    "would_cancel_pending_orders",
-                    "message",
-                ):
-                    if key in selected_preview:
-                        preview[key] = selected_preview[key]
-            if target == "pending":
-                matched_pending = _leg_count(
-                    preview,
-                    "matched_pending_count",
-                    "would_cancel_pending_orders",
-                )
-                preview["would_cancel_pending_orders"] = matched_pending
-                preview["would_cancel_pending_order"] = matched_pending > 0
-                if matched_pending == 0:
-                    preview.setdefault("no_action", True)
-                    preview.setdefault("empty", True)
-            else:
-                matched_positions = _leg_count(
-                    preview,
-                    "matched_count",
-                    "would_send_orders",
-                )
-                preview["matched_positions_count"] = matched_positions
-                preview["empty"] = matched_positions == 0
-                if matched_positions == 0:
-                    preview.setdefault("no_action", True)
-        if request.ticket is not None:
-            preview["ticket"] = request.ticket
-            preview["ticket_resolution"] = (
-                f"Would target only {target}; no object-class fallback is performed."
-            )
-            if isinstance(target_result, dict):
-                for key in (
-                    "success",
-                    "error",
-                    "error_code",
-                    "blockers",
-                    "target_scope",
-                    "target_kind",
-                    "resolved_ticket",
-                    "target_symbol",
-                    "target_volume",
-                    "matched_count",
-                    "matched_positions",
-                    "total_volume",
-                    "total_profit",
-                    "filters_applied",
-                    "would_send_orders",
-                    "preview_ok",
-                    "warnings",
-                    "requested_close_volume",
-                ):
-                    value = target_result.get(key)
-                    if value is not None:
-                        preview[key] = value
-                if preview.get("symbol") in (None, "") and preview.get("target_symbol"):
-                    preview["symbol"] = preview["target_symbol"]
-                if preview.get("volume") is None and preview.get("target_volume") is not None:
-                    preview["volume"] = preview["target_volume"]
-        if request.symbol is not None:
-            preview["symbol"] = request.symbol
-        if request.magic is not None:
-            preview["magic"] = request.magic
-        if request.side is not None:
-            preview["side"] = request.side
-        preview["target"] = target
-        if request.volume is not None:
-            preview["volume"] = request.volume
-            preview["ticket_resolution"] = (
-                "Would target only an open position; partial close does not fall back to pending orders."
-            )
-        if request.close_all:
-            preview["close_all"] = True
-        if request.profit_only:
-            preview["profit_only"] = True
-        if request.loss_only:
-            preview["loss_only"] = True
-        if request.close_priority:
-            preview["close_priority"] = request.close_priority
-        if request.deviation != 20:
-            preview["deviation"] = request.deviation
-        if bulk_request and not request.confirm_close_all:
-            preview = _mark_bulk_preview_unconfirmed(preview)
-        return _finish(preview, scope=scope)
-
-    if target == "pending":
-        pending_result = cancel_pending(
-            ticket=request.ticket,
-            symbol=request.symbol,
-            **magic_kwargs,
-            comment=request.comment,
-            dry_run=False,
-        )
-        if isinstance(pending_result, dict):
-            message = str(pending_result.get("message") or "").strip().lower()
-            if message.startswith("no pending orders"):
-                pending_result = _with_no_action(pending_result)
-        return _finish(pending_result, scope="pending_orders")
-
-    if target == "all_exposure":
-        # Orders first: one that is filled in the meantime is a position by the time the positions are read.
-        pending_result = cancel_pending(
-            symbol=request.symbol,
-            **magic_kwargs,
-            comment=request.comment,
-            dry_run=False,
-        )
-        position_result = close_positions(
-            symbol=request.symbol,
-            **magic_kwargs,
-            **side_kwargs,
-            volume=None,
-            profit_only=False,
-            loss_only=False,
-            close_priority=request.close_priority,
-            comment=request.comment,
-            deviation=request.deviation,
-            dry_run=False,
-        )
-        left = find_exposure(symbol=request.symbol, magic=request.magic, side=request.side) if find_exposure else None
-        return _finish(
-            _combine_exposure_legs(position_result, pending_result, left),
-            scope="all_exposure",
-        )
-
-    if request.profit_only or request.loss_only:
-        result = close_positions(
-            ticket=request.ticket,
-            symbol=request.symbol,
-            **magic_kwargs,
-            **side_kwargs,
-            volume=None,
-            profit_only=request.profit_only,
-            loss_only=request.loss_only,
-            close_priority=request.close_priority,
-            comment=request.comment,
-            deviation=request.deviation,
-            dry_run=False,
-        )
-        if isinstance(result, dict):
-            msg = str(result.get("message", "")).strip().lower()
-            if (
-                msg.startswith("no open positions")
-                or msg == "no positions matched criteria"
-            ):
-                return _finish(_with_no_action(result), scope="positions")
-        return _finish(result, scope="positions")
-
-    if request.ticket is not None:
-        position_result = close_positions(
-            ticket=request.ticket,
-            symbol=request.symbol,
-            **magic_kwargs,
-            **side_kwargs,
-            volume=request.volume,
-            profit_only=False,
-            loss_only=False,
-            close_priority=request.close_priority,
-            comment=request.comment,
-            deviation=request.deviation,
-            dry_run=False,
-        )
-        if request.volume is not None and validation.is_ticket_not_found(
-            position_result
-        ):
-            return _finish(
-                validation.ticket_not_found_error(
-                    request.ticket,
-                    checked_scopes=["positions"],
-                    note="Partial close volume only applies to open positions.",
-                ),
-                scope="positions",
-            )
-        if validation.is_ticket_not_found(position_result):
-            history_result = None
-            if lookup_ticket_history is not None:
-                try:
-                    history_result = lookup_ticket_history(request.ticket)
-                except Exception:
-                    history_result = None
-            if isinstance(history_result, dict) and history_result:
-                return _finish(history_result, scope="history")
-            return _finish(
-                validation.ticket_not_found_error(
-                    request.ticket,
-                    checked_scopes=["positions"],
-                ),
-                scope="positions",
-            )
-        return _finish(position_result, scope="positions")
-
-    if request.symbol is not None:
-        position_result = close_positions(
-            symbol=request.symbol,
-            **magic_kwargs,
-            **side_kwargs,
-            volume=None,
-            profit_only=False,
-            loss_only=False,
-            close_priority=request.close_priority,
-            comment=request.comment,
-            deviation=request.deviation,
-            dry_run=False,
-        )
-        if isinstance(position_result, dict):
-            msg = str(position_result.get("message", "")).strip().lower()
-            if msg.startswith("no open positions for ") or msg == "no positions matched criteria":
-                return _finish(_with_no_action(position_result), scope="positions")
-        return _finish(position_result, scope="positions")
-
-    position_result = close_positions(
-        **magic_kwargs,
-        **side_kwargs,
-        volume=None,
-        profit_only=False,
-        loss_only=False,
-        close_priority=request.close_priority,
-        comment=request.comment,
-        deviation=request.deviation,
-        dry_run=False,
-    )
-    if isinstance(position_result, dict):
-        msg = str(position_result.get("message", "")).strip().lower()
-        if msg in {"no open positions", "no positions matched criteria"}:
-            return _finish(_with_no_action(position_result), scope="positions")
-    return _finish(position_result, scope="positions")
+_CONFIRM = "--confirm-close-all true"
+_NET_PNL_NOTE = "net_pnl leaves out the commission for opening the position. trade_journal_analyze includes it."
+# What each kind of target is called: in words, when it is done, and in the answers.
+_WORDS = {"positions": ("position", "closed"), "orders": ("pending order", "cancelled")}
+_MATCHED = {
+    "positions": ("matched_count", "matched_positions"), "orders": ("matched_pending_count", "matched_pending_orders"),
+}
+_LEGS = {"positions": "closed_positions", "orders": "cancelled_pending_orders"}
+_LEFT = {"positions": "positions_left", "orders": "pending_orders_left"}
 
 
 def run_trade_close(
     request: TradeCloseRequest,
     *,
+    lookup_ticket_history: Optional[HistoryLookup] = None,
     idempotency_store: Optional[TradeIdempotencyStoreProtocol] = None,
     gateway: Any = None,
     correlation_id: Optional[str] = None,
-    **steps: Any,
 ) -> Dict[str, Any]:
     return run_once_per_key(
-        request, lambda: _run_trade_close_once(request, correlation_id=correlation_id, **steps),
+        request, lambda: _run(request, gateway, lookup_ticket_history),
         operation="trade_close", store=idempotency_store, gateway=gateway, correlation_id=correlation_id,
     )
+
+
+def _run(request: TradeCloseRequest, gateway: Any, history: Optional[HistoryLookup]) -> Dict[str, Any]:
+    answer = _contradiction(request)
+    if answer is None:
+        mt5 = create_trading_gateway(gateway)
+        answer = trading_connection_error(mt5)
+    if answer is None:
+        scope = Scope(request.symbol, request.magic, request.side, request.pnl_filter)
+        try:
+            answer = (_preview if request.dry_run else _live)(mt5, request, scope, history)
+        except EndCall as end:
+            answer = end.answer
+            if request.volume is not None and answer.get("result") == "already_closed":  # Not what was asked for.
+                answer = {**answer, "success": False, "error": answer["message"], "error_code": "position_closed"}
+    ok = answer.get("success") is True
+    if not request.dry_run:
+        return {"success": ok, "dry_run": False, "order_sent": False, **answer}
+    return {
+        "success": ok, "preview_ok": ok, "dry_run": True, "would_send_order": False,
+        "blockers": [] if ok else [answer.get("error_code")], **answer,
+    }
+
+
+def _contradiction(request: TradeCloseRequest) -> Optional[Dict[str, Any]]:
+    """What is wrong with the request, whatever is open. This needs no terminal."""
+    target, scoped = request.target, request.symbol is not None or request.magic is not None
+    useless = [name for name, given in (
+        ("side", request.side), ("deviation", request.deviation), ("close_priority", request.close_priority),
+        ("volume", request.volume), ("pnl_filter", request.profit_only or request.loss_only or None),
+    ) if given is not None and target == "pending"]
+    problem = code = remedy = None
+    if useless:
+        problem = f"These are only for positions, not for pending orders: {', '.join(useless)}."
+    elif target == "all_exposure" and (request.volume is not None or request.profit_only or request.loss_only):
+        problem = "volume and pnl_filter are valid only with target=positions."
+    elif request.volume is not None and request.ticket is None:
+        problem = "volume is only for closing a part of one position, so it needs its ticket."
+    elif request.volume is not None and (request.profit_only or request.loss_only):
+        problem = "volume cannot be combined with pnl_filter. Use ticket and volume alone for a partial close."
+    elif request.ticket is not None and (target == "all_exposure" or request.close_all):
+        problem = "ticket names one position or pending order, so it does not go with close_all or target=all_exposure."
+    elif target == "all_exposure" and request.side is not None and not (scoped or request.close_all):
+        code = "close_scope_required"
+        problem = "side filters positions only, and does not say which pending orders to cancel."
+        remedy = "Also specify --symbol or --magic, or pass --close-all true."
+    elif request.ticket is None and not (scoped or request.side is not None or request.close_all):
+        code = "close_scope_required"
+        problem = (
+            "Say what to close: pass --close-all true for an account-wide operation, or specify --ticket, --symbol, "
+            "--side, or --magic."
+        )
+    elif request.ticket is None and not request.dry_run and not request.confirm_close_all:
+        code = "confirmation_required"
+        problem = "A live request that can act on several positions or orders needs your confirmation. Nothing was sent."
+        remedy = f"Look at the preview with --dry-run true, and pass {_CONFIRM} if you want all that it lists."
+    if problem is None:
+        return None
+    answer = {"success": False, "error": problem, "error_code": code or "invalid_close_target_options"}
+    if code == "confirmation_required":
+        answer["required_confirmation"] = _CONFIRM
+    return {**answer, "remediation": remedy} if remedy else answer
+
+
+# --- the preview
+
+
+def _preview(
+    mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[HistoryLookup],
+) -> Dict[str, Any]:
+    """What would be closed and cancelled, and everything that speaks against it."""
+    full = request.detail == "full"
+    kinds = {"positions": ["positions"], "pending": ["orders"], "all_exposure": ["orders", "positions"]}[request.target]
+    found = {kind: closing.select(
+        mt5, kind, scope, ticket=request.ticket, priority=request.close_priority, history=history,
+    ) for kind in kinds}
+    problems: List[Dict[str, Any]] = []
+    answer: Dict[str, Any] = {"target": request.target}
+    notes: Dict[str, Any] = {}
+    if any(found.values()) and (problem := closing.terminal_problem(mt5)):
+        problems.append(problem)
+    for kind, rows in found.items():
+        totals: Dict[str, Any] = {}
+        if kind == "orders":
+            shown = [_order_row(row) for row in rows]
+        else:
+            quotes = _check_quotes(mt5, rows, problems, notes)
+            shown = [_position_row(mt5, row, request, quotes, problems, notes) for row in rows]
+            totals = {
+                "close_volume": round(math.fsum(row.pop("lots") for row in shown), 8),
+                "close_net_profit": _sum(row.pop("lots_net_profit") for row in shown),
+            }
+        count, name = _MATCHED[kind]
+        one = request.ticket is not None
+        answer.update({**shown[0], **totals} if one else {count: len(rows), **totals, name: shown})
+    everything = [row for rows in found.values() for row in rows]
+    if request.ticket is None and everything and not request.confirm_close_all:
+        answer["required_confirmation"] = _CONFIRM
+    _warn_of_others(notes, request, everything)
+    _note_comment(notes, request, full)
+    if everything:
+        said = {"blockers": [], "message": "Nothing was sent."}
+    else:
+        said = {"blockers": [], "message": _nothing_matches(kinds), "no_action": True}
+    return {"success": not problems, **(refusal(problems) if problems else said), **answer, **notes}
+
+
+def _check_quotes(
+    mt5: Any, rows: List[Any], problems: List[Dict[str, Any]], notes: Dict[str, Any],
+) -> Dict[tuple[str, Optional[str]], closing.Quote]:
+    """One look at the price of each symbol, by the rule of the live close."""
+    quotes = {}
+    for symbol, side in dict.fromkeys((row.symbol, validation._resolve_position_side(row, mt5)) for row in rows):
+        quote = closing.quote_to_close(mt5, symbol, side, mt5.symbol_info(symbol))
+        problem = closing.closed_market_problem(symbol) or quote.problem
+        if problem and problem not in problems:
+            problems.append(problem)
+        if quote.warning and not problem:
+            _add_warning(notes, "quote_stale", quote.warning)
+        quotes[symbol, side] = quote
+    return quotes
+
+
+def _position_row(
+    mt5: Any, row: Any, request: TradeCloseRequest, quotes: Dict[Any, closing.Quote], problems: List[Dict[str, Any]],
+    notes: Dict[str, Any],
+) -> Dict[str, Any]:
+    side, info = validation._resolve_position_side(row, mt5), mt5.symbol_info(row.symbol)
+    lots, problem = closing.lots_to_close(row, request.volume, info)
+    problem = closing.unknown_side(row.ticket) if side is None else problem
+    if problem:
+        problems.append(problem)
+    result, held = open_result(row), validation._safe_float_attr(row, "volume")
+    out = {
+        "ticket": row.ticket, "symbol": row.symbol, "side": side, "volume": held,
+        "entry_price": row.price_open, "price_current": row.price_current,
+        "sl": positive_quote_value(row.sl), "tp": positive_quote_value(row.tp),
+        "profit": row.profit, "swap": row.swap, "net_profit": None if result is None else round(result, 2),
+        "magic": row.magic, "comment": row.comment,
+        "lots": lots, "lots_net_profit": None if result is None or not held else result * lots / held,
+    }
+    if request.volume is not None:
+        out["position_volume_left"] = round(held - lots, 8)
+    needed = closing.parts(lots, info)
+    if needed > 1:
+        out["orders_needed"] = needed
+        _add_warning(notes, "closed_in_parts", (
+            f"Position {row.ticket} is larger than the largest order that the broker takes, {info.volume_max:g} lots. "
+            f"It takes {needed} orders to close it."
+        ))
+    plan = OrderPlan(row.symbol, "SELL" if side == "BUY" else "BUY", lots, info=info)
+    allowed = _allowed_slippage(plan, request.deviation, quotes[row.symbol, side].both)
+    if request.detail == "full":
+        out.update(deviation=allowed, deviation_enforced=plan.shown["deviation_enforced"])
+    for warning in plan.warnings:
+        _add_warning(notes, warning["code"], warning["message"])
+    return out
+
+
+def _order_row(row: Any) -> Dict[str, Any]:
+    return {
+        "ticket": row.ticket, "symbol": row.symbol, "order_type": validation.order_type_name(row.type),
+        "volume": row.volume_current, "trigger_price": row.price_open,
+        "stop_limit_price": positive_quote_value(getattr(row, "price_stoplimit", None)),
+        "sl": positive_quote_value(row.sl), "tp": positive_quote_value(row.tp),
+        "magic": row.magic, "comment": row.comment,
+    }
+
+
+def _nothing_matches(kinds: List[str]) -> str:
+    names = {"positions": "open position", "orders": "pending order"}
+    return f"No {' or '.join(names[kind] for kind in reversed(kinds))} matches."
+
+
+def _warn_of_others(notes: Dict[str, Any], request: TradeCloseRequest, rows: List[Any]) -> None:
+    """Point out what other programs or a person may have opened, because closing it would come as a surprise to them."""
+    groups: Dict[Any, List[Any]] = {}
+    for row in rows:
+        groups.setdefault(validation._safe_int_magic(getattr(row, "magic", None)), []).append(row)
+    own = mt5_config.order_magic
+    others = len(rows) - len(groups.get(own, ()))
+    if request.ticket is not None or request.magic is not None or not others:
+        return
+
+    def lots(row: Any) -> float:
+        return validation._safe_float_attr(row, "volume_current" if hasattr(row, "volume_current") else "volume")
+
+    notes["by_magic"] = [{
+        "magic": magic, "count": len(group), "volume": round(math.fsum(map(lots, group)), 8),
+        "net_profit": _sum(open_result(row) for row in group if not hasattr(row, "volume_current")),
+        "comment": next((row.comment for row in group if row.comment), None),
+    } for magic, group in groups.items()]
+    _add_warning(notes, "other_magic_numbers", (
+        f"{others} of {len(rows)} do not have mtdata's own magic number {own}, so other programs or a person may have "
+        "opened them. Give --magic to act only on those with one number."
+    ))
+
+
+def _note_comment(notes: Dict[str, Any], request: TradeCloseRequest, full: bool) -> None:
+    """Say how the comment of the closing deal reads if it is not the one that was asked for."""
+    asked = str(request.comment or "").strip()
+    if asked and request.target == "pending":
+        _add_warning(notes, "comment_has_no_effect", "MetaTrader stores no comment when an order is cancelled.")
+    if request.target == "pending":
+        return
+    applied = comments._normalize_close_trade_comment(request.comment)
+    if asked and asked != applied:
+        _add_warning(notes, "comment_changed", f"The comment of the close reads '{applied}'.")
+    if full:
+        notes["applied_comment"] = applied
+
+
+def _sum(values: Any) -> Optional[float]:
+    numbers = list(values)
+    return None if not numbers or None in numbers else round(math.fsum(numbers), 2)
+
+
+# --- the live run
+
+
+def _live(mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[HistoryLookup]) -> Dict[str, Any]:
+    full, run, notes = request.detail == "full", Run(), {}
+    if request.target == "all_exposure":
+        return _flatten(mt5, request, scope, run, full)
+    kind = "orders" if request.target == "pending" else "positions"
+    rows = closing.select(mt5, kind, scope, ticket=request.ticket, priority=request.close_priority, history=history)
+    if not rows:
+        return {"success": True, "no_action": True, "message": _nothing_matches([kind])}
+    targets = _act(mt5, kind, rows, request, scope, run)
+    _warn_of_others(notes, request, rows)
+    _note_comment(notes, request, full)
+    if request.ticket is not None:
+        answer = _one(mt5, targets[0], kind, full)
+    else:
+        answer = _several(mt5, targets, kind, full)
+    for target in targets:
+        for warning in target.warnings:
+            _add_warning(notes, warning["code"], warning["message"])
+    return {**answer, **notes}
+
+
+def _act(mt5: Any, kind: str, rows: List[Any], request: TradeCloseRequest, scope: Scope, run: Run) -> List[Target]:
+    if kind == "orders":
+        return closing.cancel_orders(mt5, rows, run)
+    return closing.close_positions(
+        mt5, rows, scope, run, volume=request.volume, deviation=request.deviation, comment=request.comment,
+    )
+
+
+def close_fill(
+    *, ticket: int, volume: float, symbol: str, side: str, magic: Optional[int], comment: str,
+    deviation: Optional[int] = None, gateway: Any = None,
+) -> Dict[str, Any]:
+    """Close a position that the broker has opened without the levels of its order. trade_place uses this."""
+    mt5, scope = create_trading_gateway(gateway), Scope(symbol, magic, side)
+    try:
+        rows = closing.select(mt5, "positions", scope, ticket=ticket)
+    except EndCall as end:
+        return end.answer
+    targets = closing.close_positions(mt5, rows, scope, Run(), volume=volume, deviation=deviation, comment=comment)
+    return _one(mt5, targets[0], "positions", full=False)
+
+
+def _one(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
+    """The answer for a single ticket."""
+    row = _result(mt5, target, kind, full)
+    answer = {"success": target.done, "order_sent": target.sent_at is not None, **row}
+    if target.result in ("already_closed", "already_gone"):
+        text = f"The {_WORDS[kind][0]} {target.row.ticket} was gone already."
+        answer.update({"message": text} if target.done else {"error": text, "error_code": "position_closed"})
+        if target.done and not answer["order_sent"]:
+            answer["no_action"] = True
+    if target.closed and kind == "positions":
+        answer["net_pnl_note"] = _NET_PNL_NOTE if row["net_pnl"] is not None else (
+            "The terminal does not show the closing deals yet. trade_history will."
+        )
+    return answer
+
+
+def _several(mt5: Any, targets: List[Target], kind: str, full: bool) -> Dict[str, Any]:
+    """The answer for several positions or pending orders: how it went, then one row for each."""
+    noun, done_word = _WORDS[kind]
+    failed = [target for target in targets if not target.done and not target.skipped]
+    counts: Dict[str, int] = {f"{done_word}_count": 0}
+    for target in targets:
+        counts[f"{target.result}_count"] = counts.get(f"{target.result}_count", 0) + 1
+    answer: Dict[str, Any] = {"success": not failed, "order_sent": any(target.sent_at is not None for target in targets)}
+    if failed:
+        done = len(targets) - len(failed)
+        answer.update(
+            _joint_problem(failed),
+            partial_failure=any(target.closed for target in targets),
+            **{_LEFT[kind]: [target.row.ticket for target in failed if target.left != 0]},
+        )
+        how_far = f"{done} of {len(targets)} {noun}s are {done_word}, but not" if done else f"No {noun} is {done_word}:"
+        answer["error"] = f"{how_far} {', '.join(str(target.row.ticket) for target in failed)}. {answer['error']}"
+    answer.update(counts)
+    rows = [_result(mt5, target, kind, full) for target in targets]
+    if kind == "positions" and any(target.closed for target in targets):
+        answer.update(net_pnl=_sum(row["net_pnl"] for row, target in zip(rows, targets) if target.closed))
+        answer["net_pnl_note"] = _NET_PNL_NOTE
+    answer["results"] = rows
+    return answer
+
+
+def _joint_problem(failed: List[Target]) -> Dict[str, Any]:
+    """The different reasons for the failures, one example of each, and a common code if there is one."""
+    reasons: Dict[Any, Dict[str, Any]] = {}
+    for target in failed:
+        problem = _problem(target)
+        reasons.setdefault(problem.get("error_code"), problem)
+    first = next(iter(reasons.values()))
+    remedies = dict.fromkeys(reason["remediation"] for reason in reasons.values() if reason.get("remediation"))
+    out = {
+        "error": " ".join(reason["error"] for reason in reasons.values()),
+        "error_code": first["error_code"] if len(reasons) == 1 else "close_incomplete",
+        "remediation": " ".join(remedies),
+    }
+    if any(target.result == "unknown" for target in failed):
+        out["ambiguous"] = True
+    return out
+
+
+def _problem(target: Target) -> Dict[str, Any]:
+    """What went wrong with a position or order, in words, with a code and what to do."""
+    ticket = target.row.ticket
+    problem = {"error": f"{ticket} is still there.", "error_code": "close_incomplete", **target.problem}
+    if target.result == "skipped":
+        return {"error": f"Position {ticket} {target.skipped}. It was left open.", "error_code": "close_scope_changed"}
+    if target.result in ("queued", "unknown"):
+        problem.update(closing.unclear_problem(target), remediation=WHERE_TO_LOOK)
+        if target.result == "unknown":
+            problem["ambiguous"] = True
+    elif target.result == "partly_closed":
+        why = f" {target.problem['error']}" if target.problem.get("error") else ""
+        problem.update(
+            error=f"Only {target.closed:g} of {target.wanted:g} lots of position {ticket} were closed.{why}",
+            error_code="partly_closed", remediation=f"Close the rest with trade_close --ticket {ticket}, or keep it.",
+        )
+    return problem
+
+
+def _result(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
+    """What became of one position or pending order: the same row for a single one and for each of several."""
+    row = target.row
+    out: Dict[str, Any] = {"result": target.result, "ticket": row.ticket, "symbol": row.symbol}
+    if kind == "orders":
+        out.update(
+            order_type=validation.order_type_name(row.type), volume=row.volume_current, trigger_price=row.price_open,
+        )
+    else:
+        out.update(
+            side=validation._resolve_position_side(row, mt5), closed_volume=target.closed,
+            position_volume_left=target.left, **closing.money(target),
+        )
+        if 0 < target.closed < target.wanted:
+            out["unfilled_volume"] = round(target.wanted - target.closed, 8)
+        if len(target.deal_numbers) == 1:
+            out["deal"] = target.deal_numbers[0]
+    if not target.done:
+        problem = _problem(target)
+        out.update({key: value for key, value in problem.items() if key != "retryable" or value})
+    if full:
+        out.update(
+            tries=target.tries, attempts=target.attempts, orders=target.orders, deals=target.deal_numbers,
+        )
+        if kind == "positions" and target.closed:
+            opened = validation._time_sort_key(row, ("time_msc", "time"))
+            out.update(
+                entry_price=row.price_open, quoted_price=target.quoted,
+                slippage_points=target.slippage(mt5, out["price"]),
+                seconds_open=int(broker_now_epoch() - opened) if opened else None,
+            )
+    return out
+
+
+def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, run: Run, full: bool) -> Dict[str, Any]:
+    """Cancel the orders, close the positions, and look at both lists again. Only this last look decides about success.
+
+    The orders go first: one that is filled in the meantime is a position by the time the positions are read. What turns
+    up during the first round gets a second one.
+    """
+    acted: Dict[str, List[Target]] = {"orders": [], "positions": []}
+    left: Dict[str, List[int]] = {}
+    unreadable: Dict[str, Any] = {}
+
+    def fresh(kind: str, ticket: int) -> bool:
+        return all(ticket != target.row.ticket for target in acted[kind])
+
+    for _round in range(2):
+        try:
+            for kind in acted:
+                rows = closing.select(mt5, kind, scope, priority=request.close_priority)
+                acted[kind] += _act(mt5, kind, [row for row in rows if fresh(kind, row.ticket)], request, scope, run)
+            left = {kind: [row.ticket for row in closing.select(mt5, kind, scope)] for kind in acted}
+        except BookUnavailable as stop:
+            if not any(acted.values()):
+                raise
+            unreadable = {"error": f"What is left could not be read. {stop}", "error_code": stop.answer["error_code"]}
+        if unreadable or not any(fresh(kind, ticket) for kind, tickets in left.items() for ticket in tickets):
+            break
+    everything = [target for targets in acted.values() for target in targets]
+    if not everything:
+        return {"success": True, "no_action": True, "message": _nothing_matches(list(acted))}
+    answer: Dict[str, Any] = {
+        "success": not unreadable and not any(left.values()), "target": "all_exposure",
+        "order_sent": any(target.sent_at is not None for target in everything),
+    }
+    if not answer["success"]:
+        failed = [target for target in everything if not (target.done or target.skipped or target.result == "filled")]
+        reasons = [_joint_problem(failed)] if failed else []
+        still = [
+            f"{_WORDS[kind][0]}{'s' if len(tickets) > 1 else ''} {', '.join(map(str, tickets))}"
+            for kind, tickets in left.items() if tickets
+        ]
+        where = unreadable or {"error": f"Not all is gone: {' and '.join(still)}.", "error_code": "account_not_flat"}
+        answer.update({"remediation": WHERE_TO_LOOK, **where, **(reasons[0] if reasons else {})}, partial_failure=any(
+            target.closed for target in everything
+        ), error=" ".join(problem["error"] for problem in [where, *reasons]))
+        answer.update({_LEFT[kind]: tickets for kind, tickets in left.items() if tickets})
+    rows = {kind: [_result(mt5, target, kind, full) for target in targets] for kind, targets in acted.items()}
+    for row in rows["orders"]:
+        if row["result"] == "filled":  # It is a position now, and that has a row of its own.
+            for name in ("error", "error_code", "remediation"):
+                del row[name]
+    for kind, targets in acted.items():
+        answer[f"{_WORDS[kind][1]}_count"] = sum(target.result == _WORDS[kind][1] for target in targets)
+    if any(target.closed for target in acted["positions"]):
+        answer["net_pnl"] = _sum(row["net_pnl"] for row in rows["positions"] if row["closed_volume"])
+        answer["net_pnl_note"] = _NET_PNL_NOTE
+    answer.update({_LEGS[kind]: rows[kind] for kind in acted if rows[kind]})
+    _warn_of_others(answer, request, [target.row for target in everything])
+    _note_comment(answer, request, full)
+    for target in everything:
+        for warning in target.warnings:
+            _add_warning(answer, warning["code"], warning["message"])
+    return answer

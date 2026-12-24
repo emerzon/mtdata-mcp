@@ -52,6 +52,10 @@ _REFUSALS = {
     10034: Refusal("volume_limit_exceeded", "positions and orders would exceed its limit for this symbol", _OTHER_VOLUME),
     10035: Refusal("order_type_not_allowed", "it does not take this type of order", "Use another order type."),
     10036: Refusal("position_closed", "the position is closed already", "Look at trade_get_open."),
+    10038: Refusal("invalid_volume", "the volume is larger than what is still open", "Look at trade_get_open."),
+    10039: Refusal(
+        "request_locked", "another order closes this position already", "Look at trade_get_open in a moment.", True,
+    ),
     10040: Refusal("too_many_positions", "too many positions are open", "Close some of them first."),
     10042: Refusal("symbol_long_only", "it allows only BUY orders for this symbol", _ASK_BROKER),
     10043: Refusal("symbol_short_only", "it allows only SELL orders for this symbol", _ASK_BROKER),
@@ -75,12 +79,12 @@ def refusal_reason(retcode: Any, comment: Any = None) -> str:
     return refusal.reason if refusal else str(comment or "").strip() or f"return code {retcode}"
 
 
-def explain_refusal(retcode: Any, comment: Any = None) -> Dict[str, Any]:
-    """The answer for an order that the broker has clearly refused."""
+def explain_refusal(retcode: Any, comment: Any = None, purpose: str = "") -> Dict[str, Any]:
+    """The answer for a request that the broker has clearly refused: an order, or for example to "close position 5"."""
     refusal = _lookup(retcode)
     return {
         "success": False,
-        "error": f"The broker refused the order: {refusal_reason(retcode, comment)}.",
+        "error": f"The broker refused {f'to {purpose}' if purpose else 'the order'}: {refusal_reason(retcode, comment)}.",
         "error_code": refusal.error_code if refusal else "request_rejected",
         "remediation": refusal.remedy if refusal else "Look at the journal of the MetaTrader terminal.",
         "retryable": bool(refusal and refusal.retryable),

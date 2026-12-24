@@ -213,12 +213,7 @@ def test_trade_close_validation_error_uses_correlation_as_request_id(caplog):
     request = TradeCloseRequest()
 
     with caplog.at_level("INFO", logger="mtdata.core.trading.use_cases"):
-        result = run_trade_close(
-            request,
-            close_positions=MagicMock(),
-            cancel_pending=MagicMock(),
-            correlation_id="close-call",
-        )
+        result = run_trade_close(request, correlation_id="close-call")
 
     assert result["success"] is False
     assert result["correlation_id"] == "close-call"

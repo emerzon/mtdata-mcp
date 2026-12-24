@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional
 
 from mtdata.shared.output_contract import build_pagination_meta, resolve_output_contract
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
@@ -221,6 +221,7 @@ def _project_open_position_rows(payload: Dict[str, Any], *, request: Any) -> Non
         "spread_quality",
         "swap",
         "profit",
+        "net_profit",
         "usable_for_live_trading",
         "magic",
         "comment",
@@ -237,35 +238,16 @@ _TRADE_VOLUME_UNITS = {
     "volume_initial": BROKER_VOLUME_UNIT,
     "volume_current": BROKER_VOLUME_UNIT,
     "requested_volume": BROKER_VOLUME_UNIT,
-    "remaining_volume": BROKER_VOLUME_UNIT,
+    "unfilled_volume": BROKER_VOLUME_UNIT,
 }
 _TRADE_MONEY_FIELDS = {
     "profit",
+    "net_profit",
     "commission",
     "swap",
     "fee",
     "net_pnl",
 }
-
-
-_MT5_TICKET_FIELDS = (
-    "ticket",
-    "identifier",
-    "position_id",
-    "position",
-    "order",
-    "deal",
-)
-
-
-def _ticket_fields(obj: Any) -> Dict[str, int]:
-    """Return valid values from the standard MT5 ticket fields."""
-    out: Dict[str, int] = {}
-    for field in _MT5_TICKET_FIELDS:
-        ticket = validation._safe_int_ticket(getattr(obj, field, None))
-        if ticket is not None:
-            out[field] = ticket
-    return out
 
 
 def _trade_read_scope(request: Any) -> str:
@@ -700,37 +682,6 @@ _TRADE_HISTORY_COMPACT_ORDER_FIELDS = (
     "comment",
 )
 
-_TRADE_HISTORY_ORDER_TYPES_BY_CODE = {
-    0: "BUY",
-    1: "SELL",
-    2: "BUY_LIMIT",
-    3: "SELL_LIMIT",
-    4: "BUY_STOP",
-    5: "SELL_STOP",
-    6: "BUY_STOP_LIMIT",
-    7: "SELL_STOP_LIMIT",
-    8: "CLOSE_BY",
-}
-
-
-def _canonical_trade_history_order_type(value: Any) -> Any:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return _TRADE_HISTORY_ORDER_TYPES_BY_CODE.get(value, value)
-    text = str(value or "").strip()
-    if not text:
-        return value
-    if text.isdigit():
-        return _TRADE_HISTORY_ORDER_TYPES_BY_CODE.get(int(text), value)
-    token = text.upper().replace("-", "_").replace(" ", "_")
-    while "__" in token:
-        token = token.replace("__", "_")
-    if token.startswith("ORDER_TYPE_"):
-        token = token.removeprefix("ORDER_TYPE_")
-    return token
-
-
 def _round_trade_money_value(value: Any) -> Any:
     try:
         numeric = float(value)
@@ -817,7 +768,7 @@ def _compact_trade_history_row(
             compact["done_time"] = compact["time_done"]
         raw_order_type = _first_present(compact, "type_label", "type")
         if raw_order_type is not None:
-            compact["order_type"] = _canonical_trade_history_order_type(
+            compact["order_type"] = validation.order_type_name(
                 raw_order_type
             )
         state = _first_present(compact, "state_label", "state")
@@ -1156,53 +1107,6 @@ def normalize_trade_history_output(
         out.setdefault("timezone", timezone_label)
         _attach_trade_volume_units(out)
     return out
-
-
-def _resolve_fill_identity(
-    mt5: Any, *, position_id: Optional[int], order: Optional[int], deal: Optional[int],
-    symbol: str, side: str, volume: float, magic: Optional[int],
-) -> Tuple[Optional[Any], Optional[int], Dict[str, Any]]:
-    """Require one open position consistent with the fill, even on a symbol-wide lookup."""
-    candidate = position_id or order
-    diag = {"method": "fill_identity", "position_id": position_id, "magic_filter": magic}
-
-    def matches(row: Any) -> bool:
-        fields = _ticket_fields(row)
-        if "ticket" not in fields or getattr(row, "symbol", None) != symbol:
-            return False
-        if validation._resolve_position_side(row, mt5) != side:
-            return False
-        if magic is not None and validation._safe_int_magic(getattr(row, "magic", None)) != magic:
-            return False
-        if not math.isclose(validation._safe_float_attr(row, "volume"), volume, rel_tol=0., abs_tol=1e-12):
-            return False
-        if any(
-            supplied is not None and name in fields and fields[name] != supplied
-            for name, supplied in (("order", order), ("deal", deal))
-        ):
-            return False
-        identifiers = {fields[k] for k in ("identifier", "position_id", "position") if k in fields}
-        if position_id is not None:
-            return identifiers == {position_id} if identifiers else fields["ticket"] == position_id
-        if deal is not None and fields.get("deal") == deal:
-            return True
-        return order is not None and (fields.get("order") == order or (
-            identifiers == {order} if identifiers else fields["ticket"] == order
-        ))
-
-    queries = [{"ticket": candidate}] if candidate else []
-    queries.append({"symbol": symbol})
-    for query in queries:
-        try:
-            rows = mt5.positions_get(**query)
-        except Exception:
-            continue
-        selected = [row for row in rows if matches(row)] if isinstance(rows, (list, tuple)) else []
-        if len(selected) > 1:
-            return None, None, {**diag, "rejected_reason": "ambiguous_fill_position"}
-        if selected:
-            return selected[0], validation._safe_int_ticket(selected[0].ticket), diag
-    return None, None, diag
 
 
 @mcp.tool()

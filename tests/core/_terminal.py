@@ -303,7 +303,7 @@ class Terminal(ModuleType):
     def order_check(self, _request): return None
 
     def order_send(self, request):
-        """Fill market orders at the quote and accept all others, unless ``reply`` says something else."""
+        """Fill market orders at the quote, which closes positions, and accept all others, unless ``reply`` says something else."""
         self.sent.append(request)
         if self.reply is not None:
             return self.reply(request)
@@ -311,6 +311,13 @@ class Terminal(ModuleType):
         market = request["action"] == self.TRADE_ACTION_DEAL
         price = (info.ask if request["type"] % 2 == 0 else info.bid) if market else 0.0
         number = 90_000 + 2 * len(self.sent)
+        closed = [position for position in self.positions if market and position.ticket == request.get("position")]
+        for position in closed:
+            self.positions.remove(position)
+            self.deals.append(Deal(
+                number + 1, number, int(time.time()), int(time.time() * 1000), request["type"], 1, position.magic,
+                position.identifier, 3, position.volume, price, 0.0, position.swap, 0.0, 0.0, position.symbol, "", "",
+            ))
         return Result(
             10009, number + 1 if market else 0, number, request.get("volume", 0.0), price, info.bid, info.ask,
             "Request executed", 77, 0, request,

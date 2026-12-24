@@ -110,9 +110,10 @@ Alignment guide:
 - On a netting account, leave `stop_loss` and `take_profit` out of an order that adds to a position. The position keeps its own; move them with `trade_modify`.
 - Unprotected-position recovery after a failed SL/TP attach is always on; do not send `auto_close_on_sl_tp_fail` (it is not a request field).
 - `trade_modify` always operates by `ticket`.
-- `trade_close(ticket=...)` closes one position or one pending order by ticket.
-- Bulk symbol cleanup requires `trade_close(symbol="{{SYMBOL}}", close_all=true)`. Do not assume `trade_close(symbol=...)` alone is valid.
-- Use `trade_close(ticket=..., volume=...)` only for partial closes of an open position.
+- `trade_close(ticket=...)` closes one position. A pending order needs `trade_close(ticket=..., target="pending")`.
+- Use `trade_close(ticket=..., volume=...)` only for partial closes of an open position. `position_volume_left` is what stays open.
+- `trade_close(symbol="{{SYMBOL}}")` means all positions in the symbol, also those of other programs, which `by_magic` lists. Add `target="all_exposure"` to cancel the pending orders as well. The live call without a ticket needs `confirm_close_all=true`.
+- After a live `trade_close`, `result` says for each ticket what happened. `partly_closed` leaves a smaller position open, and `unknown` or `queued` may still be carried out: look before you send it again.
 
 ## Execution Failure Recovery
 If `trade_place`, `trade_modify`, or `trade_close` reports an error, rejection, or unclear result:

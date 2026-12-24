@@ -757,8 +757,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Select the whole account when ticket, symbol, and magic are omitted."
     ),
     ("trade_close", "target"): (
-        "Object class: positions, pending, or all_exposure. The default positions "
-        "target never cancels pending orders."
+        "Object class: positions, pending, or all_exposure, which cancels the orders first and then closes the "
+        "positions. The default positions target never cancels pending orders."
     ),
     ("trade_close", "confirm_close_all"): (
         "Confirm any live ticketless bulk operation, including symbol and magic scopes."
@@ -767,7 +767,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Preview the close request without sending it to the broker."
     ),
     ("trade_close", "pnl_filter"): (
-        "Position P&L filter: all, profit, or loss."
+        "Position P&L filter: all, profit, or loss. Swap counts."
     ),
     ("trade_close", "close_priority"): (
         "When multiple positions match, close loss_first, profit_first, or largest_first."

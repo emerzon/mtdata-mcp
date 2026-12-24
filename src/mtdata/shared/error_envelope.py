@@ -170,7 +170,7 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
     "close_scope_required": {
         "remediation": (
-            "Specify --ticket, --symbol, --magic, or --close-all true, then retry "
+            "Specify --ticket, --symbol, --side, --magic, or --close-all true, then retry "
             "trade_close."
         ),
         "related_tools": ["trade_get_open", "trade_get_pending"],

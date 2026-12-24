@@ -19,6 +19,7 @@ from mtdata.core.trading.use_cases.common import (
     _trade_page_identity_error,
     _trade_rows_to_dataframe,
     logger,
+    open_result,
 )
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
@@ -254,15 +255,20 @@ def _observed_money(df: Any, field: str, pd_module: Any) -> Any:
     )
 
 
+def _net_profit(df: Any, pd_module: Any) -> Any:
+    """Profit and swap of each position together, as trade_close counts them."""
+    return pd_module.Series([open_result(row) for row in df.itertuples()], index=df.index, dtype=object)
+
+
 def _filter_trade_query_profit(df: Any, request: Any, pd_module: Any) -> Any:
     profit_only = bool(getattr(request, "profit_only", False))
     loss_only = bool(getattr(request, "loss_only", False))
     if not profit_only and not loss_only:
         return df
-    profit = _observed_money(df, "profit", pd_module)
+    result = _net_profit(df, pd_module)
     if profit_only:
-        return df.loc[profit > 0.0].copy()
-    return df.loc[profit < 0.0].copy()
+        return df.loc[result > 0.0].copy()
+    return df.loc[result < 0.0].copy()
 
 
 def _filter_trade_query_side_and_type(df: Any, request: Any) -> Any:
@@ -496,6 +502,7 @@ def _build_trade_get_open_output(
             "price_current": _pick_trade_series(open_df, pd_module, "price_current"),
             "swap": _observed_money(open_df, "swap", pd_module),
             "profit": _observed_money(open_df, "profit", pd_module),
+            "net_profit": _net_profit(open_df, pd_module),
             "comment": _pick_trade_series(open_df, pd_module, "comment"),
             "magic": _pick_trade_series(open_df, pd_module, "magic"),
             "timezone": timezone_label,

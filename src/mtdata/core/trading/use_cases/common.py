@@ -83,13 +83,19 @@ def _linearized_account_currency_notional(
     return exposure if math.isfinite(exposure) else None
 
 
+def open_result(position: Any) -> Optional[float]:
+    """Profit and swap of an open position together. Commission and fees stand only in its deals."""
+    profit = validation._safe_float_attr(position, "profit", None)
+    return None if profit is None else round(profit + validation._safe_float_attr(position, "swap"), 8)
+
+
 def _sort_close_positions(
     positions: List[Any], priority: Optional[str], mt5: Any = None,
 ) -> List[Any]:
     """Apply the same stable close priority to broker rows and query pages."""
     if priority in {"loss_first", "profit_first"}:
         def profit_rank(pos: Any) -> float:
-            profit = validation._safe_float_attr(pos, "profit", None)
+            profit = open_result(pos)
             if profit is None:
                 return math.inf
             return profit if priority == "loss_first" else -profit
@@ -177,23 +183,15 @@ def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any, deals: bool = False) 
 
 
 def _has_submission_evidence(result: Any) -> bool:
-    """Look through bulk close legs even when no child reported completion."""
+    """Whether an answer shows that a request has left the computer."""
     if not isinstance(result, dict) or result.get("dry_run") or result.get("no_action"):
         return False
-    if (
+    return (
         result.get("order_sent") is True
         or result.get("ambiguous") is True
         or result.get("error_code") == "order_send_ambiguous"
         or result.get("execution_status") in ("queued", "partial", "complete")
         or result.get("retcode") not in (None, ORDER_NOT_SENT)
-    ):
-        return True
-    rows = result.get("results")
-    if isinstance(rows, list) and any(_has_submission_evidence(row) for row in rows):
-        return True
-    return any(
-        _has_submission_evidence(result.get(key))
-        for key in ("closed_positions", "cancelled_pending_orders")
     )
 
 
@@ -353,23 +351,6 @@ def _log_trade_correlation(
     if result.get("duplicate") is True:
         fields.append("duplicate=True")
     logger.info("event=trade_result operation=%s %s", operation, " ".join(fields))
-
-
-_CLOSE_PREVIEW_COLUMNS = (
-    "ticket", "symbol", "side", "volume", "profit", "price_open", "price_current", "sl", "tp", "magic",
-)
-
-
-def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep what identifies the positions of a close preview, always in the same order."""
-    out = dict(payload)
-    if isinstance(out.get("matched_positions"), list):
-        out["matched_positions"] = [
-            {key: row[key] for key in _CLOSE_PREVIEW_COLUMNS if key in row} for row in out["matched_positions"]
-        ]
-    if isinstance(out.get("closed_positions"), dict):
-        out["closed_positions"] = _compact_close_preview_payload(out["closed_positions"])
-    return out
 
 
 def _trade_page_identity_error(frame: Any, *, operation: str) -> Optional[Dict[str, Any]]:

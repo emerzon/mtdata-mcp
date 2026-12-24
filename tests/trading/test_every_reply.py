@@ -4,7 +4,7 @@ import itertools
 
 import pytest
 
-from tests.trading._broker import BUY, SELL, Broker, place
+from tests.trading._broker import BUY, SELL, Broker, close, place
 
 ACCOUNTS = {"hedging": (False, None), "netting": (True, None), "netting, long": (True, BUY), "netting, short": (True, SELL)}
 ORDERS = {
@@ -81,3 +81,39 @@ def test_an_order_trades_once_and_keeps_its_stop(monkeypatch, account, reply):
             assert again.get("duplicate") or again["error_code"] == "idempotency_request_in_progress", case
         else:  # A clear refusal frees the key.
             assert again.get("duplicate") is None and len(broker.sent) > after[2], case
+
+
+@pytest.mark.parametrize("lag", [0.0, 0.5])
+@pytest.mark.parametrize("target", ["part", "whole", "several"])
+@pytest.mark.parametrize("reply", CARRIED_OUT + NOT_CARRIED_OUT)
+def test_a_close_closes_once_and_the_answer_is_true(monkeypatch, reply, target, lag):
+    broker = Broker().add().install(monkeypatch)
+    tickets = [broker.open(BUY, 1.0), broker.open(BUY, 0.5, magic=3)]
+    broker.lag, broker.replies = lag, scripted(broker, reply)
+    wanted = {
+        "part": {"ticket": tickets[0], "volume": 0.4}, "whole": {"ticket": tickets[0]},
+        "several": {"close_all": True, "confirm_close_all": True},
+    }[target]
+    expected = {"part": [0.6, 0.5], "whole": [0.5], "several": []}[target]
+    try:
+        answer = close(**wanted, idempotency_key=f"{reply} {target} {lag}")
+    except KeyboardInterrupt:
+        answer = {}
+    left = [volume for _side, volume, _sl, _tp in broker.book]
+    if answer:
+        rows = answer.get("results", [answer])
+        assert answer["success"] is (left == expected), answer
+        for row in rows:  # Whatever the answer claims to be closed or open has to be the case.
+            volume = next((held.volume for held in broker.positions if held.ticket == row["ticket"]), 0.0)
+            if row["result"] in ("closed", "partly_closed", "not_closed"):
+                assert row["position_volume_left"] == pytest.approx(volume), row
+            else:
+                assert row["result"] == "unknown" and not answer["success"] and answer["ambiguous"] is True, row
+
+    requests, traded = len(broker.sent), bool(broker.deals)
+    again = close(**wanted, idempotency_key=f"{reply} {target} {lag}")
+    if traded:  # The key must keep it from trading again.
+        assert [volume for _side, volume, _sl, _tp in broker.book] == left and len(broker.sent) == requests
+        assert again.get("duplicate") or again["error_code"] == "idempotency_request_in_progress"
+    elif answer.get("ambiguous") is None:  # A clear refusal frees the key.
+        assert again.get("duplicate") is None and len(broker.sent) > requests

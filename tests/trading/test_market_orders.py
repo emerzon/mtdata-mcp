@@ -109,7 +109,7 @@ def test_a_partial_fill_says_what_to_do(broker):
     for part in (
         "error_code: partially_filled", "Only 0.04 of 0.1 lots were filled", "ticket 1001",
         "Do not send the full volume again",
-        "filled_volume: 0.04", "remaining_volume: 0.06", "protection_status: protected",
+        "filled_volume: 0.04", "unfilled_volume: 0.06", "protection_status: protected",
     ):
         assert part in text, part
 

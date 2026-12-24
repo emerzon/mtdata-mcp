@@ -208,6 +208,17 @@ is the baseline risk warning for leveraged short-horizon operation.
   `order_queued` or `order_send_ambiguous` the order may still be filled. After
   `protection_not_applied`, `protection_not_verified`, or `position_levels_lost`,
   make sure at once that the position has its stop, or is closed.
+- `trade_close` closes positions, and cancels pending orders only with
+  `target=pending`. `target=all_exposure` does both and reports success only if
+  nothing in the scope is left; `positions_left` and `pending_orders_left` name
+  the rest. `result` says what became of each ticket: after `partly_closed`
+  manage the smaller position, and after `unknown` or `queued` the request may
+  still be carried out.
+- Without `magic`, a bulk close also takes positions of other programs and of
+  people. `by_magic` in the preview lists them.
+- `ticket_changed` names the new ticket of a position. After a reversal it has
+  the other direction, so check it before you close it. `net_pnl` leaves out the
+  commission for opening; `trade_journal_analyze` includes it.
 - `error_code=cancelled_before_send` means that nothing reached the broker: the
   call was cancelled, or had to wait too long for MetaTrader. Refresh the quote
   and check the setup before you send it again; its idempotency key is free.

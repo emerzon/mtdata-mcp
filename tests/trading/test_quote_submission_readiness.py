@@ -15,7 +15,7 @@ def test_reconciled_quote_readiness_includes_raw_submission_policy(monkeypatch, 
     monkeypatch.setattr(quote, "_symbol_point", lambda *args: .01)
     monkeypatch.setattr("time.time", lambda: now)
     selected, metadata = quote.resolve_quote_tick(SimpleNamespace(), "BTCUSD", raw, now_epoch=now)
-    error = validation._validate_tick_freshness(raw, symbol="BTCUSD")
+    error = quote.tick_age_error(validation._tick_age_seconds(raw), symbol="BTCUSD")
     assert metadata["send_path_tick_fresh"] is (error is None)
     context = common.build_trade_quote_context("BTCUSD", selected, now_epoch=now, source_metadata=metadata)
     if error:

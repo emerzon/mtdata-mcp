@@ -18,7 +18,6 @@ from mtdata.core.trading.requests import (
     TradePlaceRequest,
 )
 from mtdata.core.trading.use_cases import (
-    run_trade_close,
     run_trade_modify,
     run_trade_place,
 )
@@ -98,102 +97,6 @@ def test_trade_prices_snap_to_trade_tick_size_when_coarser_than_point():
 def test_run_trade_close_rejects_conflicting_profit_and_loss_filters():
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         TradeCloseRequest(close_all=True, profit_only=True, loss_only=True)
-
-
-def test_run_trade_close_uses_history_lookup_when_ticket_is_already_closed():
-    request = TradeCloseRequest(ticket=123, dry_run=False)
-    close_positions = MagicMock(
-        return_value={
-            "error": "Position 123 not found.",
-            "error_code": "ticket_not_found",
-        }
-    )
-    cancel_pending = MagicMock(
-        return_value={
-            "error": "Pending order 123 not found.",
-            "error_code": "ticket_not_found",
-        }
-    )
-    lookup_ticket_history = MagicMock(
-        return_value={
-            "message": "Ticket 123 was a Buy position that has already been closed at 2026-03-29 10:00 UTC. No action taken.",
-            "no_action": True,
-            "checked_scopes": ["positions", "pending_orders", "history_deals"],
-        }
-    )
-
-    result = run_trade_close(
-        request,
-        close_positions=close_positions,
-        cancel_pending=cancel_pending,
-        lookup_ticket_history=lookup_ticket_history,
-    )
-
-    assert result["no_action"] is True
-    assert "already been closed" in result["message"]
-    assert result["checked_scopes"] == ["positions", "pending_orders", "history_deals"]
-    lookup_ticket_history.assert_called_once_with(123)
-
-
-def test_run_trade_close_passes_magic_filter_to_all_exposure_legs():
-    request = TradeCloseRequest(
-        magic=987,
-        target="all_exposure",
-        confirm_close_all=True,
-        dry_run=False,
-    )
-    close_positions = MagicMock(return_value={"closed_count": 1})
-    cancel_pending = MagicMock(return_value={"cancelled_count": 1})
-
-    result = run_trade_close(
-        request,
-        close_positions=close_positions,
-        cancel_pending=cancel_pending,
-    )
-
-    assert result["success"] is True
-    assert result["closed_count"] == 1
-    assert result["cancelled_count"] == 1
-    close_positions.assert_called_once()
-    cancel_pending.assert_called_once()
-    assert close_positions.call_args.kwargs["magic"] == 987
-    assert cancel_pending.call_args.kwargs["magic"] == 987
-
-
-def test_run_trade_close_passes_side_only_to_position_leg():
-    request = TradeCloseRequest(
-        symbol="EURUSD",
-        side="short",
-        target="all_exposure",
-        confirm_close_all=True,
-        dry_run=False,
-    )
-    close_positions = MagicMock(return_value={"closed_count": 1})
-    cancel_pending = MagicMock(return_value={"cancelled_count": 2})
-
-    result = run_trade_close(
-        request,
-        close_positions=close_positions,
-        cancel_pending=cancel_pending,
-    )
-
-    assert result["success"] is True
-    assert request.side == "SELL"
-    assert close_positions.call_args.kwargs["side"] == "SELL"
-    assert cancel_pending.call_args.kwargs["symbol"] == "EURUSD"
-    assert "side" not in cancel_pending.call_args.kwargs
-
-
-def test_run_trade_close_preview_uses_transport_neutral_comment():
-    result = run_trade_close(
-        TradeCloseRequest(symbol="EURUSD", dry_run=True, confirm_close_all=True),
-        close_positions=lambda **_kwargs: {"success": True, "matched_count": 1},
-        cancel_pending=MagicMock(),
-    )
-
-    assert result["success"] is True
-    assert result["comment"] == "mtdata close"
-    assert result["applied_comment"] == "mtdata close"
 
 
 def test_normalize_trade_comment_sanitizes_special_characters():

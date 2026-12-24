@@ -48,8 +48,7 @@ canonical decimal string and set
 A dry run checks the request **without sending it to MT5**. Previews of
 `trade_place`, `trade_modify`, and `trade_close` have `dry_run=true`,
 `would_send_order=false`, and `preview_ok`, which says whether the request could
-go out now. Those of modify and close also have `actionability=preview_only` and
-a `preview_scope_summary`.
+go out now.
 
 The preview of `trade_place` takes the same steps as the live order, so both
 refuse the same things:
@@ -83,12 +82,11 @@ also has `guardrail_blocked=true` and names the broken limits in `violations`. T
 limits on symbol and volume come first and those on the risk of the account last,
 so another limit can turn up once the order respects the first ones.
 
-Ticketless bulk `trade_close` dry runs are different: when selection
-and local validation succeed they return `success=true` and `preview_ok=true`
-with `authorization_status=required`, `required_confirmation`, and
-`validation.live_submission_eligible=false`. Confirmation is enforced only for
-`--dry-run false`. The CLI prints blocked safety previews and exits `1`; an
-eligible preview, including an unconfirmed bulk dry run, exits `0`.
+The previews of `trade_close` and `trade_modify` use the same rules as the live run, too,
+and say whether your terminal may trade at all. If a close can reach more than one
+position or order, the live run also needs `--confirm-close-all true`. The preview says so
+in `required_confirmation`, but works without it. The CLI prints blocked previews and exits
+`1`; a preview that is fine exits `0`.
 
 A blocked preview leaves out the figures of the order that is not sent, such as
 margin and distances. `--detail full` shows them, and for every preview the quote
@@ -103,16 +101,12 @@ An order without a comment gets one from mtdata, with a mark of its own:
 by this mark. Your own comment goes out as you wrote it, because you may look for
 your positions by it.
 
-Trade previews and live submissions report `requested_comment` and
-`applied_comment` for the outbound order tag. Live broker status text from
-`MqlTradeResult.comment` is `broker_message`; `comment` keeps the applied tag
-in both dry-run and live responses. MT5-bound comments use a conservative
-ASCII subset and are capped at 29 characters for place and cancel requests, or
-24 characters for position-close requests. `trade_modify` cannot retag an
-existing ticket. When a supplied comment changes, the preview includes
-structured sanitization or truncation metadata and a warning. For
-`target=all_exposure`, `comment_previews` shows the separate close and
-pending-cancel forms because their limits differ.
+`--comment` goes into the order or the closing deal. MetaTrader takes only plain letters,
+digits, and a few signs, and mtdata sends at most 29 characters for a new order and 24 for a
+close. If your text has to change, the warning `comment_changed` shows how it reads. The
+answer to a new order repeats it in `comment`; what the broker wrote is in
+`broker_message`. MetaTrader stores no comment when an order is cancelled or a stop is
+moved.
 
 **What mtdata checks itself,** in the preview and again before the live order: the
 account, what the broker allows for the symbol, volume, quote, and prices with
@@ -230,7 +224,8 @@ work a moment later. `quoted_price` is the price that you saw before the order, 
 
 Without `--deviation`, an order allows twice the current spread, and at least 20
 points. The limit counts from the quote before the order, also if the broker asks for
-a new price in between. A configured
+a new price in between. A close without `--deviation` allows as much, but counts from the
+newest quote each time, because getting out matters more than the price. A configured
 [`MTDATA_TRADE_SAFETY_MAX_DEVIATION`](ENV_VARS.md#trade-guardrails) caps it. Many brokers fill at
 their own price, whatever you allow ("market execution"). The preview says so if you
 set `--deviation` for such a symbol.
@@ -332,66 +327,101 @@ Guardrails apply to `trade_modify` only for pending-order changes and SL changes
 
 ## `trade_close`
 
-`trade_close` acts on one explicit object class. It closes positions by default,
-cancels pending orders only with `--target pending`, and flattens both classes
-with `--target all_exposure`. There is no automatic position-to-order fallback.
+Closes positions, and cancels pending orders only if you ask for it with `--target`. It
+never turns to the other kind by itself.
+
+```bash
+# What would closing half of this position bring?
+mtdata-cli trade_close --ticket 123456789 --volume 0.05 --dry-run true
+
+# Close it
+mtdata-cli trade_close --ticket 123456789 --dry-run false
+
+# Cancel one pending order
+mtdata-cli trade_close --ticket 987654321 --target pending --dry-run false
+
+# Preview closing only long EURUSD positions
+mtdata-cli trade_close --symbol EURUSD --side BUY --dry-run true
+
+# Cancel all orders and close all positions of one strategy
+mtdata-cli trade_close --magic 3001 --target all_exposure --confirm-close-all true --dry-run false
+```
 
 | Flag | Default | Notes |
 |------|---------|-------|
-| `--ticket` | — | Act on one ticket in the selected target class |
-| `--target` | `positions` | `positions`, `pending`, or `all_exposure` (bulk scopes only) |
-| `--volume` | — | Partial-close size (validated against broker step) |
-| `--symbol` | — | Restrict closes to a symbol |
-| `--side` | — | Restrict open positions to `BUY`/`LONG` or `SELL`/`SHORT`. For `all_exposure`, also specify `--symbol`, `--magic`, or `--close-all true` to scope pending cancellations. |
-| `--magic` | — | Restrict closes to a magic number |
-| `--close-all` | `false` | Select the whole account when ticket, symbol, side, and magic are omitted |
-| `--confirm-close-all` | `false` | **Required** for any ticketless live bulk operation |
-| `--pnl-filter` | `all` | Close all matches, only winners (`profit`), or only losers (`loss`) |
-| `--close-priority` | — | `loss_first`, `profit_first`, or `largest_first`; largest uses broker tick economics to compare approximate account-currency exposure, with lot size only as a fallback |
-| `--deviation` | `20` | Max slippage in points |
-| `--dry-run` | `true` | Preview by default; set `false` explicitly for a live close |
+| `--ticket` | — | One position, or one order with `--target pending` |
+| `--target` | `positions` | `positions`, `pending` (orders), or `all_exposure` for both, without a ticket |
+| `--volume` | all | Lots to close, only together with `--ticket` |
+| `--symbol`, `--side`, `--magic` | — | Which positions and orders. `--side` is `BUY`/`LONG` or `SELL`/`SHORT` and only counts for positions |
+| `--close-all` | `false` | The whole account |
+| `--confirm-close-all` | `false` | **Required** for every live request without a ticket |
+| `--pnl-filter` | `all` | Only positions in `profit` or in `loss`, with swap included |
+| `--close-priority` | — | What goes first: `loss_first`, `profit_first` (both with swap), or `largest_first` by the money in the position |
+| `--deviation` | twice the spread, at least 20 | How many points the price may be worse than the quote ([more](#slippage)) |
+| `--comment` | `mtdata close` | At most 24 characters |
+| `--idempotency-key` | — | The same as for `trade_place` |
+| `--dry-run` | `true` | Set `false` explicitly for a live close |
+| `--detail` | `compact` | `full` adds the replies of the broker, the slippage, and the numbers of orders and deals |
 
-```bash
-# Preview a partial close of one ticket
-mtdata-cli trade_close --ticket 123456789 --volume 0.05 --dry-run true
+**What is checked before a close.** Less than before a new order, because getting out must
+not fail over a detail:
 
-# Cancel one pending order; default target=positions would not cancel it
-mtdata-cli trade_close --ticket 987654321 --target pending --dry-run false
+- The age of the quote is no obstacle. After ten seconds without a new one you get the
+  warning `quote_stale`, and the broker fills at its own current price.
+- Only the side that the close needs has to have a price, the bid for a long position and
+  the ask for a short one, and the ask must not lie below the bid. Brokers with market or
+  exchange execution need no price at all.
+- While the market is known to be closed, for example at the weekend, the preview is
+  blocked. A live close is sent all the same, because the broker knows its hours best.
+- With `--volume`, what stays open must be a volume that the broker allows. The largest
+  volume of one order is no limit: a larger position is closed in several orders, and
+  `orders_needed` in the preview says how many.
 
-# Close all positions account-wide
-mtdata-cli trade_close --close-all --confirm-close-all true --dry-run false
+**Trades of others.** Without `--magic`, a symbol or the whole account includes the trades
+that other programs, or you by hand, have opened. The warning `other_magic_numbers` and the
+table `by_magic` show them, in the preview and afterwards.
 
-# Close positions and cancel pending orders for one strategy
-mtdata-cli trade_close --magic 3001 --target all_exposure --confirm-close-all true --dry-run false
+### What became of a live close
 
-# Preview closing only long EURUSD positions in a hedged book
-mtdata-cli trade_close --symbol EURUSD --side BUY --dry-run true
-```
+`success=true` means that nothing is open any more of what you wanted to close. `result`
+says it for each position or order:
 
-**A close is not held to the rules for opening.** The age of the quote is no obstacle:
-after ten seconds without a new one you get the warning `quote_stale`, and the broker
-fills at its own current price. Only the side that the close needs has to have a price,
-the bid for a long position and the ask for a short one, and the ask must not lie below
-the bid. Brokers with market or exchange execution need no price at all. While the
-market is known to be closed, for example at the weekend, the preview is blocked. A live
-close is sent all the same, because the broker knows its hours best.
+| `result` | What happened |
+|----------|---------------|
+| `closed`, `cancelled` | Done. `closed_volume` is how much, `position_volume_left` what is still open. |
+| `already_closed`, `already_gone` | It was gone before mtdata did anything, for example at its stop loss. |
+| `partly_closed` | The market, or the broker, took only a part. `unfilled_volume` is what is missing. |
+| `not_closed`, `not_cancelled` | `error` names the reason, for example that the market is closed. |
+| `filled` | The order became a position before it could be cancelled. |
+| `queued`, `unknown` | The broker has not confirmed it, and MetaTrader still lists it. It may still be carried out, so look before you send it again. |
+| `skipped` | Since it was chosen, it does not fit `--pnl-filter` any more, so it stays open. |
 
-`--target all_exposure` cancels the pending orders first and closes the positions
-afterwards, so that an order which is filled in between is closed, too. Then mtdata reads
-both lists once more, and only this last look decides: `success=true` means that nothing
-in your scope is open or waiting any more. Otherwise `positions_left` and
-`pending_orders_left` name the tickets. The response keeps `closed_positions` and
-`cancelled_pending_orders` as separate legs, and one that fails does not stop the other.
-On a netting account a stop order can protect a position. It is gone a moment before the
-position is closed. There is no
-separate "confirm" token for `trade_place`/`trade_modify`; the extra
-`--confirm-close-all` gate applies to every ticketless live bulk close.
-Dry-run bulk previews can enumerate matching exposure without the flag. They
-remain successful previews (`success=true`, `preview_ok=true`) and report
-`authorization_status=required`, `required_confirmation="--confirm-close-all true"`,
-and `validation.live_submission_eligible=false`. Add the confirmation only when
-you intend `--dry-run false`, or include it on a preview if you want to verify
-that the same request is locally eligible to go live.
+After each run mtdata reads the lists of the terminal again, for up to a second and a half,
+so a lost reply is usually no open question. If the broker is only busy (too many requests,
+no quotes for a moment, a request still being processed), mtdata tries again up to four
+times, with pauses of 0.25 to 2 seconds. It never repeats a request whose outcome is
+unknown. If automatic trading is switched off, it stops after the first answer.
+
+`net_pnl` is what the closing deals brought: `profit`, `swap`, `commission`, and `fee`
+together. The commission for opening the position is not in it; `trade_journal_analyze`
+includes it. If the terminal does not show the deals yet, these fields are empty.
+
+If a request without a ticket did not work for all, `error` says how far it got,
+`partial_failure` is true if at least something was closed, and `positions_left` or
+`pending_orders_left` name the tickets.
+
+**If a ticket is not what you think,** nothing is sent, and `error_code` tells why:
+`ticket_changed` (after a reversal on a netting account, or when a broker opens a position
+again to charge swaps, it has another ticket, which the error names),
+`ticket_is_pending_order`, `order_already_filled`, or `ticket_not_in_scope`. A ticket that
+was closed earlier gives `success=true` with `no_action=true` and the time.
+
+**Everything at once.** `--target all_exposure` cancels the pending orders first and closes
+the positions afterwards, so that an order which is filled in between is closed, too. Then
+mtdata reads both lists once more, and only this last look decides: `success=true` means that
+nothing in your scope is open or waiting any more. `closed_positions` and
+`cancelled_pending_orders` list what was done. On a netting account a stop order can protect
+a position. It is gone a moment before the position is closed.
 
 ---
 

@@ -49,7 +49,9 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/refusals.py` | — | What the broker's return codes mean, and what to do |
 | `trading/outcome.py` | — | Looks for an order whose reply got lost |
 | `trading/protection.py` | — | Finds a new position and makes sure that it has its stop and target |
-| `trading/execution.py` | 2565 | Changes and closes positions and pending orders |
+| `trading/execution.py` | 2565 | Changes positions and pending orders |
+| `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
+| `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
 | `trading/positions.py` | 1728 | Position queries |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 936 | Input validation |

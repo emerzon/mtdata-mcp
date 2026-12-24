@@ -36,9 +36,7 @@ from .safety import (
 from .sizing import DEFAULT_KELLY_MAX_RISK_PCT, affordable_volume
 
 _OPPOSITE = {"BUY": "SELL", "SELL": "BUY"}
-_ORDER_TYPE_CODES = {name: code for code, name in enumerate(
-    ("BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT")
-)}
+_ORDER_TYPE_CODES = {name: code for code, name in enumerate(validation._ORDER_TYPE_NAMES)}
 # The ways in which a pending order can end: the constant for the request, and the flag in expiration_mode.
 _EXPIRATIONS = {
     "gtc": ("ORDER_TIME_GTC", 0), "day": ("ORDER_TIME_DAY", 1), "time": ("ORDER_TIME_SPECIFIED", 2),

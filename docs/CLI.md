@@ -835,7 +835,7 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 | Flag | Applies To | Description |
 |------|------------|-------------|
 | `--dry-run` | `trade_place`, `trade_modify`, `trade_close` | Preview the request without sending it to MT5. |
-| `--detail` | `trade_place` | Preview detail level; use `full` for execution diagnostics. |
+| `--detail` | `trade_place`, `trade_modify`, `trade_close` | How much the answer shows; `full` adds execution diagnostics. |
 | `--stop-limit-price` | `trade_place`, `trade_modify` | Limit leg activated by a stop-limit trigger. |
 | `--magic` | `trade_place`, `trade_get_open`, `trade_get_pending`, `trade_close`, `trade_history`, `trade_journal_analyze` | MT5 unsigned 64-bit magic number (`0..18446744073709551615`); zero is a valid exact filter. History and journal filtering happens before pagination and aggregation. |
 | `--require-stop-loss` | `trade_place` | Refuse an order without a stop-loss (default `true`). A take-profit is optional. |
@@ -846,8 +846,8 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 | `--side` | `trade_get_open`, `trade_close`, `trade_history`, `trade_journal_analyze` | Filter by direction; `trade_close` accepts `BUY`/`LONG` and `SELL`/`SHORT` for open positions only. |
 | `--close-all` | `trade_close` | Select the whole account when ticket, symbol, side, and magic are omitted. |
 | `--confirm-close-all` | `trade_close` | Confirm any ticketless live bulk operation. |
-| `--pnl-filter` | `trade_close`, `trade_get_open` | Filter positions by `all`, `profit`, or `loss`. |
-| `--close-priority` | `trade_close` | When multiple positions match, close `loss_first`, `profit_first`, or `largest_first`. |
+| `--pnl-filter` | `trade_close`, `trade_get_open` | Filter positions by `all`, `profit`, or `loss`. Swap counts. |
+| `--close-priority` | `trade_close`, `trade_get_open` | When multiple positions match, take `loss_first`, `profit_first`, or `largest_first`. |
 
 Every `trade_place`, `trade_modify`, and `trade_close` response includes a
 string `request_id` and matching `correlation_id`. The same correlation value
@@ -872,8 +872,9 @@ mtdata-cli trade_close --symbol EURUSD --side BUY --dry-run true
 ```
 
 `trade_close` never falls back between positions and pending orders. Use
-`--target all_exposure` with `--symbol`, `--magic`, or `--close-all true`. The
-response reports position closes and pending cancellations separately. `--side`
+`--target all_exposure` with `--symbol`, `--magic`, or `--close-all true`. It
+cancels orders first, closes positions afterwards, and then looks whether anything is
+left ([what the answer says](TRADING_SAFETY.md#what-became-of-a-live-close)). `--side`
 restricts only the positions, so it cannot define the scope of both actions alone.
 
 ### Review Trade Journal

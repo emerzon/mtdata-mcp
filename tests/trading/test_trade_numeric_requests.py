@@ -34,3 +34,9 @@ def test_sizing_rejects_boolean_risk_or_odds(sizing):
 def test_partial_close_rejects_unbounded_volume():
     with pytest.raises(ValidationError, match="volume"):
         TradeCloseRequest(ticket=42, volume=float("inf"))
+
+
+@pytest.mark.parametrize("model", [TradeCloseRequest, TradeModifyRequest])
+def test_a_fractional_ticket_never_selects_an_existing_trade(model):
+    with pytest.raises(ValidationError, match="ticket"):
+        model(ticket=7.1)

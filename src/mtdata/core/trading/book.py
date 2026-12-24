@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import time as _stdlib_time
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from . import validation
 
+# What the history says about a ticket: closed, filled, gone or seen, and a sentence about it.
+HistoryLookup = Callable[[int, str], Optional[tuple[str, str]]]
 
-class BookUnavailable(RuntimeError):
-    """The terminal did not hand out its positions or orders. ``answer`` is what the tool answers then."""
+
+class EndCall(Exception):
+    """Ends a trading call before anything is sent. ``answer`` says why."""
 
     def __init__(self, answer: Dict[str, Any]) -> None:
-        super().__init__(answer["error"])
+        super().__init__(answer.get("error") or answer.get("message"))
         self.answer = answer
+
+
+class BookUnavailable(EndCall):
+    """The terminal did not hand out its positions or orders."""
 
 
 def read_open(mt5: Any, kind: str, *, purpose: str, **filters: Any) -> List[Any]:
@@ -44,7 +51,73 @@ def find_open(mt5: Any, kind: str, ticket: int, *, purpose: str, by_identifier: 
     for filters in ({"ticket": ticket}, {}):
         rows = read_open(mt5, kind, purpose=purpose, **filters)
         for name in names:
-            for row in rows:
-                if validation._safe_int_ticket(getattr(row, name, None)) == ticket:
-                    return row
+            found = [row for row in rows if validation._safe_int_ticket(getattr(row, name, None)) == ticket]
+            if len(found) > 1:
+                raise BookUnavailable(validation.snapshot_unavailable_error(
+                    mt5, snapshot=kind, context=purpose, reason=f"The terminal lists {ticket} twice.",
+                ))
+            if found:
+                return found[0]
     return None
+
+
+def in_words(mt5: Any, kind: str, row: Any) -> str:
+    """For example: position 50001 (BUY 0.3 EURUSD), or pending order 50002 (BUY_LIMIT 0.3 EURUSD at 1.09)."""
+    if kind == "positions":
+        return f"position {row.ticket} ({validation._resolve_position_side(row, mt5)} {row.volume:g} {row.symbol})"
+    name = validation.order_type_name(getattr(row, "type", None))
+    return f"pending order {row.ticket} ({name} {row.volume_current:g} {row.symbol} at {row.price_open})"
+
+
+def explain_missing(
+    mt5: Any, kind: str, ticket: int, *, purpose: str, history: Optional[HistoryLookup] = None,
+) -> Dict[str, Any]:
+    """The answer if there is no position ("positions") or pending order ("orders") with this ticket.
+
+    It says what has become of the ticket, as far as the terminal knows. Nothing is ever done to another one instead:
+    after a reversal, for example, the position that is left has the other direction.
+    """
+    checked = {"positions": "positions", "orders": "pending_orders"}
+    position = find_open(mt5, "positions", ticket, purpose=purpose, by_identifier=True)
+    if position is not None and kind == "positions":
+        return _not_this_one(
+            ticket, "ticket_changed",
+            f"There is no position {ticket} any more. It is now {in_words(mt5, kind, position)}.",
+            f"Use --ticket {position.ticket} if you mean this position.",
+        )
+    if position is not None:
+        return already_filled(mt5, ticket, position)
+    if kind == "positions":
+        try:
+            order = find_open(mt5, "orders", ticket, purpose=purpose)
+        except BookUnavailable:
+            order, checked = None, {"positions": "positions"}
+        if order is not None:
+            return _not_this_one(
+                ticket, "ticket_is_pending_order", f"{ticket} is no position, but {in_words(mt5, 'orders', order)}.",
+                "Use --target pending to cancel it.",
+            )
+    state, text = (history(ticket, kind) if history else None) or (None, None)
+    if state == ("closed" if kind == "positions" else "gone"):
+        return {
+            "success": True, "result": "already_closed" if kind == "positions" else "already_gone", "no_action": True,
+            "ticket": ticket, "message": f"{text} Nothing was sent.",
+        }
+    if state == "filled" and kind == "orders":
+        return _not_this_one(
+            ticket, "order_already_filled", text, "trade_get_open shows whether its position is still open.",
+        )
+    scopes = [*checked.values(), *(["history"] if history else [])]
+    return validation.ticket_not_found_error(ticket, checked_scopes=scopes, note=text)
+
+
+def already_filled(mt5: Any, ticket: int, position: Any) -> Dict[str, Any]:
+    return _not_this_one(
+        ticket, "order_already_filled",
+        f"{ticket} is no pending order any more: it was filled, and {in_words(mt5, 'positions', position)} is open.",
+        "trade_get_open shows its stop and target. trade_close without --target closes it.",
+    )
+
+
+def _not_this_one(ticket: int, code: str, text: str, remedy: str) -> Dict[str, Any]:
+    return {"success": False, "error": text, "error_code": code, "ticket": ticket, "remediation": remedy}

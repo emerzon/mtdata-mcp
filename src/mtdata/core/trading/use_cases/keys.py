@@ -33,9 +33,10 @@ WHERE_TO_LOOK = "Look at trade_get_open, trade_get_pending and trade_history bef
 _STORE_ERRORS = (sqlite3.Error, OSError)
 # What a repeated request says first about the answer to the first one. The whole answer is in original_outcome.
 _DECISIVE_FIELDS = (
-    "error", "error_code", "ambiguous", "retcode_name", "execution_status", "order_status", "requested_volume",
-    "filled_volume", "remaining_volume", "price", "ticket", "position_ticket", "order", "deal", "protection_status",
-    "order_sent",
+    "error", "error_code", "ambiguous", "retcode_name", "execution_status", "order_status", "result", "requested_volume",
+    "filled_volume", "unfilled_volume", "price", "ticket", "position_ticket", "order", "deal", "protection_status",
+    "closed_volume", "position_volume_left", "net_pnl", "closed_count", "cancelled_count", "positions_left",
+    "pending_orders_left", "order_sent",
 )
 
 
@@ -220,9 +221,9 @@ def _in_words(first: Dict[str, Any]) -> str:
         return f"has no known outcome. {WHERE_TO_LOOK}"
     ticket = first.get("position_ticket") or first.get("ticket") or first.get("order")
     number = f" (ticket {ticket})" if ticket else ""
-    if first.get("filled_volume"):
+    if lots := first.get("filled_volume") or first.get("closed_volume"):
         price = f" at {first['price']}" if first.get("price") else ""
-        return f"filled {first['filled_volume']:g} lots{price}{number}."
+        return f"{'filled' if first.get('filled_volume') else 'closed'} {lots:g} lots{price}{number}."
     if infer_result_success(first):
         return f"was carried out{number}."
     return f"ended with: {first.get('error') or first.get('execution_status') or 'no success'}"

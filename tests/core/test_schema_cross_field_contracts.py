@@ -396,6 +396,12 @@ SCHEMA_CONTRACT_CASES = [
         {"target": "pending", "magic": 0, "side": "BUY"},
     ),
     (
+        "trade-close-pending-deviation",
+        "trade_close",
+        {"target": "positions", "ticket": 1, "deviation": 5},
+        {"target": "pending", "ticket": 1, "deviation": 5},
+    ),
+    (
         "trade-close-volume",
         "trade_close",
         {"ticket": 1, "volume": 0.1},

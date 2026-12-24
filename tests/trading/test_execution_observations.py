@@ -7,15 +7,12 @@ import pytest
 from mtdata.core.trading import (
     comments,
     common,
-    execution,
     orders,
     prepare,
     safety,
     validation,
 )
-from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
-from mtdata.core.trading.requests import TradeCloseRequest, TradePlaceRequest
-from mtdata.core.trading.use_cases.close import _run_trade_close_once, run_trade_close
+from mtdata.core.trading.requests import TradePlaceRequest
 from mtdata.core.trading.use_cases.place import run_trade_place
 
 
@@ -117,83 +114,6 @@ def _broker(**reply):
     )
 
 
-def _close(broker):
-    return execution._execute_single_close(
-        broker, SimpleNamespace(ticket=7, type=0, volume=.2, symbol="EURUSD", price_open=95.),
-        requested_volume=.1, position_volume_before=.2, remaining_volume_estimate=.1,
-        deviation=20, comment="test", fill_modes=[0, 1],
-    )
-
-
-def test_close_requote_budget_covers_all_fill_modes(monkeypatch):
-    broker = _broker()
-    monkeypatch.setattr(execution._stdlib_time, "sleep", lambda _: None)
-    broker.order_send.side_effect = [SimpleNamespace(retcode=code) for code in (10004, 10004, 10030, 10020, 10020)]
-    result = _close(broker)
-    assert not result.get("ambiguous")
-    assert [attempt["type_filling"] for attempt in result["attempts"]] == [0, 0, 0, 1, 1]
-    assert broker.order_send.call_count == 5
-
-
-@pytest.mark.parametrize("volume", [0., .1])
-def test_queued_close_has_no_realized_fill_or_pnl(volume):
-    broker = _broker(retcode=10008, volume=volume, profit=None)
-    result = _close(broker)
-    assert result["execution_status"] == "queued" and result["success"] is False
-    assert result["filled_volume"] == 0. and result["remaining_volume"] == .1
-    assert result["position_volume_remaining_estimate"] == .2
-    assert result["close_price"] is result["pnl"] is result["pnl_price_delta"] is None
-    assert not result.get("partial_fill")
-    broker.history_deals_get.assert_not_called()
-
-
-@pytest.mark.parametrize("volume", [None, True, 0., -.1, .2, float("inf"), float("nan")])
-def test_invalid_fill_cannot_confirm_close(volume):
-    broker = _broker(volume=volume)
-    close = _close(broker)
-    broker.history_deals_get.assert_not_called()
-    assert close["position_volume_remaining_estimate"] is close["pnl"] is close["close_price"] is None
-    assert close["success"] is False and close["ambiguous"] is True
-    assert close["error_code"] == "fill_volume_unverified"
-    assert close["filled_volume"] is close["remaining_volume"] is None
-
-
-@pytest.mark.parametrize("invalid", [False, float("inf"), float("nan")])
-def test_close_excludes_invalid_execution_prices_and_profits(invalid):
-    result = _close(_broker(price=invalid, profit=invalid))
-    assert result["success"] and result["filled_volume"] == .1
-    assert result["price"] is result["pnl"] is result["pnl_price_delta"] is None
-
-
-@pytest.mark.parametrize("changes", [
-    {"ticket": 40}, {"order": 22}, {"symbol": "USDJPY"}, {"entry": 0}, {"type": 0},
-    {"entry": "timeout"}, {"position_id": 8, "position_by_id": 7}, {"volume": .05},
-    {"profit": True}, {"profit": float("inf")},
-])
-def test_unrelated_or_incomplete_exit_cannot_supply_realized_profit(changes):
-    broker = _broker(profit=None)
-    broker.history_deals_get.return_value = [SimpleNamespace(**{
-        "ticket": 41, "order": 23, "symbol": "EURUSD", "position_id": 7, "entry": 1, "type": 1,
-        "profit": 15., "volume": .1, **changes,
-    })]
-    result = _close(broker)
-    assert result["success"] is True and result["pnl"] is None
-
-
-def test_profit_needs_current_execution_identity_and_unambiguous_quantity():
-    broker = _broker(profit=None, deal=0, order=0)
-    rows = [SimpleNamespace(ticket=41, order=23, position_id=7, entry="DEAL_ENTRY_OUT", profit=0., volume=.1)]
-    broker.history_deals_get.return_value = rows
-    assert _close(broker)["pnl"] is None
-    broker.history_deals_get.assert_not_called()
-    broker.order_send.return_value.order = 23
-    assert _close(broker)["pnl"] == 0.
-    rows.append(SimpleNamespace(ticket=42, order=23, position_id=7, entry=1, profit=4.5))
-    assert _close(broker)["pnl"] is None
-    broker.order_send.return_value.deal = 41
-    assert _close(broker)["pnl"] == 0.
-
-
 def _protection_recovery(close, **changes):
     return run_trade_place(
         TradePlaceRequest(
@@ -221,69 +141,12 @@ def test_recovery_skips_unverified_fills_and_unmatched_ticket_candidates(changes
 
 
 def test_recovery_restricts_close_to_actual_fill_and_position_scope():
-    close = Mock(return_value={"success": True})
+    close = Mock(return_value={"success": True, "result": "closed"})
     assert _protection_recovery(close)["protection_status"] == "auto_closed_after_sl_tp_fail"
     args = close.call_args.kwargs
     assert (args["ticket"], args["volume"], args["symbol"], args["side"], args["magic"]) == (
         92, .04, "EURUSD", "BUY", 7,
     )
-
-
-@pytest.mark.parametrize("retcode", [10012, "10012", None, 10009.5])
-def test_an_ambiguous_reply_to_a_close_requires_reconciliation(retcode):
-    close_broker = _broker(retcode=retcode, comment="Timeout")
-    close = _close(close_broker)
-    close_broker.order_send.assert_called_once()
-    assert close["error_code"] == "order_send_ambiguous"
-    assert close["ambiguous"] is True
-
-
-def test_transport_exception_during_send_retains_ambiguous_outcome(tmp_path):
-    broker = _broker()
-    broker.order_send.side_effect = [TimeoutError("response lost"), broker.order_send.return_value]
-    request = TradeCloseRequest(ticket=7, dry_run=False, idempotency_key="timeout")
-    kwargs = dict(
-        close_positions=lambda **kw: _close(broker), cancel_pending=Mock(),
-        idempotency_store=SQLiteIdempotencyStore(tmp_path / "outcomes.db"),
-    )
-    result = run_trade_close(request, **kwargs)
-    assert result["ambiguous"] is True and result["last_error"]["exception"] == "TimeoutError"
-    assert run_trade_close(request, **kwargs)["duplicate"] is True
-    broker.order_send.assert_called_once()
-
-
-@pytest.mark.parametrize("dry_run", [False, True])
-def test_side_alone_does_not_authorize_account_wide_pending_cancellation(dry_run):
-    close, cancel = Mock(), Mock()
-    result = _run_trade_close_once(
-        TradeCloseRequest(target="all_exposure", side="long", dry_run=dry_run, confirm_close_all=True),
-        close_positions=close, cancel_pending=cancel,
-    )
-    assert result["error_code"] == "close_scope_required"
-    close.assert_not_called()
-    cancel.assert_not_called()
-    with pytest.raises(ValueError, match="symbol"):
-        TradeCloseRequest(target="all_exposure", side="BUY", symbol="  ")
-
-
-@pytest.mark.parametrize("dry_run", [False, True])
-def test_all_exposure_preserves_partial_leg_failure_and_counts_only_completed_actions(dry_run):
-    result = _run_trade_close_once(
-        TradeCloseRequest(
-            magic=3, target="all_exposure", dry_run=dry_run, confirm_close_all=True, detail="full",
-        ),
-        close_positions=lambda **kw: {
-            "matched_count": 3, "closed_count": 1, "success": False, "partial_failure": True,
-        },
-        cancel_pending=lambda **kw: {"success": True, "matched_pending_count": 1, "cancelled_count": 1},
-    )
-    assert result["success"] is False
-    assert result["failed_legs"] == ["positions"]
-    assert result["partial_failure"] is not dry_run
-    assert result["closed_count"] == result["cancelled_count"] == (0 if dry_run else 1)
-    if dry_run:
-        assert result["matched_positions_count"] == 3
-        assert result["preview_ok"] is False
 
 
 @pytest.mark.parametrize("refresh", [None, Mock(return_value=False), Mock(side_effect=RuntimeError("offline"))])

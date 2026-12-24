@@ -327,14 +327,16 @@ class TradeModifyRequest(BaseModel):
 
 class TradeCloseRequest(_SideNormalizedRequest):
     _directional_side: ClassVar[bool] = True
+    # As in trade_place: a close must never reach the positions of another symbol.
+    symbol_as_written: ClassVar[bool] = True
 
     ticket: Optional[MT5Ticket] = None
     target: Literal["positions", "pending", "all_exposure"] = Field(
         default="positions",
         description=(
             "Object class to act on. positions closes open positions only; "
-            "pending cancels pending orders only; all_exposure independently "
-            "runs both legs and reports partial failures."
+            "pending cancels pending orders only; all_exposure cancels the orders, "
+            "closes the positions, and then checks that nothing is left."
         ),
     )
     detail: DetailLiteral = Field(
@@ -381,7 +383,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
     )
     pnl_filter: Literal["all", "profit", "loss"] = Field(
         default="all",
-        description="Restrict matching positions by current profit-and-loss sign.",
+        description="Restrict matching positions to those in profit or in loss, with swap included.",
     )
     close_priority: Optional[
         Literal["loss_first", "profit_first", "largest_first"]
@@ -389,11 +391,17 @@ class TradeCloseRequest(_SideNormalizedRequest):
         default=None,
         description=(
             "When multiple positions match, choose close order by loss_first, "
-            "profit_first, or largest_first."
+            "profit_first (both with swap), or largest_first."
         ),
     )
     comment: Optional[str] = None
-    deviation: TradeDeviation = 20
+    deviation: Optional[TradeDeviation] = Field(
+        default=None,
+        description=(
+            "How many points the price may be worse than the quote. By default twice the current spread, and at least "
+            "20, counted anew for each try. Brokers with market execution ignore it."
+        ),
+    )
     idempotency_key: Optional[str] = Field(
         default=None,
         description=IDEMPOTENCY_KEY_DESCRIPTION,
@@ -841,7 +849,7 @@ class TradeGetOpenRequest(_SideNormalizedRequest):
     magic: Optional[MT5Magic] = Field(default=None, description=MAGIC_NUMBER_DESCRIPTION)
     pnl_filter: Literal["all", "profit", "loss"] = Field(
         default="all",
-        description="Restrict open positions by current profit-and-loss sign.",
+        description="Restrict open positions to those in profit or in loss, with swap included.",
     )
     close_priority: Optional[
         Literal["loss_first", "profit_first", "largest_first"]

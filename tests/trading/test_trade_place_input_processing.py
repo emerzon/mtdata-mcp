@@ -127,40 +127,6 @@ def test_all_public_magic_fields_enforce_mt5_uint64(factory) -> None:
             factory(invalid)
 
 
-def test_close_magic_zero_keeps_exact_bulk_scope() -> None:
-    from mtdata.core.trading.execution import _close_positions
-
-    gateway = MagicMock()
-    gateway.ensure_connection.return_value = None
-    gateway.POSITION_TYPE_BUY = 0
-    gateway.ORDER_TYPE_BUY = 0
-    gateway.positions_get.return_value = [
-        SimpleNamespace(
-            ticket=101,
-            symbol="EURUSD",
-            type=0,
-            volume=0.1,
-            profit=1.0,
-            magic=0,
-        ),
-        SimpleNamespace(
-            ticket=202,
-            symbol="EURUSD",
-            type=0,
-            volume=0.1,
-            profit=1.0,
-            magic=42,
-        ),
-    ]
-    gateway.symbol_info_tick.return_value = None
-
-    result = _close_positions(magic=0, dry_run=True, gateway=gateway)
-
-    assert result["matched_count"] == 1
-    assert result["matched_positions"][0]["ticket"] == 101
-    assert result["filters_applied"] == {"magic": 0}
-
-
 def test_trade_place_rejects_numeric_order_type() -> None:
     with pytest.raises(ValidationError):
         TradePlaceRequest(symbol="BTCUSD", volume=0.03, order_type=2, price=68750)

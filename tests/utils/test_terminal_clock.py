@@ -6,7 +6,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from mtdata.core.trading.execution import _close_positions
+from mtdata.core.trading import trade_close
+from mtdata.core.trading.requests import TradeCloseRequest
 from mtdata.utils import mt5
 from tests._terminal import DAY, HOUR, Terminal, new_york_plus_7, utc
 
@@ -233,7 +234,7 @@ def test_a_position_can_be_closed_even_with_a_wrong_setting(monkeypatch):
     )]
     terminal.orders = [terminal.row("Order", ticket=2, symbol="EURUSD", time=0, time_setup=opened)]
 
-    _close_positions(ticket=1)
+    trade_close(request=TradeCloseRequest(ticket=1, dry_run=False), __cli_raw=True)
 
     assert [(request["position"], request["price"]) for request in terminal.sent] == [(1, 1.1)]
     assert mt5.MT5Adapter().positions_get()[0].time == pytest.approx(opened, abs=1)

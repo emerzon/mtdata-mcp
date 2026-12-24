@@ -14,14 +14,7 @@ from .account import (
     trade_journal_analyze,
 )
 from .context import trade_session_context
-from .execution import (
-    _cancel_pending,
-    _close_positions,
-    _find_exposure,
-    _modify_pending_order,
-    _modify_position,
-    _resolve_close_dry_run_target,
-)
+from .execution import _modify_pending_order, _modify_position
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
 from .ideas import trade_idea_compose
 from .orders import (
@@ -33,6 +26,7 @@ from .positions import trade_get_open, trade_get_pending
 from .requests import TradeCloseRequest, TradeModifyRequest, TradePlaceRequest
 from .risk import trade_risk_analyze, trade_stress_test, trade_var_cvar_calculate
 from .use_cases import run_trade_close, run_trade_modify, run_trade_place
+from .use_cases.close import close_fill
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +71,7 @@ def trade_place(request: TradePlaceRequest) -> dict:
             plan_order=plan_order,
             place_market_order=_place_market_order,
             place_pending_order=_place_pending_order,
-            close_positions=_close_positions,
+            close_positions=close_fill,
             gateway=gateway,
             correlation_id=correlation_id,
         )
@@ -136,22 +130,31 @@ def trade_modify(request: TradeModifyRequest) -> dict:
 def trade_close(request: TradeCloseRequest) -> dict:
     """Close positions or cancel pending orders, or preview that, which is the default.
 
-    `dry_run=false` sends the requests. If a live call ends without an answer, look at
-    trade_get_open, or repeat it with the same idempotency_key. Select by `ticket`, `symbol`,
-    `side` or `magic`, or everything with `close_all=true`. `target=positions` (default) never
-    cancels pending orders, and `target=pending` only cancels those.
+    `dry_run=false` sends the requests, and `result` says what became of each ticket. Select by
+    `ticket`, `symbol`, `side` or `magic`, or everything with `close_all=true`. `target=positions`
+    (default) never cancels pending orders, and `target=pending` only cancels those. If a live call
+    ends without an answer, look at trade_get_open, or repeat it with the same idempotency_key.
 
-    `target=all_exposure` closes positions and cancels pending orders as separate
-    legs; it is valid only for a bulk symbol, magic, or account scope.
-    `magic` and position `side` are standalone bulk selectors. Use
-    `close_all=true` only to select the whole account when ticket, symbol,
-    side, and magic are omitted.
-    Set `volume` only to partially close a specific open position by ticket.
-    `volume` is invalid without `ticket`.
-    With an `idempotency_key`, a repeated request does not act twice.
-    Responses include a correlation_id shared with execution logs.
+    - `target=all_exposure` cancels the orders first, then closes the positions, and succeeds only
+      if nothing in the scope is left. It takes no ticket.
+    - A live call without a ticket needs `confirm_close_all=true`.
+    - Without `magic`, trades of other programs in the scope are closed, too. `by_magic` lists them.
+    - `volume` closes a part of one position, given by its ticket.
+    - The age of the quote does not stop a close. A preview is blocked while the market is closed.
+    - With an `idempotency_key`, a repeated request does not act twice.
+    - Responses include a correlation_id shared with execution logs.
     """
     correlation_id = new_request_id()
+
+    def _run() -> dict:
+        gateway = create_trading_gateway()
+        resolved_request, symbol_input = resolve_trading_symbol_request(request, gateway)
+        result = run_trade_close(
+            resolved_request, lookup_ticket_history=lookup_trade_ticket_history, gateway=gateway,
+            correlation_id=correlation_id,
+        )
+        return result if symbol_input is None else {**result, "symbol_input": symbol_input}
+
     return run_mt5_logged_operation(
         logger,
         operation="trade_close",
@@ -159,14 +162,6 @@ def trade_close(request: TradeCloseRequest) -> dict:
         ticket=request.ticket,
         symbol=request.symbol,
         target=request.target,
-        func=lambda: run_trade_close(
-            request,
-            close_positions=_close_positions,
-            cancel_pending=_cancel_pending,
-            lookup_ticket_history=lookup_trade_ticket_history,
-            resolve_close_target=_resolve_close_dry_run_target,
-            find_exposure=_find_exposure,
-            gateway=create_trading_gateway(),
-            correlation_id=correlation_id,
-        ),
+        dry_run=request.dry_run,
+        func=_run,
     )

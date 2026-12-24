@@ -512,7 +512,7 @@ def _patch_trade_close_schema(schema: Dict[str, Any]) -> None:
         },
         {
             "if": _explicit_value("target", "pending"),
-            "then": _forbid_fields("side"),
+            "then": _forbid_fields("side", "deviation", "close_priority"),
         },
         {
             "if": {"required": ["ticket"]},

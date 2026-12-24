@@ -1073,93 +1073,33 @@ def _trade_journal_sample_warning(exit_deals: int, *, minimum: int = 30) -> Opti
     )
 
 
-def lookup_trade_ticket_history(ticket: Any) -> Optional[Dict[str, Any]]:
-    ticket_text = str(ticket).strip()
-    if not ticket_text:
+def lookup_trade_ticket_history(ticket: int, kind: str = "positions") -> Optional[tuple[str, str]]:
+    """What the history of the last week says about the ticket of a position, or of a pending order ("orders").
+
+    Returns closed for a position whose newest deal has closed it, filled or gone for an order, and seen for anything
+    else, with a sentence about it. None if there is nothing.
+    """
+    def newest(history_kind: str, **filters: Any) -> Optional[Dict[str, Any]]:
+        answer = _run_trade_history_request(TradeHistoryRequest(
+            history_kind=history_kind, minutes_back=7 * 1440, limit=1, **filters,
+        ))
+        rows = answer.get("items") if isinstance(answer, dict) else None
+        return rows[0] if rows else None
+
+    deal = newest("deals", position_ticket=ticket) if kind == "positions" else None
+    if deal is not None:
+        name = f"Position {ticket} ({' '.join(str(deal[key]) for key in ('position_side', 'symbol') if deal.get(key))})"
+        if _is_exit_deal_row(deal) and not _trade_journal_is_reversal(deal):
+            return "closed", f"{name} was closed at {deal.get('fill_time')}."
+        return "seen", f"The newest deal of {name[0].lower()}{name[1:]} is from {deal.get('fill_time')} and has not closed it."
+    order = newest("orders", order_ticket=ticket)
+    if order is None:
         return None
-
-    lookback_minutes = 60 * 24 * 7
-
-    def _latest_row(result: Any) -> Optional[Dict[str, Any]]:
-        if not isinstance(result, dict):
-            return None
-        items = result.get("items")
-        if not isinstance(items, list) or not items:
-            return None
-        rows = [row for row in items if isinstance(row, dict)]
-        if not rows:
-            return None
-        return rows[-1] if result.get("order") == "asc" else rows[0]
-
-    def _time_label(row: Dict[str, Any], *keys: str) -> Optional[str]:
-        for key in keys:
-            value = row.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-        return None
-
-    deals = _run_trade_history_request(
-        TradeHistoryRequest(
-            history_kind="deals",
-            position_ticket=ticket,
-            minutes_back=lookback_minutes,
-            limit=20,
-        )
+    state = str(order.get("state") or "done").lower()
+    name = " ".join(str(order[key]) for key in ("order_type", "symbol") if order.get(key))
+    return "filled" if state == "filled" else "gone", (
+        f"Order {ticket} ({name}) was {state} at {order.get('done_time') or order.get('placed_time')}."
     )
-    deal_row = _latest_row(deals)
-    if deal_row is not None:
-        symbol = str(deal_row.get("symbol") or "").strip()
-        type_label = str(deal_row.get("position_side") or deal_row.get("type") or "").strip()
-        time_label = _time_label(deal_row, "fill_time", "time", "time_done", "time_setup")
-        reason_label = str(deal_row.get("reason") or "").strip()
-        if _is_exit_deal_row(deal_row) and not _trade_journal_is_reversal(deal_row):
-            label = f"{type_label} position" if type_label else "position"
-            message = f"Ticket {ticket_text} was a {label} that has already been closed"
-        else:
-            message = f"Ticket {ticket_text} was not found among open positions. Latest recorded deal"
-        if symbol:
-            message += f" on {symbol}"
-        if time_label:
-            message += f" at {time_label}"
-        if reason_label:
-            message += f" ({reason_label})"
-        message += ". No action taken."
-        return {
-            "success": True,
-            "message": message,
-            "no_action": True,
-            "checked_scopes": ["positions", "pending_orders", "history_deals"],
-        }
-
-    orders = _run_trade_history_request(
-        TradeHistoryRequest(
-            history_kind="orders",
-            order_ticket=ticket,
-            minutes_back=lookback_minutes,
-            limit=20,
-        )
-    )
-    order_row = _latest_row(orders)
-    if order_row is not None:
-        symbol = str(order_row.get("symbol") or "").strip()
-        type_label = str(order_row.get("order_type") or order_row.get("type") or "").strip()
-        state_label = str(order_row.get("state") or "completed").strip()
-        time_label = _time_label(order_row, "done_time", "time_done", "placed_time", "time_setup", "time")
-        label = f"{type_label} order" if type_label else "order"
-        message = f"Ticket {ticket_text}: {label} was {state_label}"
-        if symbol:
-            message += f" on {symbol}"
-        if time_label:
-            message += f" at {time_label}"
-        message += ". No action taken."
-        return {
-            "success": True,
-            "message": message,
-            "no_action": True,
-            "checked_scopes": ["positions", "pending_orders", "history_orders"],
-        }
-
-    return None
 
 
 def _trade_account_payload_for_mode(payload: Dict[str, Any], *, mode: str) -> Dict[str, Any]:
