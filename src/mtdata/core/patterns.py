@@ -1273,7 +1273,12 @@ def _attach_pattern_freshness_contract(
     if not available:
         return
     if len(available) == 1:
-        result.update(next(iter(available.values())))
+        freshness = next(iter(available.values()))
+        # While the market is closed, both have a note. For candlesticks it is the same one.
+        notes = dict.fromkeys(note for note in (result.get("note"), freshness.get("note")) if note)
+        result.update(freshness)
+        if notes:
+            result["note"] = " ".join(notes)
         return
 
     result["freshness_by_timeframe"] = available

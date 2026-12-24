@@ -9,6 +9,7 @@ import pytest
 from mtdata.core import patterns as core_patterns
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.patterns.common import median_atr_share, ohlc_arrays
+from mtdata.utils.freshness import completed_bar_freshness_fields
 from tests.patterns._bars import WAVES, bars_through, random_bars
 
 # A bullish ABCD that completes at 130 in bar 80, with its first target at 149.1
@@ -22,15 +23,19 @@ TWO_ABCD = [
 
 @pytest.fixture
 def ask(monkeypatch):
-    """Ask the tool about ``{timeframe: bars}``; a text in place of bars is the error of the broker."""
+    """Ask the tool about ``{timeframe: bars}``; a text in place of bars is the error of the broker.
 
-    def _ask(frames, **request):
+    ``freshness`` is what the answer says about the age of the bars. The real one depends on the day of the test.
+    """
+
+    def _ask(frames, freshness=None, **request):
         def fetch(symbol, timeframe, limit, denoise, **_):
             frame = frames[timeframe]
             return (None, {"error": frame}) if isinstance(frame, str) else (frame, None)
 
         monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
         monkeypatch.setattr(core_patterns, "_fetch_pattern_data", fetch)
+        monkeypatch.setattr(core_patterns, "completed_bar_freshness_fields", lambda *_, **__: dict(freshness or {}))
         request = PatternsDetectRequest(symbol="EURUSD", **request)
         return core_patterns.patterns_detect(request=request, __cli_raw=True)
 
@@ -445,3 +450,15 @@ def test_flat_prices_are_an_empty_answer_and_no_error(ask, mode):
     answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode=mode, timeframe="H1")
 
     assert answer["n_patterns"] == 0 and "in the 200 H1 bars searched" in answer["note"]
+
+
+def test_a_closed_market_does_not_hide_why_an_answer_is_empty(ask):
+    """On weekends the note about the closed market replaced the one about the searched bars."""
+    saturday = datetime(2026, 12, 26, 12, tzinfo=timezone.utc).timestamp()
+    closed = completed_bar_freshness_fields("EURUSD", "H1", saturday - 15 * 3600, now_epoch=saturday)
+    answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode="elliott", timeframe="H1", freshness=closed)
+
+    assert closed["note"] == "Market is closed; showing the latest completed session bar."
+    assert answer["note"] == (
+        "No Elliott waves in the 200 H1 bars searched. A longer lookback covers more history. " + closed["note"]
+    )
