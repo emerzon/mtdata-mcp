@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from mtdata.bootstrap import tools as tools_module
+from mtdata.core import schema_attach
 
 
 def test_bootstrap_attaches_schemas_only_when_module_set_expands(monkeypatch) -> None:
@@ -11,8 +12,7 @@ def test_bootstrap_attaches_schemas_only_when_module_set_expands(monkeypatch) ->
     attached = []
 
     monkeypatch.setattr(tools_module, "_BOOTSTRAPPED_MODULES", {})
-    monkeypatch.setattr(tools_module, "_BOOTSTRAPPED_TOOL_FUNCTIONS", {})
-    monkeypatch.setattr(tools_module, "_BOOTSTRAPPED_TOOL_OBJECTS", {})
+    monkeypatch.setattr(tools_module, "_BOOTSTRAPPED_TOOLS", {})
     monkeypatch.setattr(
         tools_module,
         "import_module",
@@ -31,3 +31,13 @@ def test_bootstrap_attaches_schemas_only_when_module_set_expands(monkeypatch) ->
 
     assert imported == [first, second]
     assert len(attached) == 2
+
+
+def test_loading_a_further_module_leaves_the_other_schemas_alone() -> None:
+    """The interactive shell loads modules when they are needed. Each time all rules were appended once more."""
+    tools_module.bootstrap_tools()
+    before = schema_attach.get_public_tool_schemas()
+
+    schema_attach.attach_schemas_to_tools(tools_module.mcp, tools_module.get_shared_enum_lists())
+
+    assert schema_attach.get_public_tool_schemas() == before

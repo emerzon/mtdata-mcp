@@ -33,6 +33,7 @@ from .tool_texts import as_arguments, learn_parameters, summary
 
 logger = logging.getLogger(__name__)
 _PUBLIC_TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {}
+_ATTACHED_TOOLS: Dict[str, Any] = {}
 
 _BARRIER_PROB_METHODS = (
     *BARRIER_MONTE_CARLO_METHODS[:-1],
@@ -1786,6 +1787,8 @@ def attach_schemas_to_tools(mcp: Any, shared_enums: Dict[str, Any]) -> None:
     for name in sorted(set(registry.keys()) | set(manager_tools.keys())):
         if not _is_public_tool_name(name):
             continue
+        if name in manager_tools and _ATTACHED_TOOLS.get(name) is manager_tools[name]:
+            continue  # From a module that was loaded earlier. A second time would repeat all its rules.
         try:
             attached += int(
                 _attach_schema_to_tool(
@@ -1795,6 +1798,7 @@ def attach_schemas_to_tools(mcp: Any, shared_enums: Dict[str, Any]) -> None:
                     shared_defs,
                 )
             )
+            _ATTACHED_TOOLS[name] = manager_tools.get(name)
         except Exception as exc:
             failed += 1
             logger.warning("schema attachment failed for tool %s: %s", name, exc)

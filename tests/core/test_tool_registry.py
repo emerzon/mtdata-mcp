@@ -7,6 +7,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from types import SimpleNamespace
 
+import pytest
+
 from mtdata.bootstrap.tools import bootstrap_tools, mcp
 from mtdata.core._mcp_tools import get_tool_registry, registered_tool_catalog
 from mtdata.core.cli.api import _invoke_cli_tool_function
@@ -466,29 +468,26 @@ def test_tools_catalog_full_exposes_trading_defaults_and_venue_namespace():
     ]
 
 
-def test_bootstrap_repairs_temporary_tool_name_overwrite(monkeypatch):
+@pytest.mark.parametrize("name", ["trade_place", "trade_account_info"])  # The second one lives in a module below.
+def test_bootstrap_repairs_temporary_tool_name_overwrite(monkeypatch, name):
     from mtdata.bootstrap import tools as bootstrap_module
     from mtdata.core import trading
     from mtdata.core._mcp_tools import _TOOL_OBJECT_REGISTRY, _TOOL_REGISTRY
 
-    def trade_place():
+    def temporary():
         return {"success": True}
 
     monkeypatch.setattr(bootstrap_module, "_BOOTSTRAPPED_MODULES", {})
-    monkeypatch.setattr(bootstrap_module, "_BOOTSTRAPPED_TOOL_FUNCTIONS", {})
-    monkeypatch.setattr(bootstrap_module, "_BOOTSTRAPPED_TOOL_OBJECTS", {})
-    monkeypatch.setitem(_TOOL_REGISTRY, "trade_place", trade_place)
-    monkeypatch.setitem(_TOOL_OBJECT_REGISTRY, "trade_place", trade_place)
+    monkeypatch.setattr(bootstrap_module, "_BOOTSTRAPPED_TOOLS", {})
+    monkeypatch.setitem(_TOOL_REGISTRY, name, temporary)
+    monkeypatch.setitem(_TOOL_OBJECT_REGISTRY, name, temporary)
     bootstrap_module.bootstrap_tools(("mtdata.core.trading",))
 
-    assert _TOOL_REGISTRY["trade_place"] is trading.trade_place
-    assert (
-        _TOOL_OBJECT_REGISTRY["trade_place"]
-        is trading.trade_place._mcp_tool_object
-    )
-    full = _full_catalog()
-    row = next(item for item in full["tools"] if item["name"] == "trade_place")
-    assert row["parameters"]["dry_run"]["default"] is True
+    tool = getattr(trading, name)
+    assert _TOOL_REGISTRY[name] is tool
+    assert _TOOL_OBJECT_REGISTRY[name] is tool._mcp_tool_object
+    row = next(item for item in _full_catalog()["tools"] if item["name"] == name)
+    assert row["input_schema"]["properties"]["detail"]["default"] == "compact"
 
 
 def test_tools_catalog_full_parameter_contracts_are_machine_described():
