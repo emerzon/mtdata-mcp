@@ -376,7 +376,7 @@ forecast_task_cancel_all --dry-run false   # all that wait or run
 ```
 
 `forecast_task_wait` returns the forecast as `forecast_answer`. If it says `status: timeout`, the
-training still runs, so wait again.
+training still runs, so wait again. In the shell, `Ctrl+C` stops the waiting, not the training.
 
 A training ends with the program that started it. Single commands and shell batches therefore wait
 until it has finished.
