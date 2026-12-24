@@ -55,8 +55,8 @@ def _is_same(first: ClassicPatternResult, latest: ClassicPatternResult, pattern:
 
 
 def _scan(chart: Chart) -> List[ClassicPatternResult]:
-    """Patterns as they were visible at each bar within the age limit, with the bar that first showed them and what
-    became of them. Only those that the newest bar still shows can be forming."""
+    """Patterns as they were visible at each bar within the age limit, with the bars that first showed them and their
+    break, and what became of them. Only those that the newest bar still shows can be forming."""
     start = max(MIN_BARS, chart.count - chart.cfg.max_pattern_age_bars)
     found: List[List[ClassicPatternResult]] = []  # first and latest version of every pattern
     shown: List[ClassicPatternResult] = []
@@ -67,8 +67,9 @@ def _scan(chart: Chart) -> List[ClassicPatternResult]:
             if versions is None:
                 known_at = pattern.confirmed_at_index if end == start else end - 1
                 found.append([replace(pattern, confirmed_at_index=known_at), pattern])
-            elif pattern.breakout_index is not None or versions[1].breakout_index is None:
-                versions[1] = pattern
+            elif versions[1].breakout_index is None:
+                # Another average bar can date a break back. What counts is the bar that showed it.
+                versions[1] = pattern if pattern.breakout_index is None else replace(pattern, breakout_index=end - 1)
     return [
         replace(
             latest,

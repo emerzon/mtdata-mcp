@@ -205,6 +205,25 @@ def test_all_points_were_known_when_a_pattern_of_the_past_broke():
     assert all(last_confirmation(pattern) <= pattern.breakout_index for pattern in broken)
 
 
+@pytest.mark.parametrize("seed", [23, 39])
+def test_a_request_at_the_date_of_a_break_shows_it(seed):
+    """The average bar changes a little with every new one, so that later requests date some breaks back or draw the
+    line anew. Every fifteenth break of a scan once had a date at which nobody could see it."""
+    frame, breaks = random_bars(400, seed), 0
+    for pattern in detect(frame, scan_historical=True):
+        if pattern.breakout_index is None:
+            continue
+        points = {swing.index for _, swing in pattern.points}
+        seen = detect(frame.iloc[: max(pattern.breakout_index, pattern.confirmed_at_index) + 1])
+        assert [
+            other for other in seen
+            if other.name == pattern.name and other.breakout_index is not None
+            and len(points & {swing.index for _, swing in other.points}) >= 2
+        ]
+        breaks += 1
+    assert breaks > 2
+
+
 def test_a_scan_keeps_the_first_date_of_a_pattern_that_breaks_late():
     """Such a pattern was once listed twice: as one that never broke, and as one first seen at its break."""
     frame = bars_through([*DOUBLE_TOP[:-1], (100, 102.0), (125, 101.0), (131, 98.0), (140, 97.5)])
