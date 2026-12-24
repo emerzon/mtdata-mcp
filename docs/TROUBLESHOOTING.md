@@ -391,7 +391,7 @@ If that still fails, leave it out and use the rest of mtdata without that integr
 
 ### QuantLib Import Error
 
-**Symptom:** `ModuleNotFoundError: No module named 'QuantLib'` when using `options_barrier_price` or `options_heston_calibrate`.
+**Symptom:** `options_barrier_price` or `options_heston_calibrate` says that it needs QuantLib, or `options_chain` shows no Greeks for data from Yahoo.
 
 **Solution:**
 ```bash
