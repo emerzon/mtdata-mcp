@@ -105,6 +105,11 @@ def test_a_deal_from_a_few_seconds_ago_is_in_the_history(terminal, pc_error):
     assert [row["deal_ticket"] for row in answer["items"]] == [7]
 
 
+def test_a_history_that_starts_in_ten_minutes_is_refused_for_that_reason(terminal, pc_error):
+    answer = account._run_trade_history_request(TradeHistoryRequest(start="2026-12-08T14:10:20Z"))
+    assert answer["error_code"] == "future_date_range"
+
+
 @pytest.mark.parametrize("window", [{"end": "now"}, {"start": "10 minutes ago"}])
 def test_words_for_times_mean_the_true_time(terminal, pc_error, window):
     terminal.deals = [_stop_loss(terminal, ago=5)]

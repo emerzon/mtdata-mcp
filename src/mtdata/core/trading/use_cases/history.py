@@ -555,8 +555,6 @@ def run_trade_history(  # noqa: C901
                         f"the last {_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS} days"
                     )
 
-            if from_dt > to_dt:
-                return {"error": "start must be before end."}
             if from_dt > current_naive:
                 return {
                     "success": False,
@@ -572,6 +570,8 @@ def run_trade_history(  # noqa: C901
                     },
                     "remediation": "Choose a start datetime at or before the current time.",
                 }
+            if from_dt > to_dt:
+                return {"error": "start must be before end."}
 
             history_from_dt = _utc_epoch_seconds(from_dt)
             history_to_dt = _utc_epoch_seconds(to_dt)
