@@ -140,7 +140,7 @@ def add_volatility_and_greeks(
             row.pop("implied_volatility_as_of", None)
         volatility = row["implied_volatility"]
         if volatility is None:
-            row["implied_volatility_unavailable_reason"] = "no_quote_with_two_sides"
+            row["implied_volatility_unavailable_reason"] = "no_two_sided_quote_out_of_the_money"
         elif smile and "delta" not in row:
             greeks = smile.greeks(row["side"], row["strike"], own or volatility)
             row.update({name: round_significant(value, 4) for name, value in greeks.items()}, greeks_source="quantlib")

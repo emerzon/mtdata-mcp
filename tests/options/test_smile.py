@@ -156,7 +156,7 @@ def test_without_a_quote_the_volatility_of_the_provider_stays(market, provider):
     assert 0 < rows[260.0]["delta"] < 0.15
     unknown = [row for row in chain if row["strike"] == 180.0]
     assert [row["implied_volatility"] for row in unknown] == [None, None]
-    assert {row["implied_volatility_unavailable_reason"] for row in unknown} == {"no_quote_with_two_sides"}
+    assert {row["implied_volatility_unavailable_reason"] for row in unknown} == {"no_two_sided_quote_out_of_the_money"}
     assert all("delta" not in row for row in unknown)
 
 
