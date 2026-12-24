@@ -655,8 +655,8 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         plan.warn("margin_unknown", "MetaTrader does not say how much margin the order needs, so it may be too much.")
         return
     # An order that turns a netting position round closes the old one first, which frees its margin.
-    freed = _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) if plan.netting and opposite else None
-    freed = freed or 0.0
+    turns = plan.netting and opposite > 0
+    freed = turns and _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) or 0.0
     free = account_number(account, "margin_free")
     plan.shown.update(margin_required=round(margin, 2), margin_free=round_finite(free, 2) if free is not None else None)
     if free is not None and margin > free + freed:
@@ -672,16 +672,12 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         )
         return
     used = account_number(account, "margin")
-    if used is None or not equity:
+    total = max(0.0, used - freed) + margin if used is not None else 0.0
+    if not equity or total <= 0:
         return
-    used = max(0.0, used - freed)
-    if used + margin <= 0:
-        return
-    level = equity / (used + margin) * 100.0
+    level = equity / total * 100.0
     plan.shown["margin_level_after_pct"] = round(level, 1)
-    after = assess_margin_stress({
-        "equity": equity, "margin": used + margin, "margin_free": equity - used - margin, "margin_level": level,
-    })
+    after = assess_margin_stress({"equity": equity, "margin": total, "margin_free": equity - total, "margin_level": level})
     if after["status"] in ("critical", "stressed"):
         then = " mtdata opens nothing more then, and the broker may close positions soon."
         plan.warn(f"margin_{after['status']}_after", (

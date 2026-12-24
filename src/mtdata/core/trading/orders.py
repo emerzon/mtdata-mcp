@@ -166,8 +166,8 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
         if levels and shown.get("matched") is False and shown.get("position_volume"):
             out["position_volume"] = shown["position_volume"]
             plan.warn("position_volume_differs", (
-                f"The position has {shown['position_volume']:g} lots instead of {position_now:g}, so somebody else has traded "
-                f"{plan.symbol} on this account at the same time."
+                f"The position has {shown['position_volume']:g} lots instead of {position_now:g}. Probably somebody else has "
+                f"traded {plan.symbol} on this account at the same time."
             ))
     if status == "partial":
         ticket = f" (ticket {out['position_ticket']})" if out.get("position_ticket") else ""
