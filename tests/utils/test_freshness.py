@@ -63,14 +63,14 @@ def test_equity_holiday_uses_existing_exchange_calendar() -> None:
     result = closed_session_context(
         "AAPL.NAS",
         now_epoch=observed_independence_day,
-        data_age_seconds=23 * 60 * 60,
+        data_age_seconds=20 * 60 * 60,
     )
 
     assert result is not None
     assert result["market_status_reason"] == "holiday"
     assert "Independence Day" in result["holiday"]
     assert result["market_status_source"] == "exchange_calendar"
-    assert result["assumed_closure_start"] == "2026-07-02T17:00:00Z"
+    assert result["assumed_closure_start"] == "2026-07-02T20:00:00Z"
     assert result["assumed_closure_end"] == "2026-07-06T13:30:00Z"
     assert result["freshness_policy_relaxed"] is True
 
@@ -79,19 +79,19 @@ def test_equity_holiday_does_not_hide_preclosure_missing_bar() -> None:
     holiday_cutoff = datetime(
         2026, 7, 3, 16, 0, tzinfo=timezone.utc
     ).timestamp()
-    early_close = datetime(
-        2026, 7, 2, 17, 0, tzinfo=timezone.utc
+    last_close = datetime(
+        2026, 7, 2, 20, 0, tzinfo=timezone.utc
     ).timestamp()
 
     assert freshness_hole_explained_by_session(
         "AAPL.NAS",
-        last_completed_epoch=early_close,
+        last_completed_epoch=last_close,
         cutoff_epoch=holiday_cutoff,
         bar_seconds=60 * 60,
     )
     assert not freshness_hole_explained_by_session(
         "AAPL.NAS",
-        last_completed_epoch=early_close - 60 * 60,
+        last_completed_epoch=last_close - 60 * 60,
         cutoff_epoch=holiday_cutoff,
         bar_seconds=60 * 60,
     )

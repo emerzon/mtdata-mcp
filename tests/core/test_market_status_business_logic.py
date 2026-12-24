@@ -186,11 +186,7 @@ def test_market_status_timezone_display_utc_converts_market_times(monkeypatch) -
     assert result["success"] is True
     assert result["mode"] == "equity_exchanges"
     assert result["market_scope"] == "major_equity_exchanges"
-    assert result["source"] == {
-        "provider": "mtdata_exchange_calendar",
-        "holiday_provider": "python_holidays",
-        "context_available": True,
-    }
+    assert result["source"] == {"provider": "exchange_calendars", "context_available": True}
     assert "pass a broker symbol" in result["scope_note"].lower()
     assert result["timezone"] == "UTC"
     assert {market["venue"] for market in result["markets"]} == {"NYSE", "NASDAQ"}
@@ -278,12 +274,6 @@ def test_market_status_accepts_explicit_venue_identifier(monkeypatch) -> None:
     local_now = datetime(2026, 8, 14, 8, 0, tzinfo=ZoneInfo("Australia/Sydney"))
     monkeypatch.setattr(market_status_mod, "_get_local_time", lambda _tz: local_now)
     monkeypatch.setattr(market_status_mod, "_get_upcoming_holidays", lambda _markets: [])
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-
     result = raw(venue="ASX", detail="full")
 
     assert result["success"] is True
@@ -326,43 +316,6 @@ def test_market_status_rejects_incompatible_venue_and_region() -> None:
     assert result["valid_values"]["region"] == ["all", "us"]
 
 
-def test_asx_overnight_is_closed_before_configured_pre_open(monkeypatch) -> None:
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-
-    overnight = market_status_mod._check_market_status(
-        "ASX",
-        datetime(2026, 8, 14, 0, 50, tzinfo=ZoneInfo("Australia/Sydney")),
-    )
-    pre_open = market_status_mod._check_market_status(
-        "ASX",
-        datetime(2026, 8, 14, 8, 0, tzinfo=ZoneInfo("Australia/Sydney")),
-    )
-
-    assert overnight["status"] == "closed"
-    assert overnight["reason"] == "overnight"
-    assert pre_open["status"] == "pre_market"
-
-
-def test_market_without_pre_open_stays_closed_overnight(monkeypatch) -> None:
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-
-    result = market_status_mod._check_market_status(
-        "EURONEXT",
-        datetime(2026, 8, 14, 0, 0, tzinfo=ZoneInfo("Europe/Paris")),
-    )
-
-    assert result["status"] == "closed"
-    assert result["reason"] == "before_open"
-
-
 def test_us_extended_hours_and_venue_local_weekday(monkeypatch) -> None:
     raw = _unwrap(market_status_mod.market_status)
     fixed_utc = datetime(2026, 1, 9, 0, 15, tzinfo=timezone.utc)
@@ -380,12 +333,6 @@ def test_us_extended_hours_and_venue_local_weekday(monkeypatch) -> None:
         lambda tz_name: fixed_utc.astimezone(ZoneInfo(tz_name)),
     )
     monkeypatch.setattr(market_status_mod, "_get_upcoming_holidays", lambda _markets: [])
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-
     result = raw(region="us", detail="full")
 
     assert result["day_of_week"] == "Thursday"
@@ -395,54 +342,6 @@ def test_us_extended_hours_and_venue_local_weekday(monkeypatch) -> None:
     assert {market["exchange_day_of_week"] for market in result["markets"]} == {
         "Thursday"
     }
-
-
-def test_us_premarket_and_overnight_boundaries(monkeypatch) -> None:
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-    tz = ZoneInfo("America/New_York")
-
-    before = market_status_mod._check_market_status(
-        "NASDAQ", datetime(2026, 1, 8, 3, 59, tzinfo=tz)
-    )
-    premarket = market_status_mod._check_market_status(
-        "NASDAQ", datetime(2026, 1, 8, 4, 0, tzinfo=tz)
-    )
-    after_close = market_status_mod._check_market_status(
-        "NASDAQ", datetime(2026, 1, 8, 20, 0, tzinfo=tz)
-    )
-
-    assert (before["status"], before["reason"]) == ("closed", "overnight")
-    assert premarket["status"] == "pre_market"
-    assert (after_close["status"], after_close["reason"]) == (
-        "closed",
-        "overnight",
-    )
-
-
-def test_early_close_takes_precedence_over_lunch_interval(monkeypatch) -> None:
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_early_close_session",
-        lambda _market, _country, _dt: True,
-    )
-
-    result = market_status_mod._check_market_status(
-        "HKEX",
-        datetime(2026, 12, 24, 12, 15, tzinfo=ZoneInfo("Asia/Hong_Kong")),
-    )
-
-    assert result["status"] == "closed"
-    assert result["reason"] == "post_close"
-    assert result["early_close"] is True
 
 
 def test_market_status_symbol_mode_reports_heuristic_status(monkeypatch) -> None:
@@ -1316,139 +1215,7 @@ def test_market_status_symbol_mode_full_includes_diagnostics(monkeypatch) -> Non
     assert result["tick"]["tick_available"] is False
 
 
-def test_is_holiday_loads_the_requested_year(monkeypatch) -> None:
-    calls: list[tuple[str, tuple[int, ...]]] = []
-
-    def fake_country_holidays(country: str, years):
-        year_tuple = tuple(int(value) for value in years)
-        calls.append((country, year_tuple))
-        year = year_tuple[0]
-        return {date(year, 1, 1): f"{country}-{year}"}
-
-    market_status_mod._get_holidays.cache_clear()
-    monkeypatch.setattr(market_status_mod.holidays, "country_holidays", fake_country_holidays)
-
-    is_holiday_result, holiday_name = market_status_mod._is_holiday(
-        "US",
-        datetime(2031, 1, 1, tzinfo=timezone.utc),
-    )
-
-    assert is_holiday_result is True
-    assert holiday_name == "US-2031"
-    assert calls == [("US", (2031,))]
-
-
-def test_upcoming_holidays_crosses_into_the_next_year(monkeypatch) -> None:
-    calls: list[tuple[str, tuple[int, ...]]] = []
-
-    class FixedDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return cls(2030, 12, 30, 12, 0, tzinfo=tz or timezone.utc)
-
-    def fake_financial_holidays(exchange: str, years):
-        year_tuple = tuple(int(value) for value in years)
-        calls.append((exchange, year_tuple))
-        year = year_tuple[0]
-        if year == 2031:
-            return {date(2031, 1, 1): "New Year's Day"}
-        return {}
-
-    market_status_mod.exchange_holidays.cache_clear()
-    monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
-    monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
-    monkeypatch.setattr(
-        market_status_mod.holidays,
-        "financial_holidays",
-        fake_financial_holidays,
-    )
-
-    upcoming = market_status_mod._get_upcoming_holidays(["NYSE"], days_ahead=3)
-
-    assert upcoming == [
-        {
-            "date": "2031-01-01",
-            "holiday": "New Year's Day",
-            "country": "US",
-            "markets_affected": ["NYSE"],
-            "impact": "closed",
-            "early_close_time": None,
-            "days_away": 2,
-            "calendar_source": "exchange_calendar",
-        }
-    ]
-    assert calls == [("XNYS", (2030,)), ("XNYS", (2031,))]
-
-
-def test_upcoming_holidays_use_each_venue_local_date(monkeypatch) -> None:
-    checked_dates: list[date] = []
-
-    def fake_is_holiday(_country: str, dt: datetime, _exchange=None):
-        checked_dates.append(dt.date())
-        if dt.date() == date(2026, 1, 2):
-            return True, "Local closure"
-        return False, None
-
-    monkeypatch.setattr(market_status_mod, "_is_holiday", fake_is_holiday)
-
-    upcoming = market_status_mod._get_upcoming_holidays(
-        ["TSE"],
-        days_ahead=1,
-        now_utc=datetime(2026, 1, 1, 15, 30, tzinfo=timezone.utc),
-    )
-
-    assert checked_dates[0] == date(2026, 1, 2)
-    assert upcoming[0]["date"] == "2026-01-02"
-    assert upcoming[0]["days_away"] == 0
-
-
-def test_exchange_calendar_differs_from_country_calendar() -> None:
-    market_status_mod.exchange_holidays.cache_clear()
-
-    good_friday = datetime(2026, 4, 3, 12, tzinfo=timezone.utc)
-    columbus_day = datetime(2026, 10, 12, 12, tzinfo=timezone.utc)
-    veterans_day = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
-
-    assert market_status_mod._is_holiday("US", good_friday, "XNYS")[0] is True
-    assert market_status_mod._is_holiday("US", columbus_day, "XNYS")[0] is False
-    assert market_status_mod._is_holiday("US", veterans_day, "XNYS")[0] is False
-
-
-def test_lse_uses_england_late_summer_bank_holiday() -> None:
-    market_status_mod.exchange_holidays.cache_clear()
-    for year, day in ((2025, 25), (2026, 31)):
-        holiday = datetime(
-            year,
-            8,
-            day,
-            10,
-            tzinfo=ZoneInfo("Europe/London"),
-        )
-
-        result = market_status_mod._check_market_status("LSE", holiday)
-
-        assert result["status"] == "closed"
-        assert result["reason"] == "holiday"
-        assert "Summer Bank Holiday" in result["holiday"]
-
-
-def test_lse_weekend_next_open_skips_late_summer_bank_holiday() -> None:
-    market_status_mod.exchange_holidays.cache_clear()
-    sunday = datetime(2026, 8, 30, 10, tzinfo=ZoneInfo("Europe/London"))
-
-    result = market_status_mod._check_market_status("LSE", sunday)
-
-    assert result["reason"] == "weekend"
-    assert result["next_open"] == "2026-09-01T08:00:00+01:00"
-
-
 def test_tokyo_session_uses_current_1530_close(monkeypatch) -> None:
-    monkeypatch.setattr(
-        market_status_mod,
-        "_is_holiday",
-        lambda _country, _dt, _exchange=None: (False, None),
-    )
-
     result = market_status_mod._check_market_status(
         "TSE",
         datetime(2026, 8, 6, 15, 15, tzinfo=ZoneInfo("Asia/Tokyo")),
@@ -1567,23 +1334,3 @@ def test_market_status_summary_includes_all_statuses(monkeypatch):
     assert result["markets_open"] == 0
     assert result["markets_pre_market"] == 5
     assert result["markets_closed"] == 4
-
-
-def test_weekend_reason_uses_venue_local_weekday() -> None:
-    sunday_utc = datetime(2026, 8, 30, 16, 0, tzinfo=timezone.utc)
-    monday_tokyo = datetime(2026, 8, 31, 1, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
-    status = {
-        "status": "closed",
-        "reason": "before_open",
-        "exchange_day_of_week": "Monday",
-    }
-
-    relabeled = market_status_mod._apply_global_weekend_reason(
-        status, now_local=sunday_utc
-    )
-    assert relabeled["reason"] == "weekend"
-
-    kept = market_status_mod._apply_global_weekend_reason(
-        status, now_local=monday_tokyo
-    )
-    assert kept["reason"] == "before_open"

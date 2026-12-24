@@ -19,6 +19,7 @@ from mtdata.services.finviz.symbols import looks_like_non_equity_symbol
 from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
+from mtdata.shared.market_sessions import exchange_state, last_session
 from mtdata.shared.output_contract import (
     build_pagination_meta,
     normalize_output_verbosity_detail,
@@ -28,7 +29,7 @@ from mtdata.shared.symbols import (
     non_us_venue_suffix,
     normalize_equity_provider_symbol,
 )
-from mtdata.utils.freshness import closed_session_context
+from mtdata.utils.time import format_datetime_utc
 
 logger = logging.getLogger("mtdata.core.finviz")
 
@@ -114,12 +115,10 @@ def _attach_finviz_symbol_identity(
 
 def _us_market_state(now: datetime) -> Dict[str, Any]:
     """Say whether US shares trade, as market_status does, and outside regular hours when they last closed."""
-    from mtdata.core.market_status import _check_market_status
-
-    state = {"market_state": _check_market_status("NYSE", now.astimezone(_FINVIZ_CALENDAR_LOCAL_TZ))["status"]}
-    # Any share with the suffix of the exchange gets its calendar.
-    closure = closed_session_context("SPY.NYSE", now_epoch=now.timestamp())
-    return state | {"latest_completed_session": closure["assumed_closure_start"]} if closure else state
+    state, _reason = exchange_state("NYSE", now)
+    if state == "open":
+        return {"market_state": state}
+    return {"market_state": state, "latest_completed_session": format_datetime_utc(last_session("XNYS", now).closes)}
 
 
 def _add_finviz_price_age(out: Dict[str, Any], *, us_shares: bool = False) -> None:

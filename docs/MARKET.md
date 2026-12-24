@@ -141,6 +141,11 @@ hours, all in New York time unless the exchange has its own:
 | Stocks | outside the regular hours and on the holidays of their exchange |
 | Crypto | never |
 
+The hours, holidays, and half days of the exchanges come from the Python package
+[exchange_calendars](https://github.com/gerrymanoim/exchange_calendars). To see
+the closures of the next two weeks, run
+`mtdata-cli market_status --detail full --json`.
+
 A symbol counts as a stock only if the broker says so: in its path
 (`Stocks\US`), its exchange field, or a suffix such as `.NAS` or `.DE`. If the
 exchange of a stock is unknown, only the weekend counts as closed. And a live

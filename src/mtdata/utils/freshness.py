@@ -8,11 +8,7 @@ from typing import Any, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
 from ..shared.constants import SANITY_BARS_TOLERANCE, TIMEFRAME_SECONDS
-from ..shared.market_sessions import (
-    MARKET_SESSIONS,
-    exchange_holidays,
-    is_early_close_session,
-)
+from ..shared.market_sessions import MARKET_SESSIONS, holiday_name, session_on
 from ..shared.symbols import (
     EQUITY_BROKER_SUFFIXES,
     is_probably_crypto_symbol,
@@ -206,93 +202,16 @@ def _trading_schedule(symbol: Any, symbol_info: Any = None) -> tuple[str, Option
     return ("stock", venue) if venue else ("forex", None)
 
 
-def _exchange_holiday(
-    market: dict[str, Any],
-    session_value: Any,
-) -> tuple[bool, Optional[str]]:
-    exchange = str(market.get("exchange_calendar") or "").strip()
-    if not exchange:
-        return False, None
-    session_date = (
-        session_value.date()
-        if isinstance(session_value, datetime)
-        else session_value
-    )
-    try:
-        calendar = exchange_holidays(exchange, int(session_date.year))
-        if session_date in calendar:
-            return True, str(calendar[session_date])
-    except Exception:
-        return False, None
-    return False, None
-
-
-def _market_active_intervals(
-    market: dict[str, Any],
-    session_date: Any,
-) -> list[tuple[datetime, datetime]]:
-    if session_date.weekday() >= 5:
-        return []
-    is_holiday, _ = _exchange_holiday(market, session_date)
-    if is_holiday:
-        return []
-
-    market_tz = ZoneInfo(str(market["timezone"]))
-    session_dt = datetime.combine(session_date, time(12), tzinfo=market_tz)
-    early_close = is_early_close_session(
-        market,
-        str(market.get("country") or ""),
-        session_dt,
-        holiday_resolver=lambda _country, value, _exchange=None: (
-            _exchange_holiday(market, value)
-        ),
-    )
-    open_hour, open_minute = market["open"]
-    close_value = (
-        market.get("early_close")
-        if early_close and market.get("early_close")
-        else market["close"]
-    )
-    close_hour, close_minute = close_value
-    opened = datetime.combine(
-        session_date,
-        time(int(open_hour), int(open_minute)),
-        tzinfo=market_tz,
-    )
-    closed = datetime.combine(
-        session_date,
-        time(int(close_hour), int(close_minute)),
-        tzinfo=market_tz,
-    )
-    if closed <= opened:
-        return []
-
-    lunch_start = market.get("lunch_start")
-    lunch_end = market.get("lunch_end")
-    if lunch_start and lunch_end:
-        pause = datetime.combine(
-            session_date,
-            time(int(lunch_start[0]), int(lunch_start[1])),
-            tzinfo=market_tz,
-        )
-        resume = datetime.combine(
-            session_date,
-            time(int(lunch_end[0]), int(lunch_end[1])),
-            tzinfo=market_tz,
-        )
-        if opened < pause < resume < closed:
-            return [(opened, pause), (resume, closed)]
-    return [(opened, closed)]
-
-
 def _trading_hours(schedule: str, venue: Optional[str], first: date, last: date) -> TradingHours:
     if schedule != "stock":
         return _forex_hours(first, last, opening=18 if schedule == "index" else 17)
-    return [
-        (opened.astimezone(timezone.utc), closed.astimezone(timezone.utc))
-        for offset in range((last - first).days + 1)
-        for opened, closed in _market_active_intervals(MARKET_SESSIONS[venue], first + timedelta(days=offset))
-    ]
+    hours: TradingHours = []
+    for offset in range((last - first).days + 1):
+        session = session_on(MARKET_SESSIONS[venue]["exchange_calendar"], first + timedelta(days=offset))
+        if session is not None:
+            breaks = session.lunch or (session.closes, session.closes)
+            hours += [(session.opens, breaks[0]), (breaks[1], session.closes)]
+    return [(opened.astimezone(timezone.utc), closed.astimezone(timezone.utc)) for opened, closed in hours]
 
 
 class _Closure(NamedTuple):
@@ -317,15 +236,15 @@ def _closure_now(symbol: Any, moment: datetime, symbol_info: Any) -> Optional[_C
         return None
     if schedule == "stock":
         market = MARKET_SESSIONS[venue]
-        local, start, end = (at.astimezone(ZoneInfo(str(market["timezone"]))) for at in (moment, *window))
-        holiday, name = _exchange_holiday(market, local)
+        local, start, end = (at.astimezone(ZoneInfo(market["timezone"])) for at in (moment, *window))
+        holiday = holiday_name(market["exchange_calendar"], local.date())
         if holiday:
             reason = "holiday"
         elif local.weekday() >= 5:
             reason = "weekend"
         else:
             reason = "midday_break" if start.date() == end.date() else "outside_regular_session"
-        return _Closure(*window, reason, "exchange_calendar", venue, name)
+        return _Closure(*window, reason, "exchange_calendar", venue, holiday)
     day = _forex_day(moment)
     if _forex_trades_on(day):
         # Only index CFDs are closed at the start of a trading day: for an hour, or since the weekend.
@@ -408,7 +327,7 @@ def _describe_closure(closure: _Closure, now_utc: datetime, item: str, data_age_
     }
     if closure.venue:
         out["market_venue"] = closure.venue
-        out["session_calendar"] = MARKET_SESSIONS[closure.venue].get("exchange_calendar") or closure.venue
+        out["session_calendar"] = MARKET_SESSIONS[closure.venue]["exchange_calendar"]
     if closure.holiday:
         out["holiday"] = closure.holiday
     if data_age_seconds is not None:

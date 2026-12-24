@@ -317,7 +317,7 @@ Do not rerun `market_status` or `news` every loop by default if the last context
 ## News and Event Policy
 - `market_status(region="all")` is mandatory at session start and again when:
   - a relevant market open, close, early close, weekend handoff, or holiday is within 90 minutes
-  - `upcoming_holidays` shows a closure or early close inside the next trading day that could affect liquidity or holding risk
+  - `upcoming_holidays` (in `market_status(region="all", detail="full")`) shows a closure or early close inside the next trading day that could affect liquidity or holding risk
   - regional session handoff may materially change execution quality, participation, or holding risk
 - `news(symbol="{{SYMBOL}}")` is mandatory at session start and again when:
   - a major event is within 60 minutes

@@ -33,11 +33,7 @@ def _calendar_bound_or_raise(
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
 from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_SECONDS
-from ..shared.market_sessions import (
-    exchange_holidays,
-    is_early_close_session,
-    market_for_exchange_calendar,
-)
+from ..shared.market_sessions import session_on, session_zone
 from ..shared.symbols import (
     FOREX_CURRENCY_CODES,
     is_probably_crypto_symbol,
@@ -435,21 +431,15 @@ def _forecast_exchange_calendar(symbol: Optional[str]) -> Optional[str]:
 
 
 def _is_exchange_session_holiday(calendar: str, session_date: Any) -> bool:
-    return session_date in exchange_holidays(calendar, int(session_date.year))
+    return session_date.weekday() < 5 and session_on(calendar, session_date) is None
 
 
-def _exchange_holiday(
-    _country: str,
-    session_date: Any,
-    exchange: Optional[str] = None,
-) -> Tuple[bool, Optional[str]]:
-    if not exchange:
-        return False, None
-    calendar = exchange_holidays(exchange, int(session_date.year))
-    holiday_name = calendar.get(session_date)
-    if holiday_name is None:
-        return False, None
-    return True, str(holiday_name)
+def _regular_hours(calendar: str) -> Tuple[int, int]:
+    """Return when an ordinary session of today opens and closes, in seconds after midnight."""
+    day = datetime.now(timezone.utc).date()
+    while (session := session_on(calendar, day)) is None or session.closes_early:
+        day -= timedelta(days=1)
+    return tuple(at.hour * 3600 + at.minute * 60 for at in (session.opens, session.closes))
 
 
 def _observed_intraday_session_slots(
@@ -469,10 +459,7 @@ def _observed_intraday_session_slots(
     if not values:
         return None
 
-    market = market_for_exchange_calendar(calendar)
-    if market is None:
-        return None
-    exchange_tz = ZoneInfo(str(market["timezone"]))
+    exchange_tz = session_zone(calendar)
     slots_by_date: Dict[Any, set[int]] = {}
     for value in values:
         if isinstance(value, bool):
@@ -490,9 +477,8 @@ def _observed_intraday_session_slots(
 
     if len(slots_by_date) < 2:
         return None
-    open_hour, open_minute = market["open"]
-    close_hour, close_minute = market["close"]
-    regular_span = (close_hour - open_hour) * 3600 + (close_minute - open_minute) * 60
+    session_open, session_close = _regular_hours(calendar)
+    regular_span = session_close - session_open
     extended = extended_hint or any(
         max(slots) - min(slots) > regular_span + int(tf_secs)
         for slots in slots_by_date.values()
@@ -532,14 +518,7 @@ def _observed_intraday_session_slots(
 
 
 def _regular_exchange_intraday_slots(tf_secs: int, *, calendar: str) -> List[int]:
-    market = market_for_exchange_calendar(calendar)
-    if market is None or int(tf_secs) <= 0:
-        return []
-    open_hour, open_minute = market["open"]
-    close_hour, close_minute = market["close"]
-    session_open = int(open_hour) * 3600 + int(open_minute) * 60
-    session_close = int(close_hour) * 3600 + int(close_minute) * 60
-    return list(range(session_open, session_close, int(tf_secs)))
+    return list(range(*_regular_hours(calendar), int(tf_secs))) if int(tf_secs) > 0 else []
 
 
 def _exchange_intraday_schedule(
@@ -592,10 +571,7 @@ def _next_exchange_intraday_times(
 ) -> List[float]:
     if int(horizon) <= 0:
         return []
-    market = market_for_exchange_calendar(calendar)
-    if market is None:
-        return []
-    exchange_tz = ZoneInfo(str(market["timezone"]))
+    exchange_tz = session_zone(calendar)
     base = float(last_epoch)
     local_base = datetime.fromtimestamp(base, tz=timezone.utc).astimezone(exchange_tz)
     session_date = local_base.date()
@@ -603,25 +579,11 @@ def _next_exchange_intraday_times(
     guard = 0
     max_days = max(370, int(horizon) * 4)
     while len(out) < int(horizon) and guard < max_days:
-        if (
-            extended
-            or (session_date.weekday() < 5 and not _is_exchange_session_holiday(calendar, session_date))
-        ):
-            early_close = market.get("early_close")
-            early_session = bool(
-                not extended
-                and early_close
-                and is_early_close_session(
-                    market,
-                    str(market["country"]),
-                    session_date,
-                    holiday_resolver=_exchange_holiday,
-                )
-            )
+        session = None if extended else session_on(calendar, session_date)
+        if extended or session is not None:
             close_slot = None
-            if early_session:
-                close_hour, close_minute = early_close
-                close_slot = int(close_hour) * 3600 + int(close_minute) * 60
+            if session is not None and session.closes_early:
+                close_slot = session.closes.hour * 3600 + session.closes.minute * 60
             for slot in slots.get(session_date.weekday(), []):
                 if close_slot is not None and slot >= close_slot:
                     continue

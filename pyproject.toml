@@ -25,6 +25,8 @@ dependencies = [
     "numpy>=2.4.6,<2.5",
     "pandas-ta-classic>=0.6.52",
     "holidays>=0.103",
+    # Trading hours, holidays and half days of the stock exchanges.
+    "exchange_calendars>=4.13.4",
     "scipy>=1.18.1",
     # sktime 1.1.x still requires scikit-learn<1.8.
     "scikit-learn>=1.7.2,<1.8",

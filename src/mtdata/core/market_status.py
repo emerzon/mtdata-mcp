@@ -5,11 +5,8 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from zoneinfo import ZoneInfo
-
-import holidays
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
@@ -22,10 +19,10 @@ from mtdata.shared.runtime_metadata import (
 from ..bootstrap.settings import load_timezone
 from ..shared.market_sessions import (
     MARKET_SESSIONS,
-    exchange_holidays,
-)
-from ..shared.market_sessions import (
-    is_early_close_session as evaluate_early_close_session,
+    exchange_state,
+    holiday_name,
+    next_session,
+    session_on,
 )
 from ..shared.market_status_output import normalize_market_status_output
 from ..shared.schema import DetailLiteral
@@ -92,29 +89,6 @@ _VENUE_REGIONS = {
     "SSE": "asia",
     "ASX": "asia",
 }
-
-
-@lru_cache(maxsize=64)
-def _get_holidays(country: str, year: int) -> holidays.HolidayBase:
-    """Get the holiday calendar for a country/year pair."""
-    return holidays.country_holidays(country, years=[int(year)])
-
-
-def _is_holiday(
-    country: str,
-    dt: datetime,
-    exchange: Optional[str] = None,
-) -> Tuple[bool, Optional[str]]:
-    """Check if date is a holiday and return holiday name if so."""
-    h = (
-        exchange_holidays(exchange, dt.year)
-        if exchange
-        else _get_holidays(country, dt.year)
-    )
-    date_key = dt.date()
-    if date_key in h:
-        return True, str(h[date_key])
-    return False, None
 
 
 def _get_local_time(tz_name: str) -> datetime:
@@ -218,21 +192,6 @@ def _apply_market_timezone_display(
     return out
 
 
-def _apply_global_weekend_reason(status: Dict[str, Any], *, now_local: datetime) -> Dict[str, Any]:
-    if now_local.weekday() < 5:
-        return status
-    if status.get("status") != "closed" or status.get("reason") not in {
-        "after_hours",
-        "before_open",
-        "overnight",
-        "post_close",
-    }:
-        return status
-    out = dict(status)
-    out["reason"] = "weekend"
-    return out
-
-
 def _runtime_meta_tzinfo(
     meta: Dict[str, Any],
     *,
@@ -255,228 +214,52 @@ def _runtime_meta_tzinfo(
     return None, None
 
 
-def _is_early_close_session(
-    market: Dict[str, Any],
-    country: str,
-    session_dt: datetime,
-) -> bool:
-    return evaluate_early_close_session(
-        market,
-        country,
-        session_dt,
-        holiday_resolver=_is_holiday,
-    )
-
-
-def _next_market_open_datetime(
-    market: Dict[str, Any],
-    country: str,
-    now_local: datetime,
-) -> datetime:
-    """Return the next tradable session open after *now_local*."""
-    next_open = now_local + timedelta(days=1)
-    while True:
-        if next_open.weekday() >= 5:
-            next_open += timedelta(days=1)
-            continue
-        is_holiday_result, _holiday_name = _is_holiday(
-            country, next_open, market.get("exchange_calendar")
-        )
-        if is_holiday_result and not _is_early_close_session(market, country, next_open):
-            next_open += timedelta(days=1)
-            continue
-        return next_open.replace(
-            hour=market["open"][0],
-            minute=market["open"][1],
-            second=0,
-            microsecond=0,
-        )
-
-
 def _check_market_status(market_id: str, now_local: datetime) -> Dict[str, Any]:
     """Check status for a single market."""
     market = MARKET_SESSIONS[market_id]
-    country = market["country"]
-    
-    # Check weekend
-    weekday = now_local.weekday()
-    if weekday >= 5:  # Saturday or Sunday
-        next_open = _next_market_open_datetime(market, country, now_local)
-        minutes_until = int((next_open.astimezone(timezone.utc) - _normalize_time(now_local).astimezone(timezone.utc)).total_seconds() // 60)
-        return {
-            "venue": market_id,
-            "name": market["name"],
-            "status": "closed",
-            "reason": "weekend",
-            "local_time": _format_local_iso(now_local),
-            "message": f"{market_id}: Closed (opening in {_format_duration(minutes_until)})",
-            "next_open": next_open.isoformat(),
-            "minutes_until_open": minutes_until,
-        }
-    
-    # Check holidays
-    is_holiday_result, holiday_name = _is_holiday(
-        country, now_local, market.get("exchange_calendar")
-    )
+    calendar = market["exchange_calendar"]
+    now = _normalize_time(now_local)
+    session = session_on(calendar, now.date())
+    state, reason = exchange_state(market_id, now)
+    out: Dict[str, Any] = {
+        "venue": market_id,
+        "name": market["name"],
+        "status": state,
+        "local_time": _format_local_iso(now_local),
+    }
+    if reason:
+        out["reason"] = reason
+    holiday = holiday_name(calendar, now.date())
+    if holiday:
+        out["holiday"] = holiday
+    if session is not None and session.closes_early:
+        out.update(early_close=True, early_close_time=f"{session.closes:%H:%M}")
 
-    # Determine early close BEFORE the holiday return so same-day
-    # half-holidays are not treated as full closures.
-    is_early_close = _is_early_close_session(market, country, now_local)
+    def _minutes_until(moment: datetime) -> int:
+        return int((moment.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds() // 60)
 
-    if is_holiday_result and not is_early_close:
-        next_open = _next_market_open_datetime(market, country, now_local)
-        minutes_until = int((next_open.astimezone(timezone.utc) - _normalize_time(now_local).astimezone(timezone.utc)).total_seconds() // 60)
-        return {
-            "venue": market_id,
-            "name": market["name"],
-            "status": "closed",
-            "reason": "holiday",
-            "holiday": holiday_name,
-            "local_time": _format_local_iso(now_local),
-            "message": f"{market_id}: Closed - Holiday ({holiday_name}, opening in {_format_duration(minutes_until)})",
-            "next_open": next_open.isoformat(),
-            "minutes_until_open": minutes_until,
-        }
-    
-    open_hour, open_minute = market["open"]
-    close_hour, close_minute = market["close"]
-    
-    if is_early_close and market.get("early_close"):
-        close_hour, close_minute = market["early_close"]
-    
-    open_time = now_local.replace(hour=open_hour, minute=open_minute, second=0, microsecond=0)
-    close_time = now_local.replace(hour=close_hour, minute=close_minute, second=0, microsecond=0)
-    session_fields = (
-        {
-            "early_close": True,
-            "early_close_time": f"{close_hour:02d}:{close_minute:02d}",
-        }
-        if is_early_close
-        else {}
-    )
-    
-    now_norm = _normalize_time(now_local)
-    if now_norm < open_time:
-        minutes_until_open = int((open_time.astimezone(timezone.utc) - now_norm.astimezone(timezone.utc)).total_seconds() // 60)
-        pre_open = market.get("pre_open")
-        if pre_open:
-            pre_open_time = now_local.replace(
-                hour=pre_open[0],
-                minute=pre_open[1],
-                second=0,
-                microsecond=0,
+    if state in {"open", "after_hours"}:
+        closes = session.closes + (market["after_hours"] if state == "after_hours" else timedelta(0))
+        minutes = _minutes_until(closes)
+        out.update(next_close=closes.isoformat(), minutes_until_close=minutes)
+        if state == "open":
+            out["message"] = f"{market_id}: Open (closing in {_format_duration(minutes)})"
+        else:
+            out.update(next_after_hours_close=closes.isoformat(), minutes_until_after_hours_close=minutes)
+            out["message"] = (
+                f"{market_id}: After-hours; electronic session ends {closes:%H:%M} "
+                f"({_format_duration(minutes)} remaining)"
             )
-            if now_norm >= pre_open_time:
-                return {
-                    "venue": market_id,
-                    "name": market["name"],
-                    "status": "pre_market",
-                    "local_time": _format_local_iso(now_local),
-                    "message": f"{market_id}: Pre-market (opening in {_format_duration(minutes_until_open)})",
-                    "next_open": open_time.isoformat(),
-                    "minutes_until_open": minutes_until_open,
-                    **session_fields,
-                }
-        return {
-            "venue": market_id,
-            "name": market["name"],
-            "status": "closed",
-            "reason": "overnight" if pre_open else "before_open",
-            "local_time": _format_local_iso(now_local),
-            "message": (
-                f"{market_id}: Closed "
-                f"(opening in {_format_duration(minutes_until_open)})"
-            ),
-            "next_open": open_time.isoformat(),
-            "minutes_until_open": minutes_until_open,
-            **session_fields,
-        }
-    
-    # A shortened session can end exactly when the normal lunch interval starts.
-    # Resolve the effective close before considering a midday break.
-    if now_norm >= close_time:
-        after_hours_close = (
-            market.get("early_after_hours_close")
-            if is_early_close
-            else market.get("after_hours_close")
-        )
-        if after_hours_close:
-            after_hours_close_time = now_local.replace(
-                hour=after_hours_close[0],
-                minute=after_hours_close[1],
-                second=0,
-                microsecond=0,
-            )
-            if now_norm < after_hours_close_time:
-                minutes_until_close = int(
-                    (after_hours_close_time.astimezone(timezone.utc) - now_norm.astimezone(timezone.utc)).total_seconds() // 60
-                )
-                return {
-                    "venue": market_id,
-                    "name": market["name"],
-                    "status": "after_hours",
-                    "local_time": _format_local_iso(now_local),
-                    "message": (
-                        f"{market_id}: After-hours; electronic session ends "
-                        f"{after_hours_close_time.strftime('%H:%M')} "
-                        f"({_format_duration(minutes_until_close)} remaining)"
-                    ),
-                    "next_close": after_hours_close_time.isoformat(),
-                    "next_after_hours_close": after_hours_close_time.isoformat(),
-                    "minutes_until_close": minutes_until_close,
-                    "minutes_until_after_hours_close": minutes_until_close,
-                    **session_fields,
-                }
-
-        next_open = _next_market_open_datetime(market, country, now_local)
-        minutes_until = int((next_open.astimezone(timezone.utc) - now_norm.astimezone(timezone.utc)).total_seconds() // 60)
-        return {
-            "venue": market_id,
-            "name": market["name"],
-            "status": "closed",
-            "reason": "overnight" if after_hours_close else "post_close",
-            "local_time": _format_local_iso(now_local),
-            "message": (
-                f"{market_id}: Closed "
-                f"(opening in {_format_duration(minutes_until)})"
-            ),
-            "next_open": next_open.isoformat(),
-            "minutes_until_open": minutes_until,
-            **session_fields,
-        }
-
-    if market.get("lunch_start") and market.get("lunch_end"):
-        lunch_start = now_local.replace(hour=market["lunch_start"][0], minute=market["lunch_start"][1], second=0, microsecond=0)
-        lunch_end = now_local.replace(hour=market["lunch_end"][0], minute=market["lunch_end"][1], second=0, microsecond=0)
-
-        effective_lunch_end = min(lunch_end, close_time)
-        if lunch_start < close_time and lunch_start <= now_norm < effective_lunch_end:
-            minutes_until_resume = int((effective_lunch_end.astimezone(timezone.utc) - now_norm.astimezone(timezone.utc)).total_seconds() // 60)
-            return {
-                "venue": market_id,
-                "name": market["name"],
-                "status": "lunch_break",
-                "local_time": _format_local_iso(now_local),
-                "message": f"{market_id}: Lunch break (resuming in {_format_duration(minutes_until_resume)})",
-                "next_open": effective_lunch_end.isoformat(),
-                "minutes_until_open": minutes_until_resume,
-                **session_fields,
-            }
-    
-    if now_norm < close_time:
-        minutes_until_close = int((close_time.astimezone(timezone.utc) - now_norm.astimezone(timezone.utc)).total_seconds() // 60)
-        return {
-            "venue": market_id,
-            "name": market["name"],
-            "status": "open",
-            "local_time": _format_local_iso(now_local),
-            "message": f"{market_id}: Open (closing in {_format_duration(minutes_until_close)})",
-            "next_close": close_time.isoformat(),
-            "minutes_until_close": minutes_until_close,
-            **session_fields,
-        }
-    
-    raise RuntimeError("Market status interval resolution failed.")
+        return out
+    opens = session.lunch[1] if state == "lunch_break" else next_session(calendar, now).opens
+    minutes = _minutes_until(opens)
+    out.update(next_open=opens.isoformat(), minutes_until_open=minutes)
+    label = {
+        "lunch_break": "Lunch break (resuming",
+        "pre_market": "Pre-market (opening",
+    }.get(state, f"Closed - Holiday ({holiday}, opening" if holiday else "Closed (opening")
+    out["message"] = f"{market_id}: {label} in {_format_duration(minutes)})"
+    return out
 
 
 def _get_upcoming_holidays(
@@ -485,150 +268,24 @@ def _get_upcoming_holidays(
     *,
     now_utc: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
-    """Get venue-local closure and shortened-session events."""
-    events: Dict[Tuple[str, str, str, Optional[str], str], Dict[str, Any]] = {}
+    """List the days on which exchanges stay closed or close early, one row per date."""
+    rows: Dict[str, Dict[str, Any]] = {}
     current_utc = now_utc or datetime.now(timezone.utc)
-
-    def _upsert(
-        *,
-        market_id: str,
-        market: Dict[str, Any],
-        event_date: Any,
-        holiday_name: str,
-        impact: str,
-        early_close_time: Optional[str],
-        days_away: int,
-    ) -> None:
-        if not 0 <= days_away <= days_ahead:
-            return
-        country = str(market["country"])
-        key = (
-            event_date.isoformat(),
-            country,
-            impact,
-            early_close_time,
-            holiday_name,
-        )
-        row = events.get(key)
-        if row is None:
-            row = {
-                "date": event_date.isoformat(),
-                "holiday": holiday_name,
-                "country": country,
-                "markets_affected": [],
-                "impact": impact,
-                "early_close_time": early_close_time,
-                "days_away": int(days_away),
-                "calendar_source": (
-                    "exchange_calendar"
-                    if market.get("exchange_calendar")
-                    else "country_calendar_fallback"
-                ),
-            }
-            events[key] = row
-        if market_id not in row["markets_affected"]:
-            row["markets_affected"].append(market_id)
-
-    for market_id in market_ids:
-        market = MARKET_SESSIONS.get(market_id)
-        if market is None:
-            continue
-        country = str(market["country"])
-        exchange = market.get("exchange_calendar")
-        now_local = current_utc.astimezone(ZoneInfo(str(market["timezone"])))
-        try:
-            for days_away in range(0, days_ahead + 1):
-                check_local = now_local + timedelta(days=days_away)
-                is_holiday_result, holiday_name = _is_holiday(
-                    country, check_local, exchange
-                )
-                if not is_holiday_result or holiday_name is None:
-                    continue
-                event_date = check_local.date()
-                same_day_early = any(
-                    name.lower() in holiday_name.lower()
-                    for name in market.get("early_close_holidays", [])
-                )
-                early_time = (
-                    f"{market['early_close'][0]:02d}:{market['early_close'][1]:02d}"
-                    if same_day_early and market.get("early_close")
-                    else None
-                )
-                _upsert(
-                    market_id=market_id,
-                    market=market,
-                    event_date=event_date,
-                    holiday_name=holiday_name,
-                    impact="early_close" if same_day_early else "closed",
-                    early_close_time=early_time,
-                    days_away=days_away,
-                )
-
-                derived_time = (
-                    f"{market['early_close'][0]:02d}:{market['early_close'][1]:02d}"
-                    if market.get("early_close")
-                    else None
-                )
-                if any(
-                    name.lower() in holiday_name.lower()
-                    for name in market.get("early_close_day_after", [])
-                ):
-                    after_date = event_date + timedelta(days=1)
-                    if after_date.weekday() < 5:
-                        _upsert(
-                            market_id=market_id,
-                            market=market,
-                            event_date=after_date,
-                            holiday_name=f"Day after {holiday_name}",
-                            impact="early_close",
-                            early_close_time=derived_time,
-                            days_away=days_away + 1,
-                        )
-                if any(
-                    name.lower() in holiday_name.lower()
-                    for name in market.get("early_close_eves", [])
-                ):
-                    eve_date = event_date - timedelta(days=1)
-                    if eve_date.weekday() < 5:
-                        _upsert(
-                            market_id=market_id,
-                            market=market,
-                            event_date=eve_date,
-                            holiday_name=f"Eve of {holiday_name}",
-                            impact="early_close",
-                            early_close_time=derived_time,
-                            days_away=days_away - 1,
-                        )
-                if any(
-                    name.lower() in holiday_name.lower()
-                    for name in market.get("early_close_last_business_day_before", [])
-                ):
-                    previous_session = event_date - timedelta(days=1)
-                    while previous_session.weekday() >= 5 or _is_holiday(
-                        country,
-                        datetime.combine(previous_session, datetime.min.time()).replace(
-                            tzinfo=ZoneInfo(str(market["timezone"]))
-                        ),
-                        exchange,
-                    )[0]:
-                        previous_session -= timedelta(days=1)
-                    _upsert(
-                        market_id=market_id,
-                        market=market,
-                        event_date=previous_session,
-                        holiday_name=f"Last business day before {holiday_name}",
-                        impact="early_close",
-                        early_close_time=derived_time,
-                        days_away=(previous_session - now_local.date()).days,
-                    )
-        except Exception as exc:
-            logger.warning("Failed to get exchange holidays for %s: %s", market_id, exc)
-
-    upcoming = list(events.values())
-    for row in upcoming:
-        row["markets_affected"].sort()
-    upcoming.sort(key=lambda row: (row["date"], row["country"], row["impact"]))
-    return upcoming
+    for market_id in sorted(market_ids):
+        market = MARKET_SESSIONS[market_id]
+        calendar = market["exchange_calendar"]
+        today = current_utc.astimezone(ZoneInfo(market["timezone"])).date()
+        for offset in range(days_ahead + 1):
+            day = today + timedelta(days=offset)
+            session = session_on(calendar, day)
+            holiday = holiday_name(calendar, day)
+            if holiday or session is not None and session.closes_early:
+                row = rows.setdefault(day.isoformat(), {"date": day.isoformat()})
+                if holiday:
+                    row.setdefault("closed", {})[market_id] = holiday
+                else:
+                    row.setdefault("early_close", {})[market_id] = f"{session.closes:%H:%M}"
+    return [rows[key] for key in sorted(rows)]
 
 
 def _symbol_trade_mode_status(gateway: Any, trade_mode: Any) -> Dict[str, Any]:
@@ -1507,13 +1164,10 @@ def market_status(  # noqa: C901
         - `markets_pre_market`: Count of markets in pre-market
         - `markets_lunch_break`: Count of markets in lunch break
         - `markets_closed`: Count of markets currently closed
-        - `upcoming_holidays`: Full holiday rows when `detail='full'`
-            - `date`: Holiday date (ISO format)
-            - `holiday`: Holiday name
-            - `markets_affected`: List of market codes that will be closed
-            - `impact`: "closed" or "early_close"
-            - `early_close_time`: If early close, the close time (HH:MM)
-            - `days_away`: Days from now
+        - `upcoming_holidays`: One row per date of the next two weeks when `detail='full'`
+            - `date`: Date at the exchange (ISO format)
+            - `closed`: Holiday name for each venue that stays closed
+            - `early_close`: Closing time (HH:MM, exchange time) for each venue that closes early
         - `markets`: List of market status objects with:
             - `venue`: Market code (e.g., "NYSE")
             - `name`: Full market name
@@ -1667,7 +1321,6 @@ def market_status(  # noqa: C901
                 local_now = _get_local_time(market["timezone"])
                 status = _check_market_status(market_id, local_now)
                 status["exchange_day_of_week"] = local_now.strftime("%A")
-                status = _apply_global_weekend_reason(status, now_local=local_now)
                 status = _apply_market_timezone_display(
                     status,
                     now_local=local_now,
@@ -1760,36 +1413,9 @@ def market_status(  # noqa: C901
             for market in results
             if market.get("exchange_day_of_week")
         }
-        uses_country_fallback = any(
-            not (MARKET_SESSIONS.get(market_id) or {}).get("exchange_calendar")
-            for market_id in markets_to_check
-        )
-        euronext_only = bool(markets_to_check) and all(
-            str((MARKET_SESSIONS.get(market_id) or {}).get("exchange_calendar") or "")
-            .strip()
-            .upper()
-            in {"EURONEXT", "XPAR"}
-            for market_id in markets_to_check
-        )
         payload = {
             "success": True,
-            "source": {
-                "provider": (
-                    "mtdata_market_sessions"
-                    if uses_country_fallback
-                    else "mtdata_exchange_calendar"
-                ),
-                "holiday_provider": (
-                    "mtdata_euronext_paris"
-                    if euronext_only
-                    else (
-                        "python_holidays.country_fallback"
-                        if uses_country_fallback
-                        else "python_holidays"
-                    )
-                ),
-                "context_available": True,
-            },
+            "source": {"provider": "exchange_calendars", "context_available": True},
             "mode": "equity_venue" if venue_mode else "equity_exchanges",
             "market_scope": (
                 "single_equity_venue" if venue_mode else "major_equity_exchanges"

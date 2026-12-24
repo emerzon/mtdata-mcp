@@ -18,6 +18,7 @@ unresolvable or where a dependent framework has not migrated yet.
 | Unused direct pins | Prefect FastMCP, PyYAML, h5py | Removed | No remaining imports; Prefect FastMCP is distinct from MCP SDK FastMCP |
 | Pattern search | stumpy, hnswlib (`[pattern-search-hnsw]`) | Removed | `analog` forecasts search with NumPy and SciPy in about a millisecond; no compiler needed |
 | Dynamic time warping | tslearn | Removed | Its only use, a check of head-and-shoulders patterns, compared the wrong bars. It had brought numba, which is a direct dependency now: it speeds up the LMS and RLS denoising filters |
+| Stock exchange hours | Own tables and name rules | exchange_calendars 4.13.4 | Agrees with 1,360 weekdays of stored TSLA bars; pure Python, needs no `pandas<3` |
 | Over-declared pins | matplotlib, TA-Lib, torchvision, extra hmmlearn | Demoted | matplotlib unused; TA-Lib is pandas-ta's optional oracle; torchvision unused; hmmlearn already core |
 | Patch floors | dotenv 1.2.2, holidays 0.102, SciPy 1.18.0, Uvicorn 0.52.1, Transformers 5.15.0, Hub 1.27, numba 0.66 | 1.2.3 / 0.103 / 1.18.1 / 0.52.4 / 5.15.1 / 1.28 / 0.67 | PyPI latest within existing upper bounds; numba 0.67 has a Windows cp314 wheel |
 | StatsForecast | 1.7.6 | 2.1.1 | Windows cp314 wheel resolution plus a real `Naive` forecast |

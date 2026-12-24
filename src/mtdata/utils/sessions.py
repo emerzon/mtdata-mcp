@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
 
@@ -22,7 +22,7 @@ EQUITY_SESSION_DEFINITION = {
     "market_local_hours": {
         "tokyo_open": "09:00",
         "london_open": "08:00",
-        "london_close": "16:00",
+        "london_close": "16:30",
         "new_york_open": "09:30",
         "new_york_close": "16:00",
     },
@@ -47,39 +47,14 @@ CONTINUOUS_24_7_SESSION_DEFINITION = {
         "liquidity partition, not an exchange close."
     ),
 }
-_FX_SESSION_WINDOWS = frozenset({"fx", "continuous_24_7"})
-
-_TOKYO_TZ = ZoneInfo("Asia/Tokyo")
-_LONDON_TZ = ZoneInfo("Europe/London")
-_NEW_YORK_TZ = ZoneInfo("America/New_York")
-
-
-def _session_boundary(
-    day: date,
-    *,
-    market_tz: ZoneInfo,
-    hour: int,
-    minute: int,
-    analysis_tz: Any,
-) -> datetime:
-    return datetime(
-        day.year,
-        day.month,
-        day.day,
-        hour,
-        minute,
-        tzinfo=market_tz,
-    ).astimezone(analysis_tz)
+_SESSION_DEFINITIONS = {
+    definition["calendar"]: definition
+    for definition in (EQUITY_SESSION_DEFINITION, FX_SESSION_DEFINITION, CONTINUOUS_24_7_SESSION_DEFINITION)
+}
 
 
-def _uses_fx_session_windows(session_calendar: str) -> bool:
-    return session_calendar in _FX_SESSION_WINDOWS
-
-
-def _leftover_session_label(session_calendar: str) -> str:
-    if session_calendar == "continuous_24_7":
-        return "off_hours"
-    return "off_session"
+def _definition(session_calendar: str) -> Dict[str, Any]:
+    return _SESSION_DEFINITIONS.get(session_calendar, EQUITY_SESSION_DEFINITION)
 
 
 def session_boundaries_for_day(
@@ -87,35 +62,19 @@ def session_boundaries_for_day(
     analysis_tz: Any,
     session_calendar: str = "equity",
 ) -> Dict[str, datetime]:
-    fx = _uses_fx_session_windows(session_calendar)
+    definition = _definition(session_calendar)
+    zones, hours = definition["market_timezones"], definition["market_local_hours"]
+
+    def _at(market: str, event: str) -> datetime:
+        local = datetime.combine(day, time.fromisoformat(hours[f"{market}_{event}"]), tzinfo=ZoneInfo(zones[market]))
+        return local.astimezone(analysis_tz)
+
     return {
-        "asia_open": _session_boundary(
-            day, market_tz=_TOKYO_TZ, hour=9, minute=0, analysis_tz=analysis_tz
-        ),
-        "london_open": _session_boundary(
-            day, market_tz=_LONDON_TZ, hour=8, minute=0, analysis_tz=analysis_tz
-        ),
-        "ny_open": _session_boundary(
-            day,
-            market_tz=_NEW_YORK_TZ,
-            hour=8 if fx else 9,
-            minute=0 if fx else 30,
-            analysis_tz=analysis_tz,
-        ),
-        "london_close": _session_boundary(
-            day,
-            market_tz=_LONDON_TZ,
-            hour=17 if fx else 16,
-            minute=0,
-            analysis_tz=analysis_tz,
-        ),
-        "ny_close": _session_boundary(
-            day,
-            market_tz=_NEW_YORK_TZ,
-            hour=17 if fx else 16,
-            minute=0,
-            analysis_tz=analysis_tz,
-        ),
+        "asia_open": _at("tokyo", "open"),
+        "london_open": _at("london", "open"),
+        "ny_open": _at("new_york", "open"),
+        "london_close": _at("london", "close"),
+        "ny_close": _at("new_york", "close"),
     }
 
 
@@ -154,18 +113,12 @@ def market_session_label(
             return "london_ny_overlap"
         if boundaries["london_close"] <= dt_analysis < boundaries["ny_close"]:
             return "ny"
-    return _leftover_session_label(session_calendar)
+    return "off_hours" if session_calendar == "continuous_24_7" else "off_session"
 
 
 def session_definition_for_clock(
     clock_name: str, session_calendar: str = "equity"
 ) -> Dict[str, Any]:
-    if session_calendar == "fx":
-        source = FX_SESSION_DEFINITION
-    elif session_calendar == "continuous_24_7":
-        source = CONTINUOUS_24_7_SESSION_DEFINITION
-    else:
-        source = EQUITY_SESSION_DEFINITION
-    out = dict(source)
+    out = dict(_definition(session_calendar))
     out["clock"] = clock_name or "UTC"
     return out
