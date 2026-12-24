@@ -24,7 +24,8 @@ dependencies = [
     # numpy 2.5+ still blocked by sktime 1.1.x (numba 0.67 allows numpy<2.6).
     "numpy>=2.4.6,<2.5",
     "pandas-ta-classic>=0.6.52",
-    "holidays>=0.103",
+    # The first version with the holidays of 2027 in China, from which the hours of Shanghai follow.
+    "holidays>=0.111",
     # Trading hours, holidays and half days of the stock exchanges.
     "exchange_calendars>=4.13.4",
     # Lets one mtdata process at a time switch hidden symbols on.
