@@ -89,6 +89,13 @@ def test_the_quote_page_counts_for_its_symbol(feed, cnbc):
     assert answer["related_news"][0]["metadata"]["cnbc_symbol"] == ".NDX"
 
 
+def test_a_headline_of_the_quote_page_that_names_the_symbol_is_not_put_last(feed, cnbc):
+    feed.general = [headline("Wall Street ends mixed", 5)]
+    cnbc.quotes = {".NDX": [row("Nasdaq 100 rebounds", "30 min ago"), row("Chip makers shine", "1 min ago")]}
+    first = [titles(feed.news("NAS100", limit=limit), "related_news") for limit in (1, 2)]
+    assert first == [["Nasdaq 100 rebounds"], ["Wall Street ends mixed", "Nasdaq 100 rebounds"]]
+
+
 def test_a_page_that_fails_costs_only_that_page(feed, cnbc):
     cnbc.pages = {"latest": [row("Oil slips"), row("Gold firms")], "world_economy": RuntimeError("page changed")}
     cnbc.quotes = {".SPX": {"error": "403 Client Error"}}

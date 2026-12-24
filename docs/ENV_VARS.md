@@ -129,19 +129,19 @@ CORS_ORIGINS=http://192.168.1.10:5173
 
 ## News Embeddings
 
-Configure the HuggingFace model used to rerank MT5 / external news by relevance.
-Embedding reranking is disabled by default so an ordinary news request never
-downloads or initializes a foundation model. Enabling it may download the
-configured model on first use when it is not already cached.
+A language model can help to decide which related headlines come first in `news`
+with a symbol. It is off by default, so an ordinary request never downloads or
+starts a model. Once enabled, it is downloaded from HuggingFace at the first use.
+With `--detail full`, `matching.embeddings` says whether it is loaded.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_NEWS_EMBEDDINGS_ENABLED` | `0` | Opt in to loading the embedding backend and model |
 | `MTDATA_NEWS_EMBEDDINGS_MODEL` | `Qwen/Qwen3-Embedding-0.6B` | HuggingFace model name |
-| `MTDATA_NEWS_EMBEDDINGS_TOP_N` | `8` | Number of top-ranked items to keep after reranking |
-| `MTDATA_NEWS_EMBEDDINGS_WEIGHT` | `1.0` | Weight for embedding-based reranking (0.0 disables) |
+| `MTDATA_NEWS_EMBEDDINGS_TOP_N` | `50` | How many of the best related headlines the model scores |
+| `MTDATA_NEWS_EMBEDDINGS_WEIGHT` | `1.0` | How much the similarity (up to 1) adds to the relevance of a headline (up to 3). `0` turns the model off |
 | `MTDATA_NEWS_EMBEDDINGS_TRUNCATE_DIM` | — | Truncate embedding vectors to this dimensionality (model must support Matryoshka) |
-| `MTDATA_NEWS_EMBEDDINGS_CACHE_SIZE` | `256` | In-memory embedding vector cache size |
+| `MTDATA_NEWS_EMBEDDINGS_CACHE_SIZE` | `256` | How many texts the model does not have to read again |
 | `MTDATA_NEWS_EMBEDDINGS_HF_TOKEN_ENV_VAR` | `HF_TOKEN` | Name of the env var that holds the HuggingFace token |
 | `HF_TOKEN` | — | HuggingFace API token for gated / private models |
 

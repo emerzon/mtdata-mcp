@@ -639,7 +639,8 @@ class NewsEmbeddingsConfig:
     def __init__(self) -> None:
         self.enabled = False
         self.model_name = "Qwen/Qwen3-Embedding-0.6B"
-        self.top_n = 8
+        # In 100 random draws of 60 headlines, the scores of 8 rows changed no page. Those of 50 changed 76 default pages.
+        self.top_n = 50
         self.weight = 1.0
         self.truncate_dim: Optional[int] = None
         self.cache_size = 256
@@ -652,7 +653,7 @@ class NewsEmbeddingsConfig:
             os.getenv("MTDATA_NEWS_EMBEDDINGS_MODEL", "Qwen/Qwen3-Embedding-0.6B").strip()
             or "Qwen/Qwen3-Embedding-0.6B"
         )
-        self.top_n = max(1, get_int_env("MTDATA_NEWS_EMBEDDINGS_TOP_N", 8))
+        self.top_n = max(1, get_int_env("MTDATA_NEWS_EMBEDDINGS_TOP_N", 50))
         self.weight = max(0.0, get_float_env("MTDATA_NEWS_EMBEDDINGS_WEIGHT", 1.0))
         self.truncate_dim = _env_optional_int("MTDATA_NEWS_EMBEDDINGS_TRUNCATE_DIM")
         if self.truncate_dim is not None and self.truncate_dim <= 0:

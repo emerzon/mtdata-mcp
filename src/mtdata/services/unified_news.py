@@ -121,23 +121,6 @@ class NewsItem:
             self.published_at = None
         self.url = _article_url(self.url, self.provider)
 
-    def dedupe_key(self) -> str:
-        title = " ".join(self.title.casefold().split())
-        if self.kind == "economic_event":
-            occurrence = self.scheduled_at.astimezone(timezone.utc) if self.scheduled_at else None
-            if occurrence and self.timestamp_precision == "date_only":
-                schedule = occurrence.date().isoformat()
-            else:
-                schedule = occurrence.isoformat() if occurrence else ""
-            return repr((
-                self.kind, title, schedule, self.metadata.get("event_for"),
-                self.metadata.get("reference_date") or self.metadata.get("reference"),
-                self.metadata.get("calendar_id"),
-            ))
-        if self.url:
-            return self.url.strip().lower()
-        return f"{self.provider}:{self.published_at or self.publication_date or ''}:{title}"
-
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "title": self.title,
@@ -411,43 +394,21 @@ def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float,
     return 0.0, None
 
 
+def _is_only_listed(item: NewsItem) -> bool:
+    """Tell whether a headline is related only because it stands on the page of the instrument."""
+    return item.metadata["match_reason"]["basis"] == "own_provider_page"
+
+
 def _apply_embedding_rerank(items: List[NewsItem], context: InstrumentContext) -> bool:
+    """Add the similarity that the language model sees to the relevance of the best rows. Return whether it did."""
     service = get_news_embedding_service()
-    if not service.is_available():
-        return False
-
-    if len(items) < 2:
-        return False
-
-    rerank_count = min(len(items), service.top_n)
-    if rerank_count <= 0:
-        return False
-
-    rerank_items = items[:rerank_count]
-    scores = service.score_documents(context, rerank_items)
-    if not scores or not math.isfinite(service.weight) or service.weight <= 0:
-        return False
-
-    used = False
-    for item in rerank_items:
-        score = scores.get(item.dedupe_key())
-        if score is None or isinstance(score, bool):
-            continue
-        try:
-            embedding_score = float(score)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if not -1.0 <= embedding_score <= 1.0:
-            continue
-        symbolic_score = float(item.relevance_score)
-        item.metadata["symbolic_score"] = round(symbolic_score, 4)
-        item.metadata["embedding_score"] = round(embedding_score, 4)
-        item.metadata["embedding_used"] = True
-        final_score = symbolic_score + min(service.weight * embedding_score, 1.25)
-        item.relevance_score = final_score
-        item.metadata["final_relevance_score"] = round(final_score, 4)
-        used = True
-    return used
+    best = items[: service.top_n]
+    scores = service.similarities(context, [item.title for item in best]) if service.enabled and len(items) > 1 else None
+    for item, score in zip(best, scores or ()):
+        if math.isfinite(score):
+            item.relevance_score += service.weight * score
+            item.metadata["embedding_score"] = round(score, 4)
+    return bool(scores)
 
 
 def _story_words(title: str) -> frozenset[str]:
@@ -1010,10 +971,9 @@ def _sort_into_buckets(
     )
     headlines.sort(key=lambda item: _points(item, now), reverse=True)
     related = [item for item in headlines if item.relevance_score > 0]
-    # Headlines of a company's page that do not name it come behind those that do.
-    related.sort(key=lambda item: item.kind == "provider_associated")
+    related.sort(key=_is_only_listed)  # behind those that name the instrument
     if context is not None and _apply_embedding_rerank(related, context):
-        related.sort(key=lambda item: (item.kind == "provider_associated", -_points(item, now)))
+        related.sort(key=lambda item: (_is_only_listed(item), -_points(item, now)))
     others = [item for item in headlines if item.relevance_score <= 0]
     shocks = [item for item in others if context is not None and item.importance_score == SHOCK][:_IMPACT_ROWS]
     general = [item for item in others if item not in shocks]
