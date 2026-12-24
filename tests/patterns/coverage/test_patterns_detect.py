@@ -96,15 +96,6 @@ class TestFetchPatternData:
 
     @patch("mtdata.core.patterns.mt5")
     @patch("mtdata.core.patterns._mt5_copy_rates_from")
-    def test_tick_volume_renamed(self, mock_rates, mock_mt5):
-        mock_mt5.symbol_info.return_value = MagicMock(visible=True)
-        mock_rates.return_value = _make_rates_array(200)
-        df, err = self._call("EURUSD", "H1", 100)
-        assert err is None
-        assert "volume" in df.columns or "tick_volume" in df.columns
-
-    @patch("mtdata.core.patterns.mt5")
-    @patch("mtdata.core.patterns._mt5_copy_rates_from")
     def test_invisible_symbol_selected(self, mock_rates, mock_mt5):
         mock_mt5.symbol_info.return_value = MagicMock(visible=False)
         mock_rates.return_value = _make_rates_array(200)

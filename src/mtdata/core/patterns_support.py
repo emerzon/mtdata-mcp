@@ -9,6 +9,7 @@ import pandas as pd
 
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
 from ..utils.coercion import safe_float as _safe_float
+from ..utils.ohlcv import select_ohlcv_volume
 from ..utils.time import _format_time_minimal
 from ..utils.utils import to_float_np as __to_float_np
 
@@ -188,11 +189,7 @@ def _build_stock_pattern_frame(df: pd.DataFrame) -> pd.DataFrame:
     open_col = "open" if "open" in src.columns else "Open"
     high_col = "high" if "high" in src.columns else "High"
     low_col = "low" if "low" in src.columns else "Low"
-    volume_col = (
-        "volume"
-        if "volume" in src.columns
-        else ("tick_volume" if "tick_volume" in src.columns else "Volume")
-    )
+    _, volume = select_ohlcv_volume(src)
 
     out = pd.DataFrame(
         {
@@ -200,7 +197,7 @@ def _build_stock_pattern_frame(df: pd.DataFrame) -> pd.DataFrame:
             "High": pd.to_numeric(src.get(high_col), errors="coerce"),
             "Low": pd.to_numeric(src.get(low_col), errors="coerce"),
             "Close": pd.to_numeric(src.get(close_col), errors="coerce"),
-            "Volume": pd.to_numeric(src.get(volume_col), errors="coerce"),
+            "Volume": np.nan if volume is None else volume,
         }
     )
 

@@ -1,5 +1,4 @@
 import logging
-import warnings
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -344,11 +343,6 @@ def _fetch_pattern_data_after_select(  # noqa: C901
         return None, {"error": f"Failed to fetch sufficient bars for {symbol}"}
     
     df = pd.DataFrame(rates)
-    if 'volume' not in df.columns and 'tick_volume' in df.columns:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            df['volume'] = df['tick_volume']
-
     warnings_out: List[str] = []
     try:
         df, quality_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")

@@ -178,6 +178,11 @@ class TestBuildStockPatternFrame:
         })
         assert len(self._call(df)) == 1
 
+    def test_traded_volume_comes_before_the_number_of_ticks(self):
+        frame = random_bars(50, 1)
+        assert (self._call(frame.assign(real_volume=7.0))["Volume"] == 7.0).all()
+        assert (self._call(frame.assign(real_volume=0.0))["Volume"] == 100.0).all()
+
 
 def test_rows_of_the_library_have_a_textbook_direction_and_no_score(monkeypatch):
     frame = random_bars(120, 1)
