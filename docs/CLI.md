@@ -426,24 +426,20 @@ retrieval.
 ### Async Training & Model Store
 | Command | Description |
 |---------|-------------|
-| `forecast_train` | Start a background training job for heavyweight methods (returns a `task_id`) |
-| `forecast_task_status` | Poll training progress for a `task_id` |
-| `forecast_task_wait` | Wait for a task to finish or until a timeout is reached |
-| `forecast_task_cancel` | Cancel a running training task |
-| `forecast_task_cancel_all` | Cancel all active training tasks |
-| `forecast_task_list` | List active and recent training tasks |
-| `forecast_models_list` | List trained models cached on disk |
-| `forecast_models_delete` | Preview one stored model; confirmed apply permanently deletes it |
+| `forecast_train` | [Train a model and store it](FORECAST.md#background-training--model-store) for settings that take long |
+| `forecast_task_status` | Show how far a training is |
+| `forecast_task_wait` | Wait for a training, and return its forecast if `forecast_generate` started it |
+| `forecast_task_cancel` | Cancel a training |
+| `forecast_task_cancel_all` | Preview or cancel all trainings that wait or run |
+| `forecast_task_list` | List trainings of the last day |
+| `forecast_models_list` | List stored models, and how long they are good for |
+| `forecast_models_delete` | Preview or delete one stored model |
 | `forecast_models_cleanup` | Preview or delete stored models that nobody has used for a while |
 
-Trained models are written under `~/.mtdata/models/` by default and reused by
-live `forecast_generate` calls with the same method, symbol, timeframe, horizon,
-seasonality, preprocessing, and training parameters. Results report model age
-in bars, and live reuse is capped at one resolved seasonal cycle. Historical
-`as_of` forecasts require an exact training anchor. Task
-status is persisted in `~/.mtdata/forecast/jobs.sqlite` by default, so recent
-task state can survive process restarts. See
-[ENV_VARS.md](ENV_VARS.md#async-training--model-store) for related variables.
+`forecast_generate` uses a stored model if the method, the symbol, the timeframe, the horizon and all
+settings are the same, and if it is not too old. Stored models are in `~/.mtdata/models`, and the list
+of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
+[ENV_VARS.md](ENV_VARS.md#async-training--model-store) shows how to change this.
 
 ### Risk Analysis
 | Command | Description |

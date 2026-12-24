@@ -181,19 +181,19 @@ Provider configuration for the options-chain tools (`options_expirations`, `opti
 
 ## Async Training & Model Store
 
-Concurrency caps and on-disk cache used by `forecast_train` / `forecast_task_*` / `forecast_models_*` and the auto-training path inside `forecast_generate`.
+Trainings that `forecast_train` and `forecast_generate --async-mode true` start, and the models that they keep. [Background Training & Model Store](FORECAST.md#background-training--model-store) explains both.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_TRAIN_WORKERS` | `4` | How many trainings each program runs at the same time. Each one is a process of its own. More of them wait in a queue. |
-| `MTDATA_HEAVY_LIMIT` | `1` | The same for methods of the category heavy, which have a queue of their own. |
+| `MTDATA_HEAVY_LIMIT` | `1` | The same for methods of the category heavy, which have a queue of their own. At the moment, no method that works belongs to it. |
 | `MTDATA_FORECAST_JOBS_DB` | `~/.mtdata/forecast/jobs.sqlite` | List of the training jobs of all programs. A job belongs to the program that submitted it and ends with it. |
 | `MTDATA_TRAIN_TIMEOUT_FAST_SECONDS` | `120` | Longest training for methods of the category fast, such as `mlf_rf` and `skt_theta`. Values below 1 count as 1. |
 | `MTDATA_TRAIN_TIMEOUT_MODERATE_SECONDS` | `600` | The same for the category moderate, such as `sf_autoarima`. |
 | `MTDATA_TRAIN_TIMEOUT_HEAVY_SECONDS` | `1800` | The same for the category heavy. |
 | `MTDATA_FORECAST_TASK_TTL_SECONDS` | `86400` | How long the list keeps jobs that have ended. Values below 60 count as 60. |
-| `MTDATA_MODEL_STORE` | `~/.mtdata/models` | Root directory used by the model store. Trained models are keyed by `method/data_scope/params_hash`. |
-| `MTDATA_MODEL_TTL_DAYS` | `7` | Cached model idle expiry in days since last use. Idle models are evicted on access; frequently used models do not expire by age. |
+| `MTDATA_MODEL_STORE` | `~/.mtdata/models` | Folder of the stored models, which all programs share. A model file can run code when it is loaded, so nobody else should be able to write to this folder. |
+| `MTDATA_MODEL_TTL_DAYS` | `7` | Days without use after which a model expires. The store removes expired models once a day. `0` keeps all of them forever. |
 
 ---
 

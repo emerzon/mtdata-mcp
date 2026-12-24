@@ -118,9 +118,9 @@ Notes:
 
 Compact catalogs and analyses also omit default filter echoes, static formula or
 unit legends, repeated counts, and instructional prose when the structured
-result already carries the same information. Model inventory compact rows
-contain the reusable `model_id`; an incompatible row retains its status and
-reason. `detail=standard` adds method, data_scope, created_at, and horizon.
+result already carries the same information. Compact rows of stored models have
+the `model_id`, the horizon, how long the model is good for, and the `problem`
+if it cannot be loaded. `detail=standard` adds what it learned from.
 Empty task or trading collections return the collection without a second prose
 explanation.
 

@@ -327,133 +327,95 @@ answer, and for the methods that gain most from a search.
 
 ## Background Training & Model Store
 
-Heavyweight methods (neural / foundation models, large `mlforecast` runs) can take minutes to fit. mtdata exposes a small task-and-cache layer so those fits happen once and are reused.
+Most methods learn from the history in a fraction of a second, each time you ask for a forecast. You
+need this section only for settings that take longer, such as a random forest with thousands of trees.
+Then you can let the method learn once (*train* it) and use the result, the *model*, several times.
 
 ```bash
-# One-shot commands wait for training and return the stored model_id.
-mtdata-cli forecast_train EURUSD --timeframe H1 --method mlf_rf --horizon 24
+# Train a model and keep it. This one takes about 4 seconds.
+mtdata-cli forecast_train EURUSD --timeframe H1 --method mlf_rf --horizon 24 --params "n_estimators=2000"
 
-# Start a long-lived CLI session to submit background tasks.
+# Forecast with it: same method, symbol, timeframe, horizon and settings.
+mtdata-cli forecast_generate EURUSD --timeframe H1 --method mlf_rf --horizon 24 --params "n_estimators=2000"
+
+# Which models are there, and how long are they good for?
+mtdata-cli forecast_models_list
+```
+
+You can also do the first two steps at once: `forecast_generate --model-cache reuse` stores the model
+that it trains. `model_info` in the answer names the stored model that was used or made.
+
+### How long is a model good for?
+
+A forecast has to start from the latest price, and most models only know the prices that they learned
+from. They are good until the next bar closes. After that, `forecast_generate` trains a new one.
+
+The models of `mlf_rf`, `mlf_lightgbm` and `mlforecast` can go on with newer bars, for up to a day of
+bars, or a week of daily ones. `model_staleness_bars` in the answer counts the bars that came after the
+training, and `usable_until` in `forecast_models_list` says when it is over.
+
+### In the background
+
+In a program that stays open, such as an AI assistant, the Web API or the shell of `mtdata-cli`, you
+need not wait for a training:
+
+```bash
 mtdata-cli shell
 
-# Then submit and observe the task from that shell.
-forecast_train EURUSD --timeframe H1 --method nhits --horizon 24
-# Pin a reproducible historical anchor (or use --start/--end for a range).
-forecast_train EURUSD --timeframe H1 --method nhits --horizon 24 --as-of "2026-01-15T12:00:00Z" --lookback 500
-forecast_task_status <task_id> --json
-forecast_task_wait <task_id> --timeout-seconds 120 --json
-forecast_task_list --json
+# Answers at once with a task_id, trains in the background, and then computes the forecast.
+forecast_generate EURUSD --method mlf_rf --params "n_estimators=2000" --async-mode true
+forecast_task_wait <task_id> --timeout-seconds 120
 
-# Cancel if needed.
+# The same without a forecast.
+forecast_train EURUSD --method mlf_rf --params "n_estimators=2000"
+
+forecast_task_list
 forecast_task_cancel <task_id>
-forecast_task_cancel_all --dry-run false  # pending and running tasks
+forecast_task_cancel_all --dry-run false   # all that wait or run
 ```
 
-One-shot `mtdata-cli forecast_train ...` commands and stdin shell batches wait
-for a terminal task state and return the stored `model_id`; this keeps the
-in-process worker alive without bypassing the task runtime. Interactive shell,
-MCP, and Web API calls remain background submissions by default.
-`mtdata-cli forecast_generate ... --async-mode true` requires one of those
-persistent processes. A `forecast_task_wait` deadline returns
-`success: false`, `status: "timeout"`, and preserves the live task state in
-`task_status` so automation does not treat an unfinished model as usable.
-Failed and cancelled terminal tasks also make `forecast_task_wait` unsuccessful,
-with `forecast_training_failed` or `forecast_training_cancelled` as the stable
-error code. Successfully completed tasks always report terminal progress `1.0`.
-`--as-of` cannot be combined with `--start`/`--end`. The submitted window is
-returned as `training_window` and stored with the completed model alongside the
-observed training context.
+`forecast_task_wait` returns the forecast as `forecast_answer`. If it says `status: timeout`, the
+training still runs, so wait again.
 
-Once training completes, the model is persisted under a key derived from method,
-symbol, timeframe, horizon, seasonality, exogenous-input shape, preprocessing, and
-training parameters. The observed history start/end are freshness metadata, not
-part of that identity. Live `forecast_generate` calls reuse the latest matching
-artifact for at most one resolved seasonal cycle only when the method can refresh
-its fitted history from the newly supplied bars (currently MLForecast adapters).
-They report `model_staleness_bars`; methods without safe live
-history refresh retrain instead of forecasting from a stale cutoff. Historical
-`as_of` calls always require the artifact's exact training anchor to prevent
-look-ahead reuse.
+A training ends with the program that started it. Single commands and shell batches therefore wait
+until it has finished.
 
-Training and generation share the same supported horizon range of 1–500 bars.
-`forecast_models_list` keeps the training cutoff, horizon, and expiration in its
-default rows so you can review freshness before choosing a model. A compatible
-cache artifact can still be old; creation time and training cutoff are distinct.
-`forecast_models_list --detail full` exposes the stored
-`compatibility_fingerprint`, a `request_compatibility_status`, and a replayable
-`reuse_request` containing the model ID and `model_cache: require_existing`.
-Legacy artifacts without identity metadata report `unknown`; artifacts whose
-request is no longer valid report `unusable`. Store-file format health is reported
-separately as `store_compatibility_status`. If a supplied model ID differs from
-the requested horizon, timeframe, target, preprocessing, exogenous-input shape,
-or training parameters, `forecast_generate` returns
-`forecast_model_incompatible` with per-dimension stored and requested values.
+### Clean up
 
-Default pickle-based model artifacts use a versioned envelope that records the
-Python, mtdata, and observed scientific-library versions. Compatibility is
-checked before unpickling. Legacy or runtime-mismatched artifacts are rejected
-and retrained through the normal cache-miss path; custom method-owned artifact
-formats remain responsible for their own compatibility checks.
+Models that nobody has used for a week expire, and the store removes them by itself once a day. To
+free space earlier, look first and then delete:
 
 ```bash
-mtdata-cli forecast_models_list --json
-mtdata-cli forecast_models_list --limit 50 --json  # Larger explicit page
-mtdata-cli forecast_models_delete "nhits/EURUSD_H1/abc123"  # preview only
-mtdata-cli forecast_models_delete "nhits/EURUSD_H1/abc123" --dry-run false --confirm-model-id "nhits/EURUSD_H1/abc123"
-mtdata-cli forecast_models_cleanup --older-than-days 2 --json   # preview only
+mtdata-cli forecast_models_cleanup --older-than-days 2                    # shows what would go
+mtdata-cli forecast_models_cleanup --older-than-days 2 --dry-run false    # deletes it
+
+# A single model. Repeat its ID to confirm, because it cannot be restored.
+mtdata-cli forecast_models_delete "mlf_rf/EURUSD_H1/fd0fa7cf1a3d4074"
+mtdata-cli forecast_models_delete "mlf_rf/EURUSD_H1/fd0fa7cf1a3d4074" --dry-run false --confirm-model-id "mlf_rf/EURUSD_H1/fd0fa7cf1a3d4074"
 ```
 
-Single-model deletion is also preview-first. The default command reports the
-method, symbol/timeframe data scope, creation and last-use times, age, and disk
-size without changing the store. Permanent deletion requires both
-`--dry-run false` and the same complete ID in `--confirm-model-id`; a missing or
-mismatched confirmation fails without mutation. Confirmed deletion removes the
-artifact permanently, so it cannot be recovered from the model store.
+### Deeper detail
 
-Models that nobody has used for a week expire, and the store removes them by
-itself once a day. To free space earlier, use `forecast_models_cleanup
---older-than-days 2`. It shows what would go; add `--dry-run false` to delete
-the same models, up to 500 at once.
+**What belongs to a model.** Method, symbol, timeframe, horizon, lookback and all other settings,
+including features and target. If you ask for a certain model with `--model-id` and a setting differs,
+the answer names it. `forecast_models_list --detail full` shows the request that fits, as
+`reuse_request`. A model that was trained with `--as-of`, or with `--start` and `--end`, belongs to
+exactly these bars, so a test in the past never uses a model that knows later prices.
 
-The compact listing defaults to ten models and returns reusable model IDs plus
-pagination when another page exists. Incompatibility status and its reason are
-retained only for affected rows. Use `--detail full` for method counts, dates,
-sizes, and store diagnostics, or increase `--limit` when browsing a larger store.
-Concrete library aliases such as `sf_naive` and `skt_naive` remain the public
-method identity in tasks, model IDs, listings, and cleanup. Use `--method` for
-that exact identity or `--adapter statsforecast` / `--adapter sktime` for an
-explicit family-wide view.
+**After an update** of mtdata, Python or a library, older models cannot be loaded any more.
+`forecast_models_list` then shows the reason as `problem`, and `forecast_generate` trains a new model.
 
-Configuration (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)):
+**Methods of a library** such as `sf_naive` keep their own name in tasks, models and lists. Use
+`--adapter statsforecast` or `--adapter sktime` to see all methods of a library.
 
-- `MTDATA_TRAIN_WORKERS` — trainings that each program runs at the same time (default `4`).
-- `MTDATA_HEAVY_LIMIT` — the same for methods of the category heavy (default `1`).
-- `MTDATA_FORECAST_JOBS_DB` — list of training jobs that all programs share (default `~/.mtdata/forecast/jobs.sqlite`).
-- `MTDATA_TRAIN_TIMEOUT_*_SECONDS` — longest training for `FAST`, `MODERATE` and `HEAVY` methods.
-- `MTDATA_FORECAST_TASK_TTL_SECONDS` — how long the list keeps jobs that have ended (default `86400`, or 24 hours).
-- `MTDATA_MODEL_STORE` — root directory for cached models (default `~/.mtdata/models`).
-- `MTDATA_MODEL_TTL_DAYS` — cache idle expiry in days since last use (default `7`); this is not a maximum model age.
+**If a training fails,** or a forecast that runs in a process of its own, the answer says why in one
+sentence. The complete error is in the log of the server, because it can contain local paths.
 
-With `async_mode=true`, `forecast_generate` trains the model in the background
-and returns a `task_id` at once. `forecast_task_wait` then returns the forecast
-as `forecast_answer`. Without it, a forecast uses a stored model if one fits,
-and otherwise trains one for itself without storing it, because most trainings
-take less than half a second. `model_cache=reuse` stores what it trains, which
-pays for settings that take seconds. `model_cache=ephemeral` ignores the store,
-and `model_cache=require_existing` never trains.
+**Keep the folder to yourself.** A model file can run code when it is loaded. Leave
+`MTDATA_MODEL_STORE` in a folder that only you can write to, and don't copy models of others into it.
 
-Unexpected exceptions in an isolated forecast child are logged at `ERROR` with
-a bounded child traceback and captured stdout/stderr tails. These diagnostics
-are kept in server logs rather than returned to API callers, because they can
-contain local paths or dependency details.
-
-Heavy background workers return a bounded exception type and message in task
-payloads. Python tracebacks and captured stderr/fault output stay in operator
-logs, where local paths and dependency internals do not leak into compact API or
-CLI responses. Signal exits are translated to names on POSIX and native status
-codes on Windows. `SIGKILL` can indicate an OOM kill or an explicit forced
-termination, so system/container logs remain the authoritative way to
-distinguish those causes.
+[ENV_VARS.md](ENV_VARS.md#async-training--model-store) lists the settings: the folder, how long models
+are kept, how many trainings run at the same time, and how long each may take.
 
 ---
 

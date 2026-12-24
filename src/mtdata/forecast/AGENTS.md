@@ -102,4 +102,5 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 - **Never** re-normalize already-normalized time data — see `common.py` comment.
 - **Never** import all methods eagerly — some have heavy deps (torch, QuantLib). Use lazy imports.
 - Methods that need torch import it only when they forecast. The registry checks installed versions from their metadata, without loading them.
-- Prefer `forecast_train` + `forecast_task_wait`/`forecast_task_status` for explicit model training; trainable methods now run through the durable task runtime rather than ad-hoc sync execution.
+- **Never** build the identity of a stored model by hand. `TrainingSpec` in `training.py` describes a training for `forecast_generate`, `forecast_train` and the workers alike.
+- `forecast_generate` trains in the process of the caller. Only `forecast_train` and `async_mode` start a process, which ends with the program that started it.
