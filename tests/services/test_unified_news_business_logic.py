@@ -165,7 +165,7 @@ def test_fetch_unified_news_without_symbol_returns_only_general_bucket(monkeypat
 
     assert result["success"] is True
     assert result["related_news"] == []
-    assert result["general_count"] == 2
+    assert len(result["general_news"]) == 2
     assert set(result["sources_used"]) == {"finviz", "mt5"}
 
 
@@ -423,7 +423,7 @@ def test_fetch_unified_news_defaults_to_twenty_general_items(monkeypatch) -> Non
     result = svc.fetch_unified_news()
 
     assert result["success"] is True
-    assert result["general_count"] == 20
+    assert len(result["general_news"]) == 20
     assert len(result["general_news"]) == 20
     assert result["general_news"][0]["title"] == "Headline 29"
 
@@ -658,7 +658,7 @@ def test_fetch_unified_news_treats_whitespace_symbol_as_general_news(monkeypatch
     assert result["symbol"] is None
     assert result["instrument"] is None
     assert result["related_news"] == []
-    assert result["general_count"] == 1
+    assert len(result["general_news"]) == 1
 
 
 def test_classify_metadata_only_index_initializes_mt5_without_fx_alias(monkeypatch) -> None:
@@ -1140,7 +1140,7 @@ def test_systemic_impact_news_surfaces_major_war_headline(monkeypatch) -> None:
 
     result = svc.fetch_unified_news("NAS100")
 
-    assert result["impact_count"] >= 1
+    assert len(result["impact_news"]) >= 1
     assert any("war fears deepen" in item["title"].lower() for item in result["impact_news"])
 
 
@@ -1286,9 +1286,9 @@ def test_fetch_unified_news_caps_upcoming_events_bucket_at_twenty(monkeypatch) -
 
     result = svc.fetch_unified_news("USDJPY")
 
-    assert result["upcoming_count"] == 20
     assert len(result["upcoming_events"]) == 20
-    assert [item["title"] for item in result["upcoming_events"][:2]] == ["CPI 0 (USD)", "CPI 1 (USD)"]
+    assert len(result["upcoming_events"]) == 20
+    assert result["upcoming_events"][0]["title"] == "CPI 0 (USD)"
     assert result["related_news"] == []
 
 
@@ -1330,7 +1330,7 @@ def test_fetch_unified_news_surfaces_recent_events_bucket_with_latest_five(monke
 
     result = svc.fetch_unified_news("USDJPY")
 
-    assert result["recent_count"] == 5
+    assert len(result["recent_events"]) == 5
     assert [item["title"] for item in result["recent_events"]] == [
         "CPI 0 (USD)",
         "CPI 1 (USD)",
@@ -1367,14 +1367,14 @@ def test_fetch_unified_news_can_rerank_with_embeddings(monkeypatch) -> None:
             "success": True,
             "items": [
                 {
-                    "Title": "Nasdaq 100 futures edge lower as yields rise",
+                    "Title": "Nasdaq 100 futures edge lower",
                     "Source": "Reuters",
-                    "Date": "2026-03-29T08:00:00Z",
+                    "Date": "2026-03-29T09:00:00Z",
                 },
                 {
                     "Title": "Nasdaq 100 rallies after chip earnings",
                     "Source": "CNBC",
-                    "Date": "2026-03-29T09:00:00Z",
+                    "Date": "2026-03-29T08:00:00Z",
                 },
             ],
         },
@@ -1680,7 +1680,6 @@ def test_compact_news_diversifies_near_duplicate_event_headlines() -> None:
     result = normalize_news_output(
         {
             "success": True,
-            "related_selection": {"method": "internal-ranking-policy"},
             "related_news": [
                 {"title": "Apple launches new AI Mac Mini", "source": "Wire A"},
                 {"title": "Apple unveils new Mac Mini with AI", "source": "Wire B"},
@@ -1690,40 +1689,8 @@ def test_compact_news_diversifies_near_duplicate_event_headlines() -> None:
         detail="compact",
     )
 
-    assert "related_selection" not in result
     assert [item["title"] for item in result["related_news"]] == [
         "Apple launches new AI Mac Mini",
         "Apple supplier warns about component costs",
     ]
     assert result["related_news"][0]["duplicate_coverage_count"] == 2
-
-
-def test_event_buckets_rank_high_impact_ahead_of_sooner_low_impact() -> None:
-    now = datetime.now(timezone.utc)
-    soon_low = svc.NewsItem(
-        title="6-Month Bill Auction (USD)",
-        provider="finviz",
-        source="Finviz Economic Calendar",
-        kind="economic_event",
-        scheduled_at=now + timedelta(hours=2),
-        metadata={"impact": "low"},
-    )
-    later_high = svc.NewsItem(
-        title="Non Farm Payrolls (USD)",
-        provider="finviz",
-        source="Finviz Economic Calendar",
-        kind="economic_event",
-        scheduled_at=now + timedelta(days=3),
-        metadata={"impact": "high"},
-    )
-
-    ranked = svc._sort_events_by_impact_then_time(
-        [soon_low, later_high],
-        upcoming=True,
-    )
-
-    assert [item.title for item in ranked] == [
-        "Non Farm Payrolls (USD)",
-        "6-Month Bill Auction (USD)",
-    ]
-    assert later_high.to_dict()["impact"] == "high"

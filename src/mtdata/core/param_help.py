@@ -624,9 +624,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("market_scan", "limit"): "Max matching symbols to return.",
     ("news", "limit"): (
-        "Global maximum across all news/event buckets. Compact unified view "
-        "defaults to 10; otherwise unbounded. One upcoming event is reserved "
-        "when available; use --limit-per-bucket to cap each family separately."
+        "Most rows of one page, over all buckets. Default 10, with the best rows of each bucket. With --detail full "
+        "there is no limit, or 20 for --view ticker and --view market."
     ),
     ("news", "start"): (
         "Inclusive UTC publication start. Date-only values start at 00:00 UTC."
@@ -642,9 +641,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Look back this many minutes from end/now instead of using start. "
         "Defaults to 60 when start/end are omitted."
     ),
-    ("news", "limit_per_bucket"): (
-        "Maximum rows in each news/event family while preserving the separate buckets."
-    ),
+    ("news", "limit_per_bucket"): "Most rows of each bucket, for example 3 to see some of everything.",
     ("market_depth_fetch", "require_dom"): "Fail if DOM is unavailable instead of falling back to a quote snapshot.",
     ("patterns_detect", "mode"): "Pattern mode: all, candlestick, classic, harmonic, fractal, or elliott.",
     ("patterns_detect", "engine"): (

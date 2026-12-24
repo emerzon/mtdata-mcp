@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
-from collections import Counter
-from datetime import datetime, timedelta, timezone
+from collections import Counter, deque
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Any, Dict, Literal, Optional, Union
+from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
@@ -38,14 +39,7 @@ _NEWS_COMPACT_TOP_LEVEL_KEYS = frozenset(
         "sources_used",
         "source_details",
         "matching",
-        "general_count",
-        "related_count",
         "market_context",
-        "market_context_count",
-        "impact_count",
-        "upcoming_count",
-        "recent_count",
-        "related_selection",
     }
 )
 
@@ -78,14 +72,6 @@ _NEWS_BUCKET_KEYS = (
     "recent_events",
     "market_context",
 )
-_NEWS_BUCKET_COUNT_KEYS = {
-    "general_news": "general_count",
-    "related_news": "related_count",
-    "market_context": "market_context_count",
-    "impact_news": "impact_count",
-    "upcoming_events": "upcoming_count",
-    "recent_events": "recent_count",
-}
 _NEWS_COMPACT_ITEM_DROP_KEYS = frozenset(
     {
         "provider",
@@ -678,172 +664,95 @@ def normalize_news_output(
     return out
 
 
-def _apply_news_global_page(
-    result: Dict[str, Any],
-    *,
-    limit: Optional[int],
-    offset: int,
-    symbol_mode: bool = False,
+# Which bucket fills the next place of a page. When it is empty, the one behind it does, else the place is skipped: ten
+# rows are 4 related, 2 events ahead, 2 shocks, 1 general and 1 past event, or without a symbol 6 general, 3 and 1.
+_PAGE_PLACES = (
+    ("related_news", "general_news"),
+    ("upcoming_events", "recent_events"),
+    ("impact_news",),
+    ("related_news", "general_news"),
+    ("general_news",),
+    ("related_news", "general_news"),
+    ("upcoming_events", "recent_events"),
+    ("impact_news",),
+    ("related_news", "general_news"),
+    ("recent_events",),
+)
+
+
+def _in_page_order(buckets: Dict[str, list[Any]]) -> list[tuple[str, Any]]:
+    """Take the best rows of all buckets in turn. The order does not depend on the page, so that pages fit together."""
+    waiting = {key: deque(rows) for key, rows in buckets.items()}
+    ordered: list[tuple[str, Any]] = []
+    while any(waiting.get(key) for place in _PAGE_PLACES for key in place):
+        for place in _PAGE_PLACES:
+            key = next((key for key in place if waiting.get(key)), None)
+            if key is not None:
+                ordered.append((key, waiting[key].popleft()))
+    return ordered + [(key, row) for key, rows in waiting.items() for row in rows]
+
+
+def _cut_news_page(
+    result: Dict[str, Any], *, limit: Optional[int], limit_per_bucket: Optional[int], offset: int
 ) -> Dict[str, Any]:
-    """Slice one stable reserved-event ordering for every global page."""
-    out = dict(result)
-    original_buckets = {
-        key: list(out.get(key) or [])
-        for key in _NEWS_BUCKET_KEYS
-        if isinstance(out.get(key), list)
-    }
-    reserved_event_key = None
-    if original_buckets.get("upcoming_events"):
-        reserved_event_key = "upcoming_events"
-    elif original_buckets.get("recent_events"):
-        reserved_event_key = "recent_events"
-    reserved_headline_key = None
-    if symbol_mode:
-        for key in ("related_news", "general_news", "impact_news"):
-            if original_buckets.get(key):
-                reserved_headline_key = key
-                break
-
-    first_taken: Dict[str, int] = {}
-    logical_rows: list[tuple[str, Any]] = []
-    if reserved_headline_key is not None:
-        logical_rows.append(
-            (reserved_headline_key, original_buckets[reserved_headline_key][0])
-        )
-        first_taken[reserved_headline_key] = 1
-    if reserved_event_key is not None:
-        logical_rows.append(
-            (reserved_event_key, original_buckets[reserved_event_key][0])
-        )
-        first_taken[reserved_event_key] = 1
-    for key in _NEWS_BUCKET_KEYS:
-        rows = original_buckets.get(key, [])
-        start_index = first_taken.get(key, 0)
-        logical_rows.extend((key, item) for item in rows[start_index:])
-
-    offset_value = max(0, int(offset or 0))
-    stop = None if limit is None else offset_value + max(0, int(limit))
-    selected = logical_rows[offset_value:stop]
-    for key in _NEWS_BUCKET_KEYS:
-        out.pop(key, None)
-    selected_buckets: Dict[str, list[Any]] = {}
-    for key, item in selected:
-        selected_buckets.setdefault(key, []).append(item)
-    for key, rows in selected_buckets.items():
-        out[key] = rows
-    for key, count_key in _NEWS_BUCKET_COUNT_KEYS.items():
-        if count_key in out:
-            out[count_key] = len(selected_buckets.get(key, []))
-
-    total_candidates = len(logical_rows)
-    returned = len(selected)
-    out["returned"] = returned
-    out["limit_scope"] = "global"
-    pagination = build_pagination_meta(
-        total=total_candidates,
-        returned=returned,
-        offset=offset_value,
-        limit=limit,
-    )
-    pagination["scope"] = "global"
-    out["pagination"] = pagination
-    out["_pagination_bucket_order"] = list(
-        dict.fromkeys(key for key, _ in selected)
-    )
-    out["bucket_truncation"] = {
-        key: len(selected_buckets.get(key, [])) < len(rows)
-        for key, rows in original_buckets.items()
-        if key in selected_buckets
-    }
-    return out
-
-
-def _apply_news_limit(
-    result: Dict[str, Any],
-    *,
-    limit: Optional[int],
-    limit_per_bucket: Optional[int] = None,
-    offset: int = 0,
-    symbol_mode: bool = False,
-) -> Dict[str, Any]:
-    global_page = limit is not None or bool(offset)
-    if limit_per_bucket is None:
-        if not global_page:
-            return result
-        return _apply_news_global_page(result, limit=limit, offset=offset, symbol_mode=symbol_mode)
-
-    capped = dict(result)
-    sizes = {}
-    for key, count_key in _NEWS_BUCKET_COUNT_KEYS.items():
-        rows = result.get(key)
-        if not isinstance(rows, list):
-            continue
-        sizes[key] = len(rows)
-        capped[key] = rows[:limit_per_bucket]
-        if count_key in capped:
-            capped[count_key] = len(capped[key])
-        if not capped[key]:
-            capped.pop(key)
-
-    total = sum(sizes.values())
-    if global_page:
-        out = _apply_news_global_page(capped, limit=limit, offset=offset, symbol_mode=symbol_mode)
-        # Only capped rows are reachable with --offset; keep that denominator
-        # distinct from the original candidate counts used for truncation.
-        out["limit_scope"] = "global_and_per_bucket"
-        out["limit_per_bucket"] = limit_per_bucket
-        out["pagination"]["total_before_bucket_limit"] = total
+    """Cut one page out of the rows of all buckets. With only ``limit_per_bucket``, offset counts within each bucket."""
+    buckets = {key: result[key] for key in _NEWS_BUCKET_KEYS if isinstance(result.get(key), list)}
+    total = sum(map(len, buckets.values()))
+    page: Dict[str, list[Any]] = {key: rows for key, rows in buckets.items() if not rows}
+    if limit is None and limit_per_bucket is not None:
+        size, scope = limit_per_bucket, "per_bucket"
+        page |= {key: rows[offset : offset + size] for key, rows in buckets.items() if rows[offset:]}
+        returned = sum(map(len, page.values()))
+        waiting = sum(len(rows[offset + size :]) for rows in buckets.values())
+        pagination = build_pagination_meta(total=total, returned=returned, offset=offset, limit=size)
+        pagination |= {"has_more": waiting > 0, "more_available": waiting}
+        if waiting:
+            pagination["next_offset"] = offset + size
     else:
-        out = capped
-        out["limit_scope"] = "per_bucket"
-        out["returned"] = sum(len(out.get(key, [])) for key in sizes)
-        out["pagination"] = build_pagination_meta(
-            total=total, returned=out["returned"], offset=0, limit=limit_per_bucket,
-        )
-    out["pagination"]["scope"] = out["limit_scope"]
-    out["truncated"] = out["returned"] < total
-    out["bucket_truncation"] = {
-        key: len(out[key]) < size for key, size in sizes.items() if key in out
-    }
-    return out
+        scope = "global" if limit_per_bucket is None else "global_and_per_bucket"
+        ordered = _in_page_order({key: rows[:limit_per_bucket] for key, rows in buckets.items()})
+        rows_of_page = ordered[offset : None if limit is None else offset + limit]
+        for key, row in rows_of_page:
+            page.setdefault(key, []).append(row)
+        pagination = build_pagination_meta(total=len(ordered), returned=len(rows_of_page), offset=offset, limit=limit)
+        if limit_per_bucket is not None:
+            pagination["total_before_bucket_limit"] = total
+    left_out = {key: len(rows) - len(page.get(key, [])) for key, rows in buckets.items() if rows}
+    out = {key: value for key, value in result.items() if key not in buckets} | page
+    return out | {"pagination": pagination | {"scope": scope}, "bucket_truncation": left_out}
+
+
+def _news_row_time(row: Any) -> float:
+    """When a row was published or takes place. A bare date counts as the end of its day in New York."""
+    if not isinstance(row, dict):
+        return 0.0
+    instant = _news_datetime_utc(row.get("scheduled_at") or row.get("published_at"))
+    if instant is not None and not _news_event_is_date_only(row):
+        return instant.timestamp()
+    day = str(row.get("publication_date") or row.get("scheduled_at") or row.get("published_at") or "")[:10]
+    try:
+        midnight = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(), ZoneInfo("America/New_York"))
+    except ValueError:
+        return 0.0
+    return midnight.timestamp()
 
 
 def _attach_news_row_keys(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Put the rows of each bucket in order of time, and name the buckets."""
     out = dict(result)
     _refresh_news_relevance(out)
-    pagination_order = out.pop("_pagination_bucket_order", None)
-    default_row_keys = [
-        key
-        for key in _NEWS_BUCKET_KEYS
-        if isinstance(out.get(key), list)
-    ]
-    row_keys = (
-        [key for key in pagination_order if key in default_row_keys]
-        if isinstance(pagination_order, list)
-        else default_row_keys
-    )
+    row_keys = [key for key in out if key in _NEWS_BUCKET_KEYS and out[key]]
+    for key in row_keys:
+        out[key] = sorted(out[key], key=_news_row_time, reverse=key != "upcoming_events")
     if row_keys:
         out["row_keys"] = row_keys
         if len(row_keys) == 1:
             out["row_key"] = row_keys[0]
-        summary_present = False
-        summary_missing = False
-        for key in row_keys:
-            rows = out.get(key)
-            if not isinstance(rows, list):
-                continue
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                if "summary" in row:
-                    summary_present = True
-                else:
-                    summary_missing = True
-        if summary_present and summary_missing:
+        has_summary = ["summary" in row for key in row_keys for row in out[key] if isinstance(row, dict)]
+        if any(has_summary) and not all(has_summary):
             out["optional_item_fields"] = {
                 "summary": "source-dependent preview; omitted when unavailable"
             }
-        return out
     return out
 
 
@@ -1008,9 +917,6 @@ def _apply_news_recency_filter(
                     "provider_total": provider_page.get("total"),
                     "provider_returned": provider_page.get("returned", len(rows)),
                 }
-        count_key = _NEWS_BUCKET_COUNT_KEYS.get(key)
-        if count_key in out:
-            out[count_key] = len(kept)
     recency: Dict[str, Any] = {
         "excluded_old_count": excluded["old"],
         "excluded_after_end_count": excluded["after_end"],
@@ -1100,13 +1006,17 @@ def news(
         Field(
             ge=1,
             description=(
-                f"Global maximum across all news/event buckets. Compact unified "
-                f"view defaults to {_NEWS_COMPACT_BROAD_LIMIT}; otherwise unbounded."
+                f"Most rows of one page, over all buckets. Default {_NEWS_COMPACT_BROAD_LIMIT}. With detail=full there is no "
+                "limit, or 20 for view=ticker and view=market."
             ),
         ),
     ] = None,
-    offset: Annotated[int, Field(ge=0)] = 0,
-    limit_per_bucket: Optional[int] = None,
+    offset: Annotated[
+        int, Field(ge=0, description="Rows to skip, for the next page. With limit_per_bucket alone: in each bucket.")
+    ] = 0,
+    limit_per_bucket: Annotated[
+        Optional[int], Field(description="Most rows of each bucket, for example 3 to see some of everything.")
+    ] = None,
     source: Annotated[
         UnifiedNewsSourcePin,
         Field(
@@ -1201,20 +1111,13 @@ def news(
         article URLs, relative-time labels, and absolute timestamps, while
         `full` preserves the richer source, matching, and item metadata payloads.
     limit : int, optional
-        Global maximum across buckets. Broad compact news defaults to 10 rows;
-        pass this value explicitly to request a different page size. Broad
-        (no-symbol) pages reserve one upcoming scheduled event first; if none
-        remain, one recent calendar release is reserved. In symbol mode a
-        related headline is reserved first so ``limit=1`` cannot hide
-        direct-symbol news; an event is still reserved in the next slot when
-        capacity is at least 2 or no headlines exist. Remaining capacity
-        follows the established symbol-related, general, impact, recent-event,
-        and market-context priority order.
+        Most rows of one page, 10 by default. The buckets fill a page in turn, each with its best rows first: 10 rows are
+        4 related, 2 upcoming (the next one and the one with the highest impact), 2 shocks, 1 general and 1 recent event.
+        Without a symbol, general news takes the places of the related. Rows are shown in order of time.
     limit_per_bucket : int, optional
-        Maximum number of items to return per news bucket. Compact symbol news
-        defaults to five items per bucket; pass this value to override it.
+        Most rows of each bucket.
     offset : int, optional
-        Number of ranked bucket-order items to skip before applying limit.
+        Rows to skip. Pass pagination.next_offset for the next page. With only ``limit_per_bucket`` it counts in each bucket.
     source : {"auto", "finviz", "mt5", "ycnbc"}, optional
         Adapter pin. ``auto`` (default) merges every available source. Pin
         ``finviz``, ``mt5``, or ``ycnbc`` to query one provider. ``ycnbc``
@@ -1268,18 +1171,9 @@ def news(
     if isinstance(pagination_controls, dict):
         return pagination_controls
     limit_value, offset_value, limit_per_bucket_value = pagination_controls
-    default_compact_global_limit = (
-        detail_mode == "compact"
-        and limit_value is None
-        and limit_per_bucket_value is None
-        and offset_value == 0
-    )
-    effective_limit = (
-        _NEWS_COMPACT_BROAD_LIMIT
-        if default_compact_global_limit
-        else limit_value
-    )
-    effective_limit_per_bucket = limit_per_bucket_value
+    effective_limit = limit_value
+    if detail_mode == "compact" and limit_value is None and limit_per_bucket_value is None:
+        effective_limit = _NEWS_COMPACT_BROAD_LIMIT
     view_key = str(view or "unified")
     invalid_controls = _news_incompatible_controls(
         view=view_key,
@@ -1457,20 +1351,17 @@ def news(
                 candidate_exclusions=excluded,
             )
         normalized = normalize_news_output(raw, detail=detail_mode)
-        out = _apply_news_limit(
+        out = _cut_news_page(
             normalized,
             limit=effective_limit,
-            limit_per_bucket=effective_limit_per_bucket,
+            limit_per_bucket=limit_per_bucket_value,
             offset=offset_value,
-            symbol_mode=symbol not in (None, ""),
         )
         _retain_beyond_total_news_provenance(
             out,
             pre_pagination=raw,
             normalized=normalized,
         )
-        if default_compact_global_limit:
-            out["compact_global_limit"] = _NEWS_COMPACT_BROAD_LIMIT
         out = _attach_news_row_keys(out)
         out.setdefault("data_fetched_at", _news_data_fetched_at())
         if detail_mode == "full":
@@ -1485,7 +1376,7 @@ def news(
         detail=detail_mode,
         limit=effective_limit,
         offset=offset_value,
-        limit_per_bucket=effective_limit_per_bucket,
+        limit_per_bucket=limit_per_bucket_value,
         source=source,
         view=view,
         func=_run,

@@ -17,15 +17,14 @@ def test_global_pages_disclose_rows_removed_by_the_bucket_cap(monkeypatch):
             "upcoming_events": [{"title": "c"}]}
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: data)
     result = _raw_news(limit=2, limit_per_bucket=1)
-    assert result["pagination"]["scope"] == result["limit_scope"] == "global_and_per_bucket"
+    assert result["pagination"]["scope"] == "global_and_per_bucket"
     assert result["pagination"]["total"] == 2
     assert result["pagination"]["total_before_bucket_limit"] == 3
     assert result["pagination"]["has_more"] is False
-    assert result["truncated"] is True
-    assert result["bucket_truncation"] == {"general_news": True, "upcoming_events": False}
+    assert result["bucket_truncation"] == {"general_news": 1, "upcoming_events": 0}
     page = _raw_news(limit=1, offset=1, limit_per_bucket=1)
-    assert page["general_news"] == [{"title": "a"}]
-    assert page["bucket_truncation"] == {"general_news": True}
+    assert page["upcoming_events"] == [{"title": "c"}]
+    assert page["bucket_truncation"] == {"general_news": 2, "upcoming_events": 0}
     assert len(data["general_news"]) == 2
 
 
@@ -60,7 +59,7 @@ def test_time_filters_do_not_invent_publication_instants(monkeypatch, detail, st
     assert [item["title"] for item in result["general_news"]] == ["Known instant"]
     assert result["recency"]["excluded_date_only_count"] == 1
     assert result["recency"]["excluded_untimestamped_count"] == 1
-    assert result["returned"] == 1
+    assert result["pagination"]["returned"] == 1
 
 
 def test_unfiltered_news_preserves_date_only_evidence(monkeypatch):
@@ -104,7 +103,6 @@ def test_max_age_ends_at_now_and_rejects_future_events(monkeypatch, keep_recent)
     result = _raw_news(max_age="1h", detail="full", limit=3)
 
     assert not result.get("upcoming_events")
-    assert result["returned"] == int(keep_recent)
     assert result["pagination"]["returned"] == int(keep_recent)
     assert result["recency"]["start"] == "2026-09-06T01:00:00Z"
     assert result["recency"]["end"] == "2026-09-06T02:00:00Z"
@@ -152,7 +150,7 @@ def test_max_age_keeps_exact_utc_midnight_without_lookahead(monkeypatch):
     assert [item["event"] for item in result["recent_events"]] == [
         "Evening release"
     ]
-    assert result["returned"] == 1
+    assert result["pagination"]["returned"] == 1
     assert result["recency"]["excluded_date_only_count"] == 1
     assert result["recency"]["end"] == "2026-01-16T00:30:00Z"
 
@@ -170,7 +168,7 @@ def test_date_only_events_cannot_be_treated_as_midnight(monkeypatch):
         },
     )
     result = _raw_news(start="2026-09-10T00:00:00Z", end="2026-09-10T00:30:00Z")
-    assert result["returned"] == 0
+    assert result["pagination"]["returned"] == 0
     assert result["recency"]["excluded_date_only_count"] == 1
 
 
@@ -213,7 +211,7 @@ def test_bare_provider_dates_never_acquire_a_clock(monkeypatch, detail):
     assert unfiltered["general_news"][0]["publication_date"] == "2026-08-01"
     assert "published_at" not in unfiltered["general_news"][0]
     filtered = _raw_news(detail=detail, start="2026-08-01", end="2026-08-01", limit=2)
-    assert filtered["returned"] == 0
+    assert filtered["pagination"]["returned"] == 0
     assert filtered["recency"]["excluded_date_only_count"] == 2
 
 

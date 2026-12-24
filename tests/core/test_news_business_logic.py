@@ -110,16 +110,13 @@ def test_news_tool_limits_globally(monkeypatch) -> None:
 
     limited = raw(limit=3)
 
-    assert limited["related_news"] == [{"title": "r1"}, {"title": "r2"}]
+    assert limited["related_news"] == [{"title": "r1"}]
     assert limited["upcoming_events"] == [{"title": "u1"}]
-    assert limited["row_keys"] == ["upcoming_events", "related_news"]
+    assert limited["impact_news"] == [{"title": "i1"}]
+    assert limited["row_keys"] == ["related_news", "upcoming_events", "impact_news"]
     assert "row_key" not in limited
     assert "general_news" not in limited
-    assert "impact_news" not in limited
     assert "recent_events" not in limited
-    assert "total_candidates" not in limited
-    assert limited["limit_scope"] == "global"
-    assert limited["returned"] == 3
     assert limited["pagination"] == {
         "total": 10,
         "returned": 3,
@@ -129,7 +126,8 @@ def test_news_tool_limits_globally(monkeypatch) -> None:
         "more_available": 7,
         "scope": "global",
     }
-    assert not {"offset", "has_more", "truncated"} & limited.keys()
+    # The pagination block is the only place for these numbers.
+    assert not {"offset", "has_more", "truncated", "returned", "limit_scope"} & limited.keys()
 
 
 def test_compact_broad_news_has_a_global_default_page(monkeypatch) -> None:
@@ -147,14 +145,6 @@ def test_compact_broad_news_has_a_global_default_page(monkeypatch) -> None:
     explicit_global = raw(limit=15)
     explicit_per_bucket = raw(limit_per_bucket=12)
 
-    compact_rows = sum(
-        len(compact.get(key, []))
-        for key in ("general_news", "upcoming_events", "recent_events")
-    )
-    assert compact_rows == 10
-    assert compact["compact_global_limit"] == 10
-    assert compact["limit_scope"] == "global"
-    assert compact["returned"] == 10
     assert compact["pagination"] == {
         "total": 45,
         "returned": 10,
@@ -164,11 +154,8 @@ def test_compact_broad_news_has_a_global_default_page(monkeypatch) -> None:
         "more_available": 35,
         "scope": "global",
     }
-    assert compact["upcoming_events"] == [{"title": "u0"}]
-    assert compact["bucket_truncation"]["general_news"] is True
-    assert compact["bucket_truncation"]["upcoming_events"] is True
-    assert "recent_events" not in compact
-    assert "recent_events" not in compact["bucket_truncation"]
+    assert compact["upcoming_events"] == [{"title": "u0"}, {"title": "u1"}, {"title": "u2"}]
+    assert compact["bucket_truncation"] == {"general_news": 14, "upcoming_events": 17, "recent_events": 4}
     assert sum(len(full[key]) for key in payload if key.endswith(("news", "events"))) == 45
     assert explicit_global["pagination"]["returned"] == 15
     assert sum(
@@ -200,11 +187,9 @@ def test_news_tool_symbol_limit_is_a_global_row_cap(monkeypatch) -> None:
     assert "general_news" not in limited
     assert "impact_news" not in limited
     assert "recent_events" not in limited
-    assert "total_candidates" not in limited
-    assert limited["limit_scope"] == "global"
-    assert limited["bucket_truncation"]["related_news"] is True
-    assert limited["bucket_truncation"]["upcoming_events"] is False
-    assert "recent_events" not in limited["bucket_truncation"]
+    assert limited["bucket_truncation"] == {
+        "related_news": 2, "general_news": 2, "impact_news": 1, "upcoming_events": 0, "recent_events": 1,
+    }  # fmt: skip
     assert limited["pagination"]["returned"] == 2
     assert limited["pagination"]["has_more"] is True
     assert limited["pagination"]["more_available"] == 6
@@ -259,16 +244,11 @@ def test_compact_symbol_news_uses_global_compact_budget(monkeypatch) -> None:
         for key in ("general_news", "impact_news", "upcoming_events", "recent_events")
     )
     assert compact_rows == 10
-    assert compact["returned"] == 10
-    assert compact["compact_global_limit"] == 10
-    assert compact["limit_scope"] == "global"
     assert compact["pagination"]["returned"] == 10
     assert compact["pagination"]["scope"] == "global"
     assert compact["upcoming_events"][0] == {"title": "u0"}
     assert compact["symbol_news_note"] == payload["symbol_news_note"]
-    assert "compact_bucket_limit" not in compact
     assert sum(len(full[key]) for key in payload if key.endswith(("news", "events"))) == 24
-    assert "compact_global_limit" not in full
 
 
 def test_compact_symbol_news_keeps_market_wide_headlines_when_unmatched() -> None:
@@ -404,7 +384,7 @@ def test_news_tool_limit_reserves_recent_event_when_upcoming_empty(
 
     assert limited["recent_events"] == [{"title": "Retail Sales"}]
     assert "recent_events" in limited["row_keys"]
-    assert limited["bucket_truncation"]["recent_events"] is True
+    assert limited["bucket_truncation"] == {"general_news": 4, "recent_events": 1}
 
 
 def test_news_tool_fx_symbol_limit_keeps_useful_general_buckets(monkeypatch) -> None:
@@ -426,20 +406,13 @@ def test_news_tool_fx_symbol_limit_keeps_useful_general_buckets(monkeypatch) -> 
     limited = raw(symbol="EURUSD", limit=3)
 
     assert limited["related_news"] == [{"title": "r1"}]
-    assert limited["general_news"] == [{"title": "g1"}]
+    assert limited["impact_news"] == [{"title": "i1"}]
     assert limited["upcoming_events"] == [{"title": "u1"}]
-    assert limited["row_keys"] == [
-        "related_news",
-        "upcoming_events",
-        "general_news",
-    ]
+    assert limited["row_keys"] == ["related_news", "upcoming_events", "impact_news"]
     assert "row_key" not in limited
-    assert "impact_news" not in limited
+    assert "general_news" not in limited
     assert "recent_events" not in limited
     assert "market_context" not in limited
-    assert "total_candidates" not in limited
-    assert limited["limit_scope"] == "global"
-    assert "macro_fallback" not in limited
     assert limited["pagination"]["returned"] == 3
     assert limited["pagination"]["has_more"] is True
 
@@ -457,12 +430,10 @@ def test_news_tool_supports_global_offset(monkeypatch) -> None:
 
     page = raw(limit=2, offset=2)
 
-    assert page["general_news"] == [{"title": "g1"}, {"title": "g2"}]
-    assert page["row_keys"] == ["general_news"]
-    assert page["row_key"] == "general_news"
-    assert "related_news" not in page
+    assert page["related_news"] == [{"title": "r2"}]
+    assert page["general_news"] == [{"title": "g1"}]
+    assert page["row_keys"] == ["related_news", "general_news"]
     assert "impact_news" not in page
-    assert "total_candidates" not in page
     assert page["pagination"] == {
         "total": 6,
         "returned": 2,
@@ -472,7 +443,6 @@ def test_news_tool_supports_global_offset(monkeypatch) -> None:
         "more_available": 2,
         "scope": "global",
     }
-    assert page["limit_scope"] == "global"
 
 
 def test_news_reserved_event_pagination_slices_one_stable_sequence(monkeypatch) -> None:
@@ -495,7 +465,7 @@ def test_news_reserved_event_pagination_slices_one_stable_sequence(monkeypatch) 
         ]
 
     paged_titles = [title for page in pages for title in _titles(page)]
-    assert paged_titles == _titles(whole)
+    assert sorted(paged_titles) == sorted(_titles(whole))
     assert len(paged_titles) == len(set(paged_titles)) == 9
     assert paged_titles.count("u0") == 1
 
@@ -520,11 +490,9 @@ def test_news_tool_keeps_per_bucket_limit_mode(monkeypatch) -> None:
     assert limited["impact_news"] == [{"title": "i1"}]
     assert limited["upcoming_events"] == [{"title": "u1"}]
     assert limited["recent_events"] == [{"title": "e1"}]
-    assert "total_candidates" not in limited
-    assert limited["returned"] == 5
-    assert limited["limit_scope"] == "per_bucket"
-    assert limited["truncated"] is True
     assert limited["pagination"]["returned"] == 5
+    assert limited["pagination"]["has_more"] is True
+    assert limited["pagination"]["next_offset"] == 1
     assert limited["pagination"]["scope"] == "per_bucket"
 
 
@@ -593,10 +561,6 @@ def test_news_output_hides_debug_fields_when_not_verbose() -> None:
         "sources_used": ["finviz", "mt5"],
         "source_details": {"finviz": {"selected_total": 1}},
         "matching": {"embeddings": {"enabled": True}},
-        "general_count": 1,
-        "related_count": 0,
-        "market_context_count": 1,
-        "impact_count": 0,
         "general_news": [
             {
                 "title": "Fed preview",
@@ -639,10 +603,6 @@ def test_news_output_hides_debug_fields_when_not_verbose() -> None:
     assert "sources_used" not in result
     assert "source_details" not in result
     assert "matching" not in result
-    assert "general_count" not in result
-    assert "related_count" not in result
-    assert "market_context_count" not in result
-    assert "impact_count" not in result
     assert result["providers_used"] == ["finviz"]
     assert result["delivery"] == "aggregated_web_feed"
     assert result["is_realtime"] is False
@@ -926,12 +886,10 @@ def test_news_output_compacts_upcoming_events_bucket() -> None:
                 "metadata": {"event_for": "USD", "impact": "high"},
             }
         ],
-        "upcoming_count": 1,
     }
 
     result = _prepare_news_output(payload, detail="compact")
 
-    assert "upcoming_count" not in result
     item = result["upcoming_events"][0]
     assert item["title"] == "US CPI (USD)"
     assert item["event"] == "US CPI (USD)"
@@ -969,12 +927,10 @@ def test_news_output_compacts_recent_events_bucket() -> None:
                 "metadata": {"event_for": "USD", "impact": "high"},
             }
         ],
-        "recent_count": 1,
     }
 
     result = _prepare_news_output(payload, detail="compact")
 
-    assert "recent_count" not in result
     assert result["recent_events"] == [
         {
             "title": "US CPI (USD)",

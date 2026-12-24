@@ -2749,9 +2749,9 @@ class TestResolveParamKwargs:
     def test_news_limit_help_is_command_specific(self):
         param = {"name": "limit", "type": int, "required": False, "default": 20}
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="news")
-        assert "Global maximum across all news/event buckets" in kwargs["help"]
-        assert "defaults to 10" in kwargs["help"]
-        assert "compact" in kwargs["help"].lower()
+        assert "over all buckets" in kwargs["help"]
+        assert "Default 10" in kwargs["help"]
+        assert "--detail full" in kwargs["help"]
 
     def test_market_microstructure_minutes_back_help_discloses_default(self):
         kwargs, _ = _resolve_param_kwargs(

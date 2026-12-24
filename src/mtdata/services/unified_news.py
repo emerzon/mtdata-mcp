@@ -376,8 +376,8 @@ def _split_calendar_events(
             continue
         (upcoming if future else recent).append(item)
     return (
-        _sort_events_by_impact_then_time(upcoming, upcoming=True)[:_DEFAULT_UPCOMING_BUCKET_SIZE],
-        _sort_events_by_impact_then_time(recent, upcoming=False)[:_DEFAULT_RECENT_EVENTS_SIZE],
+        _rank_upcoming_events(upcoming)[:_DEFAULT_UPCOMING_BUCKET_SIZE],
+        _rank_recent_events(recent)[:_DEFAULT_RECENT_EVENTS_SIZE],
     )
 
 
@@ -391,34 +391,25 @@ _EVENT_IMPACT_RANK = {"high": 0, "medium": 1, "low": 2}
 
 
 def _event_impact_rank(item: NewsItem) -> int:
-    impact = str((item.metadata or {}).get("impact") or "").strip().lower()
-    return _EVENT_IMPACT_RANK.get(impact, 3)
+    return _EVENT_IMPACT_RANK.get(item.metadata.get("impact"), 3)
 
 
-def _sort_news_for_display(items: List[NewsItem]) -> List[NewsItem]:
-    return sorted(
-        items,
-        key=lambda item: item.event_time()
-        or datetime.min.replace(tzinfo=timezone.utc),
-        reverse=True,
-    )
+def _rank_upcoming_events(items: List[NewsItem]) -> List[NewsItem]:
+    """Put the next release first, then the one with the highest impact, and so on. Those of low impact come last."""
+    soon = sorted(items, key=lambda item: (_event_impact_rank(item) > 1, item.scheduled_at))
+    big = sorted(items, key=lambda item: (_event_impact_rank(item), item.scheduled_at))
+    return list({id(item): item for pair in zip(soon, big) for item in pair}.values())
 
 
-def _sort_events_by_impact_then_time(
-    items: List[NewsItem],
-    *,
-    upcoming: bool,
-) -> List[NewsItem]:
-    def _key(item: NewsItem) -> tuple[int, float]:
-        rank = _event_impact_rank(item)
-        instant = item.event_time()
-        if upcoming:
-            when = instant or datetime.max.replace(tzinfo=timezone.utc)
-            return (rank, when.timestamp())
-        when = instant or datetime.min.replace(tzinfo=timezone.utc)
-        return (rank, -when.timestamp())
+def _rank_recent_events(items: List[NewsItem]) -> List[NewsItem]:
+    """Put the releases of the newest day first, and within a day those with the highest impact."""
 
-    return sorted(items, key=_key)
+    def day(item: NewsItem) -> int:
+        if item.timestamp_precision == "date_only":
+            return item.scheduled_at.toordinal()
+        return item.scheduled_at.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).toordinal()
+
+    return sorted(items, key=lambda item: (-day(item), _event_impact_rank(item), -item.scheduled_at.timestamp()))
 
 
 def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float, Optional[Dict[str, Any]]]:
@@ -1395,12 +1386,6 @@ class NewsAggregator:
                 "impact_news": [],
                 "upcoming_events": [],
                 "recent_events": [],
-                "general_count": 0,
-                "related_count": 0,
-                "market_context_count": 0,
-                "impact_count": 0,
-                "upcoming_count": 0,
-                "recent_count": 0,
             }
 
         if candidate_filter is not None:
@@ -1426,10 +1411,8 @@ class NewsAggregator:
         events = [item for item in related_candidates if item.kind == "economic_event"] + calendar_candidates
         upcoming_events, recent_events = _split_calendar_events(_dedupe_items(events), context)
 
-        general_news = _sort_news_for_display(general_news)
-        related_news = _sort_news_for_display(related[:bucket_size])
+        related_news = related[:bucket_size]
         market_context = market_context_candidates
-        impact_news = _sort_news_for_display(impact_news)
         selected_general_counts = Counter(item.provider for item in general_news)
         selected_related_counts = Counter(item.provider for item in related_news)
         selected_context_counts = Counter(item.provider for item in market_context)
@@ -1483,12 +1466,6 @@ class NewsAggregator:
             "impact_news": [item.to_dict() for item in impact_news],
             "upcoming_events": [item.to_dict() for item in upcoming_events],
             "recent_events": [item.to_dict() for item in recent_events],
-            "general_count": len(general_news),
-            "related_count": len(related_news),
-            "market_context_count": len(market_context),
-            "impact_count": len(impact_news),
-            "upcoming_count": len(upcoming_events),
-            "recent_count": len(recent_events),
         }
         if context is not None:
             payload["related_candidates"] = len(related)
