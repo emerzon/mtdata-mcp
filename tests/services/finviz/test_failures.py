@@ -130,9 +130,9 @@ def test_not_found_on_the_page_itself(site):
     assert result["error"].startswith("Symbol not found: Finviz has no page for ZZZZZ")
 
 
-@pytest.mark.parametrize("section", ["ratings", "peers", "insider"])
-def test_a_company_without_such_rows_is_told_from_a_failure(site, section):
-    site.pages["/quote.ashx"] = company_page(peers="")
+@pytest.mark.parametrize("section", ["description", "ratings", "peers", "insider"])
+def test_a_company_without_such_a_part_is_told_from_a_failure(site, section):
+    site.pages["/quote.ashx"] = company_page(peers="", description="\n")
     result = call(equity_profile, symbol="AAPL", sections=section)
     assert result["success"] is False
     assert result["error_code"] == "finviz_no_data"

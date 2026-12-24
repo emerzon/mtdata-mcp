@@ -139,7 +139,9 @@ def get_stock_fundamentals(symbol: str) -> Dict[str, Any]:
 def get_stock_description(symbol: str) -> Dict[str, Any]:
     """Get the description of a company."""
     ticker, description = _company(symbol, "description")
-    return {"symbol": ticker, "description": description}
+    if not description.strip():
+        raise FinvizNoData(f"Finviz lists no description for {ticker}.")
+    return {"symbol": ticker, "description": description.strip()}
 
 
 @_answer("news", company=True)
