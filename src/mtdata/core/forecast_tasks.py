@@ -2,7 +2,7 @@
 
 Provides tools for:
 - Starting explicit training jobs (``forecast_train``)
-- Polling task progress (``forecast_task_status``)
+- Looking at a task (``forecast_task_status``)
 - Waiting on task completion (``forecast_task_wait``)
 - Cancelling running tasks (``forecast_task_cancel``)
 - Listing active tasks (``forecast_task_list``)
@@ -738,9 +738,9 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
 
 @mcp.tool()
 def forecast_task_status(request: ForecastTaskStatusRequest) -> Dict[str, Any]:
-    """Get the current status and progress of a forecast training task.
+    """Get the status of a forecast training task, and its stage while it runs.
 
-    Returns task status, progress, and completion info.
+    If forecast_generate started it with async_mode, ``forecast_answer`` is the forecast.
     Use ``detail='full'`` for expanded task/result metadata.
     """
     def _execute() -> Dict[str, Any]:
@@ -881,7 +881,10 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
 
 @mcp.tool()
 def forecast_task_wait(request: ForecastTaskWaitRequest) -> Dict[str, Any]:
-    """Wait for a forecast training task to complete or timeout."""
+    """Wait until a forecast training task has ended, or for ``timeout_seconds``.
+
+    If forecast_generate started it with async_mode, ``forecast_answer`` is the forecast.
+    """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(request.detail)
         tm = _get_task_manager()
@@ -934,7 +937,7 @@ def forecast_task_list(
     Optionally filter by status, public method, adapter family, data_scope, or
     recent creation window.
     Results are ordered newest first and paged with ``limit``/``offset``.
-    Use ``detail='full'`` for expanded progress and result payloads.
+    Use ``detail='full'`` for expanded task and result payloads.
     """
     def _execute() -> Dict[str, Any]:
         detail_mode = _detail_mode(detail)
