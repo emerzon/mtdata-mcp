@@ -77,8 +77,11 @@ def test_a_choice_of_tools_leaves_room_for_the_conversation(start):
 
 def test_hints_do_not_send_anyone_to_a_tool_that_is_not_offered(monkeypatch, start):
     connect(monkeypatch, _mt5_stub)
-    answer = ask(start("market_ticker"), "market_ticker", symbol="NOPE")[1]
-    assert "symbols_list (not offered here, MTDATA_MCP_TOOLS adds it)" in answer
+    chosen = start("market_ticker,forecast_generate")
+    failed = ask(chosen, "market_ticker", symbol="NOPE")[1]
+    refused = ask(chosen, "forecast_generate", symbol="XRPUSD", denoise={"method": "ema", "causality": "both"})[1]
+    assert "symbols_list (not offered here, MTDATA_MCP_TOOLS adds it)" in failed
+    assert "The tool did not run." in refused and "not offered here" in refused
 
 
 def test_a_choice_that_names_nothing_stops_the_start(start):

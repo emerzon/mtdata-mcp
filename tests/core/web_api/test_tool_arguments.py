@@ -4,7 +4,6 @@ import asyncio
 import math
 
 import pytest
-from mcp.server.fastmcp.exceptions import ToolError
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.bootstrap.tools import bootstrap_tools
@@ -32,8 +31,8 @@ def test_a_wrong_choice_or_number_is_refused(broker, client, name, wrong):
     response = _call(client, name, **symbol, **wrong)
     assert (response.status_code, response.json()["error_code"]) == (422, "tool_param_error"), response.text
     assert next(iter(wrong)) in response.json()["error"]
-    with pytest.raises(ToolError, match=next(iter(wrong))):
-        asyncio.run(mcp.call_tool(name, {**symbol, **wrong}))
+    over_mcp = asyncio.run(mcp.call_tool(name, {**symbol, **wrong}))
+    assert over_mcp.isError and next(iter(wrong)) in over_mcp.content[0].text
 
 
 @pytest.mark.parametrize(("name", "arguments", "text"), [

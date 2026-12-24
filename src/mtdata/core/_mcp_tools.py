@@ -1377,7 +1377,8 @@ def answer_text(answer: Any, *, as_json: bool) -> str:
     return dumps_json(answer, indent=None, separators=(",", ":"))
 
 
-def _mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
+def mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
+    """Write a shaped answer for an MCP client, and mark it as an error if it is one."""
     if TOOLS_LEFT_OUT and isinstance(answer, dict) and isinstance(answer.get("related_tools"), list):
         answer = {**answer, "related_tools": [
             f"{name} (not offered here, {TOOLS_LEFT_OUT[name]} adds it)" if name in TOOLS_LEFT_OUT else name
@@ -1515,7 +1516,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
 
         def _run_for_client(*a, **kw) -> CallToolResult:
             answer, as_json = _invoke_wrapped(*a, **kw)
-            return _mcp_result(answer, as_json=as_json)
+            return mcp_result(answer, as_json=as_json)
 
         try:
             cleaned = _sanitize_annotations(func)
@@ -1557,7 +1558,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                         "too_many_waits", name,
                         "Cancel a wait or let one end. Tools for quotes, positions and tasks answer at any time.",
                     )
-                    return _mcp_result(full, as_json=parse_bool_like(kw.get("json")) is True)
+                    return mcp_result(full, as_json=parse_bool_like(kw.get("json")) is True)
                 try:
                     while not (await asyncio.wait({worker}, timeout=_PROGRESS_SECONDS))[0]:
                         await _report_progress(name, time.monotonic() - call.arrived)
