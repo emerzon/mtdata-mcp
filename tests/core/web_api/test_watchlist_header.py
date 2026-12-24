@@ -91,6 +91,15 @@ def test_the_account_does_not_wait_for_the_news(broker, client, monkeypatch):
     assert "market_status" not in _ask(client, "/session-strip")
 
 
+def test_the_strip_tells_which_orders_the_broker_takes(broker, client, monkeypatch):
+    """A symbol whose positions can only be closed, or only be long, must not pass for an open one."""
+    status = {"status": "probably_open", "can_open_new_positions": True, "allowed_direction": "long"}
+    monkeypatch.setattr(
+        "mtdata.core.market_status.market_status", lambda **_: {"success": True, **status, "quote_age_seconds": 2},
+    )
+    assert _ask(client, "/session-strip", symbol="BTCUSD")["market_status"] == status
+
+
 def test_a_failed_section_gives_its_reason_and_stops_no_other(broker, client, mt5_module):
     """Only the names of the failed sections were reported."""
     mt5_module.positions_get.side_effect = RuntimeError("pipe closed")
