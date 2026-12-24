@@ -2208,7 +2208,7 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
                 seconds = max(0.0, float(freshness["data_freshness_seconds"]))
             except Exception:
                 seconds = freshness["data_freshness_seconds"]
-            public.setdefault("data_age_seconds", seconds)
+            public.setdefault("data_age_seconds", round_age_seconds(seconds))
             public["data_age_anchor"] = (
                 freshness.get("data_freshness_anchor")
                 or FRESHNESS_ANCHOR_WALL_CLOCK

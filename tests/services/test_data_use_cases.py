@@ -1008,7 +1008,7 @@ def test_run_data_fetch_candles_closed_market_keeps_absolute_staleness():
     assert result["data_stale"] is True
     assert result["history_policy_ok"] is False
     assert "usable_for_live_trading" not in result
-    assert result["data_age_seconds"] == 149668.6
+    assert result["data_age_seconds"] == 149669
     assert "data_age_anchor" not in result
     assert "data_age_metric" not in result
     assert result["freshness_policy_relaxed"] is True
