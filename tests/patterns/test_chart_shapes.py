@@ -71,11 +71,27 @@ def test_lines_that_approach_each_other_a_little_stay_a_channel():
     assert only(closer).name == "Ascending Channel"
 
 
-def test_two_lines_that_have_met_are_no_triangle():
+@pytest.mark.parametrize("beyond_the_tip", [[(118, 100.5)], [(125, 100.0), (150, 100.4)]])
+def test_two_lines_that_have_met_are_no_triangle(beyond_the_tip):
     """Such a triangle was once listed with its support above its resistance."""
-    beyond_the_tip = [*SYMMETRICAL[:-1], (125, 100.0), (150, 100.4)]
+    names = [pattern.name for pattern in patterns_in([*SYMMETRICAL[:-1], *beyond_the_tip])]
 
-    assert not [pattern.name for pattern in patterns_in(beyond_the_tip) if "Triangle" in pattern.name]
+    assert not [name for name in names if "Triangle" in name]
+
+
+def test_two_lines_of_different_times_are_no_shape():
+    highs_then_lows = [(0, 100.0), (10, 105.0), (20, 98.0), (30, 105.0), (40, 99.0), (50, 105.0),
+                       (70, 95.0), (80, 98.5), (90, 95.0), (100, 100.5), (110, 95.0), (118, 97.5)]
+
+    assert "Rectangle" not in [pattern.name for pattern in patterns_in(highs_then_lows)]
+
+
+def test_a_line_that_appears_after_the_break_makes_no_shape_of_it():
+    """The support has its third low only after the price has broken the resistance."""
+    lows_too_late = [(0, 97.0), (20, 100.0), (30, 105.0), (40, 95.0), (50, 105.0), (60, 98.0), (70, 105.0),
+                     (80, 95.0), (90, 105.0), (96, 101.0), (103, 107.0), (106, 95.0), (109, 99.5)]
+
+    assert "Rectangle" not in [pattern.name for pattern in patterns_in(lows_too_late)]
 
 
 @pytest.mark.parametrize(
@@ -115,6 +131,13 @@ def test_a_level_with_six_touches_is_found(seed):
     ]
 
     assert max(touched, default=0) >= 5
+
+
+def test_a_low_after_the_break_is_no_touch():
+    """Two lows make a line, but the third one came after the price had already closed below it."""
+    points = [(0, 100.0), (40, 90.0), (50, 97.0), (60, 92.0), (90, 101.0), (96, 93.5), (98, 99.0), (100, 96.0), (102, 100.0)]
+
+    assert "Ascending Support Line" not in [pattern.name for pattern in patterns_in(points)]
 
 
 def test_the_break_of_a_line_is_the_first_close_beyond_it():
@@ -181,11 +204,16 @@ def test_a_price_above_the_right_shoulder_ends_a_head_and_shoulders():
     assert "Head and Shoulders" not in [pattern.name for pattern in above_the_shoulder]
 
 
-def test_tops_that_the_price_exceeded_in_between_do_not_belong_together():
-    assert "Double Top" not in [
-        pattern.name
-        for pattern in patterns_in([(0, 90.0), (20, 105.0), (40, 100.0), (60, 109.0), (80, 100.0), (100, 105.0), (120, 101.0)])
-    ]
+@pytest.mark.parametrize(
+    "points",
+    [
+        [(0, 90.0), (20, 105.0), (30, 100.0), (50, 115.0), (110, 100.0), (125, 105.0), (140, 101.5)],
+        [(0, 90.0), (40, 105.0), (44, 101.0), (48, 105.0), (100, 102.5)],
+    ],
+    ids=["a higher price in between", "next to each other"],
+)
+def test_two_highs_at_the_same_price_can_still_be_no_double_top(points):
+    assert "Double Top" not in [pattern.name for pattern in patterns_in(points)]
 
 
 def test_tops_of_which_each_is_a_little_higher_are_not_one_level():
@@ -246,8 +274,10 @@ def test_a_flag_that_breaks_against_its_pole_is_none():
     [
         [*FLAG[:5], (88, 103.0), (94, 107.0), (100, 102.0), (106, 106.0), (112, 101.0), (117, 104.0)],
         [(0, 100.0), (30, 99.0), *[(bar, price) for bar, price in FLAG if bar > 70]],
+        [*FLAG[:5], (88, 109.5), (94, 111.0), (100, 108.3), (106, 111.0), (112, 107.1), (117, 109.0)],
+        [*FLAG[:5], (88, 108.0), (104, 110.0), (110, 107.0), (117, 109.0)],
     ],
-    ids=["gives back most of the pole", "a slow rise in place of a pole"],
+    ids=["gives back most of the pole", "a slow rise in place of a pole", "widens", "two points on each side"],
 )
 def test_other_pauses_are_no_flags(points):
     names = [pattern.name for pattern in patterns_in(points)]
