@@ -13,6 +13,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ..forecast.requests import MAX_FORECAST_HORIZON
+from ..shared.constants import DEFAULT_FORECAST_METHOD
 from ..shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
 from ..utils.coercion import coerce_finite_float as _coerce_float
 from ..utils.coercion import exact_integer
@@ -949,7 +950,7 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
                 forecast_generate,
                 symbol=symbol,
                 timeframe=timeframe,
-                method="theta",
+                method=DEFAULT_FORECAST_METHOD,
                 horizon=horizon,
                 detail="standard",
             )

@@ -8,15 +8,15 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2423 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2430 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 45 | Range around price and return forecasts, from recent volatility |
-| `range_check.py` | 59 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
+| `range_check.py` | 51 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
-| `forecast_validation.py` | 620 | Input validation and sanity checks |
+| `forecast_validation.py` | 588 | Input validation and sanity checks |
 | `forecast_methods.py` | 210 | Method dispatch helpers |
-| `forecast.py` | 191 | High-level forecast convenience functions |
+| `forecast.py` | 180 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `sktime_index`) |
-| `requests.py` | 1030 | Forecast request models |
+| `requests.py` | 1028 | Forecast request models |
 
 ### Method Registry
 
@@ -38,20 +38,20 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `volatility.py` | 1558 | Volatility forecasts: requests, history, answers, ensembles |
+| `volatility.py` | 1559 | Volatility forecasts: requests, history, answers, ensembles |
 | `volatility_models.py` | 239 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
 | `volatility_catalog.py` | 299 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 1056 | Monte Carlo price simulation |
 | `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 475 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest_engine.py` | 480 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
 | `backtest_runs.py` | 237 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |
 | `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs |
 | `backtest_report.py` | 102 | Table of methods and units |
 | `tune.py` | 282 | Search for better settings: finds them at earlier test points, checks them at later ones |
-| `tuning_space.py` | 305 | Settings to try per method, own search spaces, search algorithms (Optuna) |
+| `tuning_space.py` | 298 | Settings to try per method, own search spaces, search algorithms (Optuna) |
 | `tuning_report.py` | 346 | Choice between default and tuned settings, answers of the three tools |
 | `quantlib_tools.py` | 2016 | QuantLib barrier pricing, Heston calibration |
 
@@ -64,13 +64,14 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `job_store.py` | Durable SQLite-backed training task registry (`MTDATA_FORECAST_JOBS_DB`) |
 | `task_manager.py` | Durable training runtime: light thread workers, heavy subprocess workers, cancellation, sweeper |
 | `target_builder.py` | Forecast target construction |
+| `series_traits.py` | Whether a history wanders like prices, and whether it repeats itself after a season |
 
 ### methods/ — Model Implementations
 
 | File | Lines | Models | Dep Group |
 |------|-------|--------|-----------|
 | `classical.py` | — | Theta, naive, seasonal naive | core |
-| `ets_arima.py` | 472 | ETS, ARIMA, auto-ARIMA | forecast-classical |
+| `ets_arima.py` | 451 | ETS, ARIMA, auto-ARIMA | forecast-classical |
 | `statsforecast.py` | — | StatsForecast wrappers | forecast-classical |
 | `sktime.py` | — | sktime model wrappers | forecast-classical |
 | `mlforecast.py` | — | LightGBM via mlforecast | forecast-classical |

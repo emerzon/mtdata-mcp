@@ -86,7 +86,7 @@ NeuralForecast-based models are also kept out of this default path: on Windows P
 
 ## Deeper detail: optional extras
 
-Skip this block until candles and a simple Theta forecast already work.
+Skip this block until candles and a forecast with the default method already work.
 
 ### 4. Optional Dependencies
 

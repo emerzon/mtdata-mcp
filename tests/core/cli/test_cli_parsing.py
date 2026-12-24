@@ -568,7 +568,7 @@ class TestAddForecastGenerateArgs:
         args = parser.parse_args(["EURUSD"])
         assert args.symbol_positional == "EURUSD"
         assert not hasattr(args, "library")
-        assert args.method == "theta"
+        assert args.method == "ensemble"
         assert args.timeframe == "H1"
         assert args.horizon == 12
         assert args.detail == "compact"

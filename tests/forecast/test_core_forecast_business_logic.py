@@ -265,7 +265,8 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
     with pytest.raises(Exception):
         ForecastGenerateRequest(symbol="EURUSD", horizon=0)
 
-    out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="statsforecast", method=""))
+    # The default method belongs to this project, not to the library.
+    out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="statsforecast"))
     assert out["error"] == "method is required for library=statsforecast"
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="sktime", method="unknown"))
@@ -288,7 +289,7 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="native", method=""))
     assert out["ok"] is True
-    assert captured["method"] == "theta"
+    assert captured["method"] == "ensemble"
     assert captured["params"] == {}
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="statsforecast", method="AutoARIMA", params={}))

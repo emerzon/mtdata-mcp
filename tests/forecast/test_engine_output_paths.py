@@ -381,3 +381,16 @@ def test_scalar_volatility_rejects_conflicts_before_rounding(override):
     request = ForecastGenerateRequest(symbol="TEST", horizon=2, quantity="volatility")
     result = _apply_forecast_generate_detail({"volatility_per_bar": 0.01, "forecast_time": [1, 2], **override}, request)
     assert result["error_code"] == "invalid_forecast_path"
+
+
+@pytest.mark.parametrize("transform, lowest", [("none", 0), ("diff", -3)])
+def test_there_is_no_negative_volume(monkeypatch, transform, lowest):
+    volume = np.linspace(100, 105, 80)
+    real = engine.build_target_series
+    monkeypatch.setattr(engine, "build_target_series", lambda df, *args, **kwargs: real(df.assign(tick_volume=volume), *args, **kwargs))
+    result = _generate(
+        monkeypatch, [-3, 2], ([-9, -8], [-1, 5]), own_range=True, target_spec={"base": "tick_volume", "transform": transform},
+    )
+    assert result["forecast_target"] == [lowest, 2]
+    assert min(result["lower_target"]) == (0 if transform == "none" else -9)
+    assert result["upper_target"][1] == 5

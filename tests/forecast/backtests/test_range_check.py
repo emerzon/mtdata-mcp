@@ -91,7 +91,7 @@ def test_the_answer_is_a_forecast_with_a_corrected_range_and_the_check():
     assert answer["forecast_vs_last_price"]["direction"] == "neutral"
     assert "warnings" not in answer
     # The forecast learns from the same history as the past ones.
-    assert (asked["lookback"], asked["as_of"], asked["ci_alpha"], asked["method"]) == (200, "2026-06-02T20:00:00Z", 0.1, "theta")
+    assert (asked["lookback"], asked["as_of"], asked["ci_alpha"], asked["method"]) == (200, "2026-06-02T20:00:00Z", 0.1, "ensemble")
 
 
 def test_too_few_past_forecasts_leave_the_usual_range():

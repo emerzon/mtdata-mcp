@@ -93,7 +93,7 @@ def test_template_minimal_reports_direct_forecast_error() -> None:
         report = template_minimal("EURUSD", 12, None, None)
 
     assert report["sections"]["forecast"]["error"] == "forecast failed"
-    assert report["sections"]["forecast"]["method"] == "theta"
+    assert report["sections"]["forecast"]["method"] == "ensemble"
     assert report["sections"]["forecast"]["selection_mode"] == "direct"
 
 

@@ -15,6 +15,7 @@ from pydantic import (
 
 from ..shared.constants import (
     DEFAULT_FAST_PERIOD,
+    DEFAULT_FORECAST_METHOD,
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_SLOW_PERIOD,
 )
@@ -288,7 +289,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
             "to it."
         ),
     )
-    method: str = "theta"
+    method: str = DEFAULT_FORECAST_METHOD
     horizon: int = Field(
         12,
         ge=1,
@@ -553,7 +554,7 @@ class StrategyBacktestRequest(_PublicForecastRequest):
 class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    method: str = "theta"
+    method: str = DEFAULT_FORECAST_METHOD
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     as_of: Optional[str] = None
     start: Optional[str] = None

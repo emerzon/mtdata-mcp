@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from ...shared.constants import DEFAULT_FORECAST_METHOD
 from ...shared.schema import DenoiseSpec
 from ..report.utils import (
     adapt_forecast_payload_for_report,
@@ -29,7 +30,7 @@ def _resolve_minimal_forecast_method(params: Dict[str, Any]) -> str:
         return direct_method
     for method_name in normalize_report_methods(params.get("methods")):
         return method_name
-    return "theta"
+    return DEFAULT_FORECAST_METHOD
 
 
 def template_minimal(

@@ -11,14 +11,14 @@ Deep dive into the main price-path command: next **N bars**, many methods, optio
 ## Basic usage
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12
 ```
 
 **Output:**
 ```
 symbol: EURUSD
 timeframe: H1
-method: theta
+method: ensemble
 horizon: 12
 quantity: price
 last_observation_time: "2026-01-01T18:00Z"
@@ -75,7 +75,7 @@ For `analog` forecasts, `best_matches` names the most similar past stretches; se
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--library` | `native` | Method library: native, statsforecast, sktime, mlforecast, pretrained |
-| `--method` | `theta` | Method name within the library |
+| `--method` | `ensemble` | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
 | `--params` | — | Method-specific parameters (JSON or `key=value`) |
 | `--model-cache` | `reuse` | Trainable-model policy: `reuse` loads or persists an artifact, `ephemeral` trains without model-store reads/writes, and `require_existing` fails on a cache miss |
 | `--model-id` | — | Reuse a compatible stored model artifact instead of training a new one |
@@ -84,7 +84,7 @@ For `analog` forecasts, `best_matches` names the most similar past stretches; se
 Method parameters are validated against the selected method before history is
 fetched. Misspelled or unsupported keys return `unknown_parameter` with
 `unknown_keys`, `valid_keys`, and close-name suggestions. Methods shown with no
-parameters in [METHODS.md](METHODS.md), such as `naive` and `theta`, reject a
+parameters in [METHODS.md](METHODS.md), such as `naive` and `drift`, reject a
 non-empty `--params` mapping.
 
 ### Window
@@ -285,7 +285,7 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 
 | Model | Description | Example Params |
 |-------|-------------|----------------|
-| `theta` | Theta decomposition | — |
+| `theta` | Smoothed level plus half of the trend | `seasonality=24` |
 | `naive` | Last value repeated | — |
 | `ses` | Simple exponential smoothing | `alpha=0.3` |
 | `holt` | Recent trend, which fades out | `damped=false` |
@@ -304,7 +304,7 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 | Model | Description | Example Params |
 |-------|-------------|----------------|
 | `analog` | What followed similar past stretches | `window_size=64` |
-| `ensemble` | Combine multiple methods | `{"methods":["theta","naive"],"mode":"rmse_weighted"}` |
+| `ensemble` | Average of several methods | `methods=theta,naive` |
 
 ### Foundation
 
@@ -351,20 +351,25 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta -
 
 ### Ensemble
 
-`ensemble` combines multiple base methods. Common `--params` keys:
-- `methods` (list): component methods to run
-- `mode` (str): `average`, `rmse_weighted`, or `stacking`
-- `weights` (list): manual weights (only used when `mode=average`)
-- `cv_points` (int): walk-forward anchors used for `rmse_weighted`/`stacking` weighting
-- `method_params` (dict): per-method parameter overrides
-- `expose_components` (bool): include component forecasts in the JSON output
+`ensemble`, the default method, forecasts with several methods and takes their average. Without
+settings, these are `naive`, `theta` and `fourier_ols`.
+
+| Setting | Meaning |
+|---------|---------|
+| `methods` | Methods to combine |
+| `mode` | `average`, or `rmse_weighted` to give methods with smaller recent errors more weight |
+| `weights` | Your own weights, one per method, with `mode=average` |
+| `cv_points` | Past forecasts per method that decide the weights of `rmse_weighted` |
+| `method_params` | Settings per method |
+| `expose_components` | Show what each method forecast, with `--detail standard` (default: true) |
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method ensemble --params '{"methods":["theta","naive","arima"],"mode":"average"}'
-
-# RMSE-weighted blend (weights inferred from walk-forward CV)
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method ensemble --params '{"methods":["theta","naive","fourier_ols"],"mode":"rmse_weighted","cv_points":12}'
+mtdata-cli forecast_generate EURUSD --method ensemble --params "methods=theta,naive,arima"
+mtdata-cli forecast_generate EURUSD --method ensemble --params "methods=theta,ses,fourier_ols mode=rmse_weighted cv_points=12"
 ```
+
+For prices, the plain average is as good as any weighting. Weights help where the methods differ in
+skill: forecasts of volume and of the size of bars got a few percent better with `rmse_weighted`.
 
 ---
 

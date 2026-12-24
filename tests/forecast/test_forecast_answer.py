@@ -150,13 +150,17 @@ def test_a_missing_range_is_explained_once():
     assert "lower_price" not in answer["forecast"][0]
 
 
-def test_what_a_method_found_out_stays_in_the_answer():
+@pytest.mark.parametrize("detail, components", [
+    ("compact", {}), ("summary", {}),
+    ("standard", {"components": {"naive": [1.05, 1.05, 1.05]}}), ("full", {"components": {"naive": [1.05, 1.05, 1.05]}}),
+])
+def test_what_a_method_found_out_stays_in_the_answer(detail, components):
     phases = [{"volatility_pct_per_bar": 0.04, "probability_now": 0.9, "average_bars": 6.6}]
     ensemble = {"weights": {"naive": 0.5}, "components": {"naive": [1.0500012, 1.0500012, 1.0500012]}}
-    for detail in ("compact", "standard", "full", "summary"):
-        answer = _answer(detail=detail, market_phases=phases, ensemble=ensemble)
-        assert answer["market_phases"] == phases
-        assert answer["ensemble"] == {"weights": {"naive": 0.5}, "components": {"naive": [1.05, 1.05, 1.05]}}
+    answer = _answer(detail=detail, market_phases=phases, ensemble=ensemble)
+    assert answer["market_phases"] == phases
+    # What each member forecast is a detail.
+    assert answer["ensemble"] == {"weights": {"naive": 0.5}, **components}
 
 
 def test_returns_come_with_their_prices():

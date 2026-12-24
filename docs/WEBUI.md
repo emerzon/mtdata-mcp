@@ -47,8 +47,8 @@ port 5173 and forwards `/api` to the API on port 8000.
 3. Wait for candles to draw. The status chip shows whether the API and
    MetaTrader 5 are ready.
 4. Turn **Live** on if you want the latest quote to keep updating.
-5. Click **Forecast**, leave the defaults (Theta is a simple baseline), and
-   run a price forecast. A line appears on the chart.
+5. Click **Forecast**, leave the defaults, and run a price forecast. A line and
+   its range appear on the chart.
 
 You can stop there. That is already a full research glance.
 
@@ -85,7 +85,7 @@ panels.
 
 Three tabs:
 
-- **Price** — “where might the next bars go?” Start with method `theta`.
+- **Price** — “where might the next bars go?” Start with the default method.
 - **Volatility** — “how large are typical swings?” Start with `adaptive`.
 - **Backtest** — “would this method have been useful in the past?” Leave **Test points**
   and **Spacing** blank. The first line of the result says whether any method was reliably

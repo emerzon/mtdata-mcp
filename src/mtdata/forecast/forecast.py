@@ -4,6 +4,7 @@ from typing import Any, Dict, Literal, Optional
 # Adopt upcoming StatsForecast DataFrame format to avoid repeated warnings
 os.environ.setdefault("NIXTLA_ID_AS_COL", "1")
 
+from ..shared.constants import DEFAULT_FORECAST_METHOD
 from ..shared.schema import DenoiseSpec, ForecastMethodLiteral, TimeframeLiteral
 from .exceptions import ForecastError, ForecastResultError, raise_if_error_result
 
@@ -11,7 +12,7 @@ from .exceptions import ForecastError, ForecastResultError, raise_if_error_resul
 def execute_forecast(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    method: ForecastMethodLiteral = "theta",
+    method: ForecastMethodLiteral = DEFAULT_FORECAST_METHOD,
     horizon: int = 12,
     lookback: Optional[int] = None,
     as_of: Optional[str] = None,
@@ -126,7 +127,7 @@ def execute_forecast(
 def forecast(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    method: ForecastMethodLiteral = "theta",
+    method: ForecastMethodLiteral = DEFAULT_FORECAST_METHOD,
     horizon: int = 12,
     lookback: Optional[int] = None,
     as_of: Optional[str] = None,

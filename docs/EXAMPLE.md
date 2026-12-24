@@ -84,18 +84,19 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 1500 --indicators "r
 
 ---
 
-## 4) Baseline price forecasts
+## 4) Price forecasts
 
-Simple baseline (Theta):
+The default is the average of three simple methods, with a range that holds in nine out of ten
+cases:
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method theta --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --json
 ```
 
 What followed the past stretches that look most like the latest one:
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method analog --ci-alpha 0.1 --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method analog --json
 ```
 
 Optional: foundation model (if available):
@@ -107,7 +108,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretra
 Optional: a range of outcomes from simulated calm and wild market phases:
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method hmm_mc --ci-alpha 0.1 --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method hmm_mc --json
 ```
 
 ---

@@ -16,13 +16,13 @@ Exported from `__init__.py`:
 | File | Lines | Purpose |
 |------|-------|---------|
 | `__init__.py` | 31 | Public API exports (see above) |
-| `classic.py` | 255 | Facade — delegates to `classic_impl/` algorithms |
-| `elliott.py` | 2690 | Standalone Elliott wave detection |
+| `classic.py` | 341 | Facade — delegates to `classic_impl/` algorithms |
+| `elliott.py` | 2809 | Standalone Elliott wave detection |
 | `elliott_adaptation.py` | — | Elliott adaptation helpers |
-| `candlestick.py` | 1094 | Candlestick pattern detection |
+| `candlestick.py` | 1546 | Candlestick pattern detection |
 | `fractal.py` | — | Fractal pattern detection |
 | `harmonic.py` | — | Harmonic pattern detection |
-| `common.py` | 449 | Shared pattern types and helpers |
+| `common.py` | 578 | Shared pattern types and helpers |
 
 ### classic_impl/ — Pattern Algorithms
 

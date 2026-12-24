@@ -15,9 +15,31 @@ Plain-language method families: [Theta](../GLOSSARY.md#theta-method) · [ARIMA](
 > `available=false` plus the missing requirement. Pass
 > `--show-unavailable false` for installed methods only. The default page is
 > 20 methods; use `--limit 100` when you need the complete catalog.
-> Defaults below match the code; `"auto"` parameters are estimated from data unless you override them.
+> Defaults below match the code; parameters marked `auto` are found from the data unless you set them.
 
 **Related:** [Forecasting concepts](../FORECAST.md) · [Find better settings](TUNING.md) · [forecast_generate](FORECAST_GENERATE.md) · [Glossary](../GLOSSARY.md)
+
+---
+
+## Which method should I use?
+
+**For prices, keep the default,** `ensemble`. It is the average of `naive`, `theta` and
+`fourier_ols`. We tested the methods below on 15 markets, and none of them forecast prices
+reliably better than repeating the last one. So a complicated model gives you no better price,
+only a longer wait. What you can rely on is the [range](UNCERTAINTY.md) around the forecast.
+
+**For volume, methods do help,** because busy and quiet hours come back every day. On charts
+from M5 to H4, `ensemble` made 11 to 20% smaller errors than repeating the last value, and
+`theta` 9 to 29%:
+
+```bash
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta --target-spec column=tick_volume
+```
+
+**For how much prices will move,** use [`forecast_volatility_estimate`](VOLATILITY.md).
+
+**For a question of your own,** try `analog` (what followed similar moves in the past?),
+`hmm_mc` (is the market calm or wild now?) or `mc_gbm` (what if prices trend like this?).
 
 ---
 
@@ -64,26 +86,38 @@ Without `--lookback`, a forecast learns from the latest **1,000 bars**. There ar
 exceptions:
 
 - Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
-- Methods with a season use at least three seasons, which matters below M5.
 - `analog` searches the latest 5,000 bars, but not more than ten years.
+- If you ask for a season with `seasonality` or `season_length`, there are at least three of
+  them, which matters below M5.
 
 A shorter history mostly teaches a method noise. We forecast 12 bars ahead at past points
 of 15 markets, from M15 to D1, and compared the errors with those of assuming that the
-price stays where it is (median, `-0.1%` means slightly smaller errors):
+price stays where it is (median, `+0.2%` means slightly larger errors):
 
 | Method | 100 bars | 300 bars | 1,000 bars |
 |--------|----------|----------|------------|
-| `drift` | +5.0% | +2.2% | +0.4% |
-| `holt` | +3.5% | +0.7% | +0.2% |
-| `theta` | +2.5% | +2.8% | +0.2% |
-| `arima` | +1.0% | +0.1% | -0.1% |
-| `fourier_ols` | +0.4% | +0.5% | 0.0% |
-| `ses` | -0.1% | 0.0% | 0.0% |
-| `mlf_rf` | +13% | +10% | +4% |
-| `mlf_lightgbm` | +27% | +32% | +20% |
+| `ensemble` | +0.2% | +0.3% | +0.2% |
+| `fourier_ols` | 0.0% | 0.0% | 0.0% |
+| `ses`, `ets` | +0.2% | 0.0% | 0.0% |
+| `arima` | +0.3% | +0.4% | 0.0% |
+| `holt` | +1.5% | -0.1% | +0.1% |
+| `theta` | +1.2% | +1.2% | +0.7% |
+| `drift` | +4.6% | +2.3% | +1.7% |
+| `mlf_rf` | +4.9% | +3.7% | +1.8% |
+| `mlf_lightgbm` | +4.4% | +4.9% | +1.9% |
 
-More history stops most methods from being worse than the last price. It does not make
+More history stops methods from being worse than the last price. It does not make
 them better than it, so [test a method](BACKTESTING.md) before you rely on it.
+
+## When a method uses a season
+
+A season is a pattern that repeats, such as busy afternoons and quiet nights. Methods that know
+seasons look for a pattern of one day (one week on daily charts, one year on longer ones), and use
+it only if the history shows it. Volume nearly always does, prices nearly never do: with a daily pattern
+that was always on, `theta` made 5% larger errors on prices.
+
+Give a season yourself with `seasonality` (or `season_length` for StatsForecast), counted in bars:
+24 is one day on H1. Then it is used in any case.
 
 ---
 
@@ -96,8 +130,8 @@ Fast, dependency-free references and solid intraday baselines.
 | `naive` | — | Last value carried forward |
 | `drift` | — | Last value plus average drift |
 | `seasonal_naive` | requires `seasonality` | Repeats the last seasonal cycle |
-| `theta` | — (no user-settable method parameters) | Robust, fast general-purpose baseline; fitted alpha is reported in `params_used` |
-| `fourier_ols` | `terms=1`, `trend=false`, `seasonality` by timeframe | Repeating seasonal waves, and a straight trend if you ask for it, continued from the last value. The waves need at least two full cycles of history |
+| `theta` | `seasonality=auto` | Smoothed level plus half of the trend. Good for volume, but on prices the trend made errors 0.4% larger at 12 bars and 1% at 48 |
+| `fourier_ols` | `terms=1`, `trend=false`, `seasonality=auto` | Repeating waves, continued from the last value. Without a season in the history, it repeats the last value |
 
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
@@ -112,11 +146,11 @@ mtdata-cli forecast_generate EURUSD --method fourier_ols --params "terms=2,trend
 |--------|----------------------|-------|
 | `ses` | `alpha=auto` | Weighted average of past prices, usually close to the last one |
 | `holt` | `damped=true`; `alpha`,`beta`=auto | Continues the recent trend, which fades out |
-| `holt_winters_add` | `damped=true`; `alpha`,`beta`,`gamma`=auto; `seasonality` by timeframe | `holt` plus a repeating pattern of constant size. Needs two full seasons |
+| `holt_winters_add` | `damped=true`; `alpha`,`beta`,`gamma`,`seasonality`=auto | `holt` plus a repeating pattern of constant size, if the history shows one |
 | `holt_winters_mul` | the same | The pattern grows with the price |
 | `ets` | `trend=auto`, `seasonal=auto`, `damped=true`; `alpha`,`beta`,`gamma`=auto | Uses a trend and a season only if the history shows them |
 | `arima` | `(p,d,q)=(1,1,1)`; `trend=n`, or `c` if nothing is differenced | Non-seasonal ARIMA |
-| `sarima` | `(p,d,q)=(1,1,1)`, seasonal order `(0,1,1,m)`; `m` is `seasonality` | Seasonal ARIMA. A season of more than 24 bars takes minutes, so below H1 and on W1 you have to choose one |
+| `sarima` | `(p,d,q)=(1,1,1)`, seasonal order `(0,1,1,m)`; `m` is `seasonality=auto` | ARIMA with a season, if the history shows one. A season of more than 24 bars takes minutes, so below H1 and on W1 you have to ask for it |
 
 Weights that you give are kept, and the others are estimated. A trend fades out unless you
 set `damped=false`: prices rarely keep one up, and trends without an end made the errors of
@@ -161,7 +195,7 @@ For the chance that a price level is reached, use the
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
 | `analog` | `window_size=32`, `top_k=200` | What followed the past stretches that moved most like the latest one; see [Analog Forecasting](PATTERN_SEARCH.md#analog-forecasting) |
-| `ensemble` | combines multiple methods | Blends member forecasts |
+| `ensemble` | `methods=naive,theta,fourier_ols`, `mode=average` | Average of several methods; see [Ensemble](FORECAST_GENERATE.md#ensemble) |
 
 ```bash
 mtdata-cli forecast_generate EURUSD --method analog --params "window_size=64"
@@ -171,13 +205,18 @@ mtdata-cli forecast_generate EURUSD --method analog --params "window_size=64"
 
 ## Machine learning (`mlforecast`)
 
-Gradient-boosted / tree models over lagged features. All MLForecast methods default their lags to `1..min(30, seasonality or 24)` when `lags` is omitted.
+Models that learn how the next bar follows from the last 10 bars, and from the bars one season
+earlier if the history shows a season. For prices they learn from the changes, because a tree
+cannot forecast a price that it has never seen.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `mlforecast` | `model` (required), `lags=auto` | Generic MLForecast wrapper; pick the underlying model |
-| `mlf_rf` | `n_estimators=200`, `max_depth=None`, `lags=auto` | Random-forest regressor |
-| `mlf_lightgbm` | `n_estimators=200`, `learning_rate=0.05`, `num_leaves=31`, `max_depth=-1`, `lags=auto` | LightGBM regressor |
+| `mlforecast` | `model=sklearn.linear_model.Ridge`, `lags=auto`, `differences=auto` | Any approved model of scikit-learn, LightGBM, XGBoost or CatBoost by its class path; an unknown path lists them |
+| `mlf_rf` | `n_estimators=100`, `min_samples_leaf=0.05`, `max_depth=None` | Random forest |
+| `mlf_lightgbm` | `n_estimators=100`, `learning_rate=0.02`, `num_leaves=7`, `min_child_samples=50` | LightGBM |
+
+The trees are small on purpose, because larger ones learn noise. With the usual settings of
+LightGBM, price errors were 22% larger than those of repeating the last price.
 
 ```bash
 mtdata-cli forecast_generate EURUSD --method mlf_lightgbm --params "n_estimators=400,learning_rate=0.03"
@@ -225,15 +264,18 @@ separate reproducible training run.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `statsforecast` | `model_name=autoarima`, `season_length=auto` | Generic StatsForecast wrapper; pick the model |
-| `sf_*` | fixed model per alias (e.g. `sf_autoets`, `sf_theta`, `sf_garch`) | `season_length=auto`: one day, or one year on W1 and MN1 |
-| `sktime` | `estimator=ThetaForecaster`, `estimator_params` pass-through | Generic sktime wrapper |
-| `skt_theta` / `skt_naive` / `skt_autoets` | fixed estimator per alias | Seasonality injected as `sp` when supported |
+| `statsforecast` | `model_name=AutoARIMA`, `season_length=auto` | Any model of the library by its class name |
+| `sf_*` | one model per name, for example `sf_autoets`; `season_length=auto` | Only models that suit prices have a name of their own |
+| `sktime` | `estimator=ThetaForecaster`, `estimator_params`, `seasonality=auto` | Any forecaster of the library by its class path |
+| `skt_theta` / `skt_naive` / `skt_autoets` | one estimator per name; `estimator_params`, `seasonality=auto` | |
 
-`sf_autoarima`, `sf_autoets` and `sf_ets` need minutes for a long season. They leave a
-season of more than 24 bars out, unless you ask for it with `season_length`. `sf_autoarima`
-compares its candidate models by approximation, which was as accurate in our tests and
-about six times faster. Set `approximation=false` for the exact comparison.
+- Models that fit one value for every bar of the season (`sf_autoarima`, `sf_autoets`, `sf_ets`,
+  `sf_mstl`, `skt_autoets`) need minutes for a long one. They leave a season of more than 24 bars
+  out, unless you ask for it.
+- `sf_autoarima` compares its candidate models by approximation, which was as accurate in our tests
+  and about six times faster. Set `approximation=false` for the exact comparison.
+- Models for sparse demand, volatility or a return to old averages have no `sf_*` name, because
+  their price forecasts were far off. `--library statsforecast --method CrostonClassic` still runs them.
 
 ```bash
 mtdata-cli forecast_generate EURUSD --method sf_autoets --params "season_length=24"

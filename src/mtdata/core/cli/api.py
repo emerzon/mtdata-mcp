@@ -195,7 +195,7 @@ def _invoke_cli_tool_function(
     return result
 
 
-from ...shared.constants import TIMEFRAME_MAP
+from ...shared.constants import DEFAULT_FORECAST_METHOD, TIMEFRAME_MAP
 from ...shared.schema import PARAM_HINTS as _PARAM_HINTS
 from .._mcp_tools import get_mcp_registry
 from ..unified_params import add_global_args_to_parser
@@ -1061,7 +1061,7 @@ def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
         "--method",
         dest="method",
         type=str,
-        default="theta",
+        default=DEFAULT_FORECAST_METHOD,
         help=_forecast_method_help(),
     )
     group_method.add_argument(

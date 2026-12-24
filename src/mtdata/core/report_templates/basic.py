@@ -1,6 +1,7 @@
 from math import isfinite
 from typing import Any, Dict, List, Optional
 
+from ...shared.constants import DEFAULT_FORECAST_METHOD
 from ...shared.schema import DenoiseSpec
 from ..report.extras import (
     attach_optional_report_sections,
@@ -706,7 +707,7 @@ def template_basic(  # noqa: C901
     if report_section_enabled(p, 'forecast') and 'forecast' not in report['sections']:
         from ..forecast import forecast_generate
 
-        direct_method = single_method or (requested_methods[0] if requested_methods else "theta")
+        direct_method = single_method or (requested_methods[0] if requested_methods else DEFAULT_FORECAST_METHOD)
         forecast_kwargs = {
             "symbol": symbol,
             "timeframe": tf,

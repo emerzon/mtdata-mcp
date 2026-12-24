@@ -880,6 +880,8 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(out.get("forecast_vs_last_price"), dict):
         context = out["forecast_vs_last_price"]
         out["forecast_vs_last_price"] = {key: context[key] for key in _SHORT_DIRECTION if key in context}
+    if isinstance(out.get("ensemble"), dict):
+        out["ensemble"] = {key: value for key, value in out["ensemble"].items() if key != "components"}
     if isinstance(out.get("target"), dict):
         out["target"] = {key: out["target"][key] for key in ("base", "transform", "units") if key in out["target"]}
     bars = (answer.get("data_window") or {}).get("history_bars_used")

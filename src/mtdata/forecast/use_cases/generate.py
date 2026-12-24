@@ -40,6 +40,7 @@ from mtdata.forecast.use_cases.sktime_index import (
     _discover_sktime_forecasters,
     _resolve_sktime_forecaster,
 )
+from mtdata.shared.constants import DEFAULT_FORECAST_METHOD
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
@@ -143,6 +144,8 @@ def run_forecast_generate(  # noqa: C901
     requested_library = request.library
     lib = str(requested_library or "").strip().lower()
     method = str(request.method or "").strip()
+    if lib not in ("", "native") and method == DEFAULT_FORECAST_METHOD:
+        method = ""  # other libraries have methods of their own
     params = dict(request.params or {})
     if log_events:
         log_operation_start(
@@ -183,7 +186,7 @@ def run_forecast_generate(  # noqa: C901
         capability_requested = capability_requested or (lib, method, params) != original_resolution
         if capability_requested:
             if lib in ("", "native"):
-                resolved_method = method or "theta"
+                resolved_method = method or DEFAULT_FORECAST_METHOD
             elif lib == "statsforecast":
                 resolved_method = "statsforecast"
             elif lib == "sktime":
@@ -195,7 +198,7 @@ def run_forecast_generate(  # noqa: C901
             else:
                 raise ForecastError(f"Unsupported library: {lib}")
         elif lib in ("", "native"):
-            resolved_method = method or "theta"
+            resolved_method = method or DEFAULT_FORECAST_METHOD
         elif lib == "statsforecast":
             if not method:
                 raise ForecastError("method is required for library=statsforecast")

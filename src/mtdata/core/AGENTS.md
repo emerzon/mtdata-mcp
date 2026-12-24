@@ -9,29 +9,29 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2208 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2169 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Time-series diagnostics tools |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 1484 | Pattern detection tools |
+| `patterns.py` | 2188 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
-| `temporal.py` | 1531 | Temporal/seasonal analysis tools |
+| `temporal.py` | 1909 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
 | `screener.py` | — | Equity screener |
 | `asset_performance.py` | — | Delayed cross-asset performance context |
 | `finviz/` | — | Internal Finviz adapters (not MCP-catalogued): news, calendar, screen, fundamentals, insider, markets |
-| `indicators.py` | 743 | Indicator computation tools |
-| `market_depth.py` | 914 | Market depth tools |
+| `indicators.py` | 988 | Indicator computation tools |
+| `market_depth.py` | 1180 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
 | `options.py` | — | Options and QuantLib tools |
 | `symbols/` | — | Symbol listing/search/scan tools |
-| `labels.py` | 883 | Labeling tools |
-| `pivot.py` | 1081 | Pivot point tools |
+| `labels.py` | 1437 | Labeling tools |
+| `pivot.py` | 1519 | Pivot point tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `news.py` | — | Unified news tools |
 | `report/` | — | Report tool entry points |
@@ -42,17 +42,17 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Purpose |
 |------|-------|---------|
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
-| `trading/orders.py` | 1569 | Order placement/modification |
-| `trading/execution.py` | 2194 | Execution logic |
-| `trading/positions.py` | 1573 | Position queries |
-| `trading/risk.py` | 108 | Risk calculations |
-| `trading/validation.py` | 1135 | Input validation |
-| `trading/gateway.py` | 91 | MT5 trade API wrapper |
-| `trading/account.py` | 944 | Account info queries |
-| `trading/common.py` | 269 | Shared trading types |
-| `trading/comments.py` | 209 | Order comment encoding |
-| `trading/time.py` | 322 | Trading time helpers |
-| `trading/requests.py` | 565 | Request models |
+| `trading/orders.py` | 2076 | Order placement/modification |
+| `trading/execution.py` | 2603 | Execution logic |
+| `trading/positions.py` | 1755 | Position queries |
+| `trading/risk.py` | 110 | Risk calculations |
+| `trading/validation.py` | 1430 | Input validation |
+| `trading/gateway.py` | 120 | MT5 trade API wrapper |
+| `trading/account.py` | 1405 | Account info queries |
+| `trading/common.py` | 354 | Shared trading types |
+| `trading/comments.py` | 298 | Order comment encoding |
+| `trading/time.py` | 581 | Trading time helpers |
+| `trading/requests.py` | 967 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
@@ -61,10 +61,10 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Purpose |
 |------|-------|---------|
 | `report/` | — | Report tool entry points |
-| `report/use_cases.py` | 1675 | Report orchestration |
-| `report/utils.py` | 943 | Report helper functions |
-| `report/shared.py` | 123 | Shared report types |
-| `report/requests.py` | 97 | Report request models |
+| `report/use_cases.py` | 3040 | Report orchestration |
+| `report/utils.py` | 1498 | Report helper functions |
+| `report/shared.py` | 39 | Shared report types |
+| `report/requests.py` | 299 | Report request models |
 | `report_templates/` | 9 files | Template implementations (basic.py = 1092 lines) |
 
 ### Server, CLI, Web API

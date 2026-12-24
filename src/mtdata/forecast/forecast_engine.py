@@ -13,6 +13,7 @@ import pandas as pd
 from ..bootstrap.settings import mt5_config
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
+    DEFAULT_FORECAST_METHOD,
     SANITY_BARS_TOLERANCE,
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
@@ -590,7 +591,7 @@ def _prepare_feature_context(
 def build_training_context(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    method: ForecastMethodLiteral = "theta",
+    method: ForecastMethodLiteral = DEFAULT_FORECAST_METHOD,
     horizon: int = 12,
     lookback: Optional[int] = None,
     as_of: Optional[str] = None,
@@ -1965,7 +1966,7 @@ def _format_forecast_output(
 def forecast_engine(  # noqa: C901
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    method: ForecastMethodLiteral = "theta",
+    method: ForecastMethodLiteral = DEFAULT_FORECAST_METHOD,
     horizon: int = 12,
     lookback: Optional[int] = None,
     as_of: Optional[str] = None,
@@ -2275,6 +2276,10 @@ def forecast_engine(  # noqa: C901
                 "error_code": "invalid_forecast_path",
             }
         ci_values = forecast_interval_paths(ci_values, forecast_values) if own_range else None
+        if target_info.get("quantity") == "volume":
+            # Models know nothing about units, but there is no negative volume.
+            forecast_values = np.maximum(forecast_values, 0.0)
+            ci_values = None if ci_values is None else np.maximum(ci_values, 0.0)
         metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
         if isinstance(features, dict) and features:
             _, attestation_error = validated_feature_usage(

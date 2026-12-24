@@ -18,7 +18,7 @@ export type StoredForecastSettings = Partial<ForecastSettings> & {
 }
 
 export const DEFAULT_FORECAST_SETTINGS: ForecastSettings = {
-  method: 'theta',
+  method: 'ensemble',
   horizon: 12,
   lookback: '',
   quantity: 'price',

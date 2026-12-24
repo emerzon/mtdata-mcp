@@ -56,6 +56,10 @@ TI_NAN_WARMUP_FACTOR = 2
 TI_NAN_WARMUP_MIN_ADD = 50
 
 DEFAULT_TIMEFRAME = "H1"
+# The average of three simple methods. On prices of 15 markets, its errors were 0.1% larger
+# than those of repeating the last price at 12 bars and 0.2% at 48 bars. Those of theta,
+# one of the three, were 0.4% and 1.0% larger.
+DEFAULT_FORECAST_METHOD = "ensemble"
 DEFAULT_ROW_LIMIT = 50
 
 # Simulated fills: about half a second of ordinary price movement, always

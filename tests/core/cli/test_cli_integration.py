@@ -2206,7 +2206,7 @@ class TestForecastGenerateIntegration:
         assert isinstance(request, ForecastGenerateRequest)
         assert request.symbol == "EURUSD"
         assert request.library is None
-        assert request.method == "theta"
+        assert request.method == "ensemble"
         assert request.detail == "compact"
         assert request.effective_ci_alpha == 0.1
         assert request.model_cache == "reuse"
@@ -2608,7 +2608,7 @@ class TestForecastGenerateIntegration:
         assert projected_status == 0
         assert projected == {
             "success": True,
-            "forecast_generate": {"method": "theta"},
+            "forecast_generate": {"method": "ensemble"},
         }
 
     @patch("mtdata.core.cli.api.discover_tools")

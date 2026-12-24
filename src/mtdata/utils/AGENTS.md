@@ -8,9 +8,9 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 |------|-------|---------|
 | `indicators.py` | — | 193 technical indicators (pandas-ta; optional TA-Lib oracle backend) |
 | `denoise/` | package | 10+ signal filters: wavelet, EMD, VMD, Kalman, Savgol, LOESS, etc. |
-| `simplify.py` | 913 | Price series simplification/compression |
-| `dimred.py` | 592 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
-| `minimal_output.py` | 2467 | Compact output formatting for CLI/MCP responses |
+| `simplify.py` | 1038 | Price series simplification/compression |
+| `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
+| `minimal_output.py` | 2995 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |
 | `mt5.py` | — | MT5 connection wrapper (`mt5_connection` context manager) |
 | `mt5_enums.py` | — | MT5 enum definitions |

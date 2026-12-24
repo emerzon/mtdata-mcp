@@ -134,9 +134,9 @@ How many historical bars a model uses to make its prediction.
 ## Forecasting Methods
 
 ### Theta Method
-A simple, robust forecasting technique that decomposes a time series into trend and seasonality components.
+A simple forecasting technique: a smoothed level, half of the long-term trend, and a daily pattern if the history shows one.
 
-**When to use:** As a baseline for short-to-medium horizons. Often surprisingly accurate.
+**When to use:** For volume and other data that repeat every day. For prices, the default `ensemble` is a little better.
 
 **Example:**
 ```bash
@@ -203,9 +203,9 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretra
 **In mtdata:** `forecast_list_methods --json` shows what your install can run. See [FORECAST.md](FORECAST.md) and [forecast/METHODS.md](forecast/METHODS.md).
 
 ### Ensemble (forecast)
-Combines several methods (average, RMSE-weighted, stacking, …) so no single model owns the call. Useful when methods disagree or you want robustness over one hero model.
+The average of several forecasts. The errors of the methods partly cancel out, so no single model owns the call.
 
-**In mtdata:** `--method ensemble` on forecast tools; see [forecast/FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md).
+**In mtdata:** the default method of `forecast_generate`; see [Ensemble](forecast/FORECAST_GENERATE.md#ensemble) for its settings.
 
 ---
 

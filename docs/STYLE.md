@@ -20,7 +20,7 @@ safe first task without a quant background.
   gloss and link the [glossary](GLOSSARY.md). Never assume pip, lot, spread,
   horizon, MCP, or TOON are known.
 - **Progressive disclosure.** Lead with the 80% path: demo account, read-only
-  tools, a simple forecast (Theta), Web UI or one CLI command. Put method
+  tools, a forecast with the default method, Web UI or one CLI command. Put method
   internals, clock notes, and payload contracts under **Deeper detail**.
 - **Calm safety.** Demo-first and dry-run-first. Be direct about live orders
   without scare language.

@@ -4,7 +4,7 @@
 
 Predict **where price might go**, **how wide the range is**, and **how much it might move** — then check the idea on recent history before you act.
 
-A **forecast** here is an estimate for the next few candles (bars), not a promise. Start with method `theta`. Heavier models and training jobs come later on this page.
+A **forecast** here is an estimate for the next few candles (bars), not a promise. The default method is all you need to start. Heavier models and training jobs come later on this page.
 
 Forecasts are **estimates**, not guarantees. Pair point forecasts with uncertainty, barriers, and backtests.
 
@@ -35,12 +35,16 @@ Forecasts are **estimates**, not guarantees. Pair point forecasts with uncertain
 ### Basic usage
 
 ```bash
-# Fast, reliable baseline
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
+# The next 12 hours, each with a range that holds in nine out of ten cases
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12
 
 # Structured output for scripts / agents
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --json
 ```
+
+The prices in the answer will hardly differ from the last one. That is no mistake: in our tests on
+15 markets, no method forecast prices reliably better than repeating the last price. What helps you
+is the [range](forecast/UNCERTAINTY.md) around them.
 
 ### Choosing a method
 
@@ -60,20 +64,19 @@ Availability depends on extras you installed:
   the remaining rows. Use `--profile quickstart` for the small native baseline
   set.
 
-Full per-method keys, defaults, and dependencies: [forecast/METHODS.md](forecast/METHODS.md).
+[Which method should I use?](forecast/METHODS.md#which-method-should-i-use) compares them, with all
+settings and dependencies.
 
 | Category | Models | When to Use |
 |----------|--------|-------------|
-| **Classical** | `theta`, `naive`, `drift`, `ses`, `holt`, `arima` | Fast baselines, short horizons |
-| **Seasonal** | `seasonal_naive`, `ets`, `holt_winters_add`, `holt_winters_mul`, `sarima`, `fourier_ols` | Data with recurring patterns |
-| **Statistical** | `sf_autoarima`, `sf_autoets`, `sf_autotheta` | Auto-tuning, medium horizons |
-| **ML-Based** | `mlf_lightgbm`, `mlf_rf` | Non-linear patterns, feature engineering |
+| **Ensemble** | `ensemble` | The default: average of three simple methods |
+| **Classical** | `theta`, `naive`, `drift`, `ses`, `holt`, `arima` | Fast and simple, one idea each |
+| **Seasonal** | `seasonal_naive`, `ets`, `holt_winters_add`, `holt_winters_mul`, `sarima`, `fourier_ols` | Volume and other data that repeat every day |
+| **Statistical** | `sf_autoarima`, `sf_autoets`, `sf_autotheta` | Models that choose their own settings |
+| **ML-Based** | `mlf_lightgbm`, `mlf_rf` | Forecasts with extra features |
 | **Neural** | `nhits`, `tft`, `patchtst`, `nbeatsx` | Deep learning, long horizons; manual `neuralforecast` install required |
 | **Foundation** | `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | Pretrained models (optional deps) |
 | **Simulation** | `mc_gbm`, `hmm_mc` | Ranges under your own assumptions, calm and wild phases |
-| **Ensemble** | `ensemble` | Combine multiple models |
-
-**Ensemble note:** `ensemble` supports advanced modes (`average`, `rmse_weighted`, `stacking`). See [forecast/FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md) for parameters and examples.
 
 ---
 
@@ -125,7 +128,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native
 
 ### Classical Models
 
-**Theta Method** — Decomposes trend and curvature. Robust baseline.
+**Theta** — Smoothed level plus half of the trend. Knows daily patterns, so it is good for volume.
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 ```
