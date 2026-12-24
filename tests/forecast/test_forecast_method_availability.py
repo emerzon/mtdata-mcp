@@ -53,6 +53,23 @@ def test_resolution_error_distinguishes_typo_from_missing_dependency(monkeypatch
     assert "Invalid method" not in missing["error"]
 
 
+def test_install_hint_names_this_project_and_not_its_namesake_on_pypi(monkeypatch):
+    rows = [
+        {"method": "chronos3", "available": False, "requires": ["chronos-forecasting>=3.0.0", "torch"]},
+        {"method": "timesfm", "available": False, "requires": ["timesfm>=3.0.1", "torch"]},
+        {"method": "sf_theta", "available": False, "requires": ["statsforecast"]},
+    ]
+    monkeypatch.setattr("mtdata.forecast.forecast_validation.get_forecast_methods_snapshot", lambda: {"methods": rows})
+
+    hints = [forecast_method_resolution_error(row["method"])["error"].split("Install with: ")[1] for row in rows]
+
+    assert hints == [
+        'pip install "mtdata-mcp[forecast-foundation]"',
+        'pip install "mtdata-mcp[forecast-timesfm]"',
+        'pip install "mtdata-mcp[forecast-classical]"',
+    ]
+
+
 def test_canonicalize_rejects_unavailable_registered_method(monkeypatch):
     monkeypatch.setattr(
         "mtdata.forecast.forecast_validation.get_forecast_methods_snapshot",

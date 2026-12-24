@@ -484,12 +484,13 @@ def format_invalid_method_error(method: Any, valid_methods: List[str]) -> str:
 
 
 _METHOD_DEPENDENCY_INSTALL_HINTS = (
+    # The package "mtdata" on PyPI belongs to another project.
     (("neuralforecast",), 'pip install "neuralforecast>=1.0.0"'),
-    (("chronos", "chronos-forecasting"), 'pip install "mtdata[forecast-foundation]"'),
-    (("timesfm",), 'pip install "mtdata[forecast-timesfm]"'),
+    (("chronos", "chronos-forecasting"), 'pip install "mtdata-mcp[forecast-foundation]"'),
+    (("timesfm",), 'pip install "mtdata-mcp[forecast-timesfm]"'),
     (
         ("statsforecast", "sktime", "mlforecast", "lightgbm"),
-        'pip install "mtdata[forecast-classical]"',
+        'pip install "mtdata-mcp[forecast-classical]"',
     ),
 )
 
