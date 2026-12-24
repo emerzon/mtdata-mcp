@@ -1,7 +1,10 @@
 """Prices and Greeks of barrier options from the real QuantLib, compared with closed formulas."""
 
+import json
+
 import pytest
 
+from mtdata.forecast import quantlib_tools
 from mtdata.forecast.quantlib_tools import price_barrier_option_quantlib
 
 from ._formulas import BARRIER_TYPES, barrier_price, curvature, slope
@@ -41,13 +44,20 @@ def test_price_and_greeks_agree_with_the_closed_formula(barrier_type, option_typ
         assert result["vega"] == pytest.approx(vega, abs=0.05)
 
 
-@pytest.mark.parametrize("spot, barrier, vol", [(1.17, 1.1712, 0.06), (5000.0, 4990.0, 0.15), (0.6, 0.45, 0.9)])
-def test_prices_hold_for_other_price_levels_and_near_barriers(spot, barrier, vol):
+@pytest.mark.parametrize("spot, barrier, vol", [
+    (1.17, 1.1712, 0.06), (1.17, 1.17001, 0.06), (5000.0, 4990.0, 0.15), (0.6, 0.45, 0.9),
+])
+def test_results_hold_for_other_price_levels_and_near_barriers(spot, barrier, vol):
     contract = {"barrier_type": "up_out" if barrier > spot else "down_out", "option_type": "put", "rebate": 0.0}
+
+    def exact(at):
+        return barrier_price(at, spot, barrier, 7 / 365, vol, 0.03, 0.0, **contract)
+
     result = _price(spot, spot, barrier, vol=vol, rate=0.03, dividend=0.0, days=7, **contract)
 
-    expected = barrier_price(spot, spot, barrier, 7 / 365, vol, 0.03, 0.0, **contract)
-    assert result["price"] == pytest.approx(expected, abs=1e-9 * spot)
+    assert result["price"] == pytest.approx(exact(spot), abs=1e-9 * spot)
+    step = min(abs(barrier - spot) / 10, spot / 1000)
+    assert result["delta"] == pytest.approx(slope(exact, spot, step), abs=1e-5)
 
 
 def test_a_knock_in_and_a_knock_out_make_up_the_plain_option():
@@ -60,3 +70,12 @@ def test_a_knock_in_and_a_knock_out_make_up_the_plain_option():
 
     for name in ("price", "delta", "gamma"):
         assert sum(part[name] for part in parts) == pytest.approx(plain[name], abs=1e-5)
+
+
+def test_a_greek_that_is_not_finite_is_left_out(monkeypatch):
+    monkeypatch.setattr(quantlib_tools, "_differences", lambda *args: (float("nan"), float("inf")))
+    result = _price(100.0, 102.0, 110.0, **MARKET, barrier_type="up_in", option_type="call")
+
+    assert result["price"] > 0
+    assert result["delta"] is result["gamma"] is None
+    json.dumps(result, allow_nan=False)

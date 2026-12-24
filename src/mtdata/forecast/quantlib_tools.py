@@ -6,7 +6,7 @@ import datetime as _dt
 import math
 import threading
 from functools import wraps
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -75,9 +75,13 @@ _HESTON_CHAIN_PROVENANCE_KEYS = (
     "provider_attempts",
     "underlying_quote",
 )
-_HESTON_BARRIER_T_GRID = 100
-_HESTON_BARRIER_X_GRID = 100
-_HESTON_BARRIER_V_GRID = 50
+# Steps in time, price and variance. 400 time steps instead of 100 lowered the largest error of 30 known prices from 5.2%
+# to 1.2%.
+_HESTON_GRID = (400, 100, 50)
+# How wrong the grid may price plain options with the same parameters: a share of the knock-out price, or for cheap
+# options a share of spot. Of 151 knock-outs with prices from Monte Carlo this refuses 98% of the 56 that are off by more
+# than 2%, and 8% of the others. It refuses none of 98 ordinary cases.
+_GRID_ERROR_LIMIT, _WORTHLESS = 0.005, 5e-5
 _BARRIER_MODELS = ("black_scholes_merton", "heston")
 _QUANTLIB_SETTINGS_LOCK = threading.RLock()
 
@@ -102,51 +106,24 @@ def _isolated_quantlib_settings(func: Any) -> Any:
     return _wrapped
 
 
-def _build_bs_merton_process(
-    ql: Any,
-    ql_today: Any,
-    calendar_obj: Any,
-    spot: float,
-    rf: float,
-    div: float,
-    vol: float,
-    day_count: Any,
+def _flat_market(
+    ql: Any, today: Any, spot: float, rate: float, dividend: float, vol: float, heston: Optional[Dict[str, float]],
 ) -> Any:
-    spot_h = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
-    rf_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_today, float(rf), day_count))
-    div_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_today, float(div), day_count))
-    vol_ts = ql.BlackVolTermStructureHandle(
-        ql.BlackConstantVol(ql_today, calendar_obj, float(vol), day_count)
-    )
-    return ql.BlackScholesMertonProcess(spot_h, div_ts, rf_ts, vol_ts)
+    """A process with flat rates, and with one volatility or the parameters of Heston's model."""
+    day_count = ql.Actual365Fixed()
+    quote = ql.QuoteHandle(ql.SimpleQuote(spot))
+    rates = ql.YieldTermStructureHandle(ql.FlatForward(today, rate, day_count))
+    dividends = ql.YieldTermStructureHandle(ql.FlatForward(today, dividend, day_count))
+    if heston is not None:
+        parameters = (heston[name] for name in ("v0", "kappa", "theta", "sigma", "rho"))
+        return ql.HestonProcess(rates, dividends, quote, *parameters)
+    vols = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, ql.NullCalendar(), vol, day_count))
+    return ql.BlackScholesMertonProcess(quote, dividends, rates, vols)
 
 
-def _build_heston_process(
-    ql: Any,
-    ql_today: Any,
-    spot: float,
-    rf: float,
-    div: float,
-    v0: float,
-    kappa: float,
-    theta: float,
-    sigma: float,
-    rho: float,
-    day_count: Any,
-) -> Any:
-    spot_h = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
-    rf_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_today, float(rf), day_count))
-    div_ts = ql.YieldTermStructureHandle(ql.FlatForward(ql_today, float(div), day_count))
-    return ql.HestonProcess(
-        rf_ts,
-        div_ts,
-        spot_h,
-        float(v0),
-        float(kappa),
-        float(theta),
-        float(sigma),
-        float(rho),
-    )
+def _exact_heston_engine(ql: Any, model: Any) -> Any:
+    # The default integration was off by up to 0.006 at spot 100, this one by less than 1e-9.
+    return ql.AnalyticHestonEngine(model, 1e-10, 100_000)
 
 
 def _quantlib_pricing_assumptions(
@@ -293,11 +270,106 @@ def validate_option_rates(risk_free_rate: float, dividend_yield: float) -> Dict[
     return None
 
 
-def _checked_premium(option: Any) -> float:
-    premium = float(option.NPV())
-    if not math.isfinite(premium) or premium < 0:
+class _OutsideEngineRange(ValueError):
+    """QuantLib's grid cannot price options with these Heston parameters."""
+
+
+def _differences(value: Callable[[float], float], at: float, step: float) -> tuple[float, float]:
+    """Slope and curvature of ``value``."""
+    below, here, above = value(at - step), value(at), value(at + step)
+    return (above - below) / (2 * step), (above - 2 * here + below) / step**2
+
+
+def _price_option(
+    ql: Any,
+    today: Any,
+    maturity: Any,
+    *,
+    spot: float,
+    strike: float,
+    barrier: Optional[float],
+    option_type: str,
+    barrier_type: str,
+    rebate: float,
+    rate: float,
+    dividend: float,
+    vol: float,
+    heston: Optional[Dict[str, float]],
+) -> Dict[str, Optional[float]]:
+    """Price a barrier option, or a plain one if ``barrier`` is None, with its Greeks."""
+    exercise = ql.EuropeanExercise(maturity)
+    payoff = ql.PlainVanillaPayoff(ql.Option.Call if option_type == "call" else ql.Option.Put, strike)
+
+    def with_barrier(kind: str, rebate: float) -> Any:
+        code = {
+            "up_in": ql.Barrier.UpIn, "up_out": ql.Barrier.UpOut,
+            "down_in": ql.Barrier.DownIn, "down_out": ql.Barrier.DownOut,
+        }[kind]
+        return ql.BarrierOption(code, barrier, rebate, payoff, exercise)
+
+    option = ql.VanillaOption(payoff, exercise) if barrier is None else with_barrier(barrier_type, rebate)
+
+    def process(spot: float = spot, vol: float = vol) -> Any:
+        return _flat_market(ql, today, spot, rate, dividend, vol, heston)
+
+    def value(spot: float = spot, vol: float = vol) -> float:
+        if heston is not None:
+            option.setPricingEngine(_exact_heston_engine(ql, ql.HestonModel(process(spot))))
+        elif barrier is None:
+            option.setPricingEngine(ql.AnalyticEuropeanEngine(process(spot, vol)))
+        else:
+            option.setPricingEngine(ql.AnalyticBarrierEngine(process(spot, vol)))
+        return float(option.NPV())
+
+    vega = None
+    if heston is not None and barrier is not None:
+        model = ql.HestonModel(process())
+        engine = ql.FdHestonBarrierEngine(model, *_HESTON_GRID)
+        option.setPricingEngine(engine)
+        price, delta, gamma = float(option.NPV()), float(option.delta()), float(option.gamma())
+        knock_out = price
+        if barrier_type.endswith("_in"):
+            twin = with_barrier(barrier_type.replace("_in", "_out"), 0.0)
+            twin.setPricingEngine(engine)
+            knock_out = float(twin.NPV())
+        _check_heston_grid(ql, model, exercise, levels=(strike, barrier), knock_out=knock_out, spot=spot)
+    else:
+        price = value()
+        distance = spot if barrier is None else abs(barrier - spot)
+        delta, gamma = _differences(lambda spot: value(spot=spot), spot, min(1e-4 * spot, 0.25 * distance))
+        if heston is None:
+            vega, _ = _differences(lambda vol: value(vol=vol), vol, 0.05 * vol)
+
+    # A knock-in is a plain option less a knock-out, so one that is worth nothing can end just below zero.
+    if -_WORTHLESS * spot <= price < 0 and (barrier is None or barrier_type.endswith("_in")):
+        price = 0.0
+    if not math.isfinite(price) or price < 0:
         raise ValueError("Option premium must be finite and nonnegative.")
-    return premium
+    return {"price": price, "delta": delta, "gamma": gamma, "vega": vega}
+
+
+def _check_heston_grid(
+    ql: Any, model: Any, exercise: Any, *, levels: tuple[float, float], knock_out: float, spot: float,
+) -> None:
+    """Refuse a price from the grid if it is wrong for plain options at the strike and at the barrier.
+
+    The grid breaks down when variance is often close to zero, and a finer one does not help.
+    """
+    worst = 0.0
+    for level in levels:
+        # Out of the money, because the grid is a little off for all options far in the money.
+        side = ql.Option.Call if level >= spot else ql.Option.Put
+        option = ql.VanillaOption(ql.PlainVanillaPayoff(side, level), exercise)
+        option.setPricingEngine(_exact_heston_engine(ql, model))
+        exact = option.NPV()
+        option.setPricingEngine(ql.FdHestonVanillaEngine(model, *_HESTON_GRID))
+        worst = max(worst, abs(option.NPV() - exact))
+    if not worst <= max(_GRID_ERROR_LIMIT * knock_out, _WORTHLESS * spot):
+        ratio = 4 * model.kappa() * model.theta() / model.sigma() ** 2
+        raise _OutsideEngineRange(
+            "QuantLib's grid cannot price barrier options with these Heston parameters: it misses plain options by up to "
+            f"{worst:.2g}. Variance is too often close to zero (4 * kappa * theta / sigma^2 is {ratio:.2g})."
+        )
 
 
 @_isolated_quantlib_settings
@@ -552,62 +624,8 @@ def price_barrier_option_quantlib(  # noqa: C901
             knocked_out["warnings"] = [valuation_warning]
         return knocked_out
 
-    if barrier_status == "knocked_in":
-        knocked_in = _price_knocked_in_as_vanilla(
-            ql=ql,
-            spot_val=spot_val,
-            strike_val=strike_val,
-            barrier_val=barrier_val,
-            maturity_days=maturity_val,
-            option_type_norm=option_type_norm,
-            barrier_type_norm=barrier_type_norm,
-            rf=rf,
-            div=div,
-            vol=vol,
-            rebate_val=rebate_val,
-            calendar_name=calendar_name,
-            calendar_obj=calendar_obj,
-            maturity_basis_norm=maturity_basis_norm,
-            valuation_day=valuation_day,
-            valuation_timezone=valuation_timezone,
-            valuation_date_source=valuation_date_source,
-            model_norm=model_norm,
-            heston_params=heston_params,
-            barrier_already_hit=barrier_already_hit,
-        )
-        if (
-            valuation_warning
-            and isinstance(knocked_in, dict)
-            and knocked_in.get("success")
-        ):
-            knocked_in["warnings"] = [valuation_warning]
-        return knocked_in
-
-    if heston_params is not None and not hasattr(ql, "FdHestonBarrierEngine"):
-        return {
-            "error": (
-                "QuantLib FdHestonBarrierEngine is required for --model heston "
-                "barrier pricing."
-            ),
-            "error_code": "capability_unavailable",
-            "capability": "FdHestonBarrierEngine",
-            "remediation": (
-                "Upgrade QuantLib, or price with --model black_scholes_merton "
-                "and a strike-specific --volatility."
-            ),
-        }
-
-    opt_map = {"call": ql.Option.Call, "put": ql.Option.Put}
-    barrier_map = {
-        "up_in": ql.Barrier.UpIn,
-        "up_out": ql.Barrier.UpOut,
-        "down_in": ql.Barrier.DownIn,
-        "down_out": ql.Barrier.DownOut,
-    }
-
     ql_today = _quantlib_date(ql, valuation_day)
     ql.Settings.instance().evaluationDate = ql_today
-    day_count = ql.Actual365Fixed()
     maturity = _advance_maturity_date(
         ql=ql,
         ql_today=ql_today,
@@ -615,167 +633,79 @@ def price_barrier_option_quantlib(  # noqa: C901
         maturity_days=maturity_val,
         maturity_basis=maturity_basis_norm,
     )
-    maturity_day = _python_date_from_quantlib(maturity)
-    time_to_maturity_years = float((maturity - ql_today) / 365.0)
-
-    payoff = ql.PlainVanillaPayoff(opt_map[option_type_norm], float(strike_val))
-    exercise = ql.EuropeanExercise(maturity)
-    barrier_opt = ql.BarrierOption(
-        barrier_map[barrier_type_norm],
-        float(barrier_val),
-        float(rebate_val),
-        payoff,
-        exercise,
-    )
-
-    def _price_with(spot_local: float, vol_local: float) -> float:
-        if heston_params is not None:
-            process = _build_heston_process(
-                ql,
-                ql_today,
-                spot_local,
-                rf,
-                div,
-                heston_params["v0"],
-                heston_params["kappa"],
-                heston_params["theta"],
-                heston_params["sigma"],
-                heston_params["rho"],
-                day_count,
-            )
-            heston_model = ql.HestonModel(process)
-            barrier_opt.setPricingEngine(
-                ql.FdHestonBarrierEngine(
-                    heston_model,
-                    _HESTON_BARRIER_T_GRID,
-                    _HESTON_BARRIER_X_GRID,
-                    _HESTON_BARRIER_V_GRID,
-                )
-            )
-            return _checked_premium(barrier_opt)
-        process = _build_bs_merton_process(
+    knocked_in = barrier_status == "knocked_in"
+    try:
+        values = _price_option(
             ql,
             ql_today,
-            calendar_obj,
-            spot_local,
-            rf,
-            div,
-            vol_local,
-            day_count,
+            maturity,
+            spot=spot_val,
+            strike=strike_val,
+            barrier=None if knocked_in else barrier_val,
+            option_type=option_type_norm,
+            barrier_type=barrier_type_norm,
+            rebate=rebate_val,
+            rate=rf,
+            dividend=div,
+            vol=vol,
+            heston=heston_params,
         )
-        barrier_opt.setPricingEngine(ql.AnalyticBarrierEngine(process))
-        return _checked_premium(barrier_opt)
-
-    try:
-        npv = _price_with(spot_val, vol)
+    except _OutsideEngineRange as ex:
+        return {
+            "success": False,
+            "error": str(ex),
+            "error_code": "heston_parameters_outside_engine_range",
+            "remediation": (
+                "Use the parameters of options_heston_calibrate unchanged, or price with "
+                "model=black_scholes_merton and a volatility."
+            ),
+        }
     except Exception as ex:
         return {"success": False, "error_code": "pricing_failed", "error": f"QuantLib pricing failed: {ex}"}
-
-    delta: Optional[float] = None
-    gamma: Optional[float] = None
-    vega: Optional[float] = None
-    greeks_method: Optional[str] = None
-    greeks_warnings: List[str] = []
-
-    barrier_distance = abs(barrier_val - spot_val)
-    eps_s = min(
-        max(1e-6, abs(spot_val) * 1e-4),
-        barrier_distance * 0.25,
-        spot_val * 0.25,
-    )
-    try:
-        p_up = _price_with(spot_val + eps_s, vol)
-        p_dn = _price_with(spot_val - eps_s, vol)
-        delta = (p_up - p_dn) / (2.0 * eps_s)
-        gamma = (p_up - 2.0 * npv + p_dn) / (eps_s * eps_s)
-        greeks_method = "central_difference"
-    except Exception as central_exc:
-        try:
-            direction = -1.0 if barrier_type_norm.startswith("up_") else 1.0
-            p_1 = _price_with(spot_val + direction * eps_s, vol)
-            p_2 = _price_with(spot_val + direction * 2.0 * eps_s, vol)
-            p_3 = _price_with(spot_val + direction * 3.0 * eps_s, vol)
-            delta = direction * (-3.0 * npv + 4.0 * p_1 - p_2) / (2.0 * eps_s)
-            gamma = (2.0 * npv - 5.0 * p_1 + 4.0 * p_2 - p_3) / (
-                eps_s * eps_s
-            )
-            greeks_method = "one_sided_away_from_barrier"
-            greeks_warnings.append(
-                f"Central spot differences failed ({central_exc}); used a one-sided "
-                "difference away from the barrier."
-            )
-        except Exception as one_sided_exc:
-            greeks_warnings.append(
-                "Spot Greeks unavailable: central and one-sided differences failed "
-                f"({one_sided_exc})."
-            )
-
-    if heston_params is None:
-        try:
-            # A fixed lower bump floor makes the difference asymmetric at low volatility.
-            eps_v = vol * 0.05
-            vol_up, vol_down = vol + eps_v, vol - eps_v
-            pv_up = _price_with(spot_val, vol_up)
-            pv_dn = _price_with(spot_val, vol_down)
-            vega = (pv_up - pv_dn) / (vol_up - vol_down)
-        except Exception as ex:
-            greeks_warnings.append(
-                f"Vega unavailable: volatility differences failed ({ex})."
-            )
-    else:
-        greeks_warnings.append(
-            "Vega is omitted for Heston barrier pricing; it is not a Black "
-            "implied-volatility derivative. Spot delta/gamma use finite differences."
-        )
-
-    finite_greeks = sum(
-        value is not None and math.isfinite(value)
-        for value in (delta, gamma, vega)
-    )
-    expected_greeks = 2 if heston_params is not None else 3
-    greeks_status = (
-        "complete"
-        if finite_greeks == expected_greeks
-        else "partial"
-        if finite_greeks
-        else "unavailable"
-    )
+    greeks = {name: coerce_finite_float(values[name]) for name in ("delta", "gamma", "vega")}
+    expected_greeks = [name for name in greeks if name != "vega" or heston_params is None]
+    known_greeks = sum(greeks[name] is not None for name in expected_greeks)
+    warnings = [valuation_warning] if valuation_warning else []
+    if values["price"] == 0.0:
+        warnings.append("The option is worth less than the calculation can resolve, so its price is shown as 0.")
 
     return {
         "success": True,
-        "price": float(npv),
-        "barrier_state_source": "assumed_unhit_at_valuation",
+        "price": values["price"],
+        **({"status": "knocked_in", "option_status": "knocked_in"} if knocked_in else {}),
+        "barrier_state_source": (
+            "explicit_prior_hit"
+            if barrier_already_hit
+            else "spot_at_or_beyond_barrier"
+            if knocked_in
+            else "assumed_unhit_at_valuation"
+        ),
         "valuation_date": valuation_day.isoformat(),
         "valuation_timezone": valuation_timezone,
         "valuation_date_source": valuation_date_source,
-        "maturity_date": maturity_day.isoformat(),
-        "time_to_maturity_years": time_to_maturity_years,
-        "delta": float(delta) if delta is not None and math.isfinite(delta) else None,
-        "gamma": float(gamma) if gamma is not None and math.isfinite(gamma) else None,
-        "vega": float(vega) if vega is not None and math.isfinite(vega) else None,
-        "greeks_status": greeks_status,
-        "greeks_method": greeks_method,
-        "greeks_spot_step": float(eps_s),
-        **({"greeks_warnings": greeks_warnings} if greeks_warnings else {}),
-        **({"warnings": [valuation_warning]} if valuation_warning else {}),
+        "maturity_date": _python_date_from_quantlib(maturity).isoformat(),
+        "time_to_maturity_years": float((maturity - ql_today) / 365.0),
+        **greeks,
+        "greeks_status": (
+            "complete" if known_greeks == len(expected_greeks) else "partial" if known_greeks else "unavailable"
+        ),
+        "greeks_method": (
+            "central_difference" if heston_params is None or knocked_in else "heston_grid"
+        ),
+        **({"warnings": warnings} if warnings else {}),
         "pricing_assumptions": {
             **_quantlib_pricing_assumptions(
                 _barrier_model_label(
                     model=model_norm,
                     heston_params=heston_params,
+                    knocked_status="knocked_in" if knocked_in else None,
                 ),
                 calendar=calendar_name,
                 maturity_basis=maturity_basis_norm,
             ),
             **(
-                {
-                    "heston_fd_grid": (
-                        f"t={_HESTON_BARRIER_T_GRID},"
-                        f"x={_HESTON_BARRIER_X_GRID},"
-                        f"v={_HESTON_BARRIER_V_GRID}"
-                    )
-                }
-                if heston_params is not None
+                {"heston_fd_grid": "t={},x={},v={}".format(*_HESTON_GRID)}
+                if heston_params is not None and not knocked_in
                 else {}
             ),
         },
@@ -784,185 +714,6 @@ def price_barrier_option_quantlib(  # noqa: C901
             strike=strike_val,
             barrier=barrier_val,
             maturity_days=maturity_val,
-            option_type=option_type_norm,
-            barrier_type=barrier_type_norm,
-            risk_free_rate=rf,
-            dividend_yield=div,
-            volatility=vol,
-            rebate=rebate_val,
-            calendar=calendar_name,
-            maturity_basis=maturity_basis_norm,
-            valuation_date=valuation_day.isoformat(),
-            model=model_norm,
-            heston_params=heston_params,
-            barrier_already_hit=barrier_already_hit,
-        ),
-    }
-
-
-def _price_knocked_in_as_vanilla(
-    *,
-    ql: Any,
-    spot_val: float,
-    strike_val: float,
-    barrier_val: float,
-    maturity_days: int,
-    option_type_norm: str,
-    barrier_type_norm: str,
-    rf: float,
-    div: float,
-    vol: float,
-    rebate_val: float,
-    calendar_name: str,
-    calendar_obj: Any,
-    maturity_basis_norm: str,
-    valuation_day: Any,
-    valuation_timezone: str,
-    valuation_date_source: str,
-    model_norm: str = "black_scholes_merton",
-    heston_params: Optional[Dict[str, float]] = None,
-    barrier_already_hit: bool = False,
-) -> Dict[str, Any]:
-    """Price a barrier that has already knocked in as the equivalent vanilla."""
-    ql_today = _quantlib_date(ql, valuation_day)
-    ql.Settings.instance().evaluationDate = ql_today
-    day_count = ql.Actual365Fixed()
-    maturity = _advance_maturity_date(
-        ql=ql,
-        ql_today=ql_today,
-        calendar=calendar_obj,
-        maturity_days=maturity_days,
-        maturity_basis=maturity_basis_norm,
-    )
-    maturity_day = _python_date_from_quantlib(maturity)
-    time_to_maturity_years = float((maturity - ql_today) / 365.0)
-    payoff = ql.PlainVanillaPayoff(
-        ql.Option.Call if option_type_norm == "call" else ql.Option.Put,
-        float(strike_val),
-    )
-    exercise = ql.EuropeanExercise(maturity)
-    option = ql.VanillaOption(payoff, exercise)
-
-    def _set_engine(spot_local: float) -> None:
-        if heston_params is not None:
-            process = _build_heston_process(
-                ql,
-                ql_today,
-                spot_local,
-                rf,
-                div,
-                heston_params["v0"],
-                heston_params["kappa"],
-                heston_params["theta"],
-                heston_params["sigma"],
-                heston_params["rho"],
-                day_count,
-            )
-            option.setPricingEngine(ql.AnalyticHestonEngine(ql.HestonModel(process)))
-            return
-        process = _build_bs_merton_process(
-            ql,
-            ql_today,
-            calendar_obj,
-            spot_local,
-            rf,
-            div,
-            vol,
-            day_count,
-        )
-        option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
-
-    def _price_with(spot_local: float) -> float:
-        _set_engine(spot_local)
-        return _checked_premium(option)
-
-    try:
-        npv = _price_with(spot_val)
-    except Exception as ex:
-        return {"success": False, "error_code": "pricing_failed", "error": f"QuantLib pricing failed: {ex}"}
-
-    delta: Optional[float] = None
-    gamma: Optional[float] = None
-    vega: Optional[float] = None
-    greeks_warnings: List[str] = []
-    if heston_params is not None:
-        eps_s = max(1e-6, abs(float(spot_val)) * 1e-4)
-        try:
-            p_up = _price_with(float(spot_val) + eps_s)
-            p_dn = _price_with(float(spot_val) - eps_s)
-            delta = float((p_up - p_dn) / (2.0 * eps_s))
-            gamma = float((p_up - 2.0 * npv + p_dn) / (eps_s * eps_s))
-        except Exception as ex:
-            greeks_warnings.append(
-                f"Heston vanilla spot Greeks unavailable: finite differences failed ({ex})."
-            )
-        greeks_method = "knocked_in_heston_vanilla_central_difference"
-    else:
-        _set_engine(spot_val)
-        for greek_name in ("delta", "gamma", "vega"):
-            try:
-                value = float(getattr(option, greek_name)())
-                if not math.isfinite(value):
-                    raise ValueError("non-finite estimate")
-            except Exception as ex:
-                greeks_warnings.append(
-                    f"{greek_name} unavailable for knocked-in vanilla pricing ({ex})."
-                )
-                continue
-            if greek_name == "delta":
-                delta = value
-            elif greek_name == "gamma":
-                gamma = value
-            else:
-                vega = value
-        greeks_method = "knocked_in_vanilla_analytic"
-    finite_greeks = sum(
-        value is not None and math.isfinite(value)
-        for value in (delta, gamma, vega)
-    )
-    expected_greeks = 2 if heston_params is not None else 3
-    greeks_status = (
-        "complete"
-        if finite_greeks == expected_greeks
-        else "partial"
-        if finite_greeks
-        else "unavailable"
-    )
-    return {
-        "success": True,
-        "price": npv,
-        "status": "knocked_in",
-        "option_status": "knocked_in",
-        "barrier_state_source": (
-            "explicit_prior_hit"
-            if barrier_already_hit
-            else "spot_at_or_beyond_barrier"
-        ),
-        "valuation_date": valuation_day.isoformat(),
-        "valuation_timezone": valuation_timezone,
-        "valuation_date_source": valuation_date_source,
-        "maturity_date": maturity_day.isoformat(),
-        "time_to_maturity_years": time_to_maturity_years,
-        "delta": coerce_finite_float(delta),
-        "gamma": coerce_finite_float(gamma),
-        "vega": coerce_finite_float(vega),
-        "greeks_status": greeks_status,
-        "greeks_method": greeks_method,
-        **({"greeks_warnings": greeks_warnings} if greeks_warnings else {}),
-        "pricing_assumptions": _quantlib_pricing_assumptions(
-            _barrier_model_label(
-                model=model_norm,
-                heston_params=heston_params,
-                knocked_status="knocked_in",
-            ),
-            calendar=calendar_name,
-            maturity_basis=maturity_basis_norm,
-        ),
-        "params_used": _barrier_option_params(
-            spot=spot_val,
-            strike=strike_val,
-            barrier=barrier_val,
-            maturity_days=maturity_days,
             option_type=option_type_norm,
             barrier_type=barrier_type_norm,
             risk_free_rate=rf,

@@ -110,15 +110,6 @@ def test_invalid_premium_is_a_pricing_failure(backend, monkeypatch, knocked_in, 
     assert "price" not in result
 
 
-def test_nonfinite_vanilla_greek_preserves_valid_knock_in_price(backend, monkeypatch):
-    monkeypatch.setattr(backend.VanillaOption, "gamma", lambda self: float("inf"))
-    result = _price(barrier_type="up_in", barrier_already_hit=True)
-    assert result["price"] > 0
-    assert result["greeks_status"] == "partial"
-    assert result["gamma"] is None
-    json.dumps(result, allow_nan=False)
-
-
 @pytest.mark.parametrize("volatility", [1e-7, 1e-5, 0.2])
 def test_low_volatility_vega_is_centered_on_requested_volatility(backend, monkeypatch, volatility):
     monkeypatch.setattr(backend.BarrierOption, "NPV", lambda self: self._engine.process.vol ** 2)

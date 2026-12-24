@@ -240,10 +240,15 @@ squared underlying-price unit. Vega is quoted per `1.0` change in decimal
 volatility, so a one-volatility-point (`0.01`) scenario uses `vega * 0.01`.
 The pricer cannot reconstruct a contract's path from current spot alone.
 `barrier_state_source` therefore reports `explicit_prior_hit`,
-`spot_at_or_beyond_barrier`, or `assumed_unhit_at_valuation`. An already
-knocked-in Heston contract is priced as the equivalent European vanilla;
-delta and gamma use spot finite differences because QuantLib's analytic
-Heston engine does not expose those Greeks consistently.
+`spot_at_or_beyond_barrier`, or `assumed_unhit_at_valuation`. An option that
+is already knocked in is priced as the plain European option it has become.
+
+QuantLib prices Heston barriers on a grid. The grid gives wrong prices, often
+near zero, when variance is close to zero most of the time. mtdata therefore
+prices two plain options on the same grid, whose exact price is known. If the
+grid misses them by more than 0.5% of the knock-out price, the answer is the
+error `heston_parameters_outside_engine_range` instead of a wrong price.
+Parameters from `options_heston_calibrate` normally pass.
 
 For a prior knock-out, `rebate_cashflow` reports the rebate amount separately
 with `settlement=assumed_paid_before_valuation` and `included_in_price=false`.

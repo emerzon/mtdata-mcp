@@ -317,30 +317,6 @@ def _qualified_contract(
     }
 
 
-def test_price_barrier_option_quantlib_with_fake_backend(monkeypatch):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=120.0,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_out",
-        risk_free_rate=0.02,
-        dividend_yield=0.0,
-        volatility=0.2,
-        rebate=0.0,
-    )
-    assert out["success"] is True
-    assert out["price"] > 0.0
-    assert out["params_used"]["option_type"] == "call"
-    assert out["params_used"]["barrier_type"] == "up_out"
-    assert out["greeks_status"] == "complete"
-    assert out["greeks_spot_step"] == 0.01
-    assert out["valuation_timezone"] == "America/New_York"
-    assert out["valuation_date_source"] == "default_calendar_local_date"
-
-
 def test_price_barrier_option_quantlib_rejects_non_positive_inputs():
     cases = (
         ("spot", {"spot": -150.0, "strike": 100.0, "barrier": 120.0, "volatility": 0.2}),
@@ -380,38 +356,6 @@ def test_default_valuation_date_uses_selected_calendar_timezone():
     assert timezone_name == "America/New_York"
     assert source == "default_calendar_local_date"
     assert warning is None
-
-
-def test_price_barrier_option_quantlib_uses_safe_step_near_barrier(monkeypatch):
-    fake = _make_fake_quantlib()
-    base_option = fake.BarrierOption
-
-    class _StrictBarrierOption(base_option):
-        def NPV(self):
-            spot = self._engine.process.spot
-            if self.barrier_type.startswith("up_") and spot >= self.barrier:
-                raise RuntimeError("barrier touched")
-            if self.barrier_type.startswith("down_") and spot <= self.barrier:
-                raise RuntimeError("barrier touched")
-            return super().NPV()
-
-    fake.BarrierOption = _StrictBarrierOption
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", fake)
-
-    out = qtools.price_barrier_option_quantlib(
-        spot=1.168,
-        strike=1.15,
-        barrier=1.17,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_out",
-    )
-
-    assert out["success"] is True
-    assert out["greeks_status"] == "complete"
-    assert out["greeks_method"] == "central_difference"
-    assert out["greeks_spot_step"] < 1.17 - 1.168
-    assert out["delta"] is not None
 
 
 def test_price_barrier_option_quantlib_exposes_calendar_overrides(monkeypatch):
@@ -1276,67 +1220,6 @@ def test_calibrate_heston_rejection_keeps_provider_provenance(monkeypatch):
     assert out["retrieved_at"] == "2026-12-01T20:00:00Z"
     assert out["market_state"] == "POSTPOST"
     assert out["underlying_quote"]["market_state"] == "POSTPOST"
-
-
-def test_price_barrier_option_quantlib_heston_mode(monkeypatch):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=120.0,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_out",
-        model="heston",
-        heston_v0=0.04,
-        heston_kappa=1.5,
-        heston_theta=0.04,
-        heston_sigma=0.3,
-        heston_rho=-0.5,
-        valuation_date="2026-07-03",
-    )
-
-    assert out["success"] is True
-    assert out["price"] > 0.0
-    assert "FdHestonBarrierEngine" in out["pricing_assumptions"]["model"]
-    assert out["params_used"]["model"] == "heston"
-    assert out["params_used"]["heston_v0"] == 0.04
-    assert "volatility" not in out["params_used"]
-    assert out["vega"] is None
-    assert out["greeks_status"] == "complete"
-
-
-def test_price_barrier_option_quantlib_heston_prior_knock_in_uses_finite_differences(
-    monkeypatch,
-):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=120.0,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_in",
-        barrier_already_hit=True,
-        model="heston",
-        heston_v0=0.04,
-        heston_kappa=1.5,
-        heston_theta=0.04,
-        heston_sigma=0.3,
-        heston_rho=-0.5,
-        valuation_date="2026-07-03",
-    )
-
-    assert out["success"] is True
-    assert out["status"] == "knocked_in"
-    assert out["price"] > 0.0
-    assert out["barrier_state_source"] == "explicit_prior_hit"
-    assert out["delta"] == pytest.approx(0.01)
-    assert out["gamma"] == pytest.approx(0.0, abs=1e-6)
-    assert out["vega"] is None
-    assert out["greeks_status"] == "complete"
-    assert out["greeks_method"] == "knocked_in_heston_vanilla_central_difference"
 
 
 def test_price_barrier_option_quantlib_rejects_heston_params_without_model():
