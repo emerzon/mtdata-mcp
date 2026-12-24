@@ -1,7 +1,6 @@
 import math
 import re
 from datetime import datetime, timedelta, timezone
-from numbers import Number
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -10,11 +9,6 @@ import numpy as np
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
-from .formatting import (
-    format_float,
-    format_number,
-    optimal_decimals,
-)
 from .time import as_utc
 
 
@@ -210,62 +204,6 @@ def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
     return {}
 
 
-def _format_numeric_rows_from_df(
-    df: pd.DataFrame,
-    headers: List[str],
-    *,
-    stringify: bool = True,
-) -> List[List[Any]]:
-    if not stringify:
-        # Public numeric row modes do not need adaptive display decimals. Keep
-        # the conversion columnar while preserving NaN/Inf sentinels used by
-        # indicator bands and internal callers.
-        return df.loc[:, headers].to_numpy(dtype=object).tolist()
-
-    # Precompute per-column decimals to trim numeric noise without losing precision.
-    col_decimals: Dict[str, int] = {}
-    for col in headers:
-        if col == 'time' or col not in df.columns:
-            continue
-        try:
-            series = pd.to_numeric(df[col], errors="coerce")
-            values = [
-                float(v)
-                for v in series
-                if v is not None and not pd.isna(v) and math.isfinite(v)
-            ]
-        except Exception:
-            values = []
-        if values:
-            col_decimals[col] = optimal_decimals(values)
-
-    out_rows: List[List[Any]] = []
-    for row_values in df[headers].itertuples(index=False, name=None):
-        out_row: List[Any] = []
-        for col, val in zip(headers, row_values):
-            if col == 'time':
-                out_row.append(str(val) if stringify else val)
-            elif val is None or isinstance(val, bool):
-                out_row.append(format_number(val) if stringify else val)
-            elif isinstance(val, Number):
-                try:
-                    num = float(val)
-                except Exception:
-                    out_row.append(str(val) if stringify else val)
-                    continue
-                if not math.isfinite(num):
-                    out_row.append(format_number(num) if stringify else num)
-                    continue
-                decimals = col_decimals.get(col)
-                if decimals is None:
-                    out_row.append(format_number(num))
-                else:
-                    out_row.append(format_float(num, decimals))
-            else:
-                out_row.append(str(val))
-        out_rows.append(out_row)
-    return out_rows
-
 def to_float_np(
     values: Any,
     *,
@@ -321,20 +259,6 @@ def to_float_np(
             if return_mask:
                 return empty, np.asarray([], dtype=bool)
             return empty
-
-
-def align_finite(*arrays: Any) -> Tuple["np.ndarray", ...]:
-    """Convert arrays to float and align them by keeping only rows where all are finite.
-
-    Returns a tuple of filtered arrays, all of equal length.
-    """
-    conv = [to_float_np(a) for a in arrays]
-    if not conv:
-        return tuple()
-    mask = np.ones_like(conv[0], dtype=bool)
-    for a in conv:
-        mask &= np.isfinite(a)
-    return tuple(a[mask] for a in conv)
 
 
 def _resolve_iana_timezone_datetime(

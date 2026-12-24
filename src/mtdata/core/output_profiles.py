@@ -141,14 +141,12 @@ _TRADING_TOOLS = frozenset(
 _GENERIC_COMPACT_TIME_OMIT = LEGACY_TIME_FIELDS - {"data_window"}
 _GENERIC_VERBOSE_ROOT_FIELDS = frozenset(
     {
-        "backend_versions",
         "catalog_cached",
         "catalog_fetched_at",
         "catalog_freshness",
         "catalog_source",
         "debug",
         "diagnostics",
-        "engine_versions",
         "indicator_engine",
         "processing_pipeline",
         "provenance",
@@ -596,8 +594,6 @@ def _full_generic_payload(
     processing = {
         key: payload[key]
         for key in (
-            "backend_versions",
-            "engine_versions",
             "indicator_engine",
             "processing_pipeline",
             "provenance",

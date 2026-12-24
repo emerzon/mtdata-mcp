@@ -459,14 +459,11 @@ def _literal_choices_for_cli_param(
 
 
 def _render_cli_result(result: Any, *, args: Any, cmd_name: str) -> Any:
-    contract = resolve_output_contract(args)
-    verbose = contract.verbose
-    output_fields = getattr(args, "output_fields", None)
     result = shape_public_tool_output(
         result,
         tool_name=cmd_name,
-        contract_state=contract,
-        output_fields=output_fields,
+        contract_state=resolve_output_contract(args),
+        output_fields=getattr(args, "output_fields", None),
     )
     fmt = _resolve_cli_formatter(args)
     display = result
@@ -479,10 +476,8 @@ def _render_cli_result(result: Any, *, args: Any, cmd_name: str) -> Any:
     output = _format_result_for_cli(
         display,
         fmt=fmt,
-        verbose=verbose,
         cmd_name=cmd_name,
         precision=getattr(args, "precision", None),
-        preserve_payload_shape=True,
     )
     if output:
         cli_io.write_cli_text(output)
@@ -813,18 +808,7 @@ class _CLIArgumentParser(argparse.ArgumentParser):
                 "enable_env": MARKET_DEPTH_FETCH_ENV,
                 "broker_prerequisite": "Level 2/DOM market data",
             }
-        output_format = _parse_error_output_format()
-        rendered = (
-            dumps_json(payload, indent=2)
-            if output_format == CLI_FORMAT_JSON
-            else _format_result_for_cli(
-                payload,
-                fmt=output_format,
-                verbose="--verbose" in sys.argv[1:],
-                cmd_name=operation,
-            )
-        )
-        cli_io.write_cli_text(rendered)
+        cli_io.write_cli_text(_format_result_for_cli(payload, fmt=_parse_error_output_format()))
         self.exit(2)
 
 

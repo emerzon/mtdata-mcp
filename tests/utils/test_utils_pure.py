@@ -13,14 +13,12 @@ from mtdata.utils.time import (
     _format_time_minimal,
 )
 from mtdata.utils.utils import (
-    _format_numeric_rows_from_df,
     _normalize_limit,
     _normalize_ohlcv_arg,
     _parse_end_datetime,
     _parse_start_datetime,
     _table_from_rows,
     _utc_epoch_seconds,
-    align_finite,
     to_float_np,
     validate_historical_range,
 )
@@ -221,17 +219,6 @@ class TestToFloatNp:
         np.testing.assert_array_equal(result, [1.0, 3.0])
 
 
-class TestAlignFinite:
-    def test_basic_alignment(self):
-        a, b = align_finite([1, float('nan'), 3], [4, 5, 6])
-        np.testing.assert_array_equal(a, [1.0, 3.0])
-        np.testing.assert_array_equal(b, [4.0, 6.0])
-
-    def test_empty_input(self):
-        result = align_finite()
-        assert result == ()
-
-
 class TestUtcEpochSeconds:
     def test_naive_datetime(self):
         dt = datetime(2024, 1, 1, 0, 0, 0)
@@ -425,41 +412,3 @@ def test_validate_historical_range_reserves_range_code_for_inversion() -> None:
     }
 
 
-class TestFormatNumericRowsFromDf:
-    def test_basic_formatting(self):
-        df = pd.DataFrame({"time": [0], "close": [1.23456789]})
-        rows = _format_numeric_rows_from_df(df, ["time", "close"])
-        assert len(rows) == 1
-        assert len(rows[0]) == 2
-
-    def test_with_none_values(self):
-        df = pd.DataFrame({"time": [0], "val": [None]})
-        rows = _format_numeric_rows_from_df(df, ["time", "val"])
-        assert rows[0][1] == "null"
-
-    def test_bool_formatting(self):
-        df = pd.DataFrame({"time": [0], "flag": [True]})
-        rows = _format_numeric_rows_from_df(df, ["time", "flag"])
-        assert rows[0][1] == "true"
-
-    def test_numeric_mode_preserves_types_and_non_finite_sentinels(self):
-        df = pd.DataFrame(
-            {
-                "time": [1, 2],
-                "price": [1.25, np.inf],
-                "count": [3, 4],
-                "flag": [True, False],
-                "missing": [np.nan, None],
-            }
-        )
-
-        rows = _format_numeric_rows_from_df(
-            df,
-            ["time", "price", "count", "flag", "missing"],
-            stringify=False,
-        )
-
-        assert rows[0][:4] == [1, 1.25, 3, True]
-        assert rows[1][:4] == [2, np.inf, 4, False]
-        assert np.isnan(rows[0][4])
-        assert np.isnan(rows[1][4])

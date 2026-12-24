@@ -83,7 +83,6 @@ from ...utils.time import (
     format_epoch_utc,
 )
 from ...utils.utils import (
-    _format_numeric_rows_from_df,
     _iana_timezone_datetime_issue,
     _parse_end_datetime,
     _parse_start_datetime,
@@ -1837,7 +1836,7 @@ def fetch_ticks(  # noqa: C901
             df_out, simplify_meta = _simplify_dataframe_rows_ext(
                 df_for_simplify, headers, simplify_used
             )
-            rows = _format_numeric_rows_from_df(df_out, headers, stringify=False)
+            rows = df_out[headers].to_numpy(dtype=object).tolist()
             rows = _round_row_price_columns(
                 rows,
                 headers,

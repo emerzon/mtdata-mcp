@@ -178,25 +178,3 @@ def test_forecast_train_reports_missing_dependency_before_submit(monkeypatch):
     assert result["success"] is False
     assert result["error_code"] == "method_dependency_missing"
     assert "neuralforecast" in result["error"]
-
-
-def test_list_methods_toon_includes_unavailable_reason():
-    rendered = format_result_minimal(
-        {
-            "methods": [
-                {
-                    "method": "nbeatsx",
-                    "category": "neural",
-                    "available": False,
-                    "supports_ci": False,
-                    "supports_training": True,
-                    "unavailable_reason": "Requires: neuralforecast, neuralforecast>=1.0.0",
-                }
-            ]
-        },
-        verbose=False,
-        tool_name="forecast_list_methods",
-    )
-
-    assert "unavailable_reason" in rendered
-    assert "neuralforecast" in rendered

@@ -10,7 +10,7 @@ from mtdata.services.data_service.candles import (
     _format_candle_times,
     _round_row_price_columns,
 )
-from mtdata.utils.utils import _format_numeric_rows_from_df, _table_from_rows
+from mtdata.utils.utils import _table_from_rows
 
 
 def test_integer_broker_prices_preserve_nonzero_subtick_observations():
@@ -40,7 +40,7 @@ def test_columnar_candle_table_matches_scalar_rounding_golden() -> None:
     )
     price_columns = frozenset({"open", "high", "low", "close"})
     scalar_rows = _round_row_price_columns(
-        _format_numeric_rows_from_df(frame, headers, stringify=False),
+        frame[headers].to_numpy(dtype=object).tolist(),
         headers,
         digits=2,
         price_columns=price_columns,

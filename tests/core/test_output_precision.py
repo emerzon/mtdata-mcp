@@ -81,7 +81,6 @@ def test_auto_precision_compacts_large_tables_but_not_trading_tools():
 def test_full_precision_rendering_does_not_display_round_price_fields():
     result = format_result_minimal(
         {"data": [{"close": 1.234567891234}]},
-        verbose=False,
         tool_name="data_fetch_candles",
         precision="full",
     )
@@ -99,7 +98,6 @@ def test_forecast_backtest_auto_precision_keeps_eurusd_paths_distinguishable():
                 }
             ]
         },
-        verbose=False,
         tool_name="forecast_backtest_run",
     )
 
@@ -111,7 +109,6 @@ def test_forecast_backtest_auto_precision_keeps_eurusd_paths_distinguishable():
 def test_finviz_forex_auto_precision_preserves_fx_prices():
     result = format_result_minimal(
         {"items": [{"symbol": "EURUSD", "price": 1.1446}]},
-        verbose=False,
         tool_name="asset_performance",
     )
 

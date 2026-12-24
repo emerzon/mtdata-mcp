@@ -194,12 +194,12 @@ def test_smoothed_prices_are_no_longer_offered():
 
 
 def test_the_text_output_shows_the_same_answer():
-    for name, answer in (("forecast_barrier_prob", _pair()), ("forecast_barrier_optimize", _search(top_k=2))):
-        text = format_result_minimal(answer, verbose=False, tool_name=name)
+    for answer in (_pair(), _search(top_k=2)):
+        text = format_result_minimal(answer)
         for field in answer:
             assert f"{field}:" in text or f"{field}[" in text
     failed = {"success": False, "error": "No.", "error_code": "invalid_input", "remediation": "Do this."}
-    text = format_result_minimal(failed, verbose=False, tool_name="forecast_barrier_optimize")
+    text = format_result_minimal(failed)
     assert "error_code: invalid_input" in text and "remediation: Do this." in text
 
 

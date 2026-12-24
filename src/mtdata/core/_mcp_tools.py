@@ -44,6 +44,7 @@ from ..shared.feature_flags import (
 )
 from ..shared.tool_categories import tool_catalog_category
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
+from ..utils.minimal_output import format_result_minimal
 from .output_profiles import apply_public_output_profile
 from .output_serialization import sanitize_json
 
@@ -2000,8 +2001,6 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
         return cleaned
 
     def _wrap(func):  # noqa: C901
-        from ..utils.minimal_output import format_result_minimal as _fmt_min
-
         def _invoke_wrapped(*a, **kw):
             raw_output = kw.pop("__cli_raw", False)
             precision = kw.pop("precision", None)
@@ -2097,13 +2096,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             if contract_state.json:
                 return public_out
 
-            return _fmt_min(
-                public_out,
-                verbose=contract_state.verbose,
-                precision=precision,
-                tool_name=fname,
-                preserve_payload_shape=True,
-            )
+            return format_result_minimal(public_out, tool_name=fname, precision=precision)
 
         @_wraps(func)
         def _wrapped(*a, **kw):

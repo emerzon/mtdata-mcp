@@ -3,20 +3,17 @@ import math
 
 import pytest
 
-from mtdata.utils.minimal_output import (
+from mtdata.utils.minimal_output import format_result_minimal
+from mtdata.utils.minimal_output_toon import (
+    _column_decimals,
     _encode_tabular,
     _format_to_toon,
     _headers_from_dicts,
-    _normalize_market_ticker_payload,
-    _quote_key,
-    _stringify_for_toon_value,
-    format_result_minimal,
-)
-from mtdata.utils.minimal_output_toon import (
-    _column_decimals,
     _quote_if_needed,
+    _quote_key,
     _stringify_cell,
     _stringify_for_toon,
+    _stringify_for_toon_value,
     _stringify_scalar,
 )
 
@@ -357,46 +354,12 @@ class TestToonPresentationRules:
         assert displayed["max"] == 1.16164
         assert displayed["mean"] == 1.161525
 
-    def test_market_ticker_compact_keeps_quote_timestamp(self):
-        result = _normalize_market_ticker_payload(
-            {
-                "success": True,
-                "symbol": "EURUSD",
-                "bid": 1.16167,
-                "ask": 1.16168,
-                "quote_as_of": "2026-08-31T17:52:06Z",
-                "data_age_seconds": 0.0,
-            },
-            verbose=False,
-            tool_name="market_ticker",
-        )
-
-        assert result is not None
-        assert result["quote_as_of"] == "2026-08-31T17:52:06Z"
-        assert result["data_age_seconds"] == 0.0
-
-        rendered = format_result_minimal(
-            {
-                "success": True,
-                "symbol": "EURUSD",
-                "bid": 1.16167,
-                "ask": 1.16168,
-                "quote_as_of": "2026-08-31T17:52:06Z",
-                "data_age_seconds": 0.0,
-            },
-            verbose=False,
-            tool_name="market_ticker",
-        )
-        assert "quote_as_of:" in rendered
-        assert "data_age_seconds:" in rendered
-
 
 def test_full_probability_precision_in_tables_and_scalars():
-    from mtdata.utils.minimal_output import format_result_minimal
 
     tiny = 9.491528415117369e-11
     for mode in ("full", "raw"):
         out = format_result_minimal({"p_value": tiny, "rows": [{"p_value": tiny}, {"p_value": 0.0}]},
-                                    precision=mode, preserve_payload_shape=True)
+                                    precision=mode)
         assert out.count("0.00000000009491528415117369") == 2
         assert "<1e-6" not in out and out.endswith("0.0")

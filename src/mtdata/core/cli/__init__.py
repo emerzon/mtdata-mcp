@@ -8,7 +8,7 @@ from typing import Optional, Sequence
 
 from mtdata.shared.error_envelope import build_error_payload
 
-from ...utils.minimal_output_toon import _format_to_toon
+from ...utils.minimal_output import format_result_minimal
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
 from .catalog import (
@@ -168,7 +168,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         rendered = (
             dumps_json(payload, indent=2)
             if _json_output_requested(effective_argv)
-            else _format_to_toon(payload)
+            else format_result_minimal(payload)
         )
         cli_io.write_cli_text(rendered)
         return 2

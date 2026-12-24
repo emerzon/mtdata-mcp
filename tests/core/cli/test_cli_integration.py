@@ -3324,12 +3324,6 @@ class TestEdgeCases:
     def test_extract_help_query_no_args(self):
         assert _extract_help_query([]) is None
 
-    def test_format_result_for_cli_empty_fmt(self):
-        result = _format_result_for_cli(
-            {"a": 1}, fmt="", verbose=False, cmd_name="test"
-        )
-        assert isinstance(result, str)
-
     def test_first_line_only_whitespace_lines(self):
         assert _first_line("   \n   \n   ") == ""
 
