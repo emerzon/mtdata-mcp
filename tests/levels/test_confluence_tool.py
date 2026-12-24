@@ -203,6 +203,11 @@ class TestVolumeProfile:
         assert result["volume_profile"] == {"profile_source": "m1_bars", "window": PROFILE["window"]}
         assert "volume_profile" not in _zones()
 
+    def test_warnings_of_the_profile_are_passed_on(self, waves, monkeypatch):
+        late = {"code": "history_quality", "timeframe": "M1", "message": "Recent bars may still be loading."}
+        monkeypatch.setattr(pivot, "compute_volume_profile_payload", lambda **_settings: {**PROFILE, "warnings": [late]})
+        assert _zones(volume_profile_source="m1_bars")["warnings"] == [late]
+
     def test_failure_keeps_the_other_levels(self, waves, monkeypatch):
         failure = {"error": "missing tick history"}
         monkeypatch.setattr(pivot, "compute_volume_profile_payload", lambda **_settings: failure)
