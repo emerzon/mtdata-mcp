@@ -129,10 +129,10 @@ With `--detail full` you see these numbers as `relevance_score` and
 `importance_score`. An optional language model can help with the order. It is
 **off** by default; see [ENV_VARS.md](ENV_VARS.md#news-embeddings).
 
-If several publishers report the same story within a day, you get the first
-report, with the other titles in `merged_titles`. Titles are the same story only
-if one of them just adds words before or behind the other: “Fed raises rates”
-and “Fed cuts rates” stay two.
+If several publishers report the same story within a day, you get one row, with
+the other titles in `merged_titles`. Titles are the same story only if one of
+them just adds words before or behind the other: “Fed raises rates” and “Fed
+cuts rates” stay two.
 
 Finviz has company pages for shares listed in the US only. For other shares a
 headline counts if it names the company. `finviz_ticker` says which page was
