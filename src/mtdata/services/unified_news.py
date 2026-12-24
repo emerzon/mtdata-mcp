@@ -334,10 +334,10 @@ def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float,
     without a name are likely to be about it, too, but come last.
     """
     if context.asset_class == "equity":
+        if "match_reason" in item.metadata:  # Finviz knows the company's name, the broker only describes it
+            return 3.0, item.metadata["match_reason"]
         ticker = (context.tickers or [context.symbol])[0]
-        evidence = item.metadata.get("evidence") or headline_evidence(
-            item.title, ticker=ticker, company=context.description or ""
-        )
+        evidence = headline_evidence(item.title, ticker=ticker, company=context.description or "")
         if evidence:
             return 3.0, {"basis": evidence}
     else:
@@ -629,11 +629,11 @@ class FinvizNewsSource:
         rows, company = _rows_of(answer, "news"), answer.get("company") or context.description or ""
         items = []
         for row in rows:
-            item = self._item(row, category="symbol_news", metadata={"direct_symbol": ticker})
+            item = self._item(row, category="symbol_news")
             evidence = headline_evidence(item.title, ticker=ticker, company=company)
             item.kind = "direct_symbol" if evidence else "provider_associated"
             if evidence:
-                item.metadata["evidence"] = evidence
+                item.metadata["match_reason"] = {"basis": evidence}
             items.append(item)
         _note_reach(request, f"finviz {ticker}", items)
         request.notes[self.name] = {"ticker": ticker}

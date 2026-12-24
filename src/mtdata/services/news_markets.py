@@ -48,7 +48,7 @@ CURRENCIES = {
         ("NZD", "kiwi", "RBNZ", "New Zealand"),
         ("CAD", "loonie", "BoC, Bank of Canada", "Canada, Canadian"),
         ("CHF", "franc", "SNB, Swiss National Bank", "Switzerland, Swiss"),
-        ("CNH", "yuan, renminbi, CNY", "PBOC, People's Bank of China", "China, Chinese, Beijing"),
+        ("CNY", "yuan, renminbi, CNH", "PBOC, People's Bank of China", "China, Chinese, Beijing"),
         ("SEK", "krona", "Riksbank", "Sweden, Swedish"),
         ("NOK", "krone", "Norges Bank", "Norway, Norwegian"),
         ("MXN", "peso", "Banxico", "Mexico, Mexican"),
@@ -57,7 +57,7 @@ CURRENCIES = {
         ("HKD", "", "HKMA", "Hong Kong"),
     )
 }  # fmt: skip
-_SAME_CURRENCY = {"USDT": "USD", "USDC": "USD", "BUSD": "USD", "CNY": "CNH"}
+_SAME_CURRENCY = {"USDT": "USD", "USDC": "USD", "BUSD": "USD", "CNH": "CNY"}
 
 
 class Asset(NamedTuple):
@@ -200,17 +200,16 @@ def _words_of(description: str) -> tuple[str, ...]:
 
 
 def _economy_words(code: str) -> tuple[str, ...]:
-    known = CURRENCIES.get(code)
+    known = CURRENCIES.get(_SAME_CURRENCY.get(code, code))
     if known is None:
         return ()
     # "US" alone says little: most headlines are about something in the US.
-    return known.bank if code == "USD" else known.bank + known.places
+    return known.bank if known is CURRENCIES["USD"] else known.bank + known.places
 
 
 def _currency_words(code: str, description: str = "") -> tuple[str, ...]:
-    if code not in CURRENCIES:
-        return (code, *_words_of(description))
-    return CURRENCIES[code].money + _economy_words(code)
+    known = CURRENCIES.get(_SAME_CURRENCY.get(code, code))
+    return known.money + _economy_words(code) if known else (code, *_words_of(description))
 
 
 def _find_asset(table: Mapping[str, Asset], name: str, description: str) -> Optional[str]:

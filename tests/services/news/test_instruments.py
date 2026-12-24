@@ -112,6 +112,12 @@ def test_an_index_or_currency_outside_the_tables_takes_its_words_from_the_broker
     assert {"turkish", "lira"} <= {*lira.names} and "Fed" in lira.market_names
 
 
+def test_the_yuan_is_one_currency_at_home_and_abroad():
+    for symbol in ("USDCNH", "USDCNY"):
+        context = describe_instrument(symbol)
+        assert {"yuan", "PBOC"} <= {*context.names} and context.currencies == {"USD", "CNY"}
+
+
 @pytest.mark.parametrize(
     ("symbol", "description", "profit"),
     [
