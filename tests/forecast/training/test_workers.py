@@ -15,7 +15,7 @@ def _trainable_methods():
 
 def test_every_trainable_method_can_be_sent_to_a_worker(manager, monkeypatch):
     sent = []
-    monkeypatch.setattr(manager, "_run_job", lambda task_id, spec: sent.append(pickle.loads(pickle.dumps(spec))))
+    monkeypatch.setattr(manager, "_run_job", lambda task_id, spec, answer: sent.append(pickle.loads(pickle.dumps(spec))))
     methods = _trainable_methods()
     for method in methods:
         manager.submit(training(method))

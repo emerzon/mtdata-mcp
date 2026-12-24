@@ -965,8 +965,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "pe_ratio,rsi_14."
     ),
     ("forecast_generate", "async_mode"): (
-        "Queue supported trainable forecasts in the in-process worker and return a "
-        "task ID; one-shot CLI calls must run synchronously."
+        "Train the model in the background and return a task ID at once. "
+        "forecast_task_wait then returns the forecast. One-shot commands cannot do this."
     ),
     ("forecast_generate", "model_cache"): (
         "Stored models: use_existing takes a fitting one or trains for this forecast only, "

@@ -339,10 +339,10 @@ Generate price forecasts.
   Without it, prices and returns get a 90% range; `0` turns it off.
 - Use `as_of` for a point-in-time cutoff or `start` / `end` for a bounded
   training range; do not combine those window styles.
-- `async_mode=true` submits trainable methods to the Web API's persistent task
-  runtime. A pending or already-running submission returns HTTP 202 with a
-  `task_id` instead of waiting for the fit. A duplicate in-flight identity
-  is `202` with `status=running`.
+- `async_mode=true` trains the model in the background and answers at once with
+  HTTP 202 and a `task_id`. The tool `forecast_task_wait` then returns the
+  forecast as `forecast_answer`. If the same model is being trained already,
+  you get the task of the earlier request.
 - `model_id` reuses a compatible stored artifact instead of training a new
   one. Use `detail=full` when you need model and runtime diagnostics.
 

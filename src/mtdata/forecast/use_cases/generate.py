@@ -200,7 +200,35 @@ def run_forecast_generate(  # noqa: C901
             parameter_error.setdefault("details", {}).update({"library": lib or "native", "method": str(resolved_method)})
             return _finish(parameter_error, resolved_method=str(resolved_method))
 
-        out = forecast_impl(
+        def shape(out: Any) -> Any:
+            """Give an answer of the engine the form that the request asks for."""
+            if not isinstance(out, dict) or out.get("task_id"):
+                return out
+            out = _attach_invalid_method_guidance(out)
+            if "success" not in out and infer_result_success(out):
+                out["success"] = True
+            if proxy_defaulted and not out.get("error"):
+                others = " or ".join(name for name in VOLATILITY_PROXY_VALUES if name != DEFAULT_VOLATILITY_PROXY)
+                default_warning = (
+                    f"quantity=volatility defaulted proxy={DEFAULT_VOLATILITY_PROXY}; set proxy "
+                    f"explicitly to use {others}."
+                )
+                warnings_out = out.get("warnings") if isinstance(out.get("warnings"), list) else []
+                if default_warning not in warnings_out:
+                    warnings_out.append(default_warning)
+                out["warnings"] = warnings_out
+            out = _annotate_price_currency(out, request.symbol)
+            _annotate_forecast_generate_method(
+                out,
+                requested_method=requested_method,
+                resolved_method=str(resolved_method),
+                resolved_library=lib,
+                params=params,
+            )
+            return _apply_forecast_generate_detail(out, request)
+
+        in_background = {"async_mode": True, "shape_answer": shape} if request.async_mode else {}
+        out = shape(forecast_impl(
             symbol=request.symbol,
             timeframe=request.timeframe,
             method=str(resolved_method),
@@ -218,37 +246,10 @@ def run_forecast_generate(  # noqa: C901
             dimred_method=request.dimred_method,
             dimred_params=request.dimred_params,
             target_spec=request.target_spec,
-            async_mode=request.async_mode,
             model_id=request.model_id,
             model_cache=request.model_cache,
-        )
-        if isinstance(out, dict):
-            out = _attach_invalid_method_guidance(out)
-        if isinstance(out, dict) and "success" not in out and infer_result_success(out):
-            out["success"] = True
-        if proxy_defaulted and isinstance(out, dict) and not out.get("error"):
-            warnings_out = out.get("warnings")
-            if not isinstance(warnings_out, list):
-                warnings_out = []
-            others = " or ".join(name for name in VOLATILITY_PROXY_VALUES if name != DEFAULT_VOLATILITY_PROXY)
-            default_warning = (
-                f"quantity=volatility defaulted proxy={DEFAULT_VOLATILITY_PROXY}; set proxy "
-                f"explicitly to use {others}."
-            )
-            if default_warning not in warnings_out:
-                warnings_out.append(default_warning)
-            out["warnings"] = warnings_out
-
-        if isinstance(out, dict):
-            out = _annotate_price_currency(out, request.symbol)
-            _annotate_forecast_generate_method(
-                out,
-                requested_method=requested_method,
-                resolved_method=str(resolved_method),
-                resolved_library=lib,
-                params=params,
-            )
-        out = _apply_forecast_generate_detail(out, request)
+            **in_background,
+        ))
         return _finish(out, resolved_method=str(resolved_method))
     except Exception as exc:
         if log_events:

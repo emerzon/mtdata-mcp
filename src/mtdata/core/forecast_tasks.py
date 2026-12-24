@@ -608,9 +608,10 @@ def _use_of_new_model(model: Any, store_status: str) -> Dict[str, Any]:
 
 
 def _task_status_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "success": True, "detail": detail, **_task_payload(task, detail=detail, runtime=runtime),
-    }
+    payload: Dict[str, Any] = {"success": True, "detail": detail, "status": task.status}
+    if task.forecast:
+        payload["forecast_answer"] = task.forecast
+    payload.update(_task_payload(task, detail=detail, runtime=runtime))
     if task.status == "completed" and task.result is not None:
         payload.update(_use_of_new_model(task.result, payload["model_store_status"]))
     if task.status == "failed" and task.error:

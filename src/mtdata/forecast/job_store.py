@@ -53,11 +53,16 @@ class TrainingJob:
     owner_started: Optional[float] = None
     stage: Optional[str] = None
     result: Optional[TrainedModelHandle] = None
+    forecast: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     pid: Optional[int] = None
     cancel_requested: bool = False
     started_at: Optional[float] = None
     completed_at: Optional[float] = None
+
+
+def _from_numpy(value: Any) -> Any:
+    return value.tolist() if hasattr(value, "tolist") else str(value)
 
 
 def _program_runs(job: TrainingJob) -> bool:
@@ -158,7 +163,7 @@ class JobStore:
                     f"database corruption detected by quick_check: {integrity_result}"
                 )
             known = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
-            for column in ("owner_pid INTEGER", "owner_started REAL"):
+            for column in ("owner_pid INTEGER", "owner_started REAL", "forecast_json TEXT"):
                 if column.split()[0] not in known:
                     try:
                         conn.execute(f"ALTER TABLE jobs ADD COLUMN {column}")
@@ -207,6 +212,9 @@ class JobStore:
         if "result" in columns:
             result = columns.pop("result")
             columns["result_json"] = json.dumps(asdict(result), sort_keys=True, default=str) if result else None
+        if "forecast" in columns:
+            forecast = columns.pop("forecast")
+            columns["forecast_json"] = json.dumps(forecast, default=_from_numpy) if forecast else None
         return columns
 
     @staticmethod
@@ -235,6 +243,7 @@ class JobStore:
                 TrainedModelHandle(**{key: value for key, value in result.items() if key in known})
                 if result.get("model_id") else None
             ),
+            forecast=cls._decode(row["forecast_json"]) or None,
             error=row["error"],
             pid=row["pid"],
             cancel_requested=bool(row["cancel_requested"]),

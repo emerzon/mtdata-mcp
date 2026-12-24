@@ -432,9 +432,9 @@ Configuration (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)):
 - `MTDATA_MODEL_STORE` — root directory for cached models (default `~/.mtdata/models`).
 - `MTDATA_MODEL_TTL_DAYS` — cache idle expiry in days since last use (default `7`); this is not a maximum model age.
 
-`forecast_generate` trains any trainable method in the background when called
-with `async_mode=true`; the response includes a `task_id` to poll with
-`forecast_task_status`. Without it, a forecast uses a stored model if one fits,
+With `async_mode=true`, `forecast_generate` trains the model in the background
+and returns a `task_id` at once. `forecast_task_wait` then returns the forecast
+as `forecast_answer`. Without it, a forecast uses a stored model if one fits,
 and otherwise trains one for itself without storing it, because most trainings
 take less than half a second. `model_cache=reuse` stores what it trains, which
 pays for settings that take seconds. `model_cache=ephemeral` ignores the store,

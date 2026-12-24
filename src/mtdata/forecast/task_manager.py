@@ -20,12 +20,13 @@ import time
 import traceback
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import psutil
 
 from ..bootstrap.env import get_float_env, get_int_env
 from .forecast_registry import ForecastRegistry
+from .interface import TrainedModelHandle
 from .job_store import FINAL_STATUSES, JobStore, TrainingJob
 from .model_store import ModelStore
 from .training import TrainingSpec, store_model
@@ -185,6 +186,14 @@ def _run_worker(spec: TrainingSpec, task_id: str, store_root: str, outbox: Any, 
         outbox.send({"status": "failed", "error": _public_training_error(exc, exception_type=type(exc).__name__)})
 
 
+def _forecast_of(answer: Callable[[TrainedModelHandle], Dict[str, Any]], model: TrainedModelHandle) -> Dict[str, Any]:
+    try:
+        return answer(model)
+    except Exception as exc:  # The model is there all the same.
+        logger.exception("The forecast with the new model %s failed", model.model_id)
+        return {"success": False, "error": _public_training_error(exc, exception_type=type(exc).__name__)}
+
+
 class TaskManager:
     """Submits, watches and stops the trainings of this program."""
 
@@ -221,8 +230,13 @@ class TaskManager:
     # The trainings of this program
     # ------------------------------------------------------------------
 
-    def submit(self, spec: TrainingSpec) -> tuple[str, bool]:
-        """Start a training, or return the job that already trains the same model."""
+    def submit(
+        self, spec: TrainingSpec, answer: Optional[Callable[[TrainedModelHandle], Dict[str, Any]]] = None
+    ) -> tuple[str, bool]:
+        """Start a training, or return the job that already trains the same model.
+
+        A new job also keeps what ``answer`` makes of the trained model.
+        """
         if self._closing:
             raise RuntimeError("This program is closing and starts no more trainings.")
         job = TrainingJob(
@@ -246,18 +260,23 @@ class TaskManager:
                     raise
         if running is not None:
             return running.task_id, False
-        watcher = threading.Thread(target=self._run_job, args=(job.task_id, spec), name=f"training-{job.task_id}", daemon=True)
+        watcher = threading.Thread(target=self._run_job, args=(job.task_id, spec, answer), name=f"training-{job.task_id}", daemon=True)
         self._watchers[job.task_id] = watcher
         watcher.start()
         return job.task_id, True
 
-    def _run_job(self, task_id: str, spec: TrainingSpec) -> None:
+    def _run_job(
+        self, task_id: str, spec: TrainingSpec, answer: Optional[Callable[[TrainedModelHandle], Dict[str, Any]]]
+    ) -> None:
         category = str(ForecastRegistry.get(spec.method).training_category)
         with self._slots["heavy" if category == "heavy" else "light"]:
             try:
                 # Somebody may have cancelled the job while it was waiting.
                 if self._jobs.change(task_id, only_if="pending", status="running", stage="starting", started_at=time.time()):
-                    self._jobs.change(task_id, **self._watch_worker(task_id, spec, category), completed_at=time.time())
+                    outcome = self._watch_worker(task_id, spec, category)
+                    if outcome["status"] == "completed" and answer is not None:
+                        outcome["forecast"] = _forecast_of(answer, outcome["result"])
+                    self._jobs.change(task_id, **outcome, completed_at=time.time())
             except Exception as exc:
                 logger.exception("event=forecast_training_failed task_id=%s method=%s", task_id, spec.method)
                 error = _public_training_error(exc, exception_type=type(exc).__name__)

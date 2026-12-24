@@ -945,28 +945,25 @@ def _forecast_with_stored_model(
     return result, new_bars
 
 
-def _submit_async_training(forecaster: "ForecastMethod", spec: TrainingSpec) -> Dict[str, Any]:
-    """Submit a background training task. Returns an async response dict."""
+def _submit_async_training(
+    spec: TrainingSpec, answer: Callable[["TrainedModelHandle"], Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Train in the background. ``answer`` makes the forecast for the same bars when the model is there."""
     from .task_manager import get_task_manager
 
-    task_id, is_new = get_task_manager().submit(spec)
-
-    category = getattr(forecaster, "training_category", "unknown")
-    duration_hint = {
-        "heavy": "1-10 minutes (GPU training)",
-        "moderate": "10-60 seconds",
-        "fast": "1-10 seconds",
-    }.get(category, "varies")
-
+    manager = get_task_manager()
+    task_id, is_new = manager.submit(spec, answer)
     return {
-        "status": "pending" if is_new else "running",
+        "success": True,
+        "status": manager.get_status(task_id).status,
         "task_id": task_id,
         "method": spec.method,
         "data_scope": spec.data_scope,
-        "estimated_duration": duration_hint,
         "next_step": (
-            f"Poll forecast_task_status(task_id='{task_id}') for progress. "
-            f"Once complete, call forecast_generate again — the trained model will be used automatically."
+            f"forecast_task_wait(task_id='{task_id}') returns the forecast as soon as the model is trained."
+            if is_new else
+            "This model is being trained already, for an earlier request. Call forecast_generate again when "
+            f"forecast_task_wait(task_id='{task_id}') says that the training has finished."
         ),
     }
 
@@ -999,7 +996,9 @@ def _run_registered_forecast_method(
     async_mode: bool = False,
     model_id: Optional[str] = None,
     model_cache: ModelCacheLiteral = "use_existing",
+    complete: Callable[..., Dict[str, Any]] = dict,
 ) -> Tuple[np.ndarray, Optional[np.ndarray], Dict[str, Any]]:
+    """Forecast with a method. In the background, ``complete`` turns the forecast into the answer of the job."""
     forecaster = ForecastRegistry.get(method_l)
     method_params = dict(params)
     declared_params = getattr(forecaster, "PARAMS", ())
@@ -1144,7 +1143,15 @@ def _run_registered_forecast_method(
                 logger.debug("%s", exc)
 
         if async_mode:
-            raise _AsyncTrainingStarted(_submit_async_training(forecaster, spec))
+            def answer_of_job(model: "TrainedModelHandle") -> Dict[str, Any]:
+                from .model_store import model_store
+
+                res = predict(forecaster.deserialize_artifact(model_store.load_bytes(model.model_id)))
+                if not storable:
+                    model_store.delete(model.model_id)
+                return complete(*answer(res, model))
+
+            raise _AsyncTrainingStarted(_submit_async_training(spec, answer_of_job))
 
         trained = forecaster.train(
             target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe),
@@ -1662,13 +1669,14 @@ def forecast_engine(  # noqa: C901
     async_mode: bool = False,
     model_id: Optional[str] = None,
     model_cache: ModelCacheLiteral = "use_existing",
+    shape_answer: Callable[[Dict[str, Any]], Dict[str, Any]] = dict,
 ) -> Dict[str, Any]:
     """Core forecast engine implementation.
 
     This is the main orchestration function that coordinates all forecasting operations.
+    With ``async_mode``, the background job keeps the answer after ``shape_answer`` has given it its form.
     """
     try:
-        ci_values = None
         try:
             horizon, lookback = _forecast_window(horizon, lookback)
             target_lag(target_spec)
@@ -1882,10 +1890,165 @@ def forecast_engine(  # noqa: C901
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
         own_range = custom_target or _has_own_range(method_l, p)
 
-        # Call engine
-        metadata: Dict[str, Any] = {}
+        def complete(  # noqa: C901
+            forecast_values: Any, ci_values: Any, metadata: Dict[str, Any]
+        ) -> Dict[str, Any]:
+            """Check what the method returned, and make the answer of it."""
+            if forecast_values is None:
+                return {"error": f"Method '{method}' returned no forecast values"}
+
+            forecast_values = finite_forecast_array(forecast_values, (horizon,))
+            if forecast_values is None:
+                return {
+                    "error": f"Method '{method}' must return exactly {horizon} finite forecast values.",
+                    "error_code": "invalid_forecast_path",
+                }
+            ci_values = forecast_interval_paths(ci_values, forecast_values) if own_range else None
+            if target_info.get("quantity") == "volume":
+                # Models know nothing about units, but there is no negative volume.
+                forecast_values = np.maximum(forecast_values, 0.0)
+                ci_values = None if ci_values is None else np.maximum(ci_values, 0.0)
+            metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
+            if isinstance(features, dict) and features:
+                _, attestation_error = validated_feature_usage(
+                    metadata,
+                    horizon=horizon,
+                )
+                if attestation_error is not None:
+                    return {
+                        "error": (
+                            "Feature consumption could not be verified: "
+                            f"{attestation_error}."
+                        ),
+                        "error_code": _FEATURE_ATTESTATION_ERROR_CODE,
+                        "method": method_l,
+                        "remediation": (
+                            "Use a feature-capable method whose runtime adapter emits "
+                            "complete feature-consumption diagnostics."
+                        ),
+                    }
+
+            returns = forecast_values if quantity_l == "return" and not custom_target else None
+            prices = price_bounds = None
+            if not custom_target:
+                closes = _traded_closes(df, base_col)
+                with np.errstate(over="ignore"):
+                    prices = forecast_values if returns is None else closes[-1] * np.exp(np.cumsum(returns))
+                prices = finite_forecast_array(prices, (horizon,))
+                if prices is None or np.any(prices <= 0):
+                    return {
+                        "error": f"Method '{method}' did not return a possible price for every bar.",
+                        "error_code": "invalid_forecast_path",
+                    }
+            range_source = "method"
+            if ci_values is not None and returns is not None:
+                price_bounds = _price_bounds_from_returns(returns, ci_values, prices)
+            elif ci_values is None and ci_alpha is not None and not custom_target:
+                range_source = "recent_volatility"
+                ci_values, price_bounds = _range_from_volatility(
+                    closes, df["time"].to_numpy(dtype=float), prices, returns, int(tf_secs), ci_alpha, metadata,
+                )
+
+            # Format and return output
+            denoise_used = dn_spec_used is not None
+            historical_cutoff_epoch = (
+                bar_close_epoch(last_epoch, timeframe)
+                if start is not None or end is not None
+                else None
+            )
+            bar_state_reference_epoch = _forecast_bar_state_reference_epoch(
+                as_of,
+                timeframe=timeframe,
+                historical_cutoff_epoch=historical_cutoff_epoch,
+            )
+            result = _format_forecast_output(
+                forecast_values,
+                last_epoch,
+                tf_secs,
+                horizon,
+                base_col,
+                df,
+                ci_alpha,
+                ci_values,
+                method,
+                quantity_l,
+                denoise_used,
+                metadata,
+                digits=digits,
+                forecast_return_values=returns,
+                reconstructed_prices=None if returns is None else prices,
+                reconstructed_price_ci=price_bounds,
+                symbol=symbol,
+                timeframe=timeframe,
+                target_info=target_info,
+                last_target_value=(
+                    float(target_series.iloc[-1]) if len(target_series) else None
+                ),
+                now_epoch=bar_state_reference_epoch,
+            )
+            if result.get("ci_status") == "available":
+                result["interval_method"] = range_source
+            result["symbol"] = symbol
+            if symbol_requested:
+                result["symbol_requested"] = symbol_requested
+            if as_of is not None:
+                result["bar_state_reference"] = "as_of"
+                result["bar_state_reference_time"] = str(as_of)
+            elif historical_cutoff_epoch is not None:
+                result["bar_state_reference"] = "historical_cutoff"
+                result["bar_state_reference_time"] = _format_time_minimal(
+                    bar_state_reference_epoch
+                )
+            else:
+                result["bar_state_reference"] = "retrieval_time"
+                result["bar_state_reference_time"] = _format_time_minimal(
+                    bar_state_reference_epoch
+                )
+            result.update(
+                {
+                    key: value
+                    for key, value in sample_quality.items()
+                    if key != "warning"
+                }
+            )
+            if sample_warning := sample_quality.get("warning"):
+                result["warnings"] = [
+                    *(result.get("warnings") or []), {"code": "history_too_short", "message": sample_warning},
+                ]
+            if broker_time_check_result and broker_time_check_result.get("status") == "misaligned":
+                warning_text = str(broker_time_check_result.get("warning") or "").strip()
+                if warning_text:
+                    warnings = result.get("warnings")
+                    if not isinstance(warnings, list):
+                        warnings = []
+                    if warning_text not in warnings:
+                        warnings.append(warning_text)
+                    if warnings:
+                        result["warnings"] = warnings
+            data_warnings = [*history_warnings, *denoise_warnings]
+            if data_warnings:
+                warnings = result.get("warnings")
+                if not isinstance(warnings, list):
+                    warnings = []
+                for warning_text in data_warnings:
+                    warning_value = str(warning_text)
+                    if warning_value not in warnings:
+                        warnings.append(warning_value)
+                if warnings:
+                    result["warnings"] = warnings
+            if as_of is None and start is None and end is None:
+                result.update(
+                    _last_price_freshness_fields(
+                        last_epoch=last_epoch,
+                        tf_secs=int(tf_secs),
+                        symbol=symbol,
+                    )
+                )
+            attach_denoise_causality_disclosure(result, dn_spec_used)
+            return result
+
         try:
-            forecast_values, ci_values, metadata = _run_registered_forecast_method(
+            forecast = _run_registered_forecast_method(
                 method_l=method_l,
                 method=method,
                 df=df,
@@ -1912,6 +2075,7 @@ def forecast_engine(  # noqa: C901
                 async_mode=async_mode,
                 model_id=model_id,
                 model_cache=model_cache,
+                complete=lambda *forecast: shape_answer(complete(*forecast)),
             )
         except _AsyncTrainingStarted as at:
             return at.response
@@ -1923,159 +2087,7 @@ def forecast_engine(  # noqa: C901
             return {"error": f"Forecast method '{method}' failed: {str(e)}"}
         except Exception as e:
             return {"error": f"Forecast method '{method}' failed: {str(e)}"}
-
-        if forecast_values is None:
-            return {"error": f"Method '{method}' returned no forecast values"}
-
-        forecast_values = finite_forecast_array(forecast_values, (horizon,))
-        if forecast_values is None:
-            return {
-                "error": f"Method '{method}' must return exactly {horizon} finite forecast values.",
-                "error_code": "invalid_forecast_path",
-            }
-        ci_values = forecast_interval_paths(ci_values, forecast_values) if own_range else None
-        if target_info.get("quantity") == "volume":
-            # Models know nothing about units, but there is no negative volume.
-            forecast_values = np.maximum(forecast_values, 0.0)
-            ci_values = None if ci_values is None else np.maximum(ci_values, 0.0)
-        metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
-        if isinstance(features, dict) and features:
-            _, attestation_error = validated_feature_usage(
-                metadata,
-                horizon=horizon,
-            )
-            if attestation_error is not None:
-                return {
-                    "error": (
-                        "Feature consumption could not be verified: "
-                        f"{attestation_error}."
-                    ),
-                    "error_code": _FEATURE_ATTESTATION_ERROR_CODE,
-                    "method": method_l,
-                    "remediation": (
-                        "Use a feature-capable method whose runtime adapter emits "
-                        "complete feature-consumption diagnostics."
-                    ),
-                }
-
-        returns = forecast_values if quantity_l == "return" and not custom_target else None
-        prices = price_bounds = None
-        if not custom_target:
-            closes = _traded_closes(df, base_col)
-            with np.errstate(over="ignore"):
-                prices = forecast_values if returns is None else closes[-1] * np.exp(np.cumsum(returns))
-            prices = finite_forecast_array(prices, (horizon,))
-            if prices is None or np.any(prices <= 0):
-                return {
-                    "error": f"Method '{method}' did not return a possible price for every bar.",
-                    "error_code": "invalid_forecast_path",
-                }
-        range_source = "method"
-        if ci_values is not None and returns is not None:
-            price_bounds = _price_bounds_from_returns(returns, ci_values, prices)
-        elif ci_values is None and ci_alpha is not None and not custom_target:
-            range_source = "recent_volatility"
-            ci_values, price_bounds = _range_from_volatility(
-                closes, df["time"].to_numpy(dtype=float), prices, returns, int(tf_secs), ci_alpha, metadata,
-            )
-
-        # Format and return output
-        denoise_used = dn_spec_used is not None
-        historical_cutoff_epoch = (
-            bar_close_epoch(last_epoch, timeframe)
-            if start is not None or end is not None
-            else None
-        )
-        bar_state_reference_epoch = _forecast_bar_state_reference_epoch(
-            as_of,
-            timeframe=timeframe,
-            historical_cutoff_epoch=historical_cutoff_epoch,
-        )
-        result = _format_forecast_output(
-            forecast_values,
-            last_epoch,
-            tf_secs,
-            horizon,
-            base_col,
-            df,
-            ci_alpha,
-            ci_values,
-            method,
-            quantity_l,
-            denoise_used,
-            metadata,
-            digits=digits,
-            forecast_return_values=returns,
-            reconstructed_prices=None if returns is None else prices,
-            reconstructed_price_ci=price_bounds,
-            symbol=symbol,
-            timeframe=timeframe,
-            target_info=target_info,
-            last_target_value=(
-                float(target_series.iloc[-1]) if len(target_series) else None
-            ),
-            now_epoch=bar_state_reference_epoch,
-        )
-        if result.get("ci_status") == "available":
-            result["interval_method"] = range_source
-        result["symbol"] = symbol
-        if symbol_requested:
-            result["symbol_requested"] = symbol_requested
-        if as_of is not None:
-            result["bar_state_reference"] = "as_of"
-            result["bar_state_reference_time"] = str(as_of)
-        elif historical_cutoff_epoch is not None:
-            result["bar_state_reference"] = "historical_cutoff"
-            result["bar_state_reference_time"] = _format_time_minimal(
-                bar_state_reference_epoch
-            )
-        else:
-            result["bar_state_reference"] = "retrieval_time"
-            result["bar_state_reference_time"] = _format_time_minimal(
-                bar_state_reference_epoch
-            )
-        result.update(
-            {
-                key: value
-                for key, value in sample_quality.items()
-                if key != "warning"
-            }
-        )
-        if sample_warning := sample_quality.get("warning"):
-            result["warnings"] = [
-                *(result.get("warnings") or []), {"code": "history_too_short", "message": sample_warning},
-            ]
-        if broker_time_check_result and broker_time_check_result.get("status") == "misaligned":
-            warning_text = str(broker_time_check_result.get("warning") or "").strip()
-            if warning_text:
-                warnings = result.get("warnings")
-                if not isinstance(warnings, list):
-                    warnings = []
-                if warning_text not in warnings:
-                    warnings.append(warning_text)
-                if warnings:
-                    result["warnings"] = warnings
-        data_warnings = [*history_warnings, *denoise_warnings]
-        if data_warnings:
-            warnings = result.get("warnings")
-            if not isinstance(warnings, list):
-                warnings = []
-            for warning_text in data_warnings:
-                warning_value = str(warning_text)
-                if warning_value not in warnings:
-                    warnings.append(warning_value)
-            if warnings:
-                result["warnings"] = warnings
-        if as_of is None and start is None and end is None:
-            result.update(
-                _last_price_freshness_fields(
-                    last_epoch=last_epoch,
-                    tf_secs=int(tf_secs),
-                    symbol=symbol,
-                )
-            )
-        attach_denoise_causality_disclosure(result, dn_spec_used)
-        return result
+        return complete(*forecast)
 
     except StoredModelError:
         raise

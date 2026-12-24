@@ -1,5 +1,5 @@
 import os
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Callable, Dict, Literal, Optional
 
 # Adopt upcoming StatsForecast DataFrame format to avoid repeated warnings
 os.environ.setdefault("NIXTLA_ID_AS_COL", "1")
@@ -37,6 +37,7 @@ def execute_forecast(
     async_mode: bool = False,
     model_id: Optional[str] = None,
     model_cache: ModelCacheLiteral = "use_existing",
+    shape_answer: Callable[[Dict[str, Any]], Dict[str, Any]] = dict,
 ) -> Dict[str, Any]:
     """Internal forecast entrypoint that raises ForecastError on failure."""
     try:
@@ -117,6 +118,7 @@ def execute_forecast(
             async_mode=async_mode,
             model_id=model_id,
             model_cache=model_cache,
+            shape_answer=shape_answer,
         )
         return raise_if_error_result(result)
     except ForecastError:

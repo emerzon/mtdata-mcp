@@ -11,7 +11,7 @@ import pytest
 ])
 def test_training_uses_the_requested_part_of_the_history(tools, market, monkeypatch, manager, window):
     sent = []
-    monkeypatch.setattr(manager, "_run_job", lambda task_id, spec: sent.append(spec))
+    monkeypatch.setattr(manager, "_run_job", lambda task_id, spec, answer: sent.append(spec))
     asked = {key: value for key, value in window.items() if key != "mode"}
     answer = tools.train(method="made_up", **asked)
     manager.shutdown()

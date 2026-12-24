@@ -331,8 +331,8 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     async_mode: bool = Field(
         False,
         description=(
-            "When True, trainable methods submit a background training task and "
-            "return a task_id. Non-trainable inference methods reject this flag."
+            "Train the model in the background and return a task_id at once. forecast_task_wait then returns "
+            "the forecast. Only for methods that train a model."
         ),
     )
     model_id: Optional[str] = Field(
