@@ -1057,7 +1057,8 @@ def _rewrite_news_provider_error(
             out["provider_operation"] = provider_operation
         out["operation"] = "news"
         out["view"] = view
-        if out.get("error_code") == "finviz_unsupported_symbol":
+        # For a share listed abroad, the answer already says which symbol to pass.
+        if out.get("error_code") == "finviz_unsupported_symbol" and "suffix" not in out.get("details", {}):
             out["remediation"] = (
                 "view='ticker' is a raw Finviz US-equity page. Use "
                 "view='unified' for broker, FX, and crypto symbols."

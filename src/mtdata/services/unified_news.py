@@ -1872,11 +1872,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                 self._record_endpoint_exception("related_news", exc)
                 continue
             if not result.get("success"):
-                error_text = _safe_text(result.get("error")).lower()
-                if (
-                    "symbol not found" in error_text
-                    or "not a finviz-supported symbol" in error_text
-                ):
+                if result.get("error_code") == "finviz_symbol_not_found":
                     unavailable_candidates += 1
                     if "related_news" in self.endpoint_errors:
                         continue

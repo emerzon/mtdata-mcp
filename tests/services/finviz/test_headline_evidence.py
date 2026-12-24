@@ -29,6 +29,7 @@ def basis(site):
         ("OPEN", "Opendoor Technologies Inc", "Stocks open higher"),
         ("AAPL", "Apple Inc", "Alphabet cloud margins expand"),
         ("CAT", "Caterpillar Inc", "$CATX jumps after trial data"),
+        ("TGT", "Target Corp", "Three stocks that hit their target"),
     ],
 )
 def test_an_ordinary_word_is_no_evidence(basis, ticker, company, title):
@@ -41,6 +42,9 @@ def test_an_ordinary_word_is_no_evidence(basis, ticker, company, title):
         ("NOW", "ServiceNow Inc", "ServiceNow raises guidance", "headline_company_name"),
         ("NOW", "ServiceNow, Inc.", "Why ServiceNow&#39;s shares fell", "headline_company_name"),
         ("AAPL", "Apple Inc", "APPLE SHARES FALL", "headline_company_name"),
+        ("NVDA", "NVIDIA Corp", "Nvidia buybacks set a record", "headline_company_name"),
+        ("GME", "Gamestop Corp", "Why GameStop jumped", "headline_company_name"),
+        ("EBAY", "eBay Inc", "EBAY TO CUT JOBS", "headline_company_name"),
         ("ALL", "Allstate Corp (The)", "Allstate Declares Dividend", "headline_company_name"),
         ("NOW", "ServiceNow Inc", "Is $NOW a buy?", "headline_symbol_token"),
         ("NOW", "ServiceNow Inc", "Software names to watch (NYSE: NOW)", "headline_symbol_token"),

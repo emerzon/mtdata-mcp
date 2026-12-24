@@ -77,6 +77,7 @@ def test_a_share_listed_abroad_is_not_answered_with_a_us_company(site, tool, arg
     assert result["success"] is False
     assert result["error_code"] == "finviz_unsupported_symbol"
     assert "is listed outside the US" in result["error"] and "US listings only" in result["error"]
+    assert result["remediation"].startswith("If the company also has a US listing, pass that ticker")
     assert site.requests == []
 
 

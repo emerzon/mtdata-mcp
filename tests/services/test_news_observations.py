@@ -146,7 +146,7 @@ def test_failed_alias_lookup_is_not_evidence_of_an_unknown_symbol(monkeypatch):
     def fetch(candidate, **kw):
         if candidate == "BRK-B":
             raise TimeoutError("timeout")
-        return {"success": False, "error": "symbol not found"}
+        return {"success": False, "error": "no page", "error_code": "finviz_symbol_not_found"}
 
     monkeypatch.setattr(svc, "get_stock_news", fetch)
     context = svc.InstrumentContext("BRK.B", "equity", "BRK", None, (), ())

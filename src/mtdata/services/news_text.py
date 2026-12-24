@@ -88,11 +88,12 @@ def headline_evidence(title: str, *, ticker: str, company: str) -> Optional[str]
     """Say what in a headline names a company: "company_name", "symbol_token", or None.
 
     Many tickers are ordinary words, such as NOW, IT or ALL. So a ticker counts only in capitals. One of up to three
-    letters, or one in a headline that is all in capitals, needs a form such as $NOW, (NOW) or NYSE: NOW.
+    letters, or one in a headline that is all in capitals, needs a form such as $NOW, (NOW) or NYSE: NOW. Of the name only
+    the first letter must be a capital: headlines write Nvidia, Finviz writes NVIDIA.
     """
     name = _name_without_legal_form(company)
-    name = name.upper() if title.isupper() else name
-    if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title):
+    first, rest = re.escape(name[:1] + name[:1].upper()), re.escape(name[1:])
+    if name and re.search(rf"(?<!\w)[{first}](?i:{rest})(?!\w)", title):
         return "company_name"
     symbol = re.escape(ticker).replace(r"\-", "[-.]")
     marked = rf"(?:\$|\(|\b[A-Z]{{2,}}:\s?){symbol}(?!\w)"

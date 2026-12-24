@@ -343,7 +343,8 @@ def test_fetch_unified_news_rejects_unknown_equity_symbol(monkeypatch) -> None:
         svc,
         "get_stock_news",
         lambda symbol, limit=20, page=1: {
-            "error": "Symbol not found. Please check the ticker symbol and try again."
+            "error": f"Symbol not found: Finviz has no page for {symbol}.",
+            "error_code": "finviz_symbol_not_found",
         },
     )
     monkeypatch.setattr(
