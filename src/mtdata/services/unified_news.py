@@ -91,9 +91,12 @@ def _article_url(link: Optional[str], provider: str) -> Optional[str]:
     return url if link and parts.scheme in {"http", "https"} and parts.netloc else None
 
 
+_UNRATED_KINDS = {"economic_event", "market_snapshot"}
+
+
 @dataclass
 class NewsItem:
-    """Normalized cross-source news representation."""
+    """A headline, a release of the calendar (economic_event) or a price row (market_snapshot)."""
 
     title: str
     provider: str
@@ -108,53 +111,39 @@ class NewsItem:
     summary: Optional[str] = None
     category: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
-    relevance_score: float = 0.0  # uncalibrated lexical rank, not a probability
-    importance_score: float = 0.0
+    relevance_score: float = 0.0  # what the words of the title say, not a probability
+    importance_score: int = 0  # from headline_importance
 
     def __post_init__(self) -> None:
-        if (
-            self.kind == "economic_event"
-            and self.scheduled_at is None
-            and self.published_at is not None
-        ):
-            self.scheduled_at = self.published_at
-            self.published_at = None
         self.url = _article_url(self.url, self.provider)
 
     def to_dict(self) -> Dict[str, Any]:
-        payload: Dict[str, Any] = {
+        """Return the row as an answer has it, without empty fields. Only headlines are rated."""
+        when = self.scheduled_at
+        if when is not None:
+            # A day without a time is kept as midnight UTC.
+            when = when.date().isoformat() if self.timestamp_precision == "date_only" else when.isoformat()
+        rated = self.kind not in _UNRATED_KINDS
+        row = {
             "title": self.title,
             "provider": self.provider,
             "source": self.source,
             "kind": self.kind,
-            "relevance_score": round(float(self.relevance_score), 4),
-            "importance_score": round(float(self.importance_score), 4),
+            "relevance_score": round(self.relevance_score, 4) if rated else None,
+            "importance_score": self.importance_score if rated else None,
+            "url": self.url,
+            "summary": self.summary,
+            "category": self.category,
+            "published_at": self.published_at.isoformat() if self.published_at else None,
+            "publication_date": self.publication_date,
+            "timestamp_precision": self.timestamp_precision,
+            "source_timezone": self.source_timezone,
+            "scheduled_at": when,
+            "impact": self.metadata.get("impact"),
+            "reference_date": self.metadata.get("reference_date"),
         }
-        payload |= {key: value for key in ("url", "summary", "category") if (value := getattr(self, key))}
-        if self.published_at is not None:
-            payload["published_at"] = self.published_at.isoformat()
-        if self.publication_date is not None:
-            payload["publication_date"] = self.publication_date
-        if self.timestamp_precision is not None:
-            payload["timestamp_precision"] = self.timestamp_precision
-        if self.source_timezone is not None:
-            payload["source_timezone"] = self.source_timezone
-        if self.scheduled_at is not None:
-            if self.timestamp_precision == "date_only":
-                payload["scheduled_at"] = (
-                    self.scheduled_at.astimezone(timezone.utc).date().isoformat()
-                )
-            else:
-                payload["scheduled_at"] = self.scheduled_at.isoformat()
-        reference_date = self.metadata.get("reference_date") if self.metadata else None
-        if isinstance(reference_date, str) and reference_date.strip():
-            payload["reference_date"] = reference_date.strip()
-        if self.metadata:
-            payload["metadata"] = self.metadata
-            impact = self.metadata.get("impact")
-            if self.kind == "economic_event" and impact not in (None, ""):
-                payload["impact"] = impact
-        return payload
+        row["metadata"] = {key: value for key, value in self.metadata.items() if key not in row}
+        return {key: value for key, value in row.items() if value not in (None, "", {})}
 
 
 class NewsSymbolUnavailableError(ValueError):
@@ -704,7 +693,6 @@ class FinvizNewsSource:
                 metadata={
                     "ticker": row["Ticker"],
                     "market": market,
-                    "source_type": "quote_snapshot",
                     "snapshot_time_inferred": True,
                     **{changes[column]: percent for column, percent in known.items()},
                     "units": {changes[column]: "percent (1.0 = 1%)" for column in known},
@@ -732,18 +720,15 @@ class FinvizNewsSource:
         shown = ["actual", "forecast", "previous", "category"] + ([] if reference_date else ["reference"])
         values = {key: _safe_text(row.get(key)) for key in shown}
         summary = [f"{key.title()}: {value}" for key, value in values.items() if value and value != event]
-        metadata: Dict[str, Any] = {
+        metadata = {
             "event_for": currency,
-            "raw_event_for": ticker or None,
+            "raw_event_for": ticker,
             "impact": impact,
-            "provider_timezone": FINVIZ_CALENDAR_TIMEZONE,
+            "reference_date": reference_date,
+            "reference": None if reference_date else row.get("reference"),
+            "calendar_id": row.get("calendarId"),
         }
-        if reference_date:
-            metadata["reference_date"] = reference_date
-        elif row.get("reference"):
-            metadata["reference"] = row["reference"]
-        if row.get("calendarId") is not None:
-            metadata["calendar_id"] = row["calendarId"]
+        metadata = {key: value for key, value in metadata.items() if value not in (None, "")}
         if day is not None:
             metadata["has_actual"] = _safe_text(row.get("actual")).lower() not in {"", "-", "n/a", "none", "null"}
         return NewsItem(
@@ -966,9 +951,7 @@ def _sort_into_buckets(
     """
     upcoming, recent = _split_calendar_events(items, context, now)
     prices = [item for item in items if item.kind == "market_snapshot"]
-    headlines = _rate_and_merge(
-        [item for item in items if item.kind not in {"economic_event", "market_snapshot"}], context
-    )
+    headlines = _rate_and_merge([item for item in items if item.kind not in _UNRATED_KINDS], context)
     headlines.sort(key=lambda item: _points(item, now), reverse=True)
     related = [item for item in headlines if item.relevance_score > 0]
     related.sort(key=_is_only_listed)  # behind those that name the instrument

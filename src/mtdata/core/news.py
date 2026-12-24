@@ -98,7 +98,8 @@ def _normalize_news_item_timestamps(value: Any) -> Any:
     out = dict(value)
     if str(out.get("kind") or "").strip().lower() == "economic_event":
         scheduled_at = out.get("scheduled_at") or out.get("published_at")
-        out.pop("published_at", None)
+        for key in ("published_at", "timestamp_precision"):
+            out.pop(key, None)
         if scheduled_at not in (None, ""):
             if _news_event_is_date_only(value):
                 out["scheduled_at"] = str(scheduled_at).strip()[:10]

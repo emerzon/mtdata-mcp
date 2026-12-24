@@ -142,3 +142,7 @@ def test_an_answer_says_nothing_twice_and_has_no_empty_fields(feed):
     assert "matching" not in full  # there is no language model
     for row in full["related_news"] + full["upcoming_events"]:
         assert None not in row.values() and "priority" not in row
+        assert not {*row} & {*row["metadata"]}
+        # Releases are not rated. Zero would look as if they did not matter.
+        assert ("importance_score" in row) == ("relevance_score" in row) == (row["kind"] == "headline")
+    assert not {"timestamp_precision", "event_time_precision"} & {*full["upcoming_events"][0]}
