@@ -206,21 +206,18 @@ _REPORT_FORECAST_FIELDS = (
     "upper_price",
     "trend",
     "forecast_vs_last_price",
-    "uncertainty",
     "ci_status",
     "ci_available",
     "interval_usage",
     "calibration_complete",
     "calibration_sufficient",
-    "signal_status",
-    "forecast_status",
+    "interval_method",
     "history_policy_ok",
     "history_policy_reason",
     "denoise_live_safe",
     "denoise_usage",
     "truncated",
     "ci_alpha",
-    "forecast_mode",
     "quantity",
     "quantity_note",
     "timezone",
@@ -240,8 +237,6 @@ _REPORT_FORECAST_FIELDS = (
     "market_status_reason",
     "last_price",
     "last_price_source",
-    "path_flat",
-    "path_range",
     "volatility_per_bar",
     "volatility_annualized",
     "volatility_horizon",
@@ -306,7 +301,7 @@ def has_native_report_interval(payload: Any, horizon: int) -> bool:
     """Recognize complete price bands in both row and parallel-array output."""
     if not isinstance(payload, dict) or not report_intervals_available(payload):
         return False
-    if payload.get("quantity") not in (None, "price") or payload.get("forecast_mode") == "point_only":
+    if payload.get("quantity") not in (None, "price"):
         return False
     points = forecast_price_path(payload, horizon=horizon)
     try:
@@ -358,8 +353,7 @@ def adapt_forecast_payload_for_report(payload: Dict[str, Any]) -> Dict[str, Any]
                 {k: v for k, v in row.items() if k not in ("lower_price", "upper_price", "lower", "upper")}
                 if isinstance(row, dict) else row for row in out["forecast"]
             ]
-        out.update(ci_status="unavailable", ci_available=False, forecast_mode="point_only")
-        out["uncertainty"] = {"status": "unavailable", "mode": "point_only", "reason_code": "invalid_bounds"}
+        out.update(ci_status="unavailable", ci_available=False)
         out.pop("forecast_vs_last_price", None)
     return out
 

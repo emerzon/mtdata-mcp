@@ -1936,6 +1936,8 @@ def _format_forecast_output(
     if (
         uses_standard_weekend_projection(symbol, tf_secs)
         and not session_projection
+        # Weekly and monthly bars open on days without trading.
+        and not calendar_timeframe
         and forecast_times
     ):
         market_status = [_forex_forecast_market_status(epoch) for epoch in future_epochs]

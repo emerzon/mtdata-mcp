@@ -14,24 +14,6 @@ from ..utils.ohlcv import paired_returns
 logger = logging.getLogger(__name__)
 
 
-def forecast_interval_recovery(target: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Recommend uncertainty recovery without changing the forecast target."""
-    if isinstance(target, dict) and target.get("mode") == "custom":
-        return {
-            "recommended_tool": "forecast_list_methods",
-            "recommended_params": {"supports_ci": True},
-            "calibration_support": "unsupported_custom_target",
-            "remediation": (
-                "Custom-target conformal calibration is unsupported. Use "
-                "forecast_list_methods with supports_ci=true to choose a native "
-                "interval-capable method, keeping the same target_spec and history window."
-            ),
-        }
-    return {
-        "recommended_tool": "forecast_conformal_intervals",
-    }
-
-
 def _custom_target_contract(df: pd.DataFrame, base: str, transform: str) -> Dict[str, Any]:
     price_columns = {"open", "high", "low", "close", "typical", "tp", "hl2", "ohlc4", "ha_close", "haclose"}
     source = df.attrs.get("volume_source") if base == "volume" else base

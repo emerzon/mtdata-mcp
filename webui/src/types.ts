@@ -228,24 +228,22 @@ export type CompactForecastRow = {
 export type ForecastPayload = {
   forecast?: CompactForecastRow[]
   quantity?: 'price' | 'return' | 'volatility'
-  forecast_status?: string
-  signal_status?: string
+  /** Close of the last bar that the forecast learned from. */
+  last_price?: number
+  forecast_vs_last_price?: {
+    direction?: string
+    point_estimate_direction?: string
+    direction_actionable?: boolean
+    direction_suppressed_reason?: string
+    horizon_delta_pct?: number
+  }
   trust_level?: string
   trust_blockers?: string[]
   ci_status?: string
-  forecast_mode?: string
+  /** Chance that a price ends outside the range. */
+  ci_alpha?: number
+  interval_method?: string
   warnings?: OutputWarningLike[]
-  uncertainty?: {
-    status?: string
-    mode?: string
-    reason?: string
-    recommended_tool?: string
-    [key: string]: unknown
-  }
-  data_window?: {
-    last_observation?: string | number
-    forecast_start?: string | number
-  }
   // client-only context
   __anchor?: number
   __kind?: 'full' | 'partial' | 'backtest'

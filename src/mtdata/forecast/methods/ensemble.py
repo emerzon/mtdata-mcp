@@ -174,7 +174,7 @@ class EnsembleMethod(ForecastMethod):
             found["cv_rmse"] = dict(zip(members, rmse.tolist()))
 
         paths = members_forecast()
-        found["weights"] = dict(zip(members, weights.tolist()))
+        found["weights"] = {name: round(weight, 4) for name, weight in zip(members, weights.tolist())}
         if show:
             found["components"] = dict(zip(members, paths.tolist()))
         return ForecastResult(forecast=weights @ paths, params_used=used, metadata=found)

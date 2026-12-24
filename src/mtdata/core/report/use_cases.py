@@ -2361,10 +2361,6 @@ def run_report_generate(  # noqa: C901
                     if len(nums) >= 3 and span <= tol:
                         forecast_line += " (flat)"
                         forecast_summary["flat"] = True
-                        append_diagnostic_warning(
-                            rep,
-                            "Selected forecast appears degenerate (near-constant values across horizon).",
-                        )
                     forecast_summary.update(first=first, last=nums[-1], terminal_value=nums[-1])
                     if any(fc.get(key) is not None for key in (
                         "forecast_price", "forecast_return", "forecast_target", "forecast_volatility",
@@ -2386,15 +2382,8 @@ def run_report_generate(  # noqa: C901
                         ):
                             if direction_context.get(key) is not None:
                                 forecast_summary[key] = direction_context[key]
-                    uncertainty = fc.get("uncertainty")
-                    if isinstance(uncertainty, dict):
-                        uncertainty_summary = {
-                            key: uncertainty[key]
-                            for key in ("status", "mode", "reason_code")
-                            if uncertainty.get(key) is not None
-                        }
-                        if uncertainty_summary:
-                            forecast_summary["uncertainty"] = uncertainty_summary
+                    if fc.get("ci_status") is not None:
+                        forecast_summary["ci_status"] = fc["ci_status"]
                     summ.append(forecast_line)
                     timing_parts: List[str] = []
                     last_obs = _report_time_label(

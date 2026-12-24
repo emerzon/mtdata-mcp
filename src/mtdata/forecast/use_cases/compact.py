@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import math
 from datetime import datetime, timezone
 from decimal import Decimal
-from statistics import median
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
@@ -24,7 +22,6 @@ from mtdata.forecast.observations import (
     scalar_volatility_row,
 )
 from mtdata.forecast.requests import ForecastBarrierProbRequest, ForecastGenerateRequest
-from mtdata.forecast.target_builder import forecast_interval_recovery
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.utils.coercion import coerce_finite_float as _finite_float
@@ -185,119 +182,6 @@ def _forecast_display_bands(
         return None
 
 
-def _forecast_interval_summary(payload: Dict[str, Any]) -> Optional[Dict[str, float]]:
-    if "lower" in payload and "upper" in payload and not any(key.startswith("forecast") for key in payload):
-        low, high = payload["lower"], payload["upper"]
-        if not isinstance(low, list) or not isinstance(high, list) or not low or len(low) != len(high):
-            return None
-        if not matches_forecast_horizon(payload, len(low)):
-            return None
-        return _interval_statistics(low, high)
-    bounds = _forecast_display_bands(payload)
-    if bounds is None:
-        return None
-    return _interval_statistics(*bounds)
-
-
-def _interval_statistics(lower_vals: List[float], upper_vals: List[float]) -> Optional[Dict[str, float]]:
-    lower_vals = [finite_real(value) for value in lower_vals]
-    upper_vals = [finite_real(value) for value in upper_vals]
-    if None in lower_vals or None in upper_vals:
-        return None
-    widths = [hi - lo for lo, hi in zip(lower_vals, upper_vals, strict=True)]
-    if not all(math.isfinite(width) and width >= 0 for width in widths):
-        return None
-    width = median(widths)
-    if not math.isfinite(width):
-        width = median([value / 2 for value in widths]) * 2
-    return {
-        "first_low": lower_vals[0], "first_high": upper_vals[0],
-        "last_low": lower_vals[-1], "last_high": upper_vals[-1], "median_width": width,
-    }
-
-
-def _forecast_compact_ci(
-    payload: Dict[str, Any],
-    *,
-    include_intervals: bool = True,
-) -> Optional[Dict[str, Any]]:
-    ci_status = str(payload.get("ci_status") or "").strip().lower()
-    if ci_status == "not_requested":
-        return {
-            "status": "not_requested",
-            "mode": "point_only",
-            "reason": "ci_alpha was not requested; direction is based on the point estimate only.",
-            **forecast_interval_recovery(payload.get("target")),
-        }
-    if ci_status == "insufficient_calibration":
-        return {
-            "status": "insufficient_calibration",
-            "mode": "point_only",
-            "reason": (
-                "calibration residuals are below the required sample; "
-                "bounds are diagnostic only."
-            ),
-            **forecast_interval_recovery(payload.get("target")),
-        }
-    if ci_status == "incomplete_anchor_coverage":
-        return {
-            "status": "incomplete_anchor_coverage",
-            "mode": "point_only",
-            "reason": (
-                "one or more calibration anchors failed; bounds are diagnostic only."
-            ),
-            **forecast_interval_recovery(payload.get("target")),
-        }
-    if ci_status == "unavailable":
-        out: Dict[str, Any] = {
-            "status": "unavailable",
-            "mode": "point_only",
-            "reason": payload.get("ci_unavailable_reason") or (
-                "requested intervals are unavailable for this method; "
-                "point forecast only."
-            ),
-            **forecast_interval_recovery(payload.get("target")),
-        }
-        if payload.get("ci_alpha") is not None:
-            out["requested_alpha"] = payload.get("ci_alpha")
-        return out
-
-    if ci_status and ci_status != "available":
-        return {"status": ci_status, "mode": "point_only"}
-    bounds = _forecast_display_bands(payload)
-    if bounds is None:
-        if ci_status == "available":
-            return {"status": "unavailable", "mode": "point_only", "reason": "Unverified forecast intervals."}
-        return None
-
-    lower_vals, upper_vals = bounds
-    times = payload.get("forecast_time")
-    bar_states = payload.get("forecast_bar_states")
-    forecasts = _forecast_display_points(payload, str(payload.get("quantity") or "price")) if include_intervals else []
-    intervals: List[Dict[str, Any]] = []
-    for idx, point in enumerate(forecasts):
-        row: Dict[str, Any] = {"forecast": point}
-        if isinstance(times, list) and idx < len(times):
-            row["time"] = times[idx]
-        if isinstance(bar_states, list) and idx < len(bar_states):
-            row["bar_state"] = bar_states[idx]
-        row["low"] = lower_vals[idx]
-        row["high"] = upper_vals[idx]
-        intervals.append(row)
-
-    out = {"status": ci_status or "available", "mode": "interval"}
-    if payload.get("ci_alpha") is not None:
-        out["alpha"] = payload.get("ci_alpha")
-    if payload.get("interval_method") not in (None, ""):
-        out["interval_method"] = payload.get("interval_method")
-    if include_intervals and intervals:
-        out["intervals"] = intervals
-    summary = _interval_statistics(lower_vals, upper_vals)
-    if summary:
-        out["summary"] = summary
-    return out
-
-
 def _verify_forecast_intervals(payload: Dict[str, Any]) -> None:
     """Check raw bands before display precision can conceal an invalid endpoint."""
     status = str(payload.get("ci_status") or "").strip().lower()
@@ -317,7 +201,6 @@ def _verify_forecast_intervals(payload: Dict[str, Any]) -> None:
         payload["ci_status"] = "unavailable"
         payload["ci_available"] = False
         payload["ci_unavailable_reason"] = "Intervals could not be verified for the requested forecast path."
-        payload.pop("uncertainty", None)
     if any(key in payload for key in (*FORECAST_ROW_KEYS, "forecast_price", "forecast_return", "forecast_target", "forecast_volatility")):
         for key in bounds_to_remove:
             payload.pop(key, None)
@@ -346,43 +229,39 @@ def _round_forecast_number(value: Any, *, digits: int) -> Any:
     return round(number, digits) or number
 
 
-def _round_forecast_list(values: Any, *, digits: int) -> Any:
-    if not isinstance(values, list):
-        return values
-    return [_round_forecast_number(value, digits=digits) for value in values]
+# Returns and custom targets have no number of digits of their own.
+_SIGNIFICANT_DIGITS = 8
 
 
 def _round_forecast_generate_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    if (payload.get("target") or {}).get("mode") == "custom":
-        return payload
-    digits = _forecast_price_digits(payload)
-    if digits is None:
-        return payload
+    """Prices with the digits of the symbol, everything else with eight significant ones."""
     out = dict(payload)
-    price_keys = (
-        "forecast_price",
-        "lower_price",
-        "upper_price",
-    )
-    # Generic interval aliases use the forecast target's units. Return and
-    # volatility bounds must not inherit the instrument's price precision.
-    if str(payload.get("quantity") or "price").strip().lower() == "price":
-        price_keys += ("lower", "upper")
-    for key in price_keys:
-        if key in out:
-            out[key] = _round_forecast_list(out.get(key), digits=digits)
-    diagnostic = out.get("diagnostic_bounds")
-    if isinstance(diagnostic, dict):
-        rounded_bounds = dict(diagnostic)
-        for key in ("lower_price", "upper_price"):
-            if key in rounded_bounds:
-                rounded_bounds[key] = _round_forecast_list(
-                    rounded_bounds.get(key), digits=digits
-                )
-        out["diagnostic_bounds"] = rounded_bounds
-    for key in ("last_price", "last_price_close"):
-        if key in out:
-            out[key] = _round_forecast_number(out.get(key), digits=digits)
+    quantity = str(payload.get("quantity") or "price").strip().lower()
+    prices = {"forecast_price", "lower_price", "upper_price", "last_price", "last_price_close"}
+    others = {"forecast_return", "lower_return", "upper_return", "forecast_target", "lower_target", "upper_target", "last_target"}
+    # Generic bounds have the unit of the forecast.
+    (prices if quantity == "price" else others).update(("lower", "upper"))
+    digits = _forecast_price_digits(payload)
+
+    def rounded(value: Any, *, price: bool) -> Any:
+        if isinstance(value, list):
+            return [rounded(item, price=price) for item in value]
+        if price:
+            return value if digits is None else _round_forecast_number(value, digits=digits)
+        number = finite_real(value)
+        return value if number is None else float(f"{number:.{_SIGNIFICANT_DIGITS}g}")
+
+    for key in (prices | others) & set(out):
+        out[key] = rounded(out[key], price=key in prices)
+    if isinstance(out.get("ensemble"), dict):
+        members = out["ensemble"].get("components")
+        if isinstance(members, dict):
+            shown = {name: rounded(path, price=quantity == "price") for name, path in members.items()}
+            out["ensemble"] = {**out["ensemble"], "components": shown}
+    if isinstance(out.get("diagnostic_bounds"), dict):
+        out["diagnostic_bounds"] = {
+            key: rounded(value, price=True) if key in prices else value for key, value in out["diagnostic_bounds"].items()
+        }
     return out
 
 
@@ -659,6 +538,7 @@ def _gate_barrier_optimize_live_readiness(payload: Dict[str, Any]) -> None:
 
 
 def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Compare the end of the forecast with the last price, and say if it has a direction."""
     last_price = positive_quote_value(payload.get("last_price"))
     prices = payload.get("forecast_price")
     if last_price is None or not isinstance(prices, list) or not prices:
@@ -679,187 +559,53 @@ def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
         return None
     if not path or None in path:
         return None
-    first_forecast, horizon_forecast = path[0], path[-1]
-    first_delta = first_forecast - last_price
-    horizon_delta = horizon_forecast - last_price
-    digits = _forecast_price_digits(payload)
-    delta_digits = digits if digits is not None else 6
+
     # Decimal price boundaries are inclusive: 10 -> 10.005 is exactly 0.05%.
     anchor = Decimal(str(last_price))
-    first_delta_pct = finite_real((Decimal(str(first_forecast)) - anchor) * 100 / anchor)
-    horizon_delta_pct = finite_real((Decimal(str(horizon_forecast)) - anchor) * 100 / anchor)
-    if first_delta_pct is None or horizon_delta_pct is None:
+    first_pct, end_pct = (finite_real((Decimal(str(price)) - anchor) * 100 / anchor) for price in (path[0], path[-1]))
+    usual_pct = finite_real(payload.get("direction_threshold_pct", _FORECAST_DIRECTION_MIN_THRESHOLD_PCT))
+    if first_pct is None or end_pct is None or usual_pct is None or usual_pct < 0:
         return None
-    threshold_pct = finite_real(payload.get("direction_threshold_pct", _FORECAST_DIRECTION_MIN_THRESHOLD_PCT))
-    if threshold_pct is None or threshold_pct < 0:
-        return None
-    threshold_pct = max(threshold_pct, _FORECAST_DIRECTION_MIN_THRESHOLD_PCT)
-    if abs(horizon_delta_pct) <= threshold_pct:
-        direction = "neutral"
-    elif horizon_delta > 0:
-        direction = "bullish"
-    elif horizon_delta < 0:
-        direction = "bearish"
-    else:
-        direction = "neutral"
-    out: Dict[str, Any] = {
-        "direction": direction,
-        "direction_basis": "horizon_end",
-        "direction_threshold_pct": float(round(threshold_pct, 6)),
-        "direction_threshold_basis": payload.get("direction_threshold_basis")
-        or "minimum_effect_size_0.05_pct",
-        "first_step_delta": float(round(first_delta, delta_digits)),
-        "horizon_delta": float(round(horizon_delta, delta_digits)),
-    }
-    out["first_step_delta_pct"] = float(round(first_delta_pct, 4))
-    out["horizon_delta_pct"] = float(round(horizon_delta_pct, 4))
-    if (abs(out["horizon_delta_pct"]) > out["direction_threshold_pct"]) != (direction != "neutral"):
-        # Point-only consumers compare the two published percentages again.
-        out["horizon_delta_pct"] = horizon_delta_pct
-        out["direction_threshold_pct"] = threshold_pct
-    return out
-
-
-def _gate_forecast_direction(
-    payload: Dict[str, Any],
-    price_context: Dict[str, Any],
-) -> None:
-    direction = str(price_context.get("direction") or "").strip().lower()
-    if direction not in {"bullish", "bearish"}:
-        price_context["direction_status"] = "neutral"
-        price_context["direction_actionable"] = False
-        return
-
-    interval_excludes_anchor = price_context.get(
-        "direction_interval_excludes_last_price"
-    )
-    blocked = forecast_history_blocked(payload)
-    suppressed = (
-        payload.get("signal_status") == "not_actionable"
-        or payload.get("forecast_status") == "non_informative"
-        or payload.get("path_flat") is True
-    )
-    if interval_excludes_anchor is True and not blocked and not suppressed:
-        price_context["direction_status"] = "interval_confirmed"
-        price_context["direction_actionable"] = True
-        return
-
-    price_context["point_estimate_direction"] = direction
-    price_context.pop("direction", None)
-    price_context["direction_status"] = "unconfirmed"
-    price_context["direction_actionable"] = False
-    interval_basis = str(
-        price_context.get("direction_interval_basis") or ""
-    ).strip()
-    if blocked:
-        reason = "forecast_history_policy_not_met"
-    elif interval_excludes_anchor is True and suppressed:
-        reason = "forecast_signal_suppressed"
-    elif interval_basis == "not_available":
-        reason = "forecast_uncertainty_not_available"
-    elif interval_basis == "not_comparable":
-        reason = "interval_not_comparable_to_price_anchor"
-    else:
-        reason = "horizon_interval_contains_last_price"
-    price_context.setdefault("direction_suppressed_reason", reason)
-    payload["signal_status"] = "not_actionable"
-
-
-def _annotate_forecast_direction_interval(
-    payload: Dict[str, Any],
-    price_context: Dict[str, Any],
-) -> None:
-    ci_status = str(payload.get("ci_status") or "").strip().lower()
-    lower_prices = payload.get("lower_price")
-    upper_prices = payload.get("upper_price")
-    has_price_interval = (
-        ci_status == "available"
-        and payload.get("ci_available", True) is True
-        and not forecast_calibration_blocked(payload)
-        and isinstance(lower_prices, list)
-        and bool(lower_prices)
-        and isinstance(upper_prices, list)
-        and bool(upper_prices)
-    )
-    if not has_price_interval:
-        price_context["direction_interval_excludes_last_price"] = None
-        price_context["direction_interval_basis"] = "not_available"
-        price_context["direction_interpretation"] = (
-            "interval_unavailable"
-            if ci_status == "unavailable"
-            else "point_estimate_only"
-        )
-        _gate_forecast_direction(payload, price_context)
-        return
-
-    last_price = _finite_float(payload.get("last_price"))
-    try:
-        bounds = forecast_price_interval(payload, [float(v) for v in payload["forecast_price"]])
-    except ValueError:
-        bounds = None
-    if last_price is None or bounds is None:
-        price_context["direction_interval_excludes_last_price"] = None
-        price_context["direction_interval_basis"] = "not_comparable"
-        price_context["direction_interpretation"] = (
-            "interval_not_comparable_to_price_anchor"
-        )
-        _gate_forecast_direction(payload, price_context)
-        return
-
-    horizon_low, horizon_high = bounds
-    direction = str(price_context.get("direction") or "").strip().lower()
-    excludes_last_price = (
-        horizon_low > last_price
-        if direction == "bullish"
-        else horizon_high < last_price
-        if direction == "bearish"
-        else False
-    )
-    price_context["direction_interval_excludes_last_price"] = excludes_last_price
-    price_context["direction_interval_basis"] = (
-        "horizon_interval_vs_last_price"
-    )
-    price_context["direction_interpretation"] = (
-        "interval_excludes_last_price"
-        if excludes_last_price
-        else "interval_contains_last_price_or_direction_is_neutral"
-    )
-    _gate_forecast_direction(payload, price_context)
-
-
-def _forecast_path_flatness(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    prices = payload.get("forecast_price")
-    if not isinstance(prices, list) or len(prices) < 2:
-        return None
-    finite_prices = [_finite_float(value) for value in prices]
-    if any(value is None for value in finite_prices):
-        return None
-    price_values = [float(value) for value in finite_prices if value is not None]
+    usual_pct = max(usual_pct, _FORECAST_DIRECTION_MIN_THRESHOLD_PCT)
     digits = _forecast_price_digits(payload)
-    high, low = max(price_values), min(price_values)
-    if digits is not None:
-        high = _round_forecast_number(high, digits=digits)
-        low = _round_forecast_number(low, digits=digits)
-    path_range = high - low
-    threshold = 0.0 if digits is None else 10.0 ** (-max(0, digits))
-    tolerance = threshold * 1e-9
-    if path_range > threshold + tolerance:
-        return None
-    range_digits = digits if digits is not None else 6
-    return {
-        "path_flat": True,
-        "path_range": float(round(path_range, range_digits)),
+    delta_digits = 6 if digits is None else digits
+    out: Dict[str, Any] = {
+        "horizon_delta": round(path[-1] - last_price, delta_digits),
+        "horizon_delta_pct": round(end_pct, 4),
+        "first_step_delta": round(path[0] - last_price, delta_digits),
+        "first_step_delta_pct": round(first_pct, 4),
+        "direction_threshold_pct": round(usual_pct, 6),
     }
+    if abs(end_pct) <= usual_pct:
+        verdict = {"direction": "neutral", "direction_status": "neutral", "direction_actionable": False}
+    else:
+        direction = "bullish" if end_pct > 0 else "bearish"
+        doubt = _direction_doubt(payload, path, last_price)
+        verdict = {"direction": direction, "direction_status": "interval_confirmed", "direction_actionable": True}
+        if doubt:
+            verdict = {
+                "point_estimate_direction": direction, "direction_status": "unconfirmed",
+                "direction_actionable": False, "direction_suppressed_reason": doubt,
+            }
+    if (abs(out["horizon_delta_pct"]) > out["direction_threshold_pct"]) != (abs(end_pct) > usual_pct):
+        # Readers may compare the two published percentages again.
+        out.update(horizon_delta_pct=end_pct, direction_threshold_pct=usual_pct)
+    return {**verdict, **out}
 
 
-def _forecast_point_mode(payload: Dict[str, Any]) -> Optional[str]:
-    return "flat_model_path" if _forecast_path_flatness(payload) else None
-
-
-_FORECAST_FLAT_PATH_WARNING = (
-    "Forecast path is near-flat at displayed price precision; compare "
-    "another method or run forecast_conformal_intervals."
-)
+def _direction_doubt(payload: Dict[str, Any], path: List[float], last_price: float) -> Optional[str]:
+    """Why a forecast that leaves the last price behind still does not settle the direction."""
+    if forecast_history_blocked(payload):
+        return "forecast_history_policy_not_met"
+    bounds = None
+    if payload.get("ci_status") == "available" and not forecast_calibration_blocked(payload):
+        try:
+            bounds = forecast_price_interval(payload, path)
+        except ValueError:
+            pass
+    if bounds is None:
+        return "forecast_uncertainty_not_available"
+    return "horizon_interval_contains_last_price" if bounds[0] <= last_price <= bounds[1] else None
 
 
 def _append_forecast_warning(payload: Dict[str, Any], warning: str) -> None:
@@ -872,107 +618,25 @@ def _append_forecast_warning(payload: Dict[str, Any], warning: str) -> None:
 
 
 def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Add the direction of the forecast, and what speaks against trusting it."""
     out = dict(payload)
-    ci_status = str(out.get("ci_status") or "").strip().lower()
-    requested_ci = out.get("requested_ci_alpha", out.get("ci_alpha"))
-    if not ci_status:
-        if requested_ci not in (None, ""):
-            out["ci_status"] = "requested_but_unavailable"
-            out.setdefault(
-                "uncertainty",
-                {
-                    "status": "requested_but_unavailable",
-                    "mode": "point_only",
-                    "requested_ci_alpha": requested_ci,
-                    "reason": (
-                        "ci_alpha was requested, but intervals were not produced."
-                    ),
-                    **forecast_interval_recovery(payload.get("target")),
-                },
-            )
-        else:
-            out["ci_status"] = "not_requested"
-            out.setdefault(
-                "uncertainty",
-                {
-                    "status": "not_requested",
-                    "mode": "point_only",
-                    "reason": "ci_alpha was not requested; direction is based on the point estimate only.",
-                    **forecast_interval_recovery(payload.get("target")),
-                },
-            )
-    if str(out.get("ci_status") or "").strip().lower() in {
-        "not_requested",
-        "unavailable",
-        "insufficient_calibration",
-        "incomplete_anchor_coverage",
-    }:
-        out.setdefault("signal_status", "not_actionable")
-    path_flatness = _forecast_path_flatness(out)
-    price_context = _forecast_vs_last_price(out)
-    if price_context:
-        if path_flatness:
-            price_context["direction"] = "neutral"
-            price_context["direction_basis"] = "flat_path"
-            price_context["direction_suppressed_reason"] = "flat_path"
-        _annotate_forecast_direction_interval(out, price_context)
-        out["forecast_vs_last_price"] = price_context
-        out.pop("direction_threshold_pct", None)
-        out.pop("direction_threshold_basis", None)
-        units = dict(out.get("units") or {})
-        units.setdefault(
-            "forecast_vs_last_price.*_delta_pct",
-            "percent (1.0 = 1%)",
-        )
-        units.setdefault(
-            "forecast_vs_last_price.direction_threshold_pct",
-            "percent (1.0 = 1%)",
-        )
-        out["units"] = units
-    elif "forecast_price" in out and "last_price" in out:
-        out.pop("forecast_vs_last_price", None)
-        out["signal_status"] = "not_actionable"
-    if path_flatness:
-        out.update(path_flatness)
-        out.setdefault("point_forecast_mode", "flat_model_path")
-        out["forecast_status"] = "non_informative"
-        out["signal_status"] = "not_actionable"
-        _append_forecast_warning(out, _FORECAST_FLAT_PATH_WARNING)
-    out.setdefault("forecast_reliability_basis", "history_sample_size")
-    trust_blockers: List[str] = []
-    if str(out.get("forecast_reliability") or "").strip().lower() == "low":
-        trust_blockers.append("insufficient_history_sample")
-    if forecast_history_blocked(out):
-        trust_blockers.append("history_freshness_policy_not_met")
-    ci_status = str(out.get("ci_status") or "").strip().lower()
-    if ci_status == "unavailable":
-        trust_blockers.append("forecast_uncertainty_not_available")
-    if ci_status == "insufficient_calibration":
-        trust_blockers.append("insufficient_interval_calibration")
-    if ci_status == "incomplete_anchor_coverage":
-        trust_blockers.append("incomplete_interval_anchor_coverage")
-    if path_flatness:
-        trust_blockers.append("non_informative_forecast_path")
-    out["trust_level"] = (
-        "low"
-        if any(
-            blocker in trust_blockers
-            for blocker in (
-                "insufficient_history_sample",
-                "non_informative_forecast_path",
-            )
-        )
-        else "degraded"
-        if trust_blockers
-        else "adequate"
-    )
-    out["trust_level_basis"] = [
-        "history_sample_size",
-        "history_freshness_policy",
-        "forecast_uncertainty",
-    ]
-    if trust_blockers:
-        out["trust_blockers"] = trust_blockers
+    out["ci_status"] = str(out.get("ci_status") or "not_requested").strip().lower()
+    context = _forecast_vs_last_price(out)
+    for key in ("forecast_vs_last_price", "direction_threshold_pct", "direction_threshold_basis"):
+        out.pop(key, None)
+    if context:
+        out["forecast_vs_last_price"] = context
+    short_history = str(out.get("forecast_reliability") or "").strip().lower() == "low"
+    blockers = [name for name, blocked in (
+        ("insufficient_history_sample", short_history),
+        ("history_freshness_policy_not_met", forecast_history_blocked(out)),
+        ("forecast_uncertainty_not_available", out["ci_status"] == "unavailable"),
+        ("insufficient_interval_calibration", out["ci_status"] == "insufficient_calibration"),
+        ("incomplete_interval_anchor_coverage", out["ci_status"] == "incomplete_anchor_coverage"),
+    ) if blocked]
+    out["trust_level"] = "low" if short_history else "degraded" if blockers else "adequate"
+    if blockers:
+        out["trust_blockers"] = blockers
     return out
 
 
@@ -1179,71 +843,72 @@ def _forecast_generate_volatility_rows(
     return [_round_forecast_volatility_payload(row)]
 
 
-def _forecast_generate_summary_from_compact(compact: Dict[str, Any]) -> Dict[str, Any]:
-    """Build a true summary: endpoints, direction, freshness, uncertainty."""
-    summary: Dict[str, Any] = {
-        "success": bool(compact.get("success", True)),
-        "detail": "summary",
+# What the answer starts with.
+_FORECAST_FIRST = (
+    "success", "symbol", "symbol_requested", "timeframe", "method", "horizon", "quantity",
+    "last_observation_time", "last_price", "last_target", "forecast", "forecast_vs_last_price",
+    "ci_status", "ci_alpha", "interval_method",
+)
+# Shown only with full detail: other forms of the rows, and fixed texts about the format.
+_FORECAST_FULL_ONLY = frozenset({
+    *_FORECAST_PARALLEL_SERIES_KEYS,
+    "base_col", "bar_timestamp_basis", "ci", "ci_available", "data_as_of", "diagnostics", "fit_diagnostics",
+    "forecast_anchor", "forecast_from", "forecast_start_epoch", "forecast_start_gap_bars", "forecast_start_gap_note",
+    "forecast_start_time", "forecast_step_seconds", "forecast_time_semantics", "forecast_value_semantics",
+    "freshness_age_metric", "freshness_basis", "input_evidence", "last_bar_open_epoch", "last_observation_close_epoch",
+    "last_observation_epoch", "last_price_age", "last_price_age_seconds", "last_price_close", "last_price_stale",
+    "params_explained", "stale_after_seconds", "stale_warning", "volatility_interpretation",
+})
+# Not in the short answer: how the forecast was made.
+_FORECAST_DETAILS = frozenset({
+    "annualization_basis", "annualization_formula", "bar_state_reference", "bar_state_reference_time", "bars_per_year",
+    "calendar_treatment", "closed_market_forecast_bars", "data_window", "forecast_calendar_gaps", "forecast_window",
+    "history_recommendation_basis", "history_sample_ok", "horizon_includes_forming_bar", "last_bar_complete",
+    "last_bar_open", "last_price_source", "market_hours_note", "method_history_satisfied",
+    "method_history_shortfall_bars", "method_minimum_history_bars", "model_info", "open_market_forecast_bars",
+    "params_used", "price_basis", "price_currency", "recommended_history_bars", "target_quantity", "target_units",
+    "timezone", "volatility_annualized_pct",
+    "volatility_horizon_annualized_pct", "volatility_horizon_pct", "volatility_measure", "volatility_per_bar_pct",
+    "volatility_unit_note",
+})
+_SHORT_DIRECTION = (
+    "direction", "point_estimate_direction", "direction_actionable", "direction_suppressed_reason", "horizon_delta_pct",
+)
+_NOTHING_TO_REPORT = {
+    "denoise_applied": False, "forecast_reliability": "adequate", "library": "native", "trust_level": "adequate",
+}
+
+
+def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """The forecast and what matters for using it."""
+    out = {
+        key: value for key, value in answer.items()
+        if key not in _FORECAST_DETAILS and _NOTHING_TO_REPORT.get(key, ...) != value
     }
-    for key in (
-        "symbol",
-        "symbol_requested",
-        "timeframe",
-        "method",
-        "horizon",
-        "quantity",
-        "return_unit",
-        "quantity_note",
-        "target",
-        "target_quantity",
-        "target_units",
-        "data_as_of",
-        "last_observation_time",
-        "last_bar_open",
-        "timezone",
-        "last_price",
-        "last_price_source",
-        "price_basis",
-        "price_currency",
-        "freshness",
-        "forecast_vs_last_price",
-        "uncertainty",
-        "ci_status",
-        "forecast_mode",
-        "trust_level",
-        "signal_status",
-        "warnings",
-        "units",
-        "path_flat",
-        "point_forecast_mode",
-        "forecast_summary_mode",
-        "forecast_window",
-        "volatility_unit",
-        *VOLATILITY_ESTIMATES,
-    ):
-        value = compact.get(key)
-        if value not in (None, "", [], {}):
-            summary[key] = value
-    rows = compact.get("forecast")
-    if isinstance(rows, list) and rows:
-        first = rows[0] if isinstance(rows[0], dict) else {}
-        last = rows[-1] if isinstance(rows[-1], dict) else {}
-        endpoints: Dict[str, Any] = {}
-        if first.get("time") not in (None, ""):
-            endpoints["start_time"] = first["time"]
-        if last.get("time") not in (None, ""):
-            endpoints["end_time"] = last["time"]
-        for value_key in ("value", "price", "return"):
-            if first.get(value_key) not in (None, ""):
-                endpoints[f"start_{value_key}"] = first[value_key]
-            if last.get(value_key) not in (None, ""):
-                endpoints[f"end_{value_key}"] = last[value_key]
-        if endpoints:
-            summary["forecast_endpoints"] = endpoints
-    return summary
+    if isinstance(out.get("forecast_vs_last_price"), dict):
+        context = out["forecast_vs_last_price"]
+        out["forecast_vs_last_price"] = {key: context[key] for key in _SHORT_DIRECTION if key in context}
+    if isinstance(out.get("target"), dict):
+        out["target"] = {key: out["target"][key] for key in ("base", "transform", "units") if key in out["target"]}
+    bars = (answer.get("data_window") or {}).get("history_bars_used")
+    if bars:
+        out["history_bars_used"] = bars
+    return out
 
 
-def _apply_forecast_generate_detail(  # noqa: C901
+def _forecast_endpoints(rows: Any) -> Dict[str, Any]:
+    """First and last row of a forecast, for the summary."""
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or not isinstance(rows[-1], dict):
+        return {}
+    return {
+        f"{side}_{key}": row[key]
+        for side, row in (("start", rows[0]), ("end", rows[-1]))
+        for key in ("time", "value", "price", "return", "lower_price", "upper_price")
+        if row.get(key) not in (None, "")
+    }
+
+
+def _apply_forecast_generate_detail(
     payload: Dict[str, Any],
     request: ForecastGenerateRequest,
 ) -> Dict[str, Any]:
@@ -1279,303 +944,39 @@ def _apply_forecast_generate_detail(  # noqa: C901
         payload.update({k: v for k, v in volatility_rows[0].items() if k.startswith("volatility_")})
         payload["horizon"] = request.horizon
         payload["forecast_summary_mode"] = "scalar_volatility_estimate"
-    payload = _annotate_forecast_generate_quality(payload)
-    payload = _round_forecast_generate_payload(payload)
-    ci_status = str(payload.get("ci_status") or "").strip().lower()
-    ci_summary = _forecast_compact_ci(payload, include_intervals=False)
-    if not ci_status and isinstance(ci_summary, dict):
-        ci_status = str(ci_summary.get("status") or "").strip().lower()
-    payload["ci_status"] = ci_status or "not_requested"
-    payload["forecast_mode"] = (
-        "interval"
-        if isinstance(ci_summary, dict) and ci_summary.get("mode") == "interval"
-        else "point_only"
-    )
-    training_period = _forecast_training_period(payload)
+        payload["quantity_note"] = "One estimate for the whole horizon, not a value for each bar."
+    payload = _round_forecast_generate_payload(_annotate_forecast_generate_quality(payload))
+    payload["symbol"] = _output_symbol(payload, request)
+    payload["timeframe"] = request.timeframe
+    forecast_rows = _forecast_generate_compact_rows(payload)
+    if forecast_rows or volatility_rows:
+        payload["forecast"] = forecast_rows or volatility_rows
+    freshness, window = _forecast_anchor_freshness(payload), _forecast_generate_data_window(payload)
+    if freshness:
+        payload["freshness"] = freshness
+    if window:
+        payload["data_window"] = window
+    payload.setdefault("success", True)
 
-    requested_detail = _requested_detail_label(getattr(request, "detail", "compact"))
-    detail_value = _normalize_trader_detail(getattr(request, "detail", "compact"))
-    output_symbol = _output_symbol(payload, request)
-    if detail_value in {"standard", "full"}:
-        out = dict(payload)
-        out.pop("ci_available", None)
-        if ci_summary:
-            out.setdefault("uncertainty", ci_summary)
-        out.setdefault("symbol", output_symbol)
-        out.setdefault("timeframe", request.timeframe)
-        if payload.get("symbol_requested"):
-            out.setdefault("symbol_requested", payload.get("symbol_requested"))
-        if training_period:
-            out.setdefault("training_period", training_period)
-        forecast_rows = _forecast_generate_compact_rows(out)
-        row_series = forecast_rows or volatility_rows
-        if row_series:
-            out.setdefault("forecast", row_series)
-        if volatility_rows:
-            out.setdefault(
-                "quantity_note",
-                "forecast contains a single volatility summary row; horizon_steps records the requested horizon "
-                "because no distinct per-step volatility path is modeled.",
-            )
-        out["detail"] = detail_value
-        out["canonical_source"] = "forecast"
-        if detail_value == "standard":
-            for key in _FORECAST_PARALLEL_SERIES_KEYS:
-                out.pop(key, None)
-            return out
-        out.setdefault("interpretation", _forecast_generate_interpretation(out))
+    order = [key for key in _FORECAST_FIRST if key in payload]
+    order += [key for key in payload if key not in _FORECAST_FIRST and key != "warnings"]
+    answer = {key: payload[key] for key in [*order, "warnings"] if payload.get(key) not in (None, "", [], {})}
+    detail = _requested_detail_label(getattr(request, "detail", "compact"))
+    if detail == "full":
         return attach_collection_contract(
-            out,
+            {**answer, "detail": detail},
             collection_kind="time_series",
-            series=_forecast_generate_series_rows(payload, forecast_rows) or row_series,
+            series=_forecast_generate_series_rows(payload, forecast_rows) or answer.get("forecast", []),
             include_contract_meta=True,
         )
-
-    compact: Dict[str, Any] = {
-        "success": bool(payload.get("success", True)),
-        "symbol": output_symbol,
-        "timeframe": request.timeframe,
-        "method": payload.get("method"),
-        "horizon": payload.get("horizon"),
-        "quantity": payload.get("quantity"),
-    }
-    is_non_informative = payload.get("path_flat") is True
-    if is_non_informative:
-        compact["forecast_status"] = "non_informative"
-        compact["signal_status"] = "not_actionable"
-        compact["suggested_methods"] = ["drift", "analog", "fourier_ols"]
-        compact["suggested_uncertainty_tool"] = "forecast_conformal_intervals"
-    ci_unavailable = payload["ci_status"] == "unavailable"
-    ci_compact = ci_summary
-    if ci_compact:
-        compact["uncertainty"] = ci_compact
-    compact["ci_status"] = payload["ci_status"]
-    compact["forecast_mode"] = payload["forecast_mode"]
-    ci_warning_dedup = ci_unavailable
-    for key in (
-        "data_as_of",
-        "last_observation_time",
-        "last_bar_open",
-        "timezone",
-        "forecast_time",
-        "forecast_price",
-        "forecast_return",
-        "last_price",
-        "last_price_source",
-        "price_basis",
-        "last_price_stale",
-        "warnings",
-    ):
-        value = payload.get(key)
-        if key == "warnings":
-            value = _compact_forecast_warnings(
-                value,
-                ci_unavailable=ci_warning_dedup,
-            )
-        if value not in (None, "", [], {}):
-            compact[key] = value
-    freshness = _forecast_anchor_freshness(payload)
-    if freshness:
-        compact["freshness"] = freshness
-    data_window = _forecast_generate_data_window(payload)
-    stale_nested = False
-    if data_window:
-        compact["data_window"] = data_window
-        if "last_observation_stale" in data_window:
-            stale_nested = True
-            compact.pop("last_price_stale", None)
-    path_flatness = (
-        {
-            "path_flat": payload.get("path_flat"),
-            "path_range": payload.get("path_range"),
-        }
-        if payload.get("path_flat") is True
-        else None
-    )
-    price_context = payload.get("forecast_vs_last_price")
-    if isinstance(price_context, dict):
-        price_context = dict(price_context)
-        if path_flatness:
-            price_context["direction"] = "neutral"
-            price_context["direction_basis"] = "flat_path"
-            price_context["direction_suppressed_reason"] = "flat_path"
-        if (
-            str(price_context.get("direction_suppressed_reason") or "")
-            == "forecast_uncertainty_not_available"
-        ):
-            price_context.pop("point_estimate_direction", None)
-        compact["forecast_vs_last_price"] = price_context
-    if path_flatness:
-        compact.update(path_flatness)
-        compact.setdefault("point_forecast_mode", "flat_model_path")
-    if str(compact.get("quantity") or "").strip().lower() == "volatility":
-        for key in (*VOLATILITY_ESTIMATES, "volatility_unit"):
-            value = payload.get(key)
-            if value not in (None, "", [], {}):
-                compact[key] = value
-    forecast_rows = _forecast_generate_compact_rows(payload)
-    ci_has_intervals = isinstance(ci_compact, dict) and bool(ci_compact.get("intervals"))
-    if forecast_rows:
-        compact["forecast"] = forecast_rows
-    elif volatility_rows:
-        compact["forecast"] = volatility_rows
-        compact["forecast_summary_mode"] = "scalar_volatility_estimate"
-        compact["quantity_note"] = (
-            "forecast summarizes a single volatility estimate; horizon_steps records the requested "
-            "horizon and no distinct per-step path is implied."
-        )
-        compact.pop("forecast_time", None)
-        compact.pop("forecast_price", None)
-        compact.pop("forecast_return", None)
-    if forecast_rows or ci_has_intervals:
-        compact.pop("forecast_time", None)
-        compact.pop("forecast_price", None)
-        compact.pop("forecast_return", None)
-    if path_flatness:
-        warnings_out = compact.get("warnings")
-        if not isinstance(warnings_out, list):
-            warnings_out = []
-        if _FORECAST_FLAT_PATH_WARNING not in warnings_out:
-            warnings_out.append(_FORECAST_FLAT_PATH_WARNING)
-        compact["warnings"] = warnings_out
-    for key, value in payload.items():
-        if key in compact:
-            continue
-        if key in {
-            "base_col",
-            "last_observation_epoch",
-            "last_bar_open_epoch",
-            "forecast_start_epoch",
-            "forecast_from",
-            "forecast_start_time",
-            "forecast_start_gap_bars",
-            "forecast_start_gap_note",
-            "forecast_time",
-            "forecast_bar_states",
-            "forecast_time_semantics",
-            "forecast_value_semantics",
-            "forecast_price",
-            "forecast_return",
-            "forecast_target",
-            "forecast_volatility",
-            "lower_volatility",
-            "upper_volatility",
-            "lower_target",
-            "upper_target",
-            "forecast_anchor",
-            "forecast_step_seconds",
-            "forecast_epoch",
-            "last_price_close",
-            "last_price_source",
-            "last_price_age_seconds",
-            "last_price_age",
-            "freshness_basis",
-            "freshness_age_metric",
-            "last_observation_close_epoch",
-            "stale_after_seconds",
-            "stale_warning",
-            "lower_price",
-            "upper_price",
-            "lower_return",
-            "upper_return",
-            "lower",
-            "upper",
-            "ci",
-            "uncertainty",
-            "ci_status",
-            "ci_alpha",
-            "ci_available",
-            "diagnostics",
-            "params_used",
-            "fit_diagnostics",
-            "input_evidence",
-            "params_explained",
-            "volatility_interpretation",
-            "ensemble",
-            "detail",
-        }:
-            continue
-        if ci_unavailable and str(key).startswith("ci_"):
-            continue
-        if key == "last_price_stale" and stale_nested:
-            continue
-        if key == "denoise_applied" and value is False:
-            continue
-        compact[key] = value
-    if payload.get("ensemble"):
-        compact["ensemble"] = payload["ensemble"]
-    if payload.get("symbol_requested"):
-        compact.setdefault("symbol_requested", payload.get("symbol_requested"))
-    if requested_detail == "summary":
-        return _forecast_generate_summary_from_compact(compact)
-    return compact
-
-
-def _forecast_generate_interpretation(payload: Dict[str, Any]) -> Dict[str, str]:
-    interpretation: Dict[str, str] = {}
-    if payload.get("forecast") not in (None, "", [], {}):
-        if payload.get("forecast_summary_mode") == "scalar_volatility_estimate":
-            interpretation["forecast"] = (
-                "Single summary row for scalar volatility output; horizon_steps records the requested "
-                "horizon and no distinct per-step volatility path is implied."
-            )
-        else:
-            interpretation["forecast"] = (
-                "Per-step forecast rows for the requested horizon."
-            )
-    if payload.get("forecast_price") not in (None, "", [], {}):
-        interpretation["forecast_price"] = (
-            "Predicted price path in instrument price units."
-        )
-    if payload.get("forecast_return") not in (None, "", [], {}):
-        interpretation["forecast_return"] = (
-            "Per-bar log returns. Convert one bar with expm1(return); "
-            "convert the full horizon with expm1(sum(returns))."
-        )
-    if payload.get("last_price") not in (None, "", [], {}):
-        interpretation["last_price"] = (
-            "Reference market price used to anchor forecast comparisons."
-        )
-    if payload.get("forecast_vs_last_price") not in (None, "", [], {}):
-        interpretation["forecast_vs_last_price"] = (
-            "Horizon-end forecast versus last_price; first_step_delta shows "
-            "only the first bar."
-        )
-    if (
-        payload.get("lower_price") not in (None, "", [], {})
-        or payload.get("upper_price") not in (None, "", [], {})
-        or payload.get("ci") not in (None, "", [], {})
-    ):
-        interpretation["confidence_intervals"] = (
-            "Forecast uncertainty bands when the selected method supports them."
-        )
-    return interpretation
-
-
-def _forecast_training_period(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    diagnostics = payload.get("diagnostics")
-    if not isinstance(diagnostics, dict):
-        return None
-    out: Dict[str, Any] = {}
-    for source_key, target_key in (
-        ("history_start_time", "start"),
-        ("history_end_time", "end"),
-        ("history_bars_used", "history_bars_used"),
-        ("target_points_used", "target_points_used"),
-        ("lookback_bars_requested", "lookback_bars_requested"),
-        ("history_fetch_bars_requested", "history_fetch_bars_requested"),
-        ("minimum_history_bars_requested", "minimum_history_bars_requested"),
-        ("history_bars_received", "history_bars_received"),
-    ):
-        value = diagnostics.get(source_key)
-        if value not in (None, "", [], {}):
-            out[target_key] = value
-    if out:
-        out.setdefault(
-            "note",
-            "Forecast was fit on the historical window summarized here.",
-        )
-    return out or None
+    answer = {key: value for key, value in answer.items() if key not in _FORECAST_FULL_ONLY}
+    if detail == "standard":
+        return {**answer, "detail": detail}
+    answer = _short_forecast(answer)
+    if detail == "summary":
+        endpoints = _forecast_endpoints(answer.pop("forecast", None))
+        return {**answer, "detail": detail, **({"forecast_endpoints": endpoints} if endpoints else {})}
+    return answer
 
 
 def _forecast_generate_series_rows(
@@ -2092,33 +1493,6 @@ def _closed_form_barrier_input_error(request: ForecastBarrierProbRequest) -> Opt
             "or tick-based barriers. Provide barrier as a positive price, or use "
             "a Monte Carlo method such as mc_gbm for TP/SL barrier inputs."
         )
-    return None
-
-
-def _is_interval_unavailable_warning(value: Any) -> bool:
-    text = str(value)
-    return (
-        "forecast_conformal_intervals" in text
-        or "confidence intervals are unavailable" in text
-    )
-
-
-def _compact_forecast_warnings(
-    warnings: Any,
-    *,
-    ci_unavailable: bool,
-) -> Any:
-    if not ci_unavailable:
-        return warnings
-    if isinstance(warnings, list):
-        filtered = [
-            warning
-            for warning in warnings
-            if not _is_interval_unavailable_warning(warning)
-        ]
-        return filtered
-    if warnings not in (None, "", [], {}) and not _is_interval_unavailable_warning(warnings):
-        return warnings
     return None
 
 

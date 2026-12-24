@@ -94,35 +94,35 @@ describe('computeAnchorForecastMetrics', () => {
 })
 
 describe('forecastResultFeedback', () => {
-  it('surfaces low-trust successful output, blockers, and warnings', () => {
-    const feedback = forecastResultFeedback({
-      forecast_status: 'non_informative',
-      signal_status: 'not_actionable',
-      trust_level: 'low',
-      trust_blockers: ['insufficient_history_sample'],
-      ci_status: 'unavailable',
-      forecast_mode: 'point_only',
-      warnings: ['Low-history forecast.'],
-      uncertainty: { reason: 'Requested intervals were not produced.' },
-    })
-    expect(feedback.tone).toBe('warning')
-    expect(feedback.summary).toContain('Forecast: non informative')
-    expect(feedback.summary).toContain('Trust: low')
-    expect(feedback.summary).toContain('Mode: point only')
-    expect(feedback.details).toContain('Low-history forecast.')
-    expect(feedback.details).toContain('Trust blocker: insufficient history sample')
-    expect(feedback.details).toContain('Requested intervals were not produced.')
-  })
-
-  it('reports an ordinary successful forecast without a warning tone', () => {
+  it('sums up an ordinary forecast without a warning tone', () => {
     expect(
       forecastResultFeedback({
-        forecast_status: 'informative',
-        signal_status: 'actionable',
-        trust_level: 'adequate',
         ci_status: 'available',
-      }).tone
-    ).toBe('success')
+        ci_alpha: 0.1,
+        forecast_vs_last_price: { direction: 'neutral', direction_actionable: false, horizon_delta_pct: -0.0109 },
+      })
+    ).toEqual({ tone: 'success', summary: '-0.01% at the end · No clear direction · 90% range', details: [] })
+  })
+
+  it('names a direction only if the range confirms it', () => {
+    const context = { direction: 'bullish', direction_actionable: true, horizon_delta_pct: 0.4 }
+    expect(
+      forecastResultFeedback({ ci_status: 'available', ci_alpha: 0.025, forecast_vs_last_price: context }).summary
+    ).toBe('+0.40% at the end · Direction: bullish · 97.5% range')
+  })
+
+  it('shows warnings and reasons for caution', () => {
+    const feedback = forecastResultFeedback({
+      ci_status: 'unavailable',
+      ci_alpha: 0.1,
+      trust_blockers: ['insufficient_history_sample'],
+      warnings: ['Low-history forecast.', { code: 'data_warning', message: 'Low-history forecast.' }],
+    })
+    expect(feedback).toEqual({
+      tone: 'warning',
+      summary: 'No clear direction · No range',
+      details: ['Low-history forecast.', 'Caution: insufficient history sample'],
+    })
   })
 })
 

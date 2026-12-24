@@ -16,21 +16,38 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 
 **Output:**
 ```
+symbol: EURUSD
+timeframe: H1
+method: theta
+horizon: 12
+quantity: price
+last_observation_time: "2026-01-01T18:00Z"
+last_price: 1.17572
 forecast[12]{time,bar_state,value,lower_price,upper_price}:
-    "2026-01-01T18:00Z",forming,1.17569,1.17478,1.17660
-    "2026-01-01T19:00Z",future,1.17570,1.17441,1.17699
-    ...
+  "2026-01-01T18:00Z",forming,1.17569,1.17478,1.17660
+  "2026-01-01T19:00Z",future,1.17570,1.17441,1.17699
+  ...
+forecast_vs_last_price:
+  direction: neutral
+  direction_actionable: false
+  horizon_delta_pct: -0.0017
+ci_status: available
+ci_alpha: 0.1
+interval_method: recent_volatility
+history_bars_used: 1000
 ```
+
+The short answer has what you need to use the forecast. `--detail standard` adds how it was
+made: settings of the method, the history window and the state of the last bar. `full` adds the
+raw series, and `summary` shows only the first and the last bar.
 
 Forecast row `time` is the target bar's **open timestamp**, while `value` is
 the predicted **bar close** and `lower_price` / `upper_price` its 90% range. `bar_state` is `forming` when that target bar is
 already in progress, `future` before it opens, and `closed` when its wall-clock
-interval has elapsed. With `--as-of`, these states and `last_bar_complete` are
+interval has elapsed. With `--as-of`, these states are
 evaluated at the replay timestamp. With `--start`/`--end`, they are evaluated at
 the resolved historical information cutoff, so unobserved historical targets
-are not relabeled using retrieval time. `bar_state_reference` and
-`bar_state_reference_time` disclose the basis. This is independent of the
-closed-bars-only input policy.
+are not relabeled using retrieval time. Forecasts learn from closed bars only.
 
 For intraday symbols with an unambiguous NYSE/Nasdaq suffix, the horizon counts
 available exchange-session bars rather than elapsed wall-clock intervals. The
@@ -39,12 +56,8 @@ applies New York holidays, early closes, and daylight-saving transitions. If
 the history is too short to learn those slots, it uses the regular 09:30–16:00
 exchange grid and identifies that fallback in `calendar_treatment`.
 
-For price and return forecasts, `last_price_source=candle_close` identifies the
-forecast anchor and `price_basis` identifies the broker chart series
-(`bid`, `last_trade`, or `broker_chart_price`), matching `data_fetch_candles`.
-This is a historical candle close, not a live executable bid or ask.
-`data_as_of` and `last_observation_time` are that completed bar's close;
-`last_bar_open` keeps the MT5 row timestamp.
+`last_price` is the close of the last completed bar, and `last_observation_time` is when it
+closed. It is not a live bid or ask that you could trade at.
 
 For `analog` forecasts, `best_matches` names the most similar past stretches; see
 [Analog Forecasting](PATTERN_SEARCH.md#analog-forecasting).
@@ -100,7 +113,7 @@ request fails and says so.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--detail` | `compact` | Output detail: compact, standard, summary, or full |
+| `--detail` | `compact` | `compact`: forecast, range and direction. `standard`: also how it was made. `full`: also the raw series. `summary`: only the first and last bar |
 
 ### Uncertainty
 | Parameter | Default | Description |
@@ -360,20 +373,15 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method ensembl
 | Field | Description |
 |-------|-------------|
 | `forecast` | Compact rows with target-bar `time`, `bar_state`, and `value` |
-| `bar_state_reference` | Basis used to classify target bars: retrieval time, `as_of`, or the resolved historical cutoff |
-| `bar_state_reference_time` | Timestamp used for target-bar state classification |
-| `data_window` | Closed-history anchor plus forecast timestamp/value semantics and first target-bar state |
-| `forecast_price` | Predicted price values |
-| `forecast_return` | Predicted per-bar log returns when `quantity=return`; available as `return` in compact/standard rows |
-| `return_unit` | `log_return` for return forecasts, including summary output; endpoints contain individual bar returns, not cumulative horizon returns |
-| `lower_return`, `upper_return` | Bounds in per-bar log-return units; these retain return precision independently of the instrument's price digits |
+| `last_price`, `last_observation_time` | Close of the last completed bar, and when it closed |
+| `history_bars_used` | Bars that the forecast learned from |
+| `return`, `lower_return`, `upper_return` | With `quantity=return`: log return of each bar and its range. `price` and its range show where that leads |
 | `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
 | `interval_method` | Where the range comes from: `recent_volatility`, or `method` for the method's own |
-| `forecast_vs_last_price` | Horizon move, volatility-aware threshold, and confirmed or suppressed direction metadata |
-| `signal_status` | `not_actionable` when uncertainty cannot confirm a directional point estimate |
-| `trend` | Detected trend direction (if available) |
-| `method` | Method used |
-| `params_used` | Actual parameters applied |
+| `forecast_vs_last_price` | `horizon_delta_pct` is the change until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
+| `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, or no range |
+| `params_used`, `data_window` | Settings of the method and history window, with `--detail standard` |
+| `forecast_price`, `lower_price`, … | The same values as lists, with `--detail full` |
 
 ---
 

@@ -21,7 +21,7 @@ import {
   forecastResultFeedback,
   mapCompactForecastToSeries,
 } from '../../lib/compactForecast'
-import { formatDateTime, toUtcSec } from '../../lib/time'
+import { formatDateTime } from '../../lib/time'
 import { chartWorkspaceLivePollMs } from '../../lib/timeframes'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
 import { chartQueryActivity, mergeHistoryBars } from '../../lib/historyBars'
@@ -400,12 +400,7 @@ export function useChartWorkspace() {
 
         if (yPred.length) {
           const firstForecastTime = alignedTimes[0]
-          const backendBaselineTime = result.data_window?.last_observation
-          let baselineClose: number | undefined
-          if (backendBaselineTime !== undefined) {
-            const baselineEpoch = toUtcSec(backendBaselineTime)
-            baselineClose = closeByTime.get(Math.floor(baselineEpoch))
-          }
+          let baselineClose = result.last_price
           if (baselineClose === undefined) {
             for (let index = bars.length - 1; index >= 0; index -= 1) {
               const bar = bars[index]

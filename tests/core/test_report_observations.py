@@ -22,11 +22,11 @@ from mtdata.core.report_templates.basic import (
 
 @pytest.mark.parametrize("override", [
     {"history_policy_ok": False}, {"last_observation_stale": True}, {"data_stale": True},
-    {"signal_status": "not_actionable"}, {"forecast_status": "non_informative"},
+    {"signal_status": "not_actionable"},
     {"data_window": {"last_observation_stale": True}}, {"denoise_usage": "research_only"},
-    {"path_flat": True}, {"calibration_complete": False},
+    {"calibration_complete": False},
     {"forecast_vs_last_price": {"direction": "up", "direction_actionable": False}},
-    {"forecast_vs_last_price": {"direction": "up", "direction_suppressed_reason": "flat_path"}},
+    {"forecast_vs_last_price": {"direction": "up", "direction_suppressed_reason": "horizon_interval_contains_last_price"}},
 ])
 def test_report_does_not_promote_a_suppressed_direction(override):
     payload = {"forecast_price": [101, 102], "forecast_vs_last_price": {
@@ -323,7 +323,7 @@ def test_report_preserves_valid_generic_price_bands_and_rejects_conflicting_alia
     adapted = adapt_forecast_payload_for_report(payload)
     assert adapted["lower_price"] == [9, 10] and adapted["upper_price"] == [11, 12]
     payload.update(lower_price=[8, 10], upper_price=[11, 12])
-    assert adapt_forecast_payload_for_report(payload)["forecast_mode"] == "point_only"
+    assert adapt_forecast_payload_for_report(payload)["ci_status"] == "unavailable"
 
 
 def test_invalid_epochs_do_not_break_the_report_clock_or_create_fake_history():
@@ -381,6 +381,6 @@ def test_invalid_native_bounds_preserve_only_points_and_do_not_skip_calibration(
     adapted = adapt_forecast_payload_for_report(payload)
     assert adapted["forecast_price"] == [1, 2]
     assert "lower_price" not in adapted and "forecast_vs_last_price" not in adapted
-    assert adapted["forecast_mode"] == "point_only"
+    assert adapted["ci_status"] == "unavailable"
     _, calls = _advanced_intervals(monkeypatch, {}, adapted)
     assert len(calls) == 1

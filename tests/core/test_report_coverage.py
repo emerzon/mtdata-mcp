@@ -2163,7 +2163,7 @@ class TestReportWarnings:
         warnings_out = res["diagnostics"]["warnings"]
         assert warnings_out == ["model convergence warning"]
 
-    def test_flat_forecast_is_flagged_in_summary_and_diagnostics(self):
+    def test_flat_forecast_is_named_but_no_reason_to_worry(self):
         fn = _get_report_generate()
         sec = _make_full_sections()
         sec["forecast"] = {
@@ -2182,9 +2182,7 @@ class TestReportWarnings:
             res = fn("EURUSD", template="basic", format="toon")
 
         assert any("forecast=sf_autoarima (flat)" in s for s in res.get("summary", []))
-        assert "diagnostics" in res
-        assert "warnings" in res["diagnostics"]
-        assert any("degenerate" in str(w).lower() for w in res["diagnostics"]["warnings"])
+        assert "sf_autoarima" not in str(res.get("diagnostics", {}).get("warnings", ""))
 
     def test_execution_time_metric_is_added_to_diagnostics(self):
         fn = _get_report_generate()
@@ -2372,10 +2370,7 @@ class TestReportWarnings:
                             "horizon_delta_pct": 0.2727,
                             "direction_actionable": True,
                         },
-                        "uncertainty": {
-                            "status": "unavailable",
-                            "mode": "point_only",
-                        },
+                        "ci_status": "unavailable",
                     },
                 },
             }
@@ -2401,10 +2396,7 @@ class TestReportWarnings:
         assert forecast["direction"] == "up"
         assert forecast["direction_actionable"] is True
         assert forecast["horizon_delta_pct"] == pytest.approx(0.2727)
-        assert forecast["uncertainty"] == {
-            "status": "unavailable",
-            "mode": "point_only",
-        }
+        assert forecast["ci_status"] == "unavailable"
         assert "forecast" not in res.get("sections", {})
 
     def test_failed_sole_requested_section_cannot_use_dependency_for_success(self):

@@ -273,8 +273,6 @@ class TestNormalizeForecastPayload:
             "last_price": 101.0,
             "last_price_source": "candle_close",
             "forecast_vs_last_price": {"first_forecast_delta": -1.0},
-            "path_flat": True,
-            "path_range": 0.00001,
             "units": {
                 "forecast_vs_last_price.*_delta_pct": "percent (1.0 = 1%)"
             },
@@ -289,8 +287,6 @@ class TestNormalizeForecastPayload:
         assert result["last_price"] == 101.0
         assert result["last_price_source"] == "candle_close"
         assert result["forecast_vs_last_price"] == {"first_forecast_delta": -1.0}
-        assert result["path_flat"] is True
-        assert result["path_range"] == 0.00001
         assert result["units"]["forecast_vs_last_price.*_delta_pct"] == (
             "percent (1.0 = 1%)"
         )
@@ -304,12 +300,7 @@ class TestNormalizeForecastPayload:
 
         result = _normalize_forecast_payload(payload, verbose=False)
 
-        assert result["ci"] == {
-            "status": "not_requested",
-            "mode": "point_only",
-            "reason": "ci_alpha was not requested; direction is based on the point estimate only.",
-            "recommended_tool": "forecast_conformal_intervals",
-        }
+        assert result["ci"] == {"status": "not_requested"}
 
     def test_q50_dedup(self):
         payload = {
@@ -401,23 +392,10 @@ class TestNormalizeForecastPayload:
         }
         result = _normalize_forecast_payload(payload, verbose=False)
         assert "meta" not in result
-        assert result["ci"] == {
-            "status": "unavailable",
-            "ci_alpha": 0.05,
-            "confidence_level": 0.95,
-            "hint": (
-                "theta produces point forecasts only. "
-                "Use forecast_conformal_intervals for residual-quantile uncertainty bands."
-            ),
-        }
+        assert result["ci"] == {"status": "unavailable", "ci_alpha": 0.05, "confidence_level": 0.95}
         assert result["warnings"][0].startswith("Point forecast only")
         verbose_result = _normalize_forecast_payload(payload, verbose=True)
-        assert verbose_result["ci"] == {
-            "status": "unavailable",
-            "ci_alpha": 0.05,
-            "confidence_level": 0.95,
-            "hint": "theta produces point forecasts only. Use forecast_conformal_intervals for residual-quantile uncertainty bands.",
-        }
+        assert verbose_result["ci"] == result["ci"]
         assert verbose_result["warnings"][0].startswith("Point forecast only")
 
     def test_ci_diag_omitted_when_bounds_already_rendered(self):
@@ -933,7 +911,6 @@ class TestCompactForecastCi:
             "status": "unavailable",
             "ci_alpha": 0.1,
             "confidence_level": 0.9,
-            "hint": "theta produces point forecasts only. Use forecast_conformal_intervals for residual-quantile uncertainty bands.",
         }
 
 

@@ -73,19 +73,7 @@ def execute_forecast(
                 denoise=denoise,
             )
             if isinstance(result, dict) and ci_alpha is not None and not result.get("error"):
-                if result.get("ci_status") not in {"ok", "native", "available"}:
-                    result["ci_status"] = "requested_but_unavailable"
-                    result["requested_ci_alpha"] = ci_alpha
-                    result["uncertainty"] = {
-                        "status": "requested_but_unavailable",
-                        "mode": "point_only",
-                        "requested_ci_alpha": ci_alpha,
-                        "reason": (
-                            "ci_alpha was requested, but this volatility path does "
-                            "not emit intervals yet."
-                        ),
-                        "recommended_tool": "forecast_conformal_intervals",
-                    }
+                result["warnings"] = [*(result.get("warnings") or []), "A volatility forecast has no range, so ci_alpha has no effect."]
             if lookback is not None and isinstance(result, dict):
                 data_window = result.get("data_window") if isinstance(result.get("data_window"), dict) else {}
                 result["requested_lookback"] = int(lookback)

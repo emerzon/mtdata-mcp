@@ -41,19 +41,17 @@ def test_custom_target_units_rows_and_recovery_preserve_target(monkeypatch, base
         payload, ForecastGenerateRequest(symbol="EURUSD", timeframe="H1", method="drift", horizon=2, target_spec=target_spec, detail=detail)
     )
     assert output["quantity"] == "custom"
-    assert output["target_units"] == units
-    assert output["target_quantity"] == target_quantity
+    assert output["target"]["units"] == units
+    if detail in {"standard", "full"}:
+        assert (output["target_units"], output["target_quantity"]) == (units, target_quantity)
     assert "price_currency" not in output
     if detail != "summary":
         assert len(output["forecast"]) == 2
-        assert output["forecast"][0]["value"] == 0.111111111
+        assert output["forecast"][0]["value"] == 0.11111111
         assert "time" in output["forecast"][0]
         assert "bar_state" in output["forecast"][0]
-    if detail in {"compact", "summary"}:
-        assert output["uncertainty"]["recommended_tool"] == "forecast_list_methods"
-        assert output["uncertainty"]["calibration_support"] == "unsupported_custom_target"
-    assert "Use forecast_conformal_intervals" not in str(output)
-    if base == "volume":
+    assert "forecast_list_methods with supports_ci=true" in str(output["warnings"])
+    if base == "volume" and detail in {"standard", "full"}:
         assert output["target"]["volume_source"] == "tick_volume"
 
 
@@ -66,9 +64,9 @@ def test_custom_target_intervals_keep_target_precision_and_row_context():
         "lower": [0.012345678], "upper": [0.234567891], "ci_status": "available", "ci_alpha": 0.05, "digits": 2,
     }
     output = _apply_forecast_generate_detail(payload, ForecastGenerateRequest(symbol="EURUSD", horizon=1))
-    assert output["forecast"][0] == {"time": "2026-09-04T12:00Z", "bar_state": "future", "value": 0.123456789, "lower": 0.012345678, "upper": 0.234567891}
+    # Eight digits count, not the two digits of the price.
+    assert output["forecast"][0] == {"time": "2026-09-04T12:00Z", "bar_state": "future", "value": 0.12345679, "lower": 0.012345678, "upper": 0.23456789}
     assert "forecast_target" not in output
-    assert output["uncertainty"]["summary"]["first_low"] == 0.012345678
 
 
 def test_unattributed_volume_keeps_unknown_units():
@@ -103,9 +101,8 @@ def test_custom_price_alias_units_and_compact_native_intervals(alias):
     output = _apply_forecast_generate_detail(
         payload, ForecastGenerateRequest(symbol="EURUSD", method="arima", horizon=1, target_spec={"base": alias})
     )
-    assert output["target_quantity"] == "price"
-    assert output["target_units"] == "price"
-    assert output["uncertainty"]["status"] == "available"
+    assert output["target"] == {"base": alias.strip().lower(), "transform": "none", "units": "price"}
+    assert output["ci_status"] == "available"
     assert output["forecast"][0]["value"] == pytest.approx(point[0])
     assert output["forecast"][0]["lower"] == pytest.approx(point[0] - 0.05)
     assert output["forecast"][0]["upper"] == pytest.approx(point[0] + 0.05)

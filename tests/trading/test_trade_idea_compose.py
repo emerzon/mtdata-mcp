@@ -401,22 +401,12 @@ def test_trade_idea_default_auto_wiring_uses_calibrated_intervals(
             },
         }
     )
-    if actionable:
-        forecast["forecast_vs_last_price"].update(
-            {
-                "direction_interval_excludes_last_price": True,
-                "direction_interval_basis": "horizon_interval_vs_last_price",
-                "direction_interpretation": "interval_excludes_last_price",
-            }
-        )
-    else:
+    if not actionable:
         forecast["forecast_vs_last_price"] = {
             "point_estimate_direction": "bullish",
             "direction_actionable": False,
             "direction_status": "unconfirmed",
             "direction_suppressed_reason": "forecast_uncertainty_not_available",
-            "direction_interval_excludes_last_price": None,
-            "direction_interval_basis": "not_available",
         }
 
     def fake_call_tool(tool, **kwargs):
@@ -452,10 +442,7 @@ def test_trade_idea_default_auto_wiring_uses_calibrated_intervals(
     if actionable:
         assert idea["forecast"]["interval_method"] == "rolling_residual_quantiles"
         assert idea["forecast"]["calibration"]["min_calibration_points"] == 50
-        assert (
-            idea["forecast"]["forecast_vs_last_price"]["direction_interval_basis"]
-            == "horizon_interval_vs_last_price"
-        )
+        assert idea["forecast"]["forecast_vs_last_price"]["direction_actionable"] is True
 
 
 def test_trade_idea_compose_stands_down_on_stale_quote() -> None:

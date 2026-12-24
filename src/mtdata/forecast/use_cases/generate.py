@@ -46,8 +46,6 @@ from mtdata.forecast.use_cases.compact import (
     _attach_invalid_method_guidance,
     _conformal_summary,
     _forecast_generate_compact_rows,
-    _forecast_point_mode,
-    _is_interval_unavailable_warning,
     _library_method_error,
     _normalize_forecast_time_fields,
     _normalize_trader_detail,
@@ -123,14 +121,11 @@ def _apply_conformal_intervals_detail(
     payload.setdefault("symbol", request.symbol)
     payload.setdefault("timeframe", request.timeframe)
     forecast_rows = _forecast_generate_compact_rows(payload)
-    point_mode = _forecast_point_mode(payload)
     detail_value = _normalize_trader_detail(getattr(request, "detail", "compact"))
     if detail_value == "full":
         out = dict(payload)
         if forecast_rows:
             out.setdefault("forecast", forecast_rows)
-        if point_mode:
-            out.setdefault("point_forecast_mode", point_mode)
         out["detail"] = "full"
         return out
 
@@ -205,8 +200,6 @@ def _apply_conformal_intervals_detail(
     conformal = _conformal_summary(payload.get("conformal"))
     if conformal:
         out["conformal"] = conformal
-    if point_mode:
-        out["point_forecast_mode"] = point_mode
     if forecast_rows:
         out["forecast"] = forecast_rows
         for key in (
@@ -842,15 +835,6 @@ def run_forecast_conformal_intervals(
         result["conformal"]["interval_usage"] = result["interval_usage"]
         result = _attach_analysis_time_window(result, request)
         alpha_warning = _conformal_alpha_warning(request.ci_alpha)
-        warnings_out = result.get("warnings")
-        if isinstance(warnings_out, list):
-            filtered_warnings = [
-                item for item in warnings_out if not _is_interval_unavailable_warning(item)
-            ]
-            if filtered_warnings:
-                result["warnings"] = filtered_warnings
-            else:
-                result.pop("warnings", None)
         if alpha_warning:
             result["ci_warning"] = alpha_warning
             _append_forecast_warning(result, alpha_warning)

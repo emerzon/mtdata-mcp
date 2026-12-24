@@ -81,6 +81,7 @@ def template_minimal(
         "start": start,
         "end": end,
         "denoise": denoise,
+        "detail": "standard",
     }
     forecast_params = p.get("forecast_params")
     if isinstance(forecast_params, dict) and forecast_params:

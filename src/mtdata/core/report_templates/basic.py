@@ -178,18 +178,6 @@ def _complete_backtest_ranking(
     return ranking, excluded_incomplete
 
 
-def _is_degenerate_forecast_payload(payload: Dict[str, Any]) -> bool:
-    vals = _extract_forecast_values(payload)
-    if not vals:
-        return True
-    if len(vals) < 3:
-        return False
-    first = vals[0]
-    span = max(vals) - min(vals)
-    tol = max(1e-9, abs(first) * 1e-6)
-    return span <= tol
-
-
 def template_basic(  # noqa: C901
     symbol: str,
     horizon: int,
@@ -588,6 +576,7 @@ def template_basic(  # noqa: C901
                 "start": start,
                 "end": end,
                 "denoise": denoise,
+                "detail": "standard",
             }
             if p.get("forecast_ci_alpha") not in (None, ""):
                 forecast_kwargs["ci_alpha"] = float(p.get("forecast_ci_alpha"))
@@ -601,12 +590,12 @@ def template_basic(  # noqa: C901
                 }
                 fallback_notes.append(f"{method_name}: forecast error ({fc.get('error')})")
                 continue
-            if _is_degenerate_forecast_payload(fc):
+            if not _extract_forecast_values(fc):
                 failure_causes[method_name] = {
-                    'code': 'degenerate_forecast',
-                    'message': 'forecast values were degenerate',
+                    'code': 'forecast_without_values',
+                    'message': 'the forecast had no usable values',
                 }
-                fallback_notes.append(f"{method_name}: degenerate forecast")
+                fallback_notes.append(f"{method_name}: forecast without usable values")
                 continue
             selected_method = method_name
             selected_stats = dict(stats_by_method.get(method_name) or best_stats or {})
@@ -726,6 +715,7 @@ def template_basic(  # noqa: C901
             "start": start,
             "end": end,
             "denoise": denoise,
+            "detail": "standard",
         }
         if p.get("forecast_ci_alpha") not in (None, ""):
             forecast_kwargs["ci_alpha"] = float(p.get("forecast_ci_alpha"))

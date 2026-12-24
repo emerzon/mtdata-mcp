@@ -274,8 +274,6 @@ def forecast_direction_blocked(payload: Dict[str, Any]) -> bool:
         forecast_history_blocked(payload)
         or forecast_calibration_blocked(payload)
         or payload.get("signal_status") == "not_actionable"
-        or payload.get("forecast_status") == "non_informative"
-        or payload.get("path_flat") is True
         or bool(payload.get("truncated"))
     )
 

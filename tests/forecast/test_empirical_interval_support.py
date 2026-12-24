@@ -10,10 +10,7 @@ from mtdata.forecast.requests import (
     ForecastConformalIntervalsRequest,
     ForecastGenerateRequest,
 )
-from mtdata.forecast.use_cases.compact import (
-    _annotate_forecast_generate_quality,
-    _forecast_compact_ci,
-)
+from mtdata.forecast.use_cases.compact import _annotate_forecast_generate_quality
 
 
 @pytest.mark.parametrize("alpha", [False, True, 2.0, -0.1, np.inf, np.nan, np.array(0.1)])
@@ -55,9 +52,7 @@ def test_a_missing_range_is_explained_in_the_answer():
         denoise_used=False, metadata=metadata, symbol="EURUSD", timeframe="H1",
     )
     assert "lower_price" not in payload
-    uncertainty = _forecast_compact_ci(payload)
-    assert uncertainty["status"] == "unavailable"
-    assert uncertainty["reason"] == metadata["ci_unavailable_reason"]
+    assert payload["ci_status"] == "unavailable"
     assert metadata["ci_unavailable_reason"] in payload["warnings"]
     payload["forecast_reliability"] = "adequate"
     quality = _annotate_forecast_generate_quality(payload)

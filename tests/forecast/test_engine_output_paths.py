@@ -299,7 +299,7 @@ def test_direction_cannot_be_confirmed_by_truncated_or_inverted_intervals(lower,
     })
     context = result["forecast_vs_last_price"]
     assert context["direction_actionable"] is False
-    assert context["direction_interval_basis"] == "not_comparable"
+    assert context["direction_suppressed_reason"] == "forecast_uncertainty_not_available"
 
 
 @pytest.mark.parametrize("override", [
@@ -317,7 +317,6 @@ def test_unverified_forecast_path_cannot_retain_actionable_metadata(override):
         **override,
     })
     assert "forecast_vs_last_price" not in result
-    assert result["signal_status"] == "not_actionable"
 
 
 @pytest.mark.parametrize("last,point,digits,expected", [
@@ -348,17 +347,16 @@ def test_band_that_misses_an_earlier_point_does_not_confirm_direction():
 
 
 @pytest.mark.parametrize("block", [
-    {"signal_status": "not_actionable"}, {"ci_available": 0}, {"calibration_complete": 0},
+    {"calibration_complete": 0},
     {"calibration_anchor_tests_failed": True}, {"conformal": {"ci_status": "unavailable"}},
     {"conformal": {"min_calibration_points": 40}, "required_calibration_points": 99},
 ])
-def test_interval_confirmation_cannot_override_failed_calibration_or_signal_flags(block):
+def test_interval_confirmation_cannot_override_failed_calibration(block):
     result = _annotate_forecast_generate_quality({
         "last_price": 100, "forecast_price": [101, 103], "ci_status": "available",
         "lower_price": [100, 102], "upper_price": [103, 104], **block,
     })
     assert result["forecast_vs_last_price"]["direction_actionable"] is False
-    assert result["signal_status"] == "not_actionable"
 
 
 @pytest.mark.parametrize("detail", ["compact", "standard", "full", "summary"])

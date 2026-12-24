@@ -48,7 +48,7 @@ def test_the_default_is_the_plain_average_of_three_methods():
     prices = 100 + np.cumsum(np.random.default_rng(1).normal(size=300))
     answer = combine(prices, 5)
     assert list(answer.metadata["components"]) == ["naive", "theta", "fourier_ols"]
-    assert answer.metadata["weights"] == pytest.approx(dict.fromkeys(["naive", "theta", "fourier_ols"], 1 / 3))
+    assert answer.metadata["weights"] == pytest.approx(dict.fromkeys(["naive", "theta", "fourier_ols"], 0.3333))
     assert answer.forecast == pytest.approx(np.mean(list(answer.metadata["components"].values()), axis=0))
     assert answer.params_used == {
         "methods": ["naive", "theta", "fourier_ols"], "mode": "average", "expose_components": True,
@@ -114,7 +114,7 @@ def test_invalid_weights_are_refused(components, weights):
 def test_huge_weights_keep_their_ratio(components):
     components({"naive": lambda *_: [1], "theta": lambda *_: [4]})
     answer = combine([3, 4], methods="naive,theta", weights=[1.6e308, 8e307])
-    assert answer.metadata["weights"] == pytest.approx({"naive": 2 / 3, "theta": 1 / 3})
+    assert answer.metadata["weights"] == {"naive": 0.6667, "theta": 0.3333}
     assert answer.forecast.tolist() == pytest.approx([2])
 
 

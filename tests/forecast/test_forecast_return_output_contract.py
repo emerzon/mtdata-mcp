@@ -64,7 +64,6 @@ def test_return_forecast_explains_per_bar_and_cumulative_log_returns(detail, dig
     if detail == "full":
         assert result["lower"] == result["lower_return"] == lower
         assert result["upper"] == result["upper_return"] == upper
-        assert "expm1(sum(returns))" in result["interpretation"]["forecast_return"]
     assert payload["lower"] == lower
     assert payload["forecast_price"] == prices.tolist()
 
@@ -95,7 +94,6 @@ def test_return_diagnostic_intervals_keep_return_precision(digits):
     assert bounds["lower_price"] == [round(value, digits) for value in [99.1234567, 98.9876543]]
     assert bounds["upper_price"] == [round(value, digits) for value in [100.2345678, 101.3456789]]
     assert bounds["usage"] == "diagnostic_only"
-    assert result["forecast_mode"] == "point_only"
 
 
 @pytest.mark.parametrize("digits", [0, 2, 5])

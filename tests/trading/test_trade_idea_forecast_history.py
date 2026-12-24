@@ -9,8 +9,6 @@ from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
     {"last_price_stale": True},
     {"data_window": {"last_observation_stale": True}},
     {"denoise_usage": "research_only"},
-    {"point_forecast_mode": "flat_model_path"},
-    {"forecast_status": "non_informative"},
     {"ci_status": "insufficient_calibration"},
     {"ci_available": False},
     {"interval_usage": "diagnostic_only"},

@@ -118,38 +118,23 @@ export type ResultFeedback = {
   details: string[]
 }
 
-/** Preserve successful forecast reliability disclosures alongside the rendered path. */
+/** What a forecast says, and what speaks against trusting it. */
 export function forecastResultFeedback(result: ForecastPayload): ResultFeedback {
-  const forecastStatus = String(result.forecast_status || 'ready').toLowerCase()
-  const trustLevel = String(result.trust_level || 'unknown').toLowerCase()
-  const signalStatus = String(result.signal_status || 'unknown').toLowerCase()
-  const ciStatus = String(result.ci_status || 'unknown').toLowerCase()
-  const forecastMode = String(result.forecast_mode || 'unknown').toLowerCase()
+  const context = result.forecast_vs_last_price
+  const range = result.ci_status === 'available' && result.ci_alpha
   const statuses = [
-    `Forecast: ${humanizeStatus(forecastStatus)}`,
-    `Trust: ${humanizeStatus(trustLevel)}`,
-    `Signal: ${humanizeStatus(signalStatus)}`,
-    `Intervals: ${humanizeStatus(ciStatus)}`,
-    `Mode: ${humanizeStatus(forecastMode)}`,
+    context?.horizon_delta_pct == null ? null : `${formatSignedPercent(context.horizon_delta_pct, 2)} at the end`,
+    context?.direction_actionable ? `Direction: ${context.direction}` : 'No clear direction',
+    range ? `${Number((100 * (1 - range)).toFixed(1))}% range` : 'No range',
   ]
-  const details = (result.warnings ?? []).map(outputWarningMessage)
-  for (const blocker of result.trust_blockers ?? []) {
-    details.push(`Trust blocker: ${humanizeStatus(blocker)}`)
-  }
-  if (result.uncertainty?.reason && ciStatus !== 'available') {
-    details.push(result.uncertainty.reason)
-  }
+  const details = [
+    ...(result.warnings ?? []).map(outputWarningMessage),
+    ...(result.trust_blockers ?? []).map((blocker) => `Caution: ${humanizeStatus(blocker)}`),
+  ]
   const uniqueDetails = [...new Set(details.filter(Boolean))]
-  const degraded =
-    !['ready', 'complete', 'informative'].includes(forecastStatus) ||
-    ['low', 'degraded', 'unusable'].includes(trustLevel) ||
-    signalStatus === 'not_actionable' ||
-    forecastMode === 'point_only' ||
-    !['available', 'not_requested', 'unknown'].includes(ciStatus) ||
-    uniqueDetails.length > 0
   return {
-    tone: degraded ? 'warning' : 'success',
-    summary: statuses.join(' · '),
+    tone: uniqueDetails.length ? 'warning' : 'success',
+    summary: statuses.filter(Boolean).join(' · '),
     details: uniqueDetails,
   }
 }

@@ -79,8 +79,7 @@ def test_forecast_routes_to_volatility_endpoint(monkeypatch):
         method="theta",
         ci_alpha=0.05,
     )
-    assert requested["ci_status"] == "requested_but_unavailable"
-    assert requested["requested_ci_alpha"] == 0.05
+    assert requested["warnings"] == ["A volatility forecast has no range, so ci_alpha has no effect."]
 
 
 def test_forecast_volatility_uses_and_discloses_top_level_lookback(monkeypatch):

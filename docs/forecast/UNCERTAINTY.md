@@ -86,6 +86,9 @@ bars of history. With 100 bars, a 90% range held in 88% of the cases, and with 2
 `forecast_generate` calls a forecast bullish or bearish only if the whole range at the last
 bar lies above or below the last price. Otherwise `direction_actionable` is `false`.
 
+That is rare, and rightly so: in tests on 15 markets, no method forecast prices better than
+simply repeating the last one. A flat line with a good range is an honest answer.
+
 ---
 
 ## Conformal Intervals (`forecast_conformal_intervals`)

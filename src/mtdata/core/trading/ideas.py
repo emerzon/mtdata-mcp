@@ -199,12 +199,6 @@ def _forecast_direction(
 def _forecast_block_reason(payload: Any, *, historical: bool, point_only: bool) -> Optional[str]:
     if _section_failed(payload) or (not historical and forecast_history_blocked(payload)):
         return "forecast failed or its history policy was not met"
-    if (
-        payload.get("path_flat") is True
-        or payload.get("forecast_status") == "non_informative"
-        or payload.get("point_forecast_mode") == "flat_model_path"
-    ):
-        return "forecast path is non-informative"
     if forecast_calibration_blocked(payload) or (
         not point_only and (
             payload.get("ci_available", True) is not True
@@ -795,14 +789,10 @@ def _compact_forecast(
             key: context[key]
             for key in (
                 "direction",
-                "direction_basis",
                 "direction_actionable",
                 "direction_status",
                 "direction_suppressed_reason",
                 "point_estimate_direction",
-                "direction_interval_excludes_last_price",
-                "direction_interval_basis",
-                "direction_interpretation",
                 "horizon_delta",
                 "horizon_delta_pct",
             )
@@ -1058,7 +1048,7 @@ def _default_call_section(name: str, kwargs: Dict[str, Any]) -> Any:
                     # The side is given, so the size of the forecast move decides, not its range.
                     ci_alpha=0.0,
                     as_of=kwargs.get("as_of"),
-                    detail="compact",
+                    detail="standard",
                 ),
             )
         from ...forecast.requests import ForecastConformalIntervalsRequest

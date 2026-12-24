@@ -852,11 +852,9 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
                 "predictions",
                 "horizon",
                 "quantity",
-                "uncertainty",
                 "ci_status",
-                "forecast_mode",
+                "ci_alpha",
                 "forecast_vs_last_price",
-                "signal_status",
                 "trust_level",
                 "trust_blockers",
                 "calendar_treatment",
@@ -953,7 +951,7 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
                 timeframe=timeframe,
                 method="theta",
                 horizon=horizon,
-                detail="compact",
+                detail="standard",
             )
     except Exception as exc:
         return _section_error(exc)

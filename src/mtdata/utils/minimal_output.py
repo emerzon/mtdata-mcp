@@ -495,10 +495,6 @@ def _normalize_forecast_payload(  # noqa: C901
             "forecast_time_semantics",
             "forecast_value_semantics",
             "forecast_vs_last_price",
-            "path_flat",
-            "path_range",
-            "forecast_status",
-            "signal_status",
             "trust_level",
             "trust_level_basis",
             "trust_blockers",
@@ -2632,37 +2628,10 @@ def _compact_forecast_ci(
     if not _is_empty_value(ci_status):
         out["status"] = ci_status
 
-    if ci_status == "not_requested":
-        out["mode"] = "point_only"
-        out["reason"] = (
-            "ci_alpha was not requested; direction is based on the point estimate only."
-        )
-        out["recommended_tool"] = "forecast_conformal_intervals"
-
     if alpha is not None:
         out["ci_alpha"] = alpha
     if not _is_empty_value(confidence_level):
         out["confidence_level"] = confidence_level
-
-    if ci_status == "unavailable":
-        method = str(payload.get("method") or "").strip()
-        warnings_in = payload.get("warnings")
-        warnings_clean = (
-            [str(item).strip() for item in warnings_in if str(item).strip()]
-            if isinstance(warnings_in, list)
-            else []
-        )
-        if any("confidence intervals are unavailable" in item for item in warnings_clean):
-            if method:
-                out["hint"] = (
-                    f"{method} produces point forecasts only. "
-                    "Use forecast_conformal_intervals for residual-quantile uncertainty bands."
-                )
-            else:
-                out["hint"] = (
-                    "This method produces point forecasts only. "
-                    "Use forecast_conformal_intervals for residual-quantile uncertainty bands."
-                )
 
     interval_summary = payload.get("interval_summary")
     if isinstance(interval_summary, dict) and not has_interval_columns:
