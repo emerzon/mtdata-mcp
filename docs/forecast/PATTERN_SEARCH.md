@@ -169,8 +169,8 @@ the same bars in random order showed nearly as many, 0.80 per request instead of
 **For backtests:** a scan of the past looks at every bar with nothing but the bars before it.
 `confirmation_date` (with `--detail full`) is the close of the bar that first showed the pattern,
 and `breakout_date` the close of the bar that showed its break. Act at the later one of both: the
-average bar range changes a little with every bar, so one of twelve patterns shows up only after
-its break. All points of a row were known when the pattern broke.
+average bar range changes a little with every bar, so one of twelve patterns that break shows up
+only afterwards. All points of a row were known when the pattern broke.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 1000 --config '{"scan_historical":true}' --include-completed true --detail full
