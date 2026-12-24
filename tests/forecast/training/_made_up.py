@@ -44,6 +44,7 @@ class MadeUp(ForecastMethod):
 
     def train(self, series, horizon, seasonality, params, **kwargs: Any) -> TrainResult:
         os.write(1, b"printed by a C library\n")
+        print("\u2713 printed by Python")  # the usual code page of Windows does not have this character
         time.sleep(float(params.get("seconds", 0)))
         if "exit_code" in params:
             print("a last word", file=sys.stderr)

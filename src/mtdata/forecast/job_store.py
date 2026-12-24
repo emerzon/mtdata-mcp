@@ -260,7 +260,8 @@ class JobStore:
         if job.status in FINAL_STATUSES or _program_runs(job):
             return job
         outcome = {"status": "failed", "error": ABANDONED, "completed_at": time.time()}
-        self.change(job.task_id, only_if=job.status, **outcome)
+        if not self.change(job.task_id, only_if=job.status, **outcome):
+            return self.get(job.task_id) or job  # it went on after it was read
         logger.warning("Training job %s was abandoned by its program (process %s).", job.task_id, job.owner_pid)
         return replace(job, **outcome)
 

@@ -6,6 +6,7 @@ import time
 import psutil
 import pytest
 
+from mtdata.forecast import job_store
 from mtdata.forecast.interface import TrainedModelHandle
 from mtdata.forecast.job_store import ABANDONED, JobStore, TrainingJob
 
@@ -58,6 +59,17 @@ def test_job_lives_as_long_as_its_program(store, owner, status):
     assert store.get("task").status == status
     assert store.list_jobs(status=status)[0].error == (ABANDONED if status == "failed" else None)
     assert (store.find_active("mlf_rf", "EURUSD_H1", "hash") is None) == (status == "failed")
+
+
+def test_job_that_ended_just_before_its_program_is_not_lost(store, monkeypatch):
+    store.add(_job())
+
+    def ends_with_its_job(job):
+        store.change(job.task_id, status="completed")
+        return False
+
+    monkeypatch.setattr(job_store, "_program_runs", ends_with_its_job)
+    assert (store.get("task").status, store.get("task").error) == ("completed", None)
 
 
 def test_cleanup_forgets_only_what_ended_long_ago(store):

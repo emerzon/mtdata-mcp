@@ -38,6 +38,7 @@ def _statuses(manager):
 
 
 def test_every_end_of_a_worker_ends_its_job(manager, store, caplog):
+    """Whatever a worker prints reaches the log and does not disturb the training."""
     good, bad, dead = (
         manager.submit(training(**params))[0] for params in ({}, {"error": "no such depth"}, {"exit_code": 3})
     )
@@ -47,7 +48,8 @@ def test_every_end_of_a_worker_ends_its_job(manager, store, caplog):
     assert ends[1].error == "RuntimeError: no such depth"
     assert ends[2].error == "Training worker exited with code 3."
     # Operators find the traceback and the last words in the log.
-    assert "Traceback" in caplog.text and "a last word" in caplog.text
+    for text in ("Traceback", "a last word", "printed by a C library", "\u2713 printed by Python"):
+        assert text in caplog.text
     assert not list(store.root.glob(".task-diagnostics/*"))
     assert all(job.created_at <= job.started_at <= job.completed_at for job in ends)
 

@@ -148,10 +148,10 @@ def _remove_training_diagnostic(path: str | Path) -> None:
 
 def _write_output_to(path: str) -> None:
     """Send whatever a worker and its libraries print to a file. The output of its program may be a protocol."""
-    with open(path, "wb") as log:
-        for stream in (1, 2):
-            os.dup2(log.fileno(), stream)
-    sys.stdout.reconfigure(line_buffering=True)
+    log = open(path, "w", buffering=1, encoding="utf-8")
+    for stream in (1, 2):
+        os.dup2(log.fileno(), stream)
+    sys.stdout = sys.stderr = log
     faulthandler.enable()
     logging.basicConfig(level=logging.WARNING)
 
@@ -268,21 +268,21 @@ class TaskManager:
     def _run_job(
         self, task_id: str, spec: TrainingSpec, answer: Optional[Callable[[TrainedModelHandle], Dict[str, Any]]]
     ) -> None:
-        category = str(ForecastRegistry.get(spec.method).training_category)
-        with self._slots["heavy" if category == "heavy" else "light"]:
-            try:
+        try:
+            category = str(ForecastRegistry.get(spec.method).training_category)
+            with self._slots["heavy" if category == "heavy" else "light"]:
                 # Somebody may have cancelled the job while it was waiting.
                 if self._jobs.change(task_id, only_if="pending", status="running", stage="starting", started_at=time.time()):
                     outcome = self._watch_worker(task_id, spec, category)
                     if outcome["status"] == "completed" and answer is not None:
                         outcome["forecast"] = _forecast_of(answer, outcome["result"])
                     self._jobs.change(task_id, **outcome, completed_at=time.time())
-            except Exception as exc:
-                logger.exception("event=forecast_training_failed task_id=%s method=%s", task_id, spec.method)
-                error = _public_training_error(exc, exception_type=type(exc).__name__)
-                self._jobs.change(task_id, status="failed", error=error, completed_at=time.time())
-            finally:
-                self._watchers.pop(task_id, None)
+        except Exception as exc:
+            logger.exception("event=forecast_training_failed task_id=%s method=%s", task_id, spec.method)
+            error = _public_training_error(exc, exception_type=type(exc).__name__)
+            self._jobs.change(task_id, status="failed", error=error, completed_at=time.time())
+        finally:
+            self._watchers.pop(task_id, None)
 
     def _watch_worker(self, task_id: str, spec: TrainingSpec, category: str) -> Dict[str, Any]:
         """Train in a new process. Returns how the job ended."""
