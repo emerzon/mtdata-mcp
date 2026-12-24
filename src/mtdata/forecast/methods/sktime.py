@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import warnings
 from typing import Any, Dict, List, Optional
@@ -18,6 +19,7 @@ from ..interface import (
     ProgressReporter,
     TrainResult,
 )
+from ..series_traits import season_in_use
 
 try:
     import importlib.util as _importlib_util
@@ -28,6 +30,13 @@ except Exception:
 _SKTIME_IMPORT_ERROR = "sktime is not installed; install it to enable sktime-based forecast methods."
 _SKTIME_ESTIMATOR_NAMESPACE = "sktime.forecasting."
 logger = logging.getLogger(__name__)
+
+_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    # Without this, it does not choose anything.
+    "AutoETS": {"auto": True},
+    # With a season, it repeats old prices from the same time of day.
+    "NaiveForecaster": {"sp": 1},
+}
 
 
 def _validated_estimator_path(value: Any) -> str:
@@ -88,6 +97,14 @@ def _sktime_bounds(
     if paths is None:
         raise ValueError("invalid intervals for the point forecast")
     return paths[0], paths[1]
+
+
+def _settings_used(estimator: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The given settings, and the season that the estimator really has, or 0 for none."""
+    internal_keys = {"quantity", "exog_used", "exog_future"}
+    season = getattr(estimator, "sp", None) or 0
+    given = {name: value for name, value in params.items() if name not in internal_keys}
+    return {**given, "seasonality": 0 if season == 1 else season}
 
 
 def _align_sktime_future_exog(y: pd.Series, X_future: Any, horizon: int) -> Any:
@@ -188,7 +205,7 @@ class SktimeMethod(ForecastMethod):
         if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
             y = y.reset_index(drop=True)
 
-        estimator = self._get_estimator(seasonality, params)
+        estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality), params)
         reporter.stage(1, "Fitting sktime estimator", force=True)
         if cancel_token is not None:
             cancel_token.raise_if_cancelled()
@@ -209,10 +226,7 @@ class SktimeMethod(ForecastMethod):
 
         artifact_bytes = self.serialize_artifact(estimator)
         reporter.stage(3, "Training complete", force=True)
-        return TrainResult(
-            artifact_bytes=artifact_bytes,
-            params_used={"seasonality": seasonality, **params},
-        )
+        return TrainResult(artifact_bytes=artifact_bytes, params_used=_settings_used(estimator, params))
 
     def predict_with_model(  # noqa: C901
         self,
@@ -330,7 +344,7 @@ class SktimeMethod(ForecastMethod):
         return ForecastResult(
             forecast=f_vals,
             ci_values=ci_values,
-            params_used={"seasonality": seasonality, **params},
+            params_used=_settings_used(estimator, params),
             metadata=metadata,
         )
 
@@ -344,8 +358,11 @@ class GenericSktimeMethod(SktimeMethod):
 
     PARAMS: List[Dict[str, Any]] = [
         {"name": "estimator", "type": "str", "description": "Fully qualified class path."},
-        {"name": "estimator_params", "type": "dict", "description": "Constructor kwargs for estimator."},
-        {"name": "seasonality", "type": "int|null", "description": "Seasonal period (sp) if supported."},
+        {"name": "estimator_params", "type": "dict", "description": "Settings of the estimator, for example {\"deseasonalize\": false}."},
+        {
+            "name": "seasonality", "type": "int",
+            "description": "Bars after which the pattern repeats (default: a day of bars, if the history shows a pattern).",
+        },
     ]
     
     @property
@@ -353,7 +370,9 @@ class GenericSktimeMethod(SktimeMethod):
         return "sktime"
         
     def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
-        estimator_path = _validated_estimator_path(params.get('estimator'))
+        estimator_path = _validated_estimator_path(
+            params.get('estimator') or getattr(self, "CAPABILITY_SELECTOR_VALUE", None)
+        )
         if not _HAS_SKTIME:
             raise RuntimeError(_SKTIME_IMPORT_ERROR)
             
@@ -396,21 +415,19 @@ class GenericSktimeMethod(SktimeMethod):
                 f"Estimator '{estimator_path}' is not a sktime BaseForecaster."
             )
              
-        # Filter params
-        import inspect
-        try:
-            sig = inspect.signature(estimator_cls)
-            valid_params = set(sig.parameters.keys())
-        except ValueError:
-            valid_params = set()
-            
-        est_params = {k: v for k, v in params.items() if k in valid_params}
-        
-        # Inject seasonality (sp) if applicable
-        if 'sp' in valid_params and 'sp' not in est_params:
-            est_params['sp'] = max(1, seasonality)
-            
-        return estimator_cls(**est_params)
+        accepted = inspect.signature(estimator_cls).parameters
+        given = params.get("estimator_params") or {}
+        if not isinstance(given, dict):
+            raise ValueError("estimator_params must be an object of settings.")
+        if unknown := sorted(set(given) - set(accepted)):
+            raise ValueError(
+                f"{class_name} has no setting {', '.join(unknown)}. It has {', '.join(sorted(accepted))}."
+            )
+        settings = dict(_DEFAULTS.get(class_name, {}))
+        if "sp" in accepted and (params.get("seasonality") is not None or "sp" not in settings):
+            settings["sp"] = max(1, int(seasonality))
+        settings.update({name: value for name, value in params.items() if name in accepted}, **given)
+        return estimator_cls(**settings)
 
 
 @ForecastRegistry.register("skt_theta")
@@ -424,11 +441,6 @@ class SktThetaMethod(GenericSktimeMethod):
     def name(self) -> str:
         return "skt_theta"
 
-    def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
-        p = dict(params or {})
-        p.setdefault("estimator", "sktime.forecasting.theta.ThetaForecaster")
-        return super()._get_estimator(seasonality, p)
-
 
 @ForecastRegistry.register("skt_naive")
 class SktNaiveMethod(GenericSktimeMethod):
@@ -441,12 +453,6 @@ class SktNaiveMethod(GenericSktimeMethod):
     def name(self) -> str:
         return "skt_naive"
 
-    def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
-        p = dict(params or {})
-        p.setdefault("estimator", "sktime.forecasting.naive.NaiveForecaster")
-        p.setdefault("strategy", "last")
-        return super()._get_estimator(seasonality, p)
-
 
 @ForecastRegistry.register("skt_autoets")
 class SktAutoETSMethod(GenericSktimeMethod):
@@ -458,8 +464,3 @@ class SktAutoETSMethod(GenericSktimeMethod):
     @property
     def name(self) -> str:
         return "skt_autoets"
-
-    def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
-        p = dict(params or {})
-        p.setdefault("estimator", "sktime.forecasting.ets.AutoETS")
-        return super()._get_estimator(seasonality, p)

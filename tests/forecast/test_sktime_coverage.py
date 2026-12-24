@@ -51,7 +51,9 @@ class _FakeForecaster(_FakeBaseForecaster):
 
 
 class _FakeThetaForecaster(_FakeForecaster):
-    pass
+    def __init__(self, sp=1, **kw):
+        super().__init__(**kw)
+        self.sp = sp
 
 
 class _FakeNaiveForecaster(_FakeForecaster):
@@ -152,14 +154,7 @@ class TestGenericSktimeGetEstimator:
 
     def test_sp_injection(self):
         """sp should be injected if estimator accepts it."""
-        # Patch signature to accept sp
-        _FakeThetaForecaster.__init__ = lambda self, sp=1, **kw: _FakeForecaster.__init__(self, sp=sp, **kw)
-        try:
-            m = GenericSktimeMethod()
-            est = m._get_estimator(12, {})
-            assert est._kw.get("sp") == 12
-        finally:
-            _FakeThetaForecaster.__init__ = _FakeForecaster.__init__
+        assert GenericSktimeMethod()._get_estimator(12, {}).sp == 12
 
     def test_invalid_estimator_path(self):
         m = GenericSktimeMethod()
@@ -358,9 +353,10 @@ class TestSktimeMethodForecast:
 
     def test_params_used(self):
         m = GenericSktimeMethod()
-        res = m.forecast(_series(), horizon=5, seasonality=12, params={"some_key": "val"})
-        assert res.params_used["seasonality"] == 12
-        assert res.params_used["some_key"] == "val"
+        res = m.forecast(_series(), horizon=5, seasonality=12, params={"some_key": "val", "seasonality": 12})
+        assert res.params_used == {"seasonality": 12, "some_key": "val"}
+        line = pd.Series(np.arange(100.0))
+        assert m.forecast(line, horizon=5, seasonality=12, params={}).params_used == {"seasonality": 0}
 
     def test_exog_future_as_dataframe(self):
         s = _series()
