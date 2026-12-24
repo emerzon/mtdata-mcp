@@ -180,11 +180,12 @@ def options_chain(
     offset: Annotated[int, Field(ge=0)] = 0,
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
-    """Show the options on a US-listed share, fund or index for one expiration.
+    """Show the option chain of a US-listed share, fund or index, with volatility and Greeks.
 
-    Without ``expiration`` the next one is shown that still trades. Compact
-    answers have the 20 contracts nearest to the price of the underlying, and
-    ``detail=full`` has 200. Filters apply before ``limit`` and ``offset``.
+    A chain has the calls and puts for one expiration, by default the next one
+    that still trades. Compact answers have the 20 contracts nearest to the
+    price of the underlying, and ``detail=full`` has 200. Filters apply before
+    ``limit`` and ``offset``.
     What all contracts have in common is told once in
     ``shared_contract_status``. ``option_chain_quality`` says how far the quotes
     can be trusted: only Tradier tells when an option was quoted.

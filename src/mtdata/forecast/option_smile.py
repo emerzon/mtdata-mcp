@@ -34,8 +34,8 @@ class Smile:
         """Return the volatility at which a strike is quoted, by default from the side that is out of the money.
 
         In the money the volatility drowns in the price of the shares. Black's formula knows no early exercise, but out
-        of the money that hardly matters: on 570 made-up chains of American options, some with dividends, 90% of the
-        volatilities were within 0.19 points. QuantLib's American model was no better and took 70 times as long.
+        of the money that hardly matters: on 1,200 made-up chains of American options, some with dividends, 90% of the
+        volatilities were within 0.2 points. QuantLib's American model was no better and took 70 times as long.
         """
         import QuantLib as ql
 

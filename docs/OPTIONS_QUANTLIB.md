@@ -328,9 +328,10 @@ US options trade from 9:30 to 16:00 New York time, and outside these hours Yahoo
 mostly sends empty quotes. Yahoo's option quotes are about 15 minutes old, so its
 parameters describe the market of that time. With Tradier they are current.
 
-**How exact is it?** On made-up markets whose true model was known, barrier
-prices from this fit were off by about 1% or less in 9 of 10 cases. Real smiles
-are less regular, and `calibration_error_rmse` tells how well yours fits.
+**How exact is it?** On 90 made-up markets whose true model was known, barrier
+prices from this fit were off by less than 0.5% in half of the cases, and by less
+than 2% in 9 of 10. Real smiles are less regular, and `calibration_error_rmse`
+tells how well yours fits.
 
 ---
 

@@ -578,7 +578,7 @@ See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md) for data requirements, exampl
 |---------|-------------|
 | `options_provider_status` | Say from which provider option chains come, according to the settings |
 | `options_expirations` | List the dates on which options expire |
-| `options_chain` | Show the options for one expiration, with volatility and Greeks |
+| `options_chain` | Show the option chain of a share, fund or index, with volatility and Greeks |
 | `options_barrier_price` | Price a barrier option on your machine |
 | `options_heston_calibrate` | Fit Heston's volatility model to the options of one expiration |
 
