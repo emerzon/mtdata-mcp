@@ -93,12 +93,15 @@ forecast-classical = [
     "tsfresh>=0.21.2",
 ]
 forecast-foundation = [
+    # Raise the lower limit only if you must. pip then replaces a torch that uses the GPU by the one from PyPI, which only
+    # uses the CPU on Windows.
     "torch>=2.13.0,<3",
     "pillow>=12.3.0",
     "accelerate>=1.14.0",
     "chronos-forecasting>=3.0.0",
     "transformers>=5.15.1,<6",
-    "huggingface-hub>=1.28.0,<2",
+    # No upper limit, because Transformers sets one. With ours, pip silently installed an older Transformers.
+    "huggingface-hub>=1.28.0",
 ]
 forecast-timesfm = [
     "torch>=2.13.0,<3",
@@ -110,8 +113,8 @@ web = [
     "uvicorn[standard]>=0.52.4",
 ]
 news-embeddings = [
-    "sentence-transformers>=5.7.0,<6",
-    "huggingface-hub>=1.28.0,<2",
+    "sentence-transformers>=5.7.0,<7",
+    "huggingface-hub>=1.28.0",
 ]
 news-ycnbc = [
     "ycnbc>=1.0.12",
@@ -135,13 +138,13 @@ all = [
     "accelerate>=1.14.0",
     "chronos-forecasting>=3.0.0",
     "transformers>=5.15.1,<6",
-    "huggingface-hub>=1.28.0,<2",
+    "huggingface-hub>=1.28.0",
     "timesfm[torch]>=3.0.1,<4",
     "safetensors>=0.5.3",
     "tsdownsample>=0.1.5.1",
     "fastapi>=0.141.1",
     "uvicorn[standard]>=0.52.4",
-    "sentence-transformers>=5.7.0,<6",
+    "sentence-transformers>=5.7.0,<7",
     "umap-learn>=0.5.12",
 ]
 

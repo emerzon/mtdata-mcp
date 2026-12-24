@@ -35,6 +35,7 @@ unresolvable or where a dependent framework has not migrated yet.
 | Chronos | 2.3.1 | 3.0.0 | Real forecasts of `chronos3`, `chronos2` and `chronos_bolt`. Only `chronos3` needs 3.0.0 |
 | ycnbc | Git commit `d5e5029` | PyPI 1.0.12 | Same 1.0.12 release; `[news-ycnbc]` no longer uses a Direct URL (PyPI rejects git extras) |
 | Foundation stack | Torch 2.11 / Transformers 5.12 floor | Torch 2.13 / Transformers 5.15.1 floor | Windows cp314 wheel resolution |
+| Hugging Face libraries | huggingface-hub `<2`, Sentence Transformers `<6` | No upper limit / `<7` | 68 forecasts of all six pretrained methods on stored bars, with the lowest versions and with those of December 2026 (Torch 2.16, Transformers 5.27.1, hub 2.8): the same up to 0.01% of the width of the range, with the same start-up time. The news embeddings return the same similarities. Our limit on hub had kept Transformers at 5.24.1. Since 5.25, Transformers replaces some layers by compiled ones from Hugging Face when it loads a model onto a GPU. None of the forecasting models has such a layer, and Sentence Transformers loads onto the CPU first |
 | Scientific/runtime packages | Earlier compatible floors | Latest compatible releases | Full `[all]` resolver pass |
 | Web UI | React 18, Lightweight Charts 4, Tailwind 3, TypeScript 5 | React 19.2, Lightweight Charts 5.2.1, Vite 8.2.2, Tailwind 4.3, TypeScript 7.0 | Frontend tests, type-check, production build, and visual smoke |
 
@@ -57,6 +58,7 @@ ranges.
 | hmmlearn | 0.3.3 | No upstream cp314 wheel, but the MSVC source build succeeds and remains in core | Prefer an upstream wheel to remove the compiler prerequisite |
 | GluonTS / Lag-Llama | GluonTS 0.17.0 | GluonTS now resolves, but mtdata has no GluonTS or Lag-Llama adapter to enable | An adapter and model contract are implemented and tested |
 | Timestral | GitHub release 1.0.0 | Works on Windows cp314, but is not on PyPI, which rejects extras with a direct URL. Users [install it themselves](SETUP.md#timestral) | Mistral AI publishes it on PyPI |
+| Lowest version of Torch | 2.13.0 | New installations get 2.16, which works. A higher lower limit would make pip replace a build for the GPU by the one from PyPI, which only uses the CPU on Windows | mtdata needs something that 2.13 lacks |
 | torchvision | 0.28.0 | Not a dependency, but Chronos fails if an installed one was built for another torch. `forecast_list_methods` then names the command that repairs it | Transformers stops loading it for models without images |
 | TiRex-2, Toto 2.0, t0-gamma | 0.5.0, 2.0.0, 0.6.1 | Tested in December 2026 on volume, the size of bars and prices: not better than Chronos-3 or Timestral. TiRex-2 also needs a C++ compiler on Windows, and Toto 2.0 a newer pydantic | A new release promises more on such data |
 | Kronos | repository `master` | No package to install | The project publishes one |
