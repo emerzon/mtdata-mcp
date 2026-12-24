@@ -42,6 +42,8 @@ dependencies = [
     # Before 1.10.5, all trials of eemd draw the same noise, which then stays in the result.
     "EMD-signal>=1.10.5",
     "vmdpy>=0.2",
+    # Picks the rows that keep the shape of a chart.
+    "tsdownsample>=0.1.5.1",
     # ruptures 1.1.x currently excludes real 3.14.x via requires_python / lacks cp314 wheels
     "ruptures>=1.0.6,<1.1.0",
     # 0.16 will return objects from adfuller and kpss, which core/diagnostics.py reads as tuples.
@@ -133,7 +135,6 @@ all = [
     "huggingface-hub>=1.28.0",
     "timesfm[torch]>=3.0.1,<4",
     "safetensors>=0.5.3",
-    "tsdownsample>=0.1.5.1",
     "fastapi>=0.141.1",
     "uvicorn[standard]>=0.52.4",
     "sentence-transformers>=5.7.0,<7",

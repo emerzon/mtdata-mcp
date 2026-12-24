@@ -9,14 +9,10 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import ruptures as rpt
+from tsdownsample import LTTBDownsampler
 
 from ..shared.constants import SIMPLIFY_DEFAULT_MODE, SIMPLIFY_DEFAULT_POINTS
 from .time import coerce_time_epoch_seconds
-
-try:
-    from tsdownsample import MinMaxLTTBDownsampler
-except Exception:
-    MinMaxLTTBDownsampler = None
 
 
 def _normalize_simplify_spec(simplify: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -62,56 +58,6 @@ def _choose_simplify_points(total: int, spec: Dict[str, Any]) -> int:
         return total
 
 
-_LTTB_DOWNSAMPLER = MinMaxLTTBDownsampler() if MinMaxLTTBDownsampler is not None else None
-
-
-def _fallback_lttb_indices(
-    x: np.ndarray, y: np.ndarray, n_out: int
-) -> List[int]:
-    """Pure-Python Largest-Triangle-Three-Buckets implementation."""
-    m = int(len(y))
-    if n_out >= m:
-        return list(range(m))
-    if n_out <= 2 or m <= 2:
-        return [0, max(0, m - 1)]
-    xx = np.asarray(x, dtype=float)
-    yy = np.asarray(y, dtype=float)
-    every = float(m - 2) / float(n_out - 2)
-    selected = [0]
-    anchor = 0
-    for bucket_index in range(n_out - 2):
-        avg_start = int(np.floor((bucket_index + 1) * every)) + 1
-        avg_end = int(np.floor((bucket_index + 2) * every)) + 1
-        avg_end = min(avg_end, m)
-        if avg_start >= avg_end:
-            avg_x, avg_y = float(xx[-1]), float(yy[-1])
-        else:
-            avg_x = float(np.mean(xx[avg_start:avg_end]))
-            avg_y = float(np.mean(yy[avg_start:avg_end]))
-
-        range_start = int(np.floor(bucket_index * every)) + 1
-        range_end = int(np.floor((bucket_index + 1) * every)) + 1
-        range_end = min(range_end, m - 1)
-        if range_start >= range_end:
-            range_end = min(range_start + 1, m - 1)
-
-        ax, ay = float(xx[anchor]), float(yy[anchor])
-        candidate = range_start
-        max_area = -1.0
-        for index in range(range_start, range_end):
-            area = abs(
-                (ax - avg_x) * (float(yy[index]) - ay)
-                - (ax - float(xx[index])) * (avg_y - ay)
-            )
-            if area > max_area:
-                max_area = area
-                candidate = index
-        selected.append(candidate)
-        anchor = candidate
-    selected.append(m - 1)
-    return _finalize_indices(m, selected)
-
-
 def _finalize_indices(n: int, idxs: List[int]) -> List[int]:
     """Ensure first/last indices exist and output is unique/increasing."""
     if n <= 0:
@@ -153,20 +99,16 @@ def _n_bkps_from_segments_points(n: int, segments: Optional[int], points: Option
 
 
 def _lttb_select_indices(x: List[float], y: List[float], n_out: int) -> List[int]:
-    """Downsampling using tsdownsample when available, else a Python fallback."""
+    """Keep the rows that preserve the shape of a line (Largest-Triangle-Three-Buckets)."""
     m = len(x)
     if n_out >= m:
         return list(range(m))
     if n_out <= 2 or m <= 2:
         return [0, max(0, m - 1)]
-    yy = np.asarray(y, dtype=float)
-    if _LTTB_DOWNSAMPLER is None:
-        return _fallback_lttb_indices(
-            np.asarray(x, dtype=float), yy, int(n_out)
-        )
-    xx = np.asarray(x, dtype=float)
-    idxs = _LTTB_DOWNSAMPLER.downsample(xx, yy, n_out=int(n_out))
-    return _finalize_indices(m, np.asarray(idxs, dtype=int).tolist())
+    kept = LTTBDownsampler().downsample(
+        np.asarray(x, dtype=float), np.asarray(y, dtype=float), n_out=int(n_out)
+    )
+    return _finalize_indices(m, kept.tolist())
 
 
 def _point_line_distance(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
@@ -391,8 +333,6 @@ def _select_indices_for_timeseries(x: List[float], y: List[float], spec: Optiona
         n_out = _choose_simplify_points(len(x), spec)
         idxs = _lttb_select_indices(x, y, n_out)
         meta.update({"points": n_out})
-        if _LTTB_DOWNSAMPLER is None:
-            meta["implementation"] = "python-fallback"
         return idxs, "lttb", meta
     if method == "rdp":
         eps = spec.get("epsilon", None) or spec.get("tolerance", None) or spec.get("eps", None)
@@ -423,8 +363,6 @@ def _select_indices_for_timeseries(x: List[float], y: List[float], spec: Optiona
         n_out = _choose_simplify_points(len(x), spec)
         idxs = _lttb_select_indices(x, y, n_out)
         meta.update({"points": n_out, "fallback": "rdp->lttb"})
-        if _LTTB_DOWNSAMPLER is None:
-            meta["implementation"] = "python-fallback"
         return idxs, "lttb", meta
     if method == "pla":
         max_error = spec.get("max_error", None)
@@ -464,8 +402,6 @@ def _select_indices_for_timeseries(x: List[float], y: List[float], spec: Optiona
         n_out = _choose_simplify_points(len(x), spec)
         idxs = _lttb_select_indices(x, y, n_out)
         meta.update({"points": n_out, "fallback": "pla->lttb"})
-        if _LTTB_DOWNSAMPLER is None:
-            meta["implementation"] = "python-fallback"
         return idxs, "lttb", meta
     if method == "apca":
         max_error = spec.get("max_error", None)
@@ -505,14 +441,10 @@ def _select_indices_for_timeseries(x: List[float], y: List[float], spec: Optiona
         n_out = _choose_simplify_points(len(x), spec)
         idxs = _lttb_select_indices(x, y, n_out)
         meta.update({"points": n_out, "fallback": "apca->lttb"})
-        if _LTTB_DOWNSAMPLER is None:
-            meta["implementation"] = "python-fallback"
         return idxs, "lttb", meta
     n_out = _choose_simplify_points(len(x), spec)
     idxs = _lttb_select_indices(x, y, n_out)
     meta.update({"points": n_out, "fallback": f"{method}->lttb"})
-    if _LTTB_DOWNSAMPLER is None:
-        meta["implementation"] = "python-fallback"
     return idxs, "lttb", meta
 
 

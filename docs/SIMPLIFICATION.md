@@ -74,7 +74,7 @@ Notes:
 
 ### LTTB (`method=lttb`)
 **Largest-Triangle-Three-Buckets** downsampling preserves visual shape well for plotting.
-mtdata uses `tsdownsample` when available and falls back to the built-in Python implementation otherwise. The full Python 3.14 package-index install path includes `tsdownsample>=0.1.5.1`; lean installs can add it directly with `pip install "tsdownsample>=0.1.5.1"`.
+The [tsdownsample](https://github.com/predict-idlab/tsdownsample) package picks the rows.
 
 Recommended parameters:
 - `points` (or `ratio`)

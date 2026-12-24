@@ -7,7 +7,6 @@ from mtdata.utils.simplify import (
     _apca_autotune_max_error,
     _apca_select_indices,
     _choose_simplify_points,
-    _fallback_lttb_indices,
     _finalize_indices,
     _handle_encode_mode,
     _handle_segment_mode,
@@ -114,49 +113,34 @@ class TestNBkpsFromSegmentsPoints:
         assert _n_bkps_from_segments_points(100, None, None) is None
 
 
-class TestFallbackLttbIndices:
+class TestLttbSelectIndices:
     def test_basic(self):
-        x = np.arange(100, dtype=float)
-        y = np.random.RandomState(42).randn(100)
-        result = _fallback_lttb_indices(x, y, 20)
+        x = list(range(100))
+        y = np.random.RandomState(42).randn(100).tolist()
+        result = _lttb_select_indices(x, y, 20)
         assert result[0] == 0
         assert result[-1] == 99
         assert len(result) == 20
 
     def test_nout_exceeds(self):
-        x = np.arange(10, dtype=float)
-        y = np.arange(10, dtype=float)
-        result = _fallback_lttb_indices(x, y, 20)
-        assert result == list(range(10))
-
-    def test_small(self):
-        x = np.arange(2, dtype=float)
-        y = np.array([1.0, 2.0])
-        result = _fallback_lttb_indices(x, y, 2)
-        assert result == [0, 1]
-
-    def test_irregular_x_values_affect_triangle_selection(self):
-        y = np.array([0.0, 4.0, 5.0, 6.0, 0.0, 3.0, 0.0])
-        regular = _fallback_lttb_indices(np.arange(7, dtype=float), y, 4)
-        irregular = _fallback_lttb_indices(
-            np.array([0.0, 1.0, 2.0, 20.0, 21.0, 22.0, 23.0]), y, 4
-        )
-
-        assert regular != irregular
-
-
-class TestLttbSelectIndices:
-    def test_basic(self):
-        x = list(range(100))
-        y = [float(i) for i in range(100)]
-        result = _lttb_select_indices(x, y, 20)
-        assert result[0] == 0
-        assert result[-1] == 99
-
-    def test_nout_exceeds(self):
         x = list(range(5))
         y = [float(i) for i in range(5)]
         assert _lttb_select_indices(x, y, 10) == list(range(5))
+
+    def test_small(self):
+        assert _lttb_select_indices([0.0, 1.0], [1.0, 2.0], 2) == [0, 1]
+
+    def test_a_spike_is_kept(self):
+        y = [0.0] * 200
+        y[73] = 1.0
+        assert 73 in _lttb_select_indices(list(range(200)), y, 10)
+
+    def test_irregular_x_values_affect_triangle_selection(self):
+        y = [0.0, 4.0, 5.0, 6.0, 0.0, 3.0, 0.0]
+        regular = _lttb_select_indices(list(range(7)), y, 4)
+        irregular = _lttb_select_indices([0.0, 1.0, 2.0, 20.0, 21.0, 22.0, 23.0], y, 4)
+
+        assert regular != irregular
 
 
 class TestPointLineDistance:
