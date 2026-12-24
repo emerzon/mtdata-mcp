@@ -113,6 +113,11 @@ def _drop_duplicate_day_week_performance(rows: List[Dict[str, Any]]) -> bool:
     return True
 
 
+def _once_each(trades: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Leave out insider trades that Finviz lists a second time, with the same filing and all else the same."""
+    return list({tuple(trade.items()): trade for trade in trades}.values())
+
+
 def _company(symbol: str, part: str) -> tuple[str, Any]:
     ticker = normalize_equity_provider_symbol(symbol)
     content = company_page(ticker)[part]
@@ -169,7 +174,7 @@ def get_stock_insider_trades(symbol: str) -> Dict[str, Any]:
     ticker, trades = _company(symbol, "insider_trades")
     if not trades:
         raise FinvizNoData(f"Finviz lists no insider trades for {ticker}.")
-    return {"symbol": ticker, "insider_trades": normalize_finviz_dates_in_rows(trades, "Date")}
+    return {"symbol": ticker, "insider_trades": normalize_finviz_dates_in_rows(_once_each(trades), "Date")}
 
 
 @_answer("ratings", company=True)
@@ -253,7 +258,7 @@ def get_insider_activity(option: str = "latest", limit: int = 50, page: int = 1)
     rows = insider_page(option)
     if not rows:
         raise FinvizNoData(f"Finviz lists no insider trades for the table '{option}'.")
-    unique = list({tuple(row.items()): row for row in rows}.values())
+    unique = _once_each(rows)
     trades, total, limit, page, pages = paginate_finviz_records(unique, limit=limit, page=page)
     return {
         "option": option,

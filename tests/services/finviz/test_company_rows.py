@@ -47,6 +47,16 @@ def test_a_total_with_an_unknown_value_is_unknown(profile):
     assert summary["executed_sales_usd"] is None and summary["purchases_usd"] == 0
 
 
+def test_a_trade_that_is_listed_twice_counts_once(site, profile):
+    page = company_page(trades=[SALE, BUY])
+    start = page.index("<tr><td>Cook")
+    line = page[start : page.index("</tr>", start) + len("</tr>")]
+    site.pages["/quote.ashx"] = page.replace(line, line * 2)
+    section = profile("insider")["insider"]
+    assert [row["owner"] for row in section["items"]] == ["Cook Timothy D", "Levinson Arthur D"]
+    assert (section["summary"]["sell_transactions"], section["summary"]["executed_sales_usd"]) == (1, 350_000)
+
+
 def test_insider_rows_name_the_role(profile):
     section = profile("insider", {"trades": [SALE]})["insider"]
     assert section["items"] == [
