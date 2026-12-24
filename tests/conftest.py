@@ -244,9 +244,6 @@ def _restore_mtdata_process_state():
     os.environ.clear()
     os.environ.update(env_snapshot)
     _restore_mt5_config_state(mt5_snapshot)
-    # The adapter asks the module that is installed. What monkeypatch puts back on it would ask that of an old test.
-    if "mtdata.utils.mt5" in sys.modules:
-        vars(sys.modules["mtdata.utils.mt5"].mt5_adapter).clear()
 
 
 @pytest.fixture
