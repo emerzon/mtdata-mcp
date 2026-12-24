@@ -67,6 +67,17 @@ def test_monthly_spx_options_leave_before_the_weekly_ones(market):
     assert "2 contracts are left out" in chain["warnings"][0]
 
 
+def test_a_day_with_settled_options_only_is_an_error(market):
+    _list(market, "SPX", "2026-12-18", "2026-12-31", roots=["SPX"])
+    _at(market, "2026-12-18 11:00")
+
+    refused = get_options_chain("SPX")
+
+    assert refused["error_code"] == "options_expiration_not_listed"
+    assert "settled" in refused["error"]
+    assert refused["expirations"] == ["2026-12-18", "2026-12-31"]
+
+
 @pytest.mark.parametrize("wanted, chosen", [
     ("30d", "2026-12-31"), ("45d", "2027-01-15"), ("1d", "2026-12-04"), ("900d", "2027-01-15"),
     ("10d", "2026-12-04"),  # Seven days before and after: the earlier one

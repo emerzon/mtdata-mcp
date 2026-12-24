@@ -354,6 +354,12 @@ def _chain_answer(
             "expires_at": format_epoch_utc(end),
             "days_to_expiry": round(max(0.0, end - seen_at) / 86400, 4),
         })
+    if not rows:
+        raise OptionsError(
+            provider, "options_expiration_not_listed",
+            f"The options on {symbol} for {expiration} were settled at this morning's open.", final=True,
+            expirations=listed, remediation="Choose a later one of these expirations.",
+        )
     warnings = underlying.pop("warnings", [])
     if settled:
         warnings.append(f"{settled} contracts are left out, because they were settled at this morning's open.")

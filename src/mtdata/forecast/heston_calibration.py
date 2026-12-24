@@ -11,13 +11,13 @@ from typing import Any, Dict, List, NamedTuple, Optional
 
 import numpy as np
 
-from ..services.options_service import get_options_chain, provider_has_quote_times
+from ..services.options_service import get_options_chain
 from ..utils.coercion import round_significant
 from ..utils.freshness import format_age_seconds, round_age_seconds
 from ..utils.time import parse_iso_utc
 from .option_inputs import DEFAULT_RATE, Refused, percent_warnings
 from .option_smile import Smile, read_smile
-from .quantlib_tools import flat_market, quantlib_on
+from .quantlib_tools import flat_market, load_quantlib, quantlib_on
 
 # One expiration does not show how fast variance returns to its mean, nor to which one. Fitted all the same, kappa ran
 # to 0 or to 592, and a quarter of the barrier prices were impossible. With kappa set to 3, and just as well to anything
@@ -31,6 +31,7 @@ _LOWEST, _HIGHEST = -2.5, 2.0
 # How far the fit may miss the volatilities: half of the usual spread, within these limits. It missed ten smiles in the
 # usual shapes of indices and stocks by 0.005 to 0.009. Of 500 smiles of pure noise 8 passed, all at the largest limit.
 _SMALLEST_LIMIT, _LARGEST_LIMIT = 0.01, 0.03
+# The default expiration is a week away. Its options can live a day less, counted from tonight to an open in the morning.
 _MIN_DAYS, _MIN_CONTRACTS = 7, 5
 _SAME_MOMENT_SECONDS = 60.0
 
@@ -53,6 +54,10 @@ def calibrate_heston(
     max_contracts: int = 25,
 ) -> Dict[str, Any]:
     """Fit Heston's model to the quotes of one expiration, to price barrier options that end at about that time."""
+    try:
+        load_quantlib()
+    except Refused as refusal:
+        return refusal.answer
     chain = get_options_chain(symbol, expiration, min_days=_MIN_DAYS)
     if not chain["success"]:
         return chain
@@ -65,9 +70,9 @@ def calibrate_heston(
         root = Counter(contract["root"] for contract in contracts).most_common(1)[0][0]
         contracts = [contract for contract in contracts if contract["root"] == root]
         days = contracts[0]["days_to_expiry"]
-        if days < _MIN_DAYS - 0.5:  # An option that is settled at the open lives a little less than whole days.
+        if days < _MIN_DAYS - 1:
             raise Refused(
-                f"These options live for {days:.1f} more days. The fit needs at least {_MIN_DAYS}.",
+                f"These options live for {days:.1f} more days. The fit needs about a week.",
                 "heston_maturity_too_short", remediation="Choose a later expiration, for example 30d.",
             )
         smile = read_smile(contracts, chain["underlying_price"], rate=risk_free_rate, dividend=dividend_yield)
@@ -235,7 +240,7 @@ def _newest(chain: Dict[str, Any]) -> Optional[float]:
 
 def _age(chain: Dict[str, Any]) -> tuple[Dict[str, Any], List[str]]:
     """Say from when the quotes are, because the parameters belong to that time."""
-    newest, timed = _newest(chain), provider_has_quote_times(chain["provider"])
+    newest, timed = _newest(chain), chain["quotes_as_of"] is not None
     age = None if newest is None else max(0.0, time.time() - newest)
     status = (
         "last_session" if not chain["market_open"]
@@ -252,7 +257,8 @@ def _age(chain: Dict[str, Any]) -> tuple[Dict[str, Any], List[str]]:
         return fields, [f"The newest quote is {format_age_seconds(age)} old, and the parameters are as old as that."]
     newest_trade = "" if age is None else f" The newest trade in this chain is {format_age_seconds(age)} old."
     return fields, [
-        f"Yahoo does not say how old its quotes are.{newest_trade} The parameters are as old as the quotes."
+        f"{chain['provider'].title()} does not say how old these quotes are.{newest_trade} The parameters are as old "
+        "as the quotes."
     ]
 
 

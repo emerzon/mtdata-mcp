@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import random
+import sys
 import threading
 from inspect import unwrap
 from math import log
@@ -285,9 +286,38 @@ def test_the_default_expiration_is_a_week_away(market):
 
     assert _calibrate(expiration=None)["expiration"] == "2026-12-08"
     assert _calibrate(expiration="40d")["expiration"] == DAY
-    refused = _calibrate(expiration="2026-12-07")
+    refused = _calibrate(expiration="2026-12-04")
     assert refused["error_code"] == "heston_maturity_too_short"
-    assert "6.2 more days" in refused["error"]
+    assert "3.2 more days" in refused["error"]
+
+
+def test_the_expiration_that_is_chosen_is_never_refused_as_too_near(market):
+    # Late in the evening, a monthly index option a week away lives for 6.4 days: it is settled at the open.
+    market.symbol, market.kind = "SPX", "index"
+    market.now = dt.datetime(2026, 12, 11, 23, 59, tzinfo=NEW_YORK)
+    market.chains = {"2026-12-18": [{**row, "root": "SPX"} for row in market.chains[DAY]]}
+
+    result = _calibrate("SPX", expiration=None)
+
+    assert result["days_to_expiry"] == pytest.approx(6.4, abs=0.01)
+    assert result.get("error_code") != "heston_maturity_too_short"
+
+
+def test_a_wrong_date_comes_with_the_right_ones(market):
+    refused = _calibrate(expiration="2027-01-16", detail="compact")
+
+    assert refused["error_code"] == "options_expiration_not_listed"
+    assert refused["expirations"] == ["2026-12-18", DAY]
+
+
+def test_without_quantlib_nobody_is_asked(market, monkeypatch):
+    monkeypatch.setitem(sys.modules, "QuantLib", None)
+
+    refused = _calibrate()
+
+    assert refused["error_code"] == "dependency_missing"
+    assert "pip install QuantLib" in refused["error"]
+    assert not market.requests
 
 
 def test_weekly_and_monthly_options_are_not_mixed(market):

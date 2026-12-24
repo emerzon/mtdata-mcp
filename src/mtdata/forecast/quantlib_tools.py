@@ -88,7 +88,7 @@ _QUANTLIB_SETTINGS_LOCK = threading.RLock()
 @contextmanager
 def quantlib_on(day: _dt.date) -> Iterator[Any]:
     """Lend QuantLib with ``day`` as its date. That date is global, so the lock lets in one caller at a time."""
-    ql = _quantlib()
+    ql = load_quantlib()
     with _QUANTLIB_SETTINGS_LOCK:
         settings = ql.Settings.instance()
         before = settings.evaluationDate
@@ -99,7 +99,7 @@ def quantlib_on(day: _dt.date) -> Iterator[Any]:
             settings.evaluationDate = before
 
 
-def _quantlib() -> Any:
+def load_quantlib() -> Any:
     try:
         import QuantLib
     except ImportError as ex:
@@ -450,7 +450,7 @@ def _price_contract(
         )
     rate = DEFAULT_RATE if rate is None else rate
 
-    calendar_obj, calendar_name = _resolve_quantlib_calendar(_quantlib(), calendar)
+    calendar_obj, calendar_name = _resolve_quantlib_calendar(load_quantlib(), calendar)
     day, timezone, day_source, day_warning = _valuation_day(valuation_date, calendar_name)
     warnings += [day_warning] if day_warning else []
     with quantlib_on(day) as ql:

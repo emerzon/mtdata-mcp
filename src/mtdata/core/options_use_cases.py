@@ -146,7 +146,9 @@ def calibration_answer(*, full: bool, **settings: Any) -> Dict[str, Any]:
     """Fit Heston's model, and leave out details unless they are wanted. That goes for failures, too."""
     from ..forecast.heston_calibration import calibrate_heston
 
-    return _facts(calibrate_heston(**settings), full)
+    answer = calibrate_heston(**settings)
+    # Without a chain the answer is the error of a provider, and may list the expirations to choose from.
+    return _facts(answer, full) if "retrieved_at" in answer else answer
 
 
 def _facts(answer: Dict[str, Any], full: bool) -> Dict[str, Any]:
