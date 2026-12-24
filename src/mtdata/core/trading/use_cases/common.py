@@ -208,7 +208,7 @@ def _attach_trade_attempt_markers(
     if out.get("order_sent") is None:
         if _has_submission_evidence(out):
             sent = True
-        elif out.get("no_action") is True or out.get("success") is False:
+        elif out.get("no_action") is True or out.get("success") is False or out.get("error"):
             sent = False
         else:
             sent = out.get("success") is True or any(
