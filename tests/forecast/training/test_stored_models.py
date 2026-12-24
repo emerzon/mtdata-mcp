@@ -194,7 +194,7 @@ def test_training_and_forecast_use_the_name_of_the_broker(tools, monkeypatch, sp
     assert answer["model_info"]["source"] == "model_store"
 
 
-def test_features_from_umap_need_a_fresh_model(forecast, monkeypatch, store):
+def test_features_from_umap_need_a_fresh_model(tools, monkeypatch, store):
     class FirstColumns:
         def fit_transform(self, values):
             return values[:, :2]
@@ -207,6 +207,10 @@ def test_features_from_umap_need_a_fresh_model(forecast, monkeypatch, store):
         "features": {"include": ["open", "high", "low"], "observed_future_policy": "carry_forward"},
         "dimred": {"method": "umap"},
     }
-    assert "model_info" not in forecast(**request)
+    answer = tools.generate(**request, model_cache="reuse")
+    in_background = tools.wait(task_id=tools.generate(**request, async_mode=True)["task_id"])
+    assert in_background["forecast_answer"]["forecast"] == answer["forecast"]
+    assert "message" not in in_background
+    assert "model_info" not in answer and "model_info" not in in_background["forecast_answer"]
     assert store.list_models() == []
-    assert "UMAP" in forecast(**request, model_cache="require_existing")["error"]
+    assert "UMAP" in tools.generate(**request, model_cache="require_existing")["error"]

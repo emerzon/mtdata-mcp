@@ -609,7 +609,9 @@ def _task_status_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, A
         payload["forecast_answer"] = task.forecast
     payload.update(_task_payload(task, detail=detail, runtime=runtime))
     if task.status == "completed" and task.result is not None:
-        payload.update(_use_of_new_model(task.result, payload["model_store_status"]))
+        store_status = payload["model_store_status"]
+        if not (task.forecast and store_status == "missing"):  # a model that was only good for this forecast
+            payload.update(_use_of_new_model(task.result, store_status))
     if task.status == "failed" and task.error:
         public_error = _public_task_error(task.error)
         payload["task_error"] = public_error

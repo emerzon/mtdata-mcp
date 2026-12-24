@@ -1154,9 +1154,10 @@ def _run_registered_forecast_method(
                 from .model_store import model_store
 
                 res = predict(forecaster.deserialize_artifact(model_store.load_bytes(model.model_id)))
-                if not storable:
-                    model_store.delete(model.model_id)
-                return complete(*answer(res, model))
+                if storable:
+                    return complete(*answer(res, model))
+                model_store.delete(model.model_id)
+                return complete(*answer(res))
 
             raise _AsyncTrainingStarted(_submit_async_training(spec, answer_of_job))
 
