@@ -1,7 +1,7 @@
 """Tests for utilities and edge cases in mtdata.core.trading.
 
 Covers:
-- _tick_age_seconds and _validate_tick_freshness
+- _tick_age_seconds
 - Edge cases and integration tests
 """
 
@@ -39,11 +39,9 @@ from mtdata.core.trading.time import (
     _normalize_pending_expiration,
 )
 from mtdata.core.trading.validation import (
-    _DEFAULT_TICK_MAX_AGE_SECONDS,
     _SUPPORTED_ORDER_TYPE_ORDER,
     _tick_age_seconds,
     _tick_clock_reference,
-    _validate_tick_freshness,
     _validate_volume,
 )
 
@@ -103,7 +101,7 @@ def _bypass_auto_connect(monkeypatch):
 # ===================================================================
 
 class TestTickUtils:
-    """Tests for _tick_age_seconds and _validate_tick_freshness."""
+    """Tests for _tick_age_seconds."""
 
     def test_tick_age_seconds_from_time_msc(self):
         """Prefers time_msc (millisecond epoch) when available."""
@@ -130,52 +128,7 @@ class TestTickUtils:
         tick2 = SimpleNamespace(time_msc=None, time=None)
         assert _tick_age_seconds(tick2) is None
 
-    def test_validate_tick_freshness_fresh(self):
-        """Fresh tick passes validation."""
-        import time as _time_module
-        now_ms = _time_module.time() * 1000.0
-        tick = SimpleNamespace(time_msc=now_ms - 1000)
-        result = _validate_tick_freshness(tick, symbol="EURUSD")
-        assert result is None
-
-    def test_validate_tick_freshness_stale(self):
-        """Stale tick returns error dict with metadata."""
-        import time as _time_module
-        now_ms = _time_module.time() * 1000.0
-        tick = SimpleNamespace(time_msc=now_ms - 60_000)  # 60s old
-        result = _validate_tick_freshness(tick, symbol="EURUSD")
-        assert result is not None
-        assert "stale" in result["error"].lower()
-        assert result["tick_age_seconds"] > 50
-        assert result["tick_max_age_seconds"] == _DEFAULT_TICK_MAX_AGE_SECONDS
-
-    def test_validate_tick_freshness_custom_threshold(self):
-        """Custom threshold narrows acceptance window."""
-        import time as _time_module
-        now_ms = _time_module.time() * 1000.0
-        tick = SimpleNamespace(time_msc=now_ms - 3000)  # 3s old
-        assert _validate_tick_freshness(tick, symbol="GOLD", max_age_seconds=2.0) is not None
-        assert _validate_tick_freshness(tick, symbol="GOLD", max_age_seconds=5.0) is None
-
-    def test_validate_tick_freshness_no_timestamp(self):
-        """Tick without timestamp fails closed because age is unknown."""
-        tick = SimpleNamespace()
-        result = _validate_tick_freshness(tick, symbol="EURUSD")
-        assert result is not None
-        assert result["tick_age_status"] == "unknown"
-        assert "freshness cannot be verified" in result["error"]
-
-    def test_validate_tick_freshness_rejects_future_timestamp(self):
-        import time as _time_module
-
-        now_ms = _time_module.time() * 1000.0
-        tick = SimpleNamespace(time_msc=now_ms + 50_000)
-        result = _validate_tick_freshness(tick, symbol="EURUSD")
-        assert result is not None
-        assert result["tick_age_status"] == "future"
-        assert result["timestamp_in_future"] is True
-
-    def test_validate_tick_freshness_reconciles_bounded_broker_clock_lead(self):
+    def test_tick_age_reconciles_a_small_lead_of_the_broker_clock(self):
         import time as _time_module
 
         now_s = _time_module.time()
@@ -185,18 +138,7 @@ class TestTickUtils:
         assert clock["clock_reconciled"] is True
         assert clock["clock_reference"] == "broker_tick_at_acquisition"
         assert clock["local_clock_lag_seconds"] == pytest.approx(13.9, abs=0.01)
-        assert _validate_tick_freshness(tick, symbol="BTCUSD") is None
-
-    def test_validate_tick_freshness_optional_for_risk_reducing_actions(self):
-        import time as _time_module
-
-        now_ms = _time_module.time() * 1000.0
-        stale = SimpleNamespace(time_msc=now_ms - 60_000)
-        future = SimpleNamespace(time_msc=now_ms + 50_000)
-        assert _validate_tick_freshness(stale, symbol="EURUSD", required=False) is None
-        assert _validate_tick_freshness(future, symbol="EURUSD", required=False) is None
-        assert _validate_tick_freshness(stale, symbol="EURUSD", required=True) is not None
-
+        assert _tick_age_seconds(tick) == pytest.approx(0, abs=0.1)
 
 # ===================================================================
 #  Edge cases / integration

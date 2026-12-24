@@ -223,6 +223,5 @@ def _close_fill(answer: Dict[str, Any], request: TradePlaceRequest, close_positi
     slippage = {} if request.deviation is None else {"deviation": request.deviation}
     return close_positions(
         ticket=ticket, volume=found.get("position_volume") or volume, symbol=request.symbol, side=request.order_type,
-        magic=found.get("magic_filter"), comment="AUTO-CLOSE: TP/SL protection unresolved", require_live_quote=False,
-        **slippage,
+        magic=found.get("magic_filter"), comment="AUTO-CLOSE: TP/SL protection unresolved", **slippage,
     )

@@ -11,7 +11,6 @@ from ...shared.market_units import (
 from ...utils.coercion import MT5_UINT64_MAX as MT5_UINT64_MAX
 from ...utils.coercion import coerce_finite_float, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
-from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS
 from ...utils.mt5 import broker_now_epoch
 from ...utils.mt5_enums import (
     deal_entry_action,
@@ -21,7 +20,6 @@ from ...utils.mt5_enums import (
 )
 from ...utils.quote import (
     positive_quote_value,
-    tick_age_error,
     tick_clock_reference,
     tick_value,
 )
@@ -872,9 +870,6 @@ def _safe_int_magic(value: Any) -> Optional[int]:
 # ---------------------------------------------------------------------------
 
 
-_DEFAULT_TICK_MAX_AGE_SECONDS = float(QUOTE_ORDER_MAX_AGE_SECONDS)
-
-
 def _tick_timestamp_epoch(tick: Any) -> Optional[float]:
     """Return the preferred positive epoch carried by an MT5 tick."""
     for field, scale in (("time_msc", 1000.0), ("time", 1.0)):
@@ -909,28 +904,3 @@ def _tick_age_seconds(tick: Any) -> Optional[float]:
         return None
     clock = _tick_clock_reference(tick)
     return float(clock["reference_epoch"]) - tick_utc
-
-
-def _validate_tick_freshness(
-    tick: Any,
-    *,
-    symbol: str,
-    max_age_seconds: Optional[float] = None,
-    required: bool = True,
-) -> Optional[Dict[str, Any]]:
-    """Return an error dict if *tick* is stale, future-dated, or has unknown age.
-
-    When ``required`` is false the check is skipped. Use that for risk-reducing
-    actions (pending cancel/amend, protection edits, weekend pending staging,
-    auto-close after a protection failure) that still need a reference tick but
-    must not be blocked the same way as a new market fill.
-    """
-    if not required:
-        return None
-    threshold = (
-        float(max_age_seconds)
-        if max_age_seconds is not None
-        else _DEFAULT_TICK_MAX_AGE_SECONDS
-    )
-    age = _tick_age_seconds(tick)
-    return tick_age_error(age, symbol=symbol, threshold=threshold)

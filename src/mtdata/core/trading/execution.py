@@ -7,13 +7,11 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
-from ...utils.freshness import QUOTE_LIVE_SECONDS
 from ...utils.mt5 import broker_now
 from ...utils.mt5_enums import deal_entry_action, trade_direction
-from ...utils.quote import compute_spread_metrics, positive_quote_value, tick_value
+from ...utils.quote import positive_quote_value, quote_age_warning, tick_value
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, prepare, time, validation
-from .common import resolve_trade_quote_context
 from .gateway import MT5TradingGateway, create_trading_gateway, trading_connection_error
 from .positions import (
     _canonical_trade_history_order_type,
@@ -29,7 +27,7 @@ from .safety import (
     pending_order_risk_increased,
 )
 from .time import ExpirationValue
-from .use_cases.common import _sort_close_positions
+from .use_cases.common import _add_warning, _sort_close_positions
 from .validation import (
     _normalize_protection_level,
     _protection_level_tolerance,
@@ -1302,32 +1300,37 @@ def _modify_pending_order(  # noqa: C901
     return _modify_pending_order()
 
 
-_CLOSE_TICK_MAX_AGE_SECONDS = float(QUOTE_LIVE_SECONDS)
+def _quote_to_close(
+    mt5: Any, symbol: str, side: Optional[str], info: Any,
+) -> tuple[Optional[float], Optional[str], Optional[Dict[str, Any]]]:
+    """The price at which a position could be closed now, a warning if it is old, and why it cannot be closed.
 
-
-def _close_quote(mt5: Any, symbol: str, *, require_live_quote: bool) -> tuple[Any, Optional[dict]]:
-    try:
-        tick = mt5.symbol_info_tick(symbol)
-    except Exception:
-        tick = None
-    if tick is None:
-        return None, {
-            "error": f"Failed to get tick data for {symbol}",
-            "last_error": validation._safe_last_error(mt5),
+    A close must not be held to the rules for opening. It needs only its own side of the quote, however old that is, and
+    with market or exchange execution not even that, because the broker fills at its own price.
+    """
+    for wait in (0.0, 0.1, 0.1):
+        if wait:
+            _stdlib_time.sleep(wait)
+        try:
+            tick = mt5.symbol_info_tick(symbol)
+        except Exception:
+            tick = None
+        bid, ask = (positive_quote_value(tick_value(tick, name)) for name in ("bid", "ask"))
+        crossed = bid is not None and ask is not None and ask < bid
+        if not crossed:
+            break
+    price = bid if side == "BUY" else ask
+    if (price is None or crossed) and validation._safe_int_attr(info, "trade_exemode", -1) not in (2, 3):
+        return None, None, {
+            "error": (
+                f"The quote of {symbol} is crossed: the ask {ask} lies below the bid {bid}." if crossed
+                else f"There is no {'bid' if side == 'BUY' else 'ask'} price of {symbol} at the moment."
+            ),
+            "error_code": "invalid_market_quote" if crossed else "quote_unavailable",
+            "remediation": "Try again in a moment. trade_session_context says when the market opens.",
         }
-    error = validation._validate_tick_freshness(
-        tick, symbol=symbol, max_age_seconds=_CLOSE_TICK_MAX_AGE_SECONDS, required=require_live_quote,
-    )
-    if error is not None:
-        return None, {"error_code": "tick_stale", **error}
-    spread = compute_spread_metrics(tick_value(tick, "bid"), tick_value(tick, "ask"))
-    if not spread["spread_valid"]:
-        return None, {
-            "error": f"Closing a position requires a positive two-sided quote for {symbol}.",
-            "error_code": "invalid_market_quote",
-            "spread_quality": spread["spread_quality"],
-        }
-    return tick, None
+    warning = quote_age_warning(validation._tick_age_seconds(tick), symbol=symbol) if price else None
+    return price, warning, None
 
 
 def _execute_single_close(  # noqa: C901
@@ -1340,7 +1343,7 @@ def _execute_single_close(  # noqa: C901
     deviation: int,
     comment: Optional[str],
     fill_modes: List[Any],
-    require_live_quote: bool = True,
+    symbol_info: Any = None,
 ) -> Dict[str, Any]:
     """Execute a close for a single position with fill-mode retry.
 
@@ -1384,7 +1387,7 @@ def _execute_single_close(  # noqa: C901
     price_retry_count = 0
     for fill_mode in fill_modes:
         while True:
-            tick, quote_error = _close_quote(mt5, position.symbol, require_live_quote=require_live_quote)
+            close_price, quote_warning, quote_error = _quote_to_close(mt5, position.symbol, position_side, symbol_info)
             if quote_error is not None:
                 return {
                     "ticket": position.ticket,
@@ -1392,7 +1395,6 @@ def _execute_single_close(  # noqa: C901
                     "order_sent": bool(attempts),
                     "attempts": [*attempts, quote_error],
                 }
-            close_price = float(tick_value(tick, "bid" if is_buy_position else "ask"))
             close_type = close_type_sell if is_buy_position else close_type_buy
             close_comment = comments._normalize_close_trade_comment(comment, default="mtdata close")
             applied_close_comment = close_comment
@@ -1403,12 +1405,13 @@ def _execute_single_close(  # noqa: C901
                 "symbol": position.symbol,
                 "volume": close_volume,
                 "type": close_type,
-                "price": close_price,
                 "deviation": deviation,
                 "comment": close_comment,
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": int(fill_mode),
             }
+            if close_price is not None:
+                request["price"] = close_price
             request_magic = validation._safe_int_magic(getattr(position, "magic", None))
             if request_magic is not None:
                 request["magic"] = request_magic
@@ -1564,6 +1567,8 @@ def _execute_single_close(  # noqa: C901
             res_dict["warnings"] = [
                 "Broker rejected the comment field; close order was retried with a minimal MT5-safe comment."
             ]
+    if quote_warning:
+        _add_warning(res_dict, "quote_stale", quote_warning)
     return res_dict
 
 
@@ -1587,6 +1592,26 @@ def _close_position_preview_row(position: Any, mt5: Any) -> Dict[str, Any]:
     }
 
 
+def _what_stops_closing(mt5: Any, rows: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Problems with the quotes of the symbols, by the rule of the live close, and warnings about old ones.
+
+    A live close goes out in any case, because the broker knows its hours best. The preview says so if the market is closed.
+    """
+    problems, notes = [], []
+    for symbol, side in dict.fromkeys((row.get("symbol"), row.get("side")) for row in rows):
+        closure = time.market_closure(symbol, broker_now())
+        if closure:
+            code, text, remedy = prepare._why_quote_is_unusable(symbol, closure)
+            problem, note = {"error_code": code, "error": text, "remediation": remedy}, None
+        else:
+            _price, note, problem = _quote_to_close(mt5, symbol, side, mt5.symbol_info(symbol))
+        if problem and problem not in problems:
+            problems.append(problem)
+        if note and note not in notes:
+            notes.append(note)
+    return problems, notes
+
+
 def _close_positions_dry_run_preview(
     positions: List[Any],
     *,
@@ -1600,17 +1625,7 @@ def _close_positions_dry_run_preview(
     side: Optional[str] = None,
 ) -> Dict[str, Any]:
     rows = [_close_position_preview_row(position, mt5) for position in positions]
-    quote_contexts: Dict[str, Dict[str, Any]] = {}
-    for row in rows:
-        symbol_value = str(row.get("symbol") or "").strip()
-        if not symbol_value:
-            continue
-        if symbol_value not in quote_contexts:
-            quote_contexts[symbol_value] = resolve_trade_quote_context(mt5, symbol_value)
-        row["quote_context"] = quote_contexts[symbol_value]
-    live_ready = bool(rows) and all(
-        row.get("quote_context", {}).get("usable_for_live_trading") is True for row in rows
-    )
+    problems, notes = _what_stops_closing(mt5, rows)
     def complete_total(field: str, digits: int) -> Optional[float]:
         if not rows or any(field not in row for row in rows):
             return None
@@ -1620,9 +1635,7 @@ def _close_positions_dry_run_preview(
             return None
 
     total_volume = complete_total("volume", 8)
-    blockers = []
-    if not live_ready:
-        blockers.append("market_not_live_ready")
+    blockers = [problem["error_code"] for problem in problems]
     if total_volume is None:
         blockers.append("invalid_position_volume")
     if any(not row.get("side") for row in rows):
@@ -1645,14 +1658,6 @@ def _close_positions_dry_run_preview(
         "dry_run": True,
         "actionability": "preview_only",
         "preview_ok": not blockers,
-        "market_readiness": {
-            "symbols_checked": len(quote_contexts),
-            "usable_for_live_trading": live_ready,
-            "stale_or_unverified": sum(
-                context.get("usable_for_live_trading") is not True
-                for context in quote_contexts.values()
-            ),
-        },
         "matched_count": len(rows),
         "matched_positions": rows,
         "total_volume": total_volume,
@@ -1661,16 +1666,12 @@ def _close_positions_dry_run_preview(
         "would_send_orders": len(rows),
     }
     if blockers:
-        preview.update(
-            {
-                "error_code": "preview_blocked",
-                "error": (
-                    "One or more position quotes are not live-ready." if not live_ready
-                    else "One or more positions lack a valid close volume or side."
-                ),
-                "blockers": blockers,
-            }
-        )
+        preview.update(prepare.refusal(problems) if problems else {
+            "error_code": "preview_blocked", "error": "One or more positions lack a valid close volume or side.",
+        })
+        preview["blockers"] = blockers
+    for note in notes:
+        _add_warning(preview, "quote_stale", note)
     return comments._attach_comment_preview_metadata(
         preview,
         comment,
@@ -1756,7 +1757,6 @@ def _close_positions(  # noqa: C901
     comment: Optional[str] = None,
     deviation: int = 20,
     dry_run: bool = False,
-    require_live_quote: bool = True,
     gateway: Optional[MT5TradingGateway] = None,
 ) -> dict:
     """Internal helper to close open positions."""
@@ -2067,7 +2067,7 @@ def _close_positions(  # noqa: C901
                     deviation=deviation_validated,
                     comment=comment,
                     fill_modes=fill_modes,
-                    require_live_quote=require_live_quote,
+                    symbol_info=symbol_info,
                 )
                 if requested_ticket is not None and isinstance(close_result, dict):
                     close_result.setdefault("ticket_requested", requested_ticket)

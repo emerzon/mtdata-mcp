@@ -363,6 +363,14 @@ mtdata-cli trade_close --magic 3001 --target all_exposure --confirm-close-all tr
 mtdata-cli trade_close --symbol EURUSD --side BUY --dry-run true
 ```
 
+**A close is not held to the rules for opening.** The age of the quote is no obstacle:
+after ten seconds without a new one you get the warning `quote_stale`, and the broker
+fills at its own current price. Only the side that the close needs has to have a price,
+the bid for a long position and the ask for a short one, and the ask must not lie below
+the bid. Brokers with market or exchange execution need no price at all. While the
+market is known to be closed, for example at the weekend, the preview is blocked. A live
+close is sent all the same, because the broker knows its hours best.
+
 For `all_exposure`, the response keeps `closed_positions` and
 `cancelled_pending_orders` as separate result legs and reports partial failures;
 one failed leg does not prevent the other from being attempted. There is no

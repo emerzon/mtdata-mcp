@@ -355,47 +355,20 @@ def _log_trade_correlation(
     logger.info("event=trade_result operation=%s %s", operation, " ".join(fields))
 
 
+_CLOSE_PREVIEW_COLUMNS = (
+    "ticket", "symbol", "side", "volume", "profit", "price_open", "price_current", "sl", "tp", "magic",
+)
+
+
 def _compact_close_preview_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Remove nested quote diagnostics from compact close previews."""
+    """Keep what identifies the positions of a close preview, always in the same order."""
     out = dict(payload)
-    rows = out.get("matched_positions")
-    if isinstance(rows, list):
-        compact_rows: List[Any] = []
-        allowed = {
-            "ticket",
-            "symbol",
-            "side",
-            "volume",
-            "profit",
-            "price_open",
-            "price_current",
-            "sl",
-            "tp",
-            "magic",
-        }
-        for row in rows:
-            if not isinstance(row, dict):
-                compact_rows.append(row)
-                continue
-            compact = {key: row[key] for key in allowed if key in row}
-            context = row.get("quote_context")
-            if isinstance(context, dict):
-                compact["quote_usable"] = (
-                    context.get("usable_for_live_trading") is True
-                )
-                if context.get("usable_for_live_trading") is not True:
-                    compact["quote_readiness_reason"] = (
-                        "quote_source_conflict"
-                        if isinstance(context.get("quote_source_conflict"), dict)
-                        else context.get("freshness_reason")
-                        or context.get("spread_quality")
-                        or "quote_not_live_ready"
-                    )
-            compact_rows.append(compact)
-        out["matched_positions"] = compact_rows
-    closed_positions = out.get("closed_positions")
-    if isinstance(closed_positions, dict):
-        out["closed_positions"] = _compact_close_preview_payload(closed_positions)
+    if isinstance(out.get("matched_positions"), list):
+        out["matched_positions"] = [
+            {key: row[key] for key in _CLOSE_PREVIEW_COLUMNS if key in row} for row in out["matched_positions"]
+        ]
+    if isinstance(out.get("closed_positions"), dict):
+        out["closed_positions"] = _compact_close_preview_payload(out["closed_positions"])
     return out
 
 

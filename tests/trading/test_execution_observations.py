@@ -121,21 +121,8 @@ def _close(broker):
     return execution._execute_single_close(
         broker, SimpleNamespace(ticket=7, type=0, volume=.2, symbol="EURUSD", price_open=95.),
         requested_volume=.1, position_volume_before=.2, remaining_volume_estimate=.1,
-        deviation=20, comment="test", fill_modes=[0, 1], require_live_quote=False,
+        deviation=20, comment="test", fill_modes=[0, 1],
     )
-
-
-@pytest.mark.parametrize("first_code", [None, "10030", 10004])
-@pytest.mark.parametrize("bid,ask", [(True, 101.), (102., 101.), (100., float("nan"))])
-def test_close_checks_spread_before_each_send_even_when_age_is_optional(monkeypatch, first_code, bid, ask):
-    broker = _broker(retcode=first_code)
-    monkeypatch.setattr(execution._stdlib_time, "sleep", lambda _: None)
-    valid = [SimpleNamespace(bid=100., ask=101.)] if first_code else []
-    broker.symbol_info_tick.side_effect = [*valid, SimpleNamespace(bid=bid, ask=ask)]
-    result = _close(broker)
-    assert result["error_code"] == "invalid_market_quote"
-    assert result["order_sent"] is bool(first_code)
-    assert broker.order_send.call_count == len(valid)
 
 
 def test_close_requote_budget_covers_all_fill_modes(monkeypatch):

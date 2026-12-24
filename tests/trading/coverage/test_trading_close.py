@@ -405,7 +405,6 @@ class TestTradeClose:
             "target_volume": 0.1,
             "preview_ok": True,
             "matched_count": 1,
-            "market_readiness": {"usable_for_live_trading": True},
         }
 
         out = trade_close(ticket=123, volume=0.05, dry_run=True, __cli_raw=True)
@@ -422,7 +421,6 @@ class TestTradeClose:
         assert out["resolved_ticket"] == 123
         assert out["preview_ok"] is True
         assert out["matched_count"] == 1
-        assert out["market_readiness"]["usable_for_live_trading"] is True
         assert "realized_pnl" in out["not_estimated"]
         mock_resolve.assert_called_once_with(
             ticket=123,
@@ -436,43 +434,6 @@ class TestTradeClose:
         )
         mock_close.assert_not_called()
         mock_cancel.assert_not_called()
-
-    @patch("mtdata.core.trading._resolve_close_dry_run_target")
-    @patch("mtdata.core.trading._cancel_pending")
-    @patch("mtdata.core.trading._close_positions")
-    def test_dry_run_ticket_preview_copies_live_ready_blockers(
-        self, mock_close, mock_cancel, mock_resolve
-    ):
-        mock_resolve.return_value = {
-            "success": False,
-            "error_code": "preview_blocked",
-            "error": "One or more position quotes are not live-ready.",
-            "blockers": ["market_not_live_ready"],
-            "preview_ok": False,
-            "target_scope": "positions",
-            "target_kind": "open_position",
-            "resolved_ticket": 123,
-            "target_symbol": "TSLA.NAS-24",
-            "target_volume": 50.0,
-            "total_profit": -310.0,
-            "matched_positions": [
-                {"ticket": 123, "symbol": "TSLA.NAS-24", "side": "BUY", "volume": 50.0}
-            ],
-            "market_readiness": {"usable_for_live_trading": False},
-        }
-
-        out = trade_close(ticket=123, dry_run=True, __cli_raw=True)
-
-        assert out["success"] is False
-        assert out["preview_ok"] is False
-        assert out["error_code"] == "preview_blocked"
-        assert out["blockers"] == ["market_not_live_ready"]
-        assert out.get("symbol") == "TSLA.NAS-24" or out.get("target_symbol") == (
-            "TSLA.NAS-24"
-        )
-        assert out.get("volume") == 50.0 or out.get("target_volume") == 50.0
-        assert out["total_profit"] == -310.0
-        mock_close.assert_not_called()
 
     @patch("mtdata.core.trading._resolve_close_dry_run_target")
     @patch("mtdata.core.trading._cancel_pending")
@@ -832,11 +793,6 @@ class TestTradeClose:
         assert out["target"] == "positions"
         assert out["matched_count"] == 2
         assert {row["magic"] for row in out["matched_positions"]} == {3001}
-        assert out["matched_positions"][0]["quote_usable"] is False
-        assert out["matched_positions"][0]["quote_readiness_reason"] == (
-            "quote_source_conflict"
-        )
-        assert "quote_context" not in out["matched_positions"][0]
         assert mock_close.call_args.kwargs["magic"] == 3001
         mock_cancel.assert_not_called()
 
@@ -1172,16 +1128,6 @@ class TestClosePositions:
         from mtdata.core.trading import _close_positions
         result = _close_positions(profit_only=True, loss_only=True)
         assert result["error"] == "profit_only and loss_only cannot both be true."
-
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_tick_failure_for_position(self):
-        mt5 = sys.modules["MetaTrader5"]
-        self._setup_mt5(mt5)
-        mt5.positions_get.return_value = [_position()]
-        mt5.symbol_info_tick.return_value = None
-        from mtdata.core.trading import _close_positions
-        result = _close_positions(ticket=1)
-        assert "error" in result and "tick" in result["error"].lower()
 
     @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
     def test_close_rejects_position_with_unreadable_side(self):
@@ -1535,101 +1481,6 @@ class TestClosePositions:
         assert second_req["type_filling"] == mt5.ORDER_FILLING_FOK
         assert first_req["price"] == pytest.approx(1.05000)
         assert second_req["price"] == pytest.approx(1.04990)
-
-    def test_execute_single_close_no_tick(self):
-        """Returns error when tick data unavailable."""
-        from mtdata.core.trading.gateway import create_trading_gateway
-        mt5 = MagicMock()
-        mt5.ORDER_FILLING_IOC = 1
-        mt5.ORDER_TIME_GTC = 0
-
-        position = SimpleNamespace(
-            ticket=42, symbol="XYZUSD", volume=0.1, type=0,
-            price_open=1.0, time=1700000000, magic=100,
-        )
-        mt5.symbol_info_tick.return_value = None
-        mt5.last_error.return_value = (10006, "No tick")
-
-        gw = create_trading_gateway(
-            adapter=mt5,
-            ensure_connection_impl=lambda: None,
-        )
-        fill_modes = [1]
-
-        result = _execute_single_close(
-            gw, position,
-            requested_volume=None, position_volume_before=0.1,
-            remaining_volume_estimate=None, deviation=20,
-            comment=None, fill_modes=fill_modes,
-        )
-        assert result["ticket"] == 42
-        assert "tick data" in result["error"].lower()
-
-    def test_execute_single_close_rejects_stale_tick(self):
-        from mtdata.core.trading.gateway import create_trading_gateway
-
-        mt5 = MagicMock()
-        mt5.ORDER_FILLING_IOC = 1
-        mt5.ORDER_TIME_GTC = 0
-        mt5.TRADE_RETCODE_DONE = 10009
-        position = SimpleNamespace(
-            ticket=42, symbol="EURUSD", volume=0.1, type=0, magic=100,
-        )
-        mt5.symbol_info_tick.return_value = SimpleNamespace(
-            bid=1.05, ask=1.0501, time=1
-        )
-        gw = create_trading_gateway(
-            adapter=mt5,
-            ensure_connection_impl=lambda: None,
-        )
-
-        result = _execute_single_close(
-            gw,
-            position,
-            requested_volume=None,
-            position_volume_before=0.1,
-            remaining_volume_estimate=None,
-            deviation=20,
-            comment=None,
-            fill_modes=[mt5.ORDER_FILLING_IOC],
-        )
-
-        assert result["error_code"] == "tick_stale"
-        assert result["tick_age_seconds"] > result["tick_max_age_seconds"]
-        mt5.order_send.assert_not_called()
-
-    def test_execute_single_close_skips_freshness_when_live_quote_not_required(self):
-        from mtdata.core.trading.gateway import create_trading_gateway
-
-        mt5 = MagicMock()
-        mt5.ORDER_FILLING_IOC = 1
-        mt5.ORDER_TIME_GTC = 0
-        mt5.TRADE_RETCODE_DONE = 10009
-        position = SimpleNamespace(
-            ticket=42, symbol="EURUSD", volume=0.1, type=0, magic=100,
-            price_open=1.04, time=1700000000,
-        )
-        mt5.symbol_info_tick.return_value = _tick(bid=1.05, ask=1.0501, time=1)
-        mt5.order_send.return_value = _order_result()
-        gw = create_trading_gateway(
-            adapter=mt5,
-            ensure_connection_impl=lambda: None,
-        )
-
-        result = _execute_single_close(
-            gw,
-            position,
-            requested_volume=None,
-            position_volume_before=0.1,
-            remaining_volume_estimate=None,
-            deviation=20,
-            comment="AUTO-CLOSE: TP/SL protection unresolved",
-            fill_modes=[mt5.ORDER_FILLING_IOC],
-            require_live_quote=False,
-        )
-
-        assert result.get("error_code") != "tick_stale"
-        mt5.order_send.assert_called()
 
     def test_execute_single_close_rejects_invalid_full_close_volume(self):
         from mtdata.core.trading.gateway import create_trading_gateway

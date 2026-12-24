@@ -588,7 +588,7 @@ def _run_trade_close_once(  # noqa: C901
                     "filters_applied",
                     "would_send_orders",
                     "preview_ok",
-                    "market_readiness",
+                    "warnings",
                     "matched_pending_count",
                     "matched_pending_orders",
                     "would_cancel_pending_orders",
@@ -640,7 +640,7 @@ def _run_trade_close_once(  # noqa: C901
                     "filters_applied",
                     "would_send_orders",
                     "preview_ok",
-                    "market_readiness",
+                    "warnings",
                     "requested_close_volume",
                 ):
                     value = target_result.get(key)
