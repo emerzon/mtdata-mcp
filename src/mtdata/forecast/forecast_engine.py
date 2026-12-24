@@ -1866,7 +1866,6 @@ def forecast_engine(  # noqa: C901
             broker_time_check_enabled
             and prefetched_df is None
             and as_of is None
-            and start is None
             and end is None
         ):
             try:
@@ -1961,7 +1960,7 @@ def forecast_engine(  # noqa: C901
             denoise_used = dn_spec_used is not None
             historical_cutoff_epoch = (
                 bar_close_epoch(last_epoch, timeframe)
-                if start is not None or end is not None
+                if end is not None
                 else None
             )
             bar_state_reference_epoch = _forecast_bar_state_reference_epoch(
@@ -2044,7 +2043,7 @@ def forecast_engine(  # noqa: C901
                         warnings.append(warning_value)
                 if warnings:
                     result["warnings"] = warnings
-            if as_of is None and start is None and end is None:
+            if as_of is None and end is None:
                 result.update(
                     _last_price_freshness_fields(
                         last_epoch=last_epoch,

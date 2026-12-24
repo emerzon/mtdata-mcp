@@ -61,6 +61,19 @@ def test_window_selects_the_newest_bars_that_it_allows(tools, broker, window, fi
     assert trained["model_id"] == answer["model_info"]["model_id"]
 
 
+def test_forecast_from_a_start_until_now_is_a_live_one(tools, broker):
+    live, since, past = (
+        tools.generate(method="made_up", detail="full", **window)
+        for window in ({}, {"start": at(100)}, {"start": at(100), "end": at(1400)})
+    )
+    # It says how old the latest price is, which would mean nothing in a forecast of the past.
+    assert set(since) == set(live)
+    assert set(live) - set(past)
+    assert [answer["bar_state_reference"] for answer in (live, since, past)] == [
+        "retrieval_time", "retrieval_time", "historical_cutoff",
+    ]
+
+
 def test_more_bars_than_the_limit_are_refused_without_asking_the_terminal_for_them(tools, broker, monkeypatch):
     monkeypatch.setattr(candles, "MAX_HISTORY_BARS", 100)
     for tool in (tools.generate, tools.train):
