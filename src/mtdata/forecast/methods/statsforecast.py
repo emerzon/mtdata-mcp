@@ -360,7 +360,9 @@ class GenericStatsForecastMethod(StatsForecastMethod):
 
     @property
     def PARAMS(self) -> List[Dict[str, Any]]:
-        selector = [{"name": "model_name", "type": "str", "description": "StatsForecast model class name."}]
+        # A name such as sf_theta stands for one model already.
+        fixed = getattr(self, "CAPABILITY_SELECTOR_VALUE", None)
+        selector = [] if fixed else [{"name": "model_name", "type": "str", "description": "StatsForecast model class name."}]
         try:
             return selector + statsforecast_model_parameters(self._model_name({}))
         except ImportError:

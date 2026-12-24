@@ -14,7 +14,6 @@ from mtdata.forecast.use_cases.compact import (
     _symbol_price_currency,
 )
 from mtdata.forecast.use_cases.generate import (
-    _resolve_stored_model_execution_alias,
     run_forecast_conformal_intervals,
     run_forecast_generate,
     run_forecast_volatility_estimate,
@@ -44,7 +43,6 @@ __all__ = [
     "_normalize_forecaster_name",
     "_registered_sktime_forecasters",
     "_resolve_sktime_forecaster",
-    "_resolve_stored_model_execution_alias",
     "_sktime_forecaster_index_path",
     "_store_sktime_forecaster_index",
     "_symbol_price_currency",

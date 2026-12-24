@@ -70,13 +70,12 @@ def forecast_parameter_error(method: str, params: Dict[str, Any]) -> Optional[Di
 
     from ..shared.validators import unknown_mapping_keys_error
     from .forecast_methods import get_method_param_names
-    from .forecast_registry import ForecastRegistry
 
     allowed = get_method_param_names(method)
-    if method == "statsforecast" or method.startswith("sf_"):
+    if method == "statsforecast":
         from .methods.statsforecast import statsforecast_model_parameters
 
-        model_name = params.get("model_name") or getattr(ForecastRegistry.get_class(method), "CAPABILITY_SELECTOR_VALUE", "AutoARIMA")
+        model_name = params.get("model_name") or "AutoARIMA"
         try:
             model_parameters = statsforecast_model_parameters(str(model_name))
         except ValueError as exc:

@@ -19,6 +19,7 @@ from mtdata.forecast.interface import (
     TrainingProgress,
     TrainResult,
 )
+from tests.analytics.strategies._broker import HOUR, bars_from, random_walk
 
 # Longest wait for a worker. On a busy computer, starting Python alone takes seconds.
 WORKER_SECONDS = 60.0
@@ -86,6 +87,25 @@ class Workers:
 
     def Process(self, *, target, args, **options: Any):
         return self._spawn.Process(target=_run_with_made_up_methods, args=(target, *args), **options)
+
+
+class Market:
+    """Hourly bars, of which the last ``hidden`` ones are still to come. Stands in for the history loader."""
+
+    def __init__(self, count: int = 400, hidden: int = 60) -> None:
+        self.bars = bars_from(random_walk(count))
+        self.closed = count - hidden
+
+    def next_bar(self, count: int = 1) -> None:
+        self.closed += count
+
+    def __call__(self, symbol, timeframe, need, as_of=None, *, start=None, end=None, **_: Any) -> pd.DataFrame:
+        bars = self.bars.iloc[:self.closed]
+        if as_of or end:
+            bars = bars[bars["time"] + HOUR <= pd.Timestamp(as_of or end).timestamp()]
+        if start:
+            return bars[bars["time"] >= pd.Timestamp(start).timestamp()].reset_index(drop=True)
+        return bars.iloc[-need:].reset_index(drop=True)
 
 
 def prices(count: int = 100) -> pd.Series:

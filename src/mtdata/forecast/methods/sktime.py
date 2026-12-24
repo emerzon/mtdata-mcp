@@ -414,8 +414,14 @@ class GenericSktimeMethod(SktimeMethod):
         return estimator_cls(**settings)
 
 
+class _SktimeAlias(GenericSktimeMethod):
+    """A name for one estimator, which therefore is no setting."""
+
+    PARAMS = [param for param in GenericSktimeMethod.PARAMS if param["name"] != "estimator"]
+
+
 @ForecastRegistry.register("skt_theta")
-class SktThetaMethod(GenericSktimeMethod):
+class SktThetaMethod(_SktimeAlias):
     """Alias for `sktime` using `sktime.forecasting.theta.ThetaForecaster`."""
 
     CAPABILITY_SELECTOR_VALUE = "sktime.forecasting.theta.ThetaForecaster"
@@ -427,7 +433,7 @@ class SktThetaMethod(GenericSktimeMethod):
 
 
 @ForecastRegistry.register("skt_naive")
-class SktNaiveMethod(GenericSktimeMethod):
+class SktNaiveMethod(_SktimeAlias):
     """Alias for `sktime` using `sktime.forecasting.naive.NaiveForecaster`."""
 
     CAPABILITY_SELECTOR_VALUE = "sktime.forecasting.naive.NaiveForecaster"
@@ -439,7 +445,7 @@ class SktNaiveMethod(GenericSktimeMethod):
 
 
 @ForecastRegistry.register("skt_autoets")
-class SktAutoETSMethod(GenericSktimeMethod):
+class SktAutoETSMethod(_SktimeAlias):
     """Alias for `sktime` using `sktime.forecasting.ets.AutoETS`."""
 
     CAPABILITY_SELECTOR_VALUE = "sktime.forecasting.ets.AutoETS"

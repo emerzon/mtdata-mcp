@@ -40,18 +40,6 @@ def _unwrap(fn):
     return current
 
 
-def test_stored_alias_rejects_conflicting_selector():
-    with pytest.raises(ForecastError, match="conflicting selector"):
-        forecast_use_cases._resolve_stored_model_execution_alias(
-            library="statsforecast",
-            requested_method="sf_naive",
-            resolved_method="statsforecast",
-            params={"model_name": "Theta"},
-            original_params={"model_name": "Theta"},
-            model_id="sf_naive/EURUSD_H1/hash",
-        )
-
-
 @pytest.fixture(autouse=True)
 def _skip_mt5_connection(monkeypatch):
     monkeypatch.setattr(cf, "ensure_mt5_connection_or_raise", lambda: None)
@@ -301,8 +289,8 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="statsforecast", method="sf_autoarima", params={}))
     assert out["ok"] is True
-    assert captured["method"] == "statsforecast"
-    assert captured["params"]["model_name"] == "AutoARIMA"
+    assert captured["method"] == "sf_autoarima"
+    assert captured["params"] == {}
     assert out["method"] == "sf_autoarima"
     assert out["library"] == "statsforecast"
 
@@ -366,8 +354,8 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="sktime", method="skt_theta", params={}))
     assert out["ok"] is True
-    assert captured["method"] == "sktime"
-    assert captured["params"]["estimator"] == "sktime.forecasting.theta.ThetaForecaster"
+    assert captured["method"] == "skt_theta"
+    assert captured["params"] == {}
     assert out["method"] == "skt_theta"
     assert out["library"] == "sktime"
 

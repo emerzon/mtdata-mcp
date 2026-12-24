@@ -378,10 +378,10 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         parts = model_id.split("/")
         if len(parts) != 3 or not all(parts):
             return out
-        stored_method = parts[0]
-        # The stored artifact is authoritative. This also maps library selector
-        # names such as AutoARIMA back to their registered trainable wrapper.
-        out["method"] = stored_method
+        # The ID names the method. If that is a whole library, the request says which of its models.
+        method = str(out.get("method") or "")
+        if not method or str(out.get("library") or method.partition(":")[0]).strip().lower() != parts[0]:
+            out["method"] = parts[0]
         return out
 
     @model_validator(mode="after")

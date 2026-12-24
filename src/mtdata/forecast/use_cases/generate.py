@@ -7,14 +7,17 @@ from typing import Any, Dict, Optional
 
 from mtdata.forecast.backtest_engine import past_forecasts, read_setup
 from mtdata.forecast.backtest_runs import MethodRun
-from mtdata.forecast.capabilities import resolve_capability_request
+from mtdata.forecast.capabilities import (
+    registered_method_name,
+    resolve_capability_request,
+)
 from mtdata.forecast.exceptions import (
     BacktestRefused,
     ForecastError,
     raise_if_error_result,
 )
 from mtdata.forecast.forecast import execute_forecast as _forecast_impl
-from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
+from mtdata.forecast.forecast_registry import PRETRAINED_METHODS
 from mtdata.forecast.forecast_validation import (
     find_forecast_method_row,
     forecast_method_resolution_error,
@@ -74,63 +77,6 @@ def _forecast_method_dependency_or_unknown_error(
     )
 
 
-def _resolve_stored_model_execution_alias(
-    *,
-    library: str,
-    requested_method: str,
-    resolved_method: str,
-    params: Dict[str, Any],
-    original_params: Dict[str, Any],
-    model_id: Any,
-) -> tuple[str, Dict[str, Any]]:
-    """Execute a compatible stored wrapper under its canonical model ID."""
-    parts = str(model_id or "").split("/")
-    if len(parts) != 3:
-        return resolved_method, params
-    stored_method = parts[0]
-    if stored_method == resolved_method:
-        return resolved_method, params
-    try:
-        stored_class = ForecastRegistry.get_class(stored_method)
-    except ValueError:
-        return resolved_method, params
-    selector_key = str(
-        getattr(stored_class, "CAPABILITY_SELECTOR_KEY", "") or ""
-    )
-    selector_value = str(
-        getattr(stored_class, "CAPABILITY_SELECTOR_VALUE", "") or ""
-    )
-    supplied_selector = str(original_params.get(selector_key) or "")
-    if (
-        selector_key
-        and selector_value
-        and selector_key in original_params
-        and supplied_selector.lower() != selector_value.lower()
-    ):
-        raise ForecastError(
-            f"model_id '{model_id}' identifies method '{stored_method}' with "
-            f"{selector_key}={selector_value!r}, but the request supplied "
-            f"{selector_key}={supplied_selector!r}. Remove the conflicting selector."
-        )
-    requested_selector = str(params.get(selector_key) or "")
-    method_matches = requested_method.strip().lower() == stored_method.lower()
-    selector_matches = bool(
-        selector_key
-        and selector_value
-        and requested_selector.lower() == selector_value.lower()
-    )
-    execution_library = str(
-        getattr(stored_class, "CAPABILITY_EXECUTION_LIBRARY", "") or ""
-    ).lower()
-    library_matches = not execution_library or execution_library == library
-    if not library_matches or not (method_matches or selector_matches):
-        return resolved_method, params
-    alias_params = dict(params)
-    if selector_key and selector_key not in original_params:
-        alias_params.pop(selector_key, None)
-    return stored_method, alias_params
-
-
 def run_forecast_generate(  # noqa: C901
     request: ForecastGenerateRequest,
     *,
@@ -171,9 +117,7 @@ def run_forecast_generate(  # noqa: C901
         return result
 
     try:
-        capability_requested = ":" in method
         requested_method = method
-        original_resolution = (lib, method, dict(params))
         lib, method, params = resolve_capability_request(
             library=requested_library,
             method=method,
@@ -181,20 +125,11 @@ def run_forecast_generate(  # noqa: C901
             discover_sktime_forecasters=_discover_sktime_forecasters,
         )
         lib = str(lib or "native").strip().lower() or "native"
-        capability_requested = capability_requested or (lib, method, params) != original_resolution
-        if capability_requested:
-            if lib in ("", "native"):
-                resolved_method = method or DEFAULT_FORECAST_METHOD
-            elif lib == "statsforecast":
-                resolved_method = "statsforecast"
-            elif lib == "sktime":
-                resolved_method = "sktime"
-            elif lib == "pretrained":
-                resolved_method = method or PRETRAINED_METHODS[0]
-            elif lib == "mlforecast":
-                resolved_method = "mlforecast"
-            else:
-                raise ForecastError(f"Unsupported library: {lib}")
+        own_name = registered_method_name(requested_library, requested_method)
+        if own_name:
+            resolved_method, params = own_name, dict(request.params or {})
+        elif ":" in requested_method:
+            resolved_method = method
         elif lib in ("", "native"):
             resolved_method = method or DEFAULT_FORECAST_METHOD
         elif lib == "statsforecast":
@@ -227,11 +162,7 @@ def run_forecast_generate(  # noqa: C901
         elif lib == "mlforecast":
             if not method:
                 raise ForecastError("method is required for library=mlforecast")
-            method_key = method.strip().lower()
-            if (
-                "." not in method
-                and method_key not in {"mlforecast", "mlf_rf", "mlf_lightgbm"}
-            ):
+            if "." not in method:
                 raise ForecastError(
                     _library_method_error(
                         library="mlforecast",
@@ -243,22 +174,10 @@ def run_forecast_generate(  # noqa: C901
                         ),
                     )
                 )
-            if method_key in {"mlf_rf", "mlf_lightgbm"}:
-                resolved_method = method_key
-            else:
-                resolved_method = "mlforecast"
-                params.setdefault("model", method)
+            resolved_method = "mlforecast"
+            params.setdefault("model", method)
         else:
             raise ForecastError(f"Unsupported library: {request.library}")
-
-        resolved_method, params = _resolve_stored_model_execution_alias(
-            library=lib,
-            requested_method=requested_method,
-            resolved_method=resolved_method,
-            params=params,
-            original_params=original_resolution[2],
-            model_id=getattr(request, "model_id", None),
-        )
 
         proxy_value = request.proxy
         proxy_defaulted = False

@@ -446,6 +446,20 @@ def get_library_capabilities(
     return []
 
 
+def registered_method_name(library: Optional[str], method: Any) -> Optional[str]:
+    """The name under which a requested method runs and stores its models, or None.
+
+    ``sf_theta`` keeps its name, as in forecast_train. ``Theta`` of StatsForecast has no name of its own,
+    and ``theta`` is another method unless the library is left out.
+    """
+    name = str(method or "").strip().lower()
+    try:
+        namespace = _namespace_for_method(name, ForecastRegistry.get(name).category)
+    except ValueError:
+        return None
+    return name if str(library or namespace).strip().lower() == namespace else None
+
+
 def resolve_capability_request(
     *,
     library: Optional[str],

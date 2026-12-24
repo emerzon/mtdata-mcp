@@ -4,6 +4,7 @@ import pytest
 
 from mtdata.forecast.capabilities import get_library_capabilities
 from mtdata.forecast.forecast_methods import get_forecast_methods_snapshot
+from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.methods.statsforecast import GenericStatsForecastMethod
 from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.forecast.use_cases.generate import run_forecast_generate
@@ -15,7 +16,7 @@ def test_public_statsforecast_constructor_params_reach_model(method, library, pa
     captured = {}
 
     def forecast(**kwargs):
-        model = GenericStatsForecastMethod()._get_model(1, kwargs["params"])
+        model = ForecastRegistry.get(kwargs["method"])._get_model(1, kwargs["params"])
         captured.update(vars(model))
         return {"success": True, "forecast_price": [1.1, 1.2]}
 
