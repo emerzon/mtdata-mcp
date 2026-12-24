@@ -2,56 +2,65 @@
 
 **Audience:** Operator
 
-**Plain English for everyone else:** set `CLIENT_TZ=UTC` in `.env` so saved
-results look the same tomorrow. That is enough for the first week. The rest of
-this page explains how MetaTrader 5 clocks are normalized when a broker does
-not follow the usual UTC contract.
+**Plain English for everyone else:** put these two lines into `.env`, and all
+times you see are UTC (they end in `Z`) and look the same tomorrow:
 
-MetaTrader5 documents UTC request datetimes and UTC Unix epochs. Most terminals
-follow that contract, but some broker terminals expose Unix-shaped values on
-their server-clock axis. When a broker offset is configured, mtdata verifies
-that variant from a fresh live tick and normalizes it at the MT5 boundary. See MetaQuotes' [`copy_rates_from`](https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesfrom_py)
-and [`copy_ticks_range`](https://www.mql5.com/en/docs/python_metatrader5/mt5copyticksrange_py)
-documentation for the upstream UTC contract.
+```ini
+CLIENT_TZ=UTC
+MT5_SERVER_TZ=America/New_York+7   # the clock of most forex brokers
+```
 
-**Related:** [Setup](SETUP.md) · [Env vars](ENV_VARS.md) · [Output contract](OUTPUT.md)
+The rest of this page explains where the times come from, what mtdata does with
+them, and what to check if they look wrong.
+
+**Related:** [Setup](SETUP.md) · [Env vars](ENV_VARS.md) · [Output contract](OUTPUT.md) · [Trading hours](MARKET.md)
 
 ---
 
-## MT5 timestamp contract
+## The broker's clock
 
-The data path is:
+MetaTrader stamps quotes, bars, deals, and orders with the clock of the broker's
+server, not with UTC. Most forex brokers set this clock to New York time plus 7
+hours. Their trading day then ends at 17:00 in New York, when the forex day ends.
+Seen from UTC that is 2 hours ahead in winter and 3 hours in summer.
 
-```text
-UTC request instant ──▶ MT5 adapter ──▶ terminal clock axis ──▶ UTC epoch
-                                                                  │
-                                                                  ▼
-                                                        client display timezone
-```
+(The [MetaQuotes documentation](https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesfrom_py)
+speaks of UTC, and a few terminals do keep it.)
 
-- Pass timezone-aware UTC datetimes to the MT5 Python API. mtdata converts
-  parsed request times to that form.
-- Native terminals pass UTC request bounds and returned epochs through.
-- When a fresh tick is close to the configured broker offset rather than wall
-  UTC, the adapter converts request bounds to the server-clock axis and
-  returned `time`/`time_msc` values back to UTC exactly once.
-- Epoch encoding is a terminal-wide contract. If the requested symbol is stale,
-  the adapter probes a bounded set of visible symbols and reuses a confident
-  live-symbol mode for closed symbols and unscoped account history.
-- During a closed market, a configured positive broker offset is also applied
-  when the raw tick is implausibly ahead of wall UTC but offset normalization
-  places the last tick within the preceding four days. This keeps weekend
-  snapshots deterministic without treating an ordinary Friday close as a
-  future quote.
-- Callers must not apply another broker offset to normalized payloads.
-- `CLIENT_TZ` / `MT5_CLIENT_TZ` controls presentation. If neither is set,
-  mtdata uses the local machine timezone when it can detect it, otherwise UTC.
-  Explicit but invalid IANA timezone names are rejected at startup.
+mtdata converts every time to UTC when it leaves the terminal, and the times in
+your requests, such as the expiration of an order, back again. You only see UTC.
+Do not add an offset yourself.
 
-Full-detail timestamped payloads include timezone metadata (root `timezone`
-and/or `meta.time`). Compact output omits nominal time telemetry; use
-`--detail full` when a parser needs an explicit timezone field. Internal
-filtering and range comparisons stay on the UTC epoch axis.
+| Your broker | `MT5_SERVER_TZ` |
+|-------------|-----------------|
+| Most forex brokers: a daily bar ends at 17:00 in New York | `America/New_York+7` |
+| Changes its clock on the European dates | `Europe/Athens`, or another [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) |
+| No summer time | leave it empty and set `MT5_TIME_OFFSET_MINUTES`, for example `120` |
+
+`Europe/Athens` looks right for most of the year with the first kind of broker,
+too, but is an hour off for about four weeks in spring and autumn.
+
+### How mtdata finds the clock
+
+A setting always counts. Without one, mtdata looks at the stored bars: forex
+weeks open on Sunday at 17:00 in New York, so the first bar of a week shows the
+offset. If two pairs fit the same clock, it is used at once, and every answer
+says which line to put into `.env`.
+
+The quotes are the cross-check, once a minute. No quote can come from the
+future. So a quote that is hours ahead of UTC proves a broker clock, and one that
+is ahead even of that shows that a setting or the PC clock is wrong. Then
+mtdata refuses to read prices and says what to correct. Open positions and
+pending orders stay readable, so you can always close them.
+
+`clock_basis` names what counted:
+
+| `clock_basis` | Meaning |
+|---------------|---------|
+| `quotes` | A quote shows the clock. |
+| `last_forex_quote` | The market is closed, and the last forex quote came right before the close. |
+| `bars` | Nothing is set, but the openings of the weeks in the stored bars show the clock. |
+| `assumed` | Nothing shows it at present. The setting is used, or UTC without one, and a warning says so. |
 
 ### If the PC clock is wrong
 
@@ -83,47 +92,38 @@ wrong timezone setting.
 To repair the clock for good, open Windows **Settings → Time & language → Date &
 time**, turn on **Set time automatically** and press **Sync now**.
 
+### Clock changes
+
+Broker time has one hour twice when clocks go back and skips one when they go
+forward. Crypto trades in these hours, which lie on a Sunday.
+
+- **Bars**: if both passes of the repeated hour are there, their order tells
+  them apart. Otherwise the hour is read as standard time. Some brokers change
+  their clock a few minutes late and so use an hour that does not exist; those
+  bars are moved to their real time. If two bars then share a time, the later
+  one stays and a warning names the number.
+- **Deals, orders, positions and ticks** carry nothing that tells the two passes
+  apart. They are read as standard time and marked with `time_ambiguous: true`:
+  the shown time may be one hour too late. Nothing else in the row is affected,
+  and such a position can be closed like any other.
+
 ---
 
-## Broker session configuration
-
-Broker wall-clock configuration is optional and is used only where a market
-session, trading day, or calendar boundary needs broker context.
+## Settings
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `MT5_SERVER_TZ` | — | The clock of the broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone. Used to convert broker times to UTC, summer time included, and for trading days and sessions. |
-| `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC. A non-zero value overrides `MT5_SERVER_TZ`, including server-clock recognition and conversion. |
-| `CLIENT_TZ` / `MT5_CLIENT_TZ` | auto-detect | Display timezone; `CLIENT_TZ` wins if both are set. |
-| `MTDATA_BROKER_TIME_CHECK` | `false` | Optionally perform additional live tick/bar freshness verification. |
+| `MT5_SERVER_TZ` | found in the bars | The clock of the broker's server, summer time included. Also decides where trading days, weeks, and H4 bars begin. |
+| `MT5_TIME_OFFSET_MINUTES` | `0` | A fixed offset from UTC. A non-zero value overrides `MT5_SERVER_TZ`. |
+| `CLIENT_TZ` / `MT5_CLIENT_TZ` | timezone of the PC | Timezone for `--timestamp-format iso` and local texts; `CLIENT_TZ` wins if both are set. |
+| `MTDATA_BROKER_TIME_CHECK` | `false` | Checks quotes and bars once more and reports the result in the diagnostics. |
 
-For deterministic stored output, pin the display timezone:
+An unknown timezone name stops the start with an error. A running server does not
+notice changes in `.env`; restart it.
 
-```ini
-CLIENT_TZ=UTC
-```
-
-Add `MT5_SERVER_TZ` when broker-local session boundaries matter or when a
-terminal exposes broker server-clock epochs. Without a broker offset, mtdata
-uses the upstream native-UTC contract rather than guessing an offset from a
-possibly stale tick:
-
-```ini
-MT5_SERVER_TZ=America/New_York+7
-```
-
-Intraday candle grids use this broker clock too. For example, an H4 grid at
-00:00/04:00 broker time need not align to 00:00/04:00 UTC, and its UTC
-boundaries can shift when the configured IANA zone enters or leaves daylight
-saving time.
-
-The adapter also checks fresh live ticks before caching that UTC assumption. If
-a quote tracks the current minute and seconds but is in the future by an
-approximately whole-hour broker offset, mtdata stops before querying history.
-The error identifies the symbol and observed offset and asks you to load `.env`,
-correct `MT5_SERVER_TZ` (or `MT5_TIME_OFFSET_MINUTES`), and restart the process.
-This catches both a missing setting and a configured timezone whose current
-offset disagrees with the live terminal clock.
+Intraday bars follow the broker's clock, too: an H4 bar starts at 00:00, 04:00,
+and so on in broker time, which can be 22:00 or 21:00 UTC. A week starts on
+Sunday at 00:00 broker time.
 
 ---
 
@@ -151,16 +151,14 @@ to inspect the full normalization contract:
 mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 5 --detail full --json
 ```
 
-With no configured broker offset, full payloads report
-`raw_time_basis=mt5_utc_epoch`, `raw_timestamp_mode=native_utc`, and
-`time_normalization=mt5_utc_native`. A detected server-clock terminal instead
-reports `raw_time_basis=mt5_server_clock_epoch`,
-`raw_timestamp_mode=server_clock`, and
-`time_normalization=server_clock_to_utc`. Compact server-clock payloads retain
-`time_normalization=server_clock_to_utc` without exposing the raw mode as the
-public timestamp axis. Public ISO values use the configured display timezone
-and always include `Z` or an explicit numeric offset; epoch values are UTC Unix
-seconds. Full detail keeps the source clock as `raw_timestamp_mode`.
+A terminal that keeps broker time, the usual case, reports
+`raw_time_basis=mt5_server_clock_epoch`, `raw_timestamp_mode=server_clock`, and
+`time_normalization=server_clock_to_utc`. One that keeps UTC reports
+`mt5_utc_epoch`, `native_utc`, and `mt5_utc_native`. These fields describe the
+terminal, not the answer: its times are UTC in both cases. Public ISO values use
+the configured display timezone and always include `Z` or an explicit numeric
+offset; epoch values are UTC Unix seconds. Full detail keeps the source clock as
+`raw_timestamp_mode`.
 `forecast_generate` and `forecast_conformal_intervals` normalize all displayed
 datetimes, including nested diagnostics and training windows, to UTC.
 Trade-history payloads expose the same `raw_time_basis`, `time_basis`,
@@ -219,23 +217,19 @@ metadata alongside saved results.
 
 ---
 
-## Troubleshooting
+## If times look wrong
 
-If candles appear shifted:
+1. Look at the end of a time: `Z` means UTC. An offset such as `+02:00` means
+   that you asked for local times (`--timestamp-format iso`). Set `CLIENT_TZ=UTC`
+   if you do not want that.
+2. Read the `warnings`. They name a missing broker clock, a wrong PC clock, and a
+   terminal without a connection to the broker.
+3. Run the same request with `--detail full` and look at `clock_basis` and
+   `timezone_note`.
+4. Compare with the chart in MetaTrader. It shows broker time: with
+   `America/New_York+7`, 22:00 UTC in winter is 00:00 there.
 
-1. Inspect the payload's `timezone`; presentation may be client-local.
-2. Set `CLIENT_TZ=UTC` and rerun the same absolute range.
-3. Confirm the input included an explicit offset or `Z` when it was intended as
-   an absolute instant.
-4. Request `--detail full` and inspect `timestamp_mode`,
-   `raw_time_basis`, and `time_normalization`.
-5. Configure `MT5_SERVER_TZ` (preferred) or `MT5_TIME_OFFSET_MINUTES` to match
-   the broker before relying on a terminal that exposes server-clock epochs.
-6. Enable `MTDATA_BROKER_TIME_CHECK=1` for additional live freshness checks.
-
-Do not manually shift public payload epochs. The configured broker offset is
-applied inside the adapter only after server-clock mode is detected; applying it
-again double-shifts the data.
+More: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#timestamps-look-wrong).
 
 ---
 
@@ -263,22 +257,6 @@ W1/MN1 forecast timestamps preserve the observed broker period anchor, even
 when it falls on a weekend. These keys identify calendar bars, not the first
 tradable tick of the week or month. D1 and intraday projections retain their
 session/weekend handling.
-
-
-### Clock changes
-
-Broker time has one hour twice when clocks go back and skips one when they go
-forward. Crypto trades in these hours, which lie on a Sunday.
-
-- **Bars**: if both passes of the repeated hour are there, their order tells
-  them apart. Otherwise the hour is read as standard time. Some brokers change
-  their clock a few minutes late and so use an hour that does not exist; those
-  bars are moved to their real time. If two bars then share a time, the later
-  one stays and a warning names the number.
-- **Deals, orders, positions and ticks** carry nothing that tells the two passes
-  apart. They are read as standard time and marked with `time_ambiguous: true`:
-  the shown time may be one hour too late. Nothing else in the row is affected,
-  and such a position can be closed like any other.
 
 
 ### Paging tick history

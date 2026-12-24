@@ -227,7 +227,8 @@ mtdata-cli data_fetch_candles EURUSD --limit 200 --indicators "rsi(14)"
 
 **Possible causes:**
 - Symbol not in Market Watch
-- Time range has no data (weekend, holiday)
+- Time range has no data: a weekend, a holiday, or the daily pause of index CFDs
+  from 17:00 to 18:00 in New York. [MARKET.md](MARKET.md) lists the trading hours
 - Broker doesn't provide history for this symbol
 
 **Solution:**
@@ -241,25 +242,29 @@ mtdata-cli data_fetch_candles EURUSD --limit 100
 
 ### Timestamps Look Wrong
 
-**Cause:** The payload may be displayed in the detected client-local timezone,
-the request may not represent the intended instant, or a broker server-clock
-terminal may lack the correct broker timezone configuration.
+**Cause:** Times that are 2 or 3 hours off mean that mtdata does not know the
+clock of your broker's server. Any other shift usually comes from your local
+timezone.
 
-**Solution:** Pin presentation to UTC and check the payload's `timezone` field:
+**Solution:** Set both in `.env`, then restart the CLI, MCP server, or Web API:
 ```ini
 CLIENT_TZ=UTC
+MT5_SERVER_TZ=America/New_York+7
 ```
 
-Request the `metadata` extra and inspect `timestamp_mode`. Native terminals use
-UTC epochs directly. If `server_clock` is detected, configure `MT5_SERVER_TZ`
-(preferred) or `MT5_TIME_OFFSET_MINUTES`; mtdata then normalizes at the adapter
-boundary. Never manually shift an already-normalized payload. See
+This clock fits most forex brokers. If yours is another one, an error or a
+warning says so and names the clock that fits the stored bars. For details run
+the same request with `--detail full` and look at `clock_basis` and
+`timezone_note`. Never shift the times yourself. More:
 [TIMESTAMPS.md](TIMESTAMPS.md).
 
-If an error says that a live quote tracks the current minute but is in the
-future by whole hours, `.env` was not loaded or the broker timezone is wrong. Set
-`MT5_SERVER_TZ` to the broker's IANA timezone, then restart the CLI, MCP server,
-or Web API process. A running process does not adopt edited timezone settings.
+### "The newest MT5 quote is ... minutes ahead of the PC clock"
+
+**Cause:** No quote comes from the future, so one of two clocks is wrong: the
+broker's clock in `.env`, or the clock of your PC.
+
+**Solution:** Set `MT5_SERVER_TZ` to the value that the message names and
+restart mtdata. If it is set already, correct the PC clock as described below.
 
 ### All Quotes Look Old or Come From the Future
 
@@ -460,7 +465,7 @@ such as `chronos3`. For prices, you miss little: no method was reliably better t
 | Invalid timeframe | Use a supported MT5 interval listed in the Timeframe section above |
 | Method not available | Check `forecast_list_methods` and install deps |
 | Output hard to read | Add `--json` |
-| Wrong timestamps | Check the payload `timezone`, set `CLIENT_TZ=UTC`, and verify that request inputs identify the intended absolute instant |
+| Wrong timestamps | Set `CLIENT_TZ=UTC` and `MT5_SERVER_TZ=America/New_York+7` in `.env`, restart, and read the `warnings` |
 | Command slow | Reduce `--limit`, use faster method |
 | QuantLib import error | `pip install QuantLib` |
 | Finviz error | Look at `error_code`: [Finviz Errors](#finviz-errors) |

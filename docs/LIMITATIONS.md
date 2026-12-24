@@ -16,7 +16,7 @@ Practical caveats that are easy to miss when you are new. Read this before deep 
 | Market depth | `market_depth_fetch` is disabled unless explicitly enabled and requires broker DOM data. | Set `MTDATA_ENABLE_MARKET_DEPTH_FETCH=1` only when your broker supports it. |
 | Options chains | Without a key they come from Yahoo, which refuses some requests, sends quotes about 15 minutes late and does not say how old they are. | Set `MTDATA_OPTIONS_API_KEY` for chains from Tradier. `option_chain_quality` tells how far you can trust the quotes. `options_barrier_price` needs no provider. See [OPTIONS_QUANTLIB.md](OPTIONS_QUANTLIB.md). |
 | Forecast methods | Method availability depends on installed optional dependencies. Defaults can differ by method. | Check `forecast_list_methods --json`; unavailable methods remain visible with their missing requirements. See [forecast/METHODS.md](forecast/METHODS.md), and set important `--params` explicitly. |
-| Timestamps | MT5 epochs are UTC, while presentation and external-provider conventions can differ. | Set `CLIENT_TZ=UTC` for deterministic presentation; see [TIMESTAMPS.md](TIMESTAMPS.md) and keep the `timezone` field with saved results. |
+| Timestamps | MetaTrader stamps with the clock of the broker's server; mtdata converts to UTC. External providers have conventions of their own. | Set `MT5_SERVER_TZ` and `CLIENT_TZ=UTC`; see [TIMESTAMPS.md](TIMESTAMPS.md) and keep the `timezone` field with saved results. |
 
 ## Where the details live
 

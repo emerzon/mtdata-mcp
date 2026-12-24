@@ -37,14 +37,13 @@ MT5_TIMEOUT=30
 
 ## Timezone
 
-MT5 documents UTC request datetimes and returned epochs. mtdata also supports
-broker terminals that expose server-clock epochs: configure the broker setting
-below so a fresh tick can verify that mode and the adapter can normalize request
-bounds and results. Public payload timestamps remain UTC after normalization.
+MetaTrader stamps everything with the clock of your broker's server. mtdata
+converts these times to UTC. Tell it the clock, or let it find the clock in the
+stored bars ([how](TIMESTAMPS.md#how-mtdata-finds-the-clock)).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MT5_SERVER_TZ` | — | The clock of your broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone such as `Europe/London`. Handles summer time automatically. |
+| `MT5_SERVER_TZ` | found in the bars | The clock of your broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone such as `Europe/London`. Handles summer time automatically. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC in minutes. A non-zero value overrides `MT5_SERVER_TZ`. |
 | `MT5_CLIENT_TZ` / `CLIENT_TZ` | auto-detect | IANA timezone of the local machine. `CLIENT_TZ` takes precedence if both are set. |
 
@@ -52,13 +51,8 @@ Explicit timezone names are validated during startup. An unknown IANA name is
 rejected with the variable name and value instead of silently changing trading
 expirations or timestamp presentation to another clock.
 
-Configure these when broker-local boundaries matter or when the terminal uses
-broker server-clock epochs. Detection verifies a configured offset; without
-one, mtdata follows MT5's native-UTC contract rather than inferring a clock
-offset from a potentially stale tick.
-Prefer `MT5_SERVER_TZ` because it adjusts for summer time. Use
-`MT5_TIME_OFFSET_MINUTES` only when you know a fixed session offset, and avoid
-setting both unless you intentionally want the fixed offset to win.
+Prefer `MT5_SERVER_TZ`, because it knows summer time. If both are set, the fixed
+offset wins.
 
 **Which value fits?** Most forex brokers end their trading day at 17:00 in New
 York. Their clock shows New York time plus 7 hours: UTC+2 in winter, UTC+3 in

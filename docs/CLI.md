@@ -367,8 +367,9 @@ elapsed yet); `query_applied.effective_end` then records the clamp to now, and
 For an exact timestamp end, only candles whose close is at or before that
 instant are returned; completed OHLC values from an overlapping bar are never
 included early. Calendar-period ends retain their date/session-label behavior.
-D1/W1/MN1 date-only bounds require `MT5_SERVER_TZ` (or a non-zero
-`MT5_TIME_OFFSET_MINUTES`); they do not silently assume UTC.
+D1/W1/MN1 date-only bounds need the clock of the broker, from `MT5_SERVER_TZ`
+(or a non-zero `MT5_TIME_OFFSET_MINUTES`) or from the stored bars; they do not
+silently assume UTC.
 
 Malformed bounds return `error_code=invalid_datetime`, retain a corrected
 example or remediation, and exit `2`. Each supplied bound is parsed before

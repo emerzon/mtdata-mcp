@@ -246,36 +246,18 @@ For the full guardrail surface, including blocklists, wallet-risk limits, and pe
 
 ### Deeper detail: timezone configuration
 
-Day-one rule: set `CLIENT_TZ=UTC`. Broker-clock and daylight-saving details
-are in [TIMESTAMPS.md](TIMESTAMPS.md). The notes below are for operators who
-must align session boundaries with a specific broker.
+MetaTrader stamps everything with the clock of your broker's server. mtdata
+converts it to UTC, so it has to know that clock:
 
-MT5 documents UTC request datetimes and returned epochs. Most terminals follow
-that contract; mtdata also detects terminals that expose broker server-clock
-epochs and normalizes them at the adapter boundary. Set `CLIENT_TZ` to control
-presentation, and retain the payload time metadata with saved data.
-
-`MT5_SERVER_TZ` and `MT5_TIME_OFFSET_MINUTES` provide broker-clock context. Use
-one when broker-local calendar boundaries matter or when the terminal exposes
-server-clock epochs.
-`MT5_SERVER_TZ` is preferred because it handles DST. If both are set and
-`MT5_TIME_OFFSET_MINUTES` is non-zero, the fixed session offset wins.
-
-**Option 1: Offset in minutes**
-```ini
-MT5_TIME_OFFSET_MINUTES=120  # Server is UTC+2 (e.g., Eastern European)
-MT5_TIME_OFFSET_MINUTES=-240 # Server is UTC-4 (e.g., Eastern US)
-```
-
-**Option 2: Timezone name**
 ```ini
 MT5_SERVER_TZ=America/New_York+7  # Most forex brokers: the day ends at 17:00 in New York
-MT5_SERVER_TZ=Europe/London       # Any IANA timezone
+MT5_SERVER_TZ=Europe/Athens       # Any other IANA timezone
+MT5_TIME_OFFSET_MINUTES=120       # A broker without summer time: a fixed offset, here UTC+2
 ```
 
-An incorrect setting can misclassify broker-local boundaries. On a terminal
-detected as `server_clock`, it can also mis-normalize candle, tick, order, or deal
-epochs; inspect `timestamp_mode` in metadata when diagnosing a clock offset.
+Use one line only. If you set nothing, mtdata finds the clock in the stored bars
+and tells you which line to add. How that works, and what else can shift times:
+[TIMESTAMPS.md](TIMESTAMPS.md).
 
 ---
 
@@ -486,12 +468,10 @@ npm run build   # Production build
 
 ### Timezone Issues
 
-1. Check the payload's `timezone` field
-2. Set `CLIENT_TZ=UTC` for deterministic presentation
-3. Verify with: `mtdata-cli data_fetch_candles EURUSD --limit 1 --json`
-
-Configure `MT5_SERVER_TZ` for broker-local calculations and for terminals that
-are detected as exposing server-clock epochs.
+1. Set `CLIENT_TZ=UTC` and `MT5_SERVER_TZ=America/New_York+7` (the clock of most
+   forex brokers) in `.env`, then restart mtdata.
+2. Run `mtdata-cli data_fetch_candles EURUSD --limit 1 --json` and read the
+   `warnings`. They say if a clock is missing or wrong.
 
 See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for more issues.
 
