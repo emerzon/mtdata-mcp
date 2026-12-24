@@ -10,6 +10,7 @@ from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..forecast.common import fetch_history as _fetch_history
 from ..forecast.common import future_as_of_error
+from ..shared.constants import MAX_HISTORY_BARS
 from ..shared.schema import (
     BarrierPairSpec,
     DenoiseSpecInput,
@@ -444,7 +445,7 @@ def labels_triple_barrier(  # noqa: C901
     label_on: Literal["close", "high_low"] = "high_low",  # type: ignore
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first",  # type: ignore
     detail: DetailLiteral = "compact",
-    lookback: Annotated[Optional[int], Field(ge=1)] = None,
+    lookback: Annotated[Optional[int], Field(ge=1, le=MAX_HISTORY_BARS)] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
     as_of: Optional[str] = None,

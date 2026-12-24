@@ -29,7 +29,7 @@ from mtdata.core.causal.common import (
     _parse_symbol_request,
     _transform_aligned_pair,
 )
-from mtdata.shared.constants import TIMEFRAME_MAP
+from mtdata.shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 from mtdata.shared.schema import DetailLiteral, TimeframeLiteral
@@ -170,7 +170,7 @@ def _block_bootstrap_correlation_ci(
 def cross_correlation(  # noqa: C901
     symbols: str,
     timeframe: TimeframeLiteral = "H1",
-    window_bars: Annotated[int, Field(ge=10)] = 500,
+    window_bars: Annotated[int, Field(ge=10, le=MAX_HISTORY_BARS)] = 500,
     start: Optional[str] = None,
     end: Optional[str] = None,
     max_lag: Annotated[int, Field(ge=0)] = 20,

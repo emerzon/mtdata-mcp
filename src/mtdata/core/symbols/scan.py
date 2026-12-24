@@ -41,6 +41,7 @@ from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_p
 from ...shared.constants import (
     FETCH_RETRY_ATTEMPTS,
     FETCH_RETRY_DELAY,
+    MAX_HISTORY_BARS,
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
 )
@@ -2820,7 +2821,7 @@ def market_scan(  # noqa: C901
     universe: Literal["visible", "all"] = "visible",  # type: ignore
     timeframe: TimeframeLiteral = "H1",
     detail: DetailLiteral = "compact",
-    lookback: Annotated[int, Field(ge=2)] = 100,
+    lookback: Annotated[int, Field(ge=2, le=MAX_HISTORY_BARS)] = 100,
     rsi_length: Annotated[int, Field(ge=1)] = 14,
     sma_period: Annotated[int, Field(ge=1)] = 20,
     min_price_change_pct: Optional[float] = None,

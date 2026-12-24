@@ -25,7 +25,7 @@ from ..forecast.volatility import (
     get_volatility_methods_data as _get_vol_methods,
 )
 from ..services.data_service import fetch_candles as _fetch_candles_impl
-from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral
 from ..utils.denoise import get_denoise_methods_data as _get_denoise_methods
 from ..utils.denoise import normalize_denoise_spec as _norm_dn
@@ -432,7 +432,7 @@ def get_history(
         Optional[int],
         Query(
             ge=1,
-            le=100000,
+            le=MAX_HISTORY_BARS,
             description=(
                 "Maximum bars to return. Defaults to 20 for latest-N and bounded "
                 "start/end range queries."

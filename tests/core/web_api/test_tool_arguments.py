@@ -1,10 +1,15 @@
 """POST /tools/{name}/invoke checks what the tool declares, as the MCP server does."""
 
+import math
+
 import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
+from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import web_api
 from mtdata.core._mcp_tools import get_tool_functions
+from mtdata.core.schema_attach import get_public_tool_schema
+from mtdata.shared.constants import MAX_HISTORY_BARS
 
 
 def _call(client, name, **arguments):
@@ -58,6 +63,32 @@ def test_settings_of_a_filter_are_not_dropped(broker, client):
     assert beside == regime(method="ema", params={"alpha": 0.01}).json()["result"]["current_regime"]
     refused = regime(method="ema", lenght=3)
     assert refused.status_code == 400 and "lenght" in refused.json()["error"]
+
+
+@pytest.mark.parametrize(("path", "body"), [
+    ("/tools/stationarity_test/invoke", {"arguments": {"symbol": "BTCUSD", "lookback": MAX_HISTORY_BARS + 1}}),
+    ("/tools/forecast_generate/invoke", {"arguments": {"symbol": "BTCUSD", "lookback": MAX_HISTORY_BARS + 1}}),
+    ("/forecast/price", {"symbol": "BTCUSD", "lookback": MAX_HISTORY_BARS + 1}),
+    ("/forecast/volatility", {"symbol": "BTCUSD", "params": {"lookback": MAX_HISTORY_BARS + 1}}),
+])
+def test_too_many_bars_are_refused_before_the_terminal_is_asked(broker, client, path, body):
+    """One request without a token loaded five million bars, and all programs had to wait for the terminal."""
+    response = client.post(f"/api/v1{path}", json=body)
+    assert response.status_code == 422 and "lookback" in response.json()["error"]
+    assert broker.requests == []
+
+
+def test_every_number_of_bars_has_an_upper_limit():
+    bootstrap_tools()
+    unlimited = [
+        (name, field)
+        for name in get_tool_functions()
+        for field, schema in get_public_tool_schema(name)["properties"].items()
+        if field in {"lookback", "fetch_limit", "window_bars"}
+        for option in schema.get("anyOf", [schema])
+        if option["type"] == "integer" and option.get("maximum", math.inf) > MAX_HISTORY_BARS
+    ]
+    assert unlimited == []
 
 
 def test_unknown_names_are_refused_before_an_order_runs(broker, client, mt5_module, monkeypatch):

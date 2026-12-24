@@ -18,7 +18,12 @@ from ..services.data_service.candles import (
     _parse_candle_calendar_bound,
 )
 from ..services.data_service.query import bar_completion_cutoff
-from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.constants import (
+    CALENDAR_TIMEFRAMES,
+    MAX_HISTORY_BARS,
+    TIMEFRAME_MAP,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import (
     is_probably_crypto_symbol,
@@ -995,7 +1000,7 @@ def _fetch_rates(
 def temporal_analyze(  # noqa: C901
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    lookback: Annotated[Optional[int], Field(ge=1)] = None,
+    lookback: Annotated[Optional[int], Field(ge=1, le=MAX_HISTORY_BARS)] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
     group_by: Literal["dow", "hour", "month", "session", "all"] = "dow",

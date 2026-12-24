@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from ...analytics.return_scenarios import DEFAULT_LOOKBACK
+from ...shared.constants import MAX_HISTORY_BARS
 from ...shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
 from ...utils.barriers import normalize_trade_direction_alias
 from ...utils.coercion import UNPARSED_BOOL, exact_integer, parse_strict_bool
@@ -659,7 +660,7 @@ class TradeVarCvarRequest(BaseModel):
         description="Return interval and VaR/CVaR holding-period bar size.",
     )
     lookback: TradeCount = Field(
-        DEFAULT_LOOKBACK, ge=2,
+        DEFAULT_LOOKBACK, ge=2, le=MAX_HISTORY_BARS,
         description="Past bars to learn from. With several symbols, only bars they share count.",
     )
     horizon_bars: TradeCount = Field(

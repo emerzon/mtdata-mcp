@@ -49,7 +49,7 @@ from mtdata.core.causal.common import (
     _transform_cointegration_frame,
 )
 from mtdata.core.mt5_gateway import create_mt5_gateway
-from mtdata.shared.constants import TIMEFRAME_MAP
+from mtdata.shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 from mtdata.shared.schema import DetailLiteral, TimeframeLiteral
@@ -519,7 +519,7 @@ def cointegration_test(  # noqa: C901
     timeframe: TimeframeLiteral = "H1",
     limit: Annotated[Optional[int], Field(ge=1)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
-    window_bars: Annotated[int, Field(ge=2)] = 500,
+    window_bars: Annotated[int, Field(ge=2, le=MAX_HISTORY_BARS)] = 500,
     start: Optional[str] = None,
     end: Optional[str] = None,
     transform: str = "log_level",

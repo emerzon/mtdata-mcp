@@ -46,7 +46,11 @@ from mtdata.core.causal.common import (
 )
 from mtdata.core.causal.cross import _block_bootstrap_correlation_ci
 from mtdata.core.mt5_gateway import create_mt5_gateway
-from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from mtdata.shared.constants import (
+    MAX_HISTORY_BARS,
+    TIMEFRAME_MAP,
+    TIMEFRAME_SECONDS,
+)
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 from mtdata.shared.schema import DetailLiteral, TimeframeLiteral
@@ -374,7 +378,7 @@ def correlation_matrix(  # noqa: C901
     timeframe: TimeframeLiteral = "H1",
     limit: Annotated[int, Field(ge=1)] = 50,
     offset: Annotated[int, Field(ge=0)] = 0,
-    window_bars: Annotated[int, Field(ge=2)] = 500,
+    window_bars: Annotated[int, Field(ge=2, le=MAX_HISTORY_BARS)] = 500,
     start: Optional[str] = None,
     end: Optional[str] = None,
     method: Literal["pearson", "spearman"] = "pearson",

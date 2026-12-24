@@ -23,7 +23,7 @@ from ..services.data_service.query import (
     _parse_candle_calendar_bound,
     bar_completion_cutoff,
 )
-from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
 from ..utils.coercion import exact_integer, finite_real
@@ -413,7 +413,7 @@ def _clean_stationarity_warning(text: Any) -> str:
 def stationarity_test(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    lookback: Annotated[int, Field(ge=20)] = 500,
+    lookback: Annotated[int, Field(ge=20, le=MAX_HISTORY_BARS)] = 500,
     target: Literal["close", "log_price", "return", "log_return", "diff"] = "log_return",
     tests: str = "adf,kpss,pp",
     trend: Literal["c", "ct"] = "c",
@@ -595,7 +595,7 @@ def stationarity_test(
 def seasonality_detect(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    lookback: Annotated[int, Field(ge=31)] = 1000,
+    lookback: Annotated[int, Field(ge=31, le=MAX_HISTORY_BARS)] = 1000,
     target: Literal["close", "log_price", "return", "log_return", "diff"] = "log_return",
     min_period: Annotated[int, Field(ge=2)] = 2,
     max_period: Annotated[Optional[int], Field(ge=2)] = None,
@@ -875,7 +875,7 @@ def _outlier_field_scores(
 def outliers_detect(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    lookback: Annotated[int, Field(ge=20)] = 500,
+    lookback: Annotated[int, Field(ge=20, le=MAX_HISTORY_BARS)] = 500,
     score_fields: str = "return,volume,range",
     method: Literal["mad", "iqr", "zscore"] = "mad",
     threshold: Annotated[float, Field(gt=0.0, allow_inf_nan=False)] = 3.5,
@@ -1080,7 +1080,7 @@ def _display_volatility(value: float) -> float:
 def volatility_term_structure(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    lookback: Annotated[int, Field(ge=1)] = 1000,
+    lookback: Annotated[int, Field(ge=1, le=MAX_HISTORY_BARS)] = 1000,
     horizons: str = "5,10,20,60",
     percentiles: str = "10,25,50,75,90",
     annualize: bool = True,

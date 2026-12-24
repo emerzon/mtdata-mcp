@@ -24,6 +24,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...forecast.common import fetch_history as _fetch_history
 from ...forecast.common import log_returns_from_prices as _log_returns_from_prices
+from ...shared.constants import MAX_HISTORY_BARS
 from ...shared.schema import DenoiseSpecInput, DetailLiteral, TimeframeLiteral
 from ...shared.validators import unknown_mapping_keys_error
 from ...utils.denoise import normalize_denoise_spec, resolve_denoise_base_col
@@ -270,7 +271,7 @@ def _get_timeframe_defaults(timeframe: str) -> Dict[str, int]:
 def regime_detect(  # noqa: C901
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    fetch_limit: Optional[int] = None,
+    fetch_limit: Annotated[Optional[int], Field(le=MAX_HISTORY_BARS)] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
     method: Literal[
@@ -291,7 +292,7 @@ def regime_detect(  # noqa: C901
     denoise: DenoiseSpecInput = None,
     threshold: Optional[float] = None,
     detail: DetailLiteral = "compact",
-    lookback: Annotated[Optional[int], Field(ge=1)] = None,
+    lookback: Annotated[Optional[int], Field(ge=1, le=MAX_HISTORY_BARS)] = None,
     include_series: bool = False,
     min_regime_bars: Optional[int] = None,
     max_regimes: Annotated[int, Field(ge=1)] = 10,  # Compact/standard segment cap

@@ -450,6 +450,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     lookback: Optional[int] = Field(
         None,
         ge=1,
+        le=MAX_HISTORY_BARS,
         description=(
             "Bars that each forecast learns from. Omit it for the history that a live forecast with "
             "the method would use. HAR-RV takes params.days instead."
@@ -519,6 +520,7 @@ class StrategyBacktestRequest(_PublicForecastRequest):
     lookback: int = Field(
         2_000,
         ge=5,
+        le=MAX_HISTORY_BARS,
         description=(
             "Complete bars to trade on, ending now or at end. Bars that only start the "
             "indicators are added on top. Ignored when start is given."
@@ -566,6 +568,7 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
     lookback: Optional[int] = Field(
         None,
         ge=1,
+        le=MAX_HISTORY_BARS,
         description="Bars that each forecast learns from.",
     )
     steps: int = Field(
@@ -618,6 +621,7 @@ class _TuningRequest(_RollingWindowForecastRequest):
     lookback: Optional[int] = Field(
         None,
         ge=1,
+        le=MAX_HISTORY_BARS,
         description=(
             "Bars that each forecast learns from. Omit it for the history that a live forecast with "
             "the same settings would use."
@@ -692,7 +696,7 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
     params: Dict[str, Any] = Field(default_factory=dict, description="Method-specific parameters only.")
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Outcome bars after each historical close.")
     lookback: Optional[int] = Field(
-        None, ge=10, le=100_000,
+        None, ge=10, le=MAX_HISTORY_BARS,
         description="Bars before each test point that the method learns from. Default: as many as the live tools use.",
     )
     steps: int = Field(50, ge=1, le=MAX_BACKTEST_STEPS)
@@ -977,8 +981,8 @@ def volatility_lookback(lookback: Any, nested: Any) -> int | None:
             f"params.lookback={nested}. Use one value or make them equal."
         )
     count = outer if outer is not None else inner
-    if count is not None and count < 1:
-        raise ValueError("Volatility lookback must be a positive integer.")
+    if count is not None and not 1 <= count <= MAX_HISTORY_BARS:
+        raise ValueError(f"Volatility lookback must be a positive integer up to {MAX_HISTORY_BARS:,}.")
     return count
 
 
@@ -1007,6 +1011,7 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     lookback: Optional[int] = Field(
         None,
         ge=1,
+        le=MAX_HISTORY_BARS,
         description=(
             "Closed bars to use. By default at least 2,000, and at least four "
             "weeks. Conflicts with params.lookback when the two values disagree. "
