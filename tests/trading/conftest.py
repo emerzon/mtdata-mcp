@@ -1,5 +1,6 @@
 import pytest
 
+import mtdata.core.trading  # noqa: F401  # Registers the tools that tests call by name.
 from tests.trading._broker import Broker
 
 

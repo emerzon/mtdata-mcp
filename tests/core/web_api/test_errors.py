@@ -161,7 +161,8 @@ def test_a_bug_is_an_internal_error_without_its_text(client, monkeypatch, caplog
     ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("mt5_connection_error", 503),
     ("mt5_broker_connection_error", 503), ("data_fetch_candles_stale_data", 503),
     ("market_ticker_tick_unavailable", 503), ("market_depth_tick_unavailable", 503),
-    ("idempotency_request_in_progress", 409), ("insufficient_history", 400), ("preview_blocked", 400),
+    ("idempotency_request_in_progress", 409), ("idempotency_store_unavailable", 503), ("insufficient_history", 400),
+    ("preview_blocked", 400),
     ("strategy_validation_no_evaluable_candidates", 400), (None, 400),
 ])
 def test_the_code_decides_about_the_status(code, status):
