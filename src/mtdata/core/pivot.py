@@ -451,7 +451,7 @@ def compute_support_resistance_payload(
     multi_timeframe = len(timeframes) > 1
     results: List[Dict[str, Any]] = []
     errors: List[str] = []
-    partial_warnings: List[Dict[str, Any]] = []
+    history_warnings: List[Dict[str, Any]] = []
     per_timeframe_min_touches = 1 if multi_timeframe else int(min_touches)
     per_timeframe_max_levels = max(int(max_levels), 1) if not multi_timeframe else max(int(max_levels) * 2, 6)
 
@@ -467,6 +467,10 @@ def compute_support_resistance_payload(
             frame = fetch_history_impl(**history_kwargs)
             if frame is None:
                 raise RuntimeError("No history available")
+            history_warnings.extend(
+                {"code": "history_quality", "timeframe": tf, "message": text}
+                for text in frame.attrs.get("warnings", [])
+            )
             if len(frame) > int(limit):
                 frame = frame.iloc[-int(limit):].copy()
             result = compute_support_resistance_levels(
@@ -490,7 +494,7 @@ def compute_support_resistance_payload(
         except Exception as exc:
             error_text = f"{tf}: {exc}"
             errors.append(error_text)
-            partial_warnings.append(
+            history_warnings.append(
                 {
                     "code": "timeframe_failed",
                     "timeframe": tf,
@@ -506,6 +510,7 @@ def compute_support_resistance_payload(
         raise RuntimeError("No history available")
 
     if not multi_timeframe:
+        results[0]["warnings"] = history_warnings + list(results[0].get("warnings") or [])
         return results[0]
 
     merged = merge_support_resistance_results(
@@ -522,8 +527,7 @@ def compute_support_resistance_payload(
         max_distance_pct=None if max_distance_pct is None else float(max_distance_pct),
         volume_weighting=str(volume_weighting),
     )
-    if partial_warnings:
-        merged["warnings"] = list(merged.get("warnings") or []) + partial_warnings
+    merged["warnings"] = history_warnings + list(merged.get("warnings") or [])
     return merged
 
 
