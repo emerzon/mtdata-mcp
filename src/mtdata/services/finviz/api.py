@@ -1,10 +1,8 @@
 """Finviz data as plain dictionaries: company pages, screens, performance tables, news and calendars."""
-import ast
+
 import datetime
-import difflib
 import json
 import logging
-import re
 from functools import wraps
 from typing import Any, Callable, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo
@@ -22,6 +20,7 @@ from .dates import (
     parse_finviz_earnings_date,
     resolve_date_range,
 )
+from .errors import FinvizNoData, finviz_failure
 from .pages import (
     CALENDAR_PAGE_ROWS,
     SCREEN_PAGE_ROWS,
@@ -35,7 +34,6 @@ from .pages import (
     screen_page,
 )
 from .pagination import _sanitize_row, paginate_finviz_records, sanitize_pagination
-from .symbols import looks_like_non_equity_symbol
 from .utils import (
     crypto_day_week_identical,
     finviz_calendar_impact,
@@ -64,142 +62,6 @@ def _earnings_event_has_elapsed(
     return False
 
 
-def _sanitize_error_message(exc: Exception, *, symbol: str | None = None) -> str:
-    """Sanitize exception messages to hide internal implementation details.
-    
-    Strips HTTP URLs, internal parameter structures, and replaces with
-    user-friendly error messages.
-    
-    Parameters
-    ----------
-    exc : Exception
-        The exception to sanitize
-    symbol : str, optional
-        The symbol that was being requested (used for more specific error messages)
-    """
-    error_str = str(exc)
-    error_lower = error_str.lower()
-
-    if isinstance(exc, ValueError) and error_lower.startswith("invalid order"):
-        match = re.match(r"Invalid order\s+([^.]*)", error_str, flags=re.IGNORECASE)
-        received = match.group(1).strip() if match else "value"
-        return f"Invalid Finviz parameter: Invalid order {received}."
-    if isinstance(exc, ValueError) and error_lower.startswith("invalid"):
-        return f"Invalid Finviz parameter: {error_str}"
-    
-    # Check for HTTP error patterns and replace with user-friendly message
-    if "404" in error_str and "Client Error" in error_str:
-        if symbol and looks_like_non_equity_symbol(symbol.upper()):
-            return (
-                f"{str(symbol).upper()} is not a Finviz-supported symbol. "
-                "finviz_news only covers US equities."
-            )
-        return "Symbol not found. Please check the ticker symbol and try again."
-    if "403" in error_str or "Forbidden" in error_str:
-        return "Access denied by Finviz. Retry later; the upstream endpoint may be blocking automated access."
-    if "429" in error_str or "too many requests" in error_lower or "rate limit" in error_lower:
-        return "Finviz rate limit encountered. Retry after 60 seconds."
-    if "401" in error_str or "unauthorized" in error_lower or "authentication" in error_lower:
-        return "Finviz rejected the request as unauthorized. The upstream endpoint may now require authentication."
-    if "500" in error_str or "Server Error" in error_str:
-        return "Finviz service error. Retry later; the upstream service returned a server error."
-    if "timeout" in error_lower:
-        return "Finviz request timed out. Retry later or reduce the requested page size."
-    if "connection" in error_lower:
-        return "Connection error while contacting Finviz. Check internet connectivity and retry."
-    if any(token in error_lower for token in ("parse", "parser", "schema", "column", "html", "json")):
-        return "Finviz response could not be parsed. The upstream page or API may have changed."
-    if "no " in error_lower and "available" in error_lower:
-        return f"{error_str}. Adjust filters or retry later if Finviz data should be available."
-    
-    # For other errors, return a generic message instead of full exception
-    return "Unable to fetch data from Finviz. Please try again later."
-
-
-def _finviz_error_kind(message: str) -> tuple[str, bool]:
-    """Map a sanitized Finviz error message to a (error_code, retryable) pair."""
-    low = message.lower()
-    if "symbol not found" in low or "ticker symbol" in low and "not found" in low:
-        return "finviz_symbol_not_found", False
-    if "access denied" in low or "blocking automated access" in low:
-        return "finviz_provider_blocked", True
-    if "rate limit" in low:
-        return "finviz_rate_limited", True
-    if "unauthorized" in low:
-        return "finviz_unauthorized", False
-    if "service error" in low or "server error" in low:
-        return "finviz_upstream_error", True
-    if "timed out" in low:
-        return "finviz_timeout", True
-    if "connection error" in low:
-        return "finviz_connection_error", True
-    if "could not be parsed" in low:
-        return "finviz_parse_error", False
-    if "invalid finviz parameter" in low:
-        return "finviz_invalid_parameter", False
-    if "adjust filters" in low or "available" in low:
-        return "finviz_no_data", False
-    return "finviz_unavailable", True
-
-
-def _finviz_error_payload(
-    exc: Exception,
-    *,
-    symbol: Optional[str] = None,
-    **context: Any,
-) -> Dict[str, Any]:
-    """Build the common machine-readable envelope for Finviz failures."""
-    message = _sanitize_error_message(exc, symbol=symbol)
-    error_code, retryable = _finviz_error_kind(message)
-    payload: Dict[str, Any] = {
-        "success": False,
-        "error": message,
-        "error_code": error_code,
-        "retryable": retryable,
-        "provider": "finviz",
-        "remediation": (
-            "Retry after the provider backoff interval."
-            if error_code == "finviz_rate_limited"
-            else "Retry after the upstream condition clears."
-            if retryable
-            else "Check the request parameters and provider compatibility."
-        ),
-    }
-    if error_code == "finviz_rate_limited":
-        payload["retry_after_seconds"] = 60
-    if error_code == "finviz_invalid_parameter" and "invalid order" in str(exc).lower():
-        raw_error = str(exc)
-        order_match = re.search(r"Invalid order\s+['\"]?([^'\".]+)", raw_error, re.I)
-        choices_match = re.search(r"Possible order:\s*(\[[\s\S]*\])", raw_error, re.I)
-        received = order_match.group(1).strip() if order_match else None
-        choices: List[str] = []
-        if choices_match:
-            try:
-                parsed = ast.literal_eval(choices_match.group(1))
-                if isinstance(parsed, list):
-                    choices = [str(item) for item in parsed]
-            except (SyntaxError, ValueError):
-                choices = []
-        payload["parameter"] = "order"
-        payload["received"] = received
-        payload["valid_values_count"] = len(choices)
-        payload["suggestions"] = difflib.get_close_matches(
-            str(received or ""), choices, n=3, cutoff=0.2
-        )
-        payload["remediation"] = (
-            "Use one of the suggested order labels or a documented alias such as "
-            "-marketcap, price, volume, or change."
-        )
-    if symbol:
-        payload["symbol"] = normalize_equity_provider_symbol(symbol)
-    payload.update({key: value for key, value in context.items() if value is not None})
-    return payload
-
-
-class _NothingFound(Exception):
-    """Finviz answered, but the page holds nothing of the kind that was asked for."""
-
-
 def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
     """Let a service function return just its data. A failure becomes an answer that says what went wrong."""
 
@@ -208,12 +70,13 @@ def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
         def answer(*args: Any, **kwargs: Any) -> Dict[str, Any]:
             try:
                 return {"success": True, **fetch(*args, **kwargs)}
-            except _NothingFound as exc:
-                return {"error": str(exc)}
             except Exception as exc:
-                logger.warning("Finviz %s failed: %s", endpoint, exc)
                 symbol = kwargs.get("symbol", args[0] if args else None) if company else None
-                return _finviz_error_payload(exc, symbol=symbol, endpoint=endpoint)
+                ticker = normalize_equity_provider_symbol(symbol) if company else None
+                failure = finviz_failure(exc, symbol=ticker, endpoint=endpoint)
+                unexpected = failure["error_code"] == "finviz_unavailable"
+                logger.warning("Finviz %s failed: %s", endpoint, exc, exc_info=unexpected)
+                return failure
 
         return answer
 
@@ -311,7 +174,7 @@ def get_stock_news(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any
     ticker, company = _company(symbol)
     rows = _records(company.ticker_news())
     if not rows:
-        raise _NothingFound(f"No news found for {symbol}")
+        raise FinvizNoData(f"Finviz lists no news for {ticker}.")
     news, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
     return {
         "symbol": ticker,
@@ -329,7 +192,7 @@ def get_stock_insider_trades(symbol: str, limit: int = 20, page: int = 1) -> Dic
     ticker, company = _company(symbol)
     rows = _records(company.ticker_inside_trader())
     if not rows:
-        raise _NothingFound(f"No insider trades found for {symbol}")
+        raise FinvizNoData(f"Finviz lists no insider trades for {ticker}.")
     trades, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
     return {
         "symbol": ticker,
@@ -347,7 +210,7 @@ def get_stock_ratings(symbol: str) -> Dict[str, Any]:
     ticker, page = _company(symbol)
     ratings = _records(page.ticker_outer_ratings())
     if not ratings:
-        raise _NothingFound(f"No ratings found for {symbol}")
+        raise FinvizNoData(f"Finviz lists no ratings for {ticker}.")
     return {"symbol": ticker, "count": len(ratings), "ratings": ratings}
 
 
@@ -358,7 +221,7 @@ def get_stock_peers(symbol: str) -> Dict[str, Any]:
     # Finviz puts the company itself at the head of its peers.
     peers = [peer for peer in page.ticker_peer() if peer != ticker]
     if not peers:
-        raise _NothingFound(f"No peers found for {symbol}")
+        raise FinvizNoData(f"Finviz lists no peers for {ticker}.")
     return {"symbol": ticker, "peers": peers}
 
 
@@ -401,7 +264,7 @@ def get_general_news(news_type: str = "news", limit: int = 20, page: int = 1) ->
     kind = "blogs" if news_type.lower() == "blogs" else "news"
     rows = news_page()[kind]
     if not rows:
-        raise _NothingFound(f"No {news_type} found")
+        raise FinvizNoData(f"Finviz lists no {kind} at the moment.")
     items, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
     return {
         "type": kind,
@@ -418,7 +281,7 @@ def get_insider_activity(option: str = "latest", limit: int = 50, page: int = 1)
     """Get insider trades of the whole market. ``option`` is one of the library's tables, such as "top week buys"."""
     rows = insider_page(option)
     if not rows:
-        raise _NothingFound(f"No insider activity found for option '{option}'")
+        raise FinvizNoData(f"Finviz lists no insider trades for the table '{option}'.")
     unique = list({tuple(row.items()): row for row in rows}.values())
     trades, total, _limit, page, pages = paginate_finviz_records(unique, limit=limit, page=page)
     return {
@@ -624,6 +487,7 @@ def _deduplicate_calendar_events(
     return deduplicated, duplicate_variants, conflict_events
 
 
+@_answer("calendar_economic")
 def get_economic_calendar(
     limit: Optional[int] = 100,
     page: int = 1,
@@ -641,103 +505,91 @@ def get_economic_calendar(
             for part in str(impact).split(",")
             if part.strip()
         ]
-        invalid = [part for part in parts if part not in allowed]
-        if not parts or invalid:
-            return {
-                "error": "Invalid impact '{impact}'. Expected one or more of: low, medium, high".format(
-                    impact=impact
-                )
-            }
+        if not parts or not allowed.issuperset(parts):
+            raise ValueError(f"impact {impact!r} is not known. Use low, medium, high, or a list such as high,medium.")
         impact_levels = list(dict.fromkeys(parts))
-    try:
-        # Finviz migrated the calendar UI to client-side rendering; the legacy
-        # finvizfinance HTML table parser often returns no rows. Prefer the JSON API.
-        default_days = 7
-        date_from, date_to = resolve_date_range(
-            date_from=date_from,
-            date_to=date_to,
-            default_days=default_days,
-        )
+    # Finviz migrated the calendar UI to client-side rendering; the legacy
+    # finvizfinance HTML table parser often returns no rows. Prefer the JSON API.
+    default_days = 7
+    date_from, date_to = resolve_date_range(
+        date_from=date_from,
+        date_to=date_to,
+        default_days=default_days,
+    )
 
-        range_start = datetime.date.fromisoformat(date_from)
-        range_end = datetime.date.fromisoformat(date_to)
-        events = []
-        cursor = range_start
-        while cursor <= range_end:
-            window_end = min(range_end, cursor + datetime.timedelta(days=6))
-            api_date_from = align_to_next_monday_if_weekend(cursor.isoformat())
-            if datetime.date.fromisoformat(api_date_from) > window_end:
-                cursor = window_end + datetime.timedelta(days=1)
-                continue
-            events += economic_page(api_date_from, window_end.isoformat())
+    range_start = datetime.date.fromisoformat(date_from)
+    range_end = datetime.date.fromisoformat(date_to)
+    events = []
+    cursor = range_start
+    while cursor <= range_end:
+        window_end = min(range_end, cursor + datetime.timedelta(days=6))
+        api_date_from = align_to_next_monday_if_weekend(cursor.isoformat())
+        if datetime.date.fromisoformat(api_date_from) > window_end:
             cursor = window_end + datetime.timedelta(days=1)
-        events = _filter_calendar_events_by_date(events, date_from=date_from, date_to=date_to)
-        events, duplicate_variants, conflict_events = _deduplicate_calendar_events(
-            events
+            continue
+        events += economic_page(api_date_from, window_end.isoformat())
+        cursor = window_end + datetime.timedelta(days=1)
+    events = _filter_calendar_events_by_date(events, date_from=date_from, date_to=date_to)
+    events, duplicate_variants, conflict_events = _deduplicate_calendar_events(
+        events
+    )
+
+    if impact_levels is not None:
+        events = [
+            e
+            for e in events
+            if finviz_calendar_impact(e.get("importance")) in impact_levels
+        ]
+
+    events.sort(
+        key=lambda event: (
+            _calendar_market_sort_key(event["date"])
+            if event.get("date") else datetime.datetime.max.replace(tzinfo=datetime.timezone.utc),
+            str(event.get("calendarId", event.get("calendar_id", ""))),
+            str(event.get("event", "")),
         )
+    )
 
-        if impact_levels is not None:
-            events = [
-                e
-                for e in events
-                if finviz_calendar_impact(e.get("importance")) in impact_levels
-            ]
+    total = len(events)
+    if limit is None:
+        safe_limit, safe_page = max(1, total), 1
+    else:
+        safe_limit, safe_page = sanitize_pagination(limit, page)
+    start_idx = (safe_page - 1) * safe_limit
+    end_idx = start_idx + safe_limit
+    items_list = events[start_idx:end_idx]
 
-        events.sort(
-            key=lambda event: (
-                _calendar_market_sort_key(event["date"])
-                if event.get("date") else datetime.datetime.max.replace(tzinfo=datetime.timezone.utc),
-                str(event.get("calendarId", event.get("calendar_id", ""))),
-                str(event.get("event", "")),
-            )
-        )
+    message = None
+    impact_norm = ",".join(impact_levels) if impact_levels else None
+    if impact_norm and total == 0:
+        message = "No economic releases matched impact='{impact}'".format(impact=impact_norm)
 
-        total = len(events)
-        if limit is None:
-            safe_limit, safe_page = max(1, total), 1
-        else:
-            safe_limit, safe_page = sanitize_pagination(limit, page)
-        start_idx = (safe_page - 1) * safe_limit
-        end_idx = start_idx + safe_limit
-        items_list = events[start_idx:end_idx]
-
-        message = None
-        impact_norm = ",".join(impact_levels) if impact_levels else None
-        if impact_norm and total == 0:
-            message = "No economic releases matched impact='{impact}'".format(impact=impact_norm)
-
-        result: Dict[str, Any] = {
-            "success": True,
-            "source": "finviz_api",
-            "impact": impact_norm,
-            "dateFrom": date_from,
-            "dateTo": date_to,
-            "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
-            "count": len(items_list),
-            "total": total,
-            "page": safe_page,
-            "pages": (total + safe_limit - 1) // safe_limit if total else 0,
-            "items": items_list,
-            "message": message,
-            "duplicateVariantsMerged": duplicate_variants,
-            "providerConflictEvents": conflict_events,
-            "eventIdentity": (
-                "calendarId when present; otherwise date, event, ticker/symbol, "
-                "category, reference, country, and currency"
-            ),
-        }
-        if duplicate_variants:
-            result["warnings"] = [
-                f"Merged {duplicate_variants} duplicate provider event variant(s) "
-                "before impact filtering and pagination. Conflicting non-empty fields "
-                "are null with alternatives in providerConflicts."
-            ]
-        return result
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        logger.exception("Error fetching economic calendar")
-        return _finviz_error_payload(e, endpoint="calendar_economic")
+    result: Dict[str, Any] = {
+        "source": "finviz_api",
+        "impact": impact_norm,
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
+        "count": len(items_list),
+        "total": total,
+        "page": safe_page,
+        "pages": (total + safe_limit - 1) // safe_limit if total else 0,
+        "items": items_list,
+        "message": message,
+        "duplicateVariantsMerged": duplicate_variants,
+        "providerConflictEvents": conflict_events,
+        "eventIdentity": (
+            "calendarId when present; otherwise date, event, ticker/symbol, "
+            "category, reference, country, and currency"
+        ),
+    }
+    if duplicate_variants:
+        result["warnings"] = [
+            f"Merged {duplicate_variants} duplicate provider event variant(s) "
+            "before impact filtering and pagination. Conflicting non-empty fields "
+            "are null with alternatives in providerConflicts."
+        ]
+    return result
 
 
 def _calendar_rows(
@@ -750,6 +602,7 @@ def _calendar_rows(
     return _rows_of_page(load, CALENDAR_PAGE_ROWS, limit=limit, page=page)
 
 
+@_answer("calendar_earnings")
 def get_earnings_calendar_api(
     limit: int = 50,
     page: int = 1,
@@ -757,31 +610,25 @@ def get_earnings_calendar_api(
     date_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Get the earnings calendar with estimates, results and surprises."""
-    try:
-        safe_limit, safe_page = sanitize_pagination(limit, page)
-        default_days = 7 if (date_from is not None and date_to is None) else 30
-        date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, default_days=default_days)
-        items, total = _calendar_rows("earnings", date_from, date_to, limit=safe_limit, page=safe_page)
-        return {
-            "success": True,
-            "source": "finviz_api",
-            "calendar": "earnings",
-            "dateFrom": date_from,
-            "dateTo": date_to,
-            "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
-            "count": len(items),
-            "total": total,
-            "page": safe_page,
-            "pages": -(-total // safe_limit),
-            "items": items,
-        }
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        logger.exception("Error fetching earnings calendar (API)")
-        return _finviz_error_payload(e, endpoint="calendar_earnings")
+    safe_limit, safe_page = sanitize_pagination(limit, page)
+    default_days = 7 if (date_from is not None and date_to is None) else 30
+    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, default_days=default_days)
+    items, total = _calendar_rows("earnings", date_from, date_to, limit=safe_limit, page=safe_page)
+    return {
+        "source": "finviz_api",
+        "calendar": "earnings",
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
+        "count": len(items),
+        "total": total,
+        "page": safe_page,
+        "pages": -(-total // safe_limit),
+        "items": items,
+    }
 
 
+@_answer("calendar_dividends")
 def get_dividends_calendar_api(
     limit: int = 50,
     page: int = 1,
@@ -789,49 +636,42 @@ def get_dividends_calendar_api(
     date_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Get the dividends calendar with ex-dates and amounts."""
-    try:
-        safe_limit, safe_page = sanitize_pagination(limit, page)
-        default_days = 7 if (date_from is not None and date_to is None) else 30
-        date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, default_days=default_days)
-        requested_date_from = date_from
-        items, total = _calendar_rows("dividends", date_from, date_to, limit=safe_limit, page=safe_page)
-        range_metadata: Dict[str, Any] = {}
-        today = _finviz_market_date().isoformat()
-        if not items and date_from < today <= date_to:
-            items, total = _calendar_rows("dividends", today, date_to, limit=safe_limit, page=safe_page)
-            date_from = today
-            range_metadata = {
-                "requested_start": requested_date_from,
-                "requested_end": date_to,
-                "supported_start": today,
-                "range_complete": False,
-                "partial": True,
-                "range_recovery": "current_forward_retry",
-                "warnings": [
-                    "Finviz returned no dividend rows for a range beginning before "
-                    "the current New York date. Results were retried from the current "
-                    "date; the earlier portion is not represented."
-                ],
-            }
-        return {
-            "success": True,
-            "source": "finviz_api",
-            "calendar": "dividends",
-            "dateFrom": date_from,
-            "dateTo": date_to,
-            "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
-            "count": len(items),
-            "total": total,
-            "page": safe_page,
-            "pages": -(-total // safe_limit),
-            "items": items,
-            **range_metadata,
+    safe_limit, safe_page = sanitize_pagination(limit, page)
+    default_days = 7 if (date_from is not None and date_to is None) else 30
+    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, default_days=default_days)
+    requested_date_from = date_from
+    items, total = _calendar_rows("dividends", date_from, date_to, limit=safe_limit, page=safe_page)
+    range_metadata: Dict[str, Any] = {}
+    today = _finviz_market_date().isoformat()
+    if not items and date_from < today <= date_to:
+        items, total = _calendar_rows("dividends", today, date_to, limit=safe_limit, page=safe_page)
+        date_from = today
+        range_metadata = {
+            "requested_start": requested_date_from,
+            "requested_end": date_to,
+            "supported_start": today,
+            "range_complete": False,
+            "partial": True,
+            "range_recovery": "current_forward_retry",
+            "warnings": [
+                "Finviz returned no dividend rows for a range beginning before "
+                "the current New York date. Results were retried from the current "
+                "date; the earlier portion is not represented."
+            ],
         }
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        logger.exception("Error fetching dividends calendar (API)")
-        return _finviz_error_payload(e, endpoint="calendar_dividends")
+    return {
+        "source": "finviz_api",
+        "calendar": "dividends",
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
+        "count": len(items),
+        "total": total,
+        "page": safe_page,
+        "pages": -(-total // safe_limit),
+        "items": items,
+        **range_metadata,
+    }
 
 
 def _calendar_market_sort_key(raw: Any) -> datetime.datetime:

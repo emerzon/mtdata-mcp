@@ -8,8 +8,9 @@ from tests.services.finviz._site import Site
 
 
 @pytest.fixture
-def site():
+def site(monkeypatch):
     """finviz.com for one test: what it serves is put into ``site.pages``."""
+    monkeypatch.setattr("mtdata.services.finviz.client._closed_until", 0.0)
     stand_in = Site()
     finvizfinance.util.set_session(stand_in)
     yield stand_in

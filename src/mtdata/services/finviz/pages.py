@@ -6,7 +6,8 @@ from typing import Any, Dict, List, NamedTuple, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from ...shared.symbols import normalize_equity_provider_symbol
-from .client import prepare_library
+from .client import finviz_page
+from .errors import FinvizUnknownTicker
 from .pagination import _sanitize_row
 
 SCREEN_PAGE_ROWS = 20
@@ -48,28 +49,34 @@ def _screen_view(name: str) -> Any:
     return TextView()
 
 
+@finviz_page
 def screen_page(
     view: str, filters: Tuple[Tuple[str, str], ...] = (), order: str = "Ticker", ascend: bool = True, number: int = 1
 ) -> ScreenPage:
     """Read one page of a screen: up to 20 stocks, and how many match in all."""
-    prepare_library()
     screener = _screen_view(view)
     screener.set_filter(filters_dict=dict(filters))
     frame = screener.screener_view(order=order, ascend=ascend, select_page=number, verbose=0)
     return ScreenPage(_records(frame), screener.total)
 
 
+@finviz_page
 def company_page(symbol: str) -> Any:
     """Load the page of a company. The result reads the parts of the page on request."""
-    prepare_library()
     from finvizfinance.quote import finvizfinance
+    from finvizfinance.util import require
 
-    return finvizfinance(symbol)
+    company = finvizfinance(symbol)
+    if not company.flag:
+        raise FinvizUnknownTicker(symbol)
+    heading = "h2.quote-header_ticker-wrapper_company"
+    require(company.soup.select_one(heading), company.quote_url, heading)
+    return company
 
 
+@finviz_page
 def performance_page(market: str) -> List[Dict[str, Any]]:
     """Read the table of forex, crypto or futures. Changes are fractions: 0.025 is 2.5%."""
-    prepare_library()
     from finvizfinance.util import perf_frame, require
 
     module, name = _PERFORMANCE_TABLES[market]
@@ -81,17 +88,17 @@ def performance_page(market: str) -> List[Dict[str, Any]]:
     return require(_records(frame) or None, f"{market} performance page", "table rows")
 
 
+@finviz_page
 def news_page() -> Dict[str, List[Dict[str, Any]]]:
     """Read the general headlines (``news``) and blog posts (``blogs``)."""
-    prepare_library()
     from finvizfinance.news import News
 
     return {kind: _records(frame) for kind, frame in News().get_news().items()}
 
 
+@finviz_page
 def insider_page(option: str) -> List[Dict[str, Any]]:
     """Read the market-wide table of insider trades."""
-    prepare_library()
     from finvizfinance.insider import Insider
     from finvizfinance.util import find_table_by_headers
 
@@ -118,9 +125,9 @@ def _cell_symbol(cell: Any) -> str:
     return ""
 
 
+@finviz_page
 def economic_page(date_from: str, date_to: str) -> List[Dict[str, Any]]:
     """Read economic releases."""
-    prepare_library()
     from finvizfinance.util import require, web_scrap_json
 
     url = "https://finviz.com/api/calendar/economic"
@@ -129,9 +136,9 @@ def economic_page(date_from: str, date_to: str) -> List[Dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+@finviz_page
 def calendar_page(kind: str, date_from: str, date_to: str, number: int) -> Dict[str, Any]:
     """Read one page of the earnings or dividends calendar."""
-    prepare_library()
     from finvizfinance.util import require, web_scrap_json
 
     url = f"https://finviz.com/api/calendar/{kind}"
