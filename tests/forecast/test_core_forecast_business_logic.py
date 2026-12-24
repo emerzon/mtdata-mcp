@@ -12,7 +12,6 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.core import forecast as cf
-from mtdata.core import options as opt
 from mtdata.core._mcp_tools import _select_output_fields
 from mtdata.forecast import barriers_shared
 from mtdata.forecast import use_cases as forecast_use_cases
