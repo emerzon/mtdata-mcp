@@ -117,8 +117,8 @@ Adjustments from a naive copy of older drafts:
 - Because the human-facing console script is **`mtdata-stdio`**,
   `pyproject.toml` also declares a **`mtdata-mcp`** alias on
   `mtdata.core.server:main_stdio`. That is what makes `uvx mtdata-mcp` start
-  the stdio server. Manual client configs should still use
-  `"command": "mtdata-stdio"` as in [MCP.md](MCP.md).
+  the stdio server. Manual client configs should use the full path of
+  `mtdata-stdio`, as [MCP.md](MCP.md#claude-desktop-stdio) shows.
 
 ---
 
