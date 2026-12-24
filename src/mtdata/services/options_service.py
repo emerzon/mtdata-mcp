@@ -657,22 +657,22 @@ def _failure_payload(symbol: str, failures: List[OptionsError]) -> Dict[str, Any
             else "Check the symbol. Options exist for US-listed shares, funds and indices, such as AAPL, SPY or SPX."
         ))
     if "remediation" not in out:
-        out["remediation"] = _advice(last)
+        out["remediation"] = _advice(failures)
         out["related_tools"] = ["options_provider_status"]
     return out
 
 
-def _advice(error: OptionsError) -> str:
-    if error.provider == "tradier" and error.code == "options_provider_auth":
-        return "Check MTDATA_OPTIONS_API_KEY, or use Yahoo without a key: MTDATA_OPTIONS_PROVIDER=yahoo."
-    wait = error.fields.get("retry_after_seconds")
+def _advice(failures: List[OptionsError]) -> str:
+    wait = failures[-1].fields.get("retry_after_seconds")
     retry = f"Try again in {wait} seconds." if wait else "Try again later."
-    if options_data_config.api_key:
-        return retry
-    return (
-        f"{retry} Yahoo is asked without a login and refuses some requests. For reliable data get a key from Tradier "
-        "and set MTDATA_OPTIONS_API_KEY."
-    )
+    if not options_data_config.api_key:
+        return (
+            f"{retry} Yahoo is asked without a login and refuses some requests. For reliable data get a key from "
+            "Tradier and set MTDATA_OPTIONS_API_KEY."
+        )
+    if ("tradier", "options_provider_auth") in {(error.provider, error.code) for error in failures}:
+        return f"Check MTDATA_OPTIONS_API_KEY, because Tradier refused it. {retry}"
+    return retry
 
 
 def _throttle_yahoo_request() -> None:
@@ -748,7 +748,8 @@ def _read_json(provider: str, send: Callable[[], requests.Response]) -> Dict[str
             wait = _parse_retry_after_seconds(response.headers.get("Retry-After"))
             waiting = {} if wait is None else {"retry_after_seconds": math.ceil(wait)}
             if status in (401, 403):
-                raise failure("options_provider_auth", f"refused the request (HTTP {status})")
+                what = "API key" if provider == "tradier" else "request"
+                raise failure("options_provider_auth", f"refused the {what} (HTTP {status})")
             if status == 404:
                 raise failure("options_data_not_found", "does not know this symbol")
             if status == 429:

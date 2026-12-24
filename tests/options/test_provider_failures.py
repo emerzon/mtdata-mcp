@@ -57,11 +57,16 @@ def test_the_last_provider_decides_the_code_when_both_fail(market, ask):
     assert "MTDATA_OPTIONS_API_KEY" not in result["remediation"]
 
 
-def test_a_refused_key_is_named(market, ask):
-    market.use("tradier", "key")
+def test_a_refused_key_is_named_whether_yahoo_steps_in_or_not(market, ask):
+    market.use("auto", "key")
     market.fails = {"tradier": answer("denied", 401), "yahoo": answer("broken", 500)}
 
-    assert "Tradier refused the request (HTTP 401)" in ask("AAPL")["error"]
+    result = ask("AAPL")
+    assert "Tradier refused the API key (HTTP 401)" in result["error"]
+    assert result["remediation"].startswith("Check MTDATA_OPTIONS_API_KEY")
+
+    del market.fails["yahoo"]
+    assert "Tradier refused the API key (HTTP 401)" in ask("AAPL")["warnings"][0]
 
 
 def test_yahoo_steps_in_and_the_answer_says_why(market, ask):
