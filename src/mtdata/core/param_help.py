@@ -74,11 +74,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),
     ("patterns_detect", "top_k"): (
-        "Detector candidate/collision budget and compact, summary, or standard "
-        "row cap, for fractals the levels on each side of the price. Full detail "
-        "returns every surviving row; for candlesticks this still caps competing "
-        "pattern types per bar. Use --last-n-bars to bound the full candlestick "
-        "scan window."
+        "How many rows summary, compact and standard show, for fractals the levels on each side "
+        "of the price. Full detail returns every row."
     ),
     ("symbols_list", "universe"): (
         "Symbol scan universe. When omitted, unfiltered listings use visible "

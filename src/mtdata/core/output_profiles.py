@@ -2486,9 +2486,6 @@ def _compact_market_snapshot_payload(payload: MutableMapping[str, Any]) -> None:
         if execution.get("reason") in (None, ""):
             execution.pop("reason", None)
 
-    _drop_keys(snapshot, {"latest_match_score_scale", "pattern_scan_note"})
-    if snapshot.get("pattern_usage") == "information_only":
-        snapshot.pop("pattern_usage", None)
     if snapshot.get("range_count") and snapshot.get("containing_range"):
         snapshot.pop("range_count", None)
     levels_context = snapshot.get("levels_context")

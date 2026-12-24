@@ -1,4 +1,4 @@
-"""Rows and answers of the pattern modes that name price swings: elliott, harmonic and fractal.
+"""Rows and answers of the pattern modes candlestick, elliott, harmonic and fractal.
 
 The rows hold facts, newest or nearest first: name, direction, state, times, prices and distances. They carry
 no score and no bias, because the shapes say nothing about the next move (docs/forecast/PATTERN_SEARCH.md).
@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from ..patterns.candlestick import detect_candlestick_patterns
 from ..patterns.common import Swing, median_atr_share, ohlc_arrays
 from ..patterns.elliott import ElliottWaveConfig, detect_elliott_waves
 from ..patterns.fractal import FractalDetectorConfig, detect_fractal_patterns
@@ -19,8 +20,13 @@ from ..utils.time import _format_time_minimal, bar_close_epoch
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import _pattern_series
 
-WAVE_MODES = ("harmonic", "elliott", "fractal")
-_LABELS = {"harmonic": "harmonic patterns", "elliott": "Elliott waves", "fractal": "unbroken fractal levels"}
+WAVE_MODES = ("candlestick", "harmonic", "elliott", "fractal")
+_LABELS = {
+    "candlestick": "candlestick patterns",
+    "harmonic": "harmonic patterns",
+    "elliott": "Elliott waves",
+    "fractal": "unbroken fractal levels",
+}
 # The price has met the target or the invalidation of these patterns
 _FINISHED = ("target_reached", "invalidated")
 # Only full detail shows these
@@ -73,6 +79,23 @@ class _Bars:
             }
             for label, swing in zip(labels, swings)
         ]
+
+
+def candlestick_rows(df: pd.DataFrame, names: Sequence[str], first: int = 0) -> List[Dict[str, Any]]:
+    """One row per pattern that ends at bar ``first`` or later. ``end_price`` is the close of its last bar."""
+    bars = _Bars(df)
+    close = df["close"].to_numpy(dtype=float)
+    return [
+        {
+            "name": pattern.name,
+            "direction": pattern.direction,
+            "start_date": bars.opened(pattern.start_index),
+            "end_date": bars.opened(pattern.end_index),
+            "end_price": bars.price(close[pattern.end_index]),
+            "age_bars": bars.age(pattern.end_index),
+        }
+        for pattern in detect_candlestick_patterns(df, names, first)
+    ]
 
 
 def elliott_rows(df: pd.DataFrame, config: ElliottWaveConfig) -> List[Dict[str, Any]]:
@@ -252,7 +275,9 @@ def wave_response(
     facts = {}
     for timeframe, (df, _) in found.items():
         bars = _Bars(df)
-        facts[timeframe] = {"searched_bars": bars.count, "atr": float(f"{bars.atr:.3g}")}
+        facts[timeframe] = {"searched_bars": bars.count}
+        if request.mode != "candlestick":
+            facts[timeframe]["atr"] = float(f"{bars.atr:.3g}")
         if swing_atr is not None:
             facts[timeframe]["swing_size"] = float(f"{swing_atr * bars.atr:.3g}")
     section = wave_section(
@@ -275,7 +300,9 @@ def wave_response(
     }
     if not rows:
         searched = ", ".join(f"{own['searched_bars']} {timeframe}" for timeframe, own in facts.items())
-        out["note"] = f"No {_LABELS[request.mode]} in the {searched} bars searched. A longer lookback covers more history."
+        out["note"] = f"No {_LABELS[request.mode]} in the {searched} bars searched."
+        if request.last_n_bars is None:
+            out["note"] += " A longer lookback covers more history."
     warnings = [
         f"{timeframe}: {warning}" if scan else str(warning)
         for timeframe, (df, _) in found.items()

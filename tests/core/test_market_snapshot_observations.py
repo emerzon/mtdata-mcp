@@ -170,34 +170,9 @@ def test_invalid_quote_geometry_does_not_displace_levels_reference(monkeypatch):
     assert result["snapshot"]["nearest_support"] == 99
 
 
-@pytest.mark.parametrize("flags", [
-    {"bars_ago": False}, {"bars_ago": "0.00000000000000001"},
-    {"bars_ago": 0, "is_latest_bar": False}, {"bars_ago": 1, "is_latest_bar": True},
-])
-def test_snapshot_requires_consistent_latest_candle_evidence(flags):
-    assert not snapshot._latest_bar_has_pattern({"highlights": [flags]})
-    assert not snapshot._latest_bar_has_pattern({"latest_bar_has_pattern": False, "data": [{"bars_ago": 0}]})
-    assert not snapshot._latest_bar_has_pattern({"n_patterns": 0, "latest_bar_has_pattern": True})
-
-
-@pytest.mark.parametrize("score", [True, "x", float("inf"), -0.1, 1.01])
-def test_snapshot_rejects_invalid_pattern_confidence_and_window(monkeypatch, score):
-    result = _compose(monkeypatch, {"patterns": {
-        "pattern_confidence": score, "bias": "bullish", "n_patterns": 4, "is_signal": "false",
-        "applied_last_n_bars": 3.5,
-    }})["snapshot"]
-    assert result["pattern_count"] == 4
-    assert not {"latest_pattern_bias", "latest_match_score", "pattern_is_signal", "pattern_window_bars"} & result.keys()
-
-
-def test_snapshot_does_not_recreate_suppressed_window_bias_from_highlights(monkeypatch):
-    result = _compose(monkeypatch, {"patterns": {
-        "pattern_status": "uncertain", "pattern_confidence": .5, "highlights": [{"direction": "bullish"}],
-        "applied_last_n_bars": 3, "effective_window": {"pattern_filter_bars": 2},
-    }})["snapshot"]
-    assert "latest_pattern_bias" not in result
-    assert result["pattern_window_bars"] == 2
-    assert result["window_pattern_confidence"] == .5
+def test_snapshot_leaves_out_pattern_counts_that_are_none(monkeypatch):
+    result = _compose(monkeypatch, {"patterns": {"n_patterns": 4, "searched_bars": 3.5}})["snapshot"]
+    assert result == {"pattern_count": 4, "pattern_is_signal": False}
 
 
 def test_snapshot_counts_the_levels_that_the_answer_lists(monkeypatch):
@@ -206,15 +181,3 @@ def test_snapshot_counts_the_levels_that_the_answer_lists(monkeypatch):
     assert (result["support_count"], result["resistance_count"]) == (2, 0)
     assert "range_count" not in result
     assert result["levels_context"] == {"lookback_bars": 500}
-
-
-def test_latest_match_visible_even_when_outside_ranked_preview():
-    from mtdata.core.patterns_support import _compact_patterns_payload
-
-    out = _compact_patterns_payload({
-        "latest_bar_has_pattern": True, "index_frame_bars": 50, "mode": "candlestick",
-        "data": [{"pattern": "Hammer", "confidence": .9, "end_index": 42},
-                 {"pattern": "Doji", "confidence": .7, "end_index": 49}],
-    }, preview_limit=1)
-    assert out["latest_bar_pattern"]["match_score"] == .7
-    assert out["top_patterns"][0]["match_score"] == .9

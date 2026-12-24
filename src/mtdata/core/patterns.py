@@ -11,9 +11,7 @@ import pandas as pd
 from mtdata.shared.output_contract import attach_completed_bar_input_policy
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
-from ..patterns.candlestick import (
-    detect_candlestick_patterns as _detect_candlestick_patterns,
-)
+from ..patterns.candlestick import WARMUP_BARS
 from ..patterns.classic import ClassicDetectorConfig as _ClassicCfg
 from ..patterns.classic import detect_classic_patterns as _detect_classic_patterns
 from ..patterns.classic_impl.config import (
@@ -40,14 +38,12 @@ from ..shared.validators import invalid_timeframe_error
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
 from ..utils.denoise import apply_denoise as apply_denoise_util
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
-from ..utils.freshness import (
-    COMPLETED_BAR_FRESHNESS_KEYS,
-    completed_bar_freshness_fields,
-)
+from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
     _mt5_copy_rates_from,
     _mt5_copy_rates_range,
     ensure_mt5_connection_or_raise,
+    get_symbol_info_cached,
     mt5,
     resolve_public_symbol,
     symbol_price_digits_optional,
@@ -87,6 +83,7 @@ from .patterns_support import (
 )
 from .patterns_use_cases import PatternsDetectDeps, run_patterns_detect
 from .patterns_waves import WAVE_MODES
+from .patterns_waves import candlestick_rows as _format_candlestick_patterns
 from .patterns_waves import elliott_rows as _format_elliott_patterns
 from .patterns_waves import fractal_rows as _format_fractal_patterns
 from .patterns_waves import harmonic_rows as _format_harmonic_patterns
@@ -181,6 +178,81 @@ def _require_full_ohlc_denoise_columns(
             "pivot geometry would come from bars that never existed."
         )
     return dict(spec)
+
+
+def _denoise_bars(
+    df: pd.DataFrame, denoise: Dict[str, Any], symbol: str, timeframe: str, warnings_out: List[str]
+) -> None:
+    """Smooth open, high, low and close together, because a shape needs all four. If that fails, the raw prices stay
+    and ``attrs`` says so, or the answer would claim smoothed prices."""
+    try:
+        dn = _normalize_denoise_spec(denoise, default_when="pre_ti")
+        if not dn:
+            return
+        dn = _require_full_ohlc_denoise_columns(dn, requested=denoise)
+        apply_denoise_util(df, dn)
+        df.attrs["pattern_denoise_applied"] = _materialize_denoise_for_detectors(df, dn)
+        df.attrs["pattern_denoise_effective_spec"] = dict(dn)
+        application = df.attrs.get("denoise_last_application")
+        repaired_rows = (
+            int(application.get("ohlc_geometry_repaired") or 0) if isinstance(application, dict) else 0
+        )
+        if repaired_rows:
+            warnings_out.append(
+                f"Repaired denoised OHLC bounds on {repaired_rows} row(s) before pattern detection."
+            )
+    except Exception as exc:
+        warning = f"Denoise failed for pattern detection on {symbol} {timeframe}; raw prices were used."
+        logger.warning(warning, exc_info=True)
+        warnings_out.append(f"{warning} {exc}")
+        df.attrs["pattern_denoise_failed"] = str(exc)
+
+
+def _fetch_candles(
+    symbol: str,
+    timeframe: str,
+    limit: int,
+    denoise: Optional[Dict[str, Any]] = None,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
+    """Closed bars for candlestick patterns, with bars before the searched ones that the detectors need.
+    ``attrs["warmup_bars"]`` counts these."""
+    from ..services.data_service.candles import fetch_history_frame
+    from ..services.data_service.query import _parse_fetch_datetime_arg
+
+    since = None
+    if start:
+        since, error = _parse_fetch_datetime_arg(start, timeframe=timeframe)
+        if error or since is None:
+            return None, {"error": error or "Invalid start time."}
+    try:
+        df = fetch_history_frame(symbol, timeframe, limit + WARMUP_BARS, end=end)
+    except (RuntimeError, ValueError) as exc:
+        return None, {"error": str(exc)}
+    warnings_out = list(df.attrs.get("warnings") or [])
+    warmup = max(0, len(df) - limit)
+    if since is not None:
+        earlier = int((df["time"] < since.timestamp()).sum())
+        if earlier < warmup:
+            warnings_out.append(
+                f"Only the last {limit} bars were searched, not all since {start}: lookback and last_n_bars limit them."
+            )
+        warmup = max(warmup, earlier)
+    if warmup >= len(df):
+        return None, {"error": f"No closed {timeframe} bars for {symbol} in the requested time range."}
+    if denoise:
+        _denoise_bars(df, denoise, symbol, timeframe, warnings_out)
+    warnings_out += data_quality_warnings(
+        df.iloc[warmup:], symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe])
+    )
+    df.attrs.update(
+        warnings=list(dict.fromkeys(warnings_out)),
+        warmup_bars=warmup,
+        timeframe=timeframe,
+        price_digits=symbol_price_digits_optional(get_symbol_info_cached(symbol)),
+    )
+    return df, None
 
 
 def _fetch_pattern_data(  # noqa: C901
@@ -323,49 +395,12 @@ def _fetch_pattern_data_after_select(  # noqa: C901
     ):
         df = df.iloc[:-1].copy()
     
-    # Apply denoising if requested
     if denoise:
-        try:
-            dn = _normalize_denoise_spec(denoise, default_when='pre_ti')
-            if dn:
-                # Pivot geometry is read from open/high/low/close together.
-                # Smoothing only `close` (the spec default) leaves the extremes
-                # raw, so the smoothed close routinely falls outside its own
-                # candle and the row has to be reverted -- producing a series
-                # that alternates between raw and denoised precisely at the
-                # local extremes pivot detection keys on. Require the full set,
-                # matching the candlestick path.
-                dn = _require_full_ohlc_denoise_columns(dn, requested=denoise)
-                apply_denoise_util(df, dn)
-                df.attrs["pattern_denoise_applied"] = (
-                    _materialize_denoise_for_detectors(df, dn)
-                )
-                df.attrs["pattern_denoise_effective_spec"] = dict(dn)
-                application = df.attrs.get("denoise_last_application")
-                repaired_rows = (
-                    int(application.get("ohlc_geometry_repaired") or 0)
-                    if isinstance(application, dict)
-                    else 0
-                )
-                if repaired_rows:
-                    warnings_out.append(
-                        "Repaired denoised OHLC bounds on "
-                        f"{repaired_rows} row(s) before pattern detection."
-                    )
-        except Exception as exc:
-            warning = f"Denoise failed for pattern detection on {symbol} {timeframe}; raw prices were used."
-            logger.warning(warning, exc_info=True)
-            warnings_out.append(f"{warning} {exc}")
-            # The echo of effective_denoise/preprocessing_causality is built from
-            # the request, so record the failure or it reads as a clean apply.
-            df.attrs["pattern_denoise_failed"] = str(exc)
-    
+        _denoise_bars(df, denoise, symbol, timeframe, warnings_out)
+
     # Trim to requested limit
     if len(df) > int(limit):
-        applied = bool(df.attrs.get("pattern_denoise_applied"))
         df = df.iloc[-int(limit):].copy()
-        if applied:
-            df.attrs["pattern_denoise_applied"] = True
 
     # Freshness warning: flag when the most recent bar is unusually old.
     # Uses a generous threshold (7 days) to tolerate weekend/holiday closures.
@@ -455,7 +490,8 @@ def _patterns_detect_deps() -> PatternsDetectDeps:
         format_elliott_patterns=_format_elliott_patterns,
         format_fractal_patterns=_format_fractal_patterns,
         format_harmonic_patterns=_format_harmonic_patterns,
-        detect_candlestick_patterns=_detect_candlestick_patterns,
+        fetch_candles=_fetch_candles,
+        format_candlestick_patterns=_format_candlestick_patterns,
         resolve_elliott_scan_timeframes=_resolve_elliott_scan_timeframes,
         validate_classic_config_errors=_fatal_classic_detector_config_errors,
         validate_fractal_config=_validate_fractal_detector_config,
@@ -538,10 +574,6 @@ def _build_pattern_response(  # noqa: C901
     top_k: int = 8,
 ) -> Dict[str, Any]:
     """Build the response dict for pattern detection results."""
-    mode_value = str(mode).lower()
-    # Candlestick detections are intentionally computed from closed bars, so
-    # include_completed is not a meaningful lifecycle filter for that mode.
-    include_completed = bool(include_completed or mode_value == "candlestick")
     # Filter patterns based on include_completed
     filtered = _visible_pattern_rows(patterns, include_completed=include_completed)
     completed_hidden = 0 if include_completed else _count_patterns_with_status(patterns, "completed")
@@ -556,12 +588,6 @@ def _build_pattern_response(  # noqa: C901
         "n_patterns": int(len(filtered)),
         "candles": int(len(df)),
     }
-    if mode_value == "candlestick":
-        resp["completion_filter"] = {
-            "applied": False,
-            "basis": "closed_bar_detections",
-            "recency_control": "last_n_bars",
-        }
     if completed_hidden > 0:
         resp["completed_patterns_hidden"] = int(completed_hidden)
         resp["note"] = f"{int(completed_hidden)} completed pattern(s) hidden; set include_completed=true to include them."
@@ -680,7 +706,6 @@ def _build_pattern_response(  # noqa: C901
                     "pattern_status",
                     "pattern_confidence",
                     "bias",
-                    "highlights",
                     "review_recommended",
                     "suggested_review",
                     "dominant_direction",
@@ -1062,7 +1087,7 @@ def _attach_pattern_usage_notice(result: Dict[str, Any]) -> None:
     if result.get("mode") in WAVE_MODES:
         return  # these rows have no score to explain
     compact_shape = "patterns_shown" in result or (
-        result.get("mode") == "all" and "highlights" in result
+        result.get("mode") == "all"
     )
     if compact_shape:
         result.setdefault(
@@ -1098,11 +1123,6 @@ _LIVE_FRESHNESS_AGE_KEYS = (
     "assumed_closure_end",
     "assumed_closure_seconds",
     "note",
-)
-_PATTERN_OBSERVATION_KEYS = (
-    "last_bar_open",
-    "last_bar_open_epoch",
-    "first_bar_open",
 )
 
 
@@ -1201,62 +1221,37 @@ def _track_pattern_data_deps(
     freshness_by_timeframe: Dict[str, Dict[str, Any]],
     denoise_outcome: Optional[Dict[str, Any]] = None,
 ) -> "PatternsDetectDeps":
-    fetch_pattern_data = deps.fetch_pattern_data
-    detect_candlestick_patterns = deps.detect_candlestick_patterns
-
-    def _tracked_fetch_pattern_data(*args: Any, **kwargs: Any) -> Any:
-        frame, error = fetch_pattern_data(*args, **kwargs)
-        timeframe = args[1] if len(args) > 1 else kwargs.get("timeframe")
-        if isinstance(frame, pd.DataFrame):
+    def tracked(fetch: Callable[..., Any]) -> Callable[..., Any]:
+        def _fetch(symbol: str, timeframe: str, *args: Any, **kwargs: Any) -> Any:
+            frame, error = fetch(symbol, timeframe, *args, **kwargs)
+            if not isinstance(frame, pd.DataFrame):
+                return frame, error
             frame.attrs["timeframe"] = timeframe
-        if denoise_outcome is not None and isinstance(frame, pd.DataFrame):
-            # The response echoes effective_denoise from the request, which is a
-            # false claim when normalization raised and raw prices were used.
-            failure = frame.attrs.get("pattern_denoise_failed")
-            if failure:
-                denoise_outcome["failed"] = str(failure)
-            effective_spec = frame.attrs.get("pattern_denoise_effective_spec")
-            if isinstance(effective_spec, dict):
-                denoise_outcome.setdefault("spec", dict(effective_spec))
-                denoise_outcome["applied"] = True
-        if (
-            error is None
-            and isinstance(frame, pd.DataFrame)
-            and not frame.empty
-            and "time" in frame
-        ):
-            _record_pattern_observation(
-                request,
-                freshness_by_timeframe,
-                timeframe,
-                frame["time"].iloc[-1],
-                first_bar_epoch=frame["time"].iloc[0],
-            )
-        return frame, error
-
-    def _tracked_detect_candlestick_patterns(**kwargs: Any) -> Dict[str, Any]:
-        payload = detect_candlestick_patterns(**kwargs)
-        if isinstance(payload, dict) and not payload.get("error"):
-            freshness = {
-                key: payload[key]
-                for key in (
-                    *COMPLETED_BAR_FRESHNESS_KEYS,
-                    *_PATTERN_OBSERVATION_KEYS,
+            if denoise_outcome is not None:
+                # The response echoes effective_denoise from the request, which is a
+                # false claim when normalization raised and raw prices were used.
+                failure = frame.attrs.get("pattern_denoise_failed")
+                if failure:
+                    denoise_outcome["failed"] = str(failure)
+                effective_spec = frame.attrs.get("pattern_denoise_effective_spec")
+                if isinstance(effective_spec, dict):
+                    denoise_outcome.setdefault("spec", dict(effective_spec))
+                    denoise_outcome["applied"] = True
+            searched = frame.iloc[frame.attrs.get("warmup_bars", 0) :]
+            if error is None and not searched.empty and "time" in searched:
+                _record_pattern_observation(
+                    request,
+                    freshness_by_timeframe,
+                    timeframe,
+                    searched["time"].iloc[-1],
+                    first_bar_epoch=searched["time"].iloc[0],
                 )
-                if key in payload
-            }
-            if request.start or request.end:
-                freshness = _strip_live_freshness_age(freshness)
-            if freshness:
-                freshness_by_timeframe[
-                    str(kwargs.get("timeframe") or "").upper()
-                ] = freshness
-        return payload
+            return frame, error
+
+        return _fetch
 
     return replace(
-        deps,
-        fetch_pattern_data=_tracked_fetch_pattern_data,
-        detect_candlestick_patterns=_tracked_detect_candlestick_patterns,
+        deps, fetch_pattern_data=tracked(deps.fetch_pattern_data), fetch_candles=tracked(deps.fetch_candles)
     )
 
 
@@ -1358,7 +1353,7 @@ def patterns_detect(
         Output verbosity:
         - "compact": trader-focused summary with recent patterns and pattern mix.
         - "standard": sectioned all-mode output with trimmed pattern rows.
-        - "summary": quick-read highlights and aggregate bias/counts only.
+        - "summary": the same rows as compact; for mode="all" only the number of patterns.
         - "full": complete pattern rows suitable for research/debugging.
     
     lookback : int, optional (default=150)
@@ -1370,28 +1365,17 @@ def patterns_detect(
     
     Candlestick Mode Parameters:
     ----------------------------
-    min_strength : float, optional (default=0.70)
-        Minimum semantic conviction threshold (0.0 to 1.0). This filters on a
-        normalized candlestick strength score that combines pattern reliability,
-        multi-bar span, body/range geometry, directional close location, and
-        range expansion. Backend-native detector magnitude is diagnostic only.
-    
-    min_gap : int, optional (default=3)
-        Minimum gap between patterns (in bars). When signals collide, the
-        newest completed pattern is retained.
-    
     robust_only : bool, optional (default=False)
-        Restrict candlestick detection to a curated subset of established
-        multi-bar pattern types. This does not change `min_strength`.
+        Search only well-known patterns of two bars or more, such as engulfing
+        and morning star.
     
     whitelist : str, optional
         Candlestick mode only. Comma-separated list of specific candlestick
         patterns to detect (e.g., "doji,hammer,engulfing").
     
     top_k : int, optional (default=3)
-        Detector candidate/collision budget and compact, summary, or standard
-        row budget. Full detail returns every surviving row. For candlesticks,
-        top_k still caps competing detector types on each bar.
+        How many rows summary, compact and standard show. Full detail returns
+        every row.
 
     last_n_bars : int, optional
         Candlestick mode only. Restrict detections to patterns that occur in the
@@ -1477,7 +1461,7 @@ def patterns_detect(
     patterns_detect(symbol="EURUSD", mode="all", timeframe="H4")
     
     # Detect candlestick patterns only
-    patterns_detect(symbol="EURUSD", mode="candlestick", timeframe="M15", min_strength=0.70, top_k=3)
+    patterns_detect(symbol="EURUSD", mode="candlestick", timeframe="M15", last_n_bars=5)
     
     # Detect classic chart patterns
     patterns_detect(symbol="GBPUSD", mode="classic", lookback=500)

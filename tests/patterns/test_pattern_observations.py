@@ -13,7 +13,7 @@ from mtdata.core.patterns_use_cases import run_patterns_detect
 from mtdata.patterns.ensemble import merge_classic_ensemble
 
 
-@pytest.mark.parametrize("name", ["lookback", "top_k", "min_gap", "last_n_bars"])
+@pytest.mark.parametrize("name", ["lookback", "top_k", "last_n_bars"])
 def test_pattern_counts_require_whole_observations(name):
     for value in (True, "1.00000000000000001"):
         with pytest.raises(ValueError):
@@ -22,10 +22,9 @@ def test_pattern_counts_require_whole_observations(name):
     assert request.symbol == "EURUSD.m" and getattr(request, name) == 5
 
 
-@pytest.mark.parametrize("params", [{"min_strength": False}, {"min_strength": True}, {"symbol": " "}])
-def test_pattern_filters_reject_blank_symbols_and_boolean_scores(params):
+def test_a_blank_symbol_is_rejected():
     with pytest.raises(ValueError):
-        PatternsDetectRequest(**{"symbol": "TEST", **params})
+        PatternsDetectRequest(symbol=" ")
 
 
 def _classic(**options):
@@ -122,8 +121,10 @@ def test_classic_engine_exception_keeps_verified_sibling_and_reweights_breakdown
 
 @pytest.fixture
 def all_modes(detectors):
+    candles = pd.DataFrame({"close": [1., 2., 3.], "time": [10, 20, 30]})
+    candles.attrs["warmup_bars"] = 1
     return replace(
-        detectors, detect_candlestick_patterns=Mock(return_value={"data": []}),
+        detectors, fetch_candles=Mock(return_value=(candles, None)), format_candlestick_patterns=Mock(return_value=[]),
         format_elliott_patterns=Mock(return_value=[]), format_fractal_patterns=Mock(return_value=[]),
         format_harmonic_patterns=Mock(return_value=[]),
     )
@@ -133,81 +134,25 @@ def _all(**options):
     return PatternsDetectRequest(symbol="TEST", mode="all", detail="full", **options)
 
 
-@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
-@pytest.mark.parametrize("end, active", [(159, True), (149, False), (159.5, False), (True, False)])
-def test_latest_candle_uses_full_frame_before_top_k(all_modes, detail, end, active):
-    from mtdata.core.market_snapshot import _latest_bar_has_pattern
-
-    all_modes.detect_candlestick_patterns.return_value = {
-        "index_frame_bars": 160, "candles": 150,
-        "data": [
-            {"pattern": "Hammer", "direction": "bullish", "confidence": .9, "end_index": 158},
-            {"pattern": "Doji", "direction": "neutral", "confidence": .6, "end_index": end},
-        ],
-    }
-    request = PatternsDetectRequest(symbol="TEST", mode="candlestick", lookback=150, top_k=1, detail=detail)
-    result = run_patterns_detect(request, all_modes)
-    if detail == "summary":
-        assert [r["name"] for r in result["highlights"]] == ["Hammer"]
-    assert result["latest_bar_has_pattern"] is active
-    assert _latest_bar_has_pattern(result) is active
-
-
-def test_oversized_recency_filter_does_not_expose_warmup_candles(monkeypatch):
-    from mtdata.patterns.candlestick import detect_candlestick_patterns
-    from tests.patterns.test_patterns_candlestick import _install_fake_aggregate_backend
-
-    _install_fake_aggregate_backend(monkeypatch, catalog=["doji"], signals={"doji": [100., 100.]})
-    result = detect_candlestick_patterns(
-        symbol="TEST", timeframe="H1", limit=1, last_n_bars=2,
-        min_gap=0, min_strength=0, robust_only=False, whitelist="doji", top_k=2,
-    )
-    assert result["index_frame_bars"] == 2
-    assert [r["end_index"] for r in result["data"]] == [1]
-
-
-@pytest.mark.parametrize("observed, window", [(150, 3), (2, 2)])
-def test_candlestick_status_reports_actual_filter_window(all_modes, observed, window):
-    all_modes.detect_candlestick_patterns.return_value = {
-        "candles": observed, "requested_lookback": 150,
-        "data": [{"pattern": "Hammer", "direction": "bullish", "confidence": .9}],
-    }
-    request = PatternsDetectRequest(symbol="TEST", mode="candlestick", lookback=150, last_n_bars=3, detail="summary")
-    result = run_patterns_detect(request, all_modes)
-    assert result["status_window_bars"] == result["effective_window"]["pattern_filter_bars"] == window
-
-
-def test_candlestick_summary_preserves_conflict_outside_ranked_preview(all_modes):
-    all_modes.detect_candlestick_patterns.return_value = {"data": [
-        {"pattern": "Hammer", "direction": "bullish", "confidence": .9},
-        {"pattern": "Star", "direction": "bearish", "confidence": .7},
-    ]}
-    result = run_patterns_detect(
-        PatternsDetectRequest(symbol="TEST", mode="candlestick", top_k=1, detail="summary"), all_modes,
-    )
-    assert len(result["highlights"]) == 1
-    assert result["conflict"] == "both_bullish_and_bearish_patterns_present"
-
-
-def test_all_mode_failed_detectors_cannot_supply_highlights(all_modes):
+def test_all_mode_failed_detectors_supply_no_rows(all_modes):
     stale = {"name": "Triangle", "status": "forming", "confidence": 1., "bias": "bullish"}
-    all_modes.detect_candlestick_patterns.return_value = {"success": False, "data": [stale]}
+    all_modes.format_candlestick_patterns.side_effect = ValueError("no candles")
     all_modes.run_classic_engine.return_value = ([stale], "missing engine")
     output = run_patterns_detect(_all(timeframe="H1", allow_partial=False), all_modes)
     assert output["error_code"] == "patterns_partial_failure" and output["failed_count"] == 2
-    assert output["total_patterns"] == 0 and output["highlights"] == []
+    assert output["total_patterns"] == 0
 
 
 def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(all_modes):
-    candle = {"pattern": "Hammer", "confidence": .75, "direction": "bullish", "end_index": 2}
-    all_modes.detect_candlestick_patterns.return_value = {"data": [candle], "candles": 3}
+    candle = {"name": "HAMMER", "direction": "bullish", "end_date": "2026-01-05T00:00Z"}
+    all_modes.format_candlestick_patterns.return_value = [candle]
     good = all_modes.fetch_pattern_data.return_value
     all_modes.fetch_pattern_data.side_effect = [good, RuntimeError("offline"), good, good, good]
     output = run_patterns_detect(_all(), all_modes)
     assert output["failed_count"] == 4 and output["succeeded_count"] == 21
     assert all(item["timeframe"] == "H1" for item in output["failed_items"])
     assert {r["timeframe"] for r in output["candlestick"]["patterns"]} == set(output["timeframes"])
-    assert "timeframe" not in candle and "relevance" not in candle
+    assert "timeframe" not in candle
 
 
 @pytest.mark.parametrize("section,config", [
@@ -238,7 +183,9 @@ def test_combined_scan_reads_the_requested_history_of_every_timeframe(all_modes)
     assert [call.args[1:3] for call in all_modes.fetch_pattern_data.call_args_list] == [
         (timeframe, 400) for timeframe in output["timeframes"]
     ]
-    assert {call.kwargs["limit"] for call in all_modes.detect_candlestick_patterns.call_args_list} == {400}
+    assert [call.args[1:3] for call in all_modes.fetch_candles.call_args_list] == [
+        (timeframe, 400) for timeframe in output["timeframes"]
+    ]
 
 
 def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_modes):
@@ -258,7 +205,7 @@ def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_mo
 def test_bad_candlestick_namespace_cannot_fall_back_to_defaults(all_modes):
     result = run_patterns_detect(_all(timeframe="H1", config={"candlestick": {"typo": 1}}), all_modes)
     assert set(result["errors"]) == {"candlestick"}
-    all_modes.detect_candlestick_patterns.assert_not_called()
+    all_modes.fetch_candles.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["all", "elliott"])
@@ -318,7 +265,7 @@ def test_ensemble_diagnostics_count_only_visible_valid_detections(detectors):
 
 
 @pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
-def test_combined_scan_keeps_waves_out_of_bias_and_highlights(all_modes, detail):
+def test_combined_scan_keeps_waves_out_of_bias(all_modes, detail):
     wave = {"direction": "bullish", "status": "completed", "end_date": "2026-01-05T00:00Z"}
     all_modes.format_harmonic_patterns.return_value = [{"name": "Gartley", **wave}, {"name": "Bat", **wave}]
     all_modes.format_elliott_patterns.return_value = [{"name": "Impulse", **wave, "direction": "up"}]
@@ -326,7 +273,6 @@ def test_combined_scan_keeps_waves_out_of_bias_and_highlights(all_modes, detail)
     result = run_patterns_detect(_all(timeframe="H1").model_copy(update={"detail": detail}), all_modes)
     bias = result.get("classic", result)["signal_bias"]
     assert bias["net_bias"] == "bearish" and not bias["conflict"]
-    assert [item["name"] for item in result["highlights"]] == ["Triangle"]
     if detail == "summary":
         assert result["section_counts"]["harmonic"] == 2 and result["section_counts"]["elliott"] == 1
     else:
@@ -347,8 +293,7 @@ def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
     assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
 
 
-@pytest.mark.parametrize("mode", ["candlestick", "classic"])
-def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
+def test_ranked_preview_is_consistent_across_output_formats(all_modes):
     rows = [
         {"name": name, "pattern": name, "status": "forming",
          "bias": "bullish" if score > .5 else "bearish", "confidence": score, "end_index": end, "start_index": 0}
@@ -356,23 +301,21 @@ def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
             ("Low", .3, 2), ("First", .8, 1), ("Latest", .8, 2), ("Tie", .8, 1), ("Best", .80001, 0),
         ]
     ]
-    all_modes.detect_candlestick_patterns.return_value = {"data": rows, "count": len(rows)}
     all_modes.run_classic_engine.return_value = (rows, None)
-    request = PatternsDetectRequest(symbol="TEST", mode=mode, timeframe="H1", top_k=3)
+    request = PatternsDetectRequest(symbol="TEST", mode="classic", timeframe="H1", top_k=3)
     for detail in ("compact", "standard", "summary", "full"):
         output = run_patterns_detect(request.model_copy(update={"detail": detail}), all_modes)
-        shown = output.get("data", output.get("patterns", output.get("top_patterns", output.get("highlights"))))
+        shown = output.get("patterns", output.get("top_patterns"))
         if detail == "full":
             assert len(shown) == 5
         else:
             assert [row["name"] for row in shown] == ["Best", "Latest", "First"]
         if detail == "standard":
             assert output["available_count"] == 5
-            if mode == "classic":
-                assert output["summary"]["signal_bias"]["bearish_patterns"] == 1
+            assert output["summary"]["signal_bias"]["bearish_patterns"] == 1
 
 
-@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, detail):
     all_modes.run_classic_engine.return_value = ([
         {"name": name, "confidence": score, "end_index": end}
@@ -383,9 +326,7 @@ def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, 
     ], None)
     request = _all(timeframe="H1", top_k=1).model_copy(update={"detail": detail})
     output = run_patterns_detect(request, all_modes)
-    assert output["highlights"][0]["name"] == "Best"
-    if detail != "summary":
-        assert output["classic"]["patterns"][0]["name"] == "Best"
+    assert output["classic"]["patterns"][0]["name"] == "Best"
     if detail == "full":
         assert output["classic"]["patterns"][-1]["relevance"] is None
 

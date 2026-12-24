@@ -371,18 +371,7 @@ PARAM_HINTS = {
         "Option-chain sort: nearest_strike, strike, open_interest, volume, or "
         "moneyness_pct."
     ),
-    "min_strength": (
-        "Candlestick strength threshold 0.0-1.0, default 0.70. "
-        "Strength uses the detected candle's OHLC geometry plus pattern "
-        "reliability and span. "
-        "Use 0.30-0.50 for exploratory scans, 0.50-0.70 for broader "
-        "trading context, and 0.70+ for stricter high-conviction detections."
-    ),
-    "min_gap": "Minimum bars between detected patterns.",
-    "robust_only": (
-        "Restrict candlestick detection to a curated subset of established "
-        "multi-bar pattern types; does not change min_strength."
-    ),
+    "robust_only": "Search only well-known candlestick patterns of two bars or more, such as engulfing.",
     "whitelist": "Comma-separated pattern names to include.",
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
     "series_time": "Series timestamp format (string or epoch).",

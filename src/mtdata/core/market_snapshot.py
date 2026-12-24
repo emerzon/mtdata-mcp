@@ -479,127 +479,12 @@ def _containing_range(ranges: Any, reference_price: Optional[float]) -> Optional
     return None
 
 
-def _bias_from_signal_bias(value: Any) -> Optional[str]:
-    if not isinstance(value, dict):
-        return None
-    for key in ("net_bias", "bias", "direction"):
-        item = value.get(key)
-        if isinstance(item, str) and item.strip():
-            return item.strip().lower()
-    return None
-
-
-def _pattern_row_bias(row: Any) -> Optional[str]:
-    if not isinstance(row, dict):
-        return None
-    for key in ("pattern_bias", "bias", "direction"):
-        value = row.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip().lower()
-    details = row.get("details")
-    if isinstance(details, dict):
-        return _pattern_row_bias(details)
-    return None
-
-
 def _observed_count(value: Any, *, minimum: int = 0) -> Optional[int]:
     try:
         count = exact_integer(value)
     except ValueError:
         return None
     return count if count >= minimum else None
-
-
-def _latest_bar_has_pattern(payload: Any) -> bool:
-    """True only when a detected pattern is on the newest bar, not the window."""
-    if not isinstance(payload, dict):
-        return False
-    if "n_patterns" in payload and not _observed_count(payload["n_patterns"]):
-        return False
-    if "latest_bar_has_pattern" in payload:
-        return payload["latest_bar_has_pattern"] is True
-    for rows_key in ("highlights", "patterns", "data"):
-        rows = payload.get(rows_key)
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            if "is_latest_bar" in row and row["is_latest_bar"] is not True:
-                continue
-            if "bars_ago" in row and _observed_count(row["bars_ago"]) != 0:
-                continue
-            if "is_latest_bar" in row or "bars_ago" in row:
-                return True
-    return False
-
-
-def _pattern_bias(payload: Any) -> Optional[str]:
-    if not isinstance(payload, dict):
-        return None
-
-    from ..patterns.enrichment import observed_confidence
-
-    if "n_patterns" in payload:
-        count = _observed_count(payload["n_patterns"])
-        if not count:
-            return "none" if count == 0 else None
-    status = str(payload.get("pattern_status") or "").strip().lower()
-    if (
-        payload.get("conflict") or payload.get("bias_suppressed_reason")
-        or status not in ("", "bullish", "bearish", "neutral", "mixed")
-        or payload.get("review_recommended", True) is not True
-    ):
-        return None
-    confidence = observed_confidence(payload.get("pattern_confidence"))
-    if "pattern_confidence" in payload and (confidence is None or confidence < 0.5):
-        return None
-
-    for key in ("pattern_bias", "bias", "direction"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            bias = value.strip().lower()
-            return bias if not status or status == bias else None
-
-    bias = _bias_from_signal_bias(payload.get("signal_bias"))
-    if bias:
-        return bias
-
-    summary = payload.get("summary")
-    if isinstance(summary, dict):
-        bias = _bias_from_signal_bias(summary.get("signal_bias"))
-        if bias:
-            return bias
-        for key in ("pattern_bias", "bias", "direction"):
-            value = summary.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip().lower()
-
-    counts = {"bullish": 0, "bearish": 0, "neutral": 0}
-    for rows_key in ("highlights", "patterns", "data"):
-        rows = payload.get(rows_key)
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            if "confidence" in row and observed_confidence(row["confidence"]) is None:
-                continue
-            row_bias = _pattern_row_bias(row)
-            if row_bias in counts:
-                counts[row_bias] += 1
-        if any(counts.values()):
-            break
-
-    if counts["bullish"] > counts["bearish"]:
-        return "bullish"
-    if counts["bearish"] > counts["bullish"]:
-        return "bearish"
-    if counts["bullish"] or counts["bearish"]:
-        return "mixed"
-    if counts["neutral"]:
-        return "neutral"
-    return None
 
 
 def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # noqa: C901
@@ -722,51 +607,16 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         if levels_context:
             out["levels_context"] = levels_context
 
-    pattern_bias = _pattern_bias(patterns)
-    if pattern_bias:
-        out["latest_pattern_bias"] = pattern_bias
-        out["pattern_is_signal"] = False
-        out["pattern_usage"] = "information_only"
     if isinstance(patterns, dict):
-        from ..patterns.enrichment import observed_confidence
-
-        for source_key, output_key in (
-            ("pattern_status", "window_pattern_bias"),
-            ("conflict", "pattern_conflict"),
-        ):
-            value = patterns.get(source_key)
-            if value is not None:
-                out[output_key] = value
-        out["latest_bar_pattern_active"] = _latest_bar_has_pattern(patterns)
-        count = _observed_count(patterns.get("n_patterns"))
-        if count is not None:
-            out["pattern_count"] = count
-        confidence = observed_confidence(patterns.get("pattern_confidence"))
-        if confidence is not None:
-            out["window_pattern_confidence"] = confidence
-        latest = patterns.get("latest_bar_pattern")
-        match = observed_confidence(latest.get("match_score")) if isinstance(latest, dict) else None
-        if out["latest_bar_pattern_active"] and match is not None:
-            out["latest_match_score"] = match
-            out["latest_match_score_scale"] = "similarity_0_to_1"
-        if isinstance(patterns.get("is_signal"), bool):
-            out["pattern_is_signal"] = patterns["is_signal"] and pattern_bias in ("bullish", "bearish")
-        usage = patterns.get("usage")
-        if usage not in (None, ""):
-            out["pattern_usage"] = usage
-        window = patterns.get("effective_window")
-        applied_window = patterns.get("applied_last_n_bars", patterns.get("last_n_bars"))
-        if isinstance(window, dict) and "pattern_filter_bars" in window:
-            applied_window = window["pattern_filter_bars"]
-        elif applied_window is None and (patterns.get("success") is True or pattern_bias):
-            applied_window = _SNAPSHOT_PATTERN_LAST_N_BARS
-        applied_window = _observed_count(applied_window, minimum=1)
-        if applied_window is not None:
-            out["pattern_window_bars"] = applied_window
-            out["pattern_scan_note"] = (
-                f"Candlestick triggers are limited to the latest {applied_window} bars; "
-                "use patterns_detect for a wider historical scan."
-            )
+        for key, output_key in (("n_patterns", "pattern_count"), ("searched_bars", "pattern_window_bars")):
+            count = _observed_count(patterns.get(key))
+            if count is not None:
+                out[output_key] = count
+        # The names of shapes with their textbook direction. They say nothing about the next move.
+        out["pattern_is_signal"] = False
+        rows = patterns.get("top_patterns")
+        if isinstance(rows, list) and rows:
+            out["patterns"] = rows
     if isinstance(regime, dict):
         compact_regime = {
             key: regime[key]

@@ -9,7 +9,6 @@ import pandas as pd
 from ..patterns.enrichment import (
     _round_value,
     _row_confidence_weight,
-    latest_candlestick_match,
     observed_confidence,
     ranked_pattern_rows,
 )
@@ -84,7 +83,6 @@ def _empty_patterns_note(
     limit: Any,
     timeframe: Any,
     *,
-    min_strength: Any = None,
     observed_bars: Any = None,
 ) -> str:
     mode_label = str(mode or "pattern").strip().lower() or "pattern"
@@ -107,13 +105,6 @@ def _empty_patterns_note(
             f"Only {observed_count} of {requested_count} requested {tf_label} bars "
             "were available; no reliable pattern-absence conclusion was made. "
             "Choose a more populated date range or verify source history."
-        )
-    if mode_label == "candlestick" and min_strength is not None:
-        strength = _round_value(min_strength)
-        return (
-            f"No candlestick patterns detected in {limit_label} {tf_label} bars "
-            f"with min_strength={strength}. Try increasing lookback or lowering "
-            "min_strength."
         )
     return (
         f"No {mode_label} patterns detected in {limit_label} {tf_label} bars. "
@@ -409,11 +400,6 @@ def _compact_patterns_payload(  # noqa: C901
     # could hide perfect matches behind weaker, newer detections.
     ranked = ranked_pattern_rows(rows)
     preview_rows = ranked[:preview_limit]
-    latest = None
-    if payload.get("latest_bar_has_pattern") is True:
-        latest = next((row for row in ranked if latest_candlestick_match(
-            [row], payload.get("index_frame_bars")
-        )), None)
 
     def _first_present(row: Dict[str, Any], *keys: str) -> Any:
         for key in keys:
@@ -541,7 +527,6 @@ def _compact_patterns_payload(  # noqa: C901
         "lookback_satisfied": payload.get("lookback_satisfied"),
         "mode": payload.get("mode"),
         "n_patterns": total_i,
-        "latest_bar_has_pattern": payload.get("latest_bar_has_pattern"),
         "applied_last_n_bars": payload.get("applied_last_n_bars"),
         "top_k_contract": payload.get("top_k_contract"),
         "effective_window": payload.get("effective_window"),
@@ -637,12 +622,6 @@ def _compact_patterns_payload(  # noqa: C901
             },
         }
     compact["top_patterns"] = top_patterns
-    if latest is not None:
-        compact["latest_bar_pattern"] = {
-            "name": _pattern_label(latest),
-            "time": latest.get("time"),
-            "match_score": _round_confidence(_row_confidence_weight(latest)),
-        }
 
     for key in (
         "engine",
@@ -679,17 +658,6 @@ _ALL_COMPACT_CLASSIC_KEYS = (
     "reference_price", "target_price", "invalidation_price",
     "bars_to_completion", "start_date", "end_date",
 )
-
-_HIGHLIGHT_KEYS = (
-    "section", "timeframe", "name", "direction", "status",
-    "confidence", "time", "bar_index", "price", "target_price", "invalidation_price",
-)
-
-# Section weight multipliers for highlight ranking
-_SECTION_WEIGHT = {
-    "classic": 1.0,
-    "candlestick": 0.5,
-}
 
 # Weights for relevance = w_conf * confidence + w_rec * recency
 _W_CONFIDENCE = 0.6
@@ -737,151 +705,6 @@ def score_all_mode_patterns(
     patterns.sort(key=_relevance_rank, reverse=True)
 
 
-# ── Candlestick per-timeframe summary ───────────────────────────────────
-
-def _summarize_candlestick_by_tf(
-    patterns: List[Dict[str, Any]],
-    top_n: int = 3,
-) -> Dict[str, Any]:
-    """Aggregate candlestick patterns into a per-timeframe summary.
-
-    Returns ``{"by_timeframe": {TF: {bullish, bearish, net, top: [...]}}, ...}``.
-    """
-    from collections import defaultdict
-
-    by_tf: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    for p in patterns:
-        tf = p.get("timeframe", "?")
-        by_tf[tf].append(p)
-
-    summary: Dict[str, Any] = {}
-    total_bullish = 0
-    total_bearish = 0
-
-    for tf, rows in by_tf.items():
-        bullish = sum(1 for r in rows if str(r.get("direction", "")).lower() == "bullish")
-        bearish = sum(1 for r in rows if str(r.get("direction", "")).lower() == "bearish")
-        total_bullish += bullish
-        total_bearish += bearish
-
-        if bullish > bearish:
-            net = "bullish"
-        elif bearish > bullish:
-            net = "bearish"
-        else:
-            net = "mixed"
-
-        # Top N most recent (already sorted by relevance)
-        top = []
-        for r in rows[:top_n]:
-            item: Dict[str, Any] = {}
-            for k in ("pattern", "direction", "confidence", "time", "price"):
-                v = r.get(k)
-                if v not in (None, ""):
-                    item[k] = v
-            if item:
-                top.append(item)
-
-        tf_entry: Dict[str, Any] = {
-            "bullish": bullish,
-            "bearish": bearish,
-            "net": net,
-        }
-        if top:
-            tf_entry["top"] = top
-        summary[tf] = tf_entry
-
-    result: Dict[str, Any] = {
-        "bullish_total": total_bullish,
-        "bearish_total": total_bearish,
-        "by_timeframe": summary,
-    }
-    # Expose n_patterns for internal use (tests, full detail) but the compact
-    # formatter can choose to omit it.
-    result["n_patterns"] = len(patterns)
-    return result
-
-
-# ── Highlights builder ──────────────────────────────────────────────────
-
-def _build_highlights(
-    payload: Dict[str, Any],
-    limit: int = 5,
-    *,
-    diversify: bool = True,
-) -> List[Dict[str, Any]]:
-    """Build a merged top-N list across all sections, ranked by weighted relevance.
-
-    Applies section weights (classic > candlestick) and enforces
-    diversity (max 2 entries from the same section+timeframe).
-    """
-    candidates: List[Dict[str, Any]] = []
-
-    def eligible(section: str) -> List[Dict[str, Any]]:
-        return [
-            row for row in payload.get(section, {}).get("patterns", [])
-            if _row_confidence_weight(row) is not None
-        ]
-
-    for row in eligible("candlestick"):
-        candidates.append({
-            "section": "candlestick",
-            "timeframe": row.get("timeframe"),
-            "name": row.get("pattern"),
-            "direction": row.get("direction"),
-            "status": "trigger",
-            "confidence": row.get("confidence"),
-            "time": row.get("time"),
-            "bar_index": row.get("bar_index", row.get("end_index")),
-            "price": row.get("price"),
-            "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["candlestick"],
-        })
-
-    for row in eligible("classic"):
-        candidates.append({
-            "section": "classic",
-            "timeframe": row.get("timeframe"),
-            "name": row.get("name"),
-            "direction": row.get("bias"),
-            "status": row.get("status"),
-            "confidence": row.get("confidence"),
-            "time": row.get("end_date", row.get("start_date")),
-            "bar_index": row.get("end_index", row.get("start_index")),
-            "price": row.get("reference_price"),
-            "target_price": row.get("target_price"),
-            "invalidation_price": row.get("invalidation_price"),
-            "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["classic"],
-        })
-
-    if diversify:
-        candidates.sort(key=lambda r: r.get("_relevance", 0), reverse=True)
-
-    # Exact detections can reach this merged view through more than one upstream
-    # path.  Remove them before applying the diversity cap so a duplicate cannot
-    # consume one of the two slots for a section/timeframe pair.
-    from collections import defaultdict
-    seen: Dict[str, int] = defaultdict(int)
-    seen_identities: set[Tuple[Any, ...]] = set()
-    highlights: List[Dict[str, Any]] = []
-    for c in candidates:
-        if len(highlights) >= limit:
-            break
-        identity = tuple(
-            c.get(field)
-            for field in ("section", "timeframe", "name", "time", "bar_index")
-        )
-        if identity in seen_identities:
-            continue
-        seen_identities.add(identity)
-        key = f"{c.get('section')}:{c.get('timeframe')}"
-        if diversify and seen[key] >= 2:
-            continue
-        seen[key] += 1
-        item = {k: c[k] for k in _HIGHLIGHT_KEYS if c.get(k) is not None}
-        highlights.append(item)
-    return highlights
-
-
 # ── Section trimmer and compact formatter ───────────────────────────────
 
 def _trim_section_rows(
@@ -904,15 +727,7 @@ def _compact_all_mode_payload(
     *,
     preview_limit: int = 3,
 ) -> Dict[str, Any]:
-    """Compact the all-mode response for trader-focused quick analysis.
-    
-    Emphasizes highlights while keeping backward-compatible section structure.
-    - Highlights: Top actionable patterns (ranked by relevance)
-    - Section details: Trimmed pattern arrays (only top patterns, key fields only)
-    - Bias: Keep original signal_bias format for compatibility
-    
-    Pattern arrays are trimmed to top 3 patterns per section to reduce output size.
-    """
+    """All sections with their first rows."""
     if not isinstance(payload, dict) or payload.get("error"):
         return payload
 
@@ -921,38 +736,20 @@ def _compact_all_mode_payload(
         "symbol": payload.get("symbol"),
         "mode": "all",
         "timeframes": payload.get("timeframes"),
-        "result_limit": payload.get("result_limit"),
         **{key: payload[key] for key in ("current_price", "price_precision") if key in payload},
     }
-
-    # Top-level highlights — the trader's quick-read (most important)
-    highlights = payload.get("highlights")
-    if highlights:
-        compact["highlights"] = highlights
-
-    # Candlestick: per-TF summary instead of raw pattern list
-    candle_section = payload.get("candlestick", {})
-    candle_patterns = candle_section.get("patterns", [])
-    if candle_patterns:
-        candle_summary = _summarize_candlestick_by_tf(
-            candle_patterns,
-            top_n=preview_limit,
-        )
-        candle_summary.pop("n_patterns", None)
-        compact["candlestick"] = candle_summary
-    else:
-        compact["candlestick"] = {"by_timeframe": {}}
 
     # Classic: trimmed pattern list.
     section = payload.get("classic", {})
     compact["classic"] = {
+        "n_patterns": section.get("n_patterns", 0),
         "patterns": _trim_section_rows(section.get("patterns", []), _ALL_COMPACT_CLASSIC_KEYS, limit=preview_limit),
     }
     if section.get("signal_bias"):
         compact["classic"]["signal_bias"] = section["signal_bias"]
 
     # The other sections come with short rows.
-    for section_name in ("harmonic", "elliott", "fractal"):
+    for section_name in ("candlestick", "harmonic", "elliott", "fractal"):
         compact[section_name] = payload.get(section_name, {"patterns": []})
 
     errors = payload.get("errors")
@@ -972,8 +769,8 @@ def _compact_all_mode_payload(
     return compact
 
 
-def _highlights_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Return only the all-mode quick-read pattern summary."""
+def _count_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """How many patterns each section has."""
     if not isinstance(payload, dict) or payload.get("error"):
         return payload
 
@@ -986,10 +783,6 @@ def _highlights_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "total_patterns": int(payload.get("total_patterns") or 0),
     }
 
-    highlights = payload.get("highlights")
-    if highlights:
-        compact["highlights"] = highlights
-
     section_counts: Dict[str, int] = {}
     signal_inputs: List[Dict[str, Any]] = []
     for section_name in ("candlestick", "classic", "harmonic", "elliott", "fractal"):
@@ -999,7 +792,7 @@ def _highlights_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         rows = section.get("patterns")
         if isinstance(rows, list):
             section_counts[section_name] = section.get("n_patterns", len(rows))
-            if section_name in ("candlestick", "classic"):
+            if section_name == "classic":
                 signal_inputs.extend(row for row in rows if isinstance(row, dict))
 
     if section_counts:

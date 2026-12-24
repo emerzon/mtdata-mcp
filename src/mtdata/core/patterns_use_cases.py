@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from ..patterns.candlestick import select_patterns
 from ..patterns.enrichment import (
     _config_bool,
     _config_float,
     _config_int,
-    latest_candlestick_match,
     ranked_pattern_rows,
 )
 from ..patterns.ensemble import (
@@ -22,10 +22,8 @@ from ..shared.validators import unknown_mapping_keys_error
 from ..utils.volume_profile import profile_level_rows
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import (
-    _build_highlights,
     _compact_all_mode_payload,
-    _empty_patterns_note,
-    _highlights_all_mode_payload,
+    _count_all_mode_payload,
     _pattern_series,
     _visible_pattern_rows,
     score_all_mode_patterns,
@@ -81,26 +79,6 @@ def _apply_classic_limits(cfg: Any, options: Dict[str, Any], timeframe: str) -> 
 
 
 _ALL_MODE_SECTION_KEYS = ("classic", "elliott", "fractal", "harmonic", "candlestick")
-
-# Candlestick-only parameters that carry non-None defaults, so "was it supplied"
-# has to be answered by comparing against the model default.
-_CANDLESTICK_ONLY_DEFAULTS: Dict[str, Any] = {
-    "min_strength": 0.70,
-    "min_gap": 3,
-    "robust_only": False,
-}
-
-
-def _request_field_default(name: str) -> Any:
-    """Default for a request field, read from the model where possible."""
-    try:
-        from .patterns_requests import PatternsDetectRequest
-
-        field = PatternsDetectRequest.model_fields[name]
-        return field.default
-    except Exception:
-        return _CANDLESTICK_ONLY_DEFAULTS.get(name)
-
 
 def _section_config(
     config: Optional[Dict[str, Any]],
@@ -196,56 +174,6 @@ def _limit_pattern_payload_rows(payload: Any, *, top_k: Any) -> Any:
     out["top_k"] = limit
     out["show_all_hint"] = "Increase top_k or use detail='full' for all detected patterns."
     return out
-
-
-def _attach_pattern_window_metadata(
-    payload: Any,
-    *,
-    lookback: Any,
-    top_k: Any,
-    last_n_bars: Any = None,
-    detail: str = "compact",
-) -> None:
-    if not isinstance(payload, dict) or payload.get("error"):
-        return
-    try:
-        applied_lookback = int(lookback)
-    except Exception:
-        applied_lookback = lookback
-    try:
-        applied_top_k = int(top_k)
-    except Exception:
-        applied_top_k = top_k
-    try:
-        applied_last_n = int(last_n_bars) if last_n_bars is not None else None
-    except Exception:
-        applied_last_n = last_n_bars
-    payload.setdefault("applied_lookback", applied_lookback)
-    payload.setdefault("applied_last_n_bars", applied_last_n)
-    detail_value = str(detail or "compact").strip().lower()
-    output_row_cap = applied_top_k if detail_value != "full" else None
-    payload["top_k_contract"] = {
-        "value": applied_top_k,
-        "detector_scope": "maximum competing candlestick patterns retained per bar",
-        "output_scope": (
-            "ranked preview or standard rows"
-            if detail_value != "full"
-            else "no global row cap for complete full output"
-        ),
-        "output_row_cap": output_row_cap,
-    }
-    try:
-        observed_bars = int(payload.get("candles", applied_lookback))
-    except Exception:
-        observed_bars = applied_lookback
-    payload["effective_window"] = {
-        "fetched_bars": observed_bars,
-        "pattern_filter_bars": min(observed_bars, applied_last_n)
-        if isinstance(applied_last_n, int)
-        else observed_bars,
-        "requested_lookback": applied_lookback,
-        "lookback_satisfied": observed_bars >= applied_lookback,
-    }
 
 
 def _attach_signal_bias_summary(resp: Dict[str, Any], deps: "PatternsDetectDeps") -> None:
@@ -408,7 +336,8 @@ class PatternsDetectDeps:
     format_elliott_patterns: Any
     format_fractal_patterns: Any
     format_harmonic_patterns: Any
-    detect_candlestick_patterns: Any
+    fetch_candles: Any
+    format_candlestick_patterns: Any
     resolve_elliott_scan_timeframes: Any
     validate_classic_config_errors: Any
     validate_fractal_config: Any
@@ -417,6 +346,20 @@ class PatternsDetectDeps:
     annotate_level_confluence: Any
     format_time_minimal: Any
     to_float_np: Any
+
+
+def _search_candles(
+    request: PatternsDetectRequest, deps: PatternsDetectDeps, timeframe: str, names: List[str]
+) -> Tuple[Any, List[Dict[str, Any]]]:
+    """The searched bars of one timeframe and their candlestick patterns."""
+    limit = min(request.lookback, request.last_n_bars or request.lookback)
+    frame, error = deps.fetch_candles(
+        request.symbol, timeframe, limit, request.denoise, start=request.start, end=request.end
+    )
+    if error:
+        raise ValueError(error["error"])
+    first = frame.attrs["warmup_bars"]
+    return frame.iloc[first:], deps.format_candlestick_patterns(frame, names, first)
 
 
 def run_patterns_detect(  # noqa: C901
@@ -469,32 +412,14 @@ def run_patterns_detect(  # noqa: C901
         return {
             "error": "last_n_bars applies only to mode='candlestick' or mode='all'."
         }
-    # These three reach detect_candlestick_patterns and nothing else. They have
-    # non-None defaults, so gate on "differs from the default" to avoid breaking
-    # callers that pass the default explicitly.
-    if mode_value not in {"candlestick", "all"}:
-        for name in ("min_strength", "min_gap", "robust_only"):
-            received = getattr(request, name, None)
-            default = _request_field_default(name)
-            if received is None or received == default:
-                continue
-            return {
-                "success": False,
-                "error": (
-                    f"{name} applies only to mode='candlestick' or mode='all'."
-                ),
-                "error_code": "incompatible_parameters",
-                "details": {
-                    "parameter": name,
-                    "received": received,
-                    "mode": mode_value,
-                },
-                "remediation": (
-                    f"Remove {name} for this mode, or set mode='candlestick'. "
-                    "The other modes have their own settings in config."
-                ),
-                "example": "--mode candlestick --min-strength 0.9",
-            }
+    if request.robust_only and mode_value not in {"candlestick", "all"}:
+        return build_error_payload(
+            "robust_only applies only to mode='candlestick' or mode='all'.",
+            code="incompatible_parameters",
+            operation="patterns_detect",
+            details={"parameter": "robust_only", "received": True, "mode": mode_value},
+            remediation="Remove robust_only for this mode, or set mode='candlestick'.",
+        )
 
     def _fetch_pattern_frame(
         timeframe: str,
@@ -541,112 +466,24 @@ def run_patterns_detect(  # noqa: C901
         )
         if config_error is not None:
             return config_error
+        names, unknown = select_patterns(request.whitelist, request.robust_only)
+        if not names:
+            return build_error_payload(
+                f"No candlestick pattern matches whitelist '{request.whitelist}'"
+                f"{' and robust_only' if request.robust_only else ''}.",
+                code="unsupported_detector",
+                operation="patterns_detect",
+                valid_values={"whitelist": sorted(name.upper() for name in select_patterns(None, request.robust_only)[0])},
+            )
         tf_single = tf_norm or "H1"
-        last_n_bars_val: Optional[int] = None
-        if request.last_n_bars is not None:
-            try:
-                last_n_bars_val = int(request.last_n_bars)
-            except Exception:
-                return {"error": "last_n_bars must be a positive integer."}
-            if last_n_bars_val <= 0:
-                return {"error": "last_n_bars must be >= 1."}
-        out = deps.detect_candlestick_patterns(
-            symbol=request.symbol,
-            timeframe=tf_single,
-            limit=request.lookback,
-            min_strength=request.min_strength,
-            min_gap=request.min_gap,
-            robust_only=request.robust_only,
-            whitelist=request.whitelist,
-            top_k=request.top_k,
-            last_n_bars=last_n_bars_val,
-            start=request.start,
-            end=request.end,
-            denoise=request.denoise,
-        )
-        if isinstance(out, dict) and out.get("error"):
-            return out
-        if isinstance(out, dict) and not out.get("error"):
-            _attach_pattern_window_metadata(
-                out,
-                lookback=request.lookback,
-                top_k=request.top_k,
-                last_n_bars=last_n_bars_val,
-                detail=detail_value,
-            )
-            rows = out.get("data")
-            if isinstance(rows, list):
-                latest = latest_candlestick_match(rows, out.get("index_frame_bars"))
-                if latest is not None:
-                    out["latest_bar_has_pattern"] = latest
-            if isinstance(rows, list) and not rows and not out.get("note"):
-                out["note"] = _empty_patterns_note(
-                    "candlestick",
-                    request.lookback,
-                    tf_single,
-                    min_strength=request.min_strength,
-                    observed_bars=out.get("candles"),
-                )
-        if detail_value == "summary":
-            rows = out.get("data") if isinstance(out, dict) else []
-            if not isinstance(rows, list):
-                rows = []
-            highlights = _build_highlights(
-                {"candlestick": {"patterns": ranked_pattern_rows(rows)}},
-                limit=request.top_k, diversify=False,
-            )
-            compact_src = deps.compact_patterns_payload(
-                out if isinstance(out, dict) else {"data": out},
-                preview_limit=request.top_k,
-            )
-            summary_out = {
-                "success": bool(isinstance(out, dict) and out.get("success", True)),
-                "symbol": request.symbol,
-                "timeframe": tf_single,
-                "mode": "candlestick",
-                "n_patterns": len(rows),
-                "highlights": highlights,
-            }
-            for key in (
-                "latest_bar_has_pattern",
-                "latest_bar_pattern",
-                "pattern_status",
-                "status_scope",
-                "status_window_bars",
-                "pattern_confidence",
-                "bias",
-                "conflict",
-                "bias_suppressed_reason",
-                "review_recommended",
-                "suggested_review",
-                "applied_last_n_bars",
-                "top_k_contract",
-                "timezone",
-                # Trust and provenance fields belong at every detail level. The
-                # detail knob trades away per-row diagnostics, not the signals
-                # that tell a caller the result is degraded.
-                "warnings",
-                "data_quality",
-                "candles",
-                "effective_window",
-            ):
-                if isinstance(compact_src, dict) and compact_src.get(key) not in (None, ""):
-                    summary_out[key] = compact_src[key]
-            for key in ("warnings", "data_quality", "candles", "effective_window"):
-                if key not in summary_out and isinstance(out, dict):
-                    if out.get(key) not in (None, ""):
-                        summary_out[key] = out[key]
-            if isinstance(out, dict) and out.get("note"):
-                summary_out["note"] = out["note"]
-            return summary_out
-        if detail_value == "compact":
-            return deps.compact_patterns_payload(
-                out if isinstance(out, dict) else {"data": out},
-                preview_limit=request.top_k,
-            )
-        if detail_value == "standard":
-            return _limit_pattern_payload_rows(out, top_k=request.top_k)
-        return out
+        try:
+            searched, rows = _search_candles(request, deps, tf_single, names)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        resp = wave_response(request, {tf_single: (searched, rows)})
+        if unknown:
+            resp.setdefault("warnings", []).append(f"Unknown candlestick patterns were skipped: {', '.join(unknown)}.")
+        return resp
 
     if mode_value == "classic":
         tf_single = tf_norm or "H1"
@@ -940,7 +777,7 @@ def run_patterns_detect(  # noqa: C901
     if mode_value == "all":
         timeframes = [tf_norm] if tf_norm else list(_ALL_MODE_TIMEFRAMES)
 
-        candlestick_patterns: List[Dict[str, Any]] = []
+        candlesticks: List[Dict[str, Any]] = []
         classic_patterns: List[Dict[str, Any]] = []
         frames: Dict[str, Any] = {}
         series_by_timeframe: Dict[str, Dict[str, Any]] = {}
@@ -1040,50 +877,16 @@ def run_patterns_detect(  # noqa: C901
             for tf in timeframes:
                 section_errors["harmonic"][tf] = msg
 
-        effective_top_k = request.top_k
-
         for tf in timeframes:
             _apply_classic_limits(classic_cfg, classic_options, tf)
 
             # ── Candlestick ──
             if tf not in section_errors.get("candlestick", {}):
                 try:
-                    candle_result = deps.detect_candlestick_patterns(
-                        symbol=request.symbol,
-                        timeframe=tf,
-                        limit=request.lookback,
-                        min_strength=request.min_strength,
-                        min_gap=request.min_gap,
-                        robust_only=request.robust_only,
-                        whitelist=request.whitelist,
-                        top_k=effective_top_k,
-                        last_n_bars=request.last_n_bars,
-                        start=request.start,
-                        end=request.end,
-                        denoise=request.denoise,
-                    )
+                    _, rows = _search_candles(request, deps, tf, select_patterns(None, request.robust_only)[0])
+                    candlesticks += [{"timeframe": tf, **row} for row in rows]
                 except Exception as exc:
-                    candle_result = {"error": str(exc) or type(exc).__name__}
-                if (
-                    isinstance(candle_result, dict) and not candle_result.get("error")
-                    and candle_result.get("success") is not False and isinstance(candle_result.get("data"), list)
-                ):
-                    rows = candle_result["data"]
-                    # end_index is an index into the warmup-inclusive frame, so
-                    # scaling recency by the shorter reported `candles` clamped
-                    # bars_ago to 0 for every pattern inside the warmup span.
-                    candle_bars = candle_result.get(
-                        "index_frame_bars", candle_result.get("candles")
-                    )
-                    for row in rows:
-                        if isinstance(row, dict):
-                            observed = {**row, "timeframe": tf}
-                            if candle_bars is not None:
-                                observed["_data_length"] = candle_bars
-                            candlestick_patterns.append(observed)
-                else:
-                    message = candle_result.get("error") if isinstance(candle_result, dict) else None
-                    section_errors.setdefault("candlestick", {})[tf] = str(message or "Candlestick scan failed.")
+                    section_errors.setdefault("candlestick", {})[tf] = str(exc) or type(exc).__name__
 
             # ── Shared data fetch for classic + harmonic + elliott + fractal ──
             try:
@@ -1131,21 +934,18 @@ def run_patterns_detect(  # noqa: C901
                 if str(r.get("status", "")).lower() != "completed"
             ]
 
-        # Score and sort each section by relevance (confidence + recency)
-        score_all_mode_patterns(candlestick_patterns, request.lookback)
+        # Score and sort by relevance (confidence + recency)
         score_all_mode_patterns(classic_patterns, request.lookback)
-        for section_rows in (
-            candlestick_patterns,
-            classic_patterns,
-        ):
-            for row in section_rows:
-                if isinstance(row, dict):
-                    row.pop("_data_length", None)
+        for row in classic_patterns:
+            row.pop("_data_length", None)
 
         # The last daily or weekly close can be days old, so all distances run from the newest one
         price = price_fields(frames.values()) if frames else {}
         newest = price.get("current_price", 0.0)
-        waves: Dict[str, Dict[str, Any]] = {}
+        limit = None if detail_value == "full" else request.top_k
+        waves: Dict[str, Dict[str, Any]] = {
+            "candlestick": wave_section("candlestick", candlesticks, newest, limit=limit, include_broken=True)
+        }
         for section, rows_of in (
             ("harmonic", lambda frame: deps.format_harmonic_patterns(frame, harmonic_cfg, newest)),
             ("elliott", lambda frame: deps.format_elliott_patterns(frame, elliott_cfg)),
@@ -1160,15 +960,9 @@ def run_patterns_detect(  # noqa: C901
                 except Exception as exc:
                     section_errors.setdefault(section, {})[tf] = str(exc)
             waves[section] = wave_section(
-                section, rows, newest,
-                limit=None if detail_value == "full" else request.top_k,
-                include_broken=request.include_completed,
+                section, rows, newest, limit=limit, include_broken=request.include_completed,
             )
-        total = (
-            len(candlestick_patterns)
-            + len(classic_patterns)
-            + sum(section["n_patterns"] for section in waves.values())
-        )
+        total = len(classic_patterns) + sum(section["n_patterns"] for section in waves.values())
 
         failed_items = _all_mode_failed_items(section_errors)
         requested_count = len(_ALL_MODE_SECTIONS) * len(timeframes)
@@ -1201,10 +995,6 @@ def run_patterns_detect(  # noqa: C901
             "mode": "all",
             "timeframes": timeframes,
             **price,
-            "candlestick": {
-                "n_patterns": len(candlestick_patterns),
-                "patterns": candlestick_patterns,
-            },
             "classic": {
                 "n_patterns": len(classic_patterns),
                 "patterns": classic_patterns,
@@ -1229,15 +1019,8 @@ def run_patterns_detect(  # noqa: C901
         if section_errors:
             resp["errors"] = section_errors
 
-        # Merged cross-section highlights for quick trader read
-        resp["highlights"] = _build_highlights(resp, limit=request.top_k)
-        resp["result_limit"] = {
-            "requested_top_k": request.top_k,
-            "scope": "global_highlights_and_compact_section_rows",
-        }
-
         if detail_value == "summary":
-            projected = _highlights_all_mode_payload(resp)
+            projected = _count_all_mode_payload(resp)
         elif detail_value in ("compact", "standard"):
             projected = _compact_all_mode_payload(resp, preview_limit=request.top_k)
         else:

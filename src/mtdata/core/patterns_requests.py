@@ -42,28 +42,12 @@ class PatternsDetectRequest(BaseModel):
         None,
         description="Optional UTC-compatible end date/time; end-only anchors recent history.",
     )
-    min_strength: float = Field(
-        0.70,
-        ge=0.0,
-        le=1.0,
-        description=(
-            "Candlestick strength threshold from 0.0 to 1.0; default 0.70. "
-            "Lower values show more exploratory/noisy patterns, while 0.70+ "
-            "keeps stricter high-conviction detections. Candlestick and all "
-            "modes only."
-        ),
-    )
-    min_gap: int = Field(3, ge=0)
     robust_only: bool = False
     whitelist: Optional[str] = None
     top_k: int = Field(
         3,
         ge=1,
-        description=(
-            "Detector candidate/collision budget and compact, summary, or standard "
-            "row-preview cap. Full detail returns every surviving pattern row; in "
-            "candlestick mode, top_k still caps competing pattern types per bar."
-        ),
+        description="How many rows summary, compact and standard show. Full detail returns every row.",
     )
     last_n_bars: Optional[int] = Field(None, ge=1)
 
@@ -74,17 +58,10 @@ class PatternsDetectRequest(BaseModel):
             raise ValueError("symbol is required")
         return value.strip()
 
-    @field_validator("lookback", "min_gap", "top_k", "last_n_bars", mode="before")
+    @field_validator("lookback", "top_k", "last_n_bars", mode="before")
     @classmethod
     def _whole_count(cls, value: Any) -> Optional[int]:
         return None if value is None else exact_integer(value)
-
-    @field_validator("min_strength", mode="before")
-    @classmethod
-    def _validate_strength(cls, value: Any) -> Any:
-        if isinstance(value, bool):
-            raise ValueError("min_strength must be a number.")
-        return value
 
     denoise: DenoiseSpecInput = None
     config: Optional[Dict[str, Any]] = None

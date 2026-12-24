@@ -1779,7 +1779,7 @@ class TestResolveParamKwargs:
                 "include_completed",
                 "Candlestick mode always scans closed-bar detections",
             ),
-            ("patterns_detect", "top_k", "Full detail returns every surviving row"),
+            ("patterns_detect", "top_k", "Full detail returns every row"),
             ("options_chain", "limit", "option contracts"),
             ("volume_profile_levels", "lookback", "Bars of the timeframe to cover"),
             ("patterns_detect", "lookback", "Historical bars to scan for patterns"),

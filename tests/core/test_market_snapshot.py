@@ -8,6 +8,11 @@ import pytest
 
 import mtdata.core.market_snapshot as snapshot_mod
 
+ENGULFING = {
+    "name": "ENGULFING", "direction": "bullish", "start_date": "2026-01-02T00:00Z", "end_date": "2026-01-02T01:00Z",
+    "end_price": 1.1, "age_bars": 0,
+}
+
 
 def _raw_market_snapshot(**kwargs):
     def _preflight(symbol, *, gateway=None):
@@ -435,7 +440,7 @@ def test_market_snapshot_marks_invalid_symbol_failure(monkeypatch):
             return {
                 "error": "Error computing support/resistance levels: Symbol 'NOTREAL' was not found in MT5.",
             }
-        return {"success": True, "n_patterns": 0, "highlights": []}
+        return {"success": True, "n_patterns": 0, "top_patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -534,7 +539,7 @@ def test_market_snapshot_marks_partial_section_failure(monkeypatch):
             }
         if name == "quote":
             return {"success": True, "symbol": symbol, "mid": 1.1}
-        return {"success": True, "n_patterns": 0, "highlights": []}
+        return {"success": True, "n_patterns": 0, "top_patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -578,7 +583,8 @@ def test_market_snapshot_summary_detail_returns_lean_snapshot(monkeypatch):
         return {
             "success": True,
             "n_patterns": 2,
-            "highlights": [{"pattern": "engulfing", "bias": "bullish"}],
+            "searched_bars": 3,
+            "top_patterns": [ENGULFING],
             "note": "extra pattern guidance",
         }
 
@@ -599,15 +605,9 @@ def test_market_snapshot_summary_detail_returns_lean_snapshot(monkeypatch):
             "scan_window": {"start": "2026-01-01", "end": "2026-01-02"},
         },
         "pattern_count": 2,
-        "latest_pattern_bias": "bullish",
-        "latest_bar_pattern_active": False,
-        "pattern_is_signal": False,
-        "pattern_usage": "information_only",
         "pattern_window_bars": 3,
-        "pattern_scan_note": (
-            "Candlestick triggers are limited to the latest 3 bars; "
-            "use patterns_detect for a wider historical scan."
-        ),
+        "pattern_is_signal": False,
+        "patterns": [ENGULFING],
     }
     assert "quote" not in result
     assert "levels" not in result
@@ -657,8 +657,8 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
         return {
             "success": True,
             "n_patterns": 2,
-            "highlights": [{"pattern": "engulfing", "bias": "bullish"}],
-            "calibration": {"minimum_confidence": 0.3},
+            "searched_bars": 3,
+            "top_patterns": [ENGULFING],
         }
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
@@ -707,15 +707,9 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
             "current_price_as_of": "2026-01-02T00:00:01Z",
         },
         "pattern_count": 2,
-        "latest_pattern_bias": "bullish",
-        "latest_bar_pattern_active": False,
-        "pattern_is_signal": False,
-        "pattern_usage": "information_only",
         "pattern_window_bars": 3,
-        "pattern_scan_note": (
-            "Candlestick triggers are limited to the latest 3 bars; "
-            "use patterns_detect for a wider historical scan."
-        ),
+        "pattern_is_signal": False,
+        "patterns": [ENGULFING],
     }
     assert "quote" not in result
     assert "levels" not in result
@@ -824,7 +818,7 @@ def test_market_snapshot_nearest_levels_respect_quote_side(monkeypatch):
                     {"type": "resistance", "value": 1.1004},
                 ],
             }
-        return {"success": True, "n_patterns": 0, "highlights": []}
+        return {"success": True, "n_patterns": 0, "top_patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -865,7 +859,7 @@ def test_market_snapshot_compact_has_stable_level_side_schema(
                     "resistance": len(resistances),
                 },
             }
-        return {"success": True, "n_patterns": 0, "highlights": []}
+        return {"success": True, "n_patterns": 0, "top_patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -898,7 +892,7 @@ def test_market_snapshot_exposes_quote_and_assembly_timestamps(monkeypatch):
             }
         if name == "levels":
             return {"success": True, "supports": [], "resistances": []}
-        return {"success": True, "n_patterns": 0, "highlights": []}
+        return {"success": True, "n_patterns": 0, "top_patterns": []}
 
     fixed_now = datetime(2026, 6, 15, 19, 34, 8, tzinfo=timezone.utc)
     fake_datetime = MagicMock()
@@ -1047,8 +1041,7 @@ def test_market_snapshot_standard_strips_nested_request_echoes(monkeypatch):
                 "mode": "candlestick",
                 "is_signal": False,
                 "usage": "information_only",
-                "calibration": {"note": "static guidance"},
-                "highlights": [],
+                "top_patterns": [],
             }
         return {"success": True, "symbol": symbol, "mid": 1.1}
 
@@ -1067,85 +1060,33 @@ def test_market_snapshot_standard_strips_nested_request_echoes(monkeypatch):
         "success": True,
         "is_signal": False,
         "usage": "information_only",
-        "highlights": [],
+        "top_patterns": [],
     }
 
 
-def test_latest_bar_has_pattern_requires_newest_bar_row() -> None:
-    assert snapshot_mod._latest_bar_has_pattern({"n_patterns": 1}) is False
-    assert snapshot_mod._latest_bar_has_pattern(
-        {"highlights": [{"bias": "bullish", "bars_ago": 1}]}
-    ) is False
-    assert snapshot_mod._latest_bar_has_pattern(
-        {"highlights": [{"bias": "bullish", "bars_ago": 0}]}
-    ) is True
+def test_market_snapshot_lists_patterns_without_reading_a_direction_from_them(monkeypatch):
+    """A majority of one or two candles was once shown as a bias in 60% of all snapshots, and was right in half."""
+    hammer = {"name": "HAMMER", "direction": "bullish", "end_date": "2026-01-02T00:00Z", "age_bars": 1}
 
-
-def test_market_snapshot_qualifies_uncertain_pattern_bias(monkeypatch):
-    def fake_call_section(name, symbol, timeframe, horizon, detail):
-        if name == "quote":
-            return {"success": True, "symbol": symbol, "mid": 1.1}
-        if name == "levels":
-            return {"success": True, "supports": [], "resistances": []}
-        return {
-            "success": True,
-            "n_patterns": 4,
-            "bias": "bearish",
-            "pattern_status": "uncertain",
-            "pattern_confidence": 0.225,
-            "conflict": "both_bullish_and_bearish_patterns_present",
-            "is_signal": False,
-            "usage": "information_only",
-            "applied_last_n_bars": 3,
-        }
-
-    monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
-
-    result = _raw_market_snapshot(symbol="EURUSD", detail="compact")
-
-    snapshot = result["snapshot"]
-    assert "pattern_bias" not in snapshot
-    assert "latest_pattern_bias" not in snapshot
-    assert "latest_bar_pattern" not in snapshot
-    assert snapshot["window_pattern_bias"] == "uncertain"
-    assert snapshot["latest_bar_pattern_active"] is False
-    assert snapshot["window_pattern_confidence"] == 0.225
-    assert "latest_match_score" not in snapshot
-    assert snapshot["pattern_conflict"] == "both_bullish_and_bearish_patterns_present"
-    assert snapshot["pattern_count"] == 4
-    assert snapshot["pattern_is_signal"] is False
-    assert snapshot["pattern_usage"] == "information_only"
-    assert snapshot["pattern_window_bars"] == 3
-    assert snapshot["pattern_scan_note"] == (
-        "Candlestick triggers are limited to the latest 3 bars; "
-        "use patterns_detect for a wider historical scan."
-    )
-
-
-def test_market_snapshot_compact_names_the_scale_of_a_pattern_match(monkeypatch):
     def fake_call_section(name, symbol, timeframe, horizon, detail):
         if name == "patterns":
             return {
-                "success": True,
-                "pattern_confidence": 0.5,
-                "latest_bar_has_pattern": True,
-                "latest_bar_pattern": {"match_score": 0.94},
-                "n_patterns": 1,
+                "success": True, "n_patterns": 2, "searched_bars": 3, "top_patterns": [ENGULFING, hammer],
+                "is_signal": False, "usage": "information_only",
             }
-        return {"success": True, "symbol": symbol, "mid": 1.164}
+        return {"success": True, "symbol": symbol, "mid": 1.1}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
-
     snapshot = _raw_market_snapshot(symbol="EURUSD", detail="compact")["snapshot"]
 
-    assert snapshot["latest_match_score"] == 0.94
-    assert snapshot["latest_match_score_scale"] == "similarity_0_to_1"
+    assert snapshot["patterns"] == [ENGULFING, hammer] and snapshot["pattern_is_signal"] is False
+    assert not [key for key in snapshot if "bias" in key or "confidence" in key or "score" in key]
 
 
 def test_market_snapshot_discloses_pattern_window_when_no_patterns(monkeypatch):
     def fake_call_section(name, symbol, timeframe, horizon, detail):
         if name == "patterns":
-            return {"success": True, "n_patterns": 0, "last_n_bars": 3}
+            return {"success": True, "n_patterns": 0, "searched_bars": 3, "top_patterns": []}
         return {"success": True, "symbol": symbol, "mid": 1.1}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
@@ -1154,7 +1095,7 @@ def test_market_snapshot_discloses_pattern_window_when_no_patterns(monkeypatch):
 
     assert result["snapshot"]["pattern_count"] == 0
     assert result["snapshot"]["pattern_window_bars"] == 3
-    assert "latest 3 bars" in result["snapshot"]["pattern_scan_note"]
+    assert "patterns" not in result["snapshot"]
 
 
 def test_snapshot_patterns_section_requests_recent_candlestick_triggers(monkeypatch):
@@ -1163,7 +1104,7 @@ def test_snapshot_patterns_section_requests_recent_candlestick_triggers(monkeypa
     def fake_call_tool(func, **kwargs):
         captured["func_name"] = getattr(func, "__name__", "")
         captured["kwargs"] = kwargs
-        return {"success": True, "highlights": []}
+        return {"success": True, "top_patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "call_tool_sync_structured", fake_call_tool)
 
@@ -1175,7 +1116,7 @@ def test_snapshot_patterns_section_requests_recent_candlestick_triggers(monkeypa
         detail="compact",
     )
 
-    assert result == {"success": True, "highlights": []}
+    assert result == {"success": True, "top_patterns": []}
     assert captured["func_name"] == "patterns_detect"
     assert captured["kwargs"]["lookback"] == 150
     assert "limit" not in captured["kwargs"]

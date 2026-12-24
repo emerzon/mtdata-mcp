@@ -220,8 +220,8 @@ See [DENOISING.md](DENOISING.md) for more options.
 
 mtdata gets its indicator list from pandas-ta. That library can compute the
 indicators on its own, so you do not need to install TA-Lib. If TA-Lib is
-present, some functions may use it instead, and a few values (especially
-candlestick pattern columns) can look slightly different. Candle responses that
+present, some functions may use it instead, and a few values can look slightly
+different. Candlestick patterns are the same either way. Candle responses that
 include indicators attach a compact `indicator_engine` object with the
 pandas-ta name/version, whether TA-Lib is available, and the effective backend.
 Forecast backtests do not yet attach that provenance. For reproducible feature

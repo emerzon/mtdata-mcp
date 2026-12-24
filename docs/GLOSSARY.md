@@ -876,12 +876,13 @@ Measures volatility by averaging the true range (high-low including gaps) over N
 ## Pattern Recognition
 
 ### Candlestick Patterns
-Visual patterns formed by one or more candles that historically precede certain price moves.
+Names for the shape of one or more candles in a row. Textbooks expect a certain move after each of
+them. In our tests [no such move followed](forecast/PATTERN_SEARCH.md#candlestick-patterns).
 
 **Examples:**
-- **Engulfing:** Large candle completely covers previous candle (reversal signal)
+- **Engulfing:** The body covers the one before it, in the other colour (said to be a reversal)
 - **Doji:** Open ≈ Close (indecision)
-- **Hammer:** Small body with long lower wick (potential bottom)
+- **Hammer:** Small body with long lower wick (said to mark a bottom)
 
 ### Chart Patterns
 Larger-scale geometric shapes formed over multiple candles.

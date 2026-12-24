@@ -150,9 +150,9 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
     "unsupported_detector": {
         "remediation": (
-            "Pass whitelist with one or more canonical names from "
-            "available_detectors. whitelist filters candlestick mode only; use "
-            "mode to choose another detector family."
+            "Pass whitelist with one or more names from valid_values.whitelist. "
+            "whitelist filters candlestick mode only; use mode to choose "
+            "another detector family."
         ),
         "documentation": canonical_documentation_url(
             "docs/forecast/PATTERN_SEARCH.md#filtering-patterns"

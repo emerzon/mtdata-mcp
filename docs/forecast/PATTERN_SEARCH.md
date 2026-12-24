@@ -21,61 +21,66 @@ Identifies visual patterns traders often watch for structure and timing context.
 some detector/timeframe pairs fail, the response sets `partial_failure: true`
 and includes requested, succeeded, and failed counts plus `failed_items`.
 Partial findings remain usable by default; pass `--allow-partial false` for a
-strict scan that returns `success: false` on any omission. `highlights` ranks
-candlestick and chart patterns. Harmonic patterns, Elliott waves and fractal
-levels have no score, because none we tried said anything about the next move,
-so each of them has a section of its own.
+strict scan that returns `success: false` on any omission. Each mode has a
+section of its own with the number of patterns and the first rows, newest first
+or, for fractal levels, nearest first.
 
 ### Candlestick Patterns
 
-Single or multi-bar patterns with historical significance.
+Names for the shape of one to five candles in a row. The names come from the library
+pandas-ta-classic, which finds the same patterns as TA-Lib.
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode candlestick --lookback 200
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode candlestick
 ```
 
-**Output:**
-```json
-{
-  "success": true,
-  "symbol": "EURUSD",
-  "timeframe": "H1",
-  "lookback": 200,
-  "mode": "candlestick",
-  "n_patterns": 29,
-  "patterns_shown": 3,
-  "pattern_status": "bullish",
-  "pattern_confidence": 0.84,
-  "top_patterns": [
-    {
-      "name": "Bullish Engulfing",
-      "direction": "bullish",
-      "match_score": 0.84,
-      "time": "2025-12-22 10:00"
-    }
-  ]
-}
+The newest pattern comes first. `n_patterns` counts all of them in the bars searched, here 157 in
+150 bars, and `--top-k` decides how many rows you see:
+
+```
+name,direction,start_date,end_date,end_price,age_bars
+SPINNINGTOP,neutral,"2026-12-22T13:00Z","2026-12-22T13:00Z",1.06987,0
+ENGULFING,bearish,"2026-12-22T11:00Z","2026-12-22T12:00Z",1.07001,1
+EVENINGSTAR,bearish,"2026-12-22T10:00Z","2026-12-22T12:00Z",1.07001,1
 ```
 
-Compact output ranks the recent candidates in `top_patterns` and reports the
-aggregate `pattern_status`. The exact rows and optional status fields depend on
-the detector result. Use `--detail full` when you need every surviving pattern
-row rather than the compact preview.
+| Field | Meaning |
+|-------|---------|
+| `direction` | What textbooks expect next: `bullish` is up, `bearish` is down. `neutral` patterns point nowhere. |
+| `start_date`, `end_date` | Opening times of the first and the last candle of the pattern |
+| `end_price` | Close of the last candle |
+| `age_bars` | Bars since then. 0 is the latest closed bar. |
 
-**Filter to the curated robust pattern subset:**
+Most of the time you want the last few candles only, or only the well-known patterns:
+
 ```bash
+mtdata-cli patterns_detect EURUSD --mode candlestick --last-n-bars 5
 mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
 ```
 
-**Common patterns detected:**
+`--robust-only` searches ENGULFING, HARAMI, 3INSIDE, 3OUTSIDE, MORNINGSTAR, EVENINGSTAR, PIERCING,
+DARKCLOUDCOVER, INSIDE and HIKKAKE.
+
+**Common patterns:**
 | Pattern | Meaning |
 |---------|---------|
-| **Engulfing** | Current candle completely covers previous (reversal) |
-| **Doji** | Open ≈ Close (indecision) |
+| **Engulfing** | The body covers the one before it, in the other colour |
+| **Doji** | Open and close are nearly the same |
 | **Hammer/Hanging Man** | Small body, long lower wick |
-| **Inside** | Current bar inside previous bar's range |
-| **Harami** | Small body inside previous large body |
-| **Morning/Evening Star** | Three-bar reversal pattern |
+| **Inside** | The whole candle lies within the range of the one before |
+| **Harami** | A small body inside a large one |
+| **Morning/Evening Star** | Three candles: a large one, a small one and a large one back |
+
+A bar can show several patterns. If one of them is a more exact form of another, as a harami is of
+an inside bar, you see only that one. Plain candles without a direction, such as dojis, spinning
+tops and long candles, are listed only if the bar shows nothing else, and then only the rarest.
+
+**What to expect.** Candlestick patterns are everywhere: five of six bars show at least one, and the
+same bars in random order show as many. We followed 253,000 patterns with a direction on 13 markets
+from M5 to D1. Three bars later the price had gone their way in 49.6% of the cases and twelve bars
+later in 49.8%, as if by a coin. The well-known patterns were no better than the others. Only the
+inverted hammer stood out with 54%, but that came from the first hour of the trading day, and the
+gain there was no larger than the spread. That is why the rows have no score.
 
 ### Classic Chart Patterns
 
@@ -281,12 +286,11 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left
 |-----------|---------|-------------|
 | `--mode` | `candlestick` | Pattern type: all, candlestick, classic, harmonic, fractal, elliott |
 | `--lookback` | 150 | Historical bars fetched for pattern analysis. `mode=all` requires at least 150 and reads that many bars of every timeframe. The classic detector additionally caps its input window (`max_bars`, 1500); when that binds, the response reports `analyzed_bars` and warns. |
-| `--robust-only` | false | Restrict detection to a curated subset of established multi-bar candlestick types. This is a name preset, not a confidence threshold. Candlestick and all modes only. |
+| `--robust-only` | false | Search only well-known candlestick patterns of two bars or more. Candlestick and all modes only. |
 | `--whitelist` | — | Comma-separated list of specific patterns |
-| `--min-strength` | 0.70 | Minimum OHLC-geometry and pattern-reliability strength score (0.0-1.0). Candlestick and all modes only; other modes reject a non-default value rather than ignoring it. |
-| `--min-gap` | 3 | Minimum bars between returned candlestick detections. Candlestick and all modes only. Spacing is applied among detections that meet `--min-strength`. |
-| `--top-k` | `3` | Candidate/collision budget and compact, summary, or standard row cap; it is not a global cap for `--detail full`. In fractal mode it counts the levels on each side of the price. |
-| `--last-n-bars` | — | Candlestick-only recency window for returned detections; use it to bound a full scan |
+| `--top-k` | `3` | How many rows summary, compact and standard show. `--detail full` returns all of them. In fractal mode it counts the levels on each side of the price. |
+| `--last-n-bars` | — | Candlestick patterns only: search only the last bars |
+| `--start`, `--end` | — | A time window. The newest `--lookback` bars in it are searched. If that leaves out its beginning, candlestick mode warns, and `effective_start` names the first searched bar. |
 | `--config` | — | Settings of the detector, see the section of each mode |
 
 Detector config is strict: a key that a mode does not know is an error. Candlestick mode has no
@@ -311,40 +315,8 @@ if it had been applied. Zero-phase denoising sets `denoise_lookahead_bias: true`
 and rewrites the `status_basis` of chart patterns, because such results may repaint.
 See [DENOISING.md](../DENOISING.md).
 
-Pattern names listed in this guide describe detector coverage, not a promise
-that every pattern is returned at the default threshold. `robust_only=true`
-restricts which candlestick detectors run based on pattern name, while
-`min_strength` independently filters their conviction scores. Lower-strength
-and deprioritized formations such as many dojis may be absent by default.
-The score uses body/range geometry, directional close location, range expansion,
-pattern span, and the curated reliability tier. Raw detector magnitudes remain
-in `raw_signal` but do not alter strength because pandas-ta backends use
-different native signal scales.
-
-Named whitelists are resolved against both individual backend methods and an
-aggregate pattern dispatcher. Full results report `requested_detectors`,
-`detectors_evaluated`, and any `unsupported_detectors`, so a zero-hit detector
-is distinguishable from one the active backend could not run.
-
-Most detectors run through the aggregate dispatcher, so a single non-finite OHLC
-value can stop nearly all of them at once. When fewer detectors run than were
-selected, the response adds a `detector_coverage` block with the expected and
-evaluated counts, the names that did not run, any
-`aggregate_dispatcher_error`, and any names the installed backend does not
-provide. Treat "no patterns found" as inconclusive whenever that block is
-present.
-
-For candlesticks, `top_k` also resolves collisions when several detector types
-fire on the same bar. Compact and summary use it as a preview budget, and
-standard uses it as a returned-row cap. Full detail deliberately keeps every
-surviving row and reports that scope in `top_k_contract` (candlestick mode
-only); combine full detail with `--last-n-bars` when the complete row set must
-remain small.
-
-`--detail` trades away per-row diagnostics, never the fields that tell you not
-to trust a result: `warnings`, `data_quality`, `candles` and `effective_window`
-are present at every detail level, including `summary`. Harmonic, Elliott and
-fractal mode give `warnings` and `searched_bars`.
+`--detail` decides how many rows and fields you see. It never leaves out what tells you not to
+trust a result: `warnings` and the number of searched bars are always there.
 
 ### Filtering Patterns
 
@@ -362,17 +334,9 @@ request an unbounded historical scan.
 mtdata-cli patterns_detect EURUSD --mode candlestick --whitelist "ENGULFING,HAMMER,DOJI"
 ```
 
-If none of the requested names can run, the tool returns
-`error_code=unsupported_detector`. `requested_detectors` and
-`unsupported_detectors` contain canonicalized request names, while
-`available_detectors` and `valid_values.whitelist` contain the complete active
-backend catalog even if the human-readable error preview is abbreviated. Use
-`mode` to select another detector family; `whitelist` filters candlesticks only.
-
-**By confidence:**
-```bash
-mtdata-cli patterns_detect EURUSD --mode candlestick --min-strength 0.85
-```
+Upper or lower case, blanks and a direction in front do not matter. Unknown names are skipped with
+a warning. If none is known, the tool returns `error_code=unsupported_detector` and lists all names
+in `valid_values.whitelist`.
 
 ---
 
@@ -423,17 +387,6 @@ elaborate comparisons, such as dynamic time warping, did not help either.
 
 ## Practical Applications
 
-### Pattern-Based Entry Filter
-
-Use pattern detection as a confirmation signal:
-
-```bash
-# Check for reversal patterns at support
-mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
-
-# If bullish pattern detected at support level → consider long entry
-```
-
 ### Analog-Based Targets
 
 See how far similar stretches went before you choose a target:
@@ -446,34 +399,15 @@ One in ten similar stretches ended above `upper_price`, and one in ten below `lo
 The price can also touch a level on the way, so ask the [barrier tools](../BARRIER_FUNCTIONS.md)
 how likely it is that a target is reached at all.
 
-### Combining with Technical Analysis
-
-```bash
-# Get patterns and indicators together
-mtdata-cli data_fetch_candles EURUSD --limit 200 --indicators "ema(20),rsi(14)"
-
-# Then check patterns
-mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
-
-# Look for pattern + indicator confluence
-```
-
 ---
 
 ## Interpreting Results
 
 ### Pattern Detection
 
-```
-data[5]{time,pattern}:
-    "2025-12-19 05:00",Bearish ENGULFING
-    "2025-12-22 10:00",Bearish ENGULFING
-```
-
-**Interpretation:**
-- Pattern occurred at specific times
-- "Bearish" suggests potential downward move
-- Combine with other analysis (support/resistance, indicators)
+A pattern names what the last candles or swings look like. It is a way to describe a chart, not a
+reason to expect a move: see "What to expect" in the section of each mode. Use it together with
+levels, volatility and your own plan.
 
 ### Analog Forecast
 
@@ -501,11 +435,3 @@ very differently, which is the usual case.
 - [../FORECAST.md](../FORECAST.md) — Price forecasting overview
 - [../TECHNICAL_INDICATORS.md](../TECHNICAL_INDICATORS.md) — Technical indicators
 - [../GLOSSARY.md](../GLOSSARY.md) — Term definitions
-
-
-### Latest candlestick match
-
-`latest_bar_pattern` shows the strongest detection on the newest bar, even
-when it falls outside the score-ranked preview. In market snapshots,
-`latest_match_score` describes that detection only. The aggregate directional
-confidence is `window_pattern_confidence`.

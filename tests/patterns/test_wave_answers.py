@@ -6,8 +6,6 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mtdata.core import patterns as core_patterns
-from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.patterns.common import median_atr_share, ohlc_arrays
 from mtdata.utils.freshness import completed_bar_freshness_fields
 from tests.patterns._bars import WAVES, bars_through, random_bars
@@ -19,27 +17,6 @@ TWO_ABCD = [
     (0, 175.0), (60, 200.0), (120, 150.0), (180, 180.0), (240, 130.0),
     (264, 147.0), (274, 139.0), (280, 144.0), (290, 136.0), (300, 142.0),
 ]
-
-
-@pytest.fixture
-def ask(monkeypatch):
-    """Ask the tool about ``{timeframe: bars}``; a text in place of bars is the error of the broker.
-
-    ``freshness`` is what the answer says about the age of the bars. The real one depends on the day of the test.
-    """
-
-    def _ask(frames, freshness=None, **request):
-        def fetch(symbol, timeframe, limit, denoise, **_):
-            frame = frames[timeframe]
-            return (None, {"error": frame}) if isinstance(frame, str) else (frame, None)
-
-        monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
-        monkeypatch.setattr(core_patterns, "_fetch_pattern_data", fetch)
-        monkeypatch.setattr(core_patterns, "completed_bar_freshness_fields", lambda *_, **__: dict(freshness or {}))
-        request = PatternsDetectRequest(symbol="EURUSD", **request)
-        return core_patterns.patterns_detect(request=request, __cli_raw=True)
-
-    return _ask
 
 
 def time_of(frame, index, *, closed=False):
@@ -365,8 +342,7 @@ def test_broken_levels_follow_on_request_with_the_close_that_broke_them(ask):
 
 
 @pytest.fixture
-def ask_all(ask, monkeypatch):
-    monkeypatch.setattr(core_patterns, "_detect_candlestick_patterns", lambda **_: {"data": []})
+def ask_all(ask):
     return lambda frames, **request: ask(frames, mode="all", **request)
 
 
