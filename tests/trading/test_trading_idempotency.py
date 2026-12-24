@@ -149,7 +149,7 @@ def test_sqlite_store_reserves_atomically_across_workers(tmp_path):
     database = tmp_path / "idempotency.sqlite3"
     stores = [SQLiteIdempotencyStore(database), SQLiteIdempotencyStore(database)]
     barrier = threading.Barrier(2)
-    results = [None, None]
+    results = ["no answer", "no answer"]
 
     def _reserve(index):
         barrier.wait()

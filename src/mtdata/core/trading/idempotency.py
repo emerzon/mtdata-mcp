@@ -7,7 +7,7 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, ContextManager, Dict, Iterator, Optional, Protocol
 
@@ -120,7 +120,8 @@ class SQLiteIdempotencyStore:
 
     def _initialize(self) -> None:
         with self._open() as connection:
-            connection.execute("PRAGMA journal_mode = WAL")
+            with suppress(sqlite3.OperationalError):  # Fails at once if another process does the same at this moment.
+                connection.execute("PRAGMA journal_mode = WAL")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS trade_idempotency (
