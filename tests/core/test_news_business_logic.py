@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from inspect import signature
 
+import pytest
+
 from mtdata.core.news import news
 
 
@@ -368,12 +370,18 @@ def test_news_tool_keeps_per_bucket_limit_mode(monkeypatch) -> None:
     assert limited["pagination"]["scope"] == "per_bucket"
 
 
-def test_news_tool_rejects_invalid_limit() -> None:
-    raw = _unwrap(news)
+@pytest.mark.parametrize(
+    ("argument", "message"),
+    [
+        ({"limit": 0}, "limit must be a positive integer."),
+        ({"offset": -1}, "offset must be >= 0."),
+        ({"limit_per_bucket": 0}, "limit_per_bucket must be a positive integer."),
+    ],
+)
+def test_news_tool_rejects_invalid_limit(argument, message) -> None:
+    answer = _unwrap(news)(**argument)
 
-    assert raw(limit=0)["error"] == "limit must be a positive integer."
-    assert raw(offset=-1)["error"] == "offset must be >= 0."
-    assert raw(limit_per_bucket=0)["error"] == "limit_per_bucket must be a positive integer."
+    assert (answer["error"], answer["error_code"]) == (message, "invalid_input")
 
 
 def test_news_tool_compact_and_full_detail_contract(monkeypatch) -> None:

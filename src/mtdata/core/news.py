@@ -291,31 +291,34 @@ def _normalize_news_pagination_controls(
     limit: Optional[int],
     offset: int,
     limit_per_bucket: Optional[int],
-) -> tuple[Optional[int], int, Optional[int]] | Dict[str, str]:
+) -> tuple[Optional[int], int, Optional[int]] | Dict[str, Any]:
+    def error(message: str) -> Dict[str, Any]:
+        return build_error_payload(message, code="invalid_input", operation="news")
+
     limit_value: Optional[int] = None
     if limit is not None:
         try:
             limit_value = int(limit)
         except (TypeError, ValueError):
-            return {"error": "limit must be a positive integer."}
+            return error("limit must be a positive integer.")
         if limit_value < 1:
-            return {"error": "limit must be a positive integer."}
+            return error("limit must be a positive integer.")
 
     limit_per_bucket_value: Optional[int] = None
     if limit_per_bucket is not None:
         try:
             limit_per_bucket_value = int(limit_per_bucket)
         except (TypeError, ValueError):
-            return {"error": "limit_per_bucket must be a positive integer."}
+            return error("limit_per_bucket must be a positive integer.")
         if limit_per_bucket_value < 1:
-            return {"error": "limit_per_bucket must be a positive integer."}
+            return error("limit_per_bucket must be a positive integer.")
 
     try:
         offset_value = int(offset or 0)
     except (TypeError, ValueError):
-        return {"error": "offset must be a non-negative integer."}
+        return error("offset must be a non-negative integer.")
     if offset_value < 0:
-        return {"error": "offset must be >= 0."}
+        return error("offset must be >= 0.")
     return limit_value, offset_value, limit_per_bucket_value
 
 
