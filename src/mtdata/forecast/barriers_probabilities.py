@@ -211,6 +211,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         df = _fetch_history(symbol, timeframe, need, **history_kwargs)
         if len(df) < 10:
             return {"error": "Insufficient history for simulation"}
+        warnings_out.extend(df.attrs.get("warnings") or [])
         freshness_context = _history_freshness_context(
             df,
             timeframe,
@@ -877,8 +878,9 @@ def forecast_barrier_closed_form(  # noqa: C901
             ),
         }
         result.update(freshness_context)
-        if price_warning:
-            result["warnings"] = [price_warning]
+        history_warnings = [*(df.attrs.get("warnings") or []), *([price_warning] if price_warning else [])]
+        if history_warnings:
+            result["warnings"] = history_warnings
         reference_context: Dict[str, Any] = {}
         if str(last_price_source or "").startswith("live_tick"):
             reference_context = _live_reference_time_context(symbol, timeframe)

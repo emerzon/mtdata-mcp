@@ -105,6 +105,8 @@ def run_barrier_backtest(request: ForecastBarrierBacktestRequest) -> dict[str, A
         "validation": "non_overlapping_walk_forward", "outcome_basis": "historical_ohlc",
         "metrics": metrics, "regimes": regimes, "tradable": False,
     }
+    if frame.attrs.get("warnings"):
+        result["warnings"] = list(frame.attrs["warnings"])
     if alias:
         result["requested_symbol"] = alias
     if request.detail == "full":

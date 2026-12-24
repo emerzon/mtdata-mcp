@@ -2257,6 +2257,7 @@ def forecast_barrier_optimize(  # noqa: C901
             if not as_of and (start or end):
                 history_kwargs.update({"start": start, "end": end})
             df = _fetch_history(symbol, timeframe, need, **history_kwargs)
+            contract_warnings.extend(df.attrs.get("warnings") or [])
         if len(df) < 10:
             return {"error": "Insufficient history for simulation"}
         freshness_context = _history_freshness_context(
