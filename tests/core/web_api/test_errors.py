@@ -119,9 +119,10 @@ def test_the_code_decides_about_the_status(code, status):
     ("/volume-profile", {"bucket_size": "nan"}),
     ("/history", {"start": "2026-02-01", "end": "2026-01-01"}),
     ("/history", {"denoise_method": "sma", "denoise_params": "window=-1"}),
+    ("/history", {"denoise_params": "window=5"}),
 ])
 def test_wrong_input_is_422(broker, client, path, wrong):
-    """21 symbols were called not found, a window of nan an internal error."""
+    """21 symbols were called not found, a window of nan an internal error, and settings without a filter ignored."""
     assert _ask(client, path, **wrong).status_code == 422
 
 
@@ -132,6 +133,33 @@ def test_the_text_names_the_field_and_the_choices(client, path, wrong):
     answer = response.json()
     assert answer["error"].startswith(f"Invalid request. {wrong}: Input should be '")
     assert answer["details"]["issues"][0]["location"] == [wrong]
+
+
+@pytest.mark.parametrize(("path", "wrong", "valid"), [
+    ("/history", {"tf": "M5", "bars": 500}, "timeframe"), ("/instruments", {"offset": 10}, "limit, search"),
+    ("/forecast/price", {"horizn": 5}, "horizon"),
+])
+def test_unknown_names_are_refused_with_the_valid_ones(broker, client, path, wrong, valid):
+    """tf=M5&bars=500 gave 20 hourly bars with status 200, so the caller took them for what he had asked."""
+    response = _ask(client, path, **wrong)
+    assert (response.status_code, response.json()["error_code"]) == (422, "web_api_validation_error")
+    text = response.json()["error"]
+    assert all(name in text for name in wrong) and valid in text.split("Valid names are: ")[1]
+
+
+def test_the_tools_route_refuses_unknown_keys_beside_the_arguments(client):
+    """{"args": ...} ran the tool with its defaults."""
+    path = "/api/v1/tools/symbols_list/invoke"
+    response = client.post(path, json={"args": {"limit": 1}})
+    assert response.status_code == 422
+    assert response.json()["error"] == "Invalid request. args: Unknown name. Valid names are: arguments, confirm."
+    response = client.post(path, params={"limit": 1}, json={"arguments": {}})
+    assert response.status_code == 422 and "JSON body" in response.json()["error"]
+
+
+def test_a_health_check_may_carry_anything(client):
+    """Some probes add a number to the address so that no cache answers."""
+    assert client.get("/api/v1/health", params={"now": 1}).status_code == 200
 
 
 def test_a_page_on_another_origin_can_read_internal_errors(client, monkeypatch):

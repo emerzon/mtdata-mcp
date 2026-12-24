@@ -121,7 +121,7 @@ status follows from `error_code`, in the same way on every route:
 | 400 | The tool could not do it, for example because there is too little history. |
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
-| 422 | Wrong input, such as an unknown choice or too many symbols. `details.issues` lists the fields. |
+| 422 | Wrong input, such as an unknown choice or too many symbols. `details.issues` lists the fields. A misspelt name is refused, too, and the text names the valid ones. |
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
 | 502 | A provider of news, calendars, or options failed. |

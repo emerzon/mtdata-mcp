@@ -362,6 +362,10 @@ def get_history_response(  # noqa: C901
 ) -> Dict[str, Any]:
     denoise_method_val = denoise_method.strip().lower() if isinstance(denoise_method, str) else None
     denoise_params_val = denoise_params if isinstance(denoise_params, str) else None
+    if denoise_params_val and not denoise_method_val:
+        raise http_error(
+            "denoise_params needs a denoise_method.", code="denoise_params_invalid", operation="get_history"
+        )
 
     denoise_spec: Optional[Dict[str, Any]] = None
     if denoise_method_val:

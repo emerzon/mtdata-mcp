@@ -111,6 +111,11 @@ def _request_operation(request: Request) -> str:
     return route_name or "web_api_request"
 
 
+def _body_names(request: Request) -> str:
+    """The keys that the body of the route may have."""
+    return ", ".join(sorted(request.scope["route"].body_field.field_info.annotation.model_fields))
+
+
 def _http_error_code(status_code: int) -> str:
     codes = {
         400: "web_api_bad_request",
@@ -198,7 +203,13 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_error(request: Request, exc: RequestValidationError) -> SafeJSONResponse:
-        error = invalid_request(exc.errors(), operation=_request_operation(request))
+        errors = [
+            {**error, "msg": f"Unknown name. Valid names are: {_body_names(request)}."}
+            if error["type"] == "extra_forbidden" and len(error["loc"]) == 2
+            else error
+            for error in exc.errors()
+        ]
+        error = invalid_request(errors, operation=_request_operation(request))
         return await http_exception_error(request, error)
 
     @app.middleware("http")

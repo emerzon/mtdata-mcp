@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ToolInvokeBody(BaseModel):
     """Generic MCP tool invocation from the Web UI tool runner."""
+
+    model_config = ConfigDict(extra="forbid")
 
     arguments: Dict[str, Any] = Field(default_factory=dict)
     confirm: bool = Field(

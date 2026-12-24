@@ -63,7 +63,7 @@ from .volume_profile import (
     VolumeProfileSourceLiteral,
     volume_profile_levels,
 )
-from .web_api_errors import require_success
+from .web_api_errors import http_error, refuse_unknown, require_success
 from .web_api_geometry import (
     get_exposure_response as _get_exposure_response,
 )
@@ -259,6 +259,20 @@ async def _require_api_access(
         )
 
 
+async def _refuse_unknown_query(request: Request) -> None:
+    """Refuse names in the address that the route does not read."""
+    route = request.scope["route"]
+    if request.method == "POST" and request.query_params:
+        raise http_error(
+            "This route reads its parameters from the JSON body, not from the address.",
+            code="web_api_validation_error",
+            operation=route.name,
+        )
+    # A route without parameters has no default that a misspelt name could leave in force.
+    if known := [field.alias for field in route.dependant.query_params]:
+        refuse_unknown(request.query_params, known, code="web_api_validation_error", operation=route.name)
+
+
 def _require_bearer_token(
     action: str, credentials: Optional[HTTPAuthorizationCredentials], *, operation: str
 ) -> None:
@@ -300,7 +314,9 @@ def _require_bearer_token(
 
 load_environment()
 app = create_web_api_app()
-api_router = APIRouter(dependencies=[Depends(_require_api_access)], route_class=ApiRoute)
+api_router = APIRouter(
+    dependencies=[Depends(_require_api_access), Depends(_refuse_unknown_query)], route_class=ApiRoute
+)
 
 
 def _call_tool_raw(func: Any) -> Any:
