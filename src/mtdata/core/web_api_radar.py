@@ -31,14 +31,14 @@ def get_radar_response(
 
 
 def get_news_response(*, symbol: Optional[str]) -> Dict[str, Any]:
-    """The rows of the news tool as one list in its order: about the symbol, then the next events, then the rest."""
+    """The rows of the news tool as one list, in the order of its buckets."""
     from .news import news
 
     result = require_success(call_tool_sync_structured(news, symbol=symbol), operation="news")
     answer = shape_public_tool_output(result, tool_name="news")
     rows = [{"bucket": bucket, **row} for bucket in answer.pop("row_keys", ()) for row in answer.pop(bucket)]
     # This route has one page. What the tool says about its pages would lead nowhere.
-    for name in ("row_key", "returned", "limit_scope", "compact_global_limit", "pagination", "bucket_truncation"):
+    for name in ("row_key", "pagination", "bucket_truncation"):
         answer.pop(name, None)
     return {**answer, "items": rows}
 

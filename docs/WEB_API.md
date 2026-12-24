@@ -290,12 +290,13 @@ reason.
 
 #### `GET /api/news`
 
-Headlines and economic releases from the [news tool](NEWS.md), as one list
-`items`. News about the symbol come first, then the next events, then the rest.
-Each row has `title`, `source`, `kind`, and `relative_time` such as "in 30
-minutes". `published_at` tells when a headline came out (`publication_date` if
-only the day is known), `scheduled_at` when a release is due, and `impact` how
-much it can move the market. `bucket` says why the row is there.
+The ten best rows of the [news tool](NEWS.md), as one list `items` in the order
+of the tool: news about the symbol stand first, if there are any. Each row has
+`title`, `source`, `kind`, and `relative_time` such as "in 30 minutes".
+`published_at` tells when a headline came out (`publication_date` if only the
+day is known), `scheduled_at` when a release is due, and `impact` how much it
+can move the market. `bucket` says why the row is there. The next releases have
+`upcoming_events` there and can stand below several headlines.
 
 - **Query:** `symbol` (optional).
 

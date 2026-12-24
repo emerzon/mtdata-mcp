@@ -557,7 +557,7 @@ export type NewsRow = {
 export type NewsResponse = {
   success?: boolean
   symbol?: string
-  /** About the symbol first, then the next events, then the rest. */
+  /** In the order of the news tool. The next release can stand below several headlines. */
   items: NewsRow[]
   warnings?: OutputWarningLike[]
 }
