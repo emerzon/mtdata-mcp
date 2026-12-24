@@ -81,7 +81,8 @@ def newest_quote(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
     found in these bars are prices of the same kind.
     """
     now_epoch = datetime.now(timezone.utc).timestamp()
-    tick, source = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch)
+    # A live quote is good enough for a map. Checking it against the ticks would load 15 minutes of them.
+    tick, source = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch, refresh_policy="if_needed")
     epoch = quote_tick_epoch(tick)
     if epoch is None:
         return {"problem": "there is none"}

@@ -5,7 +5,11 @@ import re
 
 import pytest
 
-from mtdata.core.pivot import support_resistance_levels
+from mtdata.core.pivot import (
+    confluence_levels,
+    pivot_compute_points,
+    support_resistance_levels,
+)
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.time import format_epoch_utc
 
@@ -38,6 +42,14 @@ def test_levels_are_compared_with_the_bid(mt5_module, monkeypatch):
     (level,) = [row for row in _rows(result) if abs(row["value"] - 100.02) < 0.01]
     assert level["type"] == "resistance" and level["distance_pct"] > 0
     assert terminal.ask > level["value"]
+
+
+@pytest.mark.parametrize("tool", [support_resistance_levels, confluence_levels, pivot_compute_points])
+def test_live_quote_needs_no_ticks(waves, tool):
+    """Every call used to load 15 minutes of ticks, 35,000 for BTCUSD, to check a quote that was seconds old."""
+    result = tool.__wrapped__("BTCUSD")
+    assert "live_tick_bid" in (result.get("current_price_source"), result.get("reference_price_source"))
+    assert {kind for kind, *_ in waves.requests} == {"bars"}
 
 
 def test_unusable_quote_falls_back_to_the_last_close(waves):

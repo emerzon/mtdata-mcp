@@ -34,7 +34,7 @@ def _bars(terminal):
 
 
 def _ticks(terminal):
-    """Minutes and number of the ticks that were loaded for the profile. The live price reads 15 minutes of its own."""
+    """Minutes and number of the ticks that were loaded for the profile. For an old quote, 15 minutes more are read."""
     asked = [(int(window.split()[0]), count) for kind, window, count in terminal.requests if kind == "ticks"]
     return [(minutes, count) for minutes, count in asked if minutes > 15]
 
