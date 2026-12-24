@@ -30,7 +30,7 @@ Files mirror `src/mtdata/` module structure with suffix indicating scope:
 | `test_forecast_*` | Forecast engine | 15 |
 | `test_report_*` | Report generation | 5 |
 | `test_data_*` | Data service | 2 |
-| `test_patterns_*` | Pattern detection | 16 |
+| `test_patterns_*` | Pattern detection | 9, and more in `tests/patterns/` |
 | `test_regime_*` | Regime detection | 13 |
 | `test_volatility_*` | Volatility | 5, and `tests/forecast/volatility/` |
 | `test_indicators_*` | Indicators | 3 |

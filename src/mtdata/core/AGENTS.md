@@ -15,7 +15,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `diagnostics.py` | — | Time-series diagnostics tools |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 1587 | Pattern detection tools |
+| `patterns.py` | 1160 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
 | `temporal.py` | 1914 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
@@ -106,7 +106,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `../analytics/requests.py` | Validated analytics inputs |
 | `unified_params.py` | Shared parameter definitions |
 | `features.py` | Internal rolling feature extraction helper used by forecast/regime code |
-| `patterns_support.py` (2625) | Helpers of the pattern tool: the engine stock-pattern, settings, price series |
+| `patterns_support.py` | Helpers of the pattern tool: the engine stock-pattern, settings, price series |
 | `patterns_waves.py` | Rows and answers of all pattern modes |
 | `patterns_requests.py` | Pattern request models |
 | `patterns_use_cases.py` | Pattern detection orchestration |

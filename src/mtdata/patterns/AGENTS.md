@@ -16,13 +16,13 @@ Exported from `__init__.py`:
 | File | Lines | Purpose |
 |------|-------|---------|
 | `__init__.py` | 31 | Public API exports (see above) |
-| `classic.py` | 341 | Chart patterns: runs the detectors of `classic_impl/` on the latest bars, or on every bar of the past |
+| `classic.py` | 100 | Chart patterns: runs the detectors of `classic_impl/` on the latest bars, or on every bar of the past |
 | `elliott.py` | — | Elliott wave counts on the shared swings |
-| `candlestick.py` | 1546 | Candlestick patterns, as pandas-ta-classic finds them |
+| `candlestick.py` | 113 | Candlestick patterns, as pandas-ta-classic finds them |
 | `ensemble.py` | — | One row for a chart pattern that several engines or swing sizes found |
 | `fractal.py` | — | Fractal highs and lows, by the rule of MetaTrader's indicator |
 | `harmonic.py` | — | Harmonic patterns on the shared swings |
-| `common.py` | 662 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
+| `common.py` | 302 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
 
 ### classic_impl/ — Pattern Algorithms
 
@@ -39,6 +39,6 @@ Exported from `__init__.py`:
 
 - `classic.py` is the ONLY entry point for classic patterns — never call `classic_impl/` directly.
 - Optional dependency `stock-pattern` (manual install; see `docs/SETUP.md` §5) is wired as a classic **engine** in `core/patterns.py` (`engine="stock_pattern"` / `ensemble=true`), not inside `classic.py`.
-- Consumed by `core/patterns.py` (MCP tools), `core/patterns_support.py` (2625 lines of helpers) and `core/patterns_waves.py` (rows and answers of all modes).
+- Consumed by `core/patterns.py` (MCP tools), `core/patterns_support.py` (helpers) and `core/patterns_waves.py` (rows and answers of all modes).
 - The detectors return shapes only: no score, no bias. Tests showed that they say nothing about the next move.
 - Every distance and limit counts in median ATR(14) of the analysed bars, so that it means the same on every symbol and timeframe. The proportions of chart patterns are shares of their own height.
