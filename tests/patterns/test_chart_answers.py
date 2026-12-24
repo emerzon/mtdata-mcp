@@ -157,7 +157,7 @@ def test_a_senseless_setting_is_an_error(ask, classic, config):
     answer = classic(random_bars(150, 1), config=config)
     scan = ask({"H1": random_bars(150, 1)}, mode="all", timeframe="H1", config={"classic": config})
 
-    assert answer["success"] is False and answer["error_code"] == "invalid_parameter"
+    assert answer["success"] is False and answer["error_code"] == "invalid_input"
     assert answer["error"].startswith(f"Invalid classic config: {next(iter(config))} must be")
     assert set(scan["errors"]) == {"classic"}
 
