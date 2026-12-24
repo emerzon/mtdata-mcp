@@ -91,15 +91,15 @@ def test_freshness_observation_live_unusable_is_execution_not_ready() -> None:
 
 
 @pytest.mark.parametrize("state_name", ["freshness_state", "tick_freshness"])
-def test_a_quote_that_is_too_old_to_trade_is_not_called_live(state_name) -> None:
-    old = {state_name: "recent", "data_age_seconds": 25, "data_stale": False}
+def test_a_quote_of_25_seconds_is_neither_called_live_nor_too_old(state_name) -> None:
+    recent = {state_name: "recent", "data_age_seconds": 25, "data_stale": False}
 
-    warning = FreshnessObservation.from_payload({**old, "usable_for_live_trading": False}, scope="quote").to_warning()
+    warning = FreshnessObservation.from_payload({**recent, "usable_for_live_trading": False}, scope="quote").to_warning()
 
     assert (warning.code, warning.message) == (
-        "quote_not_live", "The last quote is 25 s old; live trading needs one younger than 10 s."
+        "execution_not_ready", "The quote is fresh enough, but the result is not ready for live execution."
     )
-    assert FreshnessObservation.from_payload(old, scope="quote").to_warning() is None
+    assert FreshnessObservation.from_payload(recent, scope="quote").to_warning() is None
 
 
 def test_freshness_observation_omits_nominal_warning() -> None:

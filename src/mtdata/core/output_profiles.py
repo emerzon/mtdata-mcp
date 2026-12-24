@@ -2308,6 +2308,7 @@ def _compact_trade_session_context(payload: MutableMapping[str, Any]) -> None:
         if compact_quote_quality.get("freshness_status") in {
             "live",
             "recent",
+            "delayed",
             "stale",
             "unavailable",
             "unverified",

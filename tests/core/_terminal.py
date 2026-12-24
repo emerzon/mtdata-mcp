@@ -325,6 +325,9 @@ def connect(monkeypatch, terminal: Terminal) -> Terminal:
     bootstrap_tools()
     vars(mt5.mt5).clear()  # Functions that other tests put there and did not take away again.
     monkeypatch.setattr(mt5.mt5_connection, "connected", False)
+    # What mtdata sees after a second of real time: the quotes of this terminal are in UTC.
+    clock = mt5._TerminalClock("native_utc", "quotes", settled=True)
+    monkeypatch.setattr(mt5, "_look_at_quotes", lambda *_args: clock)
     monkeypatch.setattr(mt5, "_MT5_READ_MIN_SPACING", 0.0)
     for forget in (mt5.clear_symbol_info_cache, mt5.clear_mt5_timestamp_mode_cache, mt5.clear_mt5_time_alignment_cache):
         forget()

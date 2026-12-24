@@ -399,7 +399,9 @@ def _build_quote_quality(quote: Any) -> Dict[str, Any]:
     freshness_live = not stale and (
         freshness_state == "live" or (not freshness_state and execution_usable)
     )
-    freshness_status = "stale" if stale else "live" if freshness_live else "recent"
+    freshness_status = (
+        "stale" if stale else "live" if freshness_live else "delayed" if freshness_state == "delayed" else "recent"
+    )
     if execution_usable:
         status = "usable"
     else:

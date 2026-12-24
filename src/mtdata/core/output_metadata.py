@@ -12,8 +12,6 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, MutableMapping, Optional
 
-from ..utils.freshness import QUOTE_LIVE_SECONDS
-
 LEGACY_FRESHNESS_FIELDS = frozenset(
     {
         "data_age_seconds",
@@ -356,38 +354,20 @@ class FreshnessObservation:
     def to_warning(self) -> Optional[OutputWarning]:
         if self.nominal:
             return None
-        quote_live = self.status in {"fresh", "live"}
-        if quote_live and self.usable_for_live_trading is False:
-            code = "execution_not_ready"
-        else:
-            code = {
-                "clock_skew": "clock_skew",
-                "delayed": "data_delayed",
-                "market_closed": "market_closed",
-                "stale": "data_stale",
-                "unknown": "freshness_unverified",
-            }.get(self.status, "quote_not_live")
-        message = self.message
-        if message is None and self.status == "recent" and self.age_seconds is not None:
-            message = (
-                f"The last quote is {self.age_seconds:g} s old; "
-                f"live trading needs one younger than {self.live_max_age_seconds or QUOTE_LIVE_SECONDS} s."
-            )
-        message = message or {
-            "clock_skew": "The source timestamp is ahead of the wall clock.",
-            "data_delayed": "The latest data is delayed.",
-            "market_closed": "The market is closed; the latest completed data is shown.",
-            "data_stale": "The latest data is outside the expected freshness window.",
-            "freshness_unverified": "Data freshness could not be verified.",
-            "quote_not_live": "The quote is not usable for a live trading decision.",
-            "execution_not_ready": (
-                "The quote is live, but the result is not ready for live execution."
-            ),
-        }.get(code, "The quote is not usable for a live trading decision.")
+        code, message = {
+            "clock_skew": ("clock_skew", "The source timestamp is ahead of the wall clock."),
+            "delayed": ("data_delayed", "The latest data is delayed."),
+            "market_closed": ("market_closed", "The market is closed; the latest completed data is shown."),
+            "stale": ("data_stale", "The latest data is outside the expected freshness window."),
+            "unknown": ("freshness_unverified", "Data freshness could not be verified."),
+        }.get(
+            self.status,  # Else the quote is new enough, and something else keeps it from being usable.
+            ("execution_not_ready", "The quote is fresh enough, but the result is not ready for live execution."),
+        )
         return OutputWarning(
             code=code,
             scope=self.scope,
-            message=message,
+            message=self.message or message,
             context={
                 "data_as_of": self.data_as_of,
                 "age_seconds": self.age_seconds,

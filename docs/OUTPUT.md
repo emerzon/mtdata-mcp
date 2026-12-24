@@ -157,8 +157,8 @@ of Python libraries as `library_warning`. `scope` names the part of the answer
 that is meant, and further keys give details.
 
 A quote that is too old for live trading has the same code in every tool that
-shows quotes: `quote_not_live` after 10 seconds, `data_delayed` after a minute,
-and `data_stale` after five minutes.
+shows quotes: `data_delayed` after a minute, and `data_stale` after five
+minutes. The short answer of `market_status` names it in `reason` instead.
 
 Identical warning messages are emitted once, even when nested components
 discovered the same condition under different scopes; the most specific code and

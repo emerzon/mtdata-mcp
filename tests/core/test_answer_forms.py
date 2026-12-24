@@ -334,16 +334,16 @@ def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeyp
     assert "https://example.org/a" in rows["Euro slips"]
 
 
-@pytest.mark.parametrize("age, code", [(25, "quote_not_live"), (120, "data_delayed"), (700, "data_stale")])
-@pytest.mark.parametrize("name", ["market_ticker", "market_status", "market_snapshot", "symbols_describe"])
-def test_an_old_quote_has_one_warning_and_the_same_code_in_every_tool(terminal, name, age, code):
+@pytest.mark.parametrize("age, codes", [(25, []), (120, ["data_delayed"]), (700, ["data_stale"])])
+@pytest.mark.parametrize("name", ["market_ticker", "market_snapshot", "symbols_describe"])
+def test_a_quote_older_than_a_minute_has_one_warning_and_the_same_code_in_every_tool(terminal, name, age, codes):
     terminal.quote_age = age
     only = {"sections": "quote,status"} if name == "market_snapshot" else {}
 
-    warnings = json_answer(name, symbol=SYMBOL, **only)["warnings"]
+    warnings = json_answer(name, symbol=SYMBOL, **only).get("warnings", [])
 
-    assert [warning["code"] for warning in warnings] == [code]
-    assert "is live" not in warnings[0]["message"]
+    assert [warning["code"] for warning in warnings] == codes
+    assert not any("is live" in warning["message"] for warning in warnings)
 
 
 def test_a_session_warns_once_about_an_old_quote(terminal):
@@ -352,6 +352,7 @@ def test_a_session_warns_once_about_an_old_quote(terminal):
     answer = json_answer("trade_session_context", symbol=SYMBOL)
 
     assert [warning["code"] for warning in answer["quote"]["warnings"]] == ["data_delayed"]
+    assert answer["quote_quality"]["freshness_status"] == "delayed"
     assert "warnings" not in answer["quote_quality"]
     assert "warnings" not in answer
 
