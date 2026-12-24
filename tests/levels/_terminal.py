@@ -147,7 +147,7 @@ class Terminal:
         for tool in ("pivot", "volume_profile"):
             monkeypatch.setattr(f"mtdata.core.{tool}.ensure_mt5_connection_or_raise", lambda: None)
         monkeypatch.setattr(mt5, "_MT5_READ_MIN_SPACING", 0.0)
-        mt5_config.client_tz_name = "UTC"
+        mt5_config.client_tz_name = mt5_config.server_tz_name = "UTC"
         mt5.clear_symbol_info_cache()
         mt5.clear_mt5_timestamp_mode_cache()
         return self

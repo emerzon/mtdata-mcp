@@ -170,7 +170,6 @@ def test_both_cutoff_names_are_refused():
 
 
 def test_daily_period_names_the_broker_trading_day(terminal):
-    mt5_config.server_tz_name = "UTC"
     result = _pivots()
     assert result["period"]["broker_trading_day"] == result["period"]["start"][:10]
     assert result["period"]["broker_timezone"] == "UTC"
@@ -245,10 +244,9 @@ def test_failed_history_says_what_to_do(terminal, monkeypatch, failure, code):
 def test_date_as_cutoff_is_the_day_of_the_broker(terminal):
     """Without the broker's time zone, a date could mean the wrong day, so the loader refuses it."""
     date = pd.Timestamp(terminal.timeframe("D1")["time"].iloc[-5], unit="s").date().isoformat()
-    refused = _pivots(end=date)
-    assert "MT5_SERVER_TZ" in refused["error"]
-    mt5_config.server_tz_name = "UTC"
     assert _prices(_pivots(end=date))["PP"] == _classic_pp(terminal.timeframe("D1").iloc[-5])
+    mt5_config.server_tz_name = None
+    assert "MT5_SERVER_TZ" in _pivots(end=date)["error"]
 
 
 def test_unknown_symbol_is_refused(terminal, mt5_module):
