@@ -51,6 +51,17 @@ def test_the_delay_is_stated_once(ask, new_york, name):
         assert not {"data_delayed", "price_source", "contract_identity_status", "series_basis"} & row.keys()
 
 
+@pytest.mark.parametrize(("view", "stated"), [("performance", True), ("financial", False), ("ownership", False)])
+def test_a_screen_without_prices_says_nothing_about_their_age(site, new_york, view, stated):
+    new_york("2026-12-22 18:00")
+    site.pages["/screener.ashx"] = screener([{"Ticker": "A", "Price": "1.00", "Perf Week": "2%", "ROE": "9%", "Inst Own": "5%"}])
+    result = screener_tool.__wrapped__(view=view)
+    assert result["count"] == 1
+    assert ("market_state" in result) is ("warnings" in result) is stated
+    # All columns are there in full detail, so the price is as well.
+    assert "market_state" in screener_tool.__wrapped__(view=view, detail="full")
+
+
 @pytest.mark.parametrize("name", ANSWERS)
 def test_full_detail_explains_that_no_time_is_known(ask, new_york, name):
     new_york("2026-12-22 11:00")

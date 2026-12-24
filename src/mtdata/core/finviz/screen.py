@@ -580,10 +580,11 @@ def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[
         out, returned=len(rows), limit=result["limit"], page=result["page"], total=result["total"]
     )
     out["detail"] = detail_mode
-    if rows:
-        _add_finviz_price_age(out, us_shares=True)
     units = _finviz_units_of_rows(rows)
     shown = {key for row in rows for key, value in row.items() if value is not None}
+    # Margins and ownership do not hang on the age of a price.
+    if shown & {"price", "performance_week"}:
+        _add_finviz_price_age(out, us_shares=True)
     if "price" in shown:
         out["price_currency"] = _FINVIZ_USD_PRICE_CURRENCY
     for key, unit in _SCREEN_UNITS.items():
