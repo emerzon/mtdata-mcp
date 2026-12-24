@@ -21,6 +21,7 @@ from ...utils.time import (
     format_epoch_utc,
     next_timeframe_bar_close_epoch,
 )
+from ...utils.utils import _ask_dateparser
 
 ExpirationValue = Union[int, float, str, datetime]
 _SIMPLE_RELATIVE_PATTERN = re.compile(r"^(?:in\s+)?(\d+(?:\.\d+)?)\s*([a-zA-Z]+)$", re.IGNORECASE)
@@ -354,11 +355,9 @@ def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
         return now, False
     with suppress(ValueError):
         return datetime.fromisoformat(text), len(text) > 10
-    from dateparser.date import DateDataParser
-
-    found = DateDataParser(settings={
-        "PREFER_DATES_FROM": "future", "RELATIVE_BASE": now, "RETURN_TIME_AS_PERIOD": True,
-    }).get_date_data(text)
+    found = _ask_dateparser(
+        text, now, PREFER_DATES_FROM="future", PREFER_DAY_OF_MONTH="last", RETURN_TIME_AS_PERIOD=True,
+    )
     # "now" is no day, although dateparser calls it one.
     return found.date_obj, found.period == "time" or found.date_obj == now or bool(_CLOCK_UNIT.search(text))
 

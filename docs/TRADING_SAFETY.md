@@ -240,11 +240,14 @@ set `--deviation` for such a symbol.
 Without `--expiration`, or with `GTC` ("good till cancelled"), an order waits until it
 is filled or cancelled. `DAY` ends it with the trading day. You can also give a
 duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock of
-`CLIENT_TZ`, UTC epoch seconds, or a date, which means the end of that day. mtdata
-refuses times in the past and expirations that the broker does not allow for the
-symbol, and then names those that it allows. A broker that takes only orders for the
-day gets them without `--expiration`, too, and the answer says so. Some brokers end
-orders only with a date. The day then ends on the broker's clock, not on yours:
+`CLIENT_TZ`, UTC epoch seconds, or a date or month, which means its end. As in
+[all commands](CLI.md#date-inputs), slashes put the month first and dots the day:
+`05.01.2027` is 5 January.
+
+mtdata refuses times in the past and expirations that the broker does not allow for
+the symbol, and then names those that it allows. A broker that takes only orders for
+the day gets them without `--expiration`, too, and the answer says so. Some brokers
+end orders only with a date. The day then ends on the broker's clock, not on yours:
 `expiration_resolved_utc` shows when.
 
 ### Accounts with one position per symbol

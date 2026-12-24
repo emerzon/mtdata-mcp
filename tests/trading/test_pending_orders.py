@@ -78,6 +78,8 @@ def test_an_old_quote_is_only_a_warning(monkeypatch):
     ("1 hour 30 minutes", "2026-12-22 15:30:00"), ("2026-12-23 09:00", "2026-12-23 14:00:00"),
     ("2026-12-23T09:00:00Z", "2026-12-23 09:00:00"), ("18:00 UTC", "2026-12-22 18:00:00"), (1798459200, "2026-12-28 12:00:00"),
     *((text, "2027-01-01 04:59:59") for text in ("2026-12-31", "12/31/2026", "31.12.2026", "Dec 31 2026", "2026/12/31")),
+    *((text, "2027-01-06 04:59:59") for text in ("05.01.2027", "5.1.2027", "01/05/2027", "2027.01.05", "5 Jan 2027")),
+    ("05.01.2027 18:00", "2027-01-05 23:00:00"), ("January 2027", "2027-02-01 04:59:59"),
     ("friday", "2026-12-26 04:59:59"), ("tomorrow", "2026-12-24 04:59:59"), ("tomorrow 17:00", "2026-12-23 22:00:00"),
     ("eod", "2026-12-23 04:59:59"), ("end of day", "2026-12-23 04:59:59"),
 ])
@@ -94,7 +96,7 @@ def test_a_date_lasts_until_its_end_in_every_spelling(broker, monkeypatch, expir
     assert "requested_expiration" not in answer
 
 
-@pytest.mark.parametrize("expiration", ["2020-01-01", "gibberish", "-5", "nan", 0, "now"])
+@pytest.mark.parametrize("expiration", ["2020-01-01", "2027-13-01", "gibberish", "-5", "nan", 0, "now"])
 def test_an_expiration_that_makes_no_sense_never_becomes_an_order_without_one(broker, expiration):
     for answer in (preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)):
         assert answer["error_code"] == "invalid_pending_expiration"

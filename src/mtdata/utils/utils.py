@@ -271,8 +271,9 @@ def _ask_dateparser(text: str, now: datetime, **settings: Any) -> DateData:
             return DateData()  # It would take 2026-13-01 for 13 January.
     if re.match(r"\d{1,2}\.\d{1,2}\.\d", text):
         settings["DATE_ORDER"] = "DMY"  # Whoever writes dots puts the day first.
-    settings |= {"PREFER_DAY_OF_MONTH": "first", "RELATIVE_BASE": now}
-    return DateDataParser(settings=settings).get_date_data(text)
+    return DateDataParser(
+        settings={"PREFER_DAY_OF_MONTH": "first", "RELATIVE_BASE": now} | settings
+    ).get_date_data(text)
 
 
 def _resolve_iana_timezone_datetime(
