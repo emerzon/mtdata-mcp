@@ -7,6 +7,7 @@ import argparse
 import codecs
 import json
 import logging
+import re
 import shlex
 import sys
 import textwrap
@@ -43,6 +44,7 @@ from ...shared.feature_flags import (
 from ...shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
 from ...utils.coercion import parse_bool_like
 from ...utils.security import redact_url_credentials
+from .._mcp_server import advice_on_name
 from .._mcp_tools import get_tool_functions, shape_public_tool_output
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
@@ -87,6 +89,8 @@ from .runtime.commands import missing_argument_guidance
 logger = logging.getLogger(__name__)
 
 
+# A number in the place of the symbol is probably a ticket here. Some brokers have symbols like that, too.
+_WITH_TICKET = frozenset({"trade_close", "trade_get_open", "trade_get_pending", "trade_history"})
 # Warnings for the developers of a library, not for its users.
 _FOR_DEVELOPERS = (DeprecationWarning, PendingDeprecationWarning, FutureWarning, ImportWarning, ResourceWarning)
 
@@ -127,6 +131,9 @@ def _invoke_cli_tool_function(
         result = normalize_error_payload(
             result, default_code="tool_error", request_id=request_id, operation=cmd_name
         )
+        symbol = str(getattr(kwargs.get("request"), "symbol", None) or "")
+        if result.get("error_code") == "symbol_not_found" and symbol.isdigit() and cmd_name in _WITH_TICKET:
+            result["remediation"] = f"If {symbol} is a ticket, write --ticket {symbol}."
     return result
 
 
@@ -298,193 +305,92 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
     ),
 }
 
-def _option_tokens_from_text(text: str) -> List[str]:
-    tokens: List[str] = []
-    for token in str(text or "").split():
-        if token.startswith("--"):
-            tokens.append(token.split("=", 1)[0])
-    return tokens
 
-
-def _unrecognized_option_flags(message: str) -> List[str]:
-    text = str(message or "")
-    marker = "unrecognized arguments:"
-    idx = text.lower().find(marker)
-    if idx < 0:
-        return []
-    return _option_tokens_from_text(text[idx + len(marker) :])
-
-
-_GLOBAL_CLI_OPTION_FLAGS = frozenset(
-    {
-        "--json",
-        "--toon",
-        "--yaml",
-        "--verbose",
-        "--quiet",
-        "--detail",
-        "--output-fields",
-        "--precision",
-        "--help",
-        "-h",
-        "--version",
-        "-V",
-        "--set",
-        "--format",
-        "--timeframe",
-    }
-)
-
-
-def _parser_known_option_flags(parser: argparse.ArgumentParser) -> set[str]:
-    return {
-        str(flag)
-        for flag in parser._option_string_actions
-        if str(flag) not in {"-h", "--help"}
-    }
-
-
-def _unrecognized_argv_flags(
-    parser: argparse.ArgumentParser,
-    argv: Sequence[str],
-) -> List[str]:
-    known = _parser_known_option_flags(parser)
-    if not known:
-        return []
-    known |= set(_GLOBAL_CLI_OPTION_FLAGS)
-    flags: List[str] = []
-    for token in argv:
-        text = str(token)
-        if not text.startswith("--"):
-            continue
-        flag = text.split("=", 1)[0]
-        if flag not in known and flag not in flags:
-            flags.append(flag)
-    return flags
-
-
-def _cli_parse_error_remediation(
-    *,
-    operation: str,
-    message: str,
-    missing_arguments: List[str],
-    missing_required: bool,
-    help_program: str,
-    argv: List[str],
-) -> str:
-    flags = _unrecognized_option_flags(message)
-    if missing_required and not flags:
-        flags = _option_tokens_from_text(" ".join(argv))
-    for flag in flags:
-        hint = _CLI_NEAR_MISS_REMEDIATIONS.get((operation, flag))
-        if hint:
-            return hint
-    if missing_required:
-        hint, _example = missing_argument_guidance(operation, missing_arguments)
-        if hint:
-            return hint
-        if missing_arguments:
-            return "Provide: " + ", ".join(missing_arguments) + "."
-    return f"Run '{help_program} --help' to inspect valid arguments."
+def _as_parameter(option: str) -> str:
+    return option.lstrip("-").replace("-", "_")
 
 
 class _CLIArgumentParser(argparse.ArgumentParser):
     """Emit parse failures in the selected CLI transport format."""
 
     def error(self, message: str) -> None:
-        message_text = str(message)
-        missing_required = message_text.lower().startswith(
-            "the following arguments are required:"
-        )
-        missing_arguments: List[str] = []
-        if missing_required:
-            missing_text = message_text.split(":", 1)[1]
-            missing_arguments = [
-                item.split("/", 1)[0].strip().lstrip("-").replace("-", "_")
-                for item in missing_text.split(",")
-                if item.strip().lstrip("-")
-            ]
-            if missing_arguments:
-                message_text = (
-                    "Missing required argument(s): "
-                    + ", ".join(missing_arguments)
-                    + "."
-                )
         words = split_global_options(sys.argv[1:])[1]
-        operation = words[0].replace("-", "_") if words and not words[0].startswith("-") else "cli"
-        market_depth_disabled = (
-            operation == "market_depth_fetch"
-            and not feature_enabled(MARKET_DEPTH_FETCH_FEATURE)
-        )
-        if market_depth_disabled:
-            message_text = (
-                "market_depth_fetch is disabled; set "
-                f"{MARKET_DEPTH_FETCH_ENV}=1 before starting the CLI. "
-                "The broker must also provide Level 2/DOM data."
+        command = words[0].replace("-", "_") if words and not words[0].startswith("-") else "cli"
+        program = display_program_name(sys.argv[0]) + ("" if command == "cli" else f" {command}")
+        if command == "market_depth_fetch" and not feature_enabled(MARKET_DEPTH_FETCH_FEATURE):
+            report(
+                build_error_payload(
+                    f"market_depth_fetch is disabled; set {MARKET_DEPTH_FETCH_ENV}=1 before starting the CLI. "
+                    "The broker must also provide Level 2/DOM data.",
+                    code="feature_disabled",
+                    operation=command,
+                    remediation=(
+                        f'PowerShell: $env:{MARKET_DEPTH_FETCH_ENV}="1"; bash: export {MARKET_DEPTH_FETCH_ENV}=1. '
+                        "Then restart the CLI; the broker must provide Level 2/DOM data."
+                    ),
+                    details={
+                        "feature": MARKET_DEPTH_FETCH_FEATURE,
+                        "enable_env": MARKET_DEPTH_FETCH_ENV,
+                        "broker_prerequisite": "Level 2/DOM market data",
+                    },
+                ),
+                sys.argv[1:],
             )
-        help_program = display_program_name(sys.argv[0]) + ("" if operation == "cli" else f" {operation}")
-        missing_example = None
-        unrecognized_arguments = (
-            _unrecognized_argv_flags(self, sys.argv[1:])
-            if missing_required
-            else _unrecognized_option_flags(message_text)
-        )
-        if missing_required and unrecognized_arguments:
-            message_text = (
-                message_text.rstrip(".")
-                + ". Unrecognized argument(s): "
-                + ", ".join(unrecognized_arguments)
-                + "."
-            )
-        if missing_required and missing_arguments:
-            _remediation, missing_example = missing_argument_guidance(
-                operation,
-                missing_arguments,
-            )
-        details: Optional[Dict[str, Any]] = None
-        if missing_required and (missing_arguments or unrecognized_arguments):
-            details = {}
-            if missing_arguments:
-                details["missing_arguments"] = missing_arguments
-            if unrecognized_arguments:
-                details["unrecognized_arguments"] = unrecognized_arguments
-        payload = build_error_payload(
-            message_text,
-            code=(
-                "feature_disabled"
-                if market_depth_disabled
-                else "cli_missing_required"
-                if missing_required
-                else "cli_invalid_arguments"
+            self.exit(2)
+
+        _start, needs, names = message.partition("the following arguments are required: ")
+        missing = [name.split("/")[0].lstrip("-").replace("-", "_") for name in names.split(", ") if name]
+        unknown = []
+        if needs or message.startswith("unrecognized arguments:"):
+            options = [word.partition("=")[0] for word in words if word.startswith("--")]
+            unknown = [option for option in dict.fromkeys(options) if option not in self._option_string_actions]
+        example = None
+        if needs:
+            message = f"Missing required argument(s): {', '.join(missing)}."
+            if unknown:
+                message += f" Unrecognized argument(s): {', '.join(unknown)}."
+            example = missing_argument_guidance(command, missing)[1]
+        report(
+            build_error_payload(
+                message,
+                code="cli_missing_required" if needs else "cli_invalid_arguments",
+                operation=command,
+                remediation=self._advice(command, words[1:], missing, unknown)
+                or f"Run '{program} --help' to inspect valid arguments.",
+                example=example,
+                details={
+                    key: value
+                    for key, value in {"missing_arguments": missing, "unrecognized_arguments": unknown}.items()
+                    if needs and value
+                },
             ),
-            operation=operation,
-            remediation=(
-                (
-                    f'PowerShell: $env:{MARKET_DEPTH_FETCH_ENV}="1"; '
-                    f"bash: export {MARKET_DEPTH_FETCH_ENV}=1. Then restart "
-                    "the CLI; the broker must provide Level 2/DOM data."
-                )
-                if market_depth_disabled
-                else _cli_parse_error_remediation(
-                    operation=operation,
-                    message=message,
-                    missing_arguments=missing_arguments,
-                    missing_required=missing_required,
-                    help_program=help_program,
-                    argv=sys.argv[1:],
-                )
-            ),
-            example=missing_example,
-            details=details,
+            sys.argv[1:],
         )
-        if market_depth_disabled:
-            payload["details"] = {
-                "feature": MARKET_DEPTH_FETCH_FEATURE,
-                "enable_env": MARKET_DEPTH_FETCH_ENV,
-                "broker_prerequisite": "Level 2/DOM market data",
-            }
-        report(payload, sys.argv[1:])
         self.exit(2)
+
+    def _advice(self, command: str, words: List[str], missing: List[str], unknown: List[str]) -> Optional[str]:
+        """What to write instead, if there is a good guess."""
+        for option in unknown:
+            if hint := _CLI_NEAR_MISS_REMEDIATIONS.get((command, option)):
+                return hint
+        if "ticket" in missing and words and words[0].isdigit():
+            return f"Write --ticket {words[0]}."
+        known = {
+            _as_parameter(name)
+            for action in self._actions if action.help != argparse.SUPPRESS
+            for name in action.option_strings
+        }
+
+        def in_options(text: str) -> str:
+            return re.sub(r"\w+", lambda word: f"--{word[0].replace('_', '-')}" if word[0] in known else word[0], text)
+
+        advice = [(option, advice_on_name(_as_parameter(option), known, None)) for option in unknown]
+        if any(text for _option, text in advice):
+            texts = [f"{option}: {in_options(text)}" for option, text in advice if text]
+            return " ".join(text if text.endswith(("?", ".")) else f"{text}." for text in texts)
+        if missing:
+            return missing_argument_guidance(command, missing)[0] or f"Provide: {', '.join(missing)}."
+        return None
 
 
 def discover_tools(module_names: Optional[Tuple[str, ...]] = None) -> Dict[str, ToolInfo]:

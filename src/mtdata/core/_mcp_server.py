@@ -101,12 +101,12 @@ def checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[
 
 
 def _unknown_names(unknown: Collection[str], known: Collection[str], model: Optional[type[BaseModel]]) -> str:
-    advice = {name: _advice(name, known, model) for name in unknown}
+    advice = {name: advice_on_name(name, known, model) for name in unknown}
     named = ", ".join(f"{name} ({text})" if text else name for name, text in advice.items())
     return f"Unknown argument{'s' if len(advice) > 1 else ''}: {named}."
 
 
-def _advice(name: str, known: Collection[str], model: Optional[type[BaseModel]]) -> str:
+def advice_on_name(name: str, known: Collection[str], model: Optional[type[BaseModel]]) -> str:
     """What to write instead of a name that the tool does not have, if there is a good guess."""
     if model is not None:
         try:

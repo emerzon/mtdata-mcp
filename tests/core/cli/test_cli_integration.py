@@ -104,7 +104,7 @@ class TestMain:
         parser.add_argument("name")
 
         with (
-            patch("sys.argv", ["cli.py", "indicators_describe", "--json"]),
+            patch("sys.argv", ["cli.py", "--json", "indicators_describe"]),
             pytest.raises(SystemExit) as exc_info,
         ):
             parser.parse_args([])
