@@ -28,6 +28,12 @@ def test_a_companys_page_counts_as_a_whole_with_the_rows_that_name_it_first(feed
     }  # fmt: skip
 
 
+def test_a_fresh_headline_about_the_company_is_not_pushed_aside_by_many_older_ones(feed):
+    old = [headline(f"Why war and tariffs matter for Apple, part {n}", 60 * 24 * 2 + n) for n in range(30)]
+    feed.companies["AAPL"] = [*old, headline("Apple files a product update", 5)]
+    assert titles(feed.news("AAPL.NAS", limit=1), "related_news") == ["Apple files a product update"]
+
+
 def test_a_shock_on_the_companys_page_does_not_push_its_own_news_aside(feed):
     feed.companies["AAPL"] = [headline("Stocks plunge as Israel strikes Iran", 1), headline("Apple opens a store", 90)]
     assert titles(feed.news("AAPL.NAS", limit=1), "related_news") == ["Apple opens a store"]
