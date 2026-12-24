@@ -9,15 +9,15 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2050 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2052 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Time-series diagnostics tools |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 1160 | Pattern detection tools |
+| `patterns.py` | 1161 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
-| `temporal.py` | 1914 | Temporal/seasonal analysis tools |
+| `temporal.py` | 1915 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
@@ -25,7 +25,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `asset_performance.py` | — | Delayed cross-asset performance context |
 | `finviz/` | — | Internal Finviz adapters (not MCP-catalogued): news, calendar, screen, fundamentals, insider, markets |
 | `indicators.py` | 988 | Indicator computation tools |
-| `market_depth.py` | 1172 | Market depth tools |
+| `market_depth.py` | 1108 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
@@ -43,16 +43,16 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Purpose |
 |------|-------|---------|
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
-| `trading/orders.py` | 2069 | Order placement/modification |
-| `trading/execution.py` | 2603 | Execution logic |
-| `trading/positions.py` | 1729 | Position queries |
+| `trading/orders.py` | 2070 | Order placement/modification |
+| `trading/execution.py` | 2604 | Execution logic |
+| `trading/positions.py` | 1728 | Position queries |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 1430 | Input validation |
-| `trading/gateway.py` | 149 | MT5 trade API wrapper |
+| `trading/gateway.py` | 150 | MT5 trade API wrapper |
 | `trading/account.py` | 1405 | Account info queries |
 | `trading/common.py` | 354 | Shared trading types |
 | `trading/comments.py` | 298 | Order comment encoding |
-| `trading/time.py` | 581 | Trading time helpers |
+| `trading/time.py` | 532 | Trading time helpers |
 | `trading/requests.py` | 959 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |

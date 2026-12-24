@@ -65,13 +65,13 @@ Large modules use subdirectories for organization:
 
 ## CONFTEST FIXTURES
 
-`conftest.py` (245 lines) handles critical test infrastructure:
+`conftest.py` (279 lines) handles critical test infrastructure:
 
 - **`sys.modules` stubbing**: Injects `MagicMock` for `MetaTrader5` into `sys.modules` at import time so tests run without a real MT5 terminal.
 - **`mt5_module` fixture**: Per-test MT5 stub with automatic cleanup.
 - **No data providers**: A request to Finviz, Yahoo or Tradier raises. Tests of the Finviz tools use the `site` fixture of `tests/services/finviz/`, whose stand-in site serves small pages below the library. Tests of the options tools use the `market` fixture of `tests/options/`.
 - **`_mt5_stub`**: A test file that needs its own stand-in for MT5 gives it this name at module level, and every test of the file starts with it. Never assign `sys.modules["MetaTrader5"]` while a file is imported: that changes the results of all other tests in the same run.
-- **`pytest_runtest_setup/teardown` hooks**: Install the stand-in, and clear scipy's `_issubclass_fast` LRU cache between tests to prevent pollution from fake `torch` module injection.
+- **`pytest_runtest_setup/teardown` hooks**: Install the stand-in, take away what earlier tests left on the MT5 adapter, and clear scipy's `_issubclass_fast` LRU cache between tests to prevent pollution from fake `torch` module injection.
 - **Private files**: Points the settings for the order keys, forecast jobs, stored models, caches and the shared lock at a temporary folder, so that tests never open the files of a real installation.
 - **Path setup**: Adds `src/` and project root to `sys.path`.
 
