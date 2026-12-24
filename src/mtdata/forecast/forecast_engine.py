@@ -901,6 +901,11 @@ def _find_stored_model(spec: TrainingSpec, model_id: Optional[str]) -> "TrainedM
     except OSError as exc:
         raise _ModelUnusable(f"The model store cannot be read: {exc.strerror or type(exc).__name__}.") from exc
     if handle is not None and not model_store.has_expired(handle):
+        if handle.params_hash != spec.params_hash:
+            # Models of older versions have another identity, too, and then no change of the settings helps.
+            problem = ForecastRegistry.get(spec.method).artifact_problem(model_store.model_path(handle))
+            if problem:
+                raise _ModelUnusable(problem)
         return handle
     wanted = f"stored model '{model_id}'" if model_id else (
         f"stored model of {spec.method} for {spec.data_scope} with these settings"

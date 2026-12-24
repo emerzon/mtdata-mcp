@@ -515,7 +515,7 @@ def _mark_terminal_task_failure(payload: Dict[str, Any], task: Any) -> None:
         payload.update(
             {
                 "success": False,
-                "error_code": "forecast_training_failed",
+                "error_code": payload.get("error_code", "forecast_training_failed"),
                 "error": task.error or "Forecast training failed.",
             }
         )

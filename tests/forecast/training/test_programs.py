@@ -77,7 +77,7 @@ def test_job_of_a_killed_program_is_lost_and_makes_room(program, manager, tools)
     process.kill()
     process.wait()
     answer = tools.wait(task_id=task)
-    assert answer["status"] == "failed"
+    assert (answer["status"], answer["error_code"]) == ("failed", "forecast_task_orphaned")
     assert answer["error"] == "The program that ran this training has ended."
     assert "stays open" in answer["remediation"]
     assert _wait_until(lambda: not psutil.pid_exists(worker))

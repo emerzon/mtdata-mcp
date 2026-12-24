@@ -179,7 +179,7 @@ class TestTrainPredictLifecycle(unittest.TestCase):
             patch.object(pickle, "loads") as pickle_loads,
             self.assertRaisesRegex(
                 ArtifactCompatibilityError,
-                "old file format",
+                "older version of mtdata",
             ),
         ):
             method.deserialize_artifact(legacy)

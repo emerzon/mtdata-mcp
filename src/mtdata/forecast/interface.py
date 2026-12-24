@@ -12,7 +12,9 @@ import numpy as np
 import pandas as pd
 
 _ARTIFACT_ENVELOPE_MAGIC = b"MTDATA-ARTIFACT\x00"
-_ARTIFACT_FORMAT_VERSION = 2
+# Raise it when older models cannot be used any more, also if only the way changed in which they are identified.
+_ARTIFACT_FORMAT_VERSION = 3
+_OLDER_MODEL = "The stored model was made by an older version of mtdata. Train it again."
 _ARTIFACT_HEADER_LIMIT = 64 * 1024
 _ARTIFACT_DEPENDENCY_DISTRIBUTIONS = {
     "lightgbm": "lightgbm",
@@ -93,7 +95,7 @@ def _artifact_runtime_header(artifact: Any) -> Dict[str, Any]:
 def _validate_artifact_runtime_header(header: Dict[str, Any]) -> None:
     dependencies = header.get("dependencies")
     if header.get("format_version") != _ARTIFACT_FORMAT_VERSION or not isinstance(dependencies, dict):
-        raise ArtifactCompatibilityError("The stored model has an old file format. Train it again.")
+        raise ArtifactCompatibilityError(_OLDER_MODEL)
     trained_with = {
         "python": header.get("python"), _APPLICATION_DISTRIBUTION: header.get("application"), **dependencies,
     }
@@ -129,7 +131,7 @@ def _check_artifact_envelope(data: bytes) -> int:
     """
     start = len(_ARTIFACT_ENVELOPE_MAGIC) + 4
     if not data.startswith(_ARTIFACT_ENVELOPE_MAGIC) or len(data) < start:
-        raise ArtifactCompatibilityError("The stored model has an old file format. Train it again.")
+        raise ArtifactCompatibilityError(_OLDER_MODEL)
     end = start + struct.unpack(">I", data[start - 4:start])[0]
     try:
         header = json.loads(data[start:end].decode("utf-8"))

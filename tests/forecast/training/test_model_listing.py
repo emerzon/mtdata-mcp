@@ -5,6 +5,7 @@ import pytest
 
 from mtdata.core import forecast_tasks
 from mtdata.forecast import interface
+from mtdata.forecast.interface import ForecastMethod
 from tests.forecast.training._made_up import HOUR
 
 pytestmark = pytest.mark.usefixtures("quick_training")
@@ -69,6 +70,17 @@ def test_model_that_cannot_be_loaded_is_marked(tools, train, monkeypatch):
     (row,) = tools.models()
     assert "trained with other versions: mtdata-mcp" in row["problem"]
     assert "usable_until" not in row
+
+
+def test_model_of_the_former_version_is_marked_because_it_fits_no_request(tools, train):
+    with pytest.MonkeyPatch.context() as former:
+        former.setattr(interface, "_ARTIFACT_FORMAT_VERSION", 2)
+        former.setattr(ForecastMethod, "hash_fingerprint", staticmethod(lambda fingerprint: "former"))
+        model_id = train()
+    problem = "The stored model was made by an older version of mtdata. Train it again."
+    assert tools.models()[0]["problem"] == problem
+    refused = tools.generate(method="made_up", model_id=model_id)
+    assert (refused["error"], refused["error_code"]) == (problem, "forecast_model_unusable")
 
 
 def test_damaged_file_and_unknown_method_are_marked(tools, train, store):
