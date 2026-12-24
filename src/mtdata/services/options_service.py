@@ -318,11 +318,12 @@ def _chain_answer(
     contracts: Iterable[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Bring all contracts of one expiration into the same form, whoever sent them."""
-    contracts = [
-        contract for contract in contracts
+    contracts = list({  # A contract that is sent twice counts once.
+        (contract["root"] or str(contract["contract"]), contract["side"], _positive(contract["strike"])): contract
+        for contract in contracts
         if _positive(contract["strike"]) and contract["side"] in ("call", "put")
         and _matches_expiration(contract["expiration"], expiration)
-    ]
+    }.values())
     if not contracts:
         raise OptionsError(
             provider, "options_data_not_found",

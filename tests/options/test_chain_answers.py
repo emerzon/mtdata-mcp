@@ -187,6 +187,17 @@ def test_impossible_contracts_and_those_of_another_expiration_are_left_out(marke
 
 
 @pytest.mark.parametrize("provider", ["yahoo", "tradier"])
+def test_a_contract_that_is_sent_twice_is_shown_once(market, provider):
+    market.use(provider, "key")
+    # The others are contracts of their own, also if mtdata does not know the form of the code.
+    roots = ("AAPL", "AAPL", "AAPL1", "1AAPL", "2AAPL")
+    market.chains["2026-12-18"] = [contract("call", 230.0, root=root) for root in roots]
+
+    assert {row["contract"].removesuffix("261218C00230000") for row in _chain()["options"]} == set(roots)
+    assert len(_chain()["options"]) == 4
+
+
+@pytest.mark.parametrize("provider", ["yahoo", "tradier"])
 def test_an_empty_chain_is_a_failure(market, provider):
     market.use(provider, "key")
     market.chains["2026-12-18"] = []
