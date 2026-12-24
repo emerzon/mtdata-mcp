@@ -300,8 +300,6 @@ def test_tools_catalog_standard_detail_includes_parameter_summaries():
     assert "parameters" not in compact_market_scan
     assert standard_market_scan["parameters"]["timeframe"] == "optional"
     assert "module" not in standard_market_scan
-    assert full["schema_version"] == "1.0"
-    assert compact["parameter_schema"]["available_in_detail"] == "full"
     assert full_market_scan["schema_version"] == "1.0"
     assert full_market_scan["parameters"]["timeframe"]["required"] is False
     assert full_market_scan["parameters"]["timeframe"]["type"] == "string"

@@ -328,31 +328,15 @@ def registered_tool_catalog_entry(name: str, *, detail: str = "compact") -> Opti
 
 
 def registered_tool_catalog(*, detail: str = "compact") -> Dict[str, Any]:
-    """Return a generated catalog of registered mtdata tools."""
+    """Return the rows of all registered tools."""
     detail_mode = _normalize_catalog_detail(detail)
-    tools = []
-    categories: Dict[str, List[str]] = {}
-    for name in sorted(_TOOL_METADATA_REGISTRY):
-        if not _is_public_tool_name(name):
-            continue
-        entry = _TOOL_METADATA_REGISTRY[name]
-        func = entry.function
-        if func is _REGISTRY_UNSET:
-            continue
-        row = _build_registered_catalog_row(name, func, detail_mode=detail_mode)
-        categories.setdefault(str(row.get("category") or "other"), []).append(name)
-        tools.append(row)
     return {
-        "success": True,
-        "schema_version": _TOOL_CATALOG_SCHEMA_VERSION,
-        "parameter_schema": {
-            "available_in_detail": "full",
-            "format": "JSON Schema Draft 2020-12",
-        },
         "detail": detail_mode,
-        "count": len(tools),
-        "categories": categories,
-        "tools": tools,
+        "tools": [
+            _build_registered_catalog_row(name, entry.function, detail_mode=detail_mode)
+            for name, entry in sorted(_TOOL_METADATA_REGISTRY.items())
+            if _is_public_tool_name(name) and entry.function is not _REGISTRY_UNSET
+        ],
     }
 
 
