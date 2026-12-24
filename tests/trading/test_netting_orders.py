@@ -87,6 +87,22 @@ def test_a_position_that_turns_round_needs_levels_of_its_own(broker):
     assert broker.book == [("SELL", 0.3, 1.105, 1.09)] and len(broker.sent) == 1
 
 
+@pytest.mark.parametrize("volume, level", [(8, 303.0), (10, 181.8), (14.5, None)])
+def test_the_margin_of_the_old_position_counts_for_the_new_one(monkeypatch, volume, level):
+    """5 lots long into 5 lots short was refused, and 3 lots short were called a danger for the account."""
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.open(BUY, 5.0, sl=1.09)
+    order = {"order_type": "SELL", "volume": volume, "stop_loss": 1.101, "take_profit": 1.09}
+    shown, answer = preview(**order), place(**order)
+    assert shown["preview_ok"] is answer["success"] is (level is not None), answer
+    if level:
+        assert shown["margin_level_after_pct"] == round(broker.account_info().margin_level, 1) == level
+        assert not any(code.startswith("margin_") for code in codes(shown))
+    else:
+        assert "only 10,000.00 is free once the old position is closed" in answer["error"]
+        assert answer["remediation"] == "The free margin covers 14.09 lots."
+
+
 def test_a_position_can_turn_round_without_a_stop_if_that_is_wanted(broker):
     answer = place(order_type="SELL", volume=0.8, require_stop_loss=False)
     assert answer["success"] is True and "no_stop_loss" in codes(answer)

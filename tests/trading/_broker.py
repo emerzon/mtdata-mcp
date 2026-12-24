@@ -244,8 +244,11 @@ class Broker(Terminal):
             if info.volume_limit and held + request["volume"] > info.volume_limit + 1e-9:
                 return self.TRADE_RETCODE_LIMIT_VOLUME
             tick = self.symbol_info_tick(info.name)
-            extra = max(0.0, request["volume"] - opposite)
-            if self.order_calc_margin(side, info.name, extra, tick.ask or info.price) > self.account_info().margin_free:
+            extra, price = max(0.0, request["volume"] - opposite), tick.ask or info.price
+            free = self.account_info().margin_free
+            if self.netting:  # An opposite position is closed first, which frees its margin.
+                free += self.order_calc_margin(side, info.name, opposite, price)
+            if self.order_calc_margin(side, info.name, extra, price) > free:
                 return self.TRADE_RETCODE_NO_MONEY
         if action == self.TRADE_ACTION_DEAL:
             if not info.filling_mode & {0: 1, 1: 2}.get(request["type_filling"], 0):

@@ -650,26 +650,32 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
     # What closes an opposite position, or covers one on a hedging account, usually needs no margin of its own.
     # MetaTrader's calculator ignores open positions.
     extra = max(0.0, plan.volume - opposite)
-    action = validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.side}", 0 if plan.side == "BUY" else 1)
-    margin = _margin(mt5, action, plan.symbol, extra, entry) if extra else 0.0
+    margin = _margin(mt5, plan.side, plan.symbol, extra, entry) if extra else 0.0
     if margin is None:
         plan.warn("margin_unknown", "MetaTrader does not say how much margin the order needs, so it may be too much.")
         return
+    # An order that turns a netting position round closes the old one first, which frees its margin.
+    freed = _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) if plan.netting and opposite else None
+    freed = freed or 0.0
     free = account_number(account, "margin_free")
     plan.shown.update(margin_required=round(margin, 2), margin_free=round_finite(free, 2) if free is not None else None)
-    if free is not None and margin > free:
+    if free is not None and margin > free + freed:
         fits = affordable_volume(
-            lambda lots: _margin(mt5, action, plan.symbol, lots, entry), extra, free_margin=free,
+            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), extra, free_margin=free + freed,
             step=validation._safe_float_attr(plan.info, "volume_step"), minimum=validation._safe_float_attr(plan.info, "volume_min"),
         )
+        then = " once the old position is closed" if freed else ""
         plan.refuse(
-            "margin_insufficient", f"The order needs {margin:,.2f} of margin, and only {free:,.2f} is free.",
+            "margin_insufficient", f"The order needs {margin:,.2f} of margin, and only {free + freed:,.2f} is free{then}.",
             f"The free margin covers {fits + opposite:g} lots." if fits else "Close or reduce positions, or add funds.",
-            margin_required=round(margin, 2), margin_free=round(free, 2),
+            margin_required=round(margin, 2), margin_free=round(free + freed, 2),
         )
         return
     used = account_number(account, "margin")
-    if used is None or not equity or used + margin <= 0:
+    if used is None or not equity:
+        return
+    used = max(0.0, used - freed)
+    if used + margin <= 0:
         return
     level = equity / (used + margin) * 100.0
     plan.shown["margin_level_after_pct"] = round(level, 1)
@@ -683,7 +689,8 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         ))
 
 
-def _margin(mt5: Any, action: int, symbol: str, volume: float, price: float) -> Optional[float]:
+def _margin(mt5: Any, side: str, symbol: str, volume: float, price: float) -> Optional[float]:
+    action = validation._safe_int_attr(mt5, f"ORDER_TYPE_{side}", 0 if side == "BUY" else 1)
     try:
         return validation.coerce_finite_float(mt5.order_calc_margin(action, symbol, volume, price))
     except Exception:
