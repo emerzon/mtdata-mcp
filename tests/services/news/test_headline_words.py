@@ -69,6 +69,7 @@ def test_few_related_headlines_are_lost(labelled):
         ("ETHUSDT", "ETH jumps after ETF rumor"),
         ("SOLUSDT", "SOL rallies on network activity"),
         ("BTCUSD", "Crypto market cap climbs as digital asset momentum returns"),
+        ("USDX", "Dollar softens before payrolls"),
     ],
 )
 def test_other_forms_of_a_name_count(symbol, title):
@@ -97,6 +98,8 @@ def test_other_forms_of_a_name_count(symbol, title):
         ("EURUSD", "Mexico inflation soars"),
         ("BTCUSD", "US Dollar Index trades firm above 100"),
         ("NAS100", "AI leaders rally after upbeat semiconductor outlook"),
+        # The dollar index is no index of shares.
+        ("USDX", "Wall Street ends mixed as retailers slip"),
     ],
 )
 def test_words_that_mean_something_else_do_not(symbol, title):

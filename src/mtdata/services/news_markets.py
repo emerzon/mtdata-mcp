@@ -15,6 +15,7 @@ from ..shared.symbol_catalog import _symbol_category
 from ..shared.symbols import (
     CRYPTO_SYMBOL_HINTS,
     FOREX_CURRENCY_CODES,
+    is_probably_crypto_symbol,
     is_probably_forex_symbol,
     non_us_venue_suffix,
     normalize_equity_provider_symbol,
@@ -223,15 +224,19 @@ def _find_asset(table: Mapping[str, Asset], name: str, description: str) -> Opti
 
 
 def _guess_by_name(name: str) -> Optional[str]:
-    """Tell the kind of a symbol that the broker does not describe. Its whole name has to fit: SOLUSD, but not SOLV."""
+    """Tell the kind of a symbol that the broker does not describe. Its whole name has to fit: SOLUSD, but not SOLV.
+
+    Only behind a currency there can be letters that a broker adds: XAUUSDm.
+    """
     if is_probably_forex_symbol(name[:6]):
         return "forex"
-    quote = rf"(?:{'|'.join(_QUOTE_CODES)})"
+    quote = rf"(?:(?:{'|'.join(_QUOTE_CODES)})[A-Z]{{0,3}})"
     for asset_class, table in (("index", INDICES), ("commodity", COMMODITIES)):
         starts = "|".join(re.escape(start) for asset in table.values() for start in asset.symbols)
         if re.fullmatch(rf"(?:{starts})\d*{quote}?", name):
             return asset_class
-    return "crypto" if name in COINS or re.fullmatch(r"[A-Z0-9]{2,10}USD[TC]?", name) else None
+    is_coin = name in COINS or is_probably_crypto_symbol(name) or re.fullmatch(r"[A-Z0-9]{2,10}USD[TC]?", name)
+    return "crypto" if is_coin else None
 
 
 def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
@@ -239,7 +244,8 @@ def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
     fields = ("path", "description", "currency_base", "currency_profit")
     hints = {key: value.strip() for key in fields if isinstance(value := getattr(info, key, None), str) and value.strip()}
     description, profit = hints.get("description", ""), hints.get("currency_profit", "").upper()
-    name = re.split(r"[^A-Z0-9/]", symbol.upper().lstrip("#."))[0].replace("/", "")
+    # Without what brokers put around a name: "US500" for .US500, [US500] or US500.cash.
+    name = next(iter(re.findall(r"[A-Z0-9/]+", symbol.upper())), "").replace("/", "")
     broker_says = SimpleNamespace(name=symbol, path=hints.get("path", ""), description=description)
     category = _symbol_category(broker_says) if hints else "other"
     asset_class = _ASSET_CLASSES.get(category) or _guess_by_name(name) or "equity"
@@ -272,7 +278,7 @@ def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
     context = InstrumentContext(symbol, asset_class, base, quote, names, market, description or None, hints)
     if asset_class in {"index", "bond"}:
         (code,) = context.currencies
-        stocks = _US_STOCKS if (asset_class, code) == ("index", "USD") else ()
+        stocks = _US_STOCKS if (asset_class, code) == ("index", "USD") and base != "DXY" else ()
         return replace(context, market_names=stocks + _economy_words(code))
     if asset_class == "commodity" and context.follows_us_economy:
         return replace(context, market_names=_currency_words("USD"))

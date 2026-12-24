@@ -24,6 +24,7 @@ def category(name, group, description=""):
         ("NAS100", "Indices\\Nasdaq", "US Tech 100", "indices"),
         ("HK50", "Stock Indices\\Asia", "Hong Kong 50", "indices"),
         ("NATGAS.F", "Commodities", "Natural Gas (near month)", "commodities"),
+        ("Coffee_H7", "Softs", "US Coffee C Future", "commodities"),
         ("XAUUSD", "Forex\\Metals", "Gold vs US Dollar", "commodities"),
         ("USDDKK", "Forex\\Exotics", "US Dollar vs Danish Krone", "forex"),
         ("SPY", "ETFs", "SPDR S&P 500 Trust", "etfs"),

@@ -341,7 +341,7 @@ _CATEGORY_WORDS = {
     "crypto": {"crypto", "cryptos", "cryptocurrency", "cryptocurrencies", "bitcoin", "ethereum"},
     "commodities": {
         "commodity", "commodities", "metal", "metals", "energy", "energies", "oil", "crude", "brent", "wti", "gas",
-        "gold", "silver", "copper", "platinum", "palladium",
+        "gold", "silver", "copper", "platinum", "palladium", "softs", "agriculture", "agricultural", "grains",
     },
     "forex": {"forex", "fx"},
 }  # fmt: skip
