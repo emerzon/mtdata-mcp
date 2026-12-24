@@ -8,6 +8,7 @@ from collections import namedtuple
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 from mcp.server.fastmcp import FastMCP
 
@@ -16,6 +17,7 @@ from mtdata.core import news as news_tool
 from mtdata.core.cli.api import _render_cli_result
 from mtdata.services.unified_news import NewsItem
 from tests.core._terminal import (
+    TICK_TYPE,
     Result,
     Terminal,
     connect,
@@ -111,6 +113,24 @@ def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeyp
     assert ",high" in rows["US CPI"]
     assert ",low" in rows["Import prices"]
     assert "https://example.org/a" in rows["Euro slips"]
+
+
+def test_zeros_that_explain_an_empty_result_are_shown(monkeypatch, terminal):
+    monkeypatch.setattr("mtdata.services.data_service.ticks.FETCH_RETRY_DELAY", 0.0)
+    for request in ("copy_ticks_from", "copy_ticks_range"):  # a broker that keeps no old quotes
+        monkeypatch.setattr(terminal, request, lambda *_args: np.array([], dtype=TICK_TYPE))
+
+    answer = json_answer("trade_execution_quality")
+
+    assert answer["sample"]["matched_fills"] == 0
+    assert answer["data_quality"]["benchmark"]["arrival_quote_coverage"] == 0
+
+
+def test_a_portfolio_names_its_symbols_only_if_some_are_missing():
+    answer = json_answer("portfolio_risk_decompose", lookback=300, simulations=500)
+
+    assert answer["summary"]["symbols"] == 2
+    assert "symbols_modeled" not in answer["data_quality"]
 
 
 def test_the_sentences_of_a_report_show_its_prices_exactly():

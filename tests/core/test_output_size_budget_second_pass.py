@@ -393,8 +393,8 @@ def test_compact_portfolio_risk_hoists_calibration_and_keeps_failures() -> None:
         },
         "data_quality": {
             "allow_partial": True,
-            "symbols_requested": 3,
-            "symbols_modeled": 2,
+            "symbols_requested": ["EURUSD", "GBPUSD", "USDJPY"],
+            "symbols_modeled": ["GBPUSD", "EURUSD"],
             "symbols_omitted": ["US30"],
             "history_failures": {"US30": "insufficient history"},
             "mark_omissions": [],

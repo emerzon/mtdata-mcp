@@ -1702,9 +1702,7 @@ def _compact_portfolio_quality(payload: MutableMapping[str, Any]) -> None:
     ):
         if not compact_quality.get(key):
             compact_quality.pop(key, None)
-    if compact_quality.get("symbols_requested") == compact_quality.get(
-        "symbols_modeled"
-    ):
+    if set(compact_quality.get("symbols_requested") or ()) == set(compact_quality.get("symbols_modeled") or ()):
         _drop_keys(compact_quality, {"symbols_modeled", "symbols_requested"})
     if compact_quality.get("allow_partial") is False:
         compact_quality.pop("allow_partial", None)
@@ -1995,11 +1993,9 @@ def _compact_execution_quality(payload: MutableMapping[str, Any]) -> None:
         if not truncated and total == matched == fills:
             payload.pop("sample", None)
         else:
-            compact_sample = {
-                field: sample[field]
-                for field in ("total_eligible", "matched_fills", "limit", "truncated")
-                if sample.get(field) not in (None, "", False)
-            }
+            compact_sample = _without_empty(
+                {field: sample.get(field) for field in ("total_eligible", "matched_fills", "limit", "truncated")}
+            )
             if (
                 not truncated
                 and isinstance(sample.get("limit"), int)
@@ -2045,11 +2041,7 @@ def _compact_execution_quality(payload: MutableMapping[str, Any]) -> None:
             if not fallback_count and coverage in (None, 1, 1.0):
                 compact_quality.pop("benchmark", None)
             else:
-                compact_quality["benchmark"] = {
-                    key: value
-                    for key, value in benchmark.items()
-                    if value not in (None, "", 0, False)
-                }
+                compact_quality["benchmark"] = _without_empty(benchmark)
         if isinstance(sample, Mapping):
             if compact_quality.get("eligible_trade_deals") == sample.get(
                 "total_eligible"
