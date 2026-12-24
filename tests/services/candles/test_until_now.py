@@ -124,32 +124,31 @@ def test_the_bar_that_was_forming_at_a_past_end_is_no_missing_bar(market, timefr
     assert times(answer)[-1] == last
     assert (answer["range_complete"], answer["forming_candle_status"]) == (True, "none")
     assert "hint" not in answer
-    assert market.ask(timeframe=timeframe, start="2026-12-15", end=end, limit=500, include_incomplete=True)["data"] == answer["data"]
+    included = market.ask(timeframe=timeframe, start="2026-12-15", end=end, limit=500, include_incomplete=True)
+    assert included["data"] == answer["data"]
 
 
-@pytest.mark.parametrize(("now", "later", "last"), [
-    ("2026-12-22 15:30:20", 200, "2026-12-22T15:29Z"), ("2026-12-22 15:30:20", 3600, "2026-12-22T15:29Z"),
-    ("2026-12-19 12:00", 2 * 86_400, "2026-12-18T21:59Z"),  # On Monday, the market is open again.
+@pytest.mark.parametrize(("now", "later", "start", "last", "said"), [
+    ("2026-12-22 15:30:20", 200, "2026-12-22T15:00Z", "2026-12-22T15:29Z", []),
+    ("2026-12-22 15:30:20", 3600, "2026-12-22T15:00Z", "2026-12-22T15:29Z", []),
+    # On Monday, the market is open again.
+    ("2026-12-19 12:00", 2 * 86_400, "2026-12-18T21:30Z", "2026-12-18T21:59Z", ["market_closed"]),
 ])
-def test_later_pages_are_rated_by_the_time_of_the_first_one(market, now, later, last):
+def test_later_pages_are_rated_by_the_time_of_the_first_one(market, now, later, start, last, said):
     """The last page said that nothing newer had arrived and that the market was probably closed."""
     market = market(now)
     market.load("EURUSD", "M1", 4)
-    closed = market.symbols["EURUSD"].last_quote is not None
-    period = {"timeframe": "M1", "start": last.replace("T21:59", "T21:00").replace("T15:29", "T15:00"), "limit": 20}
+    period = {"timeframe": "M1", "start": start, "limit": 20}
     first = market.ask(**period)
     market.symbols["EURUSD"].last_quote = None
     market.wait(later)
     asked_at = market.now
 
     second = market.ask(**period, cursor=first["pagination"]["next_cursor"])
-    third = second if "next_cursor" not in second["pagination"] else market.ask(
-        **period, cursor=second["pagination"]["next_cursor"],
-    )
 
-    assert times(third)[-1] == last
-    assert codes(third) == ["market_closed"] * closed
-    assert third.get("range_incomplete_reason") in (None, "forming_bar_excluded")
+    assert times(second)[-1] == last
+    assert codes(second) == said
+    assert second.get("range_incomplete_reason") in (None, "forming_bar_excluded")
     assert market.now - asked_at < 0.5
 
 

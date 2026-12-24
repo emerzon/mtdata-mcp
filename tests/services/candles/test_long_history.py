@@ -3,7 +3,6 @@
 from random import Random
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from ._market import CODES, codes, times
@@ -62,22 +61,19 @@ def test_everything_since_1970_is_a_valid_period(market, timeframe, start):
 
 
 def test_a_terminal_that_does_not_answer_is_not_taken_for_a_missing_history(market, monkeypatch):
-    """A terminal that downloads old bars is silent for a while. Then the answer left out years without a word."""
+    """A terminal that downloads old bars is silent for a while. Then the answer began years too late."""
     market = market()
     market.load("BTCUSD", "D1", 4000)
-    request = {"start": "1990-01-01", "limit": 5}
-    silent_at, error = "2020-01-01", [(1, "Success")]
-    honest = market.copy_rates_from
+    read, market.is_silent = market.copy_rates_from, False
 
-    def read(name, timeframe, until, count):
-        busy = until < pd.Timestamp(silent_at, tz="UTC")
-        error[0] = (-10005, "IPC timeout") if busy else (1, "Success")
-        return None if busy else honest(name, timeframe, until, count)
+    def read_or_be_silent(name, timeframe, until, count):
+        market.is_silent = until.year < 2020
+        return None if market.is_silent else read(name, timeframe, until, count)
 
-    monkeypatch.setattr(market, "copy_rates_from", read)
-    monkeypatch.setattr(market, "last_error", lambda: error[0])
+    monkeypatch.setattr(market, "copy_rates_from", read_or_be_silent)
+    monkeypatch.setattr(market, "last_error", lambda: (-10005 if market.is_silent else -1, "Call failed"))
 
-    answer = market.ask("BTCUSD", "D1", **request)
+    answer = market.ask("BTCUSD", "D1", start="1990-01-01", limit=5)
 
     assert answer["error_code"] == "data_fetch_candles_provider_failure"
     assert answer["details"]["mt5_error_code"] == -10005
