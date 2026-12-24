@@ -7,12 +7,20 @@ import pytest
 from mtdata.services import unified_news as service
 from tests.services.news._feed import ago, headline, mt5_headline, titles
 
-# Written and labelled by two people. In the first pairs both titles tell the same event.
+# Written and labelled by three people. In the first pairs both titles tell the same event.
 SAME = [
     ("ECB cuts rates by 25 basis points as inflation eases",
      "ECB cuts rates by 25 basis points as inflation eases - Reuters"),
     ("Nvidia Shares Hit Record High After Earnings Beat", "Nvidia shares hit record high after earnings beat"),
-    ("Gold hits record high above $4,500", "Gold prices hit record high above $4,500 on safe-haven demand"),
+    ("Fed holds rates steady as expected", "Fed holds rates steady as expected, signals patience"),
+    ("Nvidia to invest $5 billion in Intel", "Nvidia to invest $5 billion in Intel, shares jump"),
+    ("Bank of England cuts rates to 3.75%", "Bank of England cuts rates to 3.75% in close vote - BBC"),
+    ("US and China extend trade truce", "US and China extend trade truce by six months"),
+    ("Oil prices jump after tanker attack", "UPDATE 3-Oil prices jump after tanker attack in Hormuz"),
+    ("Tesla deliveries miss estimates", "Tesla deliveries miss estimates for third quarter"),
+    ("Gold tops $4,500 for first time", "Gold Tops $4,500 for First Time as Dollar Slides"),
+    ("Dow closes above 50,000", "Dow closes above 50,000 for the first time ever"),
+    ("Japan's Nikkei ends at record", "Japan's Nikkei ends at record on tech gains"),
     ("UK inflation slows to 2.9% in November", "UK Inflation Slows to 2.9% in November, Boosting Rate-Cut Bets"),
     ("Dow tumbles 800 points as tariffs spook investors",
      "WRAPUP 3-Dow tumbles 800 points as tariffs spook investors, oil slides"),
@@ -34,7 +42,29 @@ DIFFERENT = [
     ("ECB official backs further rate cuts", "ECB official opposes further rate cuts"),
     ("Trump says he will fire the Fed chair", "Trump says he will not fire the Fed chair"),
     ("Greece will pay its debt in full", "Greece won't pay its debt in full"),
-]
+    # The same words in another order, and words inside that turn the headline around.
+    ("Stocks fall as yields rise", "Stocks rise as yields fall"),
+    ("Trump signs tariff order on steel", "Trump refuses to sign tariff order on steel"),
+    ("Apple to buy startup Mistral", "Apple drops plan to buy startup Mistral"),
+    ("Bank of Japan to raise rates in January", "Bank of Japan delays plan to raise rates in January"),
+    ("EU to ban Russian gas imports", "EU rejects call to ban Russian gas imports"),
+    ("Fed to cut rates in March", "Fed unlikely to cut rates in March"),
+    ("OPEC agrees output cut", "OPEC fails to agree output cut"),
+    ("Boeing to restart 737 production", "Boeing cancels plan to restart 737 production"),
+    ("Senate to vote on budget bill", "Senate postpones vote on budget bill"),
+    ("Nvidia to resume chip sales to China", "Nvidia halts plan to resume chip sales to China"),
+    ("US to join climate pact", "US rules out plan to join climate pact"),
+    ("Court upholds global tariffs", "Court stops short of ruling on global tariffs"),
+    ("Tesla to recall 200,000 cars", "Tesla avoids order to recall 200,000 cars"),
+    ("Greece to default on debt", "Greece dismisses talk it will default on debt"),
+    ("UK to cut VAT on energy", "UK abandons plan to cut VAT on energy"),
+    ("Deutsche Bank to merge with Commerzbank", "Deutsche Bank denies it will merge with Commerzbank"),
+    ("Oil rises 2% on supply fears", "Oil falls 2% on demand fears"),
+    ("Pfizer drug works in late-stage trial", "Pfizer drug misses goal in late-stage trial"),
+    ("India to buy more Russian oil", "India to stop buying more Russian oil"),
+    ("US payrolls rise by 150,000", "US payrolls rise by 50,000"),
+    ("Gold hits record high", "Gold slips from record high"),
+]  # fmt: skip
 
 
 def merged(first, second, minutes=30):
@@ -49,7 +79,12 @@ def test_a_title_that_only_adds_words_is_the_same_story(pair):
 
 @pytest.mark.parametrize("pair", DIFFERENT)
 def test_stories_that_say_something_else_are_not_merged(pair):
-    assert not merged(*pair)
+    assert not merged(*pair) and not merged(*pair[::-1])
+
+
+def test_a_word_inside_a_title_costs_a_second_row():
+    # That is the price for telling "Apple to buy Mistral" from "Apple drops plan to buy Mistral".
+    assert not merged("Gold hits record high above $4,500", "Gold prices hit record high above $4,500")
 
 
 def test_one_story_takes_one_row_with_the_first_report_and_names_the_others(feed):

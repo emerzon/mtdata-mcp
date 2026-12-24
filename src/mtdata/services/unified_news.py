@@ -75,7 +75,8 @@ _PUBLISHERS_ADD = re.compile(
     r"|\s[-|]\s(?:Reuters|Bloomberg|CNBC|WSJ|MarketWatch|AP|AFP|Yahoo Finance|Barron's|Dow Jones|FT|Investing\.com)$"
 )
 _SMALL_WORDS = frozenset("a an and as at by for from in is of on or the to with".split())
-_NEGATIONS = frozenset("no not never without deny denie fail unlikely cannot t".split())  # t is from won't and didn't
+# Words that turn a headline around when they stand before or behind it. "t" is from won't and didn't.
+_NEGATIONS = frozenset("no not never without deny denie denied doubt fail false unlikely cannot t".split())
 _NEW_YORK = ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
 # How far back the headlines of the terminal are searched. Few of them are about a symbol, and Monday needs Friday's.
 _MT5_DAYS = timedelta(days=4)
@@ -365,11 +366,11 @@ def _apply_embedding_rerank(items: List[NewsItem], context: InstrumentContext) -
     return bool(scores)
 
 
-def _story_words(title: str) -> frozenset[str]:
+def _story_text(title: str) -> str:
     """Return the words of a headline without small ones, plural endings and what publishers add to it."""
     text = _PUBLISHERS_ADD.sub("", title.replace("U.S.", "US").replace("U.K.", "UK")).casefold()
-    words = {word for word in re.findall(r"\w+(?:[.,]\d+)*", text) if word not in _SMALL_WORDS}
-    return frozenset(word[:-1] if len(word) > 3 and re.search(r"[^s]s$", word) else word for word in words)
+    words = (word for word in re.findall(r"\w+(?:[.,]\d+)*", text) if word not in _SMALL_WORDS)
+    return " ".join(word[:-1] if len(word) > 3 and re.search(r"[^s]s$", word) else word for word in words)
 
 
 def _day_of(item: NewsItem) -> int:
@@ -379,13 +380,15 @@ def _day_of(item: NewsItem) -> int:
     return date.fromisoformat(item.publication_date).toordinal() if item.publication_date else 0
 
 
-def _is_same_story(short: NewsItem, words: frozenset[str], other: NewsItem, other_words: frozenset[str]) -> bool:
-    """Tell whether a headline only adds words to a shorter one of the same day.
+def _is_same_story(short: NewsItem, text: str, other: NewsItem, other_text: str) -> bool:
+    """Tell whether a headline only adds words before or behind a shorter one of the same day.
 
-    A missed double costs a row, a wrong one hides news. So "Fed cuts rates" and "Fed raises rates" are two stories.
+    A missed double costs a row, a wrong one hides news. So "Fed cuts rates" and "Fed raises rates" are two stories, and
+    so are "Apple to buy Mistral" and "Apple drops plan to buy Mistral".
     """
-    vague = len(words) < 4  # "Market update" can come every hour
-    if not words <= other_words or (other_words - words) & _NEGATIONS or vague and words != other_words:
+    vague = text.count(" ") < 3  # "Market update" can come every hour
+    before, found, behind = f" {other_text} ".partition(f" {text} ")
+    if not found or vague and before + behind or _NEGATIONS & {*before.split(), *behind.split()}:
         return False
     if short.published_at is None or other.published_at is None:
         return _day_of(short) == _day_of(other)
@@ -394,27 +397,25 @@ def _is_same_story(short: NewsItem, words: frozenset[str], other: NewsItem, othe
 
 def _merge_stories(items: List[NewsItem]) -> List[NewsItem]:
     """List each story once, as the first report of it, and keep the other titles, addresses and publishers with it."""
-    stories: List[tuple[frozenset[str], List[NewsItem]]] = []
+    stories: List[tuple[str, List[NewsItem]]] = []
     by_url: Dict[str, int] = {}
     by_word: Dict[tuple[str, int], List[int]] = {}
     # A shorter title comes first, so that it finds all the longer ones. Its longest word and its day lead to it.
-    for words, item in sorted(((_story_words(item.title), item) for item in items), key=lambda pair: len(pair[0])):
-        day = _day_of(item)
+    for text, item in sorted(((_story_text(item.title), item) for item in items), key=lambda pair: len(pair[0])):
+        words, day = text.split(), _day_of(item)
         found = by_url.get(item.url or "")
         if found is None:
-            keys = ((word, near_day) for word in words for near_day in (day - 1, day, day + 1))
+            keys = ((word, near_day) for word in {*words} for near_day in (day - 1, day, day + 1))
             near = (number for key in keys for number in by_word.get(key, ()))
-            found = next(
-                (n for n in near if _is_same_story(stories[n][1][0], stories[n][0], item, words)), len(stories)
-            )
+            found = next((n for n in near if _is_same_story(stories[n][1][0], stories[n][0], item, text)), len(stories))
         if found == len(stories):
-            stories.append((words, []))
+            stories.append((text, []))
             by_word.setdefault((max(words, key=len, default=""), day), []).append(found)
         stories[found][1].append(item)
         if item.url:
             by_url.setdefault(item.url, found)
     place = {id(item): number for number, item in enumerate(items)}
-    return sorted((_first_report(reports) for _words, reports in stories), key=lambda item: place[id(item)])
+    return sorted((_first_report(reports) for _text, reports in stories), key=lambda item: place[id(item)])
 
 
 def _first_report(reports: List[NewsItem]) -> NewsItem:

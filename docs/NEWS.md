@@ -131,8 +131,8 @@ With `--detail full` you see these numbers as `relevance_score` and
 
 If several publishers report the same story within a day, you get the first
 report, with the other titles in `merged_titles`. Titles are the same story only
-if one of them just adds words to the other: “Fed raises rates” and “Fed cuts
-rates” stay two.
+if one of them just adds words before or behind the other: “Fed raises rates”
+and “Fed cuts rates” stay two.
 
 Finviz has company pages for shares listed in the US only. For other shares a
 headline counts if it names the company. `finviz_ticker` says which page was
