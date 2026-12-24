@@ -2359,7 +2359,7 @@ def history_with_warmup(
             raise too_many_bars("The test needs")
         frame = fetch(count + warmup, end=end)
         return frame, max(0, len(frame) - count)
-    frame = _bars_between(fetch, timeframe, start, end or format_epoch_utc(time.time()))
+    frame = _bars_between(fetch, timeframe, start, end or "now")
     if frame.empty:
         return frame, 0
     first = float(frame["time"].iloc[0])
@@ -2432,6 +2432,9 @@ def fetch_history_frame(  # noqa: C901
             # A date includes its last closing boundary, but not the first
             # open of the following day when forming bars are requested.
             parsed_end = parsed if include_incomplete else bar_completion_cutoff(value, parsed)
+            if str(value).strip().casefold() == "now":
+                # The loader waits for bars that the terminal is still downloading only if the end is yet to come.
+                parsed_end += timedelta(minutes=1)
             resolved_end = parsed_end.isoformat().replace("+00:00", "Z")
         else:
             parsed_start = parsed

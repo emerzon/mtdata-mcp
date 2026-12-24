@@ -1,6 +1,7 @@
 """Bars to evaluate, and the bars before them that a method learns from."""
 
 from functools import partial
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -51,6 +52,24 @@ def test_an_end_is_the_last_moment_that_counts():
     hours, first = _load(100, 50, end=at(300))
     assert hours == list(range(150, 300))
     assert first == 50
+
+
+@pytest.mark.parametrize("end", [None, "now"])
+def test_a_period_up_to_now_waits_for_the_newest_bars(end):
+    class Behind(Broker):
+        """Answers from its own files at first, which end nine hours before the latest quote."""
+
+        answers = 0
+
+        def _rows(self, bars):
+            self.answers += 1
+            return (bars.iloc[:-9] if self.answers == 1 else bars).to_records(index=False)
+
+    broker = Behind(BARS)
+    broker.tick = SimpleNamespace(time=MONDAY + 500 * HOUR - 60, bid=1.0, ask=1.0)
+    fetch = partial(fetch_history_frame, "TEST", "H1", gateway=broker)
+    frame, _ = history_with_warmup(fetch, 1, 0, timeframe="H1", start=at(300), end=end)
+    assert ((frame["time"] - MONDAY) / HOUR).tolist() == list(range(300, 500))
 
 
 def test_a_period_gets_its_warmup_from_the_bars_before_it():
