@@ -180,7 +180,7 @@ large values written with exponent notation. Text writes numbers with seven
 significant digits, but at least two decimals, which keeps prices exact. Ask for
 every digit when you need more:
 ```bash
-mtdata-cli options_barrier_price --spot 100 --strike 100 --barrier 120 --maturity-days 30 --precision full
+mtdata-cli options_barrier_price --spot 100 --strike 100 --barrier 120 --maturity-days 30 --volatility 0.2 --precision full
 ```
 
 There is no global `--decimals` option; tools with a domain-specific decimal

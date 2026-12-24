@@ -1,4 +1,4 @@
-"""The options guide shows commands that work, and names fields and settings that exist."""
+"""The guides show options commands that work, and name fields and settings that exist."""
 
 import re
 import shlex
@@ -16,11 +16,12 @@ pytest.importorskip("QuantLib")
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = (ROOT / "docs/OPTIONS_QUANTLIB.md").read_text(encoding="utf-8")
+ALL_GUIDES = "\n".join(page.read_text(encoding="utf-8") for page in sorted((ROOT / "docs").rglob("*.md")))
 
 
 def _commands():
-    found = re.findall(r"^\s*mtdata-cli (options_.+)$", GUIDE, re.MULTILINE)
-    found += re.findall(r"\| `mtdata-cli (options_[^`]+)` \|", GUIDE)
+    found = re.findall(r"^\s*mtdata-cli (options_.+)$", ALL_GUIDES, re.MULTILINE)
+    found += re.findall(r"\| `mtdata-cli (options_[^`]+)` \|", ALL_GUIDES)
     return [pytest.param(shlex.split(command), id=command[:80]) for command in found]
 
 
@@ -50,6 +51,8 @@ def test_documented_commands_work(market, words):
         word = words.pop(0)
         if not word.startswith("--"):
             settings[first] = _value(word)
+        elif word == "--precision":  # How the CLI writes numbers. The tool does not get it.
+            words.pop(0)
         elif word != "--json":
             settings[word.removeprefix("--").replace("-", "_")] = _value(words.pop(0))
 

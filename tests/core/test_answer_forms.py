@@ -77,7 +77,7 @@ CALLS = {
     "market_status:symbol": ONE,
     "market_status:symbols": {"symbol": "XRPUSD,NOPE"},
     "market_ticker": ONE,
-    "options_barrier_price": {"spot": 100, "strike": 100, "barrier": 120, "maturity_days": 30},
+    "options_barrier_price": {"spot": 100, "strike": 100, "barrier": 120, "maturity_days": 30, "volatility": 0.2},
     "options_provider_status": {},
     "outliers_detect": ONE,
     "patterns_detect": ONE,
