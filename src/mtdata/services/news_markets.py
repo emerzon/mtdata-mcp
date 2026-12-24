@@ -58,7 +58,10 @@ CURRENCIES = {
         ("HKD", "", "HKMA", "Hong Kong"),
     )
 }  # fmt: skip
-_SAME_CURRENCY = {"USDT": "USD", "USDC": "USD", "BUSD": "USD", "USX": "USD", "CNH": "CNY", "GBX": "GBP"}
+# The currency whose economy counts for another code. Coins have none: ETHBTC follows the dollar.
+_SAME_CURRENCY = {
+    "USDT": "USD", "USDC": "USD", "BUSD": "USD", "USX": "USD", "BTC": "USD", "ETH": "USD", "CNH": "CNY", "GBX": "GBP",
+}  # fmt: skip
 
 
 class Asset(NamedTuple):
@@ -121,7 +124,7 @@ _ASSET_CLASSES = {
     "forex": "forex", "crypto": "crypto", "indices": "index", "commodities": "commodity", "bonds": "bond",
     "stocks": "equity", "etfs": "equity",
 }  # fmt: skip
-_QUOTE_CODES = sorted({*FOREX_CURRENCY_CODES, *_SAME_CURRENCY, "BTC", "ETH"}, key=len, reverse=True)
+_QUOTE_CODES = sorted({*FOREX_CURRENCY_CODES, *_SAME_CURRENCY}, key=len, reverse=True)
 _NO_NAMES = frozenset("cash cfd contract dollar future futures index new rolling spot".split())
 # Coins, metals and currencies that are called like something else. Headlines about them need the code or the country.
 _ORDINARY_WORDS = frozenset(
@@ -147,8 +150,11 @@ class InstrumentContext:
         """The currencies whose releases move the instrument."""
         known = INDICES.get(self.base_asset or "") if self.asset_class == "index" else None
         profit = self.metadata_hints.get("currency_profit", "").upper()
-        settled_in = known.currency if known else profit or self.quote_asset or "USD"
-        codes = {self.base_asset, self.quote_asset} if self.asset_class == "forex" else {settled_in}
+        codes = {known.currency if known else profit or self.quote_asset or "USD"}
+        if self.asset_class == "forex":
+            codes = {self.base_asset, self.quote_asset}
+        elif self.asset_class in {"commodity", "crypto"}:
+            codes.add("USD")  # the world trades them in dollars, whatever the broker settles them in
         return {_SAME_CURRENCY.get(code, code) for code in codes if code}
 
     @property

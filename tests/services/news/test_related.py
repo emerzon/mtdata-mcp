@@ -1,5 +1,7 @@
 """Which headlines and releases belong to a symbol."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from tests.services.news._feed import headline, release, titles
@@ -133,6 +135,17 @@ def test_all_us_releases_count_for_whatever_is_settled_in_dollars(feed, symbol):
     events = {row["event"] for row in feed.news(symbol, detail="full")["upcoming_events"]}
     foreign = {"USDJPY": {"Machine Orders (JPY)"}, "EURUSD": {"Factory Orders (EUR)"}}.get(symbol, set())
     assert events == {f"{event} (USD)" for event in US_RELEASES} | foreign
+
+
+@pytest.mark.parametrize(
+    ("symbol", "base", "missing"), [("XAUEUR", "XAU", " Releases for EUR are not covered."), ("ETHBTC", "ETH", "")]
+)
+def test_us_releases_count_for_gold_and_coins_in_any_currency(feed, symbol, base, missing):
+    feed.broker[symbol] = SimpleNamespace(path="Spot", description="", currency_base=base, currency_profit=symbol[3:])
+    feed.calendar = [release("Non Farm Payrolls", "2026-12-04T08:30:00", "NFP TCH")]
+    answer = feed.news(symbol)
+    assert titles(answer, "upcoming_events") == ["Non Farm Payrolls (USD)"]
+    assert answer["events_coverage"] == f"US releases from 2026-12-01 to 2026-12-09.{missing}"
 
 
 def test_us_releases_do_not_count_for_other_currencies(feed):
