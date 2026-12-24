@@ -448,8 +448,7 @@ def get_history(
             ge=1,
             le=MAX_HISTORY_BARS,
             description=(
-                "Maximum bars to return. Defaults to 20 for latest-N and bounded "
-                "start/end range queries."
+                "Maximum bars to return. By default the latest 20, or with a start the first 300 of the period."
             ),
         ),
     ] = None,

@@ -69,7 +69,6 @@ from ...utils.utils import (
 )
 from ..mt5_gateway import mt5_connection_error
 from .requests import (
-    DATA_FETCH_CANDLES_DEFAULT_LIMIT,
     DATA_FETCH_CANDLES_PERIOD_LIMIT,
     DATA_FETCH_TICKS_DEFAULT_LIMIT,
     DataFetchCandlesRequest,
@@ -377,7 +376,7 @@ def _run_data_fetch_candles_impl(
         _disclose_cut_end(query_applied, now=bounds.snapshot)
         if query_applied:
             result["query_applied"] = query_applied
-        _annotate_empty_candle_result(result, request=request)
+        _annotate_empty_candle_result(result, request=request, limit=limit)
         _normalize_candle_count_field(result)
         _prune_zero_candle_exclusions(result)
         if detail_mode == "compact":
@@ -889,7 +888,7 @@ def _effective_candle_limit(request: DataFetchCandlesRequest) -> int:
 
 
 def _annotate_empty_candle_result(
-    result: Dict[str, Any], *, request: DataFetchCandlesRequest
+    result: Dict[str, Any], *, request: DataFetchCandlesRequest, limit: int
 ) -> None:
     if (
         result.get("error")
@@ -915,11 +914,11 @@ def _annotate_empty_candle_result(
         end=request.end,
         item="candles",
     )
-    _attach_empty_candle_schema(result, request=request)
+    _attach_empty_candle_schema(result, request=request, limit=limit)
 
 
 def _attach_empty_candle_schema(
-    result: Dict[str, Any], *, request: DataFetchCandlesRequest
+    result: Dict[str, Any], *, request: DataFetchCandlesRequest, limit: int
 ) -> None:
     """Keep empty candle successes schema-compatible with nonempty results."""
     result.setdefault("row_key", "data")
@@ -937,17 +936,13 @@ def _attach_empty_candle_schema(
             pass
     if not (request.start or request.end):
         return
-    try:
-        limit_value = max(1, int(request.limit))
-    except Exception:
-        limit_value = DATA_FETCH_CANDLES_DEFAULT_LIMIT
     result.setdefault(
         "pagination",
         {
             "total": 0,
             "returned": 0,
             "offset": 0,
-            "limit": limit_value,
+            "limit": limit,
             "has_more": False,
             "more_available": 0,
         },

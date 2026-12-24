@@ -187,6 +187,14 @@ def test_the_text_says_first_that_candles_are_missing(market):
     assert "These 300 candles cover only" in text[:text.index("\ndata[300]")]
 
 
+def test_an_empty_period_names_the_limit_that_was_used(market):
+    market = market()
+    market.load("EURUSD", "H1", 10)
+    weekend = {"start": "2026-12-19", "end": "2026-12-19"}
+    assert market.ask(**weekend)["pagination"]["limit"] == 300
+    assert market.ask(**weekend, limit=7)["pagination"]["limit"] == 7
+
+
 def test_no_dates_mean_the_latest_20_candles(market):
     market = market()
     market.load("EURUSD", "H1", 10)
