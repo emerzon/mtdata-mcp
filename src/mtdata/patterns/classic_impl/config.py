@@ -147,20 +147,6 @@ class ClassicDetectorConfig:
     ransac_residual_scale: float = 2.5  # multiplier for baseline residual scale
     ransac_min_samples: int = 2
     ransac_max_trials: int = 50
-    # Volume confirmation
-    use_volume_confirmation: bool = True
-    volume_confirm_lookback_bars: int = 20
-    volume_confirm_breakout_bars: int = 2
-    volume_confirm_min_ratio: float = 1.10
-    volume_confirm_bonus: float = 0.08
-    volume_confirm_penalty: float = 0.06
-    # Regime context
-    use_regime_context: bool = True
-    regime_window_bars: int = 160
-    regime_trend_strength_threshold: float = 1.25
-    regime_efficiency_trending_threshold: float = 0.35
-    regime_alignment_bonus: float = 0.05
-    regime_countertrend_penalty: float = 0.05
     # Output/completion controls
     completion_confirm_bars: int = (
         2  # touches needed near the right edge to mark completed
@@ -253,9 +239,6 @@ def validate_classic_detector_config(
         "cup_handle_max_window_bars",
         "rounding_window_bars",
         "max_consolidation_bars",
-        "volume_confirm_lookback_bars",
-        "volume_confirm_breakout_bars",
-        "regime_window_bars",
         "completion_confirm_bars",
         "completion_lookback_bars",
     ):

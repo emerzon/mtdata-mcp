@@ -215,24 +215,6 @@ def test_historical_pattern_fetch_keeps_bars_closed_at_cutoff(
     assert float(frame["time"].iloc[-1]) == expected_last
 
 
-def test_data_quality_uses_tick_volume_when_real_volume_is_structural_zero():
-    df = pd.DataFrame(
-        {
-            "time": [1, 2, 3, 4, 5, 6],
-            "open": [1.0, 1.1, 1.2, 1.3, 1.4, 1.5],
-            "high": [1.1, 1.2, 1.3, 1.4, 1.5, 1.6],
-            "low": [0.9, 1.0, 1.1, 1.2, 1.3, 1.4],
-            "close": [1.05, 1.15, 1.25, 1.35, 1.45, 1.55],
-            "real_volume": [0, 0, 0, 0, 0, 0],
-            "tick_volume": [120, 135, 142, 128, 151, 149],
-        }
-    )
-
-    warnings = data_quality_warnings(df, symbol="EURUSD", timeframe_seconds=1)
-
-    assert not any("zero-volume bars dominate" in warning for warning in warnings)
-
-
 @pytest.mark.parametrize("symbol", ["EURUSD", "XAUUSD", "US500"])
 def test_data_quality_suppresses_expected_session_weekend_gap(symbol):
     friday = pd.Timestamp("2026-05-29 20:00:00", tz="UTC").timestamp()
@@ -533,27 +515,6 @@ def test_patterns_detect_candlestick_passes_last_n_bars(monkeypatch):
     assert captured.get("last_n_bars") == 8
 
 
-def test_patterns_detect_candlestick_passes_config(monkeypatch):
-    captured = {}
-
-    def _fake_detect(**kwargs):
-        captured.update(kwargs)
-        return {"success": True, "patterns": []}
-
-    monkeypatch.setattr(core_patterns, "_detect_candlestick_patterns", _fake_detect)
-
-    patterns_detect(
-        symbol="EURUSD",
-        timeframe="H1",
-        mode="candlestick",
-        detail="full",
-        config={"use_volume_confirmation": False},
-        __cli_raw=True,
-    )
-
-    assert captured["config"] == {"use_volume_confirmation": False}
-
-
 def test_patterns_detect_summary_preserves_candlestick_detector_error(monkeypatch):
     expected = {
         "success": False,
@@ -663,25 +624,6 @@ def test_patterns_detect_passes_date_range_to_candlestick(monkeypatch):
 
     assert captured["start"] == "2023-01-01"
     assert captured["end"] == "2023-02-01"
-
-
-def test_patterns_support_config_helpers_read_dict_values():
-    config = {
-        "use_volume_confirmation": False,
-        "volume_confirm_breakout_bars": 4,
-        "volume_confirm_min_ratio": 1.35,
-    }
-
-    assert (
-        patterns_support_mod._config_bool(config, "use_volume_confirmation", True)
-        is False
-    )
-    assert (
-        patterns_support_mod._config_int(config, "volume_confirm_breakout_bars", 2) == 4
-    )
-    assert patterns_support_mod._config_float(
-        config, "volume_confirm_min_ratio", 1.1
-    ) == pytest.approx(1.35)
 
 
 def test_patterns_detect_candlestick_rejects_non_positive_last_n_bars():
@@ -795,67 +737,6 @@ def test_candlestick_completion_filter_reports_closed_bar_basis() -> None:
         "applied": False,
         "basis": "closed_bar_detections",
         "recency_control": "last_n_bars",
-    }
-
-
-def test_build_pattern_response_hoists_repeated_regime_context():
-    df = pd.DataFrame({"time": [1, 2, 3], "close": [10.0, 11.0, 12.0]})
-    shared = {
-        "state": "ranging",
-        "direction": "bearish",
-        "window_bars": 160,
-        "trend_strength": 3.266,
-        "efficiency_ratio": 0.1035,
-        "window_move_pct": -0.706,
-    }
-    patterns = [
-        {
-            "name": "A",
-            "status": "forming",
-            "confidence": 0.5,
-            "details": {
-                "regime_context": {
-                    **shared,
-                    "pattern_bias": "bullish",
-                    "alignment": "neutral",
-                }
-            },
-        },
-        {
-            "name": "B",
-            "status": "forming",
-            "confidence": 0.6,
-            "details": {
-                "regime_context": {
-                    **shared,
-                    "pattern_bias": "bearish",
-                    "alignment": "neutral",
-                }
-            },
-        },
-    ]
-
-    result = _build_pattern_response(
-        "EURUSD",
-        "H1",
-        100,
-        "classic",
-        patterns,
-        include_completed=True,
-        include_series=False,
-        series_time="string",
-        df=df,
-        detail="full",
-    )
-
-    assert result["regime_context"] == shared
-    assert result["patterns"][0]["details"]["regime_context"] == {
-        "pattern_bias": "bullish",
-        "alignment": "neutral",
-    }
-    assert result["patterns"][1]["details"]["regime_context"] == {
-        "pattern_bias": "bearish",
-        "alignment": "neutral",
     }
 
 
@@ -1219,63 +1100,6 @@ def test_build_pattern_response_compact_promotes_data_gap_warning():
     assert compact["warnings"] == df.attrs["warnings"]
 
 
-def test_patterns_detect_classic_applies_regime_context(monkeypatch):
-    n = 180
-    df = pd.DataFrame(
-        {
-            "time": np.arange(n, dtype=float),
-            "close": np.linspace(100.0, 140.0, n),
-            "tick_volume": np.full(n, 100.0),
-        }
-    )
-
-    monkeypatch.setattr(
-        core_patterns,
-        "_fetch_pattern_data",
-        lambda symbol, timeframe, limit, denoise: (df.copy(), None),
-    )
-
-    def _fake_run_classic_engine(engine, symbol, source_df, cfg, config):
-        _ = (engine, symbol, source_df, cfg, config)
-        return (
-            [
-                {
-                    "name": "Ascending Triangle",
-                    "status": "forming",
-                    "confidence": 0.60,
-                    "start_index": 20,
-                    "end_index": n - 2,
-                    "details": {
-                        "bias": "bullish",
-                        "support": 132.0,
-                        "resistance": 141.0,
-                    },
-                }
-            ],
-            None,
-        )
-
-    monkeypatch.setattr(core_patterns, "_run_classic_engine", _fake_run_classic_engine)
-
-    res = patterns_detect(
-        symbol="EURUSD",
-        mode="classic",
-        detail="full",
-        timeframe="H1",
-        include_completed=True,
-        __cli_raw=True,
-    )
-
-    assert res["success"] is True
-    assert res["n_patterns"] == 1
-    row = res["patterns"][0]
-    regime = row["details"]["regime_context"]
-    assert regime["state"] == "trending"
-    assert regime["direction"] == "bullish"
-    assert regime["status"] == "aligned"
-    assert float(row["confidence"]) > 0.60
-
-
 def test_patterns_detect_classic_ensemble_merges_engine_outputs(monkeypatch, caplog):
     df = pd.DataFrame(
         {
@@ -1549,11 +1373,6 @@ def test_patterns_detect_classic_adds_signal_summary_and_levels(monkeypatch):
     rows = res["patterns"]
     assert all("bias" in row for row in rows)
     assert all("reference_price" in row for row in rows)
-    assert all(
-        "volume_confirmation" in row["details"]
-        for row in rows
-        if isinstance(row.get("details"), dict)
-    )
     assert all("target_price" in row for row in rows)
     assert all("invalidation_price" in row for row in rows)
 
@@ -1649,5 +1468,3 @@ def test_attach_pattern_usage_notice_full_adds_calibration():
     result = {"success": True, "patterns": []}
     core_patterns._attach_pattern_usage_notice(result)
     assert result["calibration"]["confidence"].startswith("heuristic")
-
-

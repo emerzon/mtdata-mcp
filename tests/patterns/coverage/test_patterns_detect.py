@@ -371,27 +371,6 @@ class TestFetchPatternData:
         assert any("duplicate candle timestamp" in str(w) for w in df.attrs["warnings"])
         assert any("Sorted candle rows by timestamp" in str(w) for w in df.attrs["warnings"])
 
-    @patch("mtdata.core.patterns.mt5")
-    @patch("mtdata.core.patterns._mt5_copy_rates_from")
-    def test_crypto_zero_volume_warning_adds_context(self, mock_rates, mock_mt5):
-        mock_mt5.symbol_info.return_value = MagicMock(visible=True)
-        rates = _make_rates_array(200)
-        for field_name in ("tick_volume", "real_volume", "volume"):
-            if field_name in rates.dtype.names:
-                rates[field_name] = 0
-        mock_rates.return_value = rates
-
-        df, err = self._call("BTCUSD", "H1", 100)
-
-        assert err is None
-        assert df is not None
-        assert "warnings" in df.attrs
-        assert any(
-            "common for crypto low-volume periods" in str(w)
-            for w in df.attrs["warnings"]
-        )
-
-
 # ── patterns_detect (main tool) ──────────────────────────────────────────
 
 def test_patterns_detect_request_default_lookback_is_recent_window():
@@ -417,17 +396,17 @@ class TestPatternsDetect:
         mock_detect.assert_called_once()
 
     @patch("mtdata.core.patterns._detect_candlestick_patterns")
-    def test_candlestick_rejects_unknown_config(self, mock_detect):
+    def test_candlesticks_have_no_settings(self, mock_detect):
         result = _call_patterns_detect(
             symbol="EURUSD",
             mode="candlestick",
-            config={"bogus": 1},
+            config={"use_volume_confirmation": False},
         )
 
         assert result["success"] is False
         assert result["error_code"] == "unknown_config_key"
-        assert result["unknown_keys"] == ["bogus"]
-        assert "use_volume_confirmation" in result["valid_keys"]
+        assert result["unknown_keys"] == ["use_volume_confirmation"]
+        assert result["valid_keys"] == []
         mock_detect.assert_not_called()
 
     @patch("mtdata.core.patterns._detect_candlestick_patterns")
@@ -474,8 +453,7 @@ class TestPatternsDetect:
                     "direction": "bullish",
                     "confidence": 0.91,
                     "price": 1.2345,
-                    "volume_confirmation": {"status": "confirmed", "signal_to_baseline_ratio": 2.0},
-                    "regime_context": {"status": "context_only", "state": "ranging"},
+                    "n_bars": 1,
                 }
             ],
         }
@@ -499,8 +477,6 @@ class TestPatternsDetect:
                 "price": 1.2345,
             }
         ]
-        assert "volume_confirmation" not in result["highlights"][0]
-        assert "regime_context" not in result["highlights"][0]
 
     @patch("mtdata.core.patterns._detect_candlestick_patterns")
     def test_candlestick_compact_highest_scoring_patterns_respects_top_k(self, mock_detect):
@@ -1364,4 +1340,3 @@ class TestRelevanceScoring:
         # D1: 1 bearish → net bearish
         d1 = result["by_timeframe"]["D1"]
         assert d1["net"] == "bearish"
-

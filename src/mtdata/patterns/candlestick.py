@@ -23,48 +23,12 @@ from ..utils.utils import (
 from .common import (
     data_quality_warnings,
 )
-from .enrichment import (
-    _apply_confidence_delta,
-    _config_bool,
-    _config_float,
-    _config_int,
-    _infer_market_regime,
-    _resolve_volume_series,
-    _round_value,
-    _volume_window_mean,
-    directional_regime_verdict,
-    observed_confidence,
-    volume_confirmation_verdict,
-    volume_provenance,
-)
+from .enrichment import _round_value, observed_confidence
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_VOLUME_CONFIRM_BREAKOUT_BARS = 2
-_DEFAULT_VOLUME_CONFIRM_LOOKBACK_BARS = 20
-
-
-def _candlestick_volume_warmup_bars(config: Optional[Dict[str, Any]]) -> int:
-    """Extra closed bars needed before the visible window for volume confirmation."""
-    if not _config_bool(config, "use_volume_confirmation", True):
-        return 0
-    breakout_bars = _config_int(
-        config,
-        "volume_confirm_breakout_bars",
-        _DEFAULT_VOLUME_CONFIRM_BREAKOUT_BARS,
-        minimum=1,
-    )
-    lookback_bars = _config_int(
-        config,
-        "volume_confirm_lookback_bars",
-        _DEFAULT_VOLUME_CONFIRM_LOOKBACK_BARS,
-        minimum=breakout_bars + 1,
-    )
-    # A signal on the first visible bar may use earlier bars from its pattern.
-    # Fetch enough history for that trailing signal slice and its full baseline.
-    signal_bars = min(int(breakout_bars), int(_MAX_CANDLESTICK_PATTERN_SPAN))
-    return int(lookback_bars) + max(0, signal_bars - 1)
-
+# Bars before the searched ones: the detectors compare a candle with the ten before it or more.
+WARMUP_BARS = 30
 
 ta: Any = None
 _CANDLESTICK_PATTERN_METHOD_CACHE: Optional[Tuple[str, ...]] = None
@@ -148,7 +112,6 @@ _CANDLESTICK_PATTERN_BAR_SPANS = {
     "upsidegap2crows": 3,
     "xsidegap3methods": 3,
 }
-_MAX_CANDLESTICK_PATTERN_SPAN = max(_CANDLESTICK_PATTERN_BAR_SPANS.values()) + 3
 _DEPRIORITIZED_CANDLESTICK_PATTERNS = {
     "shortline",
     "longline",
@@ -902,7 +865,6 @@ def detect_candlestick_patterns(  # noqa: C901
     whitelist: Optional[str],
     top_k: int,
     last_n_bars: Optional[int] = None,
-    config: Optional[Dict[str, Any]] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
     denoise: Optional[Dict[str, Any]] = None,
@@ -931,8 +893,7 @@ def detect_candlestick_patterns(  # noqa: C901
     if start_dt is not None and end_dt is not None and start_dt > end_dt:
         return {"error": "start must be before or equal to end."}
 
-    warmup_bars = _candlestick_volume_warmup_bars(config)
-    fetch_count = int(limit) + int(warmup_bars)
+    fetch_count = int(limit) + WARMUP_BARS
     from ..services.data_service.candles import fetch_history_frame
 
     try:
@@ -1003,9 +964,8 @@ def detect_candlestick_patterns(  # noqa: C901
                 f"Denoise failed for pattern detection on {symbol} {timeframe}; "
                 f"raw prices were used. {exc}"
             )
-    keep_bars = int(limit) + int(warmup_bars)
-    if len(df) > keep_bars:
-        df = df.iloc[-keep_bars:].copy()
+    if len(df) > fetch_count:
+        df = df.iloc[-fetch_count:].copy()
     if len(df) == 0:
         return {"error": "No closed candle data available"}
     warnings_out = list(denoise_warnings)
@@ -1276,7 +1236,6 @@ def detect_candlestick_patterns(  # noqa: C901
         "end_index",
     ]
     payload = _table_from_rows(headers, rows)
-    _enrich_candlestick_payload(payload, df, config)
     filtered_rows = _filter_rows_by_min_strength(payload.get("data"), thr)
     payload["data"] = filtered_rows
     payload["count"] = len(filtered_rows)
@@ -1294,7 +1253,6 @@ def detect_candlestick_patterns(  # noqa: C901
             "index_frame_bars": int(len(df)),
             "mode": "candlestick",
             "min_strength": float(thr),
-            "min_strength_stage": "post_confirmation",
             "strength_scale": "ohlc_geometry_and_pattern_reliability_v3",
             "signal_scale": "backend_native_cdl_signal",
             "gap_selection_policy": "newest_first",
@@ -1382,165 +1340,3 @@ def detect_candlestick_patterns(  # noqa: C901
     else:
         payload["timezone"] = "UTC"
     return payload
-
-
-def _enrich_candlestick_payload(
-    payload: Dict[str, Any], df: pd.DataFrame, config: Optional[Dict[str, Any]]
-) -> None:
-    rows = payload.get("data")
-    if not isinstance(rows, list) or not isinstance(df, pd.DataFrame) or len(df) <= 0:
-        return
-    volume, volume_source = _resolve_volume_series(df)
-    regime_cache: Dict[int, Optional[Dict[str, Any]]] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        _attach_candlestick_volume_confirmation(row, volume, volume_source, config)
-        try:
-            end_index = min(max(0, int(row.get("end_index"))), len(df) - 1)
-        except (TypeError, ValueError):
-            end_index = len(df) - 1
-        if end_index not in regime_cache:
-            regime_cache[end_index] = _infer_market_regime(
-                df.iloc[: end_index + 1], config
-            )
-        regime_context = regime_cache[end_index]
-        _attach_candlestick_regime_context(row, regime_context, config)
-
-
-def _attach_candlestick_volume_confirmation(
-    row: Dict[str, Any],
-    volume: Optional[np.ndarray],
-    volume_source: Optional[str],
-    config: Optional[Dict[str, Any]],
-) -> None:
-    payload: Dict[str, Any] = {
-        "mode": "signal_window",
-        "status": "disabled"
-        if not _config_bool(config, "use_volume_confirmation", True)
-        else "unavailable",
-        "volume_source": volume_source,
-    }
-    payload.update(volume_provenance(volume_source))
-    if payload["status"] == "disabled":
-        row["volume_confirmation"] = payload
-        return
-    if volume is None or volume_source is None:
-        row["volume_confirmation"] = payload
-        return
-    try:
-        end_index = int(row.get("end_index"))
-        start_index = int(row.get("start_index"))
-    except Exception:
-        row["volume_confirmation"] = payload
-        return
-    breakout_bars = _config_int(
-        config,
-        "volume_confirm_breakout_bars",
-        _DEFAULT_VOLUME_CONFIRM_BREAKOUT_BARS,
-        minimum=1,
-    )
-    lookback_bars = _config_int(
-        config,
-        "volume_confirm_lookback_bars",
-        _DEFAULT_VOLUME_CONFIRM_LOOKBACK_BARS,
-        minimum=breakout_bars + 1,
-    )
-    min_ratio = _config_float(config, "volume_confirm_min_ratio", 1.10, minimum=1.0)
-    bonus = _config_float(config, "volume_confirm_bonus", 0.08, minimum=0.0)
-    penalty = _config_float(config, "volume_confirm_penalty", 0.06, minimum=0.0)
-    signal_end = max(int(start_index), int(end_index))
-    pattern_start = max(0, min(int(start_index), int(end_index)))
-    signal_start = max(pattern_start, int(signal_end - breakout_bars + 1))
-    baseline_end = int(signal_start - 1)
-    baseline_start = max(0, int(baseline_end - lookback_bars + 1))
-    signal_used = int(signal_end - signal_start + 1)
-    baseline_used = int(baseline_end - baseline_start + 1) if baseline_end >= 0 else 0
-    signal_avg = _volume_window_mean(volume, signal_start, signal_end)
-    baseline_avg = (
-        _volume_window_mean(volume, baseline_start, baseline_end)
-        if baseline_used > 0
-        else None
-    )
-    payload["lookback_bars"] = int(lookback_bars)
-    payload["breakout_bars"] = int(breakout_bars)
-    payload["signal_bars_used"] = int(max(0, signal_used))
-    payload["signal_window"] = {
-        "start_index": int(signal_start),
-        "end_index": int(signal_end),
-    }
-    payload["baseline_bars_required"] = int(lookback_bars)
-    payload["baseline_bars_used"] = int(max(0, baseline_used))
-    payload["baseline_window"] = {
-        "start_index": int(baseline_start) if baseline_used > 0 else None,
-        "end_index": int(baseline_end) if baseline_used > 0 else None,
-    }
-    baseline_sufficient = int(baseline_used) >= int(lookback_bars)
-    payload["baseline_sufficient"] = bool(baseline_sufficient)
-    if baseline_avg is not None:
-        payload["baseline_avg_volume"] = _round_value(baseline_avg)
-    if signal_avg is not None:
-        payload["signal_avg_volume"] = _round_value(signal_avg)
-    if not baseline_sufficient:
-        payload["status"] = "insufficient"
-        row["volume_confirmation"] = payload
-        return
-    ratio = (
-        float(signal_avg) / float(baseline_avg)
-        if signal_avg is not None and baseline_avg is not None and baseline_avg > 0
-        else None
-    )
-    if ratio is not None and np.isfinite(ratio):
-        payload["signal_to_baseline_ratio"] = _round_value(ratio)
-    payload["status"], confidence_delta = volume_confirmation_verdict(
-        ratio,
-        min_ratio=min_ratio,
-        bonus=bonus,
-        penalty=penalty,
-    )
-    if abs(confidence_delta) > 1e-12:
-        applied = _apply_confidence_delta(row, confidence_delta)
-        if abs(applied) > 1e-12:
-            payload["confidence_delta"] = _round_value(applied)
-    row["volume_confirmation"] = payload
-
-
-def _attach_candlestick_regime_context(
-    row: Dict[str, Any],
-    regime_context: Optional[Dict[str, Any]],
-    config: Optional[Dict[str, Any]],
-) -> None:
-    payload: Dict[str, Any] = {
-        "status": "disabled"
-        if not _config_bool(config, "use_regime_context", True)
-        else "unavailable",
-    }
-    if payload["status"] == "disabled":
-        row["regime_context"] = payload
-        return
-    if not isinstance(regime_context, dict):
-        row["regime_context"] = payload
-        return
-    payload.update(regime_context)
-    bias = str(row.get("direction") or "").strip().lower()
-    if bias not in {"bullish", "bearish"}:
-        payload["status"] = "not_directional"
-        row["regime_context"] = payload
-        return
-    payload["pattern_bias"] = bias
-    bonus = _config_float(config, "regime_alignment_bonus", 0.05, minimum=0.0)
-    penalty = _config_float(config, "regime_countertrend_penalty", 0.05, minimum=0.0)
-    status, alignment, confidence_delta = directional_regime_verdict(
-        bias,
-        state=payload.get("state"),
-        regime_direction=payload.get("direction"),
-        bonus=bonus,
-        penalty=penalty,
-    )
-    payload["status"] = status
-    payload["alignment"] = alignment
-    if abs(confidence_delta) > 1e-12:
-        applied = _apply_confidence_delta(row, confidence_delta)
-        if abs(applied) > 1e-12:
-            payload["confidence_delta"] = _round_value(applied)
-    row["regime_context"] = payload

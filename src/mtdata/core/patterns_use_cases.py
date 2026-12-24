@@ -4,7 +4,13 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from ..patterns.enrichment import latest_candlestick_match, ranked_pattern_rows
+from ..patterns.enrichment import (
+    _config_bool,
+    _config_float,
+    _config_int,
+    latest_candlestick_match,
+    ranked_pattern_rows,
+)
 from ..patterns.ensemble import (
     classic_engine_config_error,
     classic_observation,
@@ -18,10 +24,6 @@ from .patterns_requests import PatternsDetectRequest
 from .patterns_support import (
     _build_highlights,
     _compact_all_mode_payload,
-    _config_bool,
-    _config_float,
-    _config_int,
-    _dedupe_repeated_regime_context,
     _empty_patterns_note,
     _highlights_all_mode_payload,
     _pattern_series,
@@ -156,19 +158,6 @@ _MODE_FETCH_FLOOR_BARS = {
     "elliott": 150,
     "all": 150,
 }
-_CANDLESTICK_CONFIG_KEYS = {
-    "regime_alignment_bonus",
-    "regime_countertrend_penalty",
-    "use_regime_context",
-    "use_volume_confirmation",
-    "volume_confirm_bonus",
-    "volume_confirm_breakout_bars",
-    "volume_confirm_lookback_bars",
-    "volume_confirm_min_ratio",
-    "volume_confirm_penalty",
-}
-
-
 def _unknown_config_keys_for_mode(mode: str, unknown_keys: List[str]) -> List[str]:
     mode_key = str(mode).strip().lower()
     if mode_key == "classic":
@@ -331,7 +320,7 @@ def _all_mode_invalid_config_keys(
     if not isinstance(config, dict):
         return []
 
-    known_keys = _CLASSIC_CONFIG_EXTRA_KEYS | _FRACTAL_CONFIG_EXTRA_KEYS | _CANDLESTICK_CONFIG_KEYS
+    known_keys = _CLASSIC_CONFIG_EXTRA_KEYS | _FRACTAL_CONFIG_EXTRA_KEYS
     for cfg in (classic_cfg, elliott_cfg, fractal_cfg, harmonic_cfg):
         try:
             known_keys.update(vars(cfg).keys())
@@ -546,12 +535,9 @@ def run_patterns_detect(  # noqa: C901
         return _limit_pattern_payload_rows(response, top_k=request.top_k)
 
     if mode_value == "candlestick":
-        config_value = request.config if isinstance(request.config, dict) else {}
+        # Candlestick patterns have no settings
         config_error = unknown_mapping_keys_error(
-            config_value,
-            _CANDLESTICK_CONFIG_KEYS,
-            subject="candlestick config",
-            error_code="unknown_config_key",
+            request.config or {}, (), subject="candlestick config", error_code="unknown_config_key",
         )
         if config_error is not None:
             return config_error
@@ -574,7 +560,6 @@ def run_patterns_detect(  # noqa: C901
             whitelist=request.whitelist,
             top_k=request.top_k,
             last_n_bars=last_n_bars_val,
-            config=config_value or None,
             start=request.start,
             end=request.end,
             denoise=request.denoise,
@@ -660,10 +645,8 @@ def run_patterns_detect(  # noqa: C901
                 preview_limit=request.top_k,
             )
         if detail_value == "standard":
-            return _dedupe_repeated_regime_context(
-                _limit_pattern_payload_rows(out, top_k=request.top_k)
-            )
-        return _dedupe_repeated_regime_context(out)
+            return _limit_pattern_payload_rows(out, top_k=request.top_k)
+        return out
 
     if mode_value == "classic":
         tf_single = tf_norm or "H1"
@@ -753,7 +736,7 @@ def run_patterns_detect(  # noqa: C901
             if run_ensemble else list(per_engine[engines[0]])
         )
         if out_list:
-            out_list = deps.enrich_classic_patterns(out_list, df, cfg)
+            out_list = deps.enrich_classic_patterns(out_list, df)
         resp = deps.build_pattern_response(
             request.symbol,
             tf_single,
@@ -976,14 +959,10 @@ def run_patterns_detect(  # noqa: C901
             request.config, "fractal", extra_keys=_FRACTAL_CONFIG_EXTRA_KEYS, detector=fractal_cfg,
         ) or {}
         harmonic_options = _section_config(request.config, "harmonic", detector=harmonic_cfg)
-        candle_options = _section_config(request.config, "candlestick", extra_keys=_CANDLESTICK_CONFIG_KEYS)
-        candle_error = unknown_mapping_keys_error(
-            candle_options or {}, _CANDLESTICK_CONFIG_KEYS,
-            subject="candlestick config", error_code="unknown_config_key",
-        )
-        if not isinstance((request.config or {}).get("candlestick", {}), dict):
+        candle_options = (request.config or {}).get("candlestick", {})
+        if not isinstance(candle_options, dict):
             section_errors["candlestick"] = {tf: "Invalid candlestick config." for tf in timeframes}
-        elif candle_error:
+        elif candle_error := unknown_mapping_keys_error(candle_options, (), subject="candlestick config"):
             section_errors["candlestick"] = {tf: candle_error["error"] for tf in timeframes}
 
         all_unapplied_keys = _all_mode_invalid_config_keys(
@@ -1079,7 +1058,6 @@ def run_patterns_detect(  # noqa: C901
                         whitelist=request.whitelist,
                         top_k=effective_top_k,
                         last_n_bars=request.last_n_bars,
-                        config=candle_options,
                         start=request.start,
                         end=request.end,
                         denoise=request.denoise,
@@ -1138,7 +1116,7 @@ def run_patterns_detect(  # noqa: C901
                     if eng_err:
                         section_errors.setdefault("classic", {})[tf] = eng_err
                     elif patt_rows:
-                        enriched = deps.enrich_classic_patterns(patt_rows, df, classic_cfg)
+                        enriched = deps.enrich_classic_patterns(patt_rows, df)
                         for row in enriched:
                             if isinstance(row, dict):
                                 classic_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
@@ -1263,7 +1241,7 @@ def run_patterns_detect(  # noqa: C901
         elif detail_value in ("compact", "standard"):
             projected = _compact_all_mode_payload(resp, preview_limit=request.top_k)
         else:
-            projected = _dedupe_repeated_regime_context(resp)
+            projected = resp
         return _apply_all_mode_partial_policy(
             projected,
             allow_partial=request.allow_partial,

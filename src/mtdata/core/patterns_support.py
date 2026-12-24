@@ -7,21 +7,11 @@ import numpy as np
 import pandas as pd
 
 from ..patterns.enrichment import (
-    _apply_confidence_delta,
-    _config_bool,
-    _config_float,
-    _config_int,
-    _infer_market_regime,
-    _resolve_volume_series,
     _round_value,
     _row_confidence_weight,
-    _volume_window_mean,
-    directional_regime_verdict,
     latest_candlestick_match,
     observed_confidence,
     ranked_pattern_rows,
-    volume_confirmation_verdict,
-    volume_provenance,
 )
 from ..patterns.ensemble import merge_classic_ensemble
 from ..utils.coercion import exact_integer
@@ -54,14 +44,6 @@ _STOCK_PATTERN_CODE_TO_NAME = {
 }
 _STOCK_PATTERN_UTILS_CACHE: Dict[str, Any] = {}
 _STOCK_PATTERN_UTILS_CACHE_LOCK = threading.Lock()
-_SHARED_REGIME_CONTEXT_KEYS = (
-    "state",
-    "direction",
-    "window_bars",
-    "trend_strength",
-    "efficiency_ratio",
-    "window_move_pct",
-)
 _ACTIONABLE_SIGNAL_MIN_CONFIDENCE = 0.5
 _DIRECTIONAL_BIAS_MIN_CONFIDENCE = 0.3
 
@@ -387,8 +369,6 @@ def _pattern_data_quality_summary(warnings_in: Any) -> Optional[Dict[str, Any]]:
             issues.append("stale_data")
         elif "repeated close" in text or "nearly flat" in text:
             issues.append("flat_prices")
-        elif "zero-volume" in text or "zero volume" in text:
-            issues.append("zero_volume")
         elif "duplicate candle" in text:
             issues.append("duplicate_timestamps")
         elif "out-of-order" in text or "sorted candle" in text:
@@ -692,98 +672,6 @@ def _compact_patterns_payload(  # noqa: C901
         compact["series_epoch"] = payload.get("series_epoch")
 
     return compact
-
-
-def _dedupe_repeated_regime_context(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Hoist repeated market-regime diagnostics out of per-pattern rows."""
-    if not isinstance(payload, dict):
-        return payload
-
-    out = dict(payload)
-    rows = out.get("patterns")
-    if isinstance(rows, list):
-        rows_out, shared_context = _dedupe_rows_regime_context(rows)
-        if shared_context:
-            out["patterns"] = rows_out
-            out["regime_context"] = shared_context
-
-    for section_name in ("candlestick", "classic"):
-        section = out.get(section_name)
-        if not isinstance(section, dict):
-            continue
-        section_rows = section.get("patterns")
-        if not isinstance(section_rows, list):
-            continue
-        section_rows_out, shared_context = _dedupe_rows_regime_context(section_rows)
-        if shared_context:
-            section_out = dict(section)
-            section_out["patterns"] = section_rows_out
-            section_out["regime_context"] = shared_context
-            out[section_name] = section_out
-
-    return out
-
-
-def _dedupe_rows_regime_context(
-    rows: List[Any],
-) -> Tuple[List[Any], Dict[str, Any]]:
-    contexts: List[Dict[str, Any]] = []
-    for row in rows:
-        context = _row_regime_context(row)
-        if context:
-            contexts.append(context)
-    if len(contexts) < 2:
-        return rows, {}
-
-    shared_context = {
-        key: contexts[0][key]
-        for key in _SHARED_REGIME_CONTEXT_KEYS
-        if key in contexts[0] and all(context.get(key) == contexts[0][key] for context in contexts)
-    }
-    if not shared_context:
-        return rows, {}
-
-    rows_out: List[Any] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            rows_out.append(row)
-            continue
-        context = _row_regime_context(row)
-        if not context:
-            rows_out.append(row)
-            continue
-        row_out = dict(row)
-        trimmed_context = {
-            key: value for key, value in context.items() if key not in shared_context
-        }
-        details = row_out.get("details")
-        if isinstance(details, dict) and isinstance(details.get("regime_context"), dict):
-            details_out = dict(details)
-            if trimmed_context:
-                details_out["regime_context"] = trimmed_context
-            else:
-                details_out.pop("regime_context", None)
-            row_out["details"] = details_out
-        elif isinstance(row_out.get("regime_context"), dict):
-            if trimmed_context:
-                row_out["regime_context"] = trimmed_context
-            else:
-                row_out.pop("regime_context", None)
-        rows_out.append(row_out)
-
-    return rows_out, shared_context
-
-
-def _row_regime_context(row: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(row, dict):
-        return None
-    context = row.get("regime_context")
-    if isinstance(context, dict):
-        return context
-    details = row.get("details")
-    if isinstance(details, dict) and isinstance(details.get("regime_context"), dict):
-        return details["regime_context"]
-    return None
 
 
 _ALL_COMPACT_CLASSIC_KEYS = (
@@ -1165,170 +1053,6 @@ def _close_price_at_index(df: pd.DataFrame, end_index: Any) -> Optional[float]:
 
 
 
-def _attach_regime_context(
-    row: Dict[str, Any],
-    regime_context: Optional[Dict[str, Any]],
-    config: Any,
-    *,
-    adjust_confidence: bool = True,
-) -> Dict[str, Any]:
-    out = dict(row)
-    details = out.get("details")
-    if not isinstance(details, dict):
-        details = {}
-    else:
-        details = dict(details)
-
-    payload: Dict[str, Any] = {
-        "status": "disabled"
-        if not _config_bool(config, "use_regime_context", True)
-        else "unavailable",
-    }
-    if payload["status"] == "disabled":
-        details["regime_context"] = payload
-        out["details"] = details
-        return out
-    if not isinstance(regime_context, dict):
-        details["regime_context"] = payload
-        out["details"] = details
-        return out
-
-    payload.update(regime_context)
-    bias = _row_pattern_bias(out)
-    if bias:
-        payload["pattern_bias"] = bias
-
-    bonus = _config_float(config, "regime_alignment_bonus", 0.05, minimum=0.0)
-    penalty = _config_float(config, "regime_countertrend_penalty", 0.05, minimum=0.0)
-    confidence_delta = 0.0
-
-    if bias in {"bullish", "bearish"}:
-        status, alignment, confidence_delta = directional_regime_verdict(
-            bias,
-            state=payload.get("state"),
-            regime_direction=payload.get("direction"),
-            bonus=bonus,
-            penalty=penalty,
-        )
-        payload["status"] = status
-        payload["alignment"] = alignment
-    elif bias == "neutral":
-        if payload.get("state") == "ranging":
-            payload["status"] = "range_aligned"
-            payload["alignment"] = "range_aligned"
-            confidence_delta = float(0.5 * bonus)
-        else:
-            payload["status"] = "context_only"
-            payload["alignment"] = "neutral"
-    else:
-        payload["status"] = "not_directional"
-
-    if abs(confidence_delta) > 1e-12:
-        if adjust_confidence:
-            applied = _apply_confidence_delta(out, confidence_delta)
-            if abs(applied) > 1e-12:
-                payload["confidence_delta"] = _round_value(applied)
-        else:
-            payload["context_score_delta"] = _round_value(confidence_delta)
-
-    details["regime_context"] = payload
-    out["details"] = details
-    return out
-
-
-def _attach_classic_volume_confirmation(
-    row: Dict[str, Any],
-    df: pd.DataFrame,
-    config: Any,
-) -> Dict[str, Any]:
-    out = dict(row)
-    details = out.get("details")
-    if not isinstance(details, dict):
-        details = {}
-    else:
-        details = dict(details)
-
-    payload: Dict[str, Any] = {
-        "mode": "breakout",
-        "status": "disabled"
-        if not _config_bool(config, "use_volume_confirmation", True)
-        else "unavailable",
-        "volume_source": None,
-    }
-    if payload["status"] == "disabled":
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
-    volume, source = _resolve_volume_series(df)
-    payload["volume_source"] = source
-    payload.update(volume_provenance(source))
-    if volume is None or source is None:
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
-    breakout_bars = _config_int(config, "volume_confirm_breakout_bars", 2, minimum=1)
-    lookback_bars = _config_int(
-        config, "volume_confirm_lookback_bars", 20, minimum=breakout_bars + 1
-    )
-    min_ratio = _config_float(config, "volume_confirm_min_ratio", 1.10, minimum=1.0)
-    bonus = _config_float(config, "volume_confirm_bonus", 0.08, minimum=0.0)
-    penalty = _config_float(config, "volume_confirm_penalty", 0.06, minimum=0.0)
-
-    last_index = max(int(len(volume) - 1), 0)
-    details_breakout = _safe_float(details.get("breakout_index"))
-    raw_end_index = _safe_float(
-        details_breakout if details_breakout is not None else out.get("end_index")
-    )
-    end_index = max(
-        0,
-        min(
-            last_index, int(raw_end_index) if raw_end_index is not None else last_index
-        ),
-    )
-    signal_start = max(0, int(end_index - breakout_bars + 1))
-    baseline_end = int(signal_start - 1)
-    baseline_start = max(0, int(baseline_end - lookback_bars + 1))
-    signal_avg = _volume_window_mean(volume, signal_start, end_index)
-    baseline_avg = _volume_window_mean(volume, baseline_start, baseline_end)
-    ratio = (
-        float(signal_avg) / float(baseline_avg)
-        if signal_avg is not None and baseline_avg is not None and baseline_avg > 0
-        else None
-    )
-
-    payload["lookback_bars"] = int(lookback_bars)
-    payload["breakout_bars"] = int(breakout_bars)
-    if baseline_avg is not None:
-        payload["baseline_avg_volume"] = _round_value(baseline_avg)
-    if signal_avg is not None:
-        payload["breakout_avg_volume"] = _round_value(signal_avg)
-    if ratio is not None and np.isfinite(ratio):
-        payload["breakout_to_baseline_ratio"] = _round_value(ratio)
-
-    status = str(out.get("status", "")).strip().lower()
-    if ratio is None or status == "completed":
-        payload["status"], confidence_delta = volume_confirmation_verdict(
-            ratio,
-            min_ratio=min_ratio,
-            bonus=bonus,
-            penalty=penalty,
-        )
-    else:
-        payload["status"] = "pending"
-        confidence_delta = 0.0
-
-    if abs(confidence_delta) > 1e-12:
-        applied = _apply_confidence_delta(out, confidence_delta)
-        if abs(applied) > 1e-12:
-            payload["confidence_delta"] = _round_value(applied)
-
-    details["volume_confirmation"] = payload
-    out["details"] = details
-    return out
-
-
 _CLASSIC_BIAS_KEYWORDS = (
     ("inverse head and shoulders", "bullish"),
     ("head and shoulders", "bearish"),
@@ -1453,8 +1177,6 @@ def _classic_pattern_height(
 def _enrich_classic_pattern_row(  # noqa: C901
     row: Dict[str, Any],
     df: pd.DataFrame,
-    config: Any = None,
-    regime_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     out = dict(row)
     details = out.get("details")
@@ -1586,31 +1308,11 @@ def _enrich_classic_pattern_row(  # noqa: C901
         elif price_est is not None:
             out["bars_to_completion"] = int(price_est)
             out["bars_to_completion_basis"] = "price_proximity"
-    out = _attach_classic_volume_confirmation(out, df, config)
-    return _attach_regime_context(out, regime_context, config)
-
-
-def _enrich_classic_patterns(
-    rows: List[Dict[str, Any]], df: pd.DataFrame, config: Any = None
-) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    regime_by_end: Dict[int, Optional[Dict[str, Any]]] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        asof = row.get("available_at_index", row.get("end_index"))
-        try:
-            asof_i = int(asof)
-        except Exception:
-            asof_i = int(max(0, len(df) - 1))
-        asof_i = max(0, min(asof_i, int(max(0, len(df) - 1))))
-        if asof_i not in regime_by_end:
-            sliced = df.iloc[: asof_i + 1]
-            regime_by_end[asof_i] = _infer_market_regime(sliced, config)
-        out.append(
-            _enrich_classic_pattern_row(row, df, config, regime_by_end[asof_i])
-        )
     return out
+
+
+def _enrich_classic_patterns(rows: List[Dict[str, Any]], df: pd.DataFrame) -> List[Dict[str, Any]]:
+    return [_enrich_classic_pattern_row(row, df) for row in rows if isinstance(row, dict)]
 
 
 def _summarize_engine_findings(

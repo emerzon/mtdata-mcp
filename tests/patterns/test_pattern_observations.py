@@ -10,7 +10,6 @@ from mtdata.core import patterns
 from mtdata.core.patterns import _patterns_detect_deps
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.core.patterns_use_cases import run_patterns_detect
-from mtdata.patterns.enrichment import _apply_confidence_delta
 from mtdata.patterns.ensemble import merge_classic_ensemble
 
 
@@ -246,16 +245,14 @@ def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_mo
     output = run_patterns_detect(_all(timeframe="W1", config={
         "classic": {"native_multiscale": True, "max_pattern_age_bars": 31},
         "elliott": {"swing_atr": 2, "max_pattern_span_bars": 43},
-        "use_volume_confirmation": True, "candlestick": {"use_volume_confirmation": False},
     }), all_modes)
     assert not output["failed_count"]
     classic, options = all_modes.run_classic_engine.call_args.args[-2:]
     elliott = all_modes.format_elliott_patterns.call_args.args[1]
-    assert options["native_multiscale"] and classic.use_volume_confirmation
+    assert options["native_multiscale"]
     assert classic.max_pattern_age_bars == 31
     assert elliott.max_pattern_span_bars == 43 and classic.max_pattern_span_bars == 250
     assert elliott.swing_atr == 2.0
-    assert all_modes.detect_candlestick_patterns.call_args.kwargs["config"] == {"use_volume_confirmation": False}
 
 
 def test_bad_candlestick_namespace_cannot_fall_back_to_defaults(all_modes):
@@ -304,7 +301,6 @@ def test_invalid_fit_cannot_turn_into_a_perfect_match_or_gain_confirmation(monke
     rows = patterns._format_classic_native_patterns(pd.DataFrame({"close": [1, 2, 3]}), None)
     assert [row["confidence"] for row in rows] == [0]
     rejected = {"confidence": bad, "strength": 1.}
-    assert _apply_confidence_delta(rejected, .1) == 0
     assert patterns._summarize_pattern_bias([{"bias": "bullish", **rejected}, {"bias": "bearish"}]) is None
 
 

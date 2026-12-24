@@ -64,7 +64,6 @@ from .patterns_support import (
     _build_stock_pattern_frame,
     _compact_patterns_payload,
     _count_patterns_with_status,
-    _dedupe_repeated_regime_context,
     _empty_patterns_note,
     _enrich_classic_patterns,
     _estimate_classic_bars_to_completion,
@@ -694,7 +693,7 @@ def _build_pattern_response(  # noqa: C901
                 }
             }
         return compact_resp
-    return _dedupe_repeated_regime_context(resp)
+    return resp
 
 
 def _format_classic_native_patterns(df: pd.DataFrame, cfg: _ClassicCfg) -> List[Dict[str, Any]]:

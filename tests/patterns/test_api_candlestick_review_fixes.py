@@ -25,7 +25,6 @@ from mtdata.patterns.candlestick import (
     _ROBUST_CANDLESTICK_WHITELIST,
     _SHORT_BODY_CANDLESTICK_PATTERNS,
     _candlestick_hit_span_bars,
-    _candlestick_volume_warmup_bars,
     _dedupe_redundant_candlestick_hits,
     _extract_candlestick_rows,
 )
@@ -236,21 +235,8 @@ class TestCandlestickConfirmationSpan:
         assert _candlestick_hit_span_bars("engulfing", base_span=2, value=200.0) == 2
 
 
-class TestCandlestickVolumeWarmup:
-    def test_warmup_covers_trailing_signal_and_full_baseline(self):
-        warmup = _candlestick_volume_warmup_bars(
-            {"volume_confirm_lookback_bars": 20, "volume_confirm_breakout_bars": 2}
-        )
-
-        assert warmup == 21
-
-    def test_disabled_confirmation_needs_no_warmup(self):
-        assert _candlestick_volume_warmup_bars({"use_volume_confirmation": False}) == 0
-
-
 class TestRobustWhitelistPhantoms:
     def test_robust_names_are_documented_as_possibly_absent(self):
         """`outside` is absent from pandas-ta-classic; the coverage payload
         discloses backend gaps rather than intersecting them away silently."""
         assert "outside" in _ROBUST_CANDLESTICK_WHITELIST
-
