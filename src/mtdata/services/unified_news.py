@@ -8,7 +8,7 @@ import re
 import threading
 from contextlib import suppress
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from importlib import import_module
 from typing import (
@@ -647,7 +647,7 @@ class FinvizNewsSource:
             if evidence:
                 item.metadata["match_reason"] = {"basis": evidence}
         _note_reach(request, f"finviz {ticker}", items)
-        request.notes[self.name] = {"ticker": ticker}
+        request.notes[self.name] = {"ticker": ticker} | ({"company": company} if company else {})
         return items
 
     def _market_row(self, context: InstrumentContext, now: datetime) -> List[NewsItem]:
@@ -847,6 +847,9 @@ class NewsAggregator:
                 "related_tools": ["symbols_list", "screener", "news"],
             }
         failures = {
+        if context is not None and not context.description:
+            # The broker does not list the share. With its name, the headlines of the other pages about it are found, too.
+            context = replace(context, description=request.notes.get("finviz", {}).get("company") or None)
             name: details["endpoint_errors"] for name, details in source_details.items() if "endpoint_errors" in details
         }
         about = {

@@ -154,6 +154,17 @@ def test_the_brokers_spelling_is_looked_up_after_connecting(feed, monkeypatch):
     assert titles(answer, "related_news") == ["Fed holds rates steady"]
 
 
+def test_a_share_that_the_broker_does_not_list_is_found_by_the_name_that_finviz_gives_it(feed):
+    feed.companies["MSFT"] = {"success": True, "company": "Microsoft Corp", "news": [headline("Microsoft lifts outlook")]}
+    feed.general = [headline("Microsoft to cut 9,000 jobs", 9), headline("Shop opens")]
+    feed.mt5 = [mt5_headline("Fine for Microsoft in France", 20)]
+    answer = feed.news("MSFT", detail="full")
+    assert titles(answer, "related_news") == [
+        "Microsoft lifts outlook", "Microsoft to cut 9,000 jobs", "Fine for Microsoft in France",
+    ]  # fmt: skip
+    assert answer["instrument"]["description"] == answer["source_details"]["finviz"]["company"] == "Microsoft Corp"
+
+
 def test_an_unknown_symbol_is_refused(feed):
     answer = feed.news("ZZZZZ")
     assert (answer["success"], answer["error_code"], answer["symbol"]) == (False, "news_symbol_unavailable", "ZZZZZ")
