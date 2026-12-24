@@ -6,8 +6,14 @@ import requests
 from mtdata.core.asset_performance import asset_performance
 from mtdata.core.calendar import calendar
 from mtdata.core.equity_profile import equity_profile
+from mtdata.core.news import news
 from mtdata.core.screener import screener
-from tests.services.finviz._site import BLOCK_PAGE, answer, company_page
+from tests.services.finviz._site import (
+    BLOCK_PAGE,
+    answer,
+    company_page,
+    performance_page,
+)
 
 
 def call(tool, **arguments):
@@ -55,6 +61,29 @@ def test_a_page_that_is_not_the_expected_one_cannot_be_read(site, name):
     assert result["error_code"] == "finviz_parse_error"
     assert result["error"] == "The Finviz page could not be read: access is blocked, or the page has changed."
     assert result["retryable"] is False
+
+
+@pytest.mark.parametrize(
+    ("name", "page"),
+    [
+        ("headlines", company_page(news=[("23.12.2026 08:01", "Apple rises", "Reuters")])),
+        ("ratings", company_page(ratings=[("12/23/2026", "Upgrade", "DZ Bank", "Buy", "$300")])),
+        ("earnings", {"items": [], "totalItemsCount": "many"}),
+        ("economic", [{"calendarId": 1, "event": "CPI", "time": "2026-12-23T08:30:00"}]),
+        ("economic", answer(b"\x81\x8d[1]")),
+        ("futures", performance_page("futures", [{"ticker": "GC", "label": "Gold", "change": 0.4}])),
+    ],
+    ids=["headline date", "rating date", "number of reports", "release date", "broken text", "changes"],
+)
+def test_a_value_in_another_form_is_a_changed_page_and_no_wrong_parameter(site, name, page):
+    more = {
+        "headlines": (news, {"symbol": "AAPL", "view": "ticker"}, "/quote.ashx"),
+        "ratings": (equity_profile, {"symbol": "AAPL", "sections": "ratings"}, "/quote.ashx"),
+    }
+    tool, arguments, path = (PAGES | more)[name]
+    site.pages[path] = page
+    result = call(tool, **arguments)
+    assert (result["error_code"], result["retryable"]) == ("finviz_parse_error", False)
 
 
 @pytest.mark.parametrize(

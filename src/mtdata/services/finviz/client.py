@@ -16,7 +16,7 @@ from cachetools.keys import hashkey
 
 from ...bootstrap.env import get_float_env, get_int_env
 from . import dates
-from .errors import FinvizRateLimited, response_of
+from .errors import FinvizRateLimited, FinvizUnreadable, response_of
 
 FINVIZ_HTTP_TIMEOUT = get_float_env("FINVIZ_HTTP_TIMEOUT", 15)
 FINVIZ_PAGE_LIMIT_MAX = get_int_env("FINVIZ_PAGE_LIMIT_MAX", 500)
@@ -62,7 +62,7 @@ def _load_page(load: Callable[..., Any], *args: Any) -> Any:
     _prepare_library()
     try:
         return load(*args)
-    except requests.HTTPError as exc:
+    except requests.RequestException as exc:
         response = response_of(exc)
         if response is None or response.status_code != 429:
             raise
@@ -70,6 +70,9 @@ def _load_page(load: Callable[..., Any], *args: Any) -> Any:
         seconds = int(wanted) if wanted.isdigit() else _PAUSE_SECONDS
         _closed_until = time.monotonic() + seconds
         raise FinvizRateLimited(seconds) from exc
+    except ValueError as exc:
+        # The tools check their parameters before, so this is a date, a number or JSON that cannot be read.
+        raise FinvizUnreadable(str(exc)) from exc
 
 
 def finviz_page(load: _Load) -> _Load:

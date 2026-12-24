@@ -22,7 +22,9 @@ warnings.filterwarnings("ignore", message="Limit parameter is ignored when page 
 warnings.filterwarnings("ignore", message="Optional element .* not found at https://finviz.com")
 
 
-class ScreenPage(NamedTuple):
+class ListPage(NamedTuple):
+    """Some rows of a list, and how many the whole list has."""
+
     rows: List[Dict[str, Any]]
     total: int
 
@@ -57,12 +59,12 @@ def screen_page(
     order: str = "Ticker",
     ascend: bool = True,
     number: int = 1,
-) -> ScreenPage:
-    """Read one page of a screen: up to 20 stocks, and how many match in all."""
+) -> ListPage:
+    """Read one page of a screen: up to 20 stocks."""
     screener = _screen_view(view)
     screener.set_filter(signal=signal, filters_dict=dict(filters))
     frame = screener.screener_view(order=order, ascend=ascend, select_page=number, verbose=0)
-    return ScreenPage(_records(frame), screener.total)
+    return ListPage(_records(frame), screener.total)
 
 
 def _part(read: Callable[[], Any]) -> Any:
@@ -107,7 +109,10 @@ def performance_page(market: str) -> List[Dict[str, Any]]:
         # The library passes these rows on as Finviz sends them, so they still need its usual names.
         raw = frame.to_dict(orient="records")
         frame = perf_frame(raw, "Label").assign(Group=[row.get("group") for row in raw])
-    return require(_records(frame) or None, f"{market} performance page", "table rows")
+    rows = _records(frame)
+    # If the page calls its numbers otherwise, the library leaves them out without an error.
+    has_numbers = any(isinstance(value, (int, float)) for row in rows for value in row.values())
+    return require(rows if has_numbers else None, f"{market} performance page", "table with numbers")
 
 
 @finviz_page
@@ -130,8 +135,8 @@ def insider_page(option: str) -> List[Dict[str, Any]]:
     header, *lines = table.find_all("tr")
     column = [cell.get_text(strip=True) for cell in header.find_all("th")].index("Ticker")
     # The library takes the text of the ticker cell, which can hold the ticker twice.
-    cells = [cells[column] for line in lines if len(cells := line.find_all("td")) >= 5]
-    for row, cell in zip(rows, cells):
+    ticker_cells = [cells[column] for line in lines if len(cells := line.find_all("td")) >= 5]
+    for row, cell in zip(rows, ticker_cells):
         row["Ticker"] = _cell_symbol(cell) or row["Ticker"]
     return rows
 
@@ -154,13 +159,15 @@ def economic_page(date_from: str, date_to: str) -> List[Dict[str, Any]]:
 
     url = "https://finviz.com/api/calendar/economic"
     rows = web_scrap_json(url, {"dateFrom": date_from, "dateTo": date_to})
-    require(rows if isinstance(rows, list) else None, url, "list of releases")
+    # If the feed calls its dates otherwise, the week would look like one without releases.
+    right = isinstance(rows, list) and (not rows or any("date" in row for row in rows))
+    require(rows if right else None, url, "list of releases with a date")
     return [row for row in rows if isinstance(row, dict)]
 
 
 @finviz_page
-def calendar_page(kind: str, date_from: str, date_to: str, number: int) -> Dict[str, Any]:
-    """Read one page of the earnings or dividends calendar."""
+def calendar_page(kind: str, date_from: str, date_to: str, number: int) -> ListPage:
+    """Read one page of the earnings or dividends calendar: up to 50 companies."""
     from finvizfinance.util import require, web_scrap_json
 
     url = f"https://finviz.com/api/calendar/{kind}"
@@ -170,4 +177,5 @@ def calendar_page(kind: str, date_from: str, date_to: str, number: int) -> Dict[
     # Which rows a page holds follows from its size, so another size than the wanted one would skip or repeat rows.
     right = isinstance(rows, list) and page.get("pageSize", CALENDAR_PAGE_ROWS) == CALENDAR_PAGE_ROWS
     require(rows if right else None, url, f"items in pages of {CALENDAR_PAGE_ROWS}")
-    return {**page, "items": [{k: v for k, v in row.items() if k != "boxoverData"} for row in rows if isinstance(row, dict)]}
+    rows = [{k: v for k, v in row.items() if k != "boxoverData"} for row in rows if isinstance(row, dict)]
+    return ListPage(rows, int(page.get("totalItemsCount") or len(rows)))

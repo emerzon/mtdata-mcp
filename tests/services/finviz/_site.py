@@ -46,12 +46,13 @@ class Request(NamedTuple):
 
 
 def answer(body: Any, status: int = 200, **headers: str) -> requests.Response:
-    """An HTTP response. A list or dictionary becomes JSON."""
+    """An HTTP response. A list or dictionary becomes JSON, and bytes are sent as they are."""
     response = requests.Response()
     response.status_code = status
     response.headers.update({key.replace("_", "-"): value for key, value in headers.items()})
     response.encoding = "utf-8"
-    response._content = (body if isinstance(body, str) else json.dumps(body)).encode()
+    text = body if isinstance(body, (str, bytes)) else json.dumps(body)
+    response._content = text.encode() if isinstance(text, str) else text
     return response
 
 

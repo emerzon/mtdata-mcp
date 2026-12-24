@@ -22,7 +22,7 @@ from .dates import (
     parse_finviz_earnings_date,
     resolve_date_range,
 )
-from .errors import FinvizNoData, finviz_failure
+from .errors import FinvizNoData, FinvizUnreadable, finviz_failure
 from .pages import (
     CALENDAR_PAGE_ROWS,
     SCREEN_PAGE_ROWS,
@@ -117,7 +117,7 @@ def _company(symbol: str, part: str) -> tuple[str, Any]:
     ticker = normalize_equity_provider_symbol(symbol)
     content = company_page(ticker)[part]
     if isinstance(content, Exception):
-        raise content
+        raise FinvizUnreadable(f"{part}: {content}") from content
     return ticker, content
 
 
@@ -541,14 +541,11 @@ def _company_calendar(
     kind: Literal["earnings", "dividends"], date_from: str, date_to: str, *, limit: int, page: int
 ) -> Dict[str, Any]:
     """Read one page of the earnings or dividends calendar."""
-
-    def load(number: int) -> tuple[List[Dict[str, Any]], int]:
-        answer = calendar_page(kind, date_from, date_to, number)
-        return answer["items"], int(answer.get("totalItemsCount") or len(answer["items"]))
-
     limit, page = sanitize_pagination(limit, page)
     start = (page - 1) * limit
-    rows, total = _read_rows(load, CALENDAR_PAGE_ROWS, start=start, count=limit)
+    rows, total = _read_rows(
+        lambda number: calendar_page(kind, date_from, date_to, number), CALENDAR_PAGE_ROWS, start=start, count=limit
+    )
     out: Dict[str, Any] = {
         "dateFrom": date_from,
         "dateTo": date_to,

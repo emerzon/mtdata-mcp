@@ -1,6 +1,5 @@
 """Turns a failed Finviz request into an answer that says what happened and what to do."""
 
-import json
 from typing import Any, Dict, Optional
 
 import requests
@@ -60,6 +59,10 @@ _ANSWERS: Dict[str, tuple[str, bool, str]] = {
 }
 
 
+class FinvizUnreadable(Exception):
+    """Something on the page has another form than expected."""
+
+
 class FinvizNoData(Exception):
     """The page was read, but lists nothing of the wanted kind."""
 
@@ -103,7 +106,7 @@ def _error_code(exc: Exception, status: Optional[int], *, company: bool) -> str:
     if isinstance(exc, requests.HTTPError):
         return "finviz_provider_blocked"
     # Its error for a page without the expected parts is an AttributeError, KeyError and TypeError at once.
-    if isinstance(exc, (json.JSONDecodeError, AttributeError, LookupError, TypeError)):
+    if isinstance(exc, (FinvizUnreadable, AttributeError, LookupError, TypeError)):
         return "finviz_parse_error"
     if isinstance(exc, requests.RequestException):
         return "finviz_connection_error"
