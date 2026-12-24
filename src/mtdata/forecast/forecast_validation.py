@@ -38,6 +38,26 @@ def analog_overhead_bars(window_size: int, horizon: int) -> int:
     return (2 * window_size) + horizon - 1
 
 
+def ensemble_members(params: Dict[str, Any]) -> List[str]:
+    """Names of the methods that an ensemble combines, each once."""
+    given = params.get("methods")
+    if given is None:
+        return ["naive", "theta", "fourier_ols"]
+    names = given.replace(",", " ").split() if isinstance(given, str) else given
+    members = [str(name).strip().lower() for name in names] if isinstance(names, (list, tuple)) else []
+    if not members or not all(members):
+        raise ValueError("Ensemble methods must be a list of method names, for example naive,theta.")
+    return list(dict.fromkeys(members))
+
+
+def ensemble_mode(params: Dict[str, Any]) -> str:
+    """How an ensemble weights its methods."""
+    mode = str(params.get("mode") or "average").strip().lower()
+    if mode not in ("average", "rmse_weighted"):
+        raise ValueError("Ensemble mode must be average or rmse_weighted.")
+    return mode
+
+
 def ensemble_cv_window(params: Dict[str, Any], method_count: int, horizon: int) -> tuple[int, int]:
     """Use the same walk-forward budget for fetching history and fitting weights."""
     counts = []

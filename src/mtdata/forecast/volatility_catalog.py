@@ -126,8 +126,8 @@ _CONCEPTS = {
 
 
 def listed_methods(methods: Any) -> List[str]:
-    """Read the names in a list or a comma-separated text, without repeats."""
-    names = methods.split(",") if isinstance(methods, str) else methods if isinstance(methods, (list, tuple)) else []
+    """Read the names in a list, or in a text with commas or spaces, without repeats."""
+    names = methods.replace(",", " ").split() if isinstance(methods, str) else methods if isinstance(methods, (list, tuple)) else []
     return list(dict.fromkeys(name for item in names if (name := str(item).strip().lower())))
 
 

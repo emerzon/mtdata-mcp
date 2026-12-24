@@ -69,6 +69,8 @@ from .forecast_validation import (
     analog_window,
     attach_denoise_causality_disclosure,
     ensemble_cv_window,
+    ensemble_members,
+    ensemble_mode,
     finite_forecast_array,
     forecast_count,
     forecast_interval_paths,
@@ -338,19 +340,8 @@ def _fewest_bars(method_l: str, horizon: int, seasonality: int, params: Dict[str
         window_size, search_depth = analog_window(params)
         return max(100, search_depth + analog_overhead_bars(window_size, horizon))
     if method_l == 'ensemble':
-        p = params
-        mode = str(p.get('mode', 'average')).lower().strip()
-        if mode in ('rmse_weighted', 'stacking'):
-            methods = p.get('methods')
-            if isinstance(methods, str):
-                method_count = len(
-                    [item for item in methods.split(',') if item.strip()]
-                )
-            elif isinstance(methods, (list, tuple)):
-                method_count = len(methods)
-            else:
-                method_count = 3
-            cv_points, min_train = ensemble_cv_window(p, method_count, horizon)
+        if ensemble_mode(params) == 'rmse_weighted':
+            cv_points, min_train = ensemble_cv_window(params, len(ensemble_members(params)), horizon)
             return max(100, min_train + int(horizon) + cv_points + 2)
         return max(100, int(horizon) + 10)
     if method_l == 'seasonal_naive':

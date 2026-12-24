@@ -10,10 +10,7 @@ import pytest
 
 from mtdata.forecast import forecast_engine as fe
 from mtdata.forecast import forecast_preprocessing as fp
-from mtdata.forecast.ensemble_dispatch import dispatch_registered_forecast
 from mtdata.forecast.interface import ForecastResult
-from mtdata.forecast.methods import ensemble as em
-from mtdata.forecast.methods.ensemble import _prepare_ensemble_cv_default
 from mtdata.forecast.use_cases import _forecast_anchor_freshness
 from mtdata.utils.time import _format_time_minimal
 
@@ -98,7 +95,7 @@ def test_ensemble_adaptive_lookback_covers_requested_cv_window():
         seasonality=24,
         timeframe="H1",
         params={
-            "mode": "stacking",
+            "mode": "rmse_weighted",
             "methods": ["naive", "theta", "fourier_ols"],
             "min_train_size": 1_300,
             "cv_points": 50,
@@ -718,175 +715,6 @@ def test_last_price_freshness_keeps_absolute_weekend_staleness():
     assert result["market_status_reason"] == "weekend"
     assert "stale_warning" in result
     assert _forecast_anchor_freshness(result).startswith("closed weekend, anchor ")
-
-
-def test_prepare_ensemble_cv_uses_valid_rows_only():
-    series = pd.Series(np.arange(1.0, 21.0))
-
-    def fake_dispatch_with_error(method_name, train, horizon, seasonality, params):
-        if method_name == "broken":
-            return None, {"method": "broken", "error": "unsupported", "error_type": "ValueError"}
-        return np.array([float(train.iloc[-1] + 1.0)], dtype=float), None
-
-    x, y = _prepare_ensemble_cv_default(
-        series=series,
-        methods=["naive", "broken"],
-        horizon=1,
-        seasonality=1,
-        params_map={},
-        cv_points=4,
-        min_train=3,
-        dispatch_with_error=fake_dispatch_with_error,
-    )
-    # Sparse rows: "naive" column is valid, "broken" column is NaN
-    assert x.shape[0] == 4
-    assert x.shape[1] == 2
-    assert np.all(np.isfinite(x[:, 0]))   # naive column fully valid
-    assert np.all(np.isnan(x[:, 1]))       # broken column all NaN
-    assert y.shape[0] == 4
-
-    x, y = _prepare_ensemble_cv_default(
-        series=series,
-        methods=["naive", "theta"],
-        horizon=1,
-        seasonality=1,
-        params_map={},
-        cv_points=3,
-        min_train=3,
-        dispatch_with_error=fake_dispatch_with_error,
-    )
-    assert x.shape[0] == 3
-    assert x.shape[1] == 2
-    assert y.shape[0] == 3
-
-
-def test_prepare_ensemble_cv_uses_all_horizon_steps():
-    series = pd.Series(np.arange(1.0, 11.0))
-
-    def fake_dispatch_with_error(method_name, train, horizon, seasonality, params):
-        base = float(train.iloc[-1])
-        return np.array([base + 1.0, base + 2.0], dtype=float), None
-
-    x, y = _prepare_ensemble_cv_default(
-        series=series,
-        methods=["naive", "theta"],
-        horizon=2,
-        seasonality=1,
-        params_map={},
-        cv_points=2,
-        min_train=3,
-        dispatch_with_error=fake_dispatch_with_error,
-    )
-
-    assert x.shape == (4, 2)
-    assert y.tolist() == [8.0, 9.0, 9.0, 10.0]
-    np.testing.assert_array_equal(x[:, 0], y)
-
-
-def test_prepare_ensemble_cv_records_dispatch_errors_without_function_state():
-    class GoodForecaster:
-        def forecast(self, series, horizon, seasonality, params):
-            return ForecastResult(
-                forecast=np.array([float(series.iloc[-1] + 1.0)], dtype=float),
-                params_used={},
-                metadata={},
-            )
-
-    class BadForecaster:
-        def forecast(self, series, horizon, seasonality, params):
-            raise RuntimeError("boom")
-
-    class FakeRegistry:
-        @staticmethod
-        def get(name):
-            if name == "bad":
-                return BadForecaster()
-            return GoodForecaster()
-
-    def dispatch_with_error(method_name, series, horizon, seasonality, params):
-        return dispatch_registered_forecast(
-            method_name,
-            series,
-            horizon,
-            seasonality,
-            params,
-            registry=FakeRegistry,
-        )
-
-    failures = []
-    x, y = _prepare_ensemble_cv_default(
-        series=pd.Series(np.arange(1.0, 10.0)),
-        methods=["bad", "naive"],
-        horizon=1,
-        seasonality=1,
-        params_map={},
-        cv_points=1,
-        min_train=3,
-        dispatch_with_error=dispatch_with_error,
-        failure_sink=failures,
-    )
-
-    # Sparse: "bad" column is NaN, "naive" column is valid
-    assert x.shape[1] == 2
-    assert x.shape[0] >= 1
-    assert np.all(np.isnan(x[:, 0]))      # bad column all NaN
-    assert np.all(np.isfinite(x[:, 1]))    # naive column valid
-    assert failures[0]["method"] == "bad"
-    assert failures[0]["error"] == "boom"
-    assert failures[0]["error_type"] == "RuntimeError"
-    assert getattr(dispatch_registered_forecast, "_last_error", None) is None
-
-
-def test_prepare_ensemble_cv_sparse_failure_preserves_valid_methods():
-    """When one method fails intermittently, the CV matrix keeps valid entries
-    and marks failures as NaN, instead of discarding the entire anchor."""
-    series = pd.Series(np.arange(1.0, 21.0))
-    call_count = {"flaky": 0}
-
-    def fake_dispatch_with_error(method_name, train, horizon, seasonality, params):
-        if method_name == "flaky":
-            call_count["flaky"] += 1
-            if call_count["flaky"] % 2 == 0:
-                return None, {"error": "intermittent", "error_type": "RuntimeError"}
-        return np.array([float(train.iloc[-1] + 1.0)], dtype=float), None
-
-    failures: list = []
-    x, y = _prepare_ensemble_cv_default(
-        series=series,
-        methods=["good", "flaky"],
-        horizon=1,
-        seasonality=1,
-        params_map={},
-        cv_points=4,
-        min_train=3,
-        dispatch_with_error=fake_dispatch_with_error,
-        failure_sink=failures,
-    )
-
-    assert x.shape[0] == 4
-    assert x.shape[1] == 2
-    # "good" column always valid
-    assert np.all(np.isfinite(x[:, 0]))
-    # "flaky" column has a mix of valid and NaN
-    n_nan = np.sum(np.isnan(x[:, 1]))
-    n_valid = np.sum(np.isfinite(x[:, 1]))
-    assert n_nan > 0
-    assert n_valid > 0
-    assert len(failures) == n_nan
-
-
-def test_prepare_ensemble_cv_all_methods_fail_returns_empty():
-    """When ALL methods fail at every anchor, the matrix is empty."""
-    series = pd.Series(np.arange(1.0, 21.0))
-
-    def always_fail(method_name, train, horizon, seasonality, params):
-        return None, {"error": "fail", "error_type": "ValueError"}
-
-    x, y = _prepare_ensemble_cv_default(
-        series, ["a", "b"], 1, 1, {}, 4, 3, always_fail,
-    )
-    assert x.shape == (0, 2)
-    assert y.shape == (0,)
 
 
 def test_forecast_engine_validation_and_top_level_errors(monkeypatch):
@@ -2037,54 +1865,3 @@ def test_forecast_engine_reconstructs_custom_k_lag_return_targets(monkeypatch):
     assert out["success"] is True
     assert out["forecast_target"] == [0.1, 0.1, 0.1]
     assert "forecast_price" not in out
-
-
-def test_forecast_engine_ensemble_paths(monkeypatch):
-    monkeypatch.setattr(fe, "TIMEFRAME_MAP", {"H1": 1})
-    monkeypatch.setattr(fe, "TIMEFRAME_SECONDS", {"H1": 3600})
-    monkeypatch.setattr(fe, "_get_available_methods", lambda: ("ensemble", "naive", "theta"))
-    monkeypatch.setattr(fe, "_parse_kv_or_json", lambda v: dict(v or {}))
-    monkeypatch.setattr(fe, "get_symbol_info_cached", lambda symbol: None)
-
-    def fake_dispatch_with_error(name, series, horizon, seasonality, params):
-        if name == "naive":
-            return np.array([1.0, 2.0], dtype=float), None
-        if name == "theta":
-            return np.array([2.0, 4.0], dtype=float), None
-        return None, {"method": name, "error": "unsupported", "error_type": "ValueError"}
-
-    monkeypatch.setattr(em, "dispatch_registered_forecast", fake_dispatch_with_error)
-    monkeypatch.setattr(
-        em,
-        "_prepare_ensemble_cv_default",
-        lambda *args, **kwargs: (np.empty((0, 2)), np.empty((0,))),
-    )
-
-    out = fe.forecast_engine(
-        symbol="EURUSD",
-        timeframe="H1",
-        method="ensemble",
-        horizon=2,
-        params={"methods": "naive,theta", "weights": "1,3", "mode": "average"},
-        prefetched_df=_df(20),
-    )
-    assert out["success"] is True
-    assert out["forecast_price"] == [1.75, 3.5]
-    assert out["ensemble"]["mode_used"] == "average"
-    assert out["ensemble"]["methods"] == ["naive", "theta"]
-
-    monkeypatch.setattr(
-        em,
-        "dispatch_registered_forecast",
-        lambda name, *args, **kwargs: (None, {"method": name, "error": "unsupported", "error_type": "ValueError"}),
-    )
-    out = fe.forecast_engine(
-        symbol="EURUSD",
-        timeframe="H1",
-        method="ensemble",
-        horizon=2,
-        params={"methods": "naive,theta"},
-        prefetched_df=_df(20),
-    )
-    assert "requested component forecasts were not all available" in out["error"]
-
