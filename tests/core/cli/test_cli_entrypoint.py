@@ -272,9 +272,6 @@ def test_unknown_command_json_uses_standard_error_envelope(capsys):
     assert payload["operation"] == "cli"
     assert payload["request_id"]
     assert payload["remediation"]
-    assert payload["documentation"].startswith(
-        "https://github.com/emerzon/mtdata-mcp/blob/"
-    )
     assert payload["documentation"].endswith("/docs/CLI.md")
     assert rendered.startswith("{\n  \"success\": false")
 
@@ -374,9 +371,6 @@ def test_unknown_command_json_skips_leading_global_options(argv, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert status == 2
     assert payload["error_code"] == "cli_unknown_command"
-    assert payload["documentation"].startswith(
-        "https://github.com/emerzon/mtdata-mcp/blob/"
-    )
     assert payload["documentation"].endswith("/docs/CLI.md")
 
 

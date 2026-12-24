@@ -3,42 +3,19 @@
 from __future__ import annotations
 
 import logging
-from importlib import metadata as importlib_metadata
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
 from mtdata.shared.request_context import current_request_id
 
-DOCUMENTATION_REPO_URL = "https://github.com/emerzon/mtdata-mcp"
+# The branch main, as long as no release has a tag (docs/PUBLISHING.md).
+_REPOSITORY = "https://github.com/emerzon/mt-data-mcp/blob/main/"
 
 
-def _documentation_ref() -> str:
-    """Return a Git blob ref, preferring the installed package version."""
-    try:
-        version = str(importlib_metadata.version("mtdata-mcp") or "").strip()
-    except importlib_metadata.PackageNotFoundError:
-        version = ""
-    if version and version.lower() not in {"unknown", "0.0.0"}:
-        return f"v{version.lstrip('v')}"
-    return "main"
+def canonical_documentation_url(path: str) -> str:
+    """The web address of a page such as ``docs/CLI.md#exit-codes``. An installed package has no guides."""
+    return path if path.startswith("https://") else _REPOSITORY + path
 
-
-def canonical_documentation_url(path: str, *, version: Optional[str] = None) -> str:
-    """Map a repo-relative docs path to a stable HTTPS GitHub URL."""
-    raw = str(path or "").strip()
-    if not raw:
-        return DOCUMENTATION_REPO_URL
-    if raw.startswith(("http://", "https://")):
-        return raw
-    doc_path, sep, fragment = raw.partition("#")
-    rel = doc_path.lstrip("./")
-    if not rel.startswith("docs/"):
-        rel = f"docs/{rel}" if rel else "docs"
-    ref = str(version or "").strip() or _documentation_ref()
-    url = f"{DOCUMENTATION_REPO_URL}/blob/{ref}/{rel}"
-    if sep:
-        url = f"{url}#{fragment}"
-    return url
 
 _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     "mt5_connection_error": {

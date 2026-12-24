@@ -81,20 +81,12 @@ def test_forecast_train_errors_point_to_trainable_method_discovery():
     assert out["related_tools"] == ["forecast_list_methods"]
 
 
-def test_canonical_documentation_url_maps_repo_paths_to_github():
-    url = canonical_documentation_url("docs/CLI.md")
-    assert url.startswith("https://github.com/emerzon/mtdata-mcp/blob/")
-    assert url.endswith("/docs/CLI.md")
-
-    with_fragment = canonical_documentation_url(
-        "docs/FORECAST.md#background-training--model-store"
+def test_links_lead_to_the_guides_of_this_repository():
+    """They once named a release that has no tag, in a repository of another name."""
+    assert canonical_documentation_url("docs/CLI.md#exit-codes") == (
+        "https://github.com/emerzon/mt-data-mcp/blob/main/docs/CLI.md#exit-codes"
     )
-    assert with_fragment.endswith(
-        "/docs/FORECAST.md#background-training--model-store"
-    )
-
-    already_https = canonical_documentation_url("https://example.com/guide")
-    assert already_https == "https://example.com/guide"
+    assert canonical_documentation_url("https://example.com/guide") == "https://example.com/guide"
 
 
 def test_build_error_payload_rewrites_documentation_to_https():
@@ -105,8 +97,7 @@ def test_build_error_payload_rewrites_documentation_to_https():
         documentation="docs/CLI.md",
     )
 
-    assert out["documentation"].startswith("https://github.com/emerzon/mtdata-mcp/blob/")
-    assert out["documentation"].endswith("/docs/CLI.md")
+    assert out["documentation"] == canonical_documentation_url("docs/CLI.md")
 
 
 def test_missing_forecast_task_id_points_to_task_discovery():

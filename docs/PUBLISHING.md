@@ -127,3 +127,13 @@ Adjustments from a naive copy of older drafts:
 Keep **0.1.0** aligned with `pyproject.toml` until you intentionally cut a
 new release. Then bump `pyproject.toml` and both `version` fields in
 `server.json` together.
+
+Error messages link to the guides on the branch `main`, because no release has a
+tag yet. When you cut the first one, let `_REPOSITORY` in
+`src/mtdata/shared/error_envelope.py` name its tag (`blob/v0.1.0/`), so that
+every version shows its own guides. Then tag the commit that you publish:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
