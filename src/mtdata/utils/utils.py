@@ -5,10 +5,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import dateparser
 import numpy as np
 import pandas as pd
-from dateparser.date import DateDataParser
+from dateparser.date import DateData, DateDataParser
 
 from .coercion import coerce_cli_scalar
 from .time import as_utc, lies_in_the_future, present
@@ -263,8 +262,21 @@ def to_float_np(
             return empty
 
 
+def _ask_dateparser(text: str, now: datetime, **settings: Any) -> DateData:
+    """Let dateparser read a text. Words such as yesterday count from ``now``, a naive time."""
+    if re.match(r"\d{4}-\d{2}-\d{2}(?:$|[T ])", text):
+        try:
+            date.fromisoformat(text[:10])
+        except ValueError:
+            return DateData()  # It would take 2026-13-01 for 13 January.
+    if re.match(r"\d{1,2}\.\d{1,2}\.\d", text):
+        settings["DATE_ORDER"] = "DMY"  # Whoever writes dots puts the day first.
+    settings |= {"PREFER_DAY_OF_MONTH": "first", "RELATIVE_BASE": now}
+    return DateDataParser(settings=settings).get_date_data(text)
+
+
 def _resolve_iana_timezone_datetime(
-    value: str,
+    value: str, now: Optional[datetime] = None,
 ) -> tuple[Optional[datetime], Optional[Dict[str, Any]]]:
     """Resolve an IANA-zone local time or describe its DST transition conflict."""
     try:
@@ -277,13 +289,8 @@ def _resolve_iana_timezone_datetime(
         local_zone = ZoneInfo(timezone_name)
     except ZoneInfoNotFoundError:
         return None, None
-    local_time = dateparser.parse(
-        local_text,
-        settings={
-            "RETURN_AS_TIMEZONE_AWARE": False,
-            "PREFER_DAY_OF_MONTH": "first",
-        },
-    )
+    local_now = as_utc(now or present()).astimezone(local_zone).replace(tzinfo=None)
+    local_time = _ask_dateparser(local_text, local_now, RETURN_AS_TIMEZONE_AWARE=False).date_obj
     if local_time is None or local_time.tzinfo is not None:
         return None, None
 
@@ -351,9 +358,9 @@ def _iana_timezone_datetime_issue(value: str) -> Optional[Dict[str, Any]]:
     return issue
 
 
-def _parse_iana_timezone_datetime(value: str) -> Optional[datetime]:
+def _parse_iana_timezone_datetime(value: str, now: datetime) -> Optional[datetime]:
     """Parse a local datetime ending in an IANA zone name into naive UTC."""
-    parsed, _ = _resolve_iana_timezone_datetime(value)
+    parsed, _ = _resolve_iana_timezone_datetime(value, now)
     return parsed
 
 
@@ -396,33 +403,22 @@ def _named_period(name: str, today: date) -> Optional[tuple[date, date, str]]:
 
 def _read_moment(text: str, now: datetime) -> tuple[Optional[datetime], Optional[str]]:
     """Read a text as a moment. If it only names a day, month or year, return which of them as well."""
-    zoned = _parse_iana_timezone_datetime(text)
+    zoned = _parse_iana_timezone_datetime(text, now)
     if zoned is not None:
         return zoned, None
     # ISO-shaped values are an automation contract, not natural language.
-    # Validate their calendar token before dateparser can reinterpret an
-    # impossible month as a day (for example, 2026-13-01 -> 2026-01-13).
     if re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", text):
         normalized_iso = re.sub(r"\s+UTC$", "+00:00", text, flags=re.IGNORECASE)
         if normalized_iso.endswith(("Z", "z")):
             normalized_iso = normalized_iso[:-1] + "+00:00"
         try:
-            datetime.fromisoformat(text[:10])
             moment = datetime.fromisoformat(normalized_iso)
         except ValueError:
             return None, None
         return as_utc(moment).replace(tzinfo=None), "day" if len(text) == 10 else None
-    settings: Dict[str, Any] = {
-        "RETURN_AS_TIMEZONE_AWARE": True,
-        "TIMEZONE": "UTC",
-        "TO_TIMEZONE": "UTC",
-        "PREFER_DAY_OF_MONTH": "first",
-        "RELATIVE_BASE": now,
-        "RETURN_TIME_AS_PERIOD": True,
-    }
-    if re.match(r"\d{1,2}\.\d{1,2}\.\d", text):
-        settings["DATE_ORDER"] = "DMY"  # Whoever writes dots puts the day first.
-    found = DateDataParser(settings=settings).get_date_data(text)
+    found = _ask_dateparser(
+        text, now, RETURN_AS_TIMEZONE_AWARE=True, TIMEZONE="UTC", TO_TIMEZONE="UTC", RETURN_TIME_AS_PERIOD=True,
+    )
     if found.date_obj is None:
         return None, None
     moment = found.date_obj.replace(tzinfo=None)

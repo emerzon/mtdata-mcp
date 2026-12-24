@@ -65,13 +65,18 @@ def test_a_text_that_names_days_stands_for_all_of_them(text, first, last):
     ("2026.12.04 10:00", "2026-12-04T10:00"),
     ("2026-12-04T10:00+02:00", "2026-12-04T08:00"),
     ("2026-08-03 09:30 America/New_York", "2026-08-03T13:30"),
+    ("04.12.2026 09:30 America/New_York", "2026-12-04T14:30"),  # Without the zone, it was the same day.
+    ("yesterday 09:30 America/New_York", "2026-12-21T14:30"),
+    ("2 hours ago America/New_York", "2026-12-22T13:30:20.123456"),
 ])
 def test_a_time_of_day_or_a_distance_is_one_moment(text, moment):
     assert _parse_start_datetime(text, now=NOW) == _parse_end_datetime(text, now=NOW) == datetime.fromisoformat(moment)
     assert not names_a_period(text)
 
 
-@pytest.mark.parametrize("text", [None, "", "  ", "2026-13-01", "2026-02-30", "definitely-not-a-date"])
+@pytest.mark.parametrize("text", [
+    None, "", "  ", "2026-13-01", "2026-02-30", "2026-13-01 09:30 America/New_York", "definitely-not-a-date",
+])
 def test_other_texts_are_no_date(text):
     assert _parse_end_datetime(text) is None
 
