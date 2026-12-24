@@ -1624,14 +1624,14 @@ _COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
     "forecast_barrier_prob": (
         f"{CLI_PROGRAM} forecast_barrier_prob EURUSD --barrier "
         "'{\"kind\":\"tp_sl\",\"unit\":\"pct\",\"take_profit\":0.2,"
-        "\"stop_loss\":0.1}' --horizon 8 --method bootstrap",
+        "\"stop_loss\":0.1}' --horizon 8",
         f"{CLI_PROGRAM} forecast_barrier_prob EURUSD --barrier "
-        "'{\"kind\":\"single_price\",\"level\":1.1000}' --horizon 8 "
-        "--method closed_form",
+        "'{\"kind\":\"single_price\",\"level\":1.1000}' --horizon 8",
     ),
     "forecast_barrier_optimize": (
-        f"{CLI_PROGRAM} forecast_barrier_optimize EURUSD --horizon 8 --method auto",
-        f"{CLI_PROGRAM} forecast_barrier_optimize EURUSD --horizon 8 --method mc_gbm_bb",
+        f"{CLI_PROGRAM} forecast_barrier_optimize EURUSD --horizon 8",
+        f"{CLI_PROGRAM} forecast_barrier_optimize EURUSD --horizon 8 "
+        "--commission-bps-per-side 0.3 --slippage-bps 0.2",
     ),
     "patterns_detect": (
         f"{CLI_PROGRAM} patterns_detect BTCUSD --timeframe H1 --mode candlestick",
