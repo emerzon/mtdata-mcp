@@ -8,7 +8,7 @@ import pytest
 
 from mtdata.core.trading.execution import _close_positions
 from mtdata.utils import mt5
-from tests._terminal import DAY, HOUR, Terminal, utc
+from tests._terminal import DAY, HOUR, Terminal, new_york_plus_7, utc
 
 H1 = 16385
 FOREX_CLOSE = "2026-12-18 21:59:59"
@@ -50,6 +50,26 @@ def test_the_last_quote_before_a_forex_holiday_tells_the_clock_as_well(monkeypat
 
     assert _last_bar() == utc(last_quote[:10] + " 21:00")
     assert mt5.describe_mt5_time_normalization()["clock_basis"] == "last_forex_quote"
+
+
+def _london(epoch: float) -> float:
+    return datetime.fromtimestamp(epoch, ZoneInfo("Europe/London")).utcoffset().total_seconds()
+
+
+@pytest.mark.parametrize(("now", "offset", "server_tz", "last_quote"), [
+    ("2026-03-08 12:00", new_york_plus_7, "America/New_York+7", "2026-03-06 21:59:59"),
+    ("2026-11-01 12:00", new_york_plus_7, "America/New_York+7", "2026-10-30 20:59:59"),
+    ("2026-03-29 12:00", _london, "Europe/London", "2026-03-27 20:59:59"),
+])
+def test_it_does_so_on_the_sunday_of_a_clock_change(monkeypatch, now, offset, server_tz, last_quote):
+    """The quote is from Friday, and so is its offset."""
+    terminal = Terminal(now, offset=offset).add("EURUSD", last_quote=last_quote).install(monkeypatch, server_tz=server_tz)
+    summer = _hourly("2025-07-09 12:00", days=2)
+    terminal.add_bars("EURUSD", H1, summer)
+
+    assert list(mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 100)["time"]) == summer
+    assert mt5.describe_mt5_time_normalization()["clock_basis"] == "last_forex_quote"
+    assert mt5.terminal_clock_warning() is None
 
 
 def test_a_terminal_in_utc_is_recognised_although_a_broker_zone_is_set(monkeypatch):
@@ -142,10 +162,6 @@ def test_a_running_server_waits_only_once_for_a_quote_that_settles_the_clock(mon
         terminal.wait(61)
 
     assert terminal.now - started - 610 < 2
-
-
-def _london(epoch: float) -> float:
-    return datetime.fromtimestamp(epoch, ZoneInfo("Europe/London")).utcoffset().total_seconds()
 
 
 def test_a_broker_in_london_is_right_in_winter_and_across_the_change(monkeypatch):

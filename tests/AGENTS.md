@@ -79,7 +79,7 @@ Large modules use subdirectories for organization:
 
 - **MT5 interactions**: Always use `unittest.mock.patch`, the `mt5_module` fixture, or a `_mt5_stub`. Never call real MT5 API in tests.
 - **All tools on one terminal**: `tests/core/_terminal.py` is a made-up MetaTrader 5 with prices, positions, orders and past trades that every tool can work on. `tests/core/test_answer_forms.py` calls the tools there and compares JSON with the texts of CLI and MCP. A new tool needs a line in its `CALLS`.
-- **Made-up terminal**: For everything that depends on time (broker clock, wrong PC clock, closed markets, hidden symbols, missing bars, new deals), use `Terminal` from `tests/_terminal.py`. It keeps broker time and stands in for the MetaTrader5 package itself, so the real adapter and gateway run. Tests give all times in UTC and move the clock instead of waiting.
+- **Made-up terminal**: For everything that depends on time (broker clock, wrong PC clock, closed markets, hidden symbols, missing bars, new deals), use `Terminal` from `tests/_terminal.py`. It keeps broker time and stands in for the MetaTrader5 package itself, so the real adapter and gateway run. Tests give all times in UTC and move the clock instead of waiting. Set `answers = False` to test a process that has not connected yet, such as a single command.
 - **MetaTrader's numbers**: Hand-made gateways inherit from `MT5Constants` in the same file, which reads the constants from the installed package. Do not write them down by hand.
 - **torch/GPU**: Some `_coverage` tests inject a fake `torch` module — conftest clears scipy cache to prevent cross-test leaks.
 - **Style**: Both `def test_*()` (pytest-style) and `class TestX(unittest.TestCase)` coexist. New tests can use either.

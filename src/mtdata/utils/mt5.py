@@ -665,12 +665,12 @@ def _clock_shown_by(
     if len(possible) == 1 < len(clocks):
         return _TerminalClock(possible[0], "quotes", settled=True)
     if closure is not None:
-        # The last forex quotes came right before the close, on whatever clock.
+        # The last forex quotes came right before the close, on whatever clock. Clocks may have changed since then.
         last = max((quoted for name, quoted in quotes.items() if is_probably_forex_symbol(name)), default=0.0)
-        mode = _clock_at(last - closure[0].timestamp(), clocks)
+        late = last - closure[0].timestamp()
+        mode = _clock_at(late, _possible_clocks(closure[0].timestamp()))
         if mode is not None:
             return _TerminalClock(mode, "last_forex_quote", settled=True)
-        late = last - closure[0].timestamp()
         if len(clocks) == 1 and late > 0 and _clock_at(lead, clocks) is None:
             evidence = f"The last forex quote seems to come {round(late / 60)} minutes after the close"
             return _TerminalClock(next(iter(clocks)), "assumed", _clock_contradiction(evidence, None))
