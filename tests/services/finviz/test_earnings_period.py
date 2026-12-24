@@ -46,22 +46,92 @@ def test_the_whole_week_with_what_is_over(site, new_york):
     assert result["pagination"]["total"] == len(WEEK)
 
 
-def test_rows_outside_the_period_are_rejected_with_a_warning(site, new_york):
+@pytest.mark.parametrize(
+    ("clock", "still_to_come"),
+    [
+        ("09:29", ["ANGH", "CTOR", "DJCO"]),
+        ("09:30", ["CTOR", "DJCO"]),
+        ("15:59", ["CTOR", "DJCO"]),
+        ("16:01", ["CTOR", "DJCO"]),
+        ("19:59", ["CTOR", "DJCO"]),
+        ("20:00", []),
+    ],
+)
+def test_reports_after_the_close_stay_until_the_evening_is_over(site, new_york, clock, still_to_come):
+    site.pages["/screener.ashx"] = screener(reports(WEEK))
+    new_york(f"2026-12-23 {clock}")
+    result = earnings()
+    assert symbols(result) == still_to_come
+    # From the close on, nobody knows whether they have reported.
+    status = "may already have reported" if "16:00" <= clock < "20:00" else None
+    assert {row.get("report_status") for row in result["items"]} <= {status}
+    if not still_to_come:
+        assert result["message"] == "All 9 reports of this period are out."
+        assert "--period next-week" in result["hint"]
+
+
+BUSY_WEEK = [
+    (f"D{day}{session}{number:03d}", f"Dec {21 + day}/{session}")
+    for day, count in enumerate((300, 420, 460, 620, 100))
+    for session in "ba"
+    for number in range(count // 2)
+]
+
+
+@pytest.mark.parametrize(
+    ("now", "first", "due", "most_requests"),
+    [
+        ("2026-12-21 08:00", "D0b000", 1_900, 1),
+        ("2026-12-22 10:00", "D1a000", 1_390, 9),
+        ("2026-12-23 12:00", "D2a000", 950, 9),
+        ("2026-12-25 08:00", "D4b000", 100, 9),
+        ("2026-12-25 17:00", "D4a000", 50, 9),
+    ],
+)
+def test_the_first_report_still_due_is_found_in_a_few_requests(site, new_york, now, first, due, most_requests):
+    site.pages["/screener.ashx"] = screener(reports(BUSY_WEEK), lambda token, _stock: token == "earningsdate_thisweek")
+    new_york(now)
+    result = earnings()
+    wanted = [ticker for ticker, _day in BUSY_WEEK]
+    begin = wanted.index(first)
+    assert symbols(result) == wanted[begin : begin + 20]
+    assert result["pagination"]["total"] == due
+    assert result["reports_in_period"] == 1_900
+    assert len(site.requests) <= most_requests
+    # Every request asked for this week, not for the whole market.
+    assert {request.params["f"] for request in site.requests} == {"earningsdate_thisweek"}
+
+    known = len(site.requests)
+    assert symbols(earnings(page=2)) == wanted[begin + 20 : begin + 40]
+    assert len(site.requests) <= known + 2
+
+
+def test_rows_outside_the_period_are_left_out_with_a_warning(site, new_york):
     rows = [("OLD", "Feb 04/a"), ("GOOD", "Dec 24/a"), ("BAD", "soon")]
     site.pages["/screener.ashx"] = screener(reports(rows))
     new_york("2026-12-22 10:00")
-    result = earnings()
+    result = earnings(include_elapsed=True)
     assert symbols(result) == ["GOOD"]
     assert result["period_rows_rejected"] == 2
     assert result["partial"] is True
-    assert "2 provider row(s)" in result["warnings"][0]
+    assert "Left out 2 rows" in result["warnings"][0]
+
+
+def test_an_answer_for_other_days_is_no_empty_week(site, new_york):
+    site.pages["/screener.ashx"] = screener(reports([("OLD", "Feb 04/a"), ("OLDER", "Feb 05/a")]))
+    new_york("2026-12-22 10:00")
+    result = earnings()
+    assert result["success"] is False
+    assert result["error_code"] == "finviz_no_data"
+    assert "from 2026-12-21 to 2026-12-27" in result["error"] and "Feb 04/a" in result["error"]
 
 
 @pytest.mark.parametrize("period, token", [("next-week", "nextweek"), ("this-month", "thismonth"), ("previous-week", "prevweek")])
 def test_each_period_has_its_own_filter(site, new_york, period, token):
     site.pages["/screener.ashx"] = screener([])
     new_york("2026-12-22 10:00")
-    assert earnings(period=period)["success"] is True
+    result = earnings(period=period)
+    assert result["message"] == "Finviz lists no reports for this period."
     assert site.requests[0].params["f"] == f"earningsdate_{token}"
 
 
@@ -77,16 +147,15 @@ def test_a_row_shows_day_session_and_the_delayed_price(site, new_york):
         {
             "symbol": "PAYX",
             "earnings_date": "2026-12-22",
-            "earnings": "Dec 22/b",
             "earnings_timing": "before_market",
             "market_cap": "39.44B",
             "price": 110.8,
             "price_change_pct": 1.19,
-            "price_change_basis": "daily_market_move",
             "volume": 2_298_437,
         }
     ]
     assert result["price_source"] == "finviz_delayed" and result["data_delayed"] is True
+    assert result["price_change_basis"] == "daily_market_move"
     assert result["units"] == {"price_change_pct": "percent (1.0 = 1%)"}
     assert "--start 2026-12-21 --end 2026-12-27" in result["hint"]
     full = earnings(detail="full")
@@ -104,3 +173,11 @@ def test_the_year_of_a_date_follows_from_the_period(site, new_york, now, period,
     site.pages["/screener.ashx"] = screener(reports([("X", cell)]))
     new_york(now)
     assert earnings(period=period)["items"][0]["earnings_date"] == day
+
+
+def test_wrong_inputs_are_refused_before_a_request(site):
+    period = earnings(period="Bad")
+    assert period["error_code"] == "finviz_earnings_invalid_period"
+    assert period["valid_values"]["period"] == ["this-week", "next-week", "previous-week", "this-month"]
+    assert earnings(detail="banana")["error_code"] == "finviz_earnings_invalid_detail"
+    assert site.requests == []

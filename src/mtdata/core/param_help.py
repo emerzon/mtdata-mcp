@@ -247,8 +247,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "returns a capability error instead of a fake table."
     ),
     ("calendar", "include_elapsed"): (
-        "Include earnings already released in the selected period. Defaults to "
-        "false; after the US cash close this can empty this-week results."
+        "Include reports of the period that are out already. Default false: "
+        "reports before the open leave the list at 09:30 New York, reports after "
+        "the close at 20:00."
     ),
     ("forecast_barrier_optimize", "method"): "Model of the prices: mc_gbm_bb (default, exact), mc_gbm, hmm_mc, garch, bootstrap, heston, jump_diffusion, auto, or ensemble.",
     ("forecast_barrier_prob", "barrier"): (

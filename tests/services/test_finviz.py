@@ -939,18 +939,6 @@ class TestFinvizTools:
         assert result["error_code"] == "finviz_insider_activity_invalid_detail"
         mock_get_activity.assert_not_called()
 
-    @patch("mtdata.core.finviz.calendar.get_earnings_calendar")
-    def test_finviz_earnings_rejects_invalid_detail(self, mock_get_earnings):
-        from mtdata.core.finviz import finviz_earnings
-
-        raw = getattr(finviz_earnings, "__wrapped__", finviz_earnings)
-        result = raw(detail="banana")
-
-        assert result["success"] is False
-        assert "compact, standard, summary, full" in result["error"]
-        assert result["error_code"] == "finviz_earnings_invalid_detail"
-        mock_get_earnings.assert_not_called()
-
     def test_finviz_calendar_uses_start_end_dates(self):
         from mtdata.core.finviz import finviz_calendar
 

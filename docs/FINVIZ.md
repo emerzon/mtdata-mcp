@@ -200,7 +200,7 @@ mtdata-cli calendar --kind earnings --view period --period this-week --include-e
 | `--country` / `--currency` | (none) | Economic only, for example `US` / `USD`. Finviz currently covers US releases; a non-US filter can return an empty table even when that region has events. |
 | `--start` / `--end` | live window | Inclusive `YYYY-MM-DD`, ISO timestamp, or relative date. Date-only values select the `America/New_York` day; timestamps keep their time-of-day and filter `scheduled_at`. |
 | `--upcoming` | live default | Economic only: keep unreleased events. Defaults on when no date range is passed, off for an explicit range. |
-| `--include-elapsed` | `false` | Period view: include already-released dates. `previous-week` is always an archive. |
+| `--include-elapsed` | `false` | Period view: include reports that are out already. `previous-week` is always an archive. |
 | `--limit` / `--page` | `20` / `1` | Page size. |
 
 Default ranges report `start`, `end`, and `calendar_timezone`. Timestamp
@@ -334,9 +334,16 @@ Earnings rows distinguish exact times from session buckets. Provider `08:30`
 and `16:30` New York markers become a calendar date with
 `earnings_timing=before_market` or `after_market` and
 `event_time_precision=session_bucket`. `is_earning_date_estimate` qualifies
-the date. Period view constrains every date to the requested window; a
-yearless token that cannot be reconciled is rejected with
-`period_rows_rejected`, `partial`, and a warning.
+the date.
+
+The period view lists companies in the order of their reports, with price and
+volume. Finviz gives the day and whether the report comes before the open or
+after the close, but no time. So reports before the open leave the list of the
+current week at 09:30 New York, and reports after the close at 20:00. From
+16:00 on, the latter carry `report_status="may already have reported"`.
+`pagination.total` counts the reports still to come, `reports_in_period` all of
+them. Rows with a day outside the period are left out with a warning
+(`period_rows_rejected`, `partial`).
 
 Earnings EPS families stay unlabeled (`eps_basis=provider_unspecified` and
 `eps_reported_basis=provider_unspecified`) because Finviz does not name the

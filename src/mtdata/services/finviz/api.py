@@ -3,6 +3,7 @@
 import datetime
 import json
 import logging
+from bisect import bisect_left
 from functools import wraps
 from typing import Any, Callable, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo
@@ -43,24 +44,13 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 
-def _earnings_event_has_elapsed(
-    value: Any,
-    *,
-    event_date: datetime.date,
-    reference_date: datetime.date,
-    reference_time: datetime.time,
-) -> bool:
-    """Return whether a dated Finviz `/b` or `/a` earnings slot has passed."""
-    if event_date < reference_date:
-        return True
-    if event_date > reference_date:
-        return False
-    token = str(value or "").strip().lower()
-    if token.endswith("/b"):
-        return reference_time >= datetime.time(9, 30)
-    if token.endswith("/a"):
-        return reference_time >= datetime.time(16, 0)
-    return False
+# When a report counts as out. Finviz gives only the day and the session, so a report after the close gets the whole
+# evening: at 16:01 none of them can be out yet.
+_REPORT_SESSIONS = {
+    "/b": ("before_market", datetime.time(9, 30)),
+    "/a": ("after_market", datetime.time(20, 0)),
+}
+_MARKET_CLOSE = datetime.time(16, 0)
 
 
 def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
@@ -86,20 +76,19 @@ def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
     return decorate
 
 
-def _rows_of_page(
-    load: Callable[[int], tuple[List[Dict[str, Any]], int]], page_rows: int, *, limit: int, page: int
+def _read_rows(
+    load: Callable[[int], tuple[List[Dict[str, Any]], int]], page_rows: int, *, start: int, count: int
 ) -> tuple[List[Dict[str, Any]], int]:
-    """Read one page of ``limit`` rows from Finviz pages of ``page_rows`` rows; only pages that hold them are loaded."""
-    start = (page - 1) * limit
+    """Read ``count`` rows from position ``start`` on. Only the Finviz pages of ``page_rows`` that hold them are loaded."""
     number, skip = start // page_rows + 1, start % page_rows
     rows, total = load(number)
-    while len(rows) < skip + limit and number * page_rows < total:
+    while len(rows) < skip + count and number * page_rows < total:
         number += 1
         more, _total = load(number)
         if not more:
             break
         rows = rows + more
-    return rows[skip : skip + limit], total
+    return rows[skip : skip + count], total
 
 
 def _strip_string_fields_in_rows(rows: List[Dict[str, Any]], *keys: str) -> List[Dict[str, Any]]:
@@ -251,7 +240,9 @@ def screen_stocks(
     limit, page = sanitize_pagination(limit, page)
     order_name, ascend, order_applied = _resolve_finviz_screen_order(order)
     request = (view, tuple((filters or {}).items()), order_name, ascend)
-    stocks, total = _rows_of_page(lambda number: screen_page(*request, number), SCREEN_PAGE_ROWS, limit=limit, page=page)
+    stocks, total = _read_rows(
+        lambda number: screen_page(*request, number), SCREEN_PAGE_ROWS, start=(page - 1) * limit, count=limit
+    )
     out = {
         "view": view,
         "filters": filters or {},
@@ -354,60 +345,69 @@ def get_earnings_calendar(
 ) -> Dict[str, Any]:
     """Get the companies that report in a period, from the screener, in order of their report.
 
-    ``period`` is "This Week", "Next Week", "Previous Week" or "This Month". Reports that are over are left out of the
+    ``period`` is "This Week", "Next Week", "Previous Week" or "This Month". Reports that are out are left out of the
     current week and month, unless ``include_elapsed`` is set.
     """
     limit, page = sanitize_pagination(limit, page)
     now = dates.finviz_now()
-    reference_date, reference_time = now.date(), now.time()
     period_key = period.lower().replace(" ", "-")
-    period_window = finviz_earnings_period_window(period_key, reference_date)
-    skip_elapsed = not include_elapsed and period_key in {"this-week", "this-month"}
-    kept: List[Dict[str, Any]] = []
-    rejected = 0
-    number, complete = 0, False
-    while len(kept) <= page * limit and not complete:
-        number += 1
-        rows, total = screen_page("financial", (("Earnings Date", period),), "Earnings Date", True, number)
-        complete = number * SCREEN_PAGE_ROWS >= total
-        for row in rows:
-            event_date = parse_finviz_earnings_date(
-                row.get("Earnings"), reference_date=reference_date, period_window=period_window
-            )
-            if event_date is None:
-                rejected += 1
-            elif not skip_elapsed or not _earnings_event_has_elapsed(
-                row["Earnings"],
-                event_date=event_date,
-                reference_date=reference_date,
-                reference_time=reference_time,
-            ):
-                kept.append(row)
-    items = kept[(page - 1) * limit : page * limit]
+    first_day, last_day = finviz_earnings_period_window(period_key, now.date())
+
+    def load(number: int) -> Any:
+        return screen_page("financial", (("Earnings Date", period),), "Earnings Date", True, number)
+
+    def session_of(row: Dict[str, Any]) -> tuple[Optional[datetime.date], Optional[str], datetime.time]:
+        cell = str(row.get("Earnings") or "")
+        day = parse_finviz_earnings_date(cell, reference_date=now.date(), period_window=(first_day, last_day))
+        return day, *_REPORT_SESSIONS.get(cell[-2:].lower(), (None, datetime.time.max))
+
+    def is_to_come(position: int) -> bool:
+        number, index = divmod(position, SCREEN_PAGE_ROWS)
+        day, _timing, out_at = session_of(load(number + 1).rows[index])
+        return day is not None and (day, out_at) > (now.date(), now.time())
+
+    rows, matches = load(1)
+    if rows and all(session_of(row)[0] is None for row in rows):
+        raise FinvizNoData(
+            f"Finviz lists no report from {first_day} to {last_day}: its answer for {period!r} begins with "
+            f"{rows[0].get('Earnings')!r}."
+        )
+    skips_reported = not include_elapsed and period_key in {"this-week", "this-month"}
+    start = 0
+    if skips_reported and matches and not is_to_come(0):
+        # Rows are in order of their report, so halving finds the first one still to come: 8 pages of 95 at most.
+        start = bisect_left(range(matches), True, key=is_to_come)
+    rows, _total = _read_rows(load, SCREEN_PAGE_ROWS, start=start + (page - 1) * limit, count=limit)
+    earnings, rejected = [], 0
+    for row in rows:
+        day, timing, _out_at = session_of(row)
+        if day is None:
+            rejected += 1
+            continue
+        row |= {"earnings_date": day.isoformat(), "earnings_timing": timing}
+        if skips_reported and day == now.date() and timing == "after_market" and now.time() >= _MARKET_CLOSE:
+            row["report_status"] = "may already have reported"
+        earnings.append(row)
     out: Dict[str, Any] = {
         "period": period,
-        "include_elapsed": bool(include_elapsed),
-        "period_start": period_window[0].isoformat(),
-        "period_end": period_window[1].isoformat(),
-        "period_rows_rejected": rejected,
-        "elapsed_filter_applied": skip_elapsed,
-        "calendar_reference_date": reference_date.isoformat(),
+        "period_start": first_day.isoformat(),
+        "period_end": last_day.isoformat(),
+        "include_elapsed": not skips_reported,
         "calendar_reference_at": now.isoformat(timespec="seconds"),
         "calendar_timezone": FINVIZ_CALENDAR_TIMEZONE,
-        "count": len(items),
+        "reports_in_period": matches,
+        "count": len(earnings),
+        "total": matches - start,
         "limit": limit,
         "page": page,
-        "total": len(kept) if complete else None,
-        "total_lower_bound": len(kept),
-        "has_more": len(kept) > page * limit,
-        "earnings": items,
+        "earnings": earnings,
     }
     if rejected:
-        out["partial"] = True
-        out["warnings"] = [
-            f"Rejected {rejected} provider row(s) whose earnings date could not be reconciled with "
-            f"{period_window[0].isoformat()} through {period_window[1].isoformat()}."
-        ]
+        out |= {
+            "partial": True,
+            "period_rows_rejected": rejected,
+            "warnings": [f"Left out {rejected} rows whose report date is not between {first_day} and {last_day}."],
+        }
     return out
 
 
@@ -609,7 +609,7 @@ def _calendar_rows(
         answer = calendar_page(kind, date_from, date_to, number)
         return answer["items"], int(answer.get("totalItemsCount") or len(answer["items"]))
 
-    return _rows_of_page(load, CALENDAR_PAGE_ROWS, limit=limit, page=page)
+    return _read_rows(load, CALENDAR_PAGE_ROWS, start=(page - 1) * limit, count=limit)
 
 
 @_answer("calendar_earnings")

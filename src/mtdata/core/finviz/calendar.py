@@ -2,7 +2,6 @@
 
 import re
 from datetime import (
-    date,
     datetime,
     timezone,
 )
@@ -25,7 +24,6 @@ from mtdata.core.finviz.common import (
     _append_finviz_warning,
     _apply_finviz_pagination_contract,
     _attach_finviz_delayed_root_metadata,
-    _build_tool_contract_meta,
     _finviz_units_of_rows,
     _format_finviz_large_number,
     _normalize_finviz_output_key,
@@ -43,9 +41,7 @@ from mtdata.services.finviz import (
     get_economic_calendar,
 )
 from mtdata.services.finviz.dates import (
-    finviz_earnings_period_window,
     parse_finviz_date_only_token,
-    parse_finviz_earnings_date,
 )
 from mtdata.services.finviz.utils import (
     finviz_calendar_impact,
@@ -65,65 +61,22 @@ from mtdata.utils.utils import (
     _parse_start_datetime,
 )
 
-
-def _finviz_earnings_error_code(message: str) -> str:
-    text = str(message or "")
-    if "rate limit" in text.lower():
-        return "finviz_rate_limited"
-    if "Invalid period" in text:
-        return "finviz_earnings_invalid_period"
-    if "No earnings calendar data available" in text:
-        return "finviz_earnings_no_data"
-    return "finviz_earnings_failed"
-
-
 _FINVIZ_EARNINGS_PERIODS = {
     "this-week": "This Week",
     "next-week": "Next Week",
     "previous-week": "Previous Week",
     "this-month": "This Month",
 }
-_FINVIZ_EARNINGS_PERIOD_ALIASES = {
-    value.lower(): key for key, value in _FINVIZ_EARNINGS_PERIODS.items()
-}
-
-
-def _normalize_finviz_earnings_period(value: Any) -> Optional[tuple[str, str]]:
-    text = str(value or "").strip()
-    key = text.lower()
-    key = key.replace("_", "-")
-    if key in _FINVIZ_EARNINGS_PERIODS:
-        return key, _FINVIZ_EARNINGS_PERIODS[key]
-    label_key = text.lower()
-    if label_key in _FINVIZ_EARNINGS_PERIOD_ALIASES:
-        canonical = _FINVIZ_EARNINGS_PERIOD_ALIASES[label_key]
-        return canonical, _FINVIZ_EARNINGS_PERIODS[canonical]
-    return None
-
-
 _FINVIZ_EARNINGS_COMPACT_FIELDS = (
     "symbol",
-    "company",
     "earnings_date",
-    "earnings",
     "earnings_timing",
-    "eps_estimate",
-    "eps_actual",
-    "eps_surprise",
-    "eps_basis",
-    "eps_reported_surprise",
-    "eps_reported_basis",
-    "eps_surprise_direction_conflict",
+    "report_status",
     "market_cap",
     "price",
     "price_change_pct",
-    "price_change_basis",
     "volume",
 )
-_FINVIZ_EARNINGS_TIMING_SUFFIXES = {
-    "/b": "before_market",
-    "/a": "after_market",
-}
 _FINVIZ_EARNINGS_SESSION_TIMES = {
     (8, 30, 0): "before_market",
     (16, 30, 0): "after_market",
@@ -223,31 +176,6 @@ _FINVIZ_CALENDAR_STANDARD_FIELDS = (
     "impact",
     "provider_conflicts",
 )
-
-
-def _normalize_finviz_earnings_rows(
-    rows: List[Dict[str, Any]], *, period_key: str, reference_date: date
-) -> List[Dict[str, Any]]:
-    """Name the cells of the screener and add the day and the session of the report."""
-    window = finviz_earnings_period_window(period_key, reference_date)
-    out = []
-    for source in rows:
-        row = _read_finviz_screen_row(source)
-        token = str(row.get("earnings") or "")
-        timing = _FINVIZ_EARNINGS_TIMING_SUFFIXES.get(token[-2:].lower())
-        if timing:
-            row["earnings_timing"] = timing
-        day = parse_finviz_earnings_date(token, reference_date=reference_date, period_window=window)
-        if day is not None:
-            row["earnings_date"] = day.isoformat()
-        if row.get("change_pct") is not None:
-            row["price_change_pct"] = row.pop("change_pct")
-            row["price_change_basis"] = "daily_market_move"
-        formatted = _format_finviz_large_number(row.get("market_cap"))
-        if formatted:
-            row["market_cap_formatted"] = formatted
-        out.append(row)
-    return out
 
 
 def _calendar_input_has_clock_time(value: str) -> bool:
@@ -611,38 +539,6 @@ def _attach_economic_release_values(item: Dict[str, Any]) -> Dict[str, Any]:
     else:
         normalized["value_parse_status"] = "partial"
     return normalized
-
-
-def _compact_finviz_earnings_items(items: Any) -> List[Any]:
-    if not isinstance(items, list):
-        return []
-    compact_rows: List[Any] = []
-    for item in items:
-        if not isinstance(item, dict):
-            compact_rows.append(item)
-            continue
-        compact_fields = _FINVIZ_EARNINGS_COMPACT_FIELDS
-        if (
-            item.get("eps_surprise_direction_conflict") is True
-            and _finviz_signed_direction(item.get("eps_reported_surprise")) == 0
-            and _finviz_signed_direction(item.get("eps_surprise")) not in (None, 0)
-        ):
-            compact_fields = tuple(
-                field
-                for field in _FINVIZ_EARNINGS_COMPACT_FIELDS
-                if field != "eps_reported_surprise"
-            )
-        row = {
-            field: item[field]
-            for field in compact_fields
-            if field in item
-        }
-        if "market_cap" in row:
-            market_cap_formatted = _format_finviz_large_number(row.get("market_cap"))
-            if market_cap_formatted:
-                row["market_cap"] = market_cap_formatted
-        compact_rows.append(row)
-    return compact_rows
 
 
 _FINVIZ_CALENDAR_COUNTRY_PREFIXES = (
@@ -1724,218 +1620,74 @@ def finviz_earnings(
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
     """
-    Get the period-based earnings calendar from Finviz.
-    
-    Internal adapter. Public callers use
-    ``calendar(kind='earnings', view='period')``.
-    
-    Parameters
-    ----------
-    period : str
-        Calendar period: this-week, next-week, previous-week, or this-month.
-        Current periods return upcoming dates by default. Previous-week is
-        always an archive.
-    limit : int
-        Max items per page (default 10)
-    page : int
-        Page number for pagination (default 1)
-    include_elapsed : bool
-        Include events that have elapsed in New York time. Before-market events
-        elapse at 09:30 and after-market events at 16:00 (default false).
-    detail : {"compact", "full"}
-        Response detail level. Compact returns calendar-focused rows; full keeps
-        all normalized provider columns and adds the tool metadata block.
-    
-    Returns
-    -------
-    dict
-        Earnings calendar data
+    Get the companies that report in a week or month, with their latest price.
+
+    Internal adapter. Public callers use ``calendar(kind='earnings', view='period')``.
+
+    The current week and month show the reports that are still to come, unless ``include_elapsed`` is set. A report
+    before the open counts as out from 09:30 New York on, one after the close from 20:00 on, because Finviz does not
+    give the time of a report.
     """
     def _run() -> Dict[str, Any]:
-        normalized_period = _normalize_finviz_earnings_period(period)
-        if normalized_period is None:
-            return {
-                "success": False,
-                "error": (
-                    "Invalid period. Use one of: "
-                    + ", ".join(sorted(_FINVIZ_EARNINGS_PERIODS))
-                    + "."
-                ),
-                "error_code": "finviz_earnings_invalid_period",
-                "meta": _build_tool_contract_meta(
-                    tool="finviz_earnings",
-                    request={"period": period, "limit": limit, "page": page, "detail": detail},
-                ),
-            }
-        period_key, period_value = normalized_period
-        request = {
-            "period": period_key,
-            "limit": limit,
-            "page": page,
-            "include_elapsed": include_elapsed,
-            "detail": detail,
-        }
+        period_key = str(period or "").strip().lower().replace("_", "-").replace(" ", "-")
+        if period_key not in _FINVIZ_EARNINGS_PERIODS:
+            return build_error_payload(
+                "Invalid period. Use one of: " + ", ".join(sorted(_FINVIZ_EARNINGS_PERIODS)) + ".",
+                code="finviz_earnings_invalid_period",
+                operation="calendar",
+                valid_values={"period": list(_FINVIZ_EARNINGS_PERIODS)},
+            )
         detail_error = _validate_finviz_detail(detail, operation="finviz_earnings")
         if detail_error is not None:
             return detail_error
         result = get_earnings_calendar(
-            period=period_value,
+            period=_FINVIZ_EARNINGS_PERIODS[period_key],
             limit=limit,
             page=page,
             include_elapsed=include_elapsed,
         )
-        if not isinstance(result, dict):
-            return {
-                "success": False,
-                "error": "Unexpected earnings calendar response.",
-                "error_code": "finviz_earnings_failed",
-                "meta": _build_tool_contract_meta(
-                    tool="finviz_earnings",
-                    request=request,
-                ),
-            }
-        if result.get("error"):
-            error_out = {
-                "success": False,
-                "error": str(result.get("error")),
-                "error_code": str(result.get("error_code") or "").strip()
-                or _finviz_earnings_error_code(str(result.get("error"))),
-                "meta": _build_tool_contract_meta(
-                    tool="finviz_earnings",
-                    request=request,
-                ),
-            }
-            for key in (
-                "retryable",
-                "retry_after_seconds",
-                "remediation",
-                "provider",
-                "endpoint",
-            ):
-                if result.get(key) not in (None, ""):
-                    error_out[key] = result[key]
-            return error_out
+        if not result.get("success"):
+            return result
 
-        items = result.get("earnings")
-        if not isinstance(items, list):
-            items = []
-        reference_date_text = str(result.get("calendar_reference_date") or "")
-        try:
-            reference_date = datetime.strptime(reference_date_text, "%Y-%m-%d").date()
-        except ValueError:
-            reference_date = finviz_dates.finviz_now().date()
-        normalized_items = _normalize_finviz_earnings_rows(
-            items,
-            period_key=period_key,
-            reference_date=reference_date,
-        )
         detail_mode = normalize_output_verbosity_detail(detail, default="compact")
-        output_items = (
-            normalized_items
-            if detail_mode == "full"
-            else _compact_finviz_earnings_items(normalized_items)
-        )
-        stats = {
-            "truncated": result.get("truncated"),
-        }
-        out: Dict[str, Any] = {
-            "success": True,
-            "period": period_key,
-            "detail": detail_mode,
-            "items": output_items,
-            "row_key": "items",
-            "count": len(output_items),
-            "total": result.get("total"),
-            "page": result.get("page"),
-            "pages": result.get("pages"),
-            "has_more": bool(result.get("has_more")),
-            "truncated": bool(result.get("truncated")),
-            "calendar_reference_date": reference_date.isoformat(),
-            "calendar_timezone": str(
-                result.get("calendar_timezone") or "America/New_York"
-            ),
-            "calendar_order": (
-                "upcoming_date_ascending"
-                if result.get("elapsed_filter_applied") is True
-                else "period_start_ascending"
-            ),
-            "include_elapsed": bool(include_elapsed),
-            "includes_elapsed_dates": bool(
-                period_key == "previous-week"
-                or (
-                    period_key in {"this-week", "this-month"}
-                    and result.get("elapsed_filter_applied") is not True
-                )
-            ),
-        }
-        if result.get("calendar_reference_at") not in (None, ""):
-            out["calendar_reference_at"] = result["calendar_reference_at"]
-        if result.get("elapsed_filter_applied") is True:
-            out["elapsed_cutoff_date"] = reference_date.isoformat()
-            if result.get("calendar_reference_at") not in (None, ""):
-                out["elapsed_cutoff_at"] = result["calendar_reference_at"]
-        units = _finviz_units_of_rows(output_items)
+        rows = []
+        for source in result["earnings"]:
+            row = _read_finviz_screen_row(source)
+            row["price_change_pct"] = row.pop("change_pct", None)
+            formatted = _format_finviz_large_number(row.get("market_cap"))
+            if detail_mode == "full":
+                row["market_cap_formatted"] = formatted
+            else:
+                row = {field: row.get(field) for field in _FINVIZ_EARNINGS_COMPACT_FIELDS}
+                row["market_cap"] = formatted
+            rows.append({key: value for key, value in row.items() if value is not None})
+        out = {key: value for key, value in result.items() if key != "earnings"}
+        out |= {"period": period_key, "detail": detail_mode, "items": rows, "row_key": "items"}
+        units = _finviz_units_of_rows(rows)
         if units:
             out["units"] = units
-        if any(item.get("price") is not None for item in output_items):
+        if any("price" in row for row in rows):
             _attach_finviz_delayed_root_metadata(out)
-        if out["count"] == 0 and not include_elapsed:
-            out["message"] = (
-                "No unelapsed earnings remain in this period after the "
-                "include_elapsed=false filter."
-            )
+            out["price_change_basis"] = "daily_market_move"
+        if not result["reports_in_period"]:
+            out["message"] = "Finviz lists no reports for this period."
+        elif not result["total"]:
+            out["message"] = f"All {result['reports_in_period']} reports of this period are out."
+            out["hint"] = "Pass --include-elapsed true to see them, or --period next-week for the next ones."
+        elif not rows:
+            out["message"] = f"Page {page} is beyond the {result['total']} reports of this period."
+        elif detail_mode != "full":
             out["hint"] = (
-                "Pass --include-elapsed true to include already-released "
-                "prints, or --period next-week for the next window."
+                "For estimates, results and surprises use calendar --kind earnings --view range "
+                f"--start {result['period_start']} --end {result['period_end']}."
             )
-        elif out["detail"] != "full":
-            start = result.get("period_start") or "<date>"
-            end = result.get("period_end") or "<date>"
-            out["hint"] = (
-                "Period-based earnings view; use "
-                "calendar --kind earnings --view range "
-                f"--start {start} --end {end} "
-                "for date-range EPS/sales actuals and surprises."
-            )
-        if out["detail"] == "full":
-            out["meta"] = _build_tool_contract_meta(
-                tool="finviz_earnings",
-                request=request,
-                stats=stats,
-            )
-        for key in (
-            "source_incomplete",
-            "partial",
-            "period_filter_applied",
-            "period_start",
-            "period_end",
-            "period_rows_rejected",
-            "warnings",
-            "related_tools",
-        ):
-            if result.get(key) not in (None, "", [], {}):
-                out[key] = result[key]
-        page_value = int(result.get("page") or page or 1)
-        pages = result.get("pages")
-        has_more = bool(
-            result.get("has_more")
-            or (pages not in (None, "") and page_value < int(pages))
-        )
-        effective_limit = int(result.get("limit") or limit)
-        if effective_limit != int(limit):
-            out["requested_limit"] = int(limit)
+        if result["limit"] != limit:
+            out["requested_limit"] = limit
             _append_finviz_warning(
-                out,
-                f"limit was capped from {int(limit)} to {effective_limit} by the Finviz provider adapter.",
+                out, f"limit was capped from {limit} to {result['limit']} by the Finviz provider adapter."
             )
         _apply_finviz_pagination_contract(
-            out,
-            returned=len(output_items),
-            limit=effective_limit,
-            page=page_value,
-            total=result.get("total"),
-            total_lower_bound=result.get("total_lower_bound"),
-            has_more=has_more,
+            out, returned=len(rows), limit=result["limit"], page=result["page"], total=result["total"]
         )
         return out
 

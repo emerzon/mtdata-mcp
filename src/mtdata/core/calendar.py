@@ -118,7 +118,13 @@ def calendar(
     ] = None,
     include_elapsed: Annotated[
         bool,
-        Field(description="Include already-released earnings in the period view."),
+        Field(
+            description=(
+                "Include reports that are out in the period view. Finviz gives no "
+                "report times: before the open counts as out from 09:30 New York, "
+                "after the close from 20:00."
+            )
+        ),
     ] = False,
     limit: Annotated[int, Field(ge=1, description="Max rows per page.")] = 20,
     page: Annotated[int, Field(ge=1, description="One-based page number.")] = 1,
