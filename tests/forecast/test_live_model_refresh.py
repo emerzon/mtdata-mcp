@@ -63,21 +63,6 @@ class _StatsArtifact:
         raise AssertionError("stored artifacts must not be refitted")
 
 
-class _SktimeArtifact:
-    cutoff = 1
-
-    def __init__(self) -> None:
-        self.updated: pd.Series | None = None
-
-    def update(self, *, y: pd.Series, X: Any, update_params: bool) -> None:
-        assert X is None
-        assert update_params is False
-        self.updated = y.copy()
-
-    def predict(self, *, fh: np.ndarray) -> np.ndarray:
-        return np.asarray([4.0, 5.0])
-
-
 def test_mlforecast_predict_refreshes_fitted_history() -> None:
     artifact = _MlArtifact()
     series = pd.Series([1.0, 2.0, 3.0])
