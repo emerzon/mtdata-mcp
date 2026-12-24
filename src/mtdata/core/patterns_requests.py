@@ -49,8 +49,8 @@ class PatternsDetectRequest(BaseModel):
         description=(
             "Candlestick strength threshold from 0.0 to 1.0; default 0.70. "
             "Lower values show more exploratory/noisy patterns, while 0.70+ "
-            "keeps stricter high-conviction detections. Classic/fractal modes "
-            "use their own mode-specific confidence rules."
+            "keeps stricter high-conviction detections. Candlestick and all "
+            "modes only."
         ),
     )
     min_gap: int = Field(3, ge=0)

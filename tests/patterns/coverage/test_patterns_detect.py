@@ -664,41 +664,6 @@ class TestPatternsDetect:
         assert "Invalid fractal config" in result["error"]
         mock_fetch.assert_not_called()
 
-    @patch("mtdata.core.patterns._format_harmonic_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_harmonic_mode_success(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = [
-            {
-                "name": "Bullish Gartley",
-                "status": "completed",
-                "confidence": 0.82,
-                "direction": "bullish",
-                "bias": "bullish",
-                "entry_price": 1.101,
-                "target_price": 1.12,
-                "invalidation_price": 1.09,
-                "start_index": 80,
-                "end_index": 180,
-                "start_date": "2024-01-01",
-                "end_date": "2024-01-05",
-            }
-        ]
-
-        result = _call_patterns_detect(
-            symbol="EURUSD",
-            mode="harmonic",
-            timeframe="H1",
-            detail="full",
-        )
-
-        assert result.get("success") is True
-        assert result.get("mode") == "harmonic"
-        assert result["patterns"][0]["name"] == "Bullish Gartley"
-        assert result["summary"]["signal_bias"]["net_bias"] == "bullish"
-        mock_format.assert_called_once()
-
     @patch("mtdata.core.patterns._fetch_pattern_data")
     def test_harmonic_invalid_config_key_returns_error_before_fetch(self, mock_fetch):
         result = _call_patterns_detect(
@@ -710,24 +675,6 @@ class TestPatternsDetect:
 
         assert result == {"error": "Invalid config key(s): ['not_a_real_harmonic_key']"}
         mock_fetch.assert_not_called()
-
-    @patch("mtdata.core.patterns._format_harmonic_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_harmonic_short_window_reports_recommended_minimum(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(20)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = []
-
-        result = _call_patterns_detect(
-            symbol="EURUSD",
-            mode="harmonic",
-            timeframe="H1",
-            lookback=20,
-        )
-
-        assert result["recommended_min_bars"] == 120
-        assert result["data_quality"]["status"] == "insufficient_history"
-        assert result["data_quality"]["patterns_reliability"] == "limited"
 
     @patch("mtdata.core.patterns._run_classic_engine")
     @patch("mtdata.core.patterns._fetch_pattern_data")
@@ -800,15 +747,12 @@ class TestPatternsDetectAllMode:
             "confirmation_date": "2024-01-05",
         }]
         mock_harmonic.return_value = [{
-            "name": "Bullish Gartley",
+            "name": "Gartley",
+            "direction": "bullish",
             "status": "completed",
-            "confidence": 0.83,
-            "bias": "bullish",
-            "entry_price": 1.11,
+            "completion_price": 1.11,
             "target_price": 1.13,
             "invalidation_price": 1.10,
-            "start_index": 20,
-            "end_index": 120,
         }]
 
         result = _call_patterns_detect(symbol="EURUSD", mode="all")
@@ -961,19 +905,7 @@ class TestPatternsDetectAllMode:
         mock_elliott.return_value = []
         mock_fractal.return_value = []
         mock_harmonic.return_value = [
-            {
-                "name": f"Harmonic {i}",
-                "status": "forming",
-                "confidence": 0.8,
-                "bias": "bullish" if i % 2 == 0 else "bearish",
-                "entry_price": 1.1 + (i * 0.01),
-                "target_price": 1.2 + (i * 0.01),
-                "invalidation_price": 1.0 + (i * 0.01),
-                "start_index": i,
-                "end_index": 150 + i,
-                "start_date": "2024-01-01",
-                "end_date": "2024-01-02",
-            }
+            {"name": f"Harmonic {i}", "status": "completed", "end_date": f"2024-01-{i + 1:02}T00:00Z"}
             for i in range(12)
         ]
 
@@ -985,9 +917,8 @@ class TestPatternsDetectAllMode:
         )
 
         assert result["success"] is True
-        assert "harmonic" in result
-        assert len(result["harmonic"]["patterns"]) <= 8
-        assert result["harmonic"]["patterns"][0]["entry_price"]
+        assert result["harmonic"]["n_patterns"] == 12
+        assert [row["name"] for row in result["harmonic"]["patterns"]] == ["Harmonic 11", "Harmonic 10", "Harmonic 9"]
 
     @patch("mtdata.core.patterns._format_fractal_patterns")
     @patch("mtdata.core.patterns._format_elliott_patterns")
@@ -1519,72 +1450,6 @@ class TestRelevanceScoring:
         # Classic should appear despite lower weighted score, due to diversity
         sections = [h["section"] for h in highlights]
         assert "classic" in sections
-
-    def test_build_highlights_excludes_inactive_harmonic_structures(self):
-        from mtdata.core.patterns_support import _build_highlights
-
-        payload = {
-            "harmonic": {
-                "patterns": [
-                    {
-                        "name": "Bearish ABCD",
-                        "bias": "bearish",
-                        "status": "completed",
-                        "confidence": 0.944,
-                        "relevance": 0.94,
-                        "timeframe": "H1",
-                        "end_date": "2026-08-27T02:00Z",
-                        "lifecycle": "target_reached",
-                        "bias_scope": "historical_structure",
-                    },
-                    {
-                        "name": "Bullish Gartley",
-                        "bias": "bullish",
-                        "status": "completed",
-                        "confidence": 0.8,
-                        "relevance": 0.8,
-                        "timeframe": "H1",
-                        "end_date": "2026-08-27T10:00Z",
-                        "lifecycle": "active",
-                        "bias_scope": "active_signal",
-                    },
-                ]
-            }
-        }
-
-        highlights = _build_highlights(payload, limit=3)
-
-        assert [row["name"] for row in highlights] == ["Bullish Gartley"]
-
-    def test_all_mode_suppresses_harmonic_bias_when_only_target_reached(self):
-        from mtdata.core.patterns_support import _compact_all_mode_payload
-
-        row = {
-            "name": "Bearish ABCD",
-            "bias": "bearish",
-            "status": "completed",
-            "confidence": 0.944,
-            "relevance": 0.94,
-            "timeframe": "H1",
-            "end_date": "2026-08-27T02:00Z",
-            "lifecycle": "target_reached",
-            "bias_scope": "historical_structure",
-            "is_recent": True,
-        }
-        payload = {
-            "symbol": "EURUSD",
-            "harmonic": {
-                "patterns": [row],
-                "signal_bias": {"net_bias": "bearish", "net_score": -0.944},
-            },
-        }
-
-        compact = _compact_all_mode_payload(payload)
-
-        harmonic = compact["harmonic"]
-        assert "signal_bias" not in harmonic
-        assert harmonic["pattern_status"] == "target_reached"
-        assert harmonic["blocker"] == "target_reached"
 
     def test_build_highlights_deduplicates_before_diversity_cap(self):
         from mtdata.core.patterns_support import _build_highlights

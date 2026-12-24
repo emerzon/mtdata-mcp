@@ -168,79 +168,6 @@ def _count_patterns_with_status(rows: List[Dict[str, Any]], status: str) -> int:
     return int(sum(1 for row in rows if _pattern_has_status(row, status)))
 
 
-_RECENT_COMPLETED_LIFECYCLES = ("target_reached", "expired")
-_RECENT_NON_SIGNAL_STATUSES = {
-    "forming",
-    "provisional",
-    *_RECENT_COMPLETED_LIFECYCLES,
-}
-
-
-def _aggregate_non_signal_pattern_status(
-    rows: List[Dict[str, Any]],
-) -> Tuple[str, str, str]:
-    """Label compact status when no signal-eligible rows remain.
-
-    Returns (pattern_status, blocker, bias_suppressed_reason).
-    Recent completed/inactive structures keep a lifecycle-specific blocker
-    instead of being collapsed into a recency/historical-window blocker.
-    """
-    forming = False
-    provisional = False
-    recent_completed: List[str] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if _pattern_has_status(row, "forming"):
-            forming = True
-            continue
-        lifecycle = str(row.get("lifecycle") or "").strip().lower()
-        is_recent = bool(row.get("is_recent"))
-        if lifecycle in _RECENT_COMPLETED_LIFECYCLES:
-            if is_recent:
-                recent_completed.append(lifecycle)
-            continue
-        if lifecycle == "historical":
-            continue
-        bias_scope = str(row.get("bias_scope") or "").strip().lower()
-        if is_recent or bias_scope == "provisional_structure":
-            provisional = True
-    if forming:
-        return (
-            "forming",
-            "forming_not_signal_eligible",
-            "visible patterns are forming and not signal-eligible",
-        )
-    if provisional:
-        return (
-            "provisional",
-            "provisional_not_signal_eligible",
-            "visible patterns are recent but not signal-eligible",
-        )
-    if recent_completed:
-        lifecycle = (
-            "target_reached"
-            if "target_reached" in recent_completed
-            else recent_completed[0]
-        )
-        if lifecycle == "target_reached":
-            reason = (
-                "visible patterns already reached their target and are not "
-                "signal-eligible"
-            )
-        else:
-            reason = (
-                "visible patterns expired inside the recent window and are not "
-                "signal-eligible"
-            )
-        return (lifecycle, lifecycle, reason)
-    return (
-        "historical",
-        "historical_outside_recent_window",
-        "all visible patterns are completed historical structures outside the recent window",
-    )
-
-
 def _visible_pattern_rows(
     rows: List[Dict[str, Any]],
     *,
@@ -305,7 +232,7 @@ def _summarize_pattern_bias(rows: List[Dict[str, Any]]) -> Optional[Dict[str, An
     strongest_bearish: Optional[Dict[str, Any]] = None
 
     for row in rows:
-        if not isinstance(row, dict) or not _is_actionable_highlight_row(row):
+        if not isinstance(row, dict):
             continue
         bias = _row_pattern_bias(row)
         if bias is None:
@@ -580,8 +507,7 @@ def _compact_patterns_payload(  # noqa: C901
     except Exception:
         total_i = len(rows)
 
-    signal_rows = [row for row in rows if _is_actionable_highlight_row(row)]
-    signal_bias = _summarize_pattern_bias(signal_rows)
+    signal_bias = _summarize_pattern_bias(rows)
     signal: Dict[str, Any] = {}
     if signal_bias:
         signal = _summarize_pattern_review(signal_bias) or {}
@@ -637,10 +563,6 @@ def _compact_patterns_payload(  # noqa: C901
             "timeframe",
             "status",
             "confidence",
-            "age_bars",
-            "is_recent",
-            "bias_scope",
-            "lifecycle",
         ):
             value = row.get(key)
             if key == "confidence":
@@ -746,19 +668,6 @@ def _compact_patterns_payload(  # noqa: C901
                         "visible patterns are neutral or lack directional bias; "
                         "aggregate confidence measures directional bias, not max single-pattern score"
                     )
-    elif rows and not signal_rows:
-        status, blocker, reason = _aggregate_non_signal_pattern_status(rows)
-        compact["review_recommended"] = False
-        compact["pattern_status"] = status
-        compact["status_scope"] = (
-            "recent_bars"
-            if status in _RECENT_NON_SIGNAL_STATUSES
-            else "historical_window"
-        )
-        if window_bars_i is not None:
-            compact["status_window_bars"] = window_bars_i
-        compact["blocker"] = blocker
-        compact["bias_suppressed_reason"] = reason
     if signal_bias and _should_expose_directional_bias(signal_bias, signal):
         compact["bias"] = signal_bias.get("net_bias")
         compact["dominant_direction"] = signal_bias.get("dominant_direction")
@@ -912,12 +821,6 @@ _ALL_COMPACT_CLASSIC_KEYS = (
     "reference_price", "target_price", "invalidation_price",
     "bars_to_completion", "start_date", "end_date",
 )
-_ALL_COMPACT_HARMONIC_KEYS = (
-    "timeframe", "name", "status", "confidence", "bias",
-    "entry_price", "target_price", "invalidation_price",
-    "lifecycle", "bias_scope",
-    "start_date", "end_date",
-)
 _ALL_COMPACT_FRACTAL_KEYS = (
     "timeframe", "name", "status", "confidence", "direction", "bias",
     "level_price", "reference_price", "level_state",
@@ -929,29 +832,9 @@ _HIGHLIGHT_KEYS = (
     "confidence", "time", "bar_index", "price", "target_price", "invalidation_price",
 )
 
-_NON_ACTIONABLE_HIGHLIGHT_LIFECYCLES = {
-    "target_reached",
-    "expired",
-    "historical",
-}
-
-
-def _is_actionable_highlight_row(row: Dict[str, Any]) -> bool:
-    if "signal_eligible" in row and row["signal_eligible"] is not True:
-        return False
-    lifecycle = str(row.get("lifecycle") or "").strip().lower()
-    if lifecycle in _NON_ACTIONABLE_HIGHLIGHT_LIFECYCLES:
-        return False
-    bias_scope = str(row.get("bias_scope") or "").strip().lower()
-    if bias_scope in {"historical_structure", "provisional_structure"}:
-        return False
-    signal_status = str(row.get("signal_status") or "").strip().lower()
-    return signal_status not in {"not_actionable", "blocked"}
-
 # Section weight multipliers for highlight ranking
 _SECTION_WEIGHT = {
     "classic": 1.0,
-    "harmonic": 1.0,
     "fractal": 0.75,
     "candlestick": 0.5,
 }
@@ -1085,7 +968,7 @@ def _build_highlights(
     def eligible(section: str) -> List[Dict[str, Any]]:
         return [
             row for row in payload.get(section, {}).get("patterns", [])
-            if _is_actionable_highlight_row(row) and _row_confidence_weight(row) is not None
+            if _row_confidence_weight(row) is not None
         ]
 
     for row in eligible("candlestick"):
@@ -1116,22 +999,6 @@ def _build_highlights(
             "target_price": row.get("target_price"),
             "invalidation_price": row.get("invalidation_price"),
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["classic"],
-        })
-
-    for row in eligible("harmonic"):
-        candidates.append({
-            "section": "harmonic",
-            "timeframe": row.get("timeframe"),
-            "name": row.get("name"),
-            "direction": row.get("bias") or row.get("direction"),
-            "status": row.get("status"),
-            "confidence": row.get("confidence"),
-            "time": row.get("end_date", row.get("start_date")),
-            "bar_index": row.get("end_index", row.get("start_index")),
-            "price": row.get("entry_price", row.get("reference_price")),
-            "target_price": row.get("target_price"),
-            "invalidation_price": row.get("invalidation_price"),
-            "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["harmonic"],
         })
 
     for row in eligible("fractal"):
@@ -1237,12 +1104,12 @@ def _compact_all_mode_payload(
     else:
         compact["candlestick"] = {"by_timeframe": {}}
 
-    compact["elliott"] = payload.get("elliott", {"patterns": []})
+    for section_name in ("harmonic", "elliott"):
+        compact[section_name] = payload.get(section_name, {"patterns": []})
 
-    # Classic + Harmonic + Fractal: trimmed pattern lists.
+    # Classic + Fractal: trimmed pattern lists.
     for section_name, keys in (
         ("classic", _ALL_COMPACT_CLASSIC_KEYS),
-        ("harmonic", _ALL_COMPACT_HARMONIC_KEYS),
         ("fractal", _ALL_COMPACT_FRACTAL_KEYS),
     ):
         section = payload.get(section_name, {})
@@ -1256,18 +1123,6 @@ def _compact_all_mode_payload(
             "patterns": trimmed,
         }
         bias = section.get("signal_bias")
-        if section_name == "harmonic" and rows:
-            actionable_rows = [row for row in rows if _is_actionable_highlight_row(row)]
-            if not actionable_rows:
-                status, blocker, reason = _aggregate_non_signal_pattern_status(rows)
-                result.update(
-                    {
-                        "pattern_status": status,
-                        "blocker": blocker,
-                        "bias_suppressed_reason": reason,
-                    }
-                )
-                bias = None
         if bias:
             result["signal_bias"] = bias
         for key in ("active_levels", "latest_breakouts"):

@@ -212,7 +212,7 @@ def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(
 
 
 @pytest.mark.parametrize("section,config", [
-    ("classic", {"min_distance": 1.3}), ("harmonic", {"min_confidence": True}),
+    ("classic", {"min_distance": 1.3}), ("harmonic", {"ratio_tolerance": True}),
     ("fractal", {"right_bars": "2.00000000000000001"}), ("elliott", {"swing_atr": True}),
     ("elliott", {"validate": "bad"}), ("classic", {"min_confidence": float("nan")}),
     ("classic", {"use_robust_fit": 2}), ("harmonic", "wrong"),
@@ -227,10 +227,10 @@ def test_invalid_nested_controls_fail_only_their_own_detector(all_modes, section
 
 def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_control(all_modes):
     output = run_patterns_detect(_all(
-        timeframe="H1", config={"min_distance": 1.5, "classic": {"min_distance": 5}},
+        timeframe="H1", config={"swing_atr": -1, "elliott": {"swing_atr": 5}},
     ), all_modes)
     assert set(output["errors"]) == {"harmonic"}
-    all_modes.run_classic_engine.assert_called_once()
+    all_modes.format_elliott_patterns.assert_called_once()
 
 
 def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_modes):
@@ -313,27 +313,28 @@ def test_ensemble_diagnostics_count_only_visible_valid_detections(detectors):
 
 
 @pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
-def test_combined_scan_keeps_provisional_structures_out_of_bias_and_highlights(all_modes, detail):
-    all_modes.format_harmonic_patterns.return_value = [
-        {"name": "Candidate", "bias": "bullish", "confidence": .99, "signal_eligible": False},
-        {"name": "Old", "bias": "bullish", "confidence": .98, "lifecycle": "expired"},
-        {"name": "Current", "bias": "bearish", "confidence": .6, "signal_eligible": True},
-    ]
+def test_combined_scan_keeps_waves_out_of_bias_and_highlights(all_modes, detail):
+    wave = {"direction": "bullish", "status": "completed", "end_date": "2026-01-05T00:00Z"}
+    all_modes.format_harmonic_patterns.return_value = [{"name": "Gartley", **wave}, {"name": "Bat", **wave}]
+    all_modes.format_elliott_patterns.return_value = [{"name": "Impulse", **wave, "direction": "up"}]
+    all_modes.run_classic_engine.return_value = ([{"name": "Triangle", "bias": "bearish", "confidence": .6}], None)
     result = run_patterns_detect(_all(timeframe="H1").model_copy(update={"detail": detail}), all_modes)
-    bias = result.get("harmonic", result)["signal_bias"]
+    bias = result.get("classic", result)["signal_bias"]
     assert bias["net_bias"] == "bearish" and not bias["conflict"]
-    assert [item["name"] for item in result["highlights"]] == ["Current"]
-    if detail == "full":
-        assert result["harmonic"]["n_patterns"] == 3
+    assert [item["name"] for item in result["highlights"]] == ["Triangle"]
+    if detail == "summary":
+        assert result["section_counts"]["harmonic"] == 2 and result["section_counts"]["elliott"] == 1
+    else:
+        assert "signal_bias" not in result["harmonic"] and "signal_bias" not in result["elliott"]
+        assert result["harmonic"]["n_patterns"] == len(result["harmonic"]["patterns"]) == 2
 
 
 def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
-    all_modes.format_harmonic_patterns.return_value = [
-        {"name": "Second", "bias": "bullish", "confidence": .49993},
-        {"name": "Best", "bias": "bullish", "confidence": .49994},
-        {"name": "Blocked", "bias": "bearish", "confidence": .99, "signal_eligible": False},
-    ]
-    request = PatternsDetectRequest(symbol="TEST", mode="harmonic", detail="full")
+    all_modes.run_classic_engine.return_value = ([
+        {"name": "Second", "status": "forming", "bias": "bullish", "confidence": .49993},
+        {"name": "Best", "status": "forming", "bias": "bullish", "confidence": .49994},
+    ], None)
+    request = PatternsDetectRequest(symbol="TEST", mode="classic", detail="full")
     output = run_patterns_detect(request, all_modes)
     bias = output["summary"]["signal_bias"]
     assert bias["strongest_bullish"]["pattern"] == "Best" and not bias["conflict"]
@@ -341,7 +342,7 @@ def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
     assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
 
 
-@pytest.mark.parametrize("mode", ["candlestick", "classic", "harmonic", "fractal"])
+@pytest.mark.parametrize("mode", ["candlestick", "classic", "fractal"])
 def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
     rows = [
         {"name": name, "pattern": name, "wave_type": name, "status": "active" if mode == "fractal" else "forming",
@@ -352,8 +353,7 @@ def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
     ]
     all_modes.detect_candlestick_patterns.return_value = {"data": rows, "count": len(rows)}
     all_modes.run_classic_engine.return_value = (rows, None)
-    for detector in (all_modes.format_elliott_patterns, all_modes.format_harmonic_patterns, all_modes.format_fractal_patterns):
-        detector.return_value = rows
+    all_modes.format_fractal_patterns.return_value = rows
     request = PatternsDetectRequest(symbol="TEST", mode=mode, timeframe="H1", top_k=3)
     for detail in ("compact", "standard", "summary", "full"):
         output = run_patterns_detect(request.model_copy(update={"detail": detail}), all_modes)
@@ -364,26 +364,26 @@ def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
             assert [row["name"] for row in shown] == ["Best", "Latest", "First"]
         if detail == "standard":
             assert output["available_count"] == 5
-            if mode in {"classic", "harmonic", "fractal"}:
+            if mode in {"classic", "fractal"}:
                 assert output["summary"]["signal_bias"]["bearish_patterns"] == 1
 
 
 @pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
 def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, detail):
-    all_modes.format_harmonic_patterns.return_value = [
+    all_modes.run_classic_engine.return_value = ([
         {"name": name, "confidence": score, "end_index": end}
         for name, score, end in [
             ("Outside", .99, 3), ("Fractional", .99, 2.5), ("Bad", float("nan"), 2),
             ("Close", .70001, 2), ("Best", .70002, 2),
         ]
-    ]
+    ], None)
     request = _all(timeframe="H1", top_k=1).model_copy(update={"detail": detail})
     output = run_patterns_detect(request, all_modes)
     assert output["highlights"][0]["name"] == "Best"
     if detail != "summary":
-        assert output["harmonic"]["patterns"][0]["name"] == "Best"
+        assert output["classic"]["patterns"][0]["name"] == "Best"
     if detail == "full":
-        assert output["harmonic"]["patterns"][-1]["relevance"] is None
+        assert output["classic"]["patterns"][-1]["relevance"] is None
 
 
 def test_latest_fractal_context_compares_event_times_across_timeframes(all_modes):

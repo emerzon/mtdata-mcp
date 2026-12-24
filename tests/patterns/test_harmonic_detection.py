@@ -1,219 +1,205 @@
+"""Harmonic patterns on made-up bars that turn at textbook prices."""
+
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 import pytest
 
+from mtdata.patterns.common import median_atr, ohlc_arrays
 from mtdata.patterns.harmonic import (
-    _OXABC_SPECS,
-    _XABCD_SPECS,
     HarmonicDetectorConfig,
-    _candidate_results,
-    _ratio_abs_tolerance,
-    _ratios_oxabc,
-    _ratios_xabcd,
-    _score_ratio,
-    _score_spec,
-    _SwingPoint,
     detect_harmonic_patterns,
     validate_harmonic_detector_config,
 )
+from tests.patterns._bars import bars_through, random_bars
+
+# Turning points of a bullish pattern of each kind, the last one is where it completes
+TEXTBOOK = {
+    "Gartley": (100, 200, 138.2, 170, 121.4),
+    "Bat": (100, 200, 155, 185, 111.4),
+    "Alternate Bat": (100, 200, 161.8, 195, 87),
+    "Butterfly": (100, 200, 121.4, 185, 60),
+    "Crab": (100, 200, 150, 194, 38.2),
+    "Deep Crab": (100, 200, 111.4, 170, 38.2),
+    "Cypher": (100, 200, 150, 235, 128.9),
+    "5-0": (100, 200, 63, 337, 200),
+    "Shark": (100, 200, 150, 210, 102),
+    "ABCD": (200, 150, 180, 130),
+}
+LABELS = {"Shark": "OXABC", "ABCD": "ABCD"}
 
 
-def test_ratio_tolerance_is_proportional_for_small_and_large_ratios() -> None:
-    cfg = HarmonicDetectorConfig(ratio_tolerance=0.06)
-
-    assert _ratio_abs_tolerance(0.382, 0.382, cfg) == 0.06 * 0.382
-    assert _ratio_abs_tolerance(2.618, 2.618, cfg) == 0.06 * 2.618
-
-
-@pytest.mark.parametrize("value", [0.382, 0.886])
-def test_harmonic_ratio_band_canonical_endpoints_score_fully(value: float) -> None:
-    score = _score_ratio(
-        value,
-        0.382,
-        0.886,
-        HarmonicDetectorConfig(ratio_tolerance=0.06),
-    )
-
-    assert score == 1.0
+def around(prices, *after, first_bar=20, leg=20):
+    """Bars that reach the first price from the other side, turn at each price and then go on to ``after``."""
+    lead_in = prices[0] + (prices[1] - prices[0]) / 2
+    path = [lead_in, *prices, *after]
+    return bars_through([(0, lead_in)] + [(first_bar + leg * n, price) for n, price in enumerate(path[1:])])
 
 
-def _cypher_points(c_price: float, d_price: float) -> list[_SwingPoint]:
-    return [
-        _SwingPoint(0, "low", 100.0),
-        _SwingPoint(1, "high", 200.0),
-        _SwingPoint(2, "low", 150.0),
-        _SwingPoint(3, "high", c_price),
-        _SwingPoint(4, "low", d_price),
-    ]
+def detect(frame, **settings):
+    return detect_harmonic_patterns(frame, HarmonicDetectorConfig(**settings))
 
 
-def test_cypher_scores_c_extension_against_xa() -> None:
-    cfg = HarmonicDetectorConfig(ratio_tolerance=0.03)
-    ratios = _ratios_xabcd(_cypher_points(240.0, 129.96))
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("name", TEXTBOOK)
+def test_a_textbook_pattern_is_named_with_its_points(name, mirror):
+    prices = [400.0 - price if mirror else float(price) for price in TEXTBOOK[name]]
+    up = 1 if not mirror else -1
+    frame = around(prices, prices[-1] + up * 10)
+    pattern = next(found for found in detect(frame, pattern_types=[name]) if found.swings[-1].price == prices[-1])
 
-    assert ratios is not None
-    assert ratios["xca"] == pytest.approx(1.4)
-    assert ratios["abc"] == pytest.approx(1.8)
-    assert ratios["xcd"] == pytest.approx(0.786)
-    assert _score_spec(ratios, _XABCD_SPECS["cypher"], cfg) is not None
-
-
-def test_cypher_rejects_bc_ab_fit_without_xa_extension() -> None:
-    cfg = HarmonicDetectorConfig(ratio_tolerance=0.03)
-    ratios = _ratios_xabcd(_cypher_points(215.0, 124.61))
-
-    assert ratios is not None
-    assert ratios["abc"] == pytest.approx(1.3)
-    assert ratios["xca"] == pytest.approx(1.15)
-    assert _score_spec(ratios, _XABCD_SPECS["cypher"], cfg) is None
+    assert pattern.name == name
+    assert pattern.direction == ("bearish" if mirror else "bullish")
+    assert pattern.labels == LABELS.get(name, "XABCD")
+    assert [swing.price for swing in pattern.swings] == prices
+    assert [swing.index for swing in pattern.swings] == [20 + 20 * n for n in range(len(prices))]
 
 
-def test_shark_uses_its_oxabc_geometry() -> None:
-    points = [
-        _SwingPoint(0, "low", 100.0),
-        _SwingPoint(1, "high", 200.0),
-        _SwingPoint(2, "low", 150.0),
-        _SwingPoint(3, "high", 210.0),
-        _SwingPoint(4, "low", 102.0),
-    ]
-    cfg = HarmonicDetectorConfig(min_confidence=0.3)
-    ratios = _ratios_oxabc(points)
+def test_ratios_are_named_after_the_legs_they_compare():
+    gartley = next(iter(detect(around(TEXTBOOK["Gartley"], 131.0), pattern_types=["gartley"])))
 
-    assert "shark" not in _XABCD_SPECS
-    assert ratios is not None
-    assert ratios["oxa"] == pytest.approx(0.5)
-    assert ratios["xab"] == pytest.approx(1.2)
-    assert ratios["abc"] == pytest.approx(1.8)
-    assert ratios["xc_ox"] == pytest.approx(0.98)
-    assert _score_spec(ratios, _OXABC_SPECS["shark"], cfg) is not None
-
-    results = _candidate_results(
-        points,
-        [_OXABC_SPECS["shark"]],
-        np.arange(10),
-        10,
-        cfg,
-    )
-
-    assert len(results) == 1
-    assert results[0].details["pivot_labels"] == list("OXABC")
-    assert results[0].details["expected_ratios"]["xc_ox"] == [0.886, 1.13]
+    assert gartley.ratios == pytest.approx({"AB/XA": 0.618, "BC/AB": 0.515, "CD/BC": 1.528, "AD/XA": 0.786}, abs=1e-3)
+    assert set(gartley.expected_ratios) == set(gartley.ratios)
 
 
-def _harmonic_sample_df() -> pd.DataFrame:
-    anchors = [
-        (0, 112.0),
-        (20, 100.0),
-        (40, 120.0),
-        (60, 107.64),
-        (80, 115.0),
-        (100, 104.28),
-        (120, 112.0),
-    ]
-    prices: list[float] = []
-    for (idx0, price0), (idx1, price1) in zip(anchors, anchors[1:]):
-        for idx in range(idx0, idx1):
-            frac = (idx - idx0) / (idx1 - idx0)
-            prices.append(price0 + (price1 - price0) * frac)
-    prices.append(anchors[-1][1])
+def test_a_five_zero_needs_a_last_leg_about_as_long_as_the_second():
+    """Its published points are X, A, B, C and D; CD halves BC and repeats AB."""
+    usual = around(TEXTBOOK["5-0"], 210.0)
+    longer = around((100, 200, 40, 445, 242), 252.0)  # CD is 0.5 BC, but 1.27 AB
 
-    close = np.asarray(prices, dtype=float)
-    times = np.arange(1704067200, 1704067200 + len(close) * 3600, 3600)
-    return pd.DataFrame(
-        {
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "time": times,
-        }
-    )
+    assert [found.labels for found in detect(usual, pattern_types=["5-0"])] == ["XABCD"]
+    assert detect(longer, pattern_types=["5-0"]) == []
 
 
-def _test_config(**overrides) -> HarmonicDetectorConfig:
-    cfg = HarmonicDetectorConfig(
-        pattern_types=["gartley"],
-        pivot_use_hl=False,
-        pivot_use_atr_adaptive_prominence=False,
-        pivot_use_atr_adaptive_distance=False,
-        min_prominence_pct=0.1,
-        min_distance=5,
-        recent_bars=30,
-        min_input_bars=40,
-        min_confidence=0.3,
-        max_pivots=20,
-    )
-    for key, value in overrides.items():
-        setattr(cfg, key, value)
-    return cfg
+def test_ratios_beyond_the_tolerance_are_no_pattern():
+    prices = (100, 200, 138.2, 170, 112.0)  # AD is 0.88 XA instead of 0.786
+
+    assert detect(around(prices, 122.0), pattern_types=["gartley"]) == []
+    assert detect(around(prices, 122.0), pattern_types=["gartley"], ratio_tolerance=0.15)[0].name == "Gartley"
 
 
-def test_detects_bullish_gartley_from_fibonacci_pivots():
-    patterns = detect_harmonic_patterns(_harmonic_sample_df(), _test_config())
+def test_points_that_fit_several_patterns_get_the_name_that_fits_best():
+    """AD is 0.84 XA, between the Gartley (0.786) and the Bat (0.886), but AB is 0.5 XA as in a Bat."""
+    prices = (100, 200, 150, 182, 113.0)
+    names = [found.name for found in detect(around(prices, 123.0), ratio_tolerance=0.3) if len(found.labels) == 5]
 
-    assert patterns
-    pattern = patterns[0]
-    assert pattern.name == "Bullish Gartley"
-    assert pattern.status == "completed"
-    assert pattern.details["completion_freshness"] == "recent"
-    assert pattern.bias == "bullish"
-    assert pattern.start_index == 20
-    assert pattern.end_index == 100
-    assert pattern.details["harmonic_pattern"] == "gartley"
-    assert pattern.details["pivot_indexes"] == {
-        "X": 20,
-        "A": 40,
-        "B": 60,
-        "C": 80,
-        "D": 100,
-    }
-    assert pattern.details["ratios"]["xab"] == 0.618
-    assert pattern.details["prz_low"] <= pattern.entry_price <= pattern.details["prz_high"]
-    assert pattern.target_prices[0] > pattern.entry_price
-    assert pattern.invalidation_price < pattern.entry_price
+    assert names == ["Bat"]
 
 
-def test_harmonic_config_does_not_advertise_unsupported_forming_output():
-    cfg = _test_config()
-    patterns = detect_harmonic_patterns(_harmonic_sample_df(), cfg)
+@pytest.mark.parametrize("name", TEXTBOOK)
+def test_the_zone_holds_every_price_at_which_the_ratios_fit(name):
+    prices = [float(price) for price in TEXTBOOK[name]]
+    low, high = next(iter(detect(around(prices, prices[-1] + 10), pattern_types=[name]))).zone
 
-    assert not hasattr(cfg, "include_forming")
-    assert patterns
-    assert all(pattern.status == "completed" for pattern in patterns)
-
-
-def test_recent_terminal_harmonic_pivot_is_marked_forming():
-    patterns = detect_harmonic_patterns(
-        _harmonic_sample_df().iloc[:103].copy(),
-        _test_config(min_distance=5),
-    )
-
-    assert patterns
-    assert patterns[0].status == "forming"
-    assert patterns[0].details["terminal_pivot_confirmed"] is False
-    assert patterns[0].details["available_at_index"] == 102
+    assert low <= prices[-1] <= high
+    assert high - low < 0.6 * abs(prices[-2] - prices[-1])
+    for edge, inside in ((low, True), (high, True), (low - 1.0, False), (high + 1.0, False)):
+        frame = around([*prices[:-1], edge + (0.001 if edge == low else -0.001 if edge == high else 0)], edge + 10)
+        fits = [found for found in detect(frame, pattern_types=[name]) if found.swings[0].price == prices[0]]
+        assert bool(fits) is inside
 
 
-def test_pattern_type_filter_limits_candidates():
-    patterns = detect_harmonic_patterns(
-        _harmonic_sample_df(),
-        _test_config(pattern_types=["crab"]),
-    )
-
-    assert patterns == []
-
-
-def test_validate_harmonic_config_reports_unsupported_pattern_type():
-    cfg = _test_config(pattern_types=["gartley", "not_real"])
-
-    warnings = validate_harmonic_detector_config(cfg)
-
-    assert any("not_real" in warning for warning in warnings)
+def test_the_stop_leaves_half_an_average_bar_beyond_the_pattern():
+    """0.2% of the price was a fifth of a daily bar and 3.5 bars of five minutes."""
+    for name, furthest in (("Gartley", 100.0), ("Crab", 38.2), ("ABCD", 130.0)):
+        frame = around(TEXTBOOK[name], TEXTBOOK[name][-1] + 10)
+        atr = median_atr(*ohlc_arrays(frame)[1:])
+        pattern = detect(frame, pattern_types=[name])[0]
+        assert pattern.invalidation_price == pytest.approx(furthest - 0.5 * atr)
+        assert detect(frame, pattern_types=[name], stop_buffer_atr=2)[0].invalidation_price == pytest.approx(
+            furthest - 2 * atr
+        )
 
 
-def test_harmonic_detector_returns_empty_for_short_input():
-    df = _harmonic_sample_df().iloc[:20].copy()
+# The ABCD completes at 130 in bar 80, after a last leg of 50: targets at 149.1 and 160.9
+def abcd(*after):
+    return detect(around(TEXTBOOK["ABCD"], *after), pattern_types=["abcd"])[-1]
 
-    assert detect_harmonic_patterns(df, _test_config()) == []
+
+def test_targets_take_back_part_of_the_last_leg():
+    assert abcd(140.0).target_prices == pytest.approx((149.1, 160.9))
+
+
+@pytest.mark.parametrize(
+    "after, status",
+    [
+        ((132.0,), "unconfirmed"),
+        ((141.0,), "completed"),
+        ((155.0,), "target_reached"),
+        ((141.0, 100.0), "invalidated"),
+        ((155.0, 100.0), "target_reached"),
+        ((141.0, 100.0, 170.0), "invalidated"),
+    ],
+)
+def test_what_the_price_touched_first_decides_the_state(after, status):
+    """A pattern that reached its target and later fell below the stop was once called expired."""
+    assert abcd(*after).status == status
+
+
+def test_a_bar_that_touches_both_counts_as_invalidated():
+    frame = around(TEXTBOOK["ABCD"], 141.0)
+    frame.loc[95, ["high", "low"]] = [150.0, 120.0]
+
+    assert detect(frame, pattern_types=["abcd"])[0].status == "invalidated"
+
+
+def test_the_close_of_the_last_points_bar_can_already_be_beyond_the_target():
+    frame = around(TEXTBOOK["ABCD"]).iloc[:81].copy()
+    frame.loc[80, ["high", "close"]] = [152.0, 151.0]
+
+    assert detect(frame, pattern_types=["abcd"])[0].status == "target_reached"
+
+
+def test_old_patterns_are_found_in_a_long_history():
+    """The search once stopped after the latest 24 swings and 300 bars."""
+    zigzag = [120.0 if n % 2 else 140.0 for n in range(60)]
+    frame = around(TEXTBOOK["Gartley"], 150.0, *zigzag, leg=20)
+    oldest = detect(frame, pattern_types=["gartley"])[-1]
+
+    assert len(frame) > 1000
+    assert [swing.price for swing in oldest.swings] == list(TEXTBOOK["Gartley"])
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_legs_go_up_and_down_in_turn_and_last_at_least_five_bars(seed):
+    """Highs and lows once came from separate searches, so a 'bullish ABCD' could start with a rise."""
+    patterns = detect(random_bars(3000, seed))
+
+    assert len(patterns) >= 5
+    for pattern in patterns:
+        steps = np.diff([swing.price for swing in pattern.swings])
+        assert (steps[-1] < 0) == (pattern.direction == "bullish")
+        assert np.all(steps[1:] * steps[:-1] < 0)
+        assert min(np.diff([swing.index for swing in pattern.swings])) >= 5
+
+
+def test_patterns_come_newest_first():
+    patterns = detect(random_bars(3000, 1))
+    ends = [pattern.swings[-1].index for pattern in patterns]
+
+    assert ends == sorted(ends, reverse=True)
+
+
+@pytest.mark.parametrize("spelling", ["deep_crab", "Deep Crab", "deep-crab", "DEEPCRAB"])
+def test_patterns_can_be_chosen_in_any_spelling(spelling):
+    frame = around(TEXTBOOK["Deep Crab"], 60.0)
+
+    assert [found.name for found in detect(frame, pattern_types=[spelling])] == ["Deep Crab"]
+
+
+@pytest.mark.parametrize(
+    "settings, message",
+    [
+        ({"pattern_types": ["gartley", "not_real"]}, "not_real"),
+        ({"pattern_types": []}, "pattern_types"),
+        ({"swing_atr": 0.0}, "swing_atr"),
+        ({"ratio_tolerance": 1.0}, "ratio_tolerance"),
+        ({"stop_buffer_atr": -0.1}, "stop_buffer_atr"),
+    ],
+)
+def test_senseless_settings_are_named(settings, message):
+    problems = validate_harmonic_detector_config(HarmonicDetectorConfig(**settings))
+
+    assert len(problems) == 1 and message in problems[0]
+    with pytest.raises(ValueError, match=message):
+        detect(random_bars(100, 0), **settings)

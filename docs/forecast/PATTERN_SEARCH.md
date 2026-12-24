@@ -114,58 +114,63 @@ quadratic fit; `confirmation_index` identifies the extra candle. The
 
 ### Harmonic Patterns
 
-Fibonacci-ratio patterns built from alternating pivot legs.
-
-The harmonic detector reports both forming and completed XABCD/ABCD candidates.
-Those lifecycle states are both primary harmonic findings and are therefore
-returned even when the shared `--include-completed` flag is false. Elliott mode
-always returns both states, too. The flag controls historical visibility for
-classic and fractal modes.
-
-For harmonic results, `available_at_index` is the right edge of the
-requested window, reported as `available_at_index_basis:
-"input_window_right_edge"`. That is the only index at which the result is
-guaranteed reproducible: pivot prominence and min-distance spacing are
-measured across the whole window, so a later bar can add, remove or move a
-pivot. Each row also carries `earliest_possible_index_estimate`, a heuristic
-derived from per-pivot price confirmation, alongside
-`earliest_possible_index_caveat`. Do not use the estimate for backtest entry
-timing; re-run over a truncated window to establish genuine point-in-time
-availability.
+Harmonic patterns are zigzags whose legs have certain length ratios, mostly Fibonacci numbers.
+Textbooks expect the price to turn at the last point, which is called D in most of them.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --lookback 500
 ```
 
-**Patterns detected:**
-| Pattern | Description |
-|---------|-------------|
-| **ABCD** | Four-point measured-move completion |
-| **Gartley** | XABCD retracement pattern with 0.786 XA completion |
-| **Bat / Alternate Bat** | XABCD patterns with deeper D-point completion |
-| **Butterfly** | XABCD extension beyond X |
-| **Crab / Deep Crab** | Extended XABCD completion patterns |
-| **Shark, Cypher, 5-0** | Additional Fibonacci-ratio reversal structures |
+A row reads like this. Open patterns come first, then the finished ones, each newest first.
 
-**Useful harmonic config:**
-```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --config "pattern_types=gartley,bat,crab ratio_tolerance=0.06 min_confidence=0.45"
+```
+name,direction,status,start_date,end_date,completion_price,target_price,invalidation_price,age_bars,target_distance_atr,invalidation_distance_atr
+ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.67980,0.68314,0.67931,6,2.3,1.6
 ```
 
-**Common output fields:**
 | Field | Meaning |
 |-------|---------|
-| `entry_price` | D-point completion price |
-| `target_price`, `target_price_1`, `target_price_2` | CD retracement targets |
-| `invalidation_price` | Pattern invalidation level with configured buffer |
-| `lifecycle` | Post-completion state vs later OHLC: `forming`, `active`, `target_reached`, `expired`, or `historical` |
-| `bias_scope` | `current` only while a completed pattern is still an active setup |
-| `price_levels` | Entry, targets, invalidation, and PRZ levels |
-| `details.ratios` | Measured Fibonacci ratios for the candidate |
+| `direction` | The turn that textbooks expect at the last point. `bullish` is a turn upwards. |
+| `completion_price` | Price of the last point. Only later bars prove that it was the extreme, so nobody can trade there. |
+| `target_price` | Here the price has taken back 38.2% of the last leg |
+| `invalidation_price` | Half an average bar ([ATR](../GLOSSARY.md#atr-average-true-range)) beyond the pattern. Here the shape is void. |
+| `target_distance_atr`, `invalidation_distance_atr` | How far both prices are from the last close (`current_price`), in ATR |
+| `age_bars` | Bars since the last point |
 
-A completed bullish harmonic is not a `long_setup` after price has already
-reached the first target or broken invalidation. Compact output still keeps
-`target_price` and `invalidation_price` for an active current setup.
+| Status | Meaning |
+|--------|---------|
+| `unconfirmed` | The last point is the latest extreme, so it can still move |
+| `completed` | The price has turned by at least one swing since, and has touched neither price |
+| `target_reached`, `invalidated` | The price that was touched first |
+
+`target_reached` does not mean that a trade would have worked. The first target is so close to
+the last point that the price has usually touched it before anyone can be sure of that point.
+
+**What to expect.** We looked at 9,269 patterns at the moment they first appeared with both
+prices untouched, on 13 markets from M5 to D1. The price touched the target before the
+invalidation price in 42% of the cases. If the price moved like a coin toss, it would have been
+41% for the same distances, before any costs.
+
+| Pattern | Points | What it looks like |
+|---------|--------|--------------------|
+| **ABCD** | A, B, C, D | Two legs of about the same length with a smaller one between them. Four of five patterns found are of this kind. |
+| **Gartley**, **Bat**, **Alternate Bat** | X, A, B, C, D | D takes back 79%, 89% or 113% of the leg from X to A |
+| **Butterfly**, **Crab**, **Deep Crab** | X, A, B, C, D | D lies well beyond X |
+| **Cypher** | X, A, B, C, D | C passes A, and D takes back 79% of the way from X to C |
+| **Shark** | O, X, A, B, C | B passes X, and C comes back to about O |
+| **5-0** | X, A, B, C, D | D takes back half of the long leg from B to C |
+
+The legs are the same swings that Elliott mode uses: at least three ATR (`swing_atr`) and five
+bars long. `--detail full` adds the turning points, the measured and the expected ratios (`AB/XA`
+is the length of AB divided by the length of XA), a second target at 61.8%, and the zone from
+`zone_low` to `zone_high` in which all ratios fit. Traders call it the potential reversal zone.
+
+```bash
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --config '{"pattern_types":["gartley","bat","crab"],"ratio_tolerance":0.04}'
+```
+
+`ratio_tolerance` is how far a ratio may be off (0.06 by default), and `stop_buffer_atr` the room
+before a pattern is void (0.5 by default).
 
 ### Elliott Waves
 
@@ -246,14 +251,14 @@ true}'` adds only the stale ones. Whatever is withheld is counted in
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--mode` | `candlestick` | Pattern type: all, candlestick, classic, harmonic, fractal, elliott |
-| `--lookback` | 150 | Historical bars fetched for pattern analysis. `mode=all` requires at least 150 and caps each timeframe to roughly one year of history, so the weekly leg fetches far fewer bars than requested. Detectors additionally cap their own input window (`max_bars`, 1500 for classic and harmonic); when that binds, the response reports `analyzed_bars` and warns. |
+| `--lookback` | 150 | Historical bars fetched for pattern analysis. `mode=all` requires at least 150 and caps each timeframe to roughly one year of history, so the weekly leg fetches far fewer bars than requested. The classic detector additionally caps its input window (`max_bars`, 1500); when that binds, the response reports `analyzed_bars` and warns. |
 | `--robust-only` | false | Restrict detection to a curated subset of established multi-bar candlestick types. This is a name preset, not a confidence threshold. Candlestick and all modes only. |
 | `--whitelist` | — | Comma-separated list of specific patterns |
-| `--min-strength` | 0.70 | Minimum OHLC-geometry and pattern-reliability strength score (0.0-1.0). Candlestick and all modes only; other modes reject a non-default value rather than ignoring it, and apply their own confidence rules via `--config`. |
+| `--min-strength` | 0.70 | Minimum OHLC-geometry and pattern-reliability strength score (0.0-1.0). Candlestick and all modes only; other modes reject a non-default value rather than ignoring it. |
 | `--min-gap` | 3 | Minimum bars between returned candlestick detections. Candlestick and all modes only. Spacing is applied among detections that meet `--min-strength`. |
 | `--top-k` | `3` | Candidate/collision budget and compact, summary, or standard row cap; it is not a global cap for `--detail full` |
 | `--last-n-bars` | — | Candlestick-only recency window for returned detections; use it to bound a full scan |
-| `--config` | — | Detector-specific overrides. Fractals support `left_bars`, `right_bars`, `breakout_basis`, `min_prominence_pct`, and `confidence_prominence_cap_pct`. Harmonics support `pattern_types`, `ratio_tolerance`, `min_confidence`, and pivot controls. |
+| `--config` | — | Settings of the detector, see the section of each mode. Fractals support `left_bars`, `right_bars`, `breakout_basis`, `min_prominence_pct`, and `confidence_prominence_cap_pct`. |
 
 Detector config is strict. Candlestick mode accepts
 `use_volume_confirmation`, `volume_confirm_breakout_bars`,
@@ -272,7 +277,7 @@ bars and reports the actual count in `signal_bars_used`.
 
 In `mode=all`, un-namespaced config keys apply to every detector that has the
 field. Nest under a section name to retune one detector, for example
-`--config '{"harmonic": {"min_confidence": 0.7}}'`. An unknown key inside a
+`--config '{"harmonic": {"swing_atr": 4}}'`. An unknown key inside a
 section is reported as `section.key` against that section alone; an unknown
 top-level key is reported against every detector that could have owned it.
 

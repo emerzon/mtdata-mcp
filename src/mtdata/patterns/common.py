@@ -245,7 +245,7 @@ def compute_pivot_thresholds(
 ) -> Tuple[float, int]:
     """ATR-adaptive prominence/distance for pivot extraction.
 
-    ``cfg`` is duck-typed (Classic/Harmonic detector configs share these fields).
+    ``cfg`` is the config of the classic detector.
     """
     x = np.asarray(close, dtype=float)
     finite = x[np.isfinite(x)]

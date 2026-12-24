@@ -164,7 +164,7 @@ def _section_config(
 
     Un-namespaced keys still apply to every detector that has the field
     (back-compat). Nest under a section name to retune only one detector,
-    e.g. ``{"harmonic": {"min_confidence": 0.7}}``.
+    e.g. ``{"harmonic": {"swing_atr": 4}}``.
     """
     if not isinstance(config, dict):
         return None
@@ -559,8 +559,7 @@ def run_patterns_detect(  # noqa: C901
                 },
                 "remediation": (
                     f"Remove {name} for this mode, or set mode='candlestick'. "
-                    "Classic, harmonic, fractal and elliott modes apply their "
-                    "own mode-specific confidence rules via config."
+                    "The other modes have their own settings in config."
                 ),
                 "example": "--mode candlestick --min-strength 0.9",
             }
@@ -976,23 +975,11 @@ def run_patterns_detect(  # noqa: C901
         if err:
             return err
 
-        out_list = deps.format_harmonic_patterns(df, cfg)
-        resp = deps.build_pattern_response(
-            request.symbol,
-            tf_single,
-            request.lookback,
-            mode_value,
-            out_list,
-            request.include_completed,
-            request.include_series,
-            request.series_time,
-            df,
-            detail=detail_value,
-            top_k=request.top_k,
+        resp = wave_response(
+            request, {tf_single: (df, deps.format_harmonic_patterns(df, cfg))}, swing_atr=cfg.swing_atr,
         )
         _attach_recommended_min_bars(resp, mode_value, len(df))
-        _attach_signal_bias_summary(resp, deps)
-        return _project_rows(resp)
+        return resp
 
     if mode_value == "elliott":
         cfg = deps.elliott_cfg_cls()
@@ -1269,10 +1256,9 @@ def run_patterns_detect(  # noqa: C901
             # ── Harmonic ──
             if tf not in section_errors.get("harmonic", {}):
                 try:
-                    harmonic_rows = deps.format_harmonic_patterns(df, harmonic_cfg)
-                    for row in harmonic_rows:
-                        if isinstance(row, dict):
-                            harmonic_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
+                    harmonic_patterns += [
+                        {"timeframe": tf, **row} for row in deps.format_harmonic_patterns(df, harmonic_cfg)
+                    ]
                 except Exception as exc:
                     section_errors.setdefault("harmonic", {})[tf] = str(exc)
 
@@ -1311,12 +1297,10 @@ def run_patterns_detect(  # noqa: C901
         # Score and sort each section by relevance (confidence + recency)
         score_all_mode_patterns(candlestick_patterns, request.lookback)
         score_all_mode_patterns(classic_patterns, request.lookback)
-        score_all_mode_patterns(harmonic_patterns, request.lookback)
         score_all_mode_patterns(fractal_patterns, request.lookback)
         for section_rows in (
             candlestick_patterns,
             classic_patterns,
-            harmonic_patterns,
             fractal_patterns,
         ):
             for row in section_rows:
@@ -1371,7 +1355,7 @@ def run_patterns_detect(  # noqa: C901
             },
             "harmonic": {
                 "n_patterns": len(harmonic_patterns),
-                "patterns": harmonic_patterns,
+                "patterns": sorted_rows(harmonic_patterns),
             },
             "elliott": {
                 "n_patterns": len(elliott_patterns),
@@ -1396,10 +1380,6 @@ def run_patterns_detect(  # noqa: C901
             bias = deps.summarize_pattern_bias(classic_patterns)
             if bias:
                 resp["classic"]["signal_bias"] = bias
-        if harmonic_patterns:
-            bias = deps.summarize_pattern_bias(harmonic_patterns)
-            if bias:
-                resp["harmonic"]["signal_bias"] = bias
         if fractal_patterns:
             bias = deps.summarize_pattern_bias(fractal_patterns)
             if bias:

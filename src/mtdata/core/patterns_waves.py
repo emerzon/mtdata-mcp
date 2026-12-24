@@ -1,7 +1,7 @@
-"""Rows and answers of the pattern modes that name price swings: elliott.
+"""Rows and answers of the pattern modes that name price swings: elliott and harmonic.
 
-The rows hold facts, newest first: name, direction, state, times and prices. They carry no score and no
-bias, because the shapes say nothing about the next move (docs/forecast/PATTERN_SEARCH.md).
+The rows hold facts, newest first: name, direction, state, times, prices and distances. They carry no score
+and no bias, because the shapes say nothing about the next move (docs/forecast/PATTERN_SEARCH.md).
 """
 
 from __future__ import annotations
@@ -13,14 +13,19 @@ import pandas as pd
 
 from ..patterns.common import Swing, median_atr, ohlc_arrays
 from ..patterns.elliott import ElliottWaveConfig, detect_elliott_waves
+from ..patterns.harmonic import HarmonicDetectorConfig, detect_harmonic_patterns
 from ..utils.time import _format_time_minimal, bar_close_epoch
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import _pattern_series
 
-WAVE_MODES = ("elliott",)
-_LABELS = {"elliott": "Elliott waves"}
+WAVE_MODES = ("elliott", "harmonic")
+_LABELS = {"elliott": "Elliott waves", "harmonic": "harmonic patterns"}
+# The price has met the target or the invalidation of these patterns
+_FINISHED = ("target_reached", "invalidated")
 # Only full detail shows these
-_FULL_DETAIL_KEYS = ("confirmed_at_index", "points")
+_FULL_DETAIL_KEYS = (
+    "confirmed_at_index", "target_price_2", "zone_low", "zone_high", "ratios", "expected_ratios", "points",
+)
 
 
 class _Bars:
@@ -37,6 +42,10 @@ class _Bars:
 
     def price(self, value: float) -> float:
         return round(float(value), 8 if self.digits is None else self.digits)
+
+    def distance(self, price: float) -> float:
+        """From the last close, in ATR."""
+        return round(abs(price - self.last_close) / self.atr, 1)
 
     def opened(self, index: int) -> str:
         return _format_time_minimal(self._times[index])
@@ -83,9 +92,44 @@ def elliott_rows(df: pd.DataFrame, config: ElliottWaveConfig) -> List[Dict[str, 
     return rows
 
 
+def harmonic_rows(df: pd.DataFrame, config: HarmonicDetectorConfig) -> List[Dict[str, Any]]:
+    """One row per pattern. Distances run from the last close, because nobody could trade the completion price:
+    it is an extreme that only later bars confirm."""
+    bars = _Bars(df)
+    rows = []
+    for pattern in detect_harmonic_patterns(df, config):
+        first, last = pattern.swings[0], pattern.swings[-1]
+        target, second_target = pattern.target_prices
+        row: Dict[str, Any] = {
+            "name": pattern.name,
+            "direction": pattern.direction,
+            "status": pattern.status,
+            "start_date": bars.opened(first.index),
+            "end_date": bars.opened(last.index),
+            "completion_price": bars.price(last.price),
+            "target_price": bars.price(target),
+            "invalidation_price": bars.price(pattern.invalidation_price),
+            "age_bars": bars.count - 1 - last.index,
+        }
+        if pattern.status not in _FINISHED:
+            row["target_distance_atr"] = bars.distance(target)
+            row["invalidation_distance_atr"] = bars.distance(pattern.invalidation_price)
+        row.update(
+            target_price_2=bars.price(second_target),
+            zone_low=bars.price(pattern.zone[0]),
+            zone_high=bars.price(pattern.zone[1]),
+            ratios={key: round(value, 3) for key, value in pattern.ratios.items()},
+            expected_ratios={key: list(band) for key, band in pattern.expected_ratios.items()},
+            points=bars.points(pattern.labels, pattern.swings),
+        )
+        rows.append(row)
+    return rows
+
+
 def sorted_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Newest first, also across timeframes."""
-    return sorted(rows, key=lambda row: str(row.get("end_date") or ""), reverse=True)
+    """Newest first, also across timeframes. Patterns that met their target or invalidation follow the others."""
+    newest = sorted(rows, key=lambda row: str(row.get("end_date") or ""), reverse=True)
+    return sorted(newest, key=lambda row: row.get("status") in _FINISHED)
 
 
 def short_rows(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:

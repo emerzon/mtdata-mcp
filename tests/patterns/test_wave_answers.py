@@ -8,7 +8,16 @@ import pytest
 
 from mtdata.core import patterns as core_patterns
 from mtdata.core.patterns_requests import PatternsDetectRequest
+from mtdata.patterns.common import median_atr, ohlc_arrays
 from tests.patterns._bars import WAVES, bars, bars_through, random_bars
+
+# A bullish ABCD that completes at 130 in bar 80, with its first target at 149.1
+ABCD = [(0, 175.0), (20, 200.0), (40, 150.0), (60, 180.0), (80, 130.0)]
+# A wide ABCD that is still open, and a small one inside its rise that has met its target
+TWO_ABCD = [
+    (0, 175.0), (60, 200.0), (120, 150.0), (180, 180.0), (240, 130.0),
+    (264, 147.0), (274, 139.0), (280, 144.0), (290, 136.0), (300, 142.0),
+]
 
 
 @pytest.fixture
@@ -217,6 +226,69 @@ def test_the_swing_size_can_be_chosen(ask):
     )
 
 
+# ── Harmonic ─────────────────────────────────────────────────────────────
+
+
+def test_an_open_harmonic_pattern_measures_its_levels_from_the_last_close(ask):
+    """The completion price was once called entry, although nobody could trade it when the pattern was shown."""
+    frame = bars_through([*ABCD, (84, 134.0)])
+    answer = ask({"H1": frame}, mode="harmonic", timeframe="H1", config={"pattern_types": "abcd"})
+    row, = answer["top_patterns"]
+    atr = median_atr(*ohlc_arrays(frame)[1:])
+
+    assert answer["current_price"] == 134.0
+    assert row == {
+        "name": "ABCD",
+        "direction": "bullish",
+        "status": "unconfirmed",
+        "start_date": time_of(frame, 20),
+        "end_date": time_of(frame, 80),
+        "completion_price": 130.0,
+        "target_price": 149.1,
+        "invalidation_price": pytest.approx(130.0 - atr / 2),
+        "age_bars": 4,
+        "target_distance_atr": round((149.1 - 134.0) / atr, 1),
+        "invalidation_distance_atr": round((134.0 - 130.0 + atr / 2) / atr, 1),
+    }
+
+
+def test_a_finished_harmonic_pattern_has_no_distances_and_follows_the_open_ones(ask):
+    rows = ask({"H1": bars_through(TWO_ABCD)}, mode="harmonic", timeframe="H1", config={"pattern_types": "abcd"})
+    wide, small = rows["top_patterns"]
+
+    assert (wide["completion_price"], wide["status"]) == (130.0, "completed")
+    assert (small["completion_price"], small["status"]) == (136.0, "target_reached")
+    assert small["end_date"] > wide["end_date"]
+    assert "target_distance_atr" in wide and "target_distance_atr" not in small
+
+
+def test_full_detail_of_a_harmonic_pattern_adds_ratios_zone_and_points(ask):
+    frame = bars_through([*ABCD, (84, 134.0)])
+    row, = ask(
+        {"H1": frame}, mode="harmonic", timeframe="H1", detail="full", config={"pattern_types": "abcd"}
+    )["patterns"]
+
+    assert row["ratios"] == {"BC/AB": 0.6, "CD/BC": 1.667, "CD/AB": 1.0}
+    assert row["expected_ratios"]["CD/AB"] == [0.9, 1.2]
+    assert row["zone_low"] < 130.0 < row["zone_high"]
+    assert row["target_price_2"] == 160.9
+    assert [(point["label"], point["price"]) for point in row["points"]] == [("A", 200), ("B", 150), ("C", 180), ("D", 130)]
+
+
+def test_a_harmonic_request_without_a_timeframe_uses_hourly_bars(ask):
+    answer = ask({"H1": bars_through([*ABCD, (84, 134.0)])}, mode="harmonic")
+
+    assert answer["timeframe"] == "H1" and answer["searched_bars"] == 85
+    assert answer["recommended_min_bars"] == 120
+    assert ask({"H1": "No data"}, mode="harmonic")["error"] == "No data"
+
+
+def test_an_empty_harmonic_answer_names_the_bars_that_were_searched(ask):
+    answer = ask({"H1": bars_through([(0, 100.0), (199, 150.0)])}, mode="harmonic")
+
+    assert answer["note"] == "No harmonic patterns in the last 200 H1 bars. A longer lookback searches more history."
+
+
 # ── All modes ────────────────────────────────────────────────────────────
 
 
@@ -238,15 +310,15 @@ def test_a_scan_of_all_modes_has_the_same_elliott_rows(ask, monkeypatch, detail)
 FORECAST_WORDS = {
     "confidence", "match_score", "pattern_confidence", "structural_score", "template_fit", "bias", "signal_bias",
     "pattern_status", "review_recommended", "suggested_review", "dominant_direction", "signal_eligible", "calibration",
-    "confidence_basis",
+    "confidence_basis", "bias_scope", "lifecycle", "blocker", "entry_price", "reference_price",
 }
 
 
 @pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
-@pytest.mark.parametrize("mode", ["elliott"])
+@pytest.mark.parametrize("mode", ["elliott", "harmonic"])
 def test_wave_answers_hold_no_score_and_no_suggestion(ask, mode, detail):
     """The moves after 13,815 wave counts went their way in half of the cases, whatever the score."""
-    answer = ask({"H1": bars_through(WAVES)}, mode=mode, timeframe="H1", detail=detail)
+    answer = ask({"H1": bars_through([*WAVES, (150, 88.0), (165, 96.0)])}, mode=mode, timeframe="H1", detail=detail)
 
     assert answer["n_patterns"] > 0
     assert not all_keys(answer) & FORECAST_WORDS
