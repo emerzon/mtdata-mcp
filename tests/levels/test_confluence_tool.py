@@ -62,7 +62,7 @@ def test_zones_join_pivots_turning_points_and_fibonacci(waves):
 
 @pytest.mark.parametrize("start_days_ago", [None, 20])
 def test_window_with_an_end_never_reads_a_quote(waves, monkeypatch, start_days_ago):
-    monkeypatch.setattr(pivot, "live_price", lambda *_args: pytest.fail("read a live quote"))
+    monkeypatch.setattr(pivot, "newest_quote", lambda *_args: pytest.fail("read a live quote"))
     start = None if start_days_ago is None else _days_ago(waves, start_days_ago)
     result = _zones(start=start, end=_days_ago(waves, 10))
     assert result["reference_price_source"] == "last_completed_bar_close"

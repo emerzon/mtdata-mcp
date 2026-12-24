@@ -43,8 +43,8 @@ from .level_inputs import (
     WrongSetting,
     known_timeframe,
     level_error,
-    live_price,
     load_bars,
+    newest_quote,
     reference_price,
     whole_number,
 )
@@ -246,7 +246,7 @@ def _build_profile(
         point, digits = symbol_price_point(info), symbol_price_digits_optional(info)
         if buckets["bucket_points"] is not None and point is None:
             raise WrongSetting("bucket_points", f"{symbol} has no known point size.", "Use bucket_size instead.")
-        live = live_price(gateway, symbol, info) if show_price and end is None else {}
+        quote = newest_quote(gateway, symbol, info) if show_price and end is None else {}
 
     # The loaders take the same lock, so they can only run after the guard.
     bars, first, until, warnings = _load_minutes(
@@ -269,8 +269,8 @@ def _build_profile(
         prices, volumes, kind = tick_observations(ticks, price_source, volume_source)
         opened, closed = float(window.iloc[0]), float(window.iloc[-1])
         last_price = float(ticks[price_source].iloc[-1])
-        if live.get("price") is not None and live["sides"][price_source]:
-            live = {**live, "price": live["sides"][price_source], "source": f"live_tick_{price_source}"}
+        if "side" in quote and quote["prices"][price_source]:
+            quote = {**quote, "side": price_source}
     if not len(prices):
         raise WrongSetting(
             "volume_source", f"{symbol} has no {volume_source} in this window.", "Use volume_source=auto.",
@@ -298,7 +298,7 @@ def _build_profile(
         **({"symbol_input": symbol_input} if symbol_input is not None else {}),
     }
     if show_price:
-        price, fields, notes = reference_price(live, last_price, closed)
+        price, fields, notes = reference_price(quote, last_price, closed)
         fields.pop("spread", None)
         place = "above" if price > profile["vah"] else "below" if price < profile["val"] else "inside"
         answer.update(fields, current_price=shown(price), position=f"{place} the value area")

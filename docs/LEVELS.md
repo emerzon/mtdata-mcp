@@ -224,8 +224,9 @@ tells more about whether a target can be reached than the levels on the way.
 
 - Bars, and so levels, are bid prices. A sell order fills at the bid, but the stop
   of a short trade is triggered by the ask, one spread higher.
-- If the live quote cannot be used, for example on weekends, the last close stands
-  in for the current price, and a warning says so.
+- If there is no live quote, for example on weekends, the last quote or the last
+  close stands in for the current price, whichever is newer. A warning says so, and
+  `current_price_as_of` says from when it is.
 - An `end` in the past answers as if it were that moment: no later bar and no live
   quote is used.
 - If MetaTrader is still loading recent bars, the tools wait for a second. If bars

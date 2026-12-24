@@ -1,4 +1,4 @@
-"""What the tools that find price levels share: the live price, bars, and errors that say what to do."""
+"""What the tools that find price levels share: the current price, bars, and errors that say what to do."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from ..utils.quote import (
 )
 from ..utils.time import format_epoch_utc, format_observation_utc
 
-_UNUSABLE_QUOTE = {
+_QUOTE_PROBLEMS = {
     "future_timestamp": "its time lies in the future",
     "market_closed": "the market is closed",
     "stale_age": "it is too old",
@@ -74,8 +74,8 @@ def known_timeframe(name: str, raw: Any) -> str:
     return timeframe
 
 
-def live_price(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
-    """Read the live price on the side that the bars show, or say why it cannot be used.
+def newest_quote(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
+    """Read the newest quote on the side that the bars show. ``problem`` says why it is not live.
 
     MetaTrader draws bars from bid prices, or from trades for some symbols, so levels
     found in these bars are prices of the same kind.
@@ -83,52 +83,60 @@ def live_price(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
     now_epoch = datetime.now(timezone.utc).timestamp()
     tick, source = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch)
     epoch = quote_tick_epoch(tick)
-    bid, ask = tick_value(tick, "bid"), tick_value(tick, "ask")
+    if epoch is None:
+        return {"problem": "there is none"}
+    prices = {name: positive_quote_value(tick_value(tick, name)) for name in ("bid", "ask", "last")}
+    side = "last" if symbol_candle_price_basis(info) == "last_trade" else "bid"
+    if prices[side] is None:
+        return {"problem": f"it has no {side} price"}
     context = {
         **build_tick_freshness_context(symbol, tick_epoch=epoch, now_epoch=now_epoch, item="reference quote"),
         **source,
     }
     enforce_quote_execution_readiness(
-        context, bid=bid, ask=ask, quote_source_conflict=source.get("quote_source_conflict"),
+        context, bid=prices["bid"], ask=prices["ask"], quote_source_conflict=source.get("quote_source_conflict"),
         point=symbol_price_point(info),
     )
-    side = "last" if symbol_candle_price_basis(info) == "last_trade" else "bid"
-    price = positive_quote_value(tick_value(tick, side))
-    if price is None or context.get("usable_for_live_trading") is not True:
-        reason = _UNUSABLE_QUOTE.get(str(context.get("freshness_reason"))) or context.get("warning")
-        return {"rejected": str(reason).rstrip(".") if epoch is not None and reason else "there is none"}
-    metrics, digits = compute_spread_metrics(bid, ask), symbol_price_digits_optional(info)
+    problem = None
+    if context.get("usable_for_live_trading") is not True:
+        problem = _QUOTE_PROBLEMS.get(str(context.get("freshness_reason"))) or context.get("warning")
+        problem = str(problem or "it cannot be used").rstrip(".")
+        # Age alone does not make a price wrong.
+        if context.get("timestamp_in_future") or not context["spread_valid"] or source.get("quote_source_conflict"):
+            return {"problem": problem}
+    metrics, digits = compute_spread_metrics(prices["bid"], prices["ask"]), symbol_price_digits_optional(info)
     return {
-        "price": price,
-        "source": f"live_tick_{side}",
-        "as_of": format_observation_utc(epoch),
+        "side": side,
+        "prices": {**prices, "mid": metrics["mid"]},
+        "epoch": epoch,
         "spread": metrics["spread"] if digits is None else round_finite(metrics["spread"], digits),
-        "sides": {"bid": bid, "ask": ask, "mid": metrics["mid"], "last": tick_value(tick, "last")},
+        "problem": problem,
     }
 
 
 def reference_price(
-    live: Dict[str, Any], close: float, closed_epoch: float,
+    quote: Dict[str, Any], close: float, closed_epoch: float,
 ) -> tuple[float, Dict[str, Any], List[Dict[str, Any]]]:
-    """Choose the price that distances start from: the live one, or else the last close."""
-    if live.get("price") is not None:
-        return live["price"], {
-            "current_price": live["price"],
-            "current_price_source": live["source"],
-            "current_price_as_of": live["as_of"],
-            "spread": live["spread"],
-        }, []
-    warnings = [{
-        "code": "reference_price_fallback_last_close",
-        "message": (
-            f"The last close stands in for the current price, because the live quote was not used: {live['rejected']}."
-        ),
-    }] if "rejected" in live else []
-    return close, {
-        "current_price": close,
-        "current_price_source": "last_completed_bar_close",
-        "current_price_as_of": format_epoch_utc(closed_epoch),
-    }, warnings
+    """Choose the price that distances start from: the live one, else the newer of last quote and last close."""
+    problem = quote.get("problem")
+    if "side" in quote and (problem is None or quote["epoch"] >= closed_epoch):
+        side = quote["side"]
+        fields = {
+            "current_price": quote["prices"][side],
+            "current_price_source": f"{'last' if problem else 'live'}_tick_{side}",
+            "current_price_as_of": format_observation_utc(quote["epoch"]),
+            "spread": quote["spread"],
+        }
+        code, text = "reference_price_not_live", "The current price comes from the last quote, which is not live"
+    else:
+        fields = {
+            "current_price": close,
+            "current_price_source": "last_completed_bar_close",
+            "current_price_as_of": format_epoch_utc(closed_epoch),
+        }
+        code = "reference_price_fallback_last_close"
+        text = "The last close stands in for the current price, because the live quote was not used"
+    return fields["current_price"], fields, [{"code": code, "message": f"{text}: {problem}."}] if problem else []
 
 
 def load_bars(symbol: str, timeframe: str, count: int, **window: Any) -> tuple[Any, List[Dict[str, Any]]]:

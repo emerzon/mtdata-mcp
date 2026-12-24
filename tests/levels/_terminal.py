@@ -47,6 +47,8 @@ class Terminal:
     """Serves one symbol that trades day and night. The price path ends in the bar that is forming now,
     or ``ended`` seconds earlier.
 
+    The last quote is ``quote_age`` seconds old, or newer than now if that is negative; without ``quoted``
+    there are no ticks at all.
     ``delayed[timeframe] = (bars, answers)`` leaves the newest bars out of the first answers,
     like a terminal that still has to download them. ``requests`` keeps what was asked for.
     """
@@ -59,10 +61,10 @@ class Terminal:
         path = np.concatenate((np.asarray(closes, dtype=float), np.repeat(closes[-1], 3)))
         first = (now // step - len(closes) + 1) * step
         self.path = bars_from(path, start=first, step=step)
-        self.bid = float(closes[-1])
+        self.bid = round(float(closes[-1]), contract.get("digits", 2))
         self.ask = self.bid + spread
         self.last = 0.0
-        self.quoted = not ended
+        self.quoted, self.ended, self.quote_age = True, ended, 0.0
         self.delayed: Dict[str, Tuple[int, int]] = {}
         self.requests: List[Tuple[str, str, int]] = []
         self.bars: Dict[str, pd.DataFrame] = {}
@@ -103,10 +105,10 @@ class Terminal:
     def copy_ticks_range(self, _symbol: str, start: Any, end: Any, _flags: Any) -> Any:
         """As many ticks per minute as the bar counts, spread evenly over the minute and its prices.
 
-        They end a second ago. A tick that is newer than the quote would replace it.
+        They end before the quote. A newer tick would replace it.
         """
         bars = self.timeframe("M1")
-        first, last = start.timestamp(), min(end.timestamp(), time.time() - 1)
+        first, last = start.timestamp(), min(end.timestamp(), time.time() - 1 - abs(self.quote_age))
         bars = bars[(bars["time"] > first - 60) & (bars["time"] <= last)]
         count = bars["tick_volume"].to_numpy(dtype=int)
         at = np.repeat(np.arange(len(bars)), count)
@@ -119,16 +121,16 @@ class Terminal:
         ticks["bid"] = np.round((low + (high - low) * (step * 7 % 11) / 10) / self.info.point) * self.info.point
         ticks["ask"] = ticks["bid"] + (self.ask - self.bid)
         ticks["flags"] = 6
-        ticks = ticks[(ticks["time_msc"] >= first * 1000) & (ticks["time_msc"] <= last * 1000)]
+        ticks = ticks[self.quoted & (ticks["time_msc"] >= first * 1000) & (ticks["time_msc"] <= last * 1000)]
         self.requests.append(("ticks", f"{(last - first) / 60:.0f} minutes", len(ticks)))
         return ticks
 
     def symbol_info_tick(self, _symbol: str) -> Any:
         if not self.quoted:
             return None
-        now = time.time()
+        quoted_at = time.time() - self.ended - self.quote_age
         return SimpleNamespace(
-            time=int(now), time_msc=int(now * 1000), bid=self.bid, ask=self.ask, last=self.last, volume=0,
+            time=int(quoted_at), time_msc=int(quoted_at * 1000), bid=self.bid, ask=self.ask, last=self.last, volume=0,
             volume_real=0.0, flags=6,
         )
 

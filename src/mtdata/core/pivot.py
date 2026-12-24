@@ -57,8 +57,8 @@ from .level_inputs import (
     WrongSetting,
     known_timeframe,
     level_error,
-    live_price,
     load_bars,
+    newest_quote,
     non_negative,
     reference_price,
     whole_number,
@@ -178,7 +178,7 @@ def _find_symbol_levels(
     lookback: int,
     start: Optional[str],
     end: Optional[str],
-    live: Dict[str, Any],
+    quote: Dict[str, Any],
     **settings: Any,
 ) -> Dict[str, Any]:
     """Load the bars of one timeframe, or of M15 to D1 for ``auto``, and find the levels around the price."""
@@ -197,7 +197,7 @@ def _find_symbol_levels(
         warnings += notes
     finest, bars = next(iter(history.items()))
     closed = bar_close_epoch(float(bars["time"].iloc[-1]), finest)
-    price, price_fields, price_warnings = reference_price(live, float(bars["close"].iloc[-1]), closed)
+    price, price_fields, price_warnings = reference_price(quote, float(bars["close"].iloc[-1]), closed)
     levels = find_levels(history, price=price, **settings)
     levels["warnings"] = price_warnings + warnings + levels["warnings"]
     return {**price_fields, **levels}
@@ -266,7 +266,7 @@ def pivot_compute_points(
     def _run() -> Dict[str, Any]:
         try:
             method_filter = _pivot_method("method", method)
-            known_timeframe("timeframe", timeframe)
+            bar_timeframe = known_timeframe("timeframe", timeframe)
             if end not in (None, "") and as_of not in (None, ""):
                 return build_error_payload(
                     "end and as_of are aliases and cannot be combined.",
@@ -286,9 +286,9 @@ def pivot_compute_points(
             with _symbol_ready_guard(resolved_symbol) as (symbol_error, info):
                 if symbol_error:
                     return {"error": symbol_error}
-                live = {} if cutoff else live_price(gateway, resolved_symbol, info)
+                quote = {} if cutoff else newest_quote(gateway, resolved_symbol, info)
             # The loader takes the same lock, so it can only run after the guard.
-            bar, warnings = _load_pivot_bar(resolved_symbol, timeframe, cutoff)
+            bar, warnings = _load_pivot_bar(resolved_symbol, bar_timeframe, cutoff)
             detail_value = str(detail).strip().lower()
             if detail_value not in {"standard", "full"}:
                 detail_value = "compact"
@@ -301,22 +301,22 @@ def pivot_compute_points(
                     digits=digits, methods=[selected] if selected else None,
                 )
             ]
-            opened, closed = float(bar["time"]), bar_close_epoch(float(bar["time"]), timeframe)
+            opened, closed = float(bar["time"]), bar_close_epoch(float(bar["time"]), bar_timeframe)
             local_time = _use_client_tz()
             show_time = _format_time_minimal_local if local_time else _format_time_minimal
             period = {"start": show_time(opened), "end": show_time(closed)}
-            broker_tz = mt5_config.get_server_tz() if timeframe == "D1" else None
+            broker_tz = mt5_config.get_server_tz() if bar_timeframe == "D1" else None
             if broker_tz is not None:
                 period["broker_trading_day"] = datetime.fromtimestamp(opened, tz=broker_tz).date().isoformat()
                 period["broker_timezone"] = _timezone_object_label(broker_tz)
-            price, price_fields, price_warnings = reference_price(live, float(bar["close"]), closed)
+            price, price_fields, price_warnings = reference_price(quote, float(bar["close"]), closed)
             warnings = price_warnings + warnings
             payload: Dict[str, Any] = {
                 "success": True,
                 "symbol": resolved_symbol,
                 **({"symbol_input": symbol_input} if symbol_input is not None else {}),
-                "timeframe": timeframe,
-                **price_fields,
+                "timeframe": bar_timeframe,
+                **_round_level_payload_prices(price_fields, digits=digits),
                 "price_basis": symbol_candle_price_basis(info),
             }
             timezone_label = display_timezone_label(
@@ -344,13 +344,13 @@ def pivot_compute_points(
                         levels["method"]: dict(_PIVOT_METHOD_INFO.get(levels["method"], {})) for levels in methods
                     },
                     calculation_basis={
-                        "source_bar": f"last completed {timeframe} bar" + (f" at or before {cutoff}" if cutoff else ""),
+                        "source_bar": f"last completed {bar_timeframe} bar" + (f" at or before {cutoff}" if cutoff else ""),
                         "session_boundary": "MT5 broker/session calendar",
                         "display_timezone": timezone_label,
                     },
                     detail=detail_value,
                 )
-                if timeframe in CALENDAR_TIMEFRAMES:
+                if bar_timeframe in CALENDAR_TIMEFRAMES:
                     payload["period_note"] = (
                         "MT5 daily/weekly/monthly bar periods follow broker/server "
                         "session boundaries; UTC timestamps may not align to UTC "
@@ -455,12 +455,12 @@ def confluence_levels(  # noqa: C901
                     raise WrongSetting(
                         "tolerance_points", f"{resolved_symbol} has no known point size.", "Use tolerance_pct instead.",
                     )
-                live = {} if end else live_price(gateway, resolved_symbol, info)
+                quote = {} if end else newest_quote(gateway, resolved_symbol, info)
             # The loader takes the same lock, so it can only run after the guard.
             bar, warnings = _load_pivot_bar(resolved_symbol, pivot_tf, end)
             # Every level takes part, whatever max_levels says about the zones to return.
             found = _find_symbol_levels(
-                resolved_symbol, sr_tf, lookback=lookback_bars, start=start, end=end, live=live,
+                resolved_symbol, sr_tf, lookback=lookback_bars, start=start, end=end, quote=quote,
                 min_touches=touches, max_levels=None,
             )
             # What is said about one side of the turning points does not hold for the zones.
@@ -615,10 +615,10 @@ def support_resistance_levels(
             with _symbol_ready_guard(resolved_symbol) as (symbol_error, info):
                 if symbol_error:
                     return {"error": symbol_error}
-                live = {} if end else live_price(gateway, resolved_symbol, info)
+                quote = {} if end else newest_quote(gateway, resolved_symbol, info)
             detail_value = detail if detail in {"standard", "full"} else "compact"
             levels = shape_levels(
-                _find_symbol_levels(resolved_symbol, timeframe_value, start=start, end=end, live=live, **settings),
+                _find_symbol_levels(resolved_symbol, timeframe_value, start=start, end=end, quote=quote, **settings),
                 detail_value,
             )
             warnings = levels.pop("warnings")

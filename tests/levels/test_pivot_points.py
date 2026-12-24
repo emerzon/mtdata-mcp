@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from mtdata.bootstrap.settings import mt5_config
+from mtdata.core.level_inputs import reference_price
 from mtdata.core.pivot import confluence_levels, pivot_compute_points
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.pivot_points import compute_pivot_method_levels
@@ -78,17 +79,44 @@ def test_symbol_whose_bars_come_from_trades_is_compared_with_the_last_trade(term
     assert (result["current_price"], result["current_price_source"]) == (terminal.last, "live_tick_last")
 
 
-@pytest.mark.parametrize("problem", ["none", "crossed"])
-def test_without_a_usable_quote_the_last_close_is_the_price(terminal, problem):
-    terminal.quoted = problem != "none"
-    terminal.ask = terminal.bid - 1
+@pytest.mark.parametrize(("quote", "problem"), [
+    ({"quoted": False}, "there is none"), ({"ask": 1}, "two-sided market"), ({"quote_age": -300}, "in the future"),
+    ({"info.chart_mode": 1}, "no last price"),  # its bars come from trades, and there was none
+])
+def test_without_a_usable_quote_the_last_close_is_the_price(terminal, quote, problem):
+    for name, value in quote.items():
+        *path, name = name.split(".")
+        setattr(terminal.info if path else terminal, name, value)
     result = _pivots()
     day = terminal.timeframe("D1").iloc[-2]
-    assert result["current_price"] == day["close"]
+    assert result["current_price"] == round(day["close"], 2)
     assert result["current_price_source"] == "last_completed_bar_close"
     assert pd.Timestamp(result["current_price_as_of"]).timestamp() == day["time"] + DAY
     (warning,) = result["warnings"]
-    assert warning["code"] == "reference_price_fallback_last_close" and "last close" in warning["message"]
+    assert warning["code"] == "reference_price_fallback_last_close" and problem in warning["message"]
+
+
+def test_old_quote_is_better_than_the_close_of_last_week(terminal):
+    """The position used to be that of last week's close as soon as the quote was ten seconds old."""
+    terminal.quote_age = 90
+    result = _pivots(timeframe="w1")
+    assert result["timeframe"] == "W1"
+    assert (result["current_price"], result["current_price_source"]) == (terminal.bid, "last_tick_bid")
+    (warning,) = result["warnings"]
+    assert warning["code"] == "reference_price_not_live" and "too old" in warning["message"]
+
+
+@pytest.mark.parametrize(("problem", "quoted_at", "source"), [
+    (None, 900, "live_tick_bid"),
+    ("it is too old", 1_000, "last_tick_bid"),
+    ("the market is closed", 999, "last_completed_bar_close"),
+])
+def test_newer_of_last_quote_and_last_close_stands_in_for_a_live_price(problem, quoted_at, source):
+    quote = {"side": "bid", "prices": {"bid": 5.0}, "epoch": quoted_at, "spread": 0.1, "problem": problem}
+    price, fields, warnings = reference_price(quote, close=4.0, closed_epoch=1_000)
+    assert (fields["current_price"], fields["current_price_source"]) == (price, source)
+    assert price == (4.0 if source == "last_completed_bar_close" else 5.0)
+    assert [problem in item["message"] for item in warnings] == ([True] if problem else [])
 
 
 @pytest.mark.parametrize("tool", [pivot_compute_points, confluence_levels])
@@ -124,7 +152,7 @@ def test_historical_cutoff_never_looks_ahead(terminal, name):
     noon = days["time"].iloc[-5] + DAY / 2
     result = _pivots(**{name: str(format_epoch_utc(noon))})
     assert _prices(result)["PP"] == _classic_pp(days.iloc[-6])
-    assert result["current_price"] == days["close"].iloc[-6]
+    assert result["current_price"] == round(days["close"].iloc[-6], 2)
     assert result["current_price_source"] == "last_completed_bar_close" and "warnings" not in result
 
 
