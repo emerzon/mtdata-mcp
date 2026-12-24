@@ -56,6 +56,37 @@ def _import_model_module(module_path: str):
         return module
 
 
+def _model_class(path: Any) -> type:
+    """Find an approved model by its class path."""
+    model_path = str(path or _DEFAULT_MODEL).strip()
+    if model_path not in _GENERIC_MLFORECAST_ALLOWED_MODELS:
+        raise ValueError(
+            f"Model '{model_path}' is not allowed for mlforecast. "
+            f"Allowed models: {', '.join(sorted(_GENERIC_MLFORECAST_ALLOWED_MODELS))}."
+        )
+    module_path, class_name = model_path.rsplit('.', 1)
+    try:
+        model_cls = getattr(_import_model_module(module_path), class_name)
+    except (ImportError, AttributeError) as exc:
+        raise ValueError(f"Could not import ML model '{model_path}': {exc}") from exc
+    if not inspect.isclass(model_cls):
+        raise ValueError(f"Could not import ML model '{model_path}': it is not a class.")
+    return model_cls
+
+
+def _quiet(model_cls: type) -> Dict[str, Any]:
+    """LightGBM prints several lines for every fit without this setting, which its signature does not name."""
+    return {"verbosity": -1} if model_cls.__module__.startswith("lightgbm") else {}
+
+
+def _model_settings(model_cls: type) -> List[str]:
+    named = [
+        name for name, param in inspect.signature(model_cls).parameters.items() if param.kind is not param.VAR_KEYWORD
+    ]
+    # XGBoost names most of its settings in get_params only, CatBoost only in its signature.
+    return sorted({*named, *model_cls().get_params(), *_quiet(model_cls)})
+
+
 def _mlforecast_train_frame(Y_df: pd.DataFrame, X_df: Optional[pd.DataFrame]) -> pd.DataFrame:
     """Merge historical exogenous features into the train frame for MLForecast 1.x.
 
@@ -393,42 +424,10 @@ class GenericMLForecastMethod(MLForecastMethod):
     def name(self) -> str:
         return "mlforecast"
         
+    def settings_for(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return [*self.PARAMS, *({"name": name} for name in _model_settings(_model_class(params.get("model"))))]
+
     def _get_model(self, params: Dict[str, Any]):
-        model_path = str(params.get('model') or _DEFAULT_MODEL).strip()
-        if model_path not in _GENERIC_MLFORECAST_ALLOWED_MODELS:
-            allowed_models = sorted(_GENERIC_MLFORECAST_ALLOWED_MODELS)
-            preview = ", ".join(allowed_models[:5])
-            remaining = max(0, len(allowed_models) - 5)
-            suffix = f", ...and {remaining} more" if remaining else ""
-            raise ValueError(
-                f"Model '{model_path}' is not allowed for GenericMLForecastMethod. "
-                f"Allowed examples: {preview}{suffix}. "
-                "Use forecast_list_library_models library=mlforecast for the full list."
-            )
-
-        try:
-            module_path, class_name = model_path.rsplit('.', 1)
-            module = _import_model_module(module_path)
-            model_cls = getattr(module, class_name)
-            if not inspect.isclass(model_cls):
-                raise TypeError(f"{model_path} did not resolve to a class")
-        except (TypeError, ValueError, ImportError, AttributeError) as e:
-            raise ValueError(f"Could not import ML model '{model_path}': {e}")
-
-        try:
-            sig = inspect.signature(model_cls)
-            valid_params = set(sig.parameters.keys())
-        except (TypeError, ValueError) as e:
-            raise ValueError(
-                f"Could not inspect constructor for ML model '{model_path}': {e}"
-            )
-
-        model_params = {k: v for k, v in params.items() if k in valid_params}
-        if module_path.lower().startswith("lightgbm"):
-            if "verbosity" in valid_params and "verbosity" not in model_params:
-                model_params["verbosity"] = -1
-            if "verbose" in valid_params and "verbose" not in model_params:
-                model_params["verbose"] = -1
-
-        return model_cls(**model_params)
-
+        model_cls = _model_class(params.get("model"))
+        names = _model_settings(model_cls)
+        return model_cls(**{**_quiet(model_cls), **{name: value for name, value in params.items() if name in names}})

@@ -296,6 +296,13 @@ class ForecastMethod(ABC):
         """
         return False
 
+    def settings_for(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The settings that a request may use. Adapters of a library add those of the model that it chooses.
+
+        Raises ValueError if there is no such model.
+        """
+        return list(getattr(self, "PARAMS", None) or [])
+
     @property
     def supports_historical_exog(self) -> bool:
         """Whether the adapter is audited to consume historical exogenous inputs."""

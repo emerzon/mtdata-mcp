@@ -23,7 +23,7 @@ def components(monkeypatch):
                 calls.append((name, len(series), dict(params), settings))
                 return ForecastResult(forecast=predictors[name](series, horizon))
 
-            return SimpleNamespace(forecast=forecast)
+            return SimpleNamespace(forecast=forecast, settings_for=lambda params: [{"name": "seasonality"}])
 
         monkeypatch.setattr(registry.ForecastRegistry, "get", get)
         monkeypatch.setattr(registry.ForecastRegistry, "get_all_method_names", lambda: tuple(predictors))

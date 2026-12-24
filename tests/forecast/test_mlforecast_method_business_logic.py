@@ -323,7 +323,7 @@ def test_mlforecast_lightgbm_get_model(monkeypatch):
     assert mlm.MLFLightGBM().required_packages == ["mlforecast", "lightgbm"]
 
 
-def test_generic_mlforecast_model_import_validation_and_param_filtering(monkeypatch):
+def test_generic_mlforecast_uses_approved_models_only(monkeypatch):
     method = mlm.GenericMLForecastMethod()
     assert type(method._get_model({})).__name__ == "Ridge"
 
@@ -343,22 +343,36 @@ def test_generic_mlforecast_model_import_validation_and_param_filtering(monkeypa
     monkeypatch.setattr(mlm.importlib, "import_module", fake_import_module)
     with pytest.raises(ValueError, match="Could not import ML model"):
         method._get_model({"model": "sklearn.ensemble.RandomForestRegressor"})
-    sklearn_mod = ModuleType("sklearn")
-    ensemble_mod = ModuleType("sklearn.ensemble")
 
-    class FakeModel:
-        def __init__(self, a, b=2):
-            self.a = a
-            self.b = b
 
-    ensemble_mod.RandomForestRegressor = FakeModel
-    monkeypatch.setitem(sys.modules, "sklearn", sklearn_mod)
-    monkeypatch.setitem(sys.modules, "sklearn.ensemble", ensemble_mod)
+def test_settings_that_a_model_names_only_in_get_params_reach_it(monkeypatch):
+    class XGBRegressor:
+        """Names its settings like the original, which is not installed everywhere."""
 
-    model = method._get_model({"model": "sklearn.ensemble.RandomForestRegressor", "a": 5, "b": 6, "c": 7})
-    assert isinstance(model, FakeModel)
-    assert model.a == 5
-    assert model.b == 6
+        def __init__(self, *, objective="reg:squarederror", **kwargs):
+            self.settings = {"objective": objective, "n_estimators": None, **kwargs}
+
+        def get_params(self):
+            return self.settings
+
+    monkeypatch.setitem(sys.modules, "xgboost", ModuleType("xgboost"))
+    sys.modules["xgboost"].XGBRegressor = XGBRegressor
+    method, params = mlm.GenericMLForecastMethod(), {"model": "xgboost.XGBRegressor", "n_estimators": 7, "lags": 3}
+    assert {"objective", "n_estimators", "lags"} < {setting["name"] for setting in method.settings_for(params)}
+    assert method._get_model({**params, "symbol": "EURUSD"}).settings == {
+        "objective": "reg:squarederror", "n_estimators": 7,
+    }
+
+
+@pytest.mark.parametrize("verbosity", [None, 1])
+def test_lightgbm_prints_only_on_request(capfd, verbosity):
+    pytest.importorskip("lightgbm")
+    pytest.importorskip("mlforecast")
+    params = {"model": "lightgbm.LGBMRegressor", "n_estimators": 2}
+    if verbosity is not None:
+        params["verbosity"] = verbosity
+    mlm.GenericMLForecastMethod().forecast(_walk(), 2, 24, params)
+    assert ("[LightGBM]" in capfd.readouterr().out) is (verbosity is not None)
 
 
 @pytest.mark.parametrize("name", ["forecast_mlf_rf", "forecast_mlf_lightgbm"])

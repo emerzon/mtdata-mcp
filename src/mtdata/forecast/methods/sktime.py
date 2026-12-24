@@ -303,12 +303,17 @@ class GenericSktimeMethod(SktimeMethod):
     def name(self) -> str:
         return "sktime"
         
-    def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
+    def settings_for(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        if set(params) <= {param["name"] for param in self.PARAMS} - {"estimator"}:
+            return self.PARAMS  # needs no import of the library
+        return [*self.PARAMS, *({"name": name} for name in inspect.signature(self._estimator_class(params)).parameters)]
+
+    def _estimator_class(self, params: Dict[str, Any]) -> type:
         estimator_path = _validated_estimator_path(
             params.get('estimator') or getattr(self, "CAPABILITY_SELECTOR_VALUE", None)
         )
         if not _HAS_SKTIME:
-            raise RuntimeError(_SKTIME_IMPORT_ERROR)
+            raise ImportError(_SKTIME_IMPORT_ERROR)
             
         # Import dynamically
         try:
@@ -348,7 +353,11 @@ class GenericSktimeMethod(SktimeMethod):
             raise ValueError(
                 f"Estimator '{estimator_path}' is not a sktime BaseForecaster."
             )
-             
+        return estimator_cls
+
+    def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
+        estimator_cls = self._estimator_class(params)
+        class_name = estimator_cls.__name__
         accepted = inspect.signature(estimator_cls).parameters
         given = params.get("estimator_params") or {}
         if not isinstance(given, dict):
