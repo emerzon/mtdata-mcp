@@ -215,15 +215,14 @@ def test_normalize_error_payload_fills_invalid_input_guidance():
 @pytest.mark.parametrize("code", [
     "denoise_invalid_limit", "forecast_models_list_invalid_offset", "temporal_invalid_input", "invalid_parameter",
 ])
-def test_a_wrong_argument_has_the_same_code_in_every_tool(code):
-    out = normalize_error_payload(
-        {"error": "limit must be at least 1.", "error_code": code, "remediation": "Pass limit=1 or more."},
-        operation="denoise_list_methods",
-    )
+def test_a_wrong_argument_has_the_same_code_and_status_in_every_tool(code):
+    raw = {"error": "limit must be at least 1.", "error_code": code, "remediation": "Pass limit=1 or more."}
+
+    out = normalize_error_payload(raw, operation="denoise_list_methods")
 
     assert out["error_code"] == "invalid_input"
     assert out["remediation"] == "Pass limit=1 or more."
-    assert http_status_for_error(out) == 422
+    assert http_status_for_error(raw) == http_status_for_error(out) == 422  # The Web API asks before it is normalized.
 
 
 def test_normalize_error_payload_promotes_domain_code_field():

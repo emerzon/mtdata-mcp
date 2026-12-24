@@ -20,7 +20,7 @@ def http_status_for_error(payload: Any, *, default: int = 400) -> int:
     if (
         "param" in code
         or "validation" in code
-        or code in {"invalid_params", "invalid_argument", "invalid_input", "tool_param_error"}
+        or code.endswith(("invalid_argument", "invalid_input", "invalid_limit", "invalid_offset"))
     ):
         return 422
     if "not_found" in code:
