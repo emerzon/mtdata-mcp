@@ -114,8 +114,8 @@ metric of the page in compact, too. Several fundamental slices
 In JSON, metrics are always at `fundamentals.<field>`, whichever slices you
 combine, with their `units` at the root. The rows are at `ratings.items`,
 `peers.items`, and `insider.items`, with a `pagination` next to them, and the
-business description is at `description.text`. If one slice fails, the others
-are still there, and `section_errors` says what went wrong.
+business description is at `description.text`. If one slice fails, or Finviz
+lists nothing for it, the others are still there, and `section_errors` says why.
 
 Percentage metrics are JSON numbers on the `1.0 = 1%` scale and carry
 `units`. Finviz gives next year's earnings per share (EPS) twice: what
@@ -383,14 +383,15 @@ the date.
 
 The period view lists companies in the order of their reports, with price and
 volume. On a weekend, `this-week` can already be the coming one: `period_start`
-and `period_end` say which days Finviz means. Finviz gives the day and whether the report comes before the open or
-after the close, but no time. So reports before the open (or without either
-mark) leave the list of the current week at 09:30 New York, and reports after the
+and `period_end` say which days Finviz means.
+
+Finviz gives the day of a report and whether it comes before the open or after
+the close, but no time. So reports before the open (or without either mark)
+leave the list of the current week at 09:30 New York, and reports after the
 close at 20:00. From 16:00 on, the latter carry
-`report_status="may already have reported"`.
-`pagination.total` counts the reports still to come, `reports_in_period` all of
-them. Rows with a day outside the period are left out with a warning
-(`period_rows_rejected`, `partial`).
+`report_status="may already have reported"`. `pagination.total` counts the
+reports still to come, `reports_in_period` all of them. Rows with a day outside
+the period are left out with a warning (`period_rows_rejected`, `partial`).
 
 Earnings EPS families stay unlabeled (`eps_basis=provider_unspecified` and
 `eps_reported_basis=provider_unspecified`) because Finviz does not name the
