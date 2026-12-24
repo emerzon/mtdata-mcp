@@ -20,7 +20,7 @@ CATALOG = {
     item["name"]: {
         parameter["name"]: parameter["default"] for parameter in item["params"]
         if parameter["name"] in indicators._TA_PERIOD_PARAMETER_NAMES - {"drift"}
-        and type(parameter.get("default")) in (int, float) and parameter["default"]
+        and type(parameter.get("default")) in (int, float) and parameter["default"] >= 1  # the q of quantile is no period
     }
     for item in list_ta_indicators(detailed=True) if not candle_indicator_limitation(item["name"])
 }

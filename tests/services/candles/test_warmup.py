@@ -73,18 +73,18 @@ def test_candles_without_a_value_are_kept(market, request_):
 
 
 def test_an_undefined_newest_value_is_named(market):
-    """The commodity channel index divides by the movement of the bars. Here there is none."""
+    """HiLo changes sides when a close leaves the average high or low. Here none does, so it never takes one."""
     market = market()
     bars = market.load("EURUSD", "H1", 10)
     for field in ("open", "high", "low", "close"):
         bars[field] = 1.07
 
-    answer = market.ask(limit=5, indicators="cci(5)")
+    answer = market.ask(limit=5, indicators="hilo(3,3)")
 
     assert len(answer["data"]) == 5
-    assert {row["cci_5_0_015"] for row in answer["data"]} == {None}
+    assert {row["hilo_3_3"] for row in answer["data"]} == {None}
     assert "indicator_values_missing" in codes(answer)
-    assert "The newest candle has no cci_5_0_015" in texts(answer)
+    assert "The newest candle has no hilo_3_3" in texts(answer)
 
 
 def test_only_one_short_read_goes_back_before_the_start(market):
