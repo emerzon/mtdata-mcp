@@ -363,8 +363,8 @@ def _create_dow_features(
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
     """Create raw day-of-week values."""
     try:
-        dow_tr = pd.to_datetime(t_train, unit="s", utc=True).dayofweek.to_numpy()
-        dow_tf = pd.to_datetime(t_future, unit="s", utc=True).dayofweek.to_numpy()
+        dow_tr = pd.to_datetime(t_train, unit="s", utc=True).day_of_week.to_numpy()
+        dow_tf = pd.to_datetime(t_future, unit="s", utc=True).day_of_week.to_numpy()
         return dow_tr.astype(float), dow_tf.astype(float)
     except Exception:
         return None, None
@@ -515,8 +515,8 @@ def _build_calendar_features(  # noqa: C901
             tf_list.extend([np.sin(w * vals_tf), np.cos(w * vals_tf)])
             cal_cols.extend(["dom_sin", "dom_cos"])
         elif token == "doy":
-            vals_tr = dt_train.dayofyear.to_numpy() - 1
-            vals_tf = dt_future.dayofyear.to_numpy() - 1
+            vals_tr = dt_train.day_of_year.to_numpy() - 1
+            vals_tf = dt_future.day_of_year.to_numpy() - 1
             w = 2.0 * math.pi / 365.25
             tr_list.extend([np.sin(w * vals_tr), np.cos(w * vals_tr)])
             tf_list.extend([np.sin(w * vals_tf), np.cos(w * vals_tf)])
@@ -543,8 +543,8 @@ def _build_calendar_features(  # noqa: C901
             tf_list.extend([np.sin(w * vals_tf), np.cos(w * vals_tf)])
             cal_cols.extend(["mod_sin", "mod_cos"])
         elif token == "is_weekend":
-            tr_list.append((dt_train.weekday >= 5).astype(float))
-            tf_list.append((dt_future.weekday >= 5).astype(float))
+            tr_list.append((dt_train.day_of_week >= 5).astype(float))
+            tf_list.append((dt_future.day_of_week >= 5).astype(float))
             cal_cols.append("is_weekend")
         elif token == "is_holiday":
             country = str(fcfg.get("country", "US") or "US").strip()

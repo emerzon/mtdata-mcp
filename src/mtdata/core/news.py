@@ -327,6 +327,7 @@ def _seconds_of(duration: Any) -> Optional[int]:
     from pandas import Timedelta
 
     text = re.sub(r"(sec|min|hr)s\b", r"\1", str(duration).strip().lower())
+    text = re.sub(r"(?<![a-z])[dw](?![a-z])", lambda unit: unit[0].upper(), text)  # pandas 3 wants D and W
     with suppress(ValueError, OverflowError):
         seconds = Timedelta(f"{text}s" if re.fullmatch(r"\d+(?:\.\d+)?", text) else text).total_seconds()
         if seconds >= 1 and seconds == int(seconds):

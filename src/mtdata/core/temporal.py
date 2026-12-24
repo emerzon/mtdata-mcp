@@ -1380,7 +1380,7 @@ def temporal_analyze(  # noqa: C901
                         "the display timezone"
                     )
                 else:
-                    df["__dow"] = dt.dt.weekday
+                    df["__dow"] = dt.dt.day_of_week
                     weekday_calendar = "civil_analysis_timezone"
                     weekday_definition = f"civil weekday in {tz_name}"
             session_boundary_cache: Dict[date, Dict[str, datetime]] = {}

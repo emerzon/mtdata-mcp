@@ -64,7 +64,8 @@ def test_the_season_of_a_history_that_starts_and_ends_within_a_day(timeframe, op
 
 def test_a_weekend_does_not_change_the_season():
     week = pd.date_range("2026-01-08 22:00", "2026-01-13 09:00", freq="5min", tz="UTC")
-    open_bars = week[~((week.dayofweek == 5) | ((week.dayofweek == 4) & (week.hour >= 21)) | ((week.dayofweek == 6) & (week.hour < 21)))]
+    day = week.day_of_week
+    open_bars = week[~((day == 5) | ((day == 4) & (week.hour >= 21)) | ((day == 6) & (week.hour < 21)))]
 
     assert default_seasonality("M5", open_bars) == 288
 

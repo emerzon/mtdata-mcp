@@ -975,8 +975,7 @@ def _normalize_indicator_columns_for_display(
                 normalized_name = new_name
         normalized.append(normalized_name)
 
-    if rename_map:
-        df.rename(columns=rename_map, inplace=True)
+    df.columns = [rename_map.get(column, column) for column in df.columns]
     return normalized
 
 
@@ -1255,8 +1254,7 @@ def _apply_indicator_stage(
                 renamed_columns.append(denoised_name)
             else:
                 renamed_columns.append(column)
-        if rename_map:
-            df.rename(columns=rename_map, inplace=True)
+        df.columns = [rename_map.get(column, column) for column in df.columns]
         ti_cols = renamed_columns
     for attribute in ("rsi_scales", "indicator_backends"):
         metadata = df.attrs.get(attribute)
