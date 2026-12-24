@@ -56,7 +56,7 @@ mtdata-cli forecast_list_methods --supports-training true
 
 Availability depends on extras you installed:
 
-- Supported foundation options on the Python 3.14 path include Chronos, Chronos-Bolt, and TimesFM (TimesFM via opt-in extra).
+- Pretrained models such as `chronos3`, `timestral` and `timesfm` need [one more installation](forecast/METHODS.md#which-one-and-what-may-i-use-it-for).
 - NeuralForecast methods (`nhits`, `tft`, `patchtst`, `nbeatsx`) need a manual `neuralforecast` + `torch` setup. On Windows Python 3.14 they do not resolve because `ray` (a NeuralForecast dependency) has no Windows cp314 wheels.
 - Always trust `forecast_list_methods --json` over static docs for what runs locally.
 - The unfiltered default searches the full catalog but returns the first 20
@@ -75,7 +75,7 @@ settings and dependencies.
 | **Statistical** | `sf_autoarima`, `sf_autoets`, `sf_autotheta` | Models that choose their own settings |
 | **ML-Based** | `mlf_lightgbm`, `mlf_rf` | Forecasts with extra features |
 | **Neural** | `nhits`, `tft`, `patchtst`, `nbeatsx` | Deep learning, long horizons; manual `neuralforecast` install required |
-| **Foundation** | `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | Pretrained models (optional deps) |
+| **Foundation** | `chronos3`, `timestral`, `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | Volume and the size of bars, without training; optional deps and a download |
 | **Simulation** | `mc_gbm`, `hmm_mc` | Ranges under your own assumptions, calm and wild phases |
 
 ---
@@ -145,27 +145,30 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method ets
 
 ### Foundation Models
 
-Pre-trained deep learning models that work without tuning.
+Deep learning models that learned from many other series before, so that they need no training.
+The newer ones made 40 to 46% smaller errors on volume than repeating the last value. On prices,
+none of them was better than the last price.
 
-**Chronos 2** — Amazon's foundation model for time series.
+**Chronos-3** by Amazon is the one to start with, and free for any use.
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method chronos2
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method chronos3 --target-spec column=tick_volume --ci-alpha 0.1
 ```
 
-*Requires: `pip install chronos-forecasting torch`*
+*Requires: `pip install -e ".[forecast-foundation]"`*
 
-**Chronos-Bolt** — Faster Chronos variant.
+**Timestral** by Mistral AI is as accurate and starts faster. Its license excludes larger companies
+and the people who work for them.
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method chronos_bolt
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method timestral --target-spec column=tick_volume --ci-alpha 0.1
 ```
 
-**TimesFM** — Google's foundation model. `timesfm` is TimesFM 2.5 (Apache-2.0 weights, the production option). `timesfm3` is TimesFM 3.0; its default weights are non-commercial and non-production.
-```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method timesfm
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method timesfm3
-```
+*Requires: [an installation from its repository](SETUP.md#timestral)*
 
-*Requires: `pip install -e ".[forecast-timesfm]"` (TimesFM 3.x, which still runs 2.5).*
+**TimesFM** by Google comes in two versions. `timesfm` is TimesFM 2.5 and free for any use.
+`timesfm3` may only be used for tests and research.
+
+[Foundation models](forecast/METHODS.md#foundation-models-pretrained) compares all of them, with
+their licenses and settings.
 
 GPU-backed forecast calls run in a short-lived child process by default
 (`MTDATA_FORECAST_PROCESS_ISOLATION=gpu`). This lets the child exit after
@@ -207,7 +210,7 @@ mtdata supports multiple forecasting libraries. Use `--library` to select:
 | `statsforecast` | Nixtla's fast statistical models | AutoARIMA, AutoETS, Theta |
 | `sktime` | Scikit-learn style time series | Various forecasters |
 | `mlforecast` | ML models with lag features | LightGBM, RandomForest |
-| `pretrained` | Foundation models | Chronos, Chronos-Bolt, TimesFM |
+| `pretrained` | Foundation models | Chronos-3, Timestral, TimesFM |
 
 **List models in a library:**
 ```bash
@@ -459,7 +462,7 @@ distinguish those causes.
 |------|---------|
 | List methods | `mtdata-cli forecast_list_methods` |
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta` |
-| Foundation method | `mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24` |
+| Foundation method | `mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume --horizon 24` |
 | Simulated paths with a 95% range | `mtdata-cli forecast_generate EURUSD --method hmm_mc --ci-alpha 0.05` |
 | Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
 | Test and correct the range | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |

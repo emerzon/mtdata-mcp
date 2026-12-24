@@ -21,7 +21,8 @@ unresolvable or where a dependent framework has not migrated yet.
 | Patch floors | dotenv 1.2.2, holidays 0.102, SciPy 1.18.0, Uvicorn 0.52.1, Transformers 5.15.0, Hub 1.27, numba 0.66 | 1.2.3 / 0.103 / 1.18.1 / 0.52.4 / 5.15.1 / 1.28 / 0.67 | PyPI latest within existing upper bounds; numba 0.67 has a Windows cp314 wheel |
 | StatsForecast | 1.7.6 | 2.1.1 | Windows cp314 wheel resolution plus a real `Naive` forecast |
 | sktime | 1.0.1 | 1.1.0 | Resolver check plus a real `NaiveForecaster` forecast |
-| TimesFM | Git commit / 2.0.0 / PyPI 2.0.2 | PyPI 3.0.1 | Extra still exposes TimesFM 2.5; new `timesfm3` method uses TimesFM 3.0 (non-commercial weights) |
+| TimesFM | Git commit / 2.0.0 / PyPI 2.0.2 | PyPI 3.0.1 | Real forecasts with 3.0.1 and 3.0.2; `timesfm` runs TimesFM 2.5, `timesfm3` runs TimesFM 3 (weights for tests and research only) |
+| Chronos | 2.3.1 | 3.0.0 | Real forecasts of `chronos3`, `chronos2` and `chronos_bolt`. Only `chronos3` needs 3.0.0 |
 | ycnbc | Git commit `d5e5029` | PyPI 1.0.12 | Same 1.0.12 release; `[news-ycnbc]` no longer uses a Direct URL (PyPI rejects git extras) |
 | Foundation stack | Torch 2.11 / Transformers 5.12 floor | Torch 2.13 / Transformers 5.15.1 floor | Windows cp314 wheel resolution |
 | Scientific/runtime packages | Earlier compatible floors | Latest compatible releases | Full `[all]` resolver pass |
@@ -44,6 +45,10 @@ ranges.
 | MCP SDK | 2.0.0 | MCP 2 renamed `FastMCP` to `MCPServer` and removed `mcp.server.fastmcp` | Server import paths are migrated |
 | hmmlearn | 0.3.3 | No upstream cp314 wheel, but the MSVC source build succeeds and remains in core | Prefer an upstream wheel to remove the compiler prerequisite |
 | GluonTS / Lag-Llama | GluonTS 0.17.0 | GluonTS now resolves, but mtdata has no GluonTS or Lag-Llama adapter to enable | An adapter and model contract are implemented and tested |
+| Timestral | GitHub release 1.0.0 | Works on Windows cp314, but is not on PyPI, which rejects extras with a direct URL. Users [install it themselves](SETUP.md#timestral) | Mistral AI publishes it on PyPI |
+| torchvision | 0.28.0 | Not a dependency, but Chronos fails if an installed one was built for another torch. `forecast_list_methods` then names the command that repairs it | Transformers stops loading it for models without images |
+| TiRex-2, Toto 2.0, t0-gamma | 0.5.0, 2.0.0, 0.6.1 | Tested in December 2026 on volume, the size of bars and prices: not better than Chronos-3 or Timestral. TiRex-2 also needs a C++ compiler on Windows, and Toto 2.0 a newer pydantic | A new release promises more on such data |
+| Kronos | repository `master` | No package to install | The project publishes one |
 | stock-pattern | repository `main` | Repository still has no `pyproject.toml` or `setup.py` | Upstream becomes pip-installable or mtdata vendors a maintained adapter |
 
 ## Reproduction checks
@@ -66,6 +71,8 @@ Upstream package metadata used for the compatibility boundaries:
 [StatsForecast](https://pypi.org/project/statsforecast/),
 [sktime](https://pypi.org/project/sktime/),
 [TimesFM](https://pypi.org/project/timesfm/),
+[Chronos](https://pypi.org/project/chronos-forecasting/),
+[Timestral](https://github.com/mistralai/timestral),
 [numba](https://pypi.org/project/numba/),
 [ruptures](https://pypi.org/project/ruptures/),
 [NeuralForecast](https://pypi.org/project/neuralforecast/),

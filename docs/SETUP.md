@@ -45,7 +45,8 @@ timezones, website and assistant entry points.
 | Full research stack used by most docs | `pip install -r requirements.txt` |
 | Web API / UI backend only | `pip install -e .[web]` |
 | Heavy forecast extras | `pip install -e .[forecast-classical]` and/or `pip install -e .[forecast-foundation]` |
-| TimesFM | `pip install -e ".[forecast-timesfm]"` (PyPI 3.x; still runs TimesFM 2.5) |
+| TimesFM | `pip install -e ".[forecast-timesfm]"` (runs TimesFM 2.5 and 3) |
+| Timestral | [From its repository](#timestral) |
 | CNBC news | `pip install -e .[news-ycnbc]` (PyPI `ycnbc`) |
 | Manual experiments (`stock-pattern`) | Install only when needed |
 
@@ -81,7 +82,7 @@ For the validated research/web environment used in local development and most do
 pip install -r requirements.txt
 ```
 
-This path intentionally stays on package-index releases. TimesFM 3.0.1 is now included from PyPI (the extra still runs TimesFM 2.5); the CNBC extra (`ycnbc`) stays opt-in via `[news-ycnbc]`, and the manual `stock-pattern` add-on stays out of the default install.
+This path intentionally stays on package-index releases, and includes Chronos and TimesFM. The CNBC extra (`ycnbc`) stays opt-in via `[news-ycnbc]`. [Timestral](#timestral) and the manual `stock-pattern` add-on stay out of the default install.
 NeuralForecast-based models are also kept out of this default path: on Windows Python 3.14, `neuralforecast` cannot resolve because its required `ray` dependency does not publish Windows wheels for 3.14 (Ray has cp314 wheels for Linux/macOS only). Treat `nhits`, `tft`, `patchtst`, and `nbeatsx` as manual/nonstandard setup.
 
 ## Deeper detail: optional extras
@@ -96,10 +97,11 @@ The base package is intentionally lean. Install extras as needed:
 
 - Classical forecasting / optimization:
   `pip install -e .[forecast-classical]`
-- Foundation-model forecasting (Chronos / Chronos-Bolt):
+- Pretrained models of the Chronos family:
   `pip install -e .[forecast-foundation]`
-- TimesFM 2.5 + 3.0 (PyPI `timesfm>=3.0.1`):
+- TimesFM 2.5 and 3:
   `pip install -e ".[forecast-timesfm]"`
+- Timestral: [from its repository](#timestral)
 - Web API:
   `pip install -e .[web]`
 - Dimensionality reduction (UMAP):
@@ -116,9 +118,9 @@ Feature notes:
 - Causal discovery (`causal_discover_signals`) and classical ARIMA/ETS: `statsmodels`
 - Wavelet denoising: `PyWavelets`
 - Dimred UMAP (Web UI / analysis): `umap-learn` via `pip install -e .[dimred-ext]` (also included in `[all]`)
-- Foundation models:
-  - Chronos (`chronos2`, `chronos_bolt`): `chronos-forecasting`, `torch`
-  - TimesFM (`timesfm` = 2.5 Apache-2.0 weights, `timesfm3` = 3.0 non-commercial weights): `timesfm>=3.0.1`, `torch` (install with `pip install -e ".[forecast-timesfm]"`; also included in `[all]`). TimesFM 3.0 default weights are not for commercial or production use.
+- Foundation models ([which one, and what may I use it for?](forecast/METHODS.md#which-one-and-what-may-i-use-it-for)):
+  - Chronos (`chronos3`, `chronos2`, `chronos_bolt`): `chronos-forecasting>=3.0.0`, `torch` (also included in `[all]`)
+  - TimesFM (`timesfm` is 2.5, `timesfm3` is 3): `timesfm>=3.0.1`, `torch` (also included in `[all]`). The weights of TimesFM 3 are for tests and research only
   - GluonTS 0.17 now resolves on Python 3.14, but mtdata has no GluonTS/Lag-Llama adapter; those methods are not shipped
 - Forecasting libraries: `statsforecast>=2.1.1`, `sktime>=1.1.0`, `mlforecast` (plus `lightgbm` for GBMs)
 - Volatility (GARCH/ARCH): `arch`
@@ -129,6 +131,22 @@ Feature notes:
 - TA-Lib: optional `pandas-ta` oracle backend. Indicators work without it; install `TA-Lib` if you want the C implementations
 
 Tip: `mtdata-cli forecast_list_methods --json` shows `available` and `requires` per method.
+
+#### Timestral
+
+The pretrained model [`timestral`](forecast/METHODS.md#foundation-models-pretrained) by Mistral AI is
+not on PyPI yet. Install the release from its repository, which needs no Git:
+
+```bash
+pip install "timestral @ https://github.com/mistralai/timestral/archive/refs/tags/v1.0.0.zip"
+```
+
+> [!CAUTION]
+> Do not run `pip install timestral`. A package of that name on PyPI could come from anybody.
+
+Read its [license](https://huggingface.co/mistralai/Timestral-28M/blob/main/LICENSE) first: you may
+not use the model if your company, or the one you work for, has a revenue of more than $20 million
+a month.
 
 ### 5. Manual stock-pattern Installation
 

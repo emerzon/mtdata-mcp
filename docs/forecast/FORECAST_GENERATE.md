@@ -229,32 +229,24 @@ mtdata-cli forecast_generate EURUSD --library statsforecast --method AutoETS
 
 ### Pretrained (`--library pretrained`)
 
-Foundation models pre-trained on large time series datasets.
-
-On the supported Python 3.14 install path:
-- `chronos2` and `chronos_bolt` are part of the package-index install path
-- `timesfm` and `timesfm3` share the TimesFM extra (`timesfm[torch]>=3.0.1`)
+Foundation models, which learned from many other series before. Good for volume, not for prices.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2
-mtdata-cli forecast_generate EURUSD --library pretrained --method chronos_bolt
-mtdata-cli forecast_generate EURUSD --library pretrained --method timesfm
-mtdata-cli forecast_generate EURUSD --library pretrained --method timesfm3
+mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume
+mtdata-cli forecast_generate EURUSD --method timestral --target-spec column=tick_volume
+mtdata-cli forecast_generate EURUSD --method chronos3 --params "model_name=amazon/chronos-3-small"
 ```
 
-Tip: `mtdata-cli forecast_list_library_models pretrained` shows requirements for your current environment.
+`--library pretrained` without a method uses `chronos3`.
 
-**Dependencies (by model):**
-- `chronos2` / `chronos_bolt`: `chronos-forecasting`, `torch`
-- `timesfm` / `timesfm3`: `timesfm`, `torch` (install with `pip install -e ".[forecast-timesfm]"`)
+**Parameters:** `model_name`, `context_length`, `quantiles` and `device`, the same for all of them.
 
-**Parameters:**
-- Common: `context_length`, `quantiles`
-- Chronos: `model_name`, `device_map`
-- TimesFM 2.5 (`timesfm`): `device`, `model_class`
-- TimesFM 3.0 (`timesfm3`): `device`, `model_name` / `checkpoint_path` (default `google/timesfm-3.0-pytorch`)
+[Foundation models](METHODS.md#foundation-models-pretrained) compares them, and names the
+installation and the license of each. Two licenses limit what you may do: `timesfm3` is for tests
+and research only, and `timestral` is not for larger companies.
 
-TimesFM 3.0 pretrained weights are under a non-commercial, non-production license. Prefer `timesfm` (2.5, Apache-2.0) when you need a production-licensed checkpoint.
+Tip: `mtdata-cli forecast_list_library_models pretrained` shows what works in your environment, and
+how to repair what does not.
 
 ### sktime (`--library sktime`)
 
@@ -310,10 +302,10 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 
 | Model | Description | Example Params |
 |-------|-------------|----------------|
-| `chronos2` | Amazon Chronos-II | `context_length=512` |
-| `chronos_bolt` | Fast Chronos variant | `context_length=256` |
-| `timesfm` | TimesFM 2.5 (Apache-2.0 weights) | `context_length=512` |
-| `timesfm3` | TimesFM 3.0 (non-commercial weights) | `context_length=512` |
+| `chronos3` | Chronos-3 by Amazon | `model_name=amazon/chronos-3-small` |
+| `timestral` | Timestral by Mistral AI | `quantiles=[0.25,0.75]` |
+| `chronos2`, `chronos_bolt` | Older Chronos models | `device=cpu` |
+| `timesfm`, `timesfm3` | TimesFM 2.5 and 3 by Google | `context_length=512` |
 
 ---
 
@@ -334,9 +326,9 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --ci-alpha 0.05
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc
 ```
 
-### Foundation Model
+### Volume, With a Foundation Model
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method chronos2 --params "context_length=512"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method chronos3 --target-spec column=tick_volume --ci-alpha 0.1
 ```
 
 ### Analog Forecasting
@@ -398,7 +390,7 @@ skill: forecasts of volume and of the size of bars got a few percent better with
 | List library models | `mtdata-cli forecast_list_library_models native` |
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --method theta --horizon 12` |
 | With a 95% range | `mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05` |
-| Foundation method | `mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2` |
+| Volume | `mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume` |
 | JSON output | `mtdata-cli forecast_generate EURUSD --method theta --json` |
 
 ---

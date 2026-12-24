@@ -142,20 +142,35 @@ mtdata-cli indicators_describe rsi --json
 mtdata-cli forecast_list_methods --json
 ```
 
-Look for `available: false` and the `requires` field. Install missing packages:
+Look for `available: false` and its `unavailable_reason`. If packages are installed but do not fit
+together, it names the command that repairs them. Otherwise, install what is missing:
 
 If you're installing mtdata extras, run the extra commands below from the repository root.
 
 ```bash
-pip install chronos-forecasting torch  # For Chronos
+pip install -e ".[forecast-foundation]"  # For Chronos
 pip install statsforecast              # For StatsForecast models
 pip install arch                       # For GARCH
 pip install statsmodels                # For ARIMA/ETS + causal_discover_signals
 pip install -e ".[dimred-ext]"         # For UMAP dimred (Web UI / analysis); or: pip install umap-learn
 pip install QuantLib                   # For barrier option pricing & Heston calibration
 pip install neuralforecast torch       # For neural models; fails on Windows Python 3.14 (no ray win/cp314 wheel)
-pip install -e ".[forecast-timesfm]"   # From the repo root; installs TimesFM 3.x from PyPI (2.5 + 3.0 APIs)
+pip install -e ".[forecast-timesfm]"   # For TimesFM 2.5 and 3
 ```
+
+`timestral` is not on PyPI: [install it from its repository](SETUP.md#timestral).
+
+### "torchvision was built for torch 2.11.0, but torch 2.13.0 is installed"
+
+**Cause:** Chronos loads `torchvision` if it is there, although it does not need it. A `torchvision`
+that was built for another version of `torch` keeps every Chronos model from loading.
+
+**Solution:** Run the command from the message. It installs the `torchvision` that fits your `torch`:
+```bash
+python -m pip install --upgrade torchvision "torch==2.13.0"
+```
+
+`timesfm` and `timestral` do not load `torchvision` and work in the meantime.
 
 ### "Import error" or "Module not found"
 
@@ -283,7 +298,7 @@ If the broker uses a suffix, rerun the command with the exact symbol shown by `s
 
 **Solutions:**
 1. Reduce data size: `--limit 500` instead of `--limit 5000`
-2. Use faster methods: `theta` instead of `chronos2`
+2. Use faster methods: `theta` instead of `chronos3`
 3. Reduce simulation count: `--params "n_sims=2000"` instead of the barrier tools’ 10,000
 
 ### MetaTrader Stops Answering After a Request for Old Bars
@@ -373,7 +388,7 @@ MTDATA_CLI_DEBUG=1 mtdata-cli forecast_generate EURUSD --horizon 12
    ```
 3. Follow the manual copy steps in [SETUP.md](SETUP.md#5-manual-stock-pattern-installation).
 
-If that still fails, leave it out and use the rest of mtdata without that integration. CNBC news (`ycnbc`), TimesFM, `chronos2`, and `chronos_bolt` are available from package-index extras.
+If that still fails, leave it out and use the rest of mtdata without that integration. CNBC news (`ycnbc`), TimesFM and Chronos are available from package-index extras.
 
 ### QuantLib Import Error
 

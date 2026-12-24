@@ -191,13 +191,13 @@ A standard random-walk-with-drift model for prices: continuous paths, log-return
 Defaults and when-to-use details: [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
 
 ### Chronos / foundation models
-**Foundation models** (Chronos, Chronos-Bolt, TimesFM, TimesFM 3, …) are pre-trained on huge collections of series, then applied to your symbol with little or no task-specific training — analogous to large language models for text.
+**Foundation models** (Chronos, Timestral, TimesFM, …) learned from huge collections of series before, and forecast your symbol without further training. They are to numbers what large language models are to text.
 
-**When to use:** Strong baselines without hand-tuning ARIMA orders; needs optional deps (`chronos-forecasting`, `torch`; TimesFM via extra). TimesFM 3.0 (`timesfm3`) adds covariate support; its default weights are non-commercial / non-production — use `timesfm` (2.5) when that restriction matters.
+**When to use:** For volume and for the size of bars, where they were clearly the best methods in our tests. On prices they were not better than repeating the last one. They need [one more installation and a download](forecast/METHODS.md#foundation-models-pretrained), and some licenses limit what you may do with them.
 
 **Example:**
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method chronos2
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method chronos3 --target-spec column=tick_volume
 ```
 
 **In mtdata:** `forecast_list_methods --json` shows what your install can run. See [FORECAST.md](FORECAST.md) and [forecast/METHODS.md](forecast/METHODS.md).

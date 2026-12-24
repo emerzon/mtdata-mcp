@@ -30,10 +30,12 @@ only a longer wait. What you can rely on is the [range](UNCERTAINTY.md) around t
 
 **For volume, methods do help,** because busy and quiet hours come back every day. On charts
 from M5 to H4, `ensemble` made 11 to 20% smaller errors than repeating the last value, and
-`theta` 9 to 29%:
+`theta` 9 to 29%. The pretrained models `chronos3` and `timestral` save about twice as much as
+`theta`, but need [one more installation](#foundation-models-pretrained) and a download:
 
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta --target-spec column=tick_volume
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method chronos3 --target-spec column=tick_volume
 ```
 
 **For how much prices will move,** use [`forecast_volatility_estimate`](VOLATILITY.md).
@@ -51,7 +53,7 @@ Exp. smoothing/ARIMA: ses, holt, holt_winters_add, holt_winters_mul, ets, arima,
 Monte Carlo         : mc_gbm, hmm_mc
 Analog / ensemble   : analog, ensemble
 Machine learning    : mlforecast, mlf_rf, mlf_lightgbm
-Foundation (pretr.) : chronos2, chronos_bolt, timesfm, timesfm3
+Foundation (pretr.) : chronos3, timestral, chronos2, chronos_bolt, timesfm, timesfm3
 Neural              : nhits, nbeatsx, tft, patchtst
 StatsForecast       : statsforecast + sf_* family (sf_autoarima, sf_autoets, sf_theta, …)
 Sktime              : sktime + skt_theta, skt_naive, skt_autoets
@@ -71,7 +73,7 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 | Analog | `analog` | native | none (scipy/numpy/pandas) |
 | Ensemble | `ensemble` | native | none |
 | Machine learning | `mlforecast`, `mlf_rf`, `mlf_lightgbm` | mlforecast | `mlforecast` + `scikit-learn` / `lightgbm` |
-| Foundation | `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | pretrained | `chronos` / `timesfm` (+ `torch`) |
+| Foundation | `chronos3`, `timestral`, `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | pretrained | `chronos-forecasting` / `timestral` / `timesfm` (+ `torch`) |
 | Neural | `nhits`, `nbeatsx`, `tft`, `patchtst` | neuralforecast | `neuralforecast` (+ `torch`) |
 | StatsForecast | `statsforecast`, `sf_*` | statsforecast | `statsforecast` |
 | Sktime | `sktime`, `skt_*` | sktime | `sktime` |
@@ -82,11 +84,14 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 
 ## How much history a forecast learns from
 
-Without `--lookback`, a forecast learns from the latest **1,000 bars**. There are three
+Without `--lookback`, a forecast learns from the latest **1,000 bars**. There are four
 exceptions:
 
 - Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
 - `analog` searches the latest 5,000 bars, but not more than ten years.
+- [Foundation models](#foundation-models-pretrained) see the latest 4,000 bars, but not more than
+  five years, because they recognize the pattern of a whole week. On volume, that made the errors
+  of `chronos3` and `timestral` 4 to 6% smaller 48 bars ahead, and 0 to 3% smaller 12 bars ahead.
 - If you ask for a season with `seasonality` or `season_length`, there are at least three of
   them, which matters below M5.
 
@@ -226,19 +231,71 @@ mtdata-cli forecast_generate EURUSD --method mlf_lightgbm --params "n_estimators
 
 ## Foundation models (`pretrained`)
 
-Zero-shot pretrained forecasters. These download model weights on first use and benefit from a GPU (see [ENV_VARS.md § Forecasting & GPU](../ENV_VARS.md#forecasting--gpu)). Heavyweight fits are best run through the [async training / model store](../FORECAST.md#background-training--model-store).
+These models learned from many thousands of other series what usually comes next. So they need no
+training here, only a download on first use. After that, a forecast takes 3 to 8 seconds without a
+graphics card, nearly all of it for loading PyTorch and the model. In a backtest, each further one
+takes less than a second.
 
-| Method | Key params (default) | Notes |
-|--------|----------------------|-------|
-| `chronos2` | `model_name=amazon/chronos-2` | Amazon Chronos-2 |
-| `chronos_bolt` | `model_name=amazon/chronos-bolt-base` | Faster Chronos-Bolt |
-| `timesfm` | model defaults | Google TimesFM 2.5 (Apache-2.0 weights). Install via `pip install -e ".[forecast-timesfm]"` |
-| `timesfm3` | `model_name=google/timesfm-3.0-pytorch` | Google TimesFM 3.0. Same extra as `timesfm`. **Weights are non-commercial / non-production**; use `timesfm` when that restriction matters. |
+**Use them for volume and for the size of bars, not for prices.** We forecast 840 past points of
+15 markets, from M5 to D1, all of them later than the data that Chronos-3 learned from. The
+table shows how much smaller or larger the errors were than those of repeating the last value,
+12 and 48 bars ahead. Here, every method saw 1,000 bars, although foundation models see
+[4,000 by default](#how-much-history-a-forecast-learns-from):
+
+| Method | Default `model_name` | Download | Volume | Size of bars | Price |
+|--------|----------------------|----------|--------|--------------|-------|
+| `chronos3` | `amazon/chronos-3-mini` | 93 MB | -41%, -46% | -34%, -37% | +1.6%, +1.8% |
+| `timestral` | `mistralai/Timestral-28M` | 111 MB | -40%, -46% | -34%, -36% | +0.5%, +0.6% |
+| `timesfm3` | `google/timesfm-3.0-pytorch` | 1.3 GB | -40%, -46% | -34%, -37% | +2.6%, +5.4% |
+| `chronos2` | `amazon/chronos-2` | 478 MB | -40%, -46% | -34%, -37% | +3.3%, +3.9% |
+| `timesfm` | `google/timesfm-2.5-200m-pytorch` | 925 MB | -38%, -44% | -33%, -36% | +1.3%, +2.0% |
+| `chronos_bolt` | `amazon/chronos-bolt-base` | 821 MB | -33%, -38% | -32%, -34% | +7.1%, +8.1% |
+| `theta` | none, for comparison | | -20%, -23% | -21%, -22% | +0.6%, +1.3% |
+| `ensemble` | none, for comparison | | -15%, -18% | -18%, -19% | +0.1%, +0.3% |
+
+Differences of one or two points are chance. Larger models of the same families made errors that
+were at most 2% smaller, so the defaults are small ones. If you want to try, set
+`model_name=amazon/chronos-3-small` or `model_name=mistralai/Timestral-123M`.
+
+### Which one, and what may I use it for?
+
+| Method | License of the weights | Reads `--features` | Install |
+|--------|------------------------|--------------------|---------|
+| `chronos3`, `chronos2` | Free for any use (Apache-2.0) | yes | `pip install -e ".[forecast-foundation]"` |
+| `chronos_bolt` | Free for any use (Apache-2.0) | no | the same |
+| `timestral` | Free, but **not if your company or your employer has a revenue of more than $20 million a month** ([Modified MIT](https://huggingface.co/mistralai/Timestral-28M/blob/main/LICENSE)) | yes | [from its repository](../SETUP.md#timestral) |
+| `timesfm` | Free for any use (Apache-2.0) | no | `pip install -e ".[forecast-timesfm]"` |
+| `timesfm3` | **Tests and research only**, nothing commercial and no production use ([license](https://huggingface.co/google/timesfm-3.0-pytorch/blob/main/LICENSE)) | yes | the same |
+
+Start with `chronos3`. If its license suits you, `timestral` answers fastest and has the best
+ranges for volume. The others remain for comparison.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24
-mtdata-cli forecast_generate EURUSD --library pretrained --method timesfm3 --horizon 24
+# How busy will the next 12 hours be?
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method chronos3 --target-spec column=tick_volume --ci-alpha 0.1
+
+# How large will the bars be, from high to low?
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method chronos3 --target-spec "column=TRUERANGE_1,indicators=true_range" --ci-alpha 0.1
+
+# The hour and the weekday as features. The models find the daily pattern themselves, so this helps by only about 1%.
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method chronos3 --target-spec column=tick_volume --features "future_covariates=hour,dow"
 ```
+
+### Settings
+
+All of them take the same four:
+
+| Setting | Meaning |
+|---------|---------|
+| `model_name` | Another model of the same family on Hugging Face, or a local folder |
+| `context_length` | Latest bars to show the model (default: the whole history that `--lookback` loads) |
+| `quantiles` | Quantiles to add to the answer, such as `[0.25, 0.75]`; see them with `--detail standard` |
+| `device` | `cpu`, `cuda` or `cuda:1`. The default is the graphics card if PyTorch can use it; see [Forecasting & GPU](../ENV_VARS.md#forecasting--gpu) |
+
+With `--ci-alpha`, a forecast of volume gets a range from the model's own quantiles. TimesFM and
+Chronos-Bolt only know those from 10 to 90%, so wider ranges are extended from there. In our tests,
+90% ranges held in 88 to 94% of the cases. Price ranges come from
+[recent volatility](UNCERTAINTY.md) as usual, because no model's own range was better.
 
 ---
 

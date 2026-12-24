@@ -705,8 +705,8 @@ are trimmed; their derived columns remain in the response. The
 # Basic forecast
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 
-# Foundation method
-mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24
+# Volume, with a pretrained model
+mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume --horizon 24
 
 # Simulated paths
 mtdata-cli forecast_generate EURUSD --method hmm_mc --ci-alpha 0.05

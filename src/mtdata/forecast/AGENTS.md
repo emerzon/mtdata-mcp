@@ -76,8 +76,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `sktime.py` | — | sktime model wrappers | forecast-classical |
 | `mlforecast.py` | — | LightGBM via mlforecast | forecast-classical |
 | `neural.py` | — | Neural network models | forecast-foundation |
-| `pretrained.py` | — | Chronos, TimesFM 2.5, TimesFM 3 | forecast-foundation |
-| `pretrained_helpers.py` | — | Pretrained model utilities | forecast-foundation |
+| `pretrained.py` | — | Chronos, TimesFM, Timestral: one base class and a thin adapter per library | forecast-foundation, forecast-timesfm |
 | `analog.py` | — | Analog/pattern-matching forecast | core |
 | `monte_carlo.py` | — | MC-specific forecast method | core |
 
@@ -92,5 +91,5 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 - **Never** re-normalize already-normalized time data — see `common.py` comment.
 - **Never** import all methods eagerly — some have heavy deps (torch, QuantLib). Use lazy imports.
-- Methods in `forecast-foundation` group require GPU-capable torch — guard with try/except on import.
+- Methods that need torch import it only when they forecast. The registry checks installed versions from their metadata, without loading them.
 - Prefer `forecast_train` + `forecast_task_wait`/`forecast_task_status` for explicit model training; trainable methods now run through the durable task runtime rather than ad-hoc sync execution.

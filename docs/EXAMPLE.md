@@ -99,10 +99,10 @@ What followed the past stretches that look most like the latest one:
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method analog --json
 ```
 
-Optional: foundation model (if available):
+Optional: how busy the market will be, from a [foundation model](forecast/METHODS.md#foundation-models-pretrained):
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method chronos2 --params "context_length=512" --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method chronos3 --target-spec column=tick_volume --json
 ```
 
 Optional: a range of outcomes from simulated calm and wild market phases:
