@@ -14,6 +14,7 @@ from .common import (
     DEFAULT_SWING_ATR,
     Swing,
     find_swings,
+    first_event,
     median_atr_share,
     ohlc_arrays,
     swing_runs,
@@ -160,11 +161,8 @@ def _status(
     best, worst = (high, low) if sign > 0 else (low, high)
     best = np.r_[close[last.index], best[last.index + 1 :]]
     worst = np.r_[close[last.index], worst[last.index + 1 :]]
-    void = sign * (worst - invalidation) <= 0
-    touched = np.flatnonzero(void | (sign * (best - target) >= 0))
-    if touched.size:
-        return "invalidated" if void[touched[0]] else "target_reached"
-    return "unconfirmed" if last.confirmed_at is None else "completed"
+    event = first_event(sign * (best - target) >= 0, sign * (worst - invalidation) <= 0)
+    return event or ("unconfirmed" if last.confirmed_at is None else "completed")
 
 
 def _match(run: Sequence[Swing], shapes: Sequence[_Shape], tolerance: float) -> Optional[_Shape]:

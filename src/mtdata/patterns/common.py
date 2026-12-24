@@ -419,6 +419,15 @@ class PatternResultBase:
         return value if np.isfinite(value) else None
 
 
+def first_event(reached: np.ndarray, void: np.ndarray) -> Optional[str]:
+    """Whether the target or the end of a pattern came first, from one flag per bar for each. A bar with both counts
+    as the end. None if neither came."""
+    touched = np.flatnonzero(reached | void)
+    if not touched.size:
+        return None
+    return "invalidated" if void[touched[0]] else "target_reached"
+
+
 def interval_overlap_ratio(a_start: int, a_end: int, b_start: int, b_end: int) -> float:
     """Return the inclusive overlap ratio between two index intervals."""
     lo = max(int(a_start), int(b_start))
