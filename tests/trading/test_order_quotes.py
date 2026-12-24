@@ -24,6 +24,21 @@ def test_a_crossed_or_one_sided_quote_stops_an_order(broker, bid, ask):
     assert place(**BUY_WITH_LEVELS)["success"] is False and not broker.sent
 
 
+def test_a_price_that_the_terminal_does_not_update_is_named(broker, monkeypatch):
+    """The answer said: 'The last quote of EURUSD is 0s old. Orders need one of the last 60 s.'"""
+    broker.add("GBPUSD", price=1.3)  # Its quotes show that the clock is right.
+    current = broker.symbol_info_tick
+
+    def outdated(name):
+        tick = current(name)
+        return tick._replace(time=tick.time - 90, time_msc=tick.time_msc - 90_000) if name == "EURUSD" else tick
+
+    monkeypatch.setattr(broker, "symbol_info_tick", outdated)
+    for answer in (preview(**BUY_WITH_LEVELS), place(**BUY_WITH_LEVELS)):
+        assert answer["error_code"] == "quote_stale" and "newer quotes have arrived" in answer["error"]
+    assert not broker.sent
+
+
 def test_two_different_quotes_of_the_same_moment_stop_an_order(broker, monkeypatch):
     """Only the preview compared the cached quote with the last tick. The live order went out at either price."""
     cached = broker.symbol_info_tick

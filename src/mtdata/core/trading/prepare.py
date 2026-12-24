@@ -509,6 +509,9 @@ def _why_quote_is_unusable(symbol: str, context: Dict[str, Any]) -> tuple[str, s
     if isinstance(context.get("quote_source_conflict"), dict):
         text = f"The terminal shows two different quotes of {symbol} for the same moment."
         return "quote_source_conflict", text, "Try again in a moment."
+    if context.get("send_path_tick_fresh") is False and age is not None and age <= QUOTE_ORDER_MAX_AGE_SECONDS:
+        text = f"The terminal still shows an old price of {symbol}, although newer quotes have arrived."
+        return "quote_stale", text, "Try again in a moment."
     return "quote_stale", f"{old} Orders need one of the last {QUOTE_ORDER_MAX_AGE_SECONDS} s.", (
         "Try again when the next quote arrives. trade_session_context says whether the market is open."
     )
