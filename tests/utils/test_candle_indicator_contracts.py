@@ -6,7 +6,6 @@ import pytest
 
 from mtdata.core.data.requests import _normalize_indicator_specs
 from mtdata.core.data.use_cases import (
-    _attach_indicator_explanations,
     _indicator_reading,
 )
 from mtdata.core.indicators import indicators_describe
@@ -105,20 +104,6 @@ def test_rsi_explanations_follow_output_scale(scale, fraction, label):
     assert f"{.3 * scale:g}/{.7 * scale:g}" in reading
 
 
-@pytest.mark.parametrize("direction", ["l", "s"])
-@pytest.mark.parametrize("reversal", [True, False])
-def test_supertrend_explanations_only_describe_current_stop(direction, reversal):
-    active = f"supert{direction}_7_3"
-    inactive = "superts_7_3" if direction == "l" else "supertl_7_3"
-    result = {
-        "meta": {"diagnostics": {"indicators": {"added_columns": [active, inactive]}}},
-        "data": [{inactive: 101 if reversal else None}, {active: 99, inactive: None}],
-    }
-    _attach_indicator_explanations(result)
-    assert [x["column"] for x in result["indicator_explanations"]] == [active]
-    assert result["data"][-1][inactive] is None
-
-
 @pytest.mark.parametrize("spec", ["psar", "td_seq", "qqe", "hilo", "supertrend"])
 def test_directional_outputs_keep_timestamps_and_do_not_mask_real_gaps(spec):
     df = _frame()
@@ -126,21 +111,21 @@ def test_directional_outputs_keep_timestamps_and_do_not_mask_real_gaps(spec):
     tail = df.tail(160).copy()
     assert tail[columns].isna().any().any()
     assert tail[columns[:-1]].notna().any(axis=1).all()
-    retained, dropped, _ = candles._drop_incomplete_indicator_rows(tail, columns)
-    assert dropped == 0
-    np.testing.assert_allclose(retained.rsi_14, _features("rsi(14)").RSI_14.tail(160))
+    assert candles._indicator_gaps(tail, columns) == {}
+    np.testing.assert_allclose(tail.rsi_14, _features("rsi(14)").RSI_14.tail(160))
     tail.loc[tail.index[0], "rsi_14"] = np.nan
-    _, dropped, missing = candles._drop_incomplete_indicator_rows(tail, columns)
-    assert dropped == 1 and missing == ["rsi_14"]
+    gaps = candles._indicator_gaps(tail, columns)
+    assert list(gaps) == ["rsi_14"] and gaps["rsi_14"].sum() == 1
 
 
 def test_both_psar_bands_missing_and_td_warmup_are_incomplete():
     frame = _frame()
     columns = candles._apply_indicator_stage(frame, [], "psar,td_seq", None)
-    _, removed, _ = candles._drop_incomplete_indicator_rows(frame.head(4), columns)
-    assert removed == 4
-    frame.loc[frame.index[-1], [col for col in columns if col.startswith(("psarl_", "psars_"))]] = np.nan
-    assert candles._drop_incomplete_indicator_rows(frame.tail(1), columns)[1] == 1
+    assert all(missing.all() for name, missing in candles._indicator_gaps(frame.head(4), columns).items() if "td_seq" in name)
+    assert any("td_seq" in name for name in candles._indicator_gaps(frame.head(4), columns))
+    bands = [col for col in columns if col.startswith(("psarl_", "psars_"))]
+    frame.loc[frame.index[-1], bands] = np.nan
+    assert set(candles._indicator_gaps(frame.tail(1), columns)) == set(bands)
 
 
 @pytest.mark.parametrize("method, params", [

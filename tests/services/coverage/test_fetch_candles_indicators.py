@@ -189,18 +189,6 @@ class TestFetchCandlesIndicators(unittest.TestCase):
         self.assertEqual(result['indicator_columns'], ['rsi_14', 'ema_20', 'atr_14'])
         self.assertEqual(result['indicators_spec'], 'RSI(14),EMA(20),ATR(14)')
         self.assertEqual(result['data'][0]['ema_20'], 1.14384)
-        self.assertEqual(
-            result['indicator_rounding'],
-            {
-                'price_columns': ['ema_20'],
-                'price_precision': 5,
-                'policy': 'symbol_price_precision',
-            },
-        )
-        self.assertEqual(
-            result['meta']['diagnostics']['indicators']['rounding'],
-            result['indicator_rounding'],
-        )
         self.assertNotIn('RSI_14', result['data'][0])
         self.assertNotIn('EMA_20', result['data'][0])
         self.assertNotIn('ATRr_14', result['data'][0])

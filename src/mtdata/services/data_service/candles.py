@@ -41,6 +41,7 @@ from ...utils.coercion import (
     coerce_scalar,
     exact_integer,
     round_finite,
+    round_significant,
 )
 from ...utils.denoise import (
     DenoiseCausalityError,
@@ -229,61 +230,11 @@ def _round_row_price_columns(
     return rounded_rows
 
 
-def _round_price_series_vectorized(
-    series: pd.Series,
-    digits: int,
-) -> pd.Series:
-    """Round numeric prices in bulk while matching Python's half-even result."""
-    if digits < 0:
-        return series
-
-    def _scalar_fallback() -> pd.Series:
-        return pd.Series(
-            [
-                _round_price_value(value, digits)
-                for value in series.tolist()
-            ],
-            index=series.index,
-            dtype=object,
-        )
-
-    if not pd.api.types.is_numeric_dtype(series.dtype) or digits > 15:
-        return _scalar_fallback()
-
-    values = series.to_numpy(dtype=float, copy=True)
-    finite = np.isfinite(values)
-    if not bool(finite.any()):
-        return pd.Series(values, index=series.index)
-
-    factor = 10.0 ** digits
-    scaled = np.abs(values[finite]) * factor
-    if (
-        not math.isfinite(factor)
-        or not bool(np.isfinite(scaled).all())
-        or bool((scaled >= float(2**52)).any())
-    ):
-        return _scalar_fallback()
-
-    rounded = values.copy()
-    rounded[finite] = np.round(values[finite], digits)
-
-    # NumPy's fast decimal scaling differs from Python's correctly rounded
-    # ``round`` at exact half-way values (for example 2.675 at two digits).
-    # Those values are sparse in provider/indicator columns, so repair only
-    # that subset with the scalar reference behavior.
-    fractions = scaled - np.floor(scaled)
-    tie_tolerance = np.maximum(np.spacing(scaled) * 2.0, 1e-12)
-    tie_positions = np.flatnonzero(np.abs(fractions - 0.5) <= tie_tolerance)
-    finite_positions = np.flatnonzero(finite)
-    for position in tie_positions:
-        source_position = int(finite_positions[position])
-        rounded[source_position] = _round_price_value(
-            values[source_position],
-            digits,
-        )
-    below_resolution = (rounded == 0) & (values != 0)
-    rounded[below_resolution] = values[below_resolution]
-    return pd.Series(rounded, index=series.index)
+def _round_prices(values: pd.Series, digits: int) -> pd.Series:
+    """Round to the symbol's digits. A value below their precision stays as it is, rather than becoming zero."""
+    numbers = pd.to_numeric(values, errors="coerce")
+    rounded = numbers.round(digits)
+    return rounded.mask((rounded == 0) & (numbers != 0), numbers)
 
 
 def _candle_table_from_frame(
@@ -292,16 +243,15 @@ def _candle_table_from_frame(
     *,
     digits: int,
     price_columns: frozenset[str],
+    measures: frozenset[str] = frozenset(),
 ) -> Dict[str, Any]:
-    """Build public candle records with one columnar rounding/conversion pass."""
+    """Build the rows of an answer. Prices get the symbol's digits, and ``measures`` six significant ones."""
     public_frame = df.loc[:, headers].copy()
-    if digits >= 0:
-        for column in headers:
-            if column in price_columns:
-                public_frame[column] = _round_price_series_vectorized(
-                    public_frame[column],
-                    digits,
-                )
+    for column in headers:
+        if column in price_columns and digits >= 0:
+            public_frame[column] = _round_prices(public_frame[column], digits)
+        elif column in measures and pd.api.types.is_float_dtype(public_frame[column]):
+            public_frame[column] = public_frame[column].map(round_significant, na_action="ignore")
     records = public_frame.astype(object).where(public_frame.notna(), None).to_dict("records")
     return {
         "data": records,
@@ -311,30 +261,27 @@ def _candle_table_from_frame(
     }
 
 
-_PRICE_INDICATOR_PREFIXES = (
-    "ALMA_",
-    "BBL_",
-    "BBM_",
-    "BBU_",
-    "DEMA_",
-    "EMA_",
-    "HMA_",
-    "KAMA_",
-    "SMA_",
-    "TEMA_",
-    "VWAP",
-    "VWMA_",
-    "WMA_",
+# Indicators whose values are prices. A test finds them in the whole catalog: if all prices are shifted, so are they.
+_PRICE_INDICATOR = re.compile(
+    r"(?:(?:al|de|e|fa|fw|h|hw|j|ka|ma|pw|r|s|sinw|sw|te|tri|vw|w)ma|mcgd|ssf|t3|vidya|vwap|zl|"
+    r"(?:avg|med|mid|typ)price|hl2|hlc3|ohlc4|wcp|midpoint|median|qtl|ha_(?:open|high|low|close)|"
+    r"aber_[zsx]g|accb[lmu]|bb[lmu]|ce_[ls]|cksp[ls]|dc[lmu]|hilo[ls]?|hw[mul]|i(?:sa|sb|ts|ks)|kc[lbu]\w?|"
+    r"cpr_(?:tc|pivot|bc|[rs]\d)|[el]decay|ht_trendline|lrb?|tsf|mmar|rainbow|pmax_[a-z]|psar[ls]|sarext|supert[ls]?)(?:_|$)"
 )
+# Their level depends on where the data begin. Only small changes count, and rounding could swallow them.
+_RUNNING_TOTAL = re.compile(r"(?:ado?|obve?|nvi|pvi|pvt|wad)(?:_|$)")
 
 
-def _price_indicator_columns(columns: List[str]) -> List[str]:
-    out: List[str] = []
+def _split_added_columns(columns: List[str], suffix: str) -> Tuple[frozenset[str], frozenset[str]]:
+    """Tell which indicators and smoothed columns are prices, and which others may be rounded."""
+    prices, measures = set(), set()
     for column in columns:
-        name = str(column or "").strip().upper()
-        if name.startswith(_PRICE_INDICATOR_PREFIXES):
-            out.append(str(column))
-    return out
+        name = column.removesuffix(suffix).lower()
+        if name in _CANDLE_PRICE_COLUMNS or _PRICE_INDICATOR.match(name):
+            prices.add(column)
+        elif not _RUNNING_TOTAL.match(name):
+            measures.add(column)
+    return frozenset(prices), frozenset(measures)
 
 
 def _indicator_param_syntax_error(ti_spec: Optional[str]) -> Optional[str]:
@@ -2175,12 +2122,16 @@ def fetch_candles(  # noqa: C901
             current_time_epoch=completion_reference_epoch,
         )
         ti_added_cols = [str(c) for c in ti_cols if isinstance(c, str)]
-        price_indicator_cols = _price_indicator_columns(ti_added_cols)
+        smoothed = [column for application in denoise_apps for column in application["added_columns"]]
+        added_prices, measures = _split_added_columns(
+            [*ti_added_cols, *smoothed], str((denoise or {}).get("suffix") or "_dn"),
+        )
         payload = _candle_table_from_frame(
             df,
             headers,
             digits=price_digits,
-            price_columns=frozenset([*_CANDLE_PRICE_COLUMNS, *price_indicator_cols]),
+            price_columns=_CANDLE_PRICE_COLUMNS | added_prices,
+            measures=measures,
         )
         as_of_epoch = broker_now_epoch()
         query_latency_ms = round((time.perf_counter() - query_started_at) * 1000.0, 3)
@@ -2370,14 +2321,6 @@ def fetch_candles(  # noqa: C901
             payload["indicator_engine"] = indicator_engine_provenance(uses_talib=uses_talib)
             if indicator_backends:
                 payload["indicator_engine"]["by_column"] = indicator_backends
-        if price_indicator_cols and price_digits >= 0:
-            rounding_meta = {
-                "price_columns": price_indicator_cols,
-                "price_precision": int(price_digits),
-                "policy": "symbol_price_precision",
-            }
-            payload["indicator_rounding"] = rounding_meta
-            payload["meta"]["diagnostics"]["indicators"]["rounding"] = rounding_meta
         data_window = {
             "start": first_bar_time,
             "end": latest_bar_time,

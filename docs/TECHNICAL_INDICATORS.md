@@ -165,6 +165,10 @@ price changes. mtdata uses the traded volume if at least 95% of the bars have it
 loads, so their level depends on how many candles you ask for. Only their changes mean something: is `obv` rising
 or falling, and does it follow the price?
 
+Indicators that are prices, such as moving averages and bands, have as many
+decimals as the symbol. All others have six significant digits, except running
+totals, which are not rounded.
+
 ### Additional Categories
 
 The indicator engine (via pandas_ta) supports additional categories beyond the four above:

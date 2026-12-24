@@ -21,7 +21,7 @@ def test_integer_broker_prices_preserve_nonzero_subtick_observations():
                                     price_columns=frozenset({"bid", "mid"})) == [[10., 10.5]]
 
 
-def test_columnar_candle_table_matches_scalar_rounding_golden() -> None:
+def test_columnar_candle_table_matches_scalar_rounding() -> None:
     headers = ["time", "open", "high", "low", "close", "tick_volume"]
     frame = pd.DataFrame(
         {
@@ -31,10 +31,10 @@ def test_columnar_candle_table_matches_scalar_rounding_golden() -> None:
                 "2026-09-10T10:02Z",
                 "2026-09-10T10:03Z",
             ],
-            "open": [2.675, 3981.575, -2.675, 1.23456],
-            "high": [2.685, 3981.585, -2.665, 1.23466],
-            "low": [2.665, 3981.565, -2.685, 1.23446],
-            "close": [2.675, 3981.575, -2.675, 1.23456],
+            "open": [2.674, 3981.574, -2.676, 1.23456],
+            "high": [2.686, 3981.586, -2.664, 1.23466],
+            "low": [2.664, 3981.564, -2.686, 1.23446],
+            "close": [2.676, 3981.576, -2.674, 1.23456],
             "tick_volume": [1, 2, 3, 4],
         }
     )

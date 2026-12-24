@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+import pandas as pd
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
@@ -19,6 +20,7 @@ from ...services.data_service.query import (
     freeze_candle_bound,
 )
 from ...shared.constants import MAX_HISTORY_BARS
+from ...utils.coercion import round_significant
 from ...utils.continuation import (
     decode_continuation_cursor,
     encode_continuation_cursor,
@@ -970,7 +972,8 @@ def _indicator_family(column: str) -> str:
 
 def _indicator_reading(
     column: str, value: float, *, latest_close: Optional[float], scalar: float = 100
-) -> str:
+) -> Optional[str]:
+    """Put a value in words, or return None if there is nothing to add to the number."""
     family = _indicator_family(column)
     if family == "RSI":
         lower, upper = scalar * 0.3, scalar * 0.7
@@ -987,16 +990,19 @@ def _indicator_reading(
         side = "above" if latest_close > value else "below" if latest_close < value else "at"
         return f"Close is {side} {family} ({value:.5g}); above often supports bullish trend context."
     if family == "MACD":
-        if str(column).upper().startswith("MACDH"):
-            side = "positive" if value > 0 else "negative" if value < 0 else "flat"
-            return f"MACD histogram {value:.5g}: {side} momentum."
+        part = re.match(r"macd(?:fix|ext)?_?([hs]?)_", column.lower())
+        if part and part[1] == "h":
+            side = "above" if value > 0 else "below" if value < 0 else "on"
+            return f"MACD histogram {value:.5g}: the MACD line is {side} its signal line."
+        if part and part[1] == "s":
+            return f"MACD signal line {value:.5g}: the average of the MACD line. The histogram is their distance."
         side = "above zero" if value > 0 else "below zero" if value < 0 else "at zero"
-        return f"MACD {value:.5g}: {side}; compare line/signal/histogram together."
+        return f"MACD line {value:.5g}: {side}; compare line/signal/histogram together."
     if family == "ATR":
         return f"ATR {value:.5g}: volatility/range estimate in price units."
     if family in {"BBL", "BBM", "BBU"}:
         return f"{family} {value:.5g}: Bollinger Band level; compare close to lower/mid/upper bands."
-    return f"{column} {value:.5g}: see indicators_describe for detailed interpretation."
+    return None
 
 
 def _attach_indicator_explanations(result: Dict[str, Any]) -> None:
@@ -1017,17 +1023,11 @@ def _attach_indicator_explanations(result: Dict[str, Any]) -> None:
         value = _latest_numeric_row_value(rows, column_name)
         if value is None:
             continue
-        explanations.append(
-            {
-                "column": column_name,
-                "family": _indicator_family(column_name),
-                "latest": round(float(value), 6),
-                "reading": _indicator_reading(
-                    column_name, value, latest_close=latest_close,
-                    scalar=scales.get(column_name, 100),
-                ),
-            }
-        )
+        reading = _indicator_reading(column_name, value, latest_close=latest_close, scalar=scales.get(column_name, 100))
+        if reading:
+            explanations.append(
+                {"column": column_name, "family": _indicator_family(column_name), "latest": value, "reading": reading}
+            )
     if explanations:
         result["indicator_explanations"] = explanations
 
@@ -1683,7 +1683,7 @@ def _summary_candles_payload(result: Dict[str, Any]) -> Dict[str, Any]:
         latest = rows[-1]
         if isinstance(latest, dict):
             summary["latest_candle"] = dict(latest)
-        statistics = _candle_summary_statistics(rows)
+        statistics = _candle_summary_statistics(rows, result.get("price_precision"))
         if statistics:
             summary["summary_statistics"] = statistics
         _attach_candle_timestamp_metadata(summary)
@@ -1701,77 +1701,36 @@ def _summary_candles_payload(result: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
-def _finite_candle_values(rows: List[Any], key: str) -> List[float]:
-    values: List[float] = []
-    for row in rows:
-        if not isinstance(row, dict) or key not in row:
-            continue
-        try:
-            value = float(row.get(key))
-        except Exception:
-            continue
-        if np.isfinite(value):
-            values.append(value)
-    return values
+def _candle_summary_statistics(rows: List[Any], digits: Optional[int]) -> Dict[str, Any]:
+    """Sum up the returned candles. Prices get the symbol's digits, and their averages one more."""
+    table = pd.DataFrame(rows)
+    fields = [name for name in ("open", "high", "low", "close", "tick_volume", "real_volume", "volume") if name in table]
+    table = table[fields].apply(pd.to_numeric, errors="coerce")
+    if "high" in table and "low" in table:
+        table["range"] = table["high"] - table["low"]
 
+    def price(value: float, more_digits: int = 0) -> float:
+        return round_significant(value) if digits is None else round(float(value), digits + more_digits)
 
-def _round_candle_stat(value: float) -> float:
-    rounded = round(float(value), 6)
-    return 0.0 if rounded == -0.0 else rounded
-
-
-def _candle_summary_statistics(rows: List[Any]) -> Dict[str, Any]:
     stats: Dict[str, Any] = {}
-    for field in ("open", "high", "low", "close"):
-        values = _finite_candle_values(rows, field)
-        if not values:
+    for name, column in table.items():
+        values = column.dropna()
+        if values.empty:
             continue
-        stats[field] = {
-            "min": _round_candle_stat(min(values)),
-            "max": _round_candle_stat(max(values)),
-            "mean": _round_candle_stat(float(np.mean(values))),
-        }
-
-    close_values = _finite_candle_values(rows, "close")
-    if len(close_values) >= 2:
-        first_close = close_values[0]
-        last_close = close_values[-1]
-        change = last_close - first_close
-        close_stats = stats.setdefault("close", {})
-        close_stats["change"] = _round_candle_stat(change)
-        if first_close:
-            close_stats["change_pct"] = _round_candle_stat((change / first_close) * 100.0)
-
-    high_values = _finite_candle_values(rows, "high")
-    low_values = _finite_candle_values(rows, "low")
-    if high_values and low_values:
-        paired_ranges: List[float] = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            try:
-                high = float(row.get("high"))
-                low = float(row.get("low"))
-            except Exception:
-                continue
-            if np.isfinite(high) and np.isfinite(low):
-                paired_ranges.append(high - low)
-        if paired_ranges:
-            stats["range"] = {
-                "min": _round_candle_stat(min(paired_ranges)),
-                "max": _round_candle_stat(max(paired_ranges)),
-                "mean": _round_candle_stat(float(np.mean(paired_ranges))),
+        if "volume" in name:
+            stats[name] = {
+                "min": float(values.min()),
+                "max": float(values.max()),
+                "mean": round_significant(values.mean()),
+                "sum": float(values.sum()),
             }
-
-    for field in ("tick_volume", "real_volume", "volume"):
-        values = _finite_candle_values(rows, field)
-        if values:
-            stats[field] = {
-                "min": _round_candle_stat(min(values)),
-                "max": _round_candle_stat(max(values)),
-                "mean": _round_candle_stat(float(np.mean(values))),
-                "sum": _round_candle_stat(float(np.sum(values))),
-            }
+            continue
+        stats[name] = {"min": price(values.min()), "max": price(values.max()), "mean": price(values.mean(), 1)}
+        if name == "close" and len(values) > 1:
+            change = values.iloc[-1] - values.iloc[0]
+            stats[name]["change"] = price(change)
+            if values.iloc[0]:
+                stats[name]["change_pct"] = round_significant(change / values.iloc[0] * 100.0)
     return stats
 
 

@@ -42,11 +42,6 @@ def _large_candle_payload() -> dict:
             "talib": {"available": True, "version": "0.7.1"},
             "effective_backend": "pandas-ta-classic+talib",
         },
-        "indicator_rounding": {
-            "price_columns": ["ema_20", "ema_50"],
-            "price_precision": 2,
-            "policy": "symbol_price_precision",
-        },
         "processing_pipeline": ["fetch_ohlcv", "indicators"],
         "data_window": {
             "start": "2026-08-27T12:15Z",
