@@ -40,7 +40,7 @@ from .forecast_engine import (
     default_training_bars,
     feature_capability_error,
 )
-from .forecast_registry import is_slow_method
+from .forecast_registry import is_slow_method, license_notes
 from .forecast_validation import (
     canonicalize_forecast_methods,
     forecast_parameter_error,
@@ -154,6 +154,10 @@ def read_setup(
         if quantity == "volatility":
             _set_volatility_lookback(method, values, settings["lookback"])
         check_params(method, values, quantity)
+    if quantity != "volatility":
+        warnings += license_notes(
+            name for method, values in by_method.items() for name in (method, *listed_methods(values.get("methods")))
+        )
 
     features = settings["features"]
     if error := feature_capability_error(names, features=features):

@@ -9,7 +9,7 @@ import importlib.metadata as _importlib_metadata
 import importlib.util as _importlib_util
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Type
 
 from packaging.requirements import Requirement
 from packaging.version import Version
@@ -396,6 +396,13 @@ def is_slow_method(method: str) -> bool:
         return False
 
 
+def license_notes(methods: Iterable[str]) -> List[str]:
+    """What the licenses of downloaded models forbid, for the methods that use such a model."""
+    _ensure_registry_loaded()
+    notes = (getattr(ForecastRegistry._methods.get(name), "LICENSE_NOTE", None) for name in methods)
+    return list(dict.fromkeys(note for note in notes if note))
+
+
 __all__ = [
     "PRETRAINED_METHODS",
     "QUICK_METHODS",
@@ -404,4 +411,5 @@ __all__ = [
     'get_forecast_methods_data',
     'get_forecast_method_availability_snapshot',
     'is_slow_method',
+    'license_notes',
 ]

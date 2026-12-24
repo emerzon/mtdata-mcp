@@ -10,7 +10,11 @@ import pandas as pd
 
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..common import _normalize_weights
-from ..forecast_registry import ForecastRegistry, get_available_forecast_methods
+from ..forecast_registry import (
+    ForecastRegistry,
+    get_available_forecast_methods,
+    license_notes,
+)
 from ..forecast_validation import (
     ensemble_cv_window,
     ensemble_members,
@@ -177,4 +181,6 @@ class EnsembleMethod(ForecastMethod):
         found["weights"] = {name: round(weight, 4) for name, weight in zip(members, weights.tolist())}
         if show:
             found["components"] = dict(zip(members, paths.tolist()))
+        if notes := license_notes(members):
+            found["warnings"] = notes
         return ForecastResult(forecast=weights @ paths, params_used=used, metadata=found)

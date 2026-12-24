@@ -9,9 +9,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.forecast import backtest_engine
 from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
 from mtdata.forecast.gpu_runtime import forecast_method_may_use_gpu
-from mtdata.forecast.methods import pretrained
+from mtdata.forecast.methods import ensemble, pretrained
 from mtdata.forecast.model_cache import model_cache
 from mtdata.forecast.tuning_space import default_space
 from mtdata.shared.schema import _FORECAST_METHODS
@@ -222,6 +223,24 @@ def test_noncommercial_weights_are_named_in_the_answer():
 
     assert "timesfm-non-commercial-license-v1.0" in warnings.pop("timesfm3")[0]
     assert not any(warnings.values())
+
+
+def test_noncommercial_weights_are_named_by_what_uses_them(monkeypatch):
+    monkeypatch.setattr(ensemble, "get_available_forecast_methods", lambda: ("naive", "timesfm3", "chronos3"))
+    monkeypatch.setattr(backtest_engine, "read_methods", lambda methods, quantity: methods)
+    monkeypatch.setattr(backtest_engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
+    note = [pretrained.TimesFM3Method.LICENSE_NOTE]
+    settings = dict.fromkeys(("lookback", "steps", "spacing", "start", "end", "features", "dimred_method", "dimred_params"))
+
+    def of_ensemble(*members):
+        return _forecast("ensemble", {"methods": list(members)}).metadata.get("warnings")
+
+    def of_backtest(method, **params):
+        return backtest_engine.read_setup("EURUSD", "H1", 3, "price", [method], params=params, **settings).warnings
+
+    assert of_ensemble("naive", "timesfm3") == of_backtest("timesfm3") == of_backtest("ensemble", methods="naive,timesfm3") == note
+    assert of_ensemble("naive", "chronos3") is None
+    assert of_backtest("chronos3") == []
 
 
 @pytest.mark.parametrize("method", WITH_FEATURES)
