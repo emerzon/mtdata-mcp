@@ -68,18 +68,22 @@ assert on:
 ```
 
 Eligible previews return `success=true` and `preview_ok=true`. A preview that is
-not eligible for live submission because of local safety failures returns
+not eligible for live submission because of a local safety failure, such as a
+missing required SL/TP, a closed market, or a stale quote, returns
 `success=false`, `preview_ok=false`, and `error_code=preview_blocked` or a more
 exact code such as `symbol_not_in_allowlist`. It names its actionable
-`blockers`; if account guardrails refuse the order, `guardrail_blocked=true` and
-`violations` lists every broken limit. This includes missing
-required SL/TP, closed-market or stale-quote checks, and other local safety
-failures. Ticketless bulk `trade_close` dry runs are different: when selection
+`blockers`. If account guardrails refuse the order, it has `guardrail_blocked=true`
+and names the broken limits in `violations` instead. The limits on symbol and
+volume come first and those on the risk of the account last, so another limit can
+turn up once the order respects the first ones.
+
+Ticketless bulk `trade_close` dry runs are different: when selection
 and local validation succeed they return `success=true` and `preview_ok=true`
 with `authorization_status=required`, `required_confirmation`, and
 `validation.live_submission_eligible=false`. Confirmation is enforced only for
 `--dry-run false`. The CLI prints blocked safety previews and exits `1`; an
 eligible preview, including an unconfirmed bulk dry run, exits `0`.
+
 Compact output of an eligible preview always retains these gate fields and the
 broker-validation limitations. Its `guardrails_preview` summary retains `enabled`,
 `blocked`, `ignored_for_demo`, `would_block_live`, `live_projection`, and
