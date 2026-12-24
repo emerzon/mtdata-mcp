@@ -132,7 +132,7 @@ class SourceContext:
     server: Optional[str] = None
     context_id: Optional[str] = None
     context_available: Optional[bool] = None
-    others: Mapping[str, Any] = field(default_factory=dict)  # such as holiday_provider
+    others: Mapping[str, Any] = field(default_factory=dict)  # what else a tool says about its source
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> Optional[SourceContext]:
