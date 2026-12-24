@@ -13,7 +13,6 @@ from mtdata.forecast.interface import (
     ForecastMethod,
     ForecastResult,
     TrainedModelHandle,
-    TrainingProgress,
     TrainResult,
 )
 
@@ -37,11 +36,9 @@ class _TrainableDummy(ForecastMethod):
     def forecast(self, series, horizon, seasonality, params, **kw):
         return ForecastResult(forecast=np.ones(horizon))
 
-    def train(self, series, horizon, seasonality, params, *, progress_callback=None, exog=None, **kw):
+    def train(self, series, horizon, seasonality, params, *, exog=None, **kw):
         artifact = {"weights": np.zeros(3), "horizon": horizon}
         artifact_bytes = self.serialize_artifact(artifact)
-        if progress_callback:
-            progress_callback(TrainingProgress(step=1, total_steps=1, message="done"))
         return TrainResult(
             artifact_bytes=artifact_bytes,
             params_used=params,
@@ -106,28 +103,6 @@ class _CustomSerializationDummy(ForecastMethod):
 
 # ── Test cases ─────────────────────────────────────────────────────────
 
-class TestTrainingProgress(unittest.TestCase):
-
-    def test_fraction_basic(self):
-        p = TrainingProgress(step=50, total_steps=100)
-        self.assertAlmostEqual(p.fraction, 0.5)
-
-    def test_fraction_zero_total(self):
-        p = TrainingProgress(step=10, total_steps=0)
-        self.assertEqual(p.fraction, 0.0)
-
-    def test_fraction_clamps_over_1(self):
-        p = TrainingProgress(step=200, total_steps=100)
-        self.assertEqual(p.fraction, 1.0)
-
-    def test_optional_fields_default_none(self):
-        p = TrainingProgress(step=0, total_steps=10)
-        self.assertIsNone(p.loss)
-        self.assertIsNone(p.metrics)
-        self.assertIsNone(p.eta_seconds)
-        self.assertIsNone(p.message)
-
-
 class TestTrainResult(unittest.TestCase):
 
     def test_defaults(self):
@@ -177,15 +152,6 @@ class TestTrainPredictLifecycle(unittest.TestCase):
         self.assertIsInstance(result, TrainResult)
         self.assertIsInstance(result.artifact_bytes, bytes)
         self.assertGreater(len(result.artifact_bytes), 0)
-
-    def test_train_with_progress_callback(self):
-        m = _TrainableDummy()
-        s = pd.Series(range(50), dtype=float)
-        updates: list = []
-        result = m.train(s, 10, 1, {}, progress_callback=updates.append)
-        self.assertEqual(len(updates), 1)
-        self.assertIsInstance(updates[0], TrainingProgress)
-        self.assertEqual(updates[0].message, "done")
 
     def test_roundtrip_serialize_deserialize(self):
         m = _TrainableDummy()

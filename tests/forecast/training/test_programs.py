@@ -60,7 +60,7 @@ def test_other_programs_leave_jobs_alone_but_can_cancel_them(program, manager, t
     assert not psutil.pid_exists(worker)
 
     # Closing the program stops its trainings instead of waiting for them.
-    assert _wait_until(lambda: manager.get_status(last).stage is not None)
+    assert _wait_until(lambda: manager.get_status(last).stage == "fitting")
     worker, asked = manager.get_status(last).pid, time.monotonic()
     (tmp_path / "close").touch()
     process.wait(timeout=20)

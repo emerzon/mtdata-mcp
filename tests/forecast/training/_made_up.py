@@ -18,7 +18,6 @@ from mtdata.forecast.forecast_registry import (
 from mtdata.forecast.interface import (
     ForecastMethod,
     ForecastResult,
-    TrainingProgress,
     TrainResult,
 )
 from mtdata.forecast.training import TrainingSpec, training_spec, training_window
@@ -43,9 +42,7 @@ class MadeUp(ForecastMethod):
     supports_training = True
     training_category = "fast"
 
-    def train(self, series, horizon, seasonality, params, *, progress_callback=None, **kwargs: Any) -> TrainResult:
-        if progress_callback:
-            progress_callback(TrainingProgress(step=0, total_steps=2, message="fitting"))
+    def train(self, series, horizon, seasonality, params, **kwargs: Any) -> TrainResult:
         time.sleep(float(params.get("seconds", 0)))
         if "exit_code" in params:
             print("a last word", file=sys.stderr)

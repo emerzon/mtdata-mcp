@@ -20,13 +20,12 @@ import traceback
 import uuid
 from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, TextIO
+from typing import Any, Dict, Iterator, List, Optional, TextIO
 
 import psutil
 
 from ..bootstrap.env import get_float_env, get_int_env
 from .forecast_registry import ForecastRegistry
-from .interface import TrainedModelHandle, TrainingProgress
 from .job_store import FINAL_STATUSES, JobStore, TrainingJob
 from .model_store import ModelStore
 from .training import TrainingSpec, store_model
@@ -179,22 +178,6 @@ def _capture_training_diagnostics(path: str | Path, spec: TrainingSpec, task_id:
                 pass
 
 
-def _train_and_store(
-    spec: TrainingSpec, store_root: str, task_id: str, report: Callable[[TrainingProgress], None]
-) -> TrainedModelHandle:
-    # The spec carries only the name, because the classes behind names such as sf_theta cannot be pickled.
-    trained = ForecastRegistry.get(spec.method).train(
-        spec.series,
-        spec.horizon,
-        spec.seasonality,
-        dict(spec.params),
-        progress_callback=report,
-        exog=spec.exog,
-        timeframe=spec.timeframe,
-    )
-    return store_model(ModelStore(root=store_root), spec, trained, source_task_id=task_id)
-
-
 def _end_with_program() -> None:
     """Let a worker end as soon as its program does. Nobody would watch it any more."""
     program = mp.parent_process()
@@ -212,7 +195,13 @@ def _run_worker(spec: TrainingSpec, task_id: str, store_root: str, outbox: Any, 
     _end_with_program()
     with _capture_training_diagnostics(log_path, spec, task_id) as log:
         try:
-            model = _train_and_store(spec, store_root, task_id, lambda progress: outbox.send({"stage": progress.message}))
+            # The spec carries only the name, because the classes behind names such as sf_theta cannot be pickled.
+            method = ForecastRegistry.get(spec.method)
+            outbox.send({"stage": "fitting"})
+            trained = method.train(
+                spec.series, spec.horizon, spec.seasonality, dict(spec.params), exog=spec.exog, timeframe=spec.timeframe,
+            )
+            model = store_model(ModelStore(root=store_root), spec, trained, source_task_id=task_id)
             outbox.send({"status": "completed", "result": model})
         except BaseException as exc:
             log.write(traceback.format_exc())
@@ -289,7 +278,7 @@ class TaskManager:
         with self._slots["heavy" if category == "heavy" else "light"]:
             try:
                 # Somebody may have cancelled the job while it was waiting.
-                if self._jobs.change(task_id, only_if="pending", status="running", started_at=time.time()):
+                if self._jobs.change(task_id, only_if="pending", status="running", stage="starting", started_at=time.time()):
                     self._jobs.change(task_id, **self._watch_worker(task_id, spec, category), completed_at=time.time())
             except Exception as exc:
                 logger.exception("event=forecast_training_failed task_id=%s method=%s", task_id, spec.method)

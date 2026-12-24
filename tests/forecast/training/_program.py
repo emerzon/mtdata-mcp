@@ -1,7 +1,7 @@
 """A program of its own that trains made-up models with one worker, for tests with several programs.
 
 Usage: _program.py <file> <seconds of a training> ... It prints the IDs of its jobs when the first one
-runs, and closes normally as soon as the file exists.
+is being fitted, and closes normally as soon as the file exists.
 """
 
 import json
@@ -24,7 +24,7 @@ def main() -> None:
     manager = task_manager.get_task_manager()
     manager._mp_context = Workers()
     tasks = [manager.submit(training(seconds=float(seconds)))[0] for seconds in sys.argv[2:]]
-    while manager.get_status(tasks[0]).stage is None:
+    while manager.get_status(tasks[0]).stage != "fitting":
         time.sleep(0.05)
     print(json.dumps(tasks), flush=True)
     while not Path(sys.argv[1]).exists():

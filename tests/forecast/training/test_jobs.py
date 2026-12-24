@@ -143,7 +143,7 @@ def test_ended_jobs_are_forgotten_after_a_while(manager, held, monkeypatch):
 
 def test_answers_name_the_stage_and_the_time_instead_of_inventing_a_rest(manager, held, tools):
     task = tools.train(method="made_up")["task_id"]
-    _wait_until(lambda: manager.get_status(task).stage)
+    _wait_until(lambda: manager.get_status(task).stage == "fitting")
     manager._jobs.change(task, started_at=time.time() - 90)
     answer = tools.status(task_id=task, detail="full")
     assert (answer["status"], answer["stage"]) == ("running", "fitting")

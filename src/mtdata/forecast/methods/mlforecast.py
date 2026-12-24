@@ -11,10 +11,8 @@ import pandas as pd
 from ...utils.coercion import exact_integer
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
-    CancelToken,
     ForecastMethod,
     ForecastResult,
-    ProgressReporter,
     TrainResult,
 )
 from ..series_traits import season_in_use, wanders
@@ -157,14 +155,6 @@ class MLForecastMethod(ForecastMethod):
     def training_category(self):
         return "fast"
 
-    @property
-    def train_supports_cancel(self) -> bool:
-        return True
-
-    @property
-    def train_supports_progress(self) -> bool:
-        return True
-
     def train(
         self,
         series: pd.Series,
@@ -172,8 +162,6 @@ class MLForecastMethod(ForecastMethod):
         seasonality: int,
         params: Dict[str, Any],
         *,
-        progress_callback=None,
-        cancel_token: Optional[CancelToken] = None,
         exog=None,
         **kwargs,
     ) -> TrainResult:
@@ -186,10 +174,6 @@ class MLForecastMethod(ForecastMethod):
 
         p = dict(params or {})
         exog_used = exog if exog is not None else p.get("exog_used")
-        reporter = ProgressReporter(progress_callback, total_steps=3)
-        reporter.stage(0, "Preparing mlforecast training data", force=True)
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
 
         # Future covariates are prediction inputs, not training inputs. Stored
         # artifacts and async jobs must be trainable from historical inputs alone.
@@ -203,15 +187,11 @@ class MLForecastMethod(ForecastMethod):
         mlf = MLForecast(
             models=[model], freq=1, lags=lags, target_transforms=[Differences([1])] if differences else None,
         )
-        reporter.stage(1, "Fitting mlforecast model", force=True)
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             _mlforecast_fit(mlf, Y_df, X_df)
 
         artifact_bytes = self.serialize_artifact(mlf)
-        reporter.stage(3, "Training complete", force=True)
         metadata: Dict[str, Any] = {}
         if X_df is not None:
             adapter_columns = [

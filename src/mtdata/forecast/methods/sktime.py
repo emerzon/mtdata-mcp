@@ -4,7 +4,7 @@ import importlib
 import inspect
 import logging
 import warnings
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import numpy as np
 import pandas as pd
@@ -12,10 +12,8 @@ import pandas as pd
 from ...utils.coercion import finite_real
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
-    CancelToken,
     ForecastMethod,
     ForecastResult,
-    ProgressReporter,
     TrainResult,
 )
 from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
@@ -173,14 +171,6 @@ class SktimeMethod(ForecastMethod):
     def training_category(self):
         return "fast"
 
-    @property
-    def train_supports_cancel(self) -> bool:
-        return True
-
-    @property
-    def train_supports_progress(self) -> bool:
-        return True
-
     def train(
         self,
         series: pd.Series,
@@ -188,17 +178,11 @@ class SktimeMethod(ForecastMethod):
         seasonality: int,
         params: Dict[str, Any],
         *,
-        progress_callback=None,
-        cancel_token: Optional[CancelToken] = None,
         exog=None,
         **kwargs,
     ) -> TrainResult:
         if not _HAS_SKTIME:
             raise RuntimeError(_SKTIME_IMPORT_ERROR)
-        reporter = ProgressReporter(progress_callback, total_steps=3)
-        reporter.stage(0, "Preparing sktime training data", force=True)
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
 
         y = series.copy()
         if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
@@ -212,9 +196,6 @@ class SktimeMethod(ForecastMethod):
         chosen = str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None) or "")
         longest = LONGEST_FITTED_SEASON if chosen.rsplit(".", 1)[-1] in _FITS_EVERY_SEASON_BAR else None
         estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality, longest=longest), params)
-        reporter.stage(1, "Fitting sktime estimator", force=True)
-        if cancel_token is not None:
-            cancel_token.raise_if_cancelled()
 
         X = exog if exog is not None else params.get('exog_used')
         if isinstance(X, np.ndarray):
@@ -231,7 +212,6 @@ class SktimeMethod(ForecastMethod):
                 estimator.fit(y, **fit_kwargs)
 
         artifact_bytes = self.serialize_artifact(estimator)
-        reporter.stage(3, "Training complete", force=True)
         return TrainResult(artifact_bytes=artifact_bytes, params_used=_settings_used(estimator, params))
 
     def predict_with_model(

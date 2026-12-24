@@ -96,8 +96,6 @@ class ForecastRegistry:
             "supports_future_exog": bool(
                 getattr(inst, "supports_future_exog", False)
             ),
-            "train_supports_cancel": inst.train_supports_cancel,
-            "train_supports_progress": inst.train_supports_progress,
             "training_category": inst.training_category,
         }
 
