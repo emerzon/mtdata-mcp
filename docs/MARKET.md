@@ -51,6 +51,10 @@ Ranking tools keep those apart on purpose:
 If a live quote is locked, one-sided, or otherwise unsafe, spread-ranked scans
 drop it unless you pass `--quote-usable-only false` to inspect it on purpose.
 
+Most brokers build bars from bid prices, so buying costs a spread more than the
+chart shows. `data_fetch_candles` names the side in `price_basis` and the currency
+in `price_currency`.
+
 ---
 
 ## Rank and scan a list

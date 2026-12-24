@@ -190,7 +190,9 @@ tries made no clear difference.
 `forecast_tune_genetic` lets the best settings of each generation produce the next one. With the
 same number of tries it found slightly worse settings, so prefer `forecast_tune_optuna`.
 
-The same `--seed` repeats the same search.
+The same `--seed` repeats the same search. The answer names it in `tuning_plan`, with the search
+algorithm and the number of test points and settings. `analysis_time_window` shows the period of
+the test points.
 
 ### Why you cannot search for the highest profit
 

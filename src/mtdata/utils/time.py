@@ -206,7 +206,7 @@ def next_timeframe_bar_close_epoch(reference_epoch: Any, timeframe: str) -> floa
 
 
 def format_epoch_utc(value: Any, *, timespec: str = "seconds") -> Optional[str]:
-    """Format epoch seconds as RFC 3339 UTC at the requested precision."""
+    """Format epoch seconds as ISO 8601 UTC at the requested precision."""
     try:
         timestamp = float(value)
         return format_datetime_utc(
@@ -245,7 +245,7 @@ def parse_iso_utc(value: Any) -> datetime:
 
 
 def format_datetime_utc(value: datetime, *, timespec: str = "seconds") -> str:
-    """Format a datetime as RFC 3339 UTC, treating naive values as UTC."""
+    """Format a datetime as ISO 8601 UTC with ``Z``, treating naive values as UTC."""
     resolved = as_utc(value)
     return resolved.isoformat(timespec=timespec).replace("+00:00", "Z")
 
@@ -348,7 +348,7 @@ def format_relative_date(
 
 
 def _format_time_minimal(epoch_seconds: float) -> str:
-    """Format epoch seconds as a minute-resolution RFC 3339 UTC string."""
+    """Format epoch seconds as ISO 8601 UTC to the minute, such as 2026-08-28T04:15Z."""
     dt = datetime.fromtimestamp(epoch_seconds, tz=timezone.utc)
     return format_datetime_utc(dt, timespec="minutes")
 

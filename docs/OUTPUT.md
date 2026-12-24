@@ -276,8 +276,9 @@ tasks and models, denoise methods, market scan and radar rows, and unified news
 pages. It is explicitly `null`, never silently omitted, when a bounded provider
 or cursor probe cannot determine the complete collection size.
 
-Public `limit` parameters always cap returned rows (including returned candles or
-ticks). Historical samples used only for analysis are named `lookback`,
+Public `limit` parameters cap the returned rows, including candles and ticks.
+Only `labels_triple_barrier` with `detail=full` returns all labels of its window,
+whatever the limit. Historical samples used only for analysis are named `lookback`,
 `fetch_limit`, or `window_bars` so generic paging controls cannot silently shrink
 an analytical window.
 
@@ -359,8 +360,16 @@ mtdata-cli market_radar --symbols EURUSD,GBPUSD,USDJPY --limit 2 --offset 2 --js
 For candle and tick rows, `timestamp_format` is the authoritative description
 of the serialized `time` value. The default is `iso_utc` (UTC `Z` strings).
 `iso` renders ISO 8601 values in `CLIENT_TZ` (`iso_offset` in the payload).
-`epoch` returns Unix seconds in UTC. UTC instants use the RFC 3339 `Z`
-suffix (`2026-08-28T04:15:00Z`), not `+00:00`.
+`epoch` returns Unix seconds in UTC.
+
+All times are ISO 8601, and times in UTC end in `Z`, not `+00:00`. Tables of bars
+give them to the minute (`2026-08-28T04:15Z`). Most other times have seconds, and
+those of quotes and ticks also fractions of a second (`2026-08-28T04:15:07.250Z`).
+
+One answer can hold both forms, so parse times before you compare them. Python,
+pandas, and JavaScript read all of them. A reader that insists on RFC 3339, such as
+Go's `time.RFC3339`, refuses times without seconds; for candles, ask for
+`timestamp_format=epoch` there.
 
 Generic compact output relies on the serialized row value (`Z`, an explicit
 offset, or numeric epoch) and omits repeated root timestamp metadata. The
@@ -395,7 +404,7 @@ Failures return a **structured** payload (not just a string) so callers can reac
   "related_tools": ["symbols_list"],
   "valid_values": { ... },
   "example": "mtdata-cli symbols_describe EURUSD",
-  "documentation": "docs/CLI.md",
+  "documentation": "https://github.com/emerzon/mt-data-mcp/blob/main/docs/CLI.md",
   "details": { ... }
 }
 ```
@@ -513,8 +522,3 @@ JSON remains the authoritative machine-readable form.
 - [CLI.md](CLI.md#output-contract) — TOON/JSON, `--precision`, exit codes
 - [ENV_VARS.md](ENV_VARS.md) — `MTDATA_OUTPUT_FORMAT` and related settings
 - [WEB_API.md](WEB_API.md) — how the same payloads are served over REST
-
-Candle results retain `price_basis` and `price_currency` at the root in every detail profile, so OHLC values carry their quote side and currency.
-
-
-Forecast tuning results carry the symbol, the timeframe and `analysis_time_window` at the root. `tuning_plan` holds the number of test points and settings, the search algorithm and its seed.

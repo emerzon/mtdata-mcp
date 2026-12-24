@@ -90,6 +90,8 @@ Stay off `trade_*` until you have read [TRADING_SAFETY.md](TRADING_SAFETY.md).
 ## Deeper detail
 
 - Tool names and flags match the [CLI](CLI.md).
+- Tools answer with the short text that the CLI prints. A client that wants
+  JSON passes `json=true` in the call; the fields are the same.
 - Compact results omit healthy telemetry and surface non-nominal conditions
   once in `warnings`. Use `detail=full` for the consolidated `meta` envelope,
   or `output_fields` for one normally-full path without restoring everything.
