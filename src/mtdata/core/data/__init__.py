@@ -418,13 +418,15 @@ def data_fetch_candles(
         start the first 300 of the period.
 
     start : str, optional
-        Start time (dateparser)
+        Where to begin: "2026-12-04", "last week" and "November 2026" from their
+        first moment on, "2 days ago" and "2026-12-04 14:30" from that moment on.
 
     end : str, optional
-        End time (dateparser)
+        Where to stop. Days, weeks, months and years are included as a whole, or
+        until now if they are not over.
 
     cursor : str, optional
-        Opaque continuation token from a prior start-anchored candle page. Reuse
+        Opaque continuation token from a prior candle page. Reuse
         it with the original symbol, timeframe, start, end, and selection values.
         first_n continues forward; last_n continues backward. Both return
         each page in ascending time order.
