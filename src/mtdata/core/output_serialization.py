@@ -68,17 +68,17 @@ def _digits_of_large_numbers(value: Any) -> Any:
 
 def _plain_leaf(value: Any) -> Any:
     """Convert what JSON does not know: numpy and pandas values, dates, decimals, models."""
+    from pydantic_core import to_jsonable_python
+
     text = str(value)
     if text in {"NaT", "<NA>"}:
         return None
     module = type(value).__module__
-    if module == "numpy" and value.dtype.str[1:] in ("M8[ns]", "m8[ns]"):
-        value = value.astype(f"{value.dtype.kind}8[us]")  # tolist() turns nanoseconds into bare numbers
-    if module.startswith(("numpy", "pandas")) and hasattr(value, "tolist"):
-        return sanitize_json(value.tolist())
-    from pydantic_core import to_jsonable_python
-
     try:
+        if module == "numpy" and value.dtype.str[1:] in ("M8[ns]", "m8[ns]"):
+            value = value.astype(f"{value.dtype.kind}8[us]")  # tolist() turns nanoseconds into bare numbers
+        if module.startswith(("numpy", "pandas")) and hasattr(value, "tolist"):
+            return sanitize_json(value.tolist())
         return sanitize_json(to_jsonable_python(value, inf_nan_mode="null", fallback=str))
-    except Exception:
+    except Exception:  # A strange value must not cost the whole answer.
         return text

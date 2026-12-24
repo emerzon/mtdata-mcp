@@ -33,6 +33,7 @@ TICKET = 2**60 + 1
     (dt.datetime(2026, 12, 16, 14, 30, tzinfo=dt.UTC), "2026-12-16T14:30:00Z"),
     (dt.date(2026, 12, 16), "2026-12-16"),
     ("dip \ud83d", "dip \ufffd"),
+    (np.add, "<ufunc 'add'>"),
 ])
 def test_every_value_becomes_plain_and_keeps_its_name(value, plain):
     answer = shape_public_tool_output({"value": value, "rows": [{"value": value}]}, tool_name="any_tool")
