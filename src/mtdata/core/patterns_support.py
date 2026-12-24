@@ -452,16 +452,7 @@ def _compact_patterns_payload(  # noqa: C901
         if not isinstance(details, dict):
             details = {}
 
-        level_price = _first_present(
-            row,
-            "level_price",
-        )
-        if level_price in (None, ""):
-            level_price = _first_present(
-                price_levels,
-                "line_level_recent",
-                "level_price",
-            )
+        level_price = price_levels.get("line_level_recent")
         if level_price not in (None, ""):
             result["level_price"] = level_price
 
@@ -478,10 +469,6 @@ def _compact_patterns_payload(  # noqa: C901
             side = _first_present(details, "side")
         if side not in (None, ""):
             result["side"] = side
-
-        breakout_price = row.get("breakout_price")
-        if breakout_price not in (None, ""):
-            result["breakout_price"] = breakout_price
 
         raw_price = row.get("price")
         if raw_price not in (None, "") and level_price in (None, ""):
@@ -530,8 +517,6 @@ def _compact_patterns_payload(  # noqa: C901
             strongest_row,
             "time",
             "end_date",
-            "confirmation_date",
-            "breakout_date",
         )
         if time_value not in (None, ""):
             strongest_compact["time"] = time_value
@@ -560,12 +545,7 @@ def _compact_patterns_payload(  # noqa: C901
                 value = _round_confidence(_row_confidence_weight(row))
             if value not in (None, ""):
                 item["match_score" if key == "confidence" else key] = value
-        time_value = (
-            row.get("time")
-            or row.get("end_date")
-            or row.get("confirmation_date")
-            or row.get("breakout_date")
-        )
+        time_value = row.get("time") or row.get("end_date")
         if time_value not in (None, ""):
             item["time"] = time_value
         item.update(_compact_price_fields(row))

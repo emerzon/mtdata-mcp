@@ -155,9 +155,6 @@ class TestCandlestickOnlyDefaults:
         assert _request_field_default(name) == expected
 
 
-# ── Fractal stale levels ─────────────────────────────────────────────────
-
-
 # ── Candlestick geometry and direction ───────────────────────────────────
 
 

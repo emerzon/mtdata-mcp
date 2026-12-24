@@ -581,7 +581,7 @@ def _pattern_bias(payload: Any) -> Optional[str]:
         if not isinstance(rows, list):
             continue
         for row in rows:
-            if not isinstance(row, dict) or row.get("signal_eligible", True) is not True:
+            if not isinstance(row, dict):
                 continue
             if "confidence" in row and observed_confidence(row["confidence"]) is None:
                 continue
