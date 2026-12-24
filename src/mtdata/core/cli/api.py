@@ -4,6 +4,7 @@ Automatically discovers function parameters and creates CLI arguments
 """
 
 import argparse
+import codecs
 import json
 import logging
 import shlex
@@ -1335,11 +1336,19 @@ def _shell_error_record(line_number: int, command: Optional[str], status: int, e
     return {"line": line_number, "command": command, "success": False, "status": status, "result": error}
 
 
+def _read_as_unicode(stream: Any) -> None:
+    """Read redirected files as editors and PowerShell save them, not in the code page of the computer."""
+    if hasattr(stream, "reconfigure"):
+        begins_utf16 = stream.buffer.peek(2)[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+        stream.reconfigure(encoding="utf-16" if begins_utf16 else "utf-8-sig", errors="replace")
+
+
 def _run_batch(program: str, **session: Any) -> int:
     """Run the lines of stdin. An interrupt ends the batch, so that no order goes out after an aborted wait."""
     overall_status = line_number = 0
     running: Optional[str] = None
     try:
+        _read_as_unicode(sys.stdin)
         for line_number, line in enumerate(iter(sys.stdin.readline, ""), start=1):
             command = line.strip()
             if not command or command.startswith("#"):

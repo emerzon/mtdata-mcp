@@ -33,8 +33,9 @@ Each one-shot `mtdata-cli` start loads Python, runs one command family, and
 exits. For a warmer loop, run `mtdata-cli shell` and type commands without the
 `mtdata-cli` prefix until `exit` or `quit`.
 
-The shell also accepts newline-delimited commands on stdin. Blank lines and
-`#` comments are ignored. The process exits nonzero if any command fails.
+The shell also accepts newline-delimited commands on stdin. Save such a file as
+UTF-8, or as UTF-16 like PowerShell 5.1 does. Blank lines and `#` comments are
+ignored. The process exits nonzero if any command fails.
 For mixed failures, usage status `2` takes precedence over tool/provider status
 `1`, regardless of command order.
 Batch output is [NDJSON](GLOSSARY.md#ndjson): one JSON object per input line,
