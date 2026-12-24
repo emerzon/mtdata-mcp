@@ -76,7 +76,7 @@ def test_a_closed_terminal_is_no_mistake_in_the_request(broker, client, path):
     """With 400 a client looks for its own mistake instead of trying again."""
     broker.up = False
     response = client.get("/api/v1/instruments") if path == "/instruments" else _ask(client, path)
-    assert response.status_code == 503, response.text
+    assert (response.status_code, response.json()["error_code"]) == (503, "mt5_connection_error"), response.text
     assert "Failed to connect to MetaTrader5" in response.json()["error"]
 
 
@@ -131,7 +131,7 @@ def test_a_bug_is_an_internal_error_without_its_text(client, monkeypatch, caplog
     ("symbol_not_found", 404), ("pivot_levels_missing", 404), ("invalid_date_range", 422), ("too_many_symbols", 422),
     ("history_request_too_large", 422), ("parameter_dependency_missing", 422), ("dependency_missing", 501),
     ("provider_unavailable", 502), ("options_provider_rate_limit", 502), ("all_news_sources_failed", 502),
-    ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("MT5_CONNECTION", 503),
+    ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("mt5_connection_error", 503),
     ("market_ticker_tick_unavailable", 503), ("idempotency_request_in_progress", 409), ("insufficient_history", 400),
     ("preview_blocked", 400), (None, 400),
 ])

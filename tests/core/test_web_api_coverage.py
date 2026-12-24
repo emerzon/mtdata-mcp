@@ -1227,7 +1227,7 @@ class TestGetTick:
     def test_connection_failure(self):
         payload = {
             "error": "MT5 unavailable",
-            "error_code": "market_ticker_mt5_connection",
+            "error_code": "mt5_connection_error",
         }
         with patch("mtdata.core.web_api._market_ticker_tool", new=lambda **_: payload):
             resp = _client.get("/api/tick", params={"symbol": "EURUSD"})

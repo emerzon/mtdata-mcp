@@ -613,7 +613,7 @@ def _run_trade_query_impl(
         return [
             build_error_payload(
                 str(exc),
-                code="MT5_CONNECTION",
+                code="mt5_connection_error",
                 operation="trade_query",
             )
         ]

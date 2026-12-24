@@ -1143,7 +1143,7 @@ def market_ticker(  # noqa: C901
             return _finalize(
                 _market_ticker_error(
                     str(exc),
-                    code="market_ticker_mt5_connection",
+                    code="mt5_connection_error",
                     remediation="Ensure MetaTrader 5 is running, logged in, and reachable.",
                 )
             )
