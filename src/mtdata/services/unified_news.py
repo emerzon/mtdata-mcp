@@ -10,6 +10,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
+from importlib import import_module
 from typing import (
     Any,
     Callable,
@@ -48,6 +49,7 @@ from .finviz.dates import (
     parse_finviz_date_only_token,
     parse_finviz_datetime,
     parse_finviz_publication_date,
+    release_reference_date,
 )
 from .finviz.utils import (
     RELEASE_REGIONS,
@@ -231,34 +233,6 @@ def _normalize_symbol(symbol: Optional[str]) -> Optional[str]:
     return text or None
 
 
-def _economic_reference_date(
-    item: Dict[str, Any],
-    scheduled_at: Optional[datetime],
-) -> Optional[str]:
-    existing = item.get("reference_date")
-    if isinstance(existing, str) and existing.strip():
-        return existing.strip()
-    match = re.fullmatch(
-        r"\s*(\d{1,2})/(\d{1,2})\s*",
-        str(item.get("reference") or ""),
-    )
-    if match is None or scheduled_at is None:
-        return None
-    try:
-        month, day = int(match.group(1)), int(match.group(2))
-        event_date = parse_finviz_date_only_token(item.get("date")) or scheduled_at.astimezone(_NEW_YORK).date()
-        candidates = [
-            datetime(year, month, day).date()
-            for year in (event_date.year - 1, event_date.year, event_date.year + 1)
-        ]
-    except ValueError:
-        return None
-    return min(
-        candidates,
-        key=lambda candidate: abs((candidate - event_date).days),
-    ).isoformat()
-
-
 def _connect() -> bool:
     """Connect to the terminal and look at its clock. That decides which news file is read, and what its times mean."""
     with suppress(Exception):
@@ -281,21 +255,12 @@ def _classify_instrument(symbol: str) -> InstrumentContext:
 
 
 def _import_ycnbc() -> tuple[Any, Optional[Any]]:
-    from ycnbc import News as YCNBCNews
+    from ycnbc import News
 
-    stocks_util = None
-    try:
-        from ycnbc.stocks.stocks_util import StocksUtil
-    except Exception:
-        try:
-            from ycnbc.stocks import StocksUtil  # type: ignore[attr-defined]
-        except Exception:
-            StocksUtil = None  # type: ignore[assignment]
-        stocks_util = StocksUtil
-    else:
-        stocks_util = StocksUtil
-
-    return YCNBCNews, stocks_util
+    for module in ("ycnbc.stocks.stocks_util", "ycnbc.stocks"):
+        with suppress(Exception):
+            return News, import_module(module).StocksUtil
+    return News, None
 
 
 def _event_is_upcoming(item: NewsItem, now: datetime) -> Optional[bool]:
@@ -717,7 +682,8 @@ class FinvizNewsSource:
             scheduled_at = datetime.combine(day, datetime.min.time(), timezone.utc)
         else:
             scheduled_at = parse_finviz_datetime(row.get("date"), allow_fuzzy=True)
-        reference_date = _economic_reference_date(row, scheduled_at)
+        released = day or (scheduled_at.astimezone(_NEW_YORK).date() if scheduled_at else None)
+        reference_date = release_reference_date(row.get("reference"), released) if released else None
         event = _safe_text(row.get("event")) or "Economic event"
         shown = ["actual", "forecast", "previous", "category"] + ([] if reference_date else ["reference"])
         values = {key: _safe_text(row.get(key)) for key in shown}

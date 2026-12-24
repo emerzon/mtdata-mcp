@@ -1,6 +1,7 @@
 """Date normalization utilities for Finviz service."""
 import datetime
 import re
+from contextlib import suppress
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -189,6 +190,17 @@ def parse_finviz_date_only_token(value: Any) -> Optional[datetime.date]:
         return None
 
 
+def release_reference_date(reference: Any, released: datetime.date) -> Optional[str]:
+    """Add the year to the period of a release, such as 12/19: the one that puts it nearest to the day of the release."""
+    match = re.fullmatch(r"\s*(\d{1,2})/(\d{1,2})\s*", str(reference or ""))
+    candidates = []
+    for year in (released.year - 1, released.year, released.year + 1) if match else ():
+        with suppress(ValueError):  # 29 February, or no date at all
+            candidates.append(datetime.date(year, int(match[1]), int(match[2])))
+    nearest = min(candidates, key=lambda day: abs(day - released), default=None)
+    return nearest.isoformat() if nearest else None
+
+
 def normalize_finviz_dates_in_rows(
     rows: List[Dict[str, Any]], *keys: str
 ) -> List[Dict[str, Any]]:
@@ -299,6 +311,7 @@ __all__ = [
     "parse_finviz_publication_date",
     "parse_finviz_datetime",
     "parse_finviz_date_only_token",
+    "release_reference_date",
     "finviz_earnings_period_window",
     "parse_finviz_earnings_date",
     "resolve_date_range",

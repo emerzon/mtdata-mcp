@@ -105,6 +105,22 @@ class TestTimesOfFinviz:
         assert finviz_dates.parse_finviz_publication_date("Feb-29", now=now) == datetime.date(2024, 2, 29)
 
 
+@pytest.mark.parametrize(
+    ("reference", "released", "date"),
+    [
+        ("12/19", (2026, 12, 24), "2026-12-19"),
+        ("12/26", (2027, 1, 5), "2026-12-26"),
+        ("01/02", (2026, 12, 30), "2027-01-02"),
+        ("02/29", (2028, 3, 4), "2028-02-29"),
+        ("13/40", (2026, 12, 24), None),
+        ("Nov", (2026, 12, 24), None),
+        (None, (2026, 12, 24), None),
+    ],
+)
+def test_the_period_of_a_release_gets_the_nearest_year(reference, released, date):
+    assert finviz_dates.release_reference_date(reference, datetime.date(*released)) == date
+
+
 class TestFilterCalendarEventsByDate:
     def test_filters_by_date_range(self):
         events = [

@@ -45,6 +45,7 @@ from mtdata.services.finviz import (
 )
 from mtdata.services.finviz.dates import (
     parse_finviz_date_only_token,
+    release_reference_date,
     resolve_date_range,
 )
 from mtdata.services.finviz.utils import (
@@ -320,31 +321,11 @@ def _normalize_finviz_economic_calendar_time(item: Dict[str, Any]) -> Dict[str, 
 
 def _normalize_finviz_reference_date(item: Dict[str, Any]) -> Dict[str, Any]:
     """Resolve an MM/DD provider label as a calendar date, not a UTC instant."""
-    normalized = dict(item)
-    match = re.fullmatch(
-        r"\s*(\d{1,2})/(\d{1,2})\s*",
-        str(normalized.get("reference") or ""),
-    )
-    if match is None:
-        return normalized
-    try:
-        month, day = (int(match.group(1)), int(match.group(2)))
-        event_time = _parse_finviz_calendar_time(normalized.get("date"))
-        if event_time is None:
-            return normalized
-        event_date = event_time.astimezone(_FINVIZ_CALENDAR_LOCAL_TZ).date()
-        candidates = [
-            datetime(year, month, day).date()
-            for year in (event_date.year - 1, event_date.year, event_date.year + 1)
-        ]
-    except ValueError:
-        return normalized
-    reference_date = min(
-        candidates,
-        key=lambda candidate: abs((candidate - event_date).days),
-    )
-    normalized["reference_date"] = reference_date.isoformat()
-    return normalized
+    released = _parse_finviz_calendar_time(item.get("date"))
+    if released is None:
+        return item
+    period = release_reference_date(item.get("reference"), released.astimezone(_FINVIZ_CALENDAR_LOCAL_TZ).date())
+    return item | {"reference_date": period} if period else item
 
 
 def _normalize_finviz_earnings_calendar_time(item: Dict[str, Any]) -> Dict[str, Any]:
