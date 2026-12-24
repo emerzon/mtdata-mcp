@@ -418,15 +418,21 @@ def _merge_stories(items: List[NewsItem]) -> List[NewsItem]:
 
 
 def _first_report(reports: List[NewsItem]) -> NewsItem:
+    """Pick the report whose title says most about the instrument and about a shock. Of equal ones, take the first."""
     latest = datetime.max.replace(tzinfo=timezone.utc)
-    first = min(reports, key=lambda item: (-item.relevance_score, item.kind == "headline", item.published_at or latest))
+    first = min(
+        reports,
+        key=lambda item: (
+            -item.relevance_score, -item.importance_score, item.kind == "headline", item.published_at or latest
+        ),
+    )  # fmt: skip
     others = {
         "merged_titles": {item.title for item in reports} - {first.title},
         "alternate_urls": {item.url for item in reports if item.url} - {first.url},
     }
     first.metadata |= {key: sorted(values) for key, values in others.items() if values}
-    reporters = sorted({(item.provider, item.source) for item in reports})
-    if len(reporters) > 1:
+    reporters = sorted({(item.provider, item.source) for item in reports} - {(first.provider, first.source)})
+    if reporters:
         first.metadata["also_reported_by"] = [{"provider": provider, "source": source} for provider, source in reporters]
     return first
 

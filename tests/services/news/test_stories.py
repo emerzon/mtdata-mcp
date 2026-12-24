@@ -73,6 +73,12 @@ def test_one_story_takes_one_row_with_the_first_report_and_names_the_others(feed
     assert {"provider": "mt5", "source": "Dow Jones"} in full["also_reported_by"]
 
 
+def test_the_title_that_tells_of_a_shock_is_shown(feed):
+    feed.general = [headline("Stocks fall sharply today", 40), headline("Stocks fall sharply today as missiles hit Iran", 20)]
+    (row,) = feed.news("BTCUSD")["impact_news"]
+    assert row["title"].endswith("missiles hit Iran") and row["merged_titles"] == ["Stocks fall sharply today"]
+
+
 def test_the_same_address_is_the_same_story():
     link = "https://example.test/live"
     items = [service.NewsItem(title, "p", "s", url=link, published_at=ago(n)) for n, title in enumerate("AB")]
