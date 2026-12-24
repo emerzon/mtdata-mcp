@@ -83,14 +83,18 @@ def read_smile(
     The forward price comes from the quotes themselves: where a call and a put cost the same, the strike is the forward.
     That needs no guess about rates and dividends, and it fits the quotes even if ``spot`` is newer. With ``dividend``,
     or without such a pair, it is worked out from ``spot``.
+
+    Only quotes of the newest day count. Right after the open the others are still those of the day before, when the
+    price was another one.
     """
     contracts = list(contracts)
     years = min((contract["days_to_expiry"] for contract in contracts), default=0.0) / 365
     if years <= 0:
         return None
+    newest = max(map(_quoted_on, contracts))
     quotes = {
-        (contract["side"], contract["strike"]): (contract["bid"], contract["ask"])
-        for contract in contracts if quote_flaw(contract["bid"], contract["ask"]) is None
+        (contract["side"], contract["strike"]): (contract["bid"], contract["ask"]) for contract in contracts
+        if _quoted_on(contract) == newest and quote_flaw(contract["bid"], contract["ask"]) is None
     }
     discount = math.exp(-rate * years)
     gaps = {
@@ -106,6 +110,11 @@ def read_smile(
     else:
         return None
     return Smile(forward, source, years, discount, quotes) if forward > 0 else None
+
+
+def _quoted_on(contract: Dict[str, Any]) -> str:
+    """Return the day of a quote in UTC. No session of US options runs past midnight there, not even the night one."""
+    return (contract.get("quote_as_of") or "")[:10]
 
 
 def add_volatility_and_greeks(

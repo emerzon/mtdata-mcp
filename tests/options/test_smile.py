@@ -144,16 +144,35 @@ def test_without_a_quote_the_volatility_of_the_provider_stays(market, provider):
     market.chains["2026-12-18"] = [
         *(_quoted(side, strike) for strike in (225.0, 230.0) for side in ("call", "put")),
         contract("call", 260.0, bid=0.0, ask=0.05, iv=0.41), contract("put", 180.0, bid=0.0, ask=0.05, iv=0.0),
+        # Its own quote is good, but in the money the volatility drowns.
+        contract("call", 180.0, bid=51.0, ask=52.0, iv=0.0),
     ]
 
-    rows = {row["strike"]: row for row in _chain(market, strikes=None)["options"]}
+    chain = _chain(market, strikes=None)["options"]
+    rows = {row["strike"]: row for row in chain}
 
     assert (rows[260.0]["implied_volatility"], rows[260.0]["implied_volatility_source"]) == (0.41, provider)
     assert rows[260.0].get("implied_volatility_as_of") == (None if provider == "yahoo" else "2026-12-01T15:20:00Z")
     assert 0 < rows[260.0]["delta"] < 0.15
-    assert rows[180.0]["implied_volatility"] is None
-    assert rows[180.0]["implied_volatility_unavailable_reason"] == "no_quote_with_two_sides"
-    assert "delta" not in rows[180.0]
+    unknown = [row for row in chain if row["strike"] == 180.0]
+    assert [row["implied_volatility"] for row in unknown] == [None, None]
+    assert {row["implied_volatility_unavailable_reason"] for row in unknown} == {"no_quote_with_two_sides"}
+    assert all("delta" not in row for row in unknown)
+
+
+def test_quotes_of_the_day_before_do_not_mix_with_those_of_today(market):
+    market.use("tradier", "key")
+    # Yesterday the forward was 3% lower.
+    old = {"forward": 0.97 * FORWARD, "quote_age": 19 * 3600.0, "iv": 0.5}
+    market.chains["2026-12-18"] = [
+        _quoted(side, float(k), **(old if k % 10 else {})) for k in range(200, 265, 5) for side in ("call", "put")
+    ]
+
+    for row in _chain(market, strikes=None)["options"]:
+        if row["strike"] % 10:
+            assert (row["implied_volatility"], row["implied_volatility_source"]) == (0.5, "tradier")
+        else:
+            assert row["implied_volatility"] == pytest.approx(_volatility(row["strike"]), abs=0.001)
 
 
 def test_contracts_with_other_terms_have_their_own_forward(market):

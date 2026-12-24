@@ -182,6 +182,21 @@ def test_quotes_with_one_side_do_not_count(market):
     assert "9:30" not in result["remediation"]
 
 
+def test_quotes_of_the_day_before_do_not_count(market):
+    # Yesterday the forward was 3% lower, and every second strike has not been quoted since.
+    for row in market.chains[DAY]:
+        if row["strike"] % 10:
+            price = heston_price(0.97 * FORWARD, row["strike"], YEARS, TRUTH, side=row["side"], rate=0.02)
+            row.update(bid=price - 0.03, ask=price + 0.03, quote_age=19 * 3600.0)
+
+    result = _calibrate()
+
+    assert result["success"] is True, result
+    assert result["forward_price"] == pytest.approx(FORWARD, abs=0.03)
+    assert result["calibration_error_rmse"] < 0.002
+    assert all(row["strike"] % 10 == 0 for row in result["contracts"])
+
+
 def test_liquidity_filters_apply(market):
     for row in market.chains[DAY]:
         row.update(open_interest=int(row["strike"]), volume=500 - int(row["strike"]))

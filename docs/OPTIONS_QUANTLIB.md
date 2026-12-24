@@ -121,9 +121,10 @@ the quotes make sense: `0.25` is 25%. mtdata works it out from the middle of bid
 and ask, for each strike from the side that is out of the money, because there it
 shows best. So the call and the put at a strike share one value. The forward
 price that this needs comes from the chain itself: it is the strike at which a
-call and a put cost the same. If a contract has no bid or no ask, you see the
-volatility of the provider. `implied_volatility_source` tells which one you have,
-and `implied_volatility_as_of` how old that of Tradier is, up to about an hour.
+call and a put cost the same. If that side has no bid or no ask, or only those of
+an earlier day, you see the volatility of the provider.
+`implied_volatility_source` tells which one you have, and
+`implied_volatility_as_of` how old that of Tradier is, up to about an hour.
 
 The Greeks tell how much the price of the option changes:
 
