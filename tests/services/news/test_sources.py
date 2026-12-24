@@ -6,16 +6,12 @@ import pytest
 
 from mtdata.core.news import normalize_news_output
 from mtdata.services import unified_news as service
-from tests.services.news._feed import ago, headline, release, titles
+from tests.services.news._feed import headline, mt5_headline, release, titles
 
 RATE_LIMIT = {
     "success": False, "error": "Finviz wants a pause of 60 seconds before the next request.", "error_code": "finviz_rate_limited",
     "retryable": True, "retry_after_seconds": 60,
 }  # fmt: skip
-
-
-def mt5_headline(title, minutes=5, source="Dow Jones"):
-    return {"subject": title, "source": source, "category": source, "published_at": ago(minutes).isoformat(), "flags": 1}
 
 
 def raises(error):
@@ -79,12 +75,16 @@ def test_relative_links_belong_to_the_page_they_stand_on(feed):
     assert service.NewsItem("x", "finviz", "x", url="javascript:alert(1)").url is None
 
 
-def test_a_headline_from_the_future_counts_as_new(feed):
-    feed.mt5 = [mt5_headline("Euro jumps", -20)]
-    (row,) = feed.news("EURUSD", detail="full")["related_news"]
-    assert row["published_at"] == "2026-12-02T15:00:00Z"
-    assert row["metadata"]["timestamp_anomaly"] == "future_headline_timestamp"
-    assert row["metadata"]["original_published_at"] == "2026-12-02T15:20:00+00:00"
+def test_a_headline_from_the_future_is_marked_the_same_way_in_all_views(feed, monkeypatch):
+    feed.mt5 = [mt5_headline("Euro jumps", -20), mt5_headline("Euro slips", -1)]
+    ahead = {"published_at": "2026-12-02T15:20:00Z", "timestamp_quality": "future_provider_time", "future_by_seconds": 1200}
+    jumps, slips = feed.news("EURUSD")["related_news"]
+    assert jumps | ahead | {"relative_time": "in 20 minutes"} == jumps
+    assert "timestamp_quality" not in slips
+    page = {"success": True, "items": [headline("Euro jumps", -20)]}
+    monkeypatch.setattr("mtdata.core.finviz.news.get_general_news", lambda **_: page)
+    (row,) = feed.news(view="market")["items"]
+    assert row | ahead | {"published_at": "2026-12-02T15:20:00+00:00", "relative_time": "in 20 minutes"} == row
 
 
 def test_only_the_page_of_the_ticker_is_read_and_the_answer_names_it(feed):

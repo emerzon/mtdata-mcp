@@ -58,7 +58,7 @@ def test_news_tool_forwards_symbol(monkeypatch) -> None:
 
     monkeypatch.setattr(
         "mtdata.core.news.fetch_unified_news",
-        lambda symbol=None, source="auto": {
+        lambda symbol=None, source="auto", **_: {
             "success": True,
             "symbol": symbol,
             "general_news": [],
@@ -78,7 +78,7 @@ def test_news_tool_preserves_symbol_validation_error(monkeypatch) -> None:
     raw = _unwrap(news)
     monkeypatch.setattr(
         "mtdata.core.news.fetch_unified_news",
-        lambda symbol=None, source="auto": {
+        lambda symbol=None, source="auto", **_: {
             "success": False,
             "error": f"Symbol '{symbol}' was not found by the equity news provider.",
             "error_code": "news_symbol_unavailable",
@@ -106,7 +106,7 @@ def test_news_tool_limits_globally(monkeypatch) -> None:
         "upcoming_events": [{"title": "u1"}, {"title": "u2"}],
         "recent_events": [{"title": "e1"}, {"title": "e2"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     limited = raw(limit=3)
 
@@ -138,7 +138,7 @@ def test_compact_broad_news_has_a_global_default_page(monkeypatch) -> None:
         "upcoming_events": [{"title": f"u{i}"} for i in range(20)],
         "recent_events": [{"title": f"e{i}"} for i in range(5)],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     compact = raw()
     full = raw(detail="full")
@@ -176,7 +176,7 @@ def test_news_tool_symbol_limit_is_a_global_row_cap(monkeypatch) -> None:
         "upcoming_events": [{"title": "u1"}],
         "recent_events": [{"title": "e1"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     limited = raw(symbol="EURUSD", limit=2)
 
@@ -207,7 +207,7 @@ def test_news_symbol_limit_one_keeps_direct_headline(monkeypatch) -> None:
     }
     monkeypatch.setattr(
         "mtdata.core.news.fetch_unified_news",
-        lambda symbol=None, source="auto": payload,
+        lambda symbol=None, source="auto", **_: payload,
     )
 
     limited = raw(symbol="AAPL", limit=1)
@@ -234,7 +234,7 @@ def test_compact_symbol_news_uses_global_compact_budget(monkeypatch) -> None:
         "recent_events": [{"title": f"e{i}"} for i in range(6)],
         "symbol_news_note": "No EURUSD-specific related news passed relevance gates.",
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     compact = raw(symbol="EURUSD")
     full = raw(symbol="EURUSD", detail="full")
@@ -378,7 +378,7 @@ def test_news_tool_limit_reserves_recent_event_when_upcoming_empty(
         "upcoming_events": [],
         "recent_events": [{"title": "Retail Sales"}, {"title": "Michigan"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     limited = raw(symbol="EURUSD", limit=5)
 
@@ -401,7 +401,7 @@ def test_news_tool_fx_symbol_limit_keeps_useful_general_buckets(monkeypatch) -> 
         "recent_events": [{"title": "e1"}],
         "market_context": [{"title": "m1"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     limited = raw(symbol="EURUSD", limit=3)
 
@@ -426,7 +426,7 @@ def test_news_tool_supports_global_offset(monkeypatch) -> None:
         "related_news": [{"title": "r1"}, {"title": "r2"}],
         "impact_news": [{"title": "i1"}, {"title": "i2"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     page = raw(limit=2, offset=2)
 
@@ -452,7 +452,7 @@ def test_news_reserved_event_pagination_slices_one_stable_sequence(monkeypatch) 
         "general_news": [{"title": f"g{i}"} for i in range(8)],
         "upcoming_events": [{"title": "u0"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     pages = [raw(limit=3, offset=offset, detail="full") for offset in (0, 3, 6)]
     whole = raw(limit=9, offset=0, detail="full")
@@ -481,7 +481,7 @@ def test_news_tool_keeps_per_bucket_limit_mode(monkeypatch) -> None:
         "upcoming_events": [{"title": "u1"}, {"title": "u2"}],
         "recent_events": [{"title": "e1"}, {"title": "e2"}],
     }
-    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto": payload)
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda symbol=None, source="auto", **_: payload)
 
     limited = raw(limit_per_bucket=1)
 
@@ -509,7 +509,7 @@ def test_news_tool_compact_and_full_detail_contract(monkeypatch) -> None:
 
     monkeypatch.setattr(
         "mtdata.core.news.fetch_unified_news",
-        lambda symbol=None, source="auto": {
+        lambda symbol=None, source="auto", **_: {
             "success": True,
             "symbol": symbol,
             "instrument": {"symbol": symbol},

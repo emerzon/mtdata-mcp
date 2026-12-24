@@ -6,9 +6,8 @@ import logging
 import re
 from collections import Counter, deque
 from contextlib import suppress
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any, Dict, Literal, Optional, Union
-from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
@@ -21,7 +20,7 @@ from mtdata.shared.output_contract import (
 
 from ..services.research.capabilities import UnifiedNewsSourcePin
 from ..services.research.payload import stamp_provider
-from ..services.unified_news import NewsItem, fetch_unified_news
+from ..services.unified_news import NewsItem, fetch_unified_news, new_york_day
 from ..utils.time import (
     format_datetime_utc,
     format_relative_date,
@@ -110,10 +109,6 @@ def _news_iso_utc(value: Any) -> Any:
     if published_at is None:
         return value
     return format_datetime_utc(published_at, timespec="auto")
-
-
-def _news_data_fetched_at() -> str:
-    return format_datetime_utc(datetime.now(timezone.utc))
 
 
 def _news_event_is_date_only(value: Dict[str, Any]) -> bool:
@@ -244,7 +239,7 @@ def _strip_news_compact_item_fields(  # noqa: C901
         out[time_field_name] = time_field_value
     if include_relevance and value.get("relevance_score") is not None:
         out["relevance_score"] = value["relevance_score"]
-    for key in ("match_reason", "merged_titles"):
+    for key in ("match_reason", "merged_titles", "timestamp_quality", "future_by_seconds"):
         if (value.get("metadata") or {}).get(key):
             out[key] = value["metadata"][key]
     for key, subvalue in value.items():
@@ -562,9 +557,10 @@ def normalize_news_output(
         out["providers_queried"] = queried
         if provider_failures:
             out["provider_failures"] = provider_failures
-        out["hint"] = (
+        out.setdefault(
+            "hint",
             "No headline or event rows were selected from the queried providers. "
-            "Use news(view='market', source='finviz') for a raw broad-market feed."
+            "Use news(view='market', source='finviz') for a raw broad-market feed.",
         )
         out["related_tools"] = ["news", "calendar"]
     return out
@@ -628,19 +624,22 @@ def _cut_news_page(
     return out | {"pagination": pagination | {"scope": scope}, "bucket_truncation": left_out}
 
 
-def _news_row_time(row: Any) -> float:
-    """When a row was published or takes place. A bare date counts as the end of its day in New York."""
+def _news_row_span(row: Any) -> Optional[tuple[datetime, datetime]]:
+    """Return the first and the last moment that a row may refer to. A bare date means that whole day in New York."""
     if not isinstance(row, dict):
-        return 0.0
-    instant = _news_datetime_utc(row.get("scheduled_at") or row.get("published_at"))
+        return None
+    stamp = row.get("scheduled_at") or row.get("published_at")
+    instant = _news_datetime_utc(stamp)
     if instant is not None and not _news_event_is_date_only(row):
-        return instant.timestamp()
-    day = str(row.get("publication_date") or row.get("scheduled_at") or row.get("published_at") or "")[:10]
-    try:
-        midnight = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(), ZoneInfo("America/New_York"))
-    except ValueError:
-        return 0.0
-    return midnight.timestamp()
+        return instant, instant
+    with suppress(ValueError):
+        return new_york_day(date.fromisoformat(str(row.get("publication_date") or stamp or "")[:10]))
+    return None
+
+
+def _news_row_time(row: Any) -> float:
+    span = _news_row_span(row)
+    return span[1].timestamp() if span else 0.0
 
 
 def _attach_news_row_keys(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -726,24 +725,6 @@ def _parse_news_bound(value: Optional[str], *, inclusive_end: bool) -> Optional[
     return parsed.replace(tzinfo=timezone.utc)
 
 
-def _news_item_instant(item: Any) -> Optional[datetime]:
-    if not isinstance(item, dict):
-        return None
-    if _news_event_is_date_only(item):
-        return None
-    kind = str(item.get("kind") or "").strip().lower()
-    if kind == "economic_event":
-        instant = _news_datetime_utc(
-            item.get("scheduled_at") or item.get("published_at")
-        )
-        if instant is not None:
-            return instant
-    instant = _news_datetime_utc(item.get("published_at") or item.get("scheduled_at"))
-    if instant is not None:
-        return instant
-    return None
-
-
 def _news_row_collections(result: Dict[str, Any]) -> list[str]:
     keys = [key for key in _NEWS_BUCKET_KEYS if isinstance(result.get(key), list)]
     if isinstance(result.get("items"), list):
@@ -764,50 +745,48 @@ def _refresh_news_relevance(out: Dict[str, Any]) -> None:
 
 
 def _in_news_window(
-    item: Any,
-    start: Optional[datetime],
-    end: Optional[datetime],
-    excluded: Counter[str],
+    row: Any, start: Optional[datetime], end: Optional[datetime], now: datetime, excluded: Counter[str]
 ) -> bool:
-    instant = _news_item_instant(item)
-    if instant is None:
+    """Tell whether a row lies in the window. One with only a date does if its whole day in New York does."""
+    span = _news_row_span(row)
+    if span is None:
         excluded["untimestamped"] += 1
-        if isinstance(item, dict) and (item.get("publication_date") or _news_event_is_date_only(item)):
-            excluded["date_only"] += 1
         return False
-    if start is not None and instant < start:
-        excluded["old"] += 1
-        return False
-    if end is not None and instant > end:
-        excluded["after_end"] += 1
-        return False
-    return True
+    first, last = span
+    # A headline is out already, whatever its clock or its date says.
+    latest = last if row.get("kind") == "economic_event" else min(last, now)
+    if (start is None or first >= start) and (end is None or latest <= end):
+        return True
+    if first != last:
+        excluded.update(["untimestamped", "date_only"])
+    else:
+        excluded["old" if start is not None and first < start else "after_end"] += 1
+    return False
 
 
-def _apply_news_recency_filter(
+def _apply_news_window(
     result: Dict[str, Any],
     *,
-    start_dt: Optional[datetime],
-    end_dt: Optional[datetime],
+    start: Optional[datetime],
+    end: Optional[datetime],
+    now: datetime,
     max_age_seconds: Optional[int],
     candidate_exclusions: Optional[Counter[str]] = None,
 ) -> Dict[str, Any]:
-    if start_dt is None and end_dt is None:
+    """Keep the rows of a time window, and say how many were left out and which part of it a provider does not know."""
+    if start is None and end is None:
         return result
     out = dict(result)
     excluded = Counter(candidate_exclusions)
     kept_any = False
     for key in _news_row_collections(out):
-        rows = out.get(key)
-        if not isinstance(rows, list):
-            continue
-        kept = [item for item in rows if _in_news_window(item, start_dt, end_dt, excluded)]
-        if kept:
-            kept_any = True
+        rows = out[key]
+        kept = [row for row in rows if _in_news_window(row, start, end, now, excluded)]
+        kept_any = kept_any or bool(kept)
         if kept or key == "items":
             out[key] = kept
         else:
-            out.pop(key, None)
+            out.pop(key)
         if key == "items":
             out["count"] = len(kept)
             if "returned" in out:
@@ -825,28 +804,31 @@ def _apply_news_recency_filter(
                     "provider_total": provider_page.get("total"),
                     "provider_returned": provider_page.get("returned", len(rows)),
                 }
-    recency: Dict[str, Any] = {
+    out["recency"] = {
         "excluded_old_count": excluded["old"],
         "excluded_after_end_count": excluded["after_end"],
         "excluded_untimestamped_count": excluded["untimestamped"],
         "excluded_date_only_count": excluded["date_only"],
         "scope": "provider_candidates" if candidate_exclusions is not None else "provider_page",
     }
-    if start_dt is not None:
-        recency["start"] = format_datetime_utc(start_dt)
-    if end_dt is not None:
-        recency["end"] = format_datetime_utc(end_dt)
+    if start is not None:
+        out["recency"]["start"] = format_datetime_utc(start)
+    if end is not None:
+        out["recency"]["end"] = format_datetime_utc(end)
     if max_age_seconds is not None:
-        recency["max_age_seconds"] = int(max_age_seconds)
-    out["recency"] = recency
+        out["recency"]["max_age_seconds"] = max_age_seconds
+    since = {page: _news_datetime_utc(moment) for page, moment in (out.pop("headlines_since", None) or {}).items()}
+    if short := {page: moment for page, moment in since.items() if start is None or moment > start}:
+        out["recency"]["headlines_since"] = {page: format_datetime_utc(moment) for page, moment in short.items()}
     _refresh_news_relevance(out)
     if not kept_any:
-        out["empty_reason"] = "no_recent_news"
         out["status"] = "no_results"
-        out.setdefault(
-            "hint",
-            "No headlines or events remained after the publication-time filter.",
-        )
+        if end is not None and since and end < min(since.values()):
+            out["empty_reason"] = "not_covered"
+            out["hint"] = f"No provider has headlines from that time. The oldest are of {min(since.values()):%Y-%m-%d}."
+        else:
+            out["empty_reason"] = "no_recent_news"
+            out.setdefault("hint", "No headlines or events remained after the publication-time filter.")
     return out
 
 
@@ -974,9 +956,9 @@ def news(
         Field(
             description=(
                 "Keep items published within this age. Whole seconds or a duration "
-                "such as 3600, 60m, or 1h. Combined with start/end as the "
-                "intersection. The end defaults to now. Date-only provider "
-                "rows are excluded because their publication instant is unknown."
+                "such as 3600, 60m, or 2d. Combined with start/end as the "
+                "intersection. The end defaults to now. A headline with only a "
+                "date counts if its whole day in New York lies inside."
             )
         ),
     ] = None,
@@ -1040,7 +1022,7 @@ def news(
         Provider page for ticker and market views.
     start, end : str, optional
         Inclusive UTC publication bounds. Date-only values are UTC days.
-        Rows with only a provider date are excluded from time-filtered results.
+        A row with only a date is kept if its whole day in New York lies inside.
     max_age : int or str, optional
         Convenience age cap in seconds or a duration such as ``60m``.
         The upper bound defaults to now unless ``end`` is explicitly supplied.
@@ -1144,6 +1126,7 @@ def news(
             ),
         )
 
+    now = datetime.now(timezone.utc).replace(microsecond=0)
     max_age_seconds, max_age_error = _parse_news_max_age_seconds(max_age)
     if max_age_error is not None:
         return max_age_error
@@ -1168,7 +1151,6 @@ def news(
                 remediation="Pass end as UTC ISO, for example 2026-08-26T13:00:00Z.",
             )
     if max_age_seconds is not None:
-        now = datetime.now(timezone.utc)
         try:
             max_age_start = now - timedelta(seconds=max_age_seconds)
         except OverflowError:
@@ -1228,12 +1210,7 @@ def news(
         out = stamp_provider(payload, provider="finviz")
         out = _rewrite_news_provider_error(out, view=str(view))
         if recency_requested and isinstance(out, dict) and out.get("success") is not False:
-            out = _apply_news_recency_filter(
-                out,
-                start_dt=start_dt,
-                end_dt=end_dt,
-                max_age_seconds=max_age_seconds,
-            )
+            out = _apply_news_window(out, start=start_dt, end=end_dt, now=now, max_age_seconds=max_age_seconds)
         return out
 
     def _run() -> Dict[str, Any]:
@@ -1242,22 +1219,26 @@ def news(
         excluded: Counter[str] = Counter()
 
         def in_window(item: NewsItem) -> bool:
-            return _in_news_window(item.to_dict(), start_dt, end_dt, excluded)
+            return _in_news_window(item.to_dict(), start_dt, end_dt, now, excluded)
 
         raw = fetch_unified_news(
-            symbol=symbol, source=source,
-            **({"candidate_filter": in_window} if recency_requested else {}),
+            symbol=symbol,
+            source=source,
+            now=now,
+            start=start_dt,
+            end=end_dt,
+            candidate_filter=in_window if recency_requested else None,
         )
         if isinstance(raw, dict) and raw.get("success") is False:
             return raw
-        if recency_requested:
-            raw = _apply_news_recency_filter(
-                raw,
-                start_dt=start_dt,
-                end_dt=end_dt,
-                max_age_seconds=max_age_seconds,
-                candidate_exclusions=excluded,
-            )
+        raw = _apply_news_window(
+            raw,
+            start=start_dt,
+            end=end_dt,
+            now=now,
+            max_age_seconds=max_age_seconds,
+            candidate_exclusions=excluded,
+        )
         normalized = normalize_news_output(raw, detail=detail_mode)
         out = _cut_news_page(
             normalized,
@@ -1271,7 +1252,7 @@ def news(
             normalized=normalized,
         )
         out = _attach_news_row_keys(out)
-        out.setdefault("data_fetched_at", _news_data_fetched_at())
+        out.setdefault("data_fetched_at", format_datetime_utc(now))
         if detail_mode == "full":
             out.setdefault("tool_scope", "unified_trading_news")
             out.setdefault("timezone", "UTC")

@@ -1,6 +1,6 @@
 """Finviz news adapters and news payload normalizers."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import (
     Annotated,
     Any,
@@ -34,6 +34,7 @@ from mtdata.services.finviz.dates import (
     parse_finviz_publication_date,
 )
 from mtdata.services.news_text import headline_evidence, normalize_news_text
+from mtdata.services.unified_news import future_marks
 from mtdata.shared.output_contract import normalize_output_detail
 from mtdata.shared.schema import DetailLiteral
 
@@ -168,13 +169,7 @@ def _normalize_finviz_news_item(
     if published_dt is not None:
         if published_dt.tzinfo is None:
             published_dt = published_dt.replace(tzinfo=timezone.utc)
-        future_by = published_dt.astimezone(timezone.utc) - reference.astimezone(
-            timezone.utc
-        )
-        if future_by > timedelta(minutes=5):
-            out["timestamp_quality"] = "future_provider_time"
-            out["timestamp_anomaly"] = True
-            out["future_by_seconds"] = int(future_by.total_seconds())
+        out |= future_marks(published_dt, reference)
     if "relative_time" not in out:
         relative_time = (
             _finviz_relative_time_from_text(out.get("published_at"), now=reference)
@@ -254,7 +249,6 @@ def _normalize_finviz_news_payload(
             "kind",
             "content_type",
             "timestamp_quality",
-            "timestamp_anomaly",
             "future_by_seconds",
         }
         out["items"] = [

@@ -52,13 +52,13 @@ def test_the_period_of_a_release_has_a_date_of_its_own(feed):
     assert "Reference:" not in event["summary"] and "Actual: 3.2%" in event["summary"]
 
 
-def test_recurring_releases_stay_apart(feed):
-    feed.calendar = [
-        release("CPI", "2026-12-03T12:30:00Z", reference="Oct", calendarId=1),
-        release("CPI", "2026-12-04T12:30:00Z", reference="Nov", calendarId=2),
-        release("CPI", "2026-12-04T07:30:00-05:00", reference="Nov", calendarId=2),
-    ]
-    assert len(feed.news(detail="full")["upcoming_events"]) == 2
+def test_recurring_releases_stay_apart_and_doubles_do_not(feed):
+    october, november = release("CPI", "2026-12-03T08:30:00", reference="Oct"), release("CPI", "2026-12-04T08:30:00", reference="Nov")
+    feed.calendar = [october, november, november]
+    feed.general = [headline("CPI", 5)]
+    answer = feed.news(detail="full")
+    assert [row["scheduled_at"][:10] for row in answer["upcoming_events"]] == ["2026-12-03", "2026-12-04"]
+    assert titles(answer, "general_news") == ["CPI"]
 
 
 @pytest.mark.parametrize("symbol", [None, "EURUSD"])

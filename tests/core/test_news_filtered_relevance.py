@@ -1,17 +1,17 @@
-from datetime import datetime, timezone
-
 import pytest
 
-from mtdata.core.news import _apply_news_recency_filter, _attach_news_row_keys
+from mtdata.core import news as tool
+from mtdata.core.news import _attach_news_row_keys
 
 
 @pytest.mark.parametrize("keep_related,keep_general", [(False, False), (False, True), (True, True)])
-def test_relevance_describes_retained_news(keep_related, keep_general):
+def test_relevance_describes_retained_news(monkeypatch, keep_related, keep_general):
     def row(keep):
         return {"published_at": "2026-09-05T12:00:00Z" if keep else "2026-09-01T12:00:00Z"}
     payload = {"symbol": "EURUSD", "relevance_status": "symbol_matched", "related_news": [row(keep_related)],
                "general_news": [row(keep_general)]}
-    result = _apply_news_recency_filter(payload, start_dt=datetime(2026, 9, 5, tzinfo=timezone.utc), end_dt=None, max_age_seconds=3600)
+    monkeypatch.setattr(tool, "fetch_unified_news", lambda **_: payload)
+    result = tool.news.__wrapped__(symbol="EURUSD", start="2026-09-05")
     assert result["relevance_status"] == ("symbol_matched" if keep_related else "no_symbol_specific_news")
     assert len(result.get("related_news", [])) == int(keep_related)
     assert len(result.get("general_news", [])) == int(keep_general)

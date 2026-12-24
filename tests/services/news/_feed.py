@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from mtdata.core import news as tool
 from mtdata.services import unified_news as service
+from mtdata.services.finviz import get_economic_calendar
 
 NOW = datetime(2026, 12, 2, 15, 0, tzinfo=timezone.utc)  # Wednesday, 10:00 in New York
 _BROKER = {
@@ -40,6 +41,11 @@ def release(event: str, date: str, ticker: str = "UNITEDSTANONFAR", importance: 
     } | more  # fmt: skip
 
 
+def mt5_headline(title: str, minutes: float = 5, *, source: str = "Dow Jones") -> Dict[str, Any]:
+    """A headline of the terminal."""
+    return {"subject": title, "source": source, "published_at": ago(minutes), "flags": 0}
+
+
 class Feed:
     """What the providers hold. Tests fill it and ask with ``news``."""
 
@@ -58,11 +64,11 @@ class Feed:
         replaced = {
             "get_general_news": lambda **_: self._answer("general", items=self.general),
             "get_stock_news": self._company,
-            "get_economic_calendar": lambda **window: self._answer("calendar", window, items=self.calendar),
+            "get_economic_calendar": self._releases,
             "get_forex_performance": lambda: self._answer("forex", pairs=self.tables.get("forex", [])),
             "get_crypto_performance": lambda: self._answer("crypto", coins=self.tables.get("crypto", [])),
             "get_futures_performance": lambda: self._answer("futures", futures=self.tables.get("futures", [])),
-            "get_mt5_news": lambda **window: self._answer("mt5", window, news=self.mt5),
+            "get_mt5_news": self._terminal,
             "get_symbol_info_cached": lambda name: self.broker.get(name),
             "ensure_mt5_connection_or_raise": self._no_terminal,
             "_import_ycnbc": self._no_cnbc,
@@ -70,6 +76,7 @@ class Feed:
         }
         for name, value in replaced.items():
             monkeypatch.setattr(service, name, value)
+        monkeypatch.setattr("mtdata.services.finviz.api.economic_page", self._week)
         self.set_time(NOW)
 
     def set_time(self, moment: datetime) -> None:
@@ -93,6 +100,21 @@ class Feed:
         if page is None:
             return {"success": False, "error": f"Finviz has no page for {ticker}.", "error_code": "finviz_symbol_not_found"}
         return page if isinstance(page, dict) else {"success": True, "company": "", "news": [dict(row) for row in page]}
+
+    def _releases(self, **days: str) -> Dict[str, Any]:
+        return self.calendar if isinstance(self.calendar, dict) else get_economic_calendar(**days)
+
+    def _week(self, monday: str, sunday: str) -> List[Dict[str, Any]]:
+        self.asked.append(("calendar", monday, sunday))
+        return [dict(row) for row in self.calendar]
+
+    def _terminal(self, _path: Any = None, *, since: Optional[datetime] = None) -> Dict[str, Any]:
+        if isinstance(self.mt5, dict):
+            return self.mt5
+        self.asked.append(("mt5", since))
+        times = [row["published_at"] for row in self.mt5]
+        news = [dict(row) for row, time in zip(self.mt5, times) if since is None or time >= since]
+        return {"success": True, "oldest": min(times, default=None), "news": news}
 
     @staticmethod
     def _no_terminal() -> None:

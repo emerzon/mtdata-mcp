@@ -47,7 +47,7 @@ With a symbol, the result is split so you can scan quickly:
 | `related_news` | Items that look relevant to this instrument (name, aliases, or theme). |
 | `impact_news` | High-importance shocks (for example energy or geopolitical) that can move many markets. |
 | `upcoming_events` | **Future** calendar releases tied to this instrument — the “what is still ahead” list. |
-| `recent_events` | **Already published** calendar prints — useful for “what just came out.” |
+| `recent_events` | The latest releases that are **already out**: today's first, then those of the last business day. |
 
 Headline rows with a provider-observed instant use `published_at`. Some Finviz
 market headlines expose only a date; those rows use `publication_date`,
@@ -71,13 +71,20 @@ publication time with `--start`/`--end` (UTC; date-only values are UTC days)
 or `--max-age` (`3600`, `60m`, `1h`). `--max-age` ends at now unless you
 explicitly supply `--end`, so upcoming events cannot fill a last-hour query.
 These bounds apply to headline `published_at` and event `scheduled_at`.
-Rows with only a provider date are excluded whenever a time filter is used:
-their unknown publication or event time cannot establish membership in that
-window. The result reports applied bounds, `excluded_old_count` (outside
-the window), and `excluded_untimestamped_count`, including its
-`excluded_date_only_count` subset. An empty page uses
-`empty_reason=no_recent_news`. Omit time filters to see date-only rows, or
-use `calendar` for upcoming releases.
+A row with only a date stays if its whole day in New York lies inside the
+window, so `--max-age 3d` keeps yesterday's Finviz headlines. If only a part
+of that day does, the row is left out and counted in
+`excluded_date_only_count`.
+
+A window also decides what the providers are asked for: MetaTrader 5 searches
+its stored headlines, and the calendar is read for the week before and after
+today at most (use `calendar` for longer ranges). Finviz only shows its newest
+headlines. When a window reaches further back than a provider does,
+`recency.headlines_since` says from when on that provider's headlines are
+known. An empty answer has `empty_reason=no_recent_news`, or `not_covered` if
+no provider knows that time.
+
+Without a window, MetaTrader 5 headlines of the last four days are searched.
 Scheduled calendar rows in `news` and `calendar` share `event` plus
 `scheduled_at` so a timeline can merge them without renaming fields.
 The related-news selector reserves up to five of the newest direct-symbol

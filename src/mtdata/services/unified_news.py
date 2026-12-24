@@ -9,7 +9,7 @@ import threading
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from enum import IntEnum
 from typing import (
     Any,
@@ -25,6 +25,7 @@ from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 from cachetools import TTLCache, cached
+from holidays import country_holidays
 
 from ..shared.symbols import normalize_equity_provider_symbol
 from ..utils.mt5 import (
@@ -33,7 +34,7 @@ from ..utils.mt5 import (
     mt5,
     resolve_broker_symbol_name,
 )
-from ..utils.time import parse_iso_utc
+from ..utils.time import format_datetime_utc
 from .finviz import (
     get_crypto_performance,
     get_economic_calendar,
@@ -73,6 +74,9 @@ _PUBLISHERS_ADD = re.compile(
 )
 _SMALL_WORDS = frozenset("a an and as at by for from in is of on or the to with".split())
 _NEGATIONS = frozenset("no not never without deny denie fail unlikely cannot t".split())  # t is from won't and didn't
+_NEW_YORK = ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
+# How far back the headlines of the terminal are searched. Few of them are about a symbol, and Monday needs Friday's.
+_MT5_DAYS = timedelta(days=4)
 # How old a headline without a date counts as.
 _UNDATED_HOURS = 24.0
 _ORIGINS = {"finviz": "https://finviz.com/", "ycnbc": "https://www.cnbc.com/"}
@@ -200,10 +204,35 @@ class NewsSymbolUnavailableError(ValueError):
 
 @dataclass(frozen=True)
 class NewsRequest:
-    """One question: about which instrument, and at what time."""
+    """One question: about which instrument, at what time, and for which window if one is wanted.
+
+    Providers note in ``headlines_since`` from when on they know the headlines. From before, they may be missing.
+    """
 
     now: datetime
     context: Optional[InstrumentContext] = None
+    start: Optional[datetime] = None
+    end: Optional[datetime] = None
+    headlines_since: Dict[str, datetime] = field(default_factory=dict)
+
+    @property
+    def last_moment(self) -> datetime:
+        """The end of the window, but not after now: nothing is published later."""
+        return min(self.end or self.now, self.now)
+
+    def release_days(self) -> tuple[date, date]:
+        """The days in New York whose releases are needed: from the last business day to a week ahead, or the window.
+
+        Finviz sends one calendar week per request, so of a long window only the week on both sides of now is read.
+        """
+        def day(moment: datetime) -> date:
+            return moment.astimezone(_NEW_YORK).date()
+
+        week = timedelta(days=7)
+        if self.start is None and self.end is None:
+            return country_holidays("US").get_nth_working_day(day(self.now), -1), day(self.now + week)
+        first, last = self.last_moment - week, max(self.start or self.now, self.now) + week
+        return day(max(self.start or first, first)), day(min(self.end or last, last))
 
 
 # A part of a provider, and how to load it.
@@ -222,6 +251,17 @@ class NewsSource(Protocol):
     def steps(self, request: NewsRequest) -> Iterable[Step]:
         """Name the parts that a request needs. Each is loaded on its own, so that one failure costs only that part."""
         ...
+
+
+def new_york_day(day: date) -> tuple[datetime, datetime]:
+    """Return the first and the last minute of a day in New York, which is what a bare date of Finviz means."""
+    return datetime.combine(day, time(), _NEW_YORK), datetime.combine(day, time(23, 59), _NEW_YORK)
+
+
+def future_marks(published_at: Optional[datetime], now: datetime) -> Dict[str, Any]:
+    """Mark a headline that is stamped more than five minutes ahead. The provider's clock or this computer's is wrong."""
+    ahead = int((published_at - now).total_seconds()) if published_at else 0
+    return {"timestamp_quality": "future_provider_time", "future_by_seconds": ahead} if ahead > 300 else {}
 
 
 def _safe_text(value: Any) -> str:
@@ -248,9 +288,7 @@ def _economic_reference_date(
         return None
     try:
         month, day = int(match.group(1)), int(match.group(2))
-        event_date = parse_finviz_date_only_token(item.get("date")) or scheduled_at.astimezone(
-            ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
-        ).date()
+        event_date = parse_finviz_date_only_token(item.get("date")) or scheduled_at.astimezone(_NEW_YORK).date()
         candidates = [
             datetime(year, month, day).date()
             for year in (event_date.year - 1, event_date.year, event_date.year + 1)
@@ -298,7 +336,7 @@ def _event_is_upcoming(item: NewsItem, now: datetime) -> Optional[bool]:
     if item.kind != "economic_event" or item.scheduled_at is None:
         return None
     if item.timestamp_precision == "date_only":
-        today = now.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).date()
+        today = now.astimezone(_NEW_YORK).date()
         day = item.scheduled_at.date()
         return day > today or (day == today and not item.metadata.get("has_actual"))
     return item.scheduled_at > now
@@ -320,9 +358,15 @@ def _split_calendar_events(
     return _rank_upcoming_events(upcoming), _rank_recent_events(recent)
 
 
+def _published_by(item: NewsItem) -> Optional[datetime]:
+    """Return when a headline was out at the latest: with only a date, at the end of that day in New York."""
+    return new_york_day(date.fromisoformat(item.publication_date))[1] if item.publication_date else item.published_at
+
+
 def _points(item: NewsItem, now: datetime) -> float:
     """Rank a headline: points for relevance and importance, less one after 3 hours, two after 9 and three after 21."""
-    hours = max(0.0, (now - item.published_at).total_seconds() / 3600) if item.published_at else _UNDATED_HOURS
+    published_by = _published_by(item)
+    hours = max(0.0, (now - published_by).total_seconds() / 3600) if published_by else _UNDATED_HOURS
     return item.relevance_score + item.importance_score - math.log2(1 + hours / 3)
 
 
@@ -346,7 +390,7 @@ def _rank_recent_events(items: List[NewsItem]) -> List[NewsItem]:
     def day(item: NewsItem) -> int:
         if item.timestamp_precision == "date_only":
             return item.scheduled_at.toordinal()
-        return item.scheduled_at.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).toordinal()
+        return item.scheduled_at.astimezone(_NEW_YORK).toordinal()
 
     return sorted(items, key=lambda item: (-day(item), _event_impact_rank(item), -item.scheduled_at.timestamp()))
 
@@ -422,7 +466,7 @@ def _story_words(title: str) -> frozenset[str]:
 def _day_of(item: NewsItem) -> Optional[str]:
     if item.published_at is None:
         return item.publication_date
-    return item.published_at.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).date().isoformat()
+    return item.published_at.astimezone(_NEW_YORK).date().isoformat()
 
 
 def _is_same_story(short: NewsItem, words: frozenset[str], other: NewsItem, other_words: frozenset[str]) -> bool:
@@ -531,9 +575,14 @@ class YCNBCNewsSource:
 
     def steps(self, request: NewsRequest) -> Iterator[Step]:
         for page in _CNBC_PAGES:
-            yield page, lambda page=page: self._items(_cnbc_page(page), request.now, category=f"cnbc_{page}")
+            yield page, lambda page=page: self._page(page, request)
         for symbol in request.context.cnbc_symbols if request.context else ():
             yield f"quote_news_{symbol}", lambda symbol=symbol: self._quote_news(symbol, request.now)
+
+    def _page(self, page: str, request: NewsRequest) -> List[NewsItem]:
+        items = self._items(_cnbc_page(page), request.now, category=f"cnbc_{page}")
+        _note_reach(request, "ycnbc", items)
+        return items
 
     def _quote_news(self, symbol: str, now: datetime) -> List[NewsItem]:
         _news_cls, stocks_cls = _import_ycnbc()
@@ -564,9 +613,8 @@ def _cnbc_publication_fields(text: str, now: datetime) -> Dict[str, Any]:
     """Read texts such as "28 Min Ago", "Dec 21, 2026 4:05 PM" and "December 21, 2026". Clock times are New York's."""
     from dateparser.date import DateDataParser
 
-    new_york = ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
     settings = {
-        "RELATIVE_BASE": now.astimezone(new_york).replace(tzinfo=None),
+        "RELATIVE_BASE": now.astimezone(_NEW_YORK).replace(tzinfo=None),
         "TIMEZONE": FINVIZ_CALENDAR_TIMEZONE,
         "RETURN_AS_TIMEZONE_AWARE": True,
         "RETURN_TIME_AS_PERIOD": True,
@@ -595,6 +643,14 @@ def _finviz_publication_fields(value: Any) -> Dict[str, Any]:
     }
 
 
+def _note_reach(request: NewsRequest, page: str, items: List[NewsItem]) -> None:
+    """Note since when a page knows the headlines. Finviz and CNBC show only their newest ones."""
+    since = min((moment for item in items if (moment := _published_by(item))), default=None)
+    if since is not None:
+        # Of several pages under one name, the one that reaches back least counts.
+        request.headlines_since[page] = max(since, request.headlines_since.get(page, since))
+
+
 class FinvizNewsSource:
     """Headlines, company pages, US releases and prices of Finviz."""
 
@@ -605,12 +661,12 @@ class FinvizNewsSource:
 
     def steps(self, request: NewsRequest) -> Iterator[Step]:
         context = request.context
-        yield "general_news", self._market_news
+        yield "general_news", lambda: self._market_news(request)
         if context is not None and context.tickers:
-            yield "related_news", lambda: self._company_news(context)
+            yield "related_news", lambda: self._company_news(context, request)
         if context is not None and context.finviz_row:
             yield "market_context", lambda: self._market_row(context, request.now)
-        yield "upcoming_events", self._releases
+        yield "upcoming_events", lambda: self._releases(request)
 
     def _item(self, row: Dict[str, Any], **fields: Any) -> NewsItem:
         return NewsItem(
@@ -622,11 +678,13 @@ class FinvizNewsSource:
             **fields,
         )
 
-    def _market_news(self) -> List[NewsItem]:
+    def _market_news(self, request: NewsRequest) -> List[NewsItem]:
         rows = _rows_of(get_general_news(news_type="news", limit=_FINVIZ_ROWS, page=1), "items")
-        return [self._item(row, category="market_news") for row in rows]
+        items = [self._item(row, category="market_news") for row in rows]
+        _note_reach(request, "finviz", items)
+        return items
 
-    def _company_news(self, context: InstrumentContext) -> List[NewsItem]:
+    def _company_news(self, context: InstrumentContext, request: NewsRequest) -> List[NewsItem]:
         """Read the company's page. Its headlines count as related, those that name the company more than others."""
         for ticker in context.tickers:
             answer = get_stock_news(ticker, limit=_FINVIZ_ROWS, page=1)
@@ -645,6 +703,7 @@ class FinvizNewsSource:
             if evidence:
                 item.metadata["evidence"] = evidence
             items.append(item)
+        _note_reach(request, f"finviz {ticker}", items)
         return items
 
     def _market_row(self, context: InstrumentContext, now: datetime) -> List[NewsItem]:
@@ -684,8 +743,10 @@ class FinvizNewsSource:
             )
         ]
 
-    def _releases(self) -> List[NewsItem]:
-        return [self._release(row) for row in _rows_of(get_economic_calendar(), "items")]
+    def _releases(self, request: NewsRequest) -> List[NewsItem]:
+        first, last = request.release_days()
+        answer = get_economic_calendar(date_from=first.isoformat(), date_to=last.isoformat())
+        return [self._release(row) for row in _rows_of(answer, "items")]
 
     def _release(self, row: Dict[str, Any]) -> NewsItem:
         ticker = _safe_text(row.get("ticker"))
@@ -739,36 +800,28 @@ class MT5NewsSource:
     def unavailable_reason(self) -> Optional[str]:
         if self._available is None:
             with suppress(Exception):
-                self._available = bool(get_mt5_news(news_db_path=self.db_path, limit=1).get("success"))
+                self._available = bool(get_mt5_news(self.db_path).get("success"))
         return None if self._available else "its news could not be read"
 
     def steps(self, request: NewsRequest) -> Iterator[Step]:
-        yield "general_news", lambda: self._headlines(request.now)
+        yield "general_news", lambda: self._headlines(request)
 
-    def _headlines(self, now: datetime) -> List[NewsItem]:
-        items = []
-        for row in _rows_of(get_mt5_news(news_db_path=self.db_path, limit=_FINVIZ_ROWS), "news"):
-            published_at = parse_iso_utc(row.get("published_at"))
-            metadata: Dict[str, Any] = {"flags": row.get("flags")}
-            if published_at > now:
-                metadata |= {
-                    "timestamp_anomaly": "future_headline_timestamp",
-                    "original_published_at": published_at.isoformat(),
-                    "timestamp_adjustment": "clamped_to_observation_time",
-                    "relative_time": "just now (source timestamp was ahead)",
-                }
-                published_at = now
-            items.append(
-                NewsItem(
-                    title=_safe_text(row.get("subject")),
-                    provider=self.name,
-                    source=_safe_text(row.get("source") or row.get("category")) or "MT5",
-                    published_at=published_at,
-                    category=_safe_text(row.get("category")) or None,
-                    metadata=metadata,
-                )
+    def _headlines(self, request: NewsRequest) -> List[NewsItem]:
+        since = request.start or request.last_moment - _MT5_DAYS
+        answer = get_mt5_news(self.db_path, since=since)
+        rows = _rows_of(answer, "news")
+        if answer.get("oldest"):
+            request.headlines_since["mt5"] = answer["oldest"]
+        return [
+            NewsItem(
+                title=_safe_text(row["subject"]),
+                provider=self.name,
+                source=_safe_text(row["source"]) or "MT5",
+                published_at=row["published_at"],
+                metadata={"flags": row["flags"]} if row.get("flags") else {},
             )
-        return items
+            for row in rows
+        ]
 
 
 class NewsAggregator:
@@ -819,11 +872,15 @@ class NewsAggregator:
         symbol: Optional[str] = None,
         source: Optional[str] = None,
         *,
+        now: Optional[datetime] = None,
+        start: Optional[datetime] = None,
+        end: Optional[datetime] = None,
         candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
     ) -> Dict[str, Any]:
         symbol_norm = _normalize_symbol(symbol)
         context = _classify_instrument(symbol_norm) if symbol_norm else None
-        request = NewsRequest(now=datetime.now(timezone.utc), context=context)
+        now = now or datetime.now(timezone.utc).replace(microsecond=0)
+        request = NewsRequest(now=now, context=context, start=start, end=end)
         selected = {name: src for name, src in self._sources.items() if src.unavailable_reason() is None}
         pin = str(source or "auto").strip().lower()
         if pin not in {"auto", "all", ""}:
@@ -872,6 +929,8 @@ class NewsAggregator:
                 "provider_failures": failures,
             }
 
+        for item in items:
+            item.metadata |= future_marks(item.published_at, request.now)
         if candidate_filter is not None:
             items = list(filter(candidate_filter, items))
         buckets, related_candidates = _sort_into_buckets(items, context, request.now)
@@ -904,6 +963,9 @@ class NewsAggregator:
             },
             **{key: [item.to_dict() for item in rows] for key, rows in buckets.items()},
         }
+        if start or end:
+            since = request.headlines_since.items()
+            payload["headlines_since"] = {page: format_datetime_utc(moment) for page, moment in since}
         if context is not None:
             payload["related_candidates"] = related_candidates
         if failures:
@@ -947,8 +1009,7 @@ def _sort_into_buckets(
 
     Also return how many headlines were related, because only the best of them are kept.
     """
-    events = {item.dedupe_key(): item for item in items if item.kind == "economic_event"}
-    upcoming, recent = _split_calendar_events(events.values(), context, now)
+    upcoming, recent = _split_calendar_events(items, context, now)
     prices = [item for item in items if item.kind == "market_snapshot"]
     headlines = _rate_and_merge(
         [item for item in items if item.kind not in {"economic_event", "market_snapshot"}], context
@@ -989,9 +1050,15 @@ def fetch_unified_news(
     symbol: Optional[str] = None,
     source: Optional[str] = None,
     *,
+    now: Optional[datetime] = None,
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
     candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
 ) -> Dict[str, Any]:
-    """Fetch general news and, when requested, instrument-related news."""
+    """Fetch general news and, when requested, instrument-related news.
 
-    aggregator = get_news_aggregator()
-    return aggregator.fetch_news(symbol=symbol, source=source, candidate_filter=candidate_filter)
+    With ``start`` and ``end`` the providers are asked for that time. ``candidate_filter`` then decides about each row.
+    """
+    return get_news_aggregator().fetch_news(
+        symbol, source, now=now, start=start, end=end, candidate_filter=candidate_filter
+    )

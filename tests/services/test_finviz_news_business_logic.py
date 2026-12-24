@@ -145,7 +145,6 @@ def test_finviz_news_marks_unresolved_aware_future_time() -> None:
     )
 
     assert item["timestamp_quality"] == "future_provider_time"
-    assert item["timestamp_anomaly"] is True
     assert item["relative_time"] == "in 26 hours"
 
 

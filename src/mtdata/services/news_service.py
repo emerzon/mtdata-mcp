@@ -4,14 +4,12 @@ import logging
 import mmap
 import re
 import struct
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from mtdata.shared.runtime_metadata import build_runtime_timezone_meta
-
 from ..utils.mt5 import _mt5_epoch_to_utc, mt5
-from ..utils.time import _resolve_client_tz, _use_client_tz, format_relative_time
 from .news_text import normalize_news_text
 
 logger = logging.getLogger(__name__)
@@ -21,52 +19,14 @@ logger = logging.getLogger(__name__)
 _RECORD_START = re.compile(rb"\x00{12}(?=.[\x00-\x07]\x00\x00\x03\x00)", re.DOTALL)
 
 
-def _finalize_news_payload(payload: Dict[str, Any], use_client_tz: bool) -> Dict[str, Any]:
-    timezone_meta_input: Dict[str, Any] = dict(payload)
-    if not use_client_tz:
-        timezone_meta_input["timezone"] = "UTC"
-        payload["timezone"] = "UTC"
-    payload["meta"] = {
-        "runtime": {
-            "timezone": build_runtime_timezone_meta(
-                timezone_meta_input,
-                include_local=False,
-                include_now=False,
-            )
-        }
-    }
-    return payload
-
-
+@dataclass(frozen=True)
 class MT5NewsRecord:
-    """Represents a single MT5 news item."""
-    
-    def __init__(
-        self,
-        timestamp: datetime,
-        subject: str,
-        category: str,
-        source: str,
-        flags: int = 0,
-        priority: int = 0
-    ):
-        self.timestamp = timestamp
-        self.subject = subject
-        self.category = category
-        self.source = source
-        self.flags = flags
-        self.priority = priority
-    
-    def to_dict(self, now: Optional[datetime] = None) -> Dict[str, Any]:
-        return {
-            "published_at": self.timestamp.astimezone(timezone.utc).isoformat(),
-            "relative_time": format_relative_time(self.timestamp, now=now),
-            "subject": self.subject,
-            "category": self.category,
-            "source": self.source,
-            "flags": self.flags,
-            "priority": self.priority
-        }
+    """A headline of the terminal."""
+
+    timestamp: datetime
+    subject: str
+    source: str
+    flags: int = 0
 
 
 class MT5NewsParser:
@@ -259,13 +219,7 @@ class MT5NewsParser:
         if metadata_length >= 4 and metadata_start + 4 <= len(data):
             flags = struct.unpack('<I', data[metadata_start:metadata_start + 4])[0]
 
-        return MT5NewsRecord(
-            timestamp=timestamp,
-            subject=subject,
-            category=source,
-            source=source,
-            flags=flags,
-        )
+        return MT5NewsRecord(timestamp=timestamp, subject=subject, source=source, flags=flags)
 
     def _parse_timestamp_for_record(self, data: bytes, inline_offset: int) -> Optional[datetime]:
         """Read the compact index record paired with an inline headline record."""
@@ -287,20 +241,6 @@ class MT5NewsParser:
 
         timestamp_utc = _mt5_epoch_to_utc(float(timestamp_raw))
         return datetime.fromtimestamp(timestamp_utc, tz=timezone.utc)
-
-
-def _parse_news_filter_datetime(value: str, client_tz: Any = None) -> datetime:
-    """Interpret ISO filter inputs in the same display timezone used for output."""
-    dt = datetime.fromisoformat(value)
-    if dt.tzinfo is not None:
-        return dt.astimezone(timezone.utc)
-    if client_tz is not None:
-        try:
-            aware = dt.replace(tzinfo=client_tz)
-            return aware.astimezone(timezone.utc)
-        except Exception:
-            pass
-    return dt.replace(tzinfo=timezone.utc)
 
 
 def _rank_news_candidates(candidates: List[Path]) -> Optional[str]:
@@ -382,146 +322,31 @@ def _terminal_roots_from_origin(roaming_path: Path) -> List[Path]:
     return roots
 
 
-def get_mt5_news(
-    news_db_path: Optional[str] = None,
-    limit: int = 100,
-    from_date: Optional[str] = None,
-    to_date: Optional[str] = None,
-    category: Optional[str] = None,
-    search_term: Optional[str] = None
-) -> Dict[str, Any]:
+def get_mt5_news(news_db_path: Optional[str] = None, *, since: Optional[datetime] = None) -> Dict[str, Any]:
+    """Read the headlines that the terminal has stored, newest first, back to ``since`` if given.
+
+    ``oldest`` in the answer is the time of the first headline in the whole file.
     """
-    Fetch news from MT5's local news database.
-    
-    Parameters
-    ----------
-    news_db_path : str, optional
-        Full path to news.dat file. If not provided, will attempt to auto-detect
-        from MT5 installation directories.
-    limit : int
-        Maximum number of news items to return (default 100)
-    from_date : str, optional
-        Filter news from this date (ISO format: YYYY-MM-DD)
-    to_date : str, optional
-        Filter news up to this date (ISO format: YYYY-MM-DD)
-    category : str, optional
-        Filter by news category (e.g., "FXStreet", "DailyFX")
-    search_term : str, optional
-        Filter news items containing this term in the subject
-        
-    Returns
-    -------
-    dict
-        Dictionary containing news items and metadata
-    """
+    path = news_db_path or _auto_detect_news_path()
+    if not path:
+        return {"success": False, "error": "No news.dat was found in the data folders of MetaTrader 5."}
     try:
-        try:
-            safe_limit = int(limit)
-        except Exception:
-            safe_limit = 100
-        safe_limit = max(1, min(500, safe_limit))
-
-        # Auto-detect path if not provided
-        if not news_db_path:
-            news_db_path = _auto_detect_news_path()
-            if not news_db_path:
-                return {
-                    "error": "Could not auto-detect MT5 news database path. Please provide news_db_path explicitly.",
-                    "hint": "Look for 'news.dat' in your MT5 data folder under bases/<broker>/news/"
-                }
-        
-        # Parse the database
-        parser = MT5NewsParser(news_db_path)
-        records = parser.parse()
-        use_client_tz = _use_client_tz()
-        client_tz = _resolve_client_tz() if use_client_tz else None
-        
-        try:
-            from_dt = _parse_news_filter_datetime(from_date, client_tz) if from_date else None
-            to_dt = _parse_news_filter_datetime(to_date, client_tz) if to_date else None
-        except ValueError as e:
-            return {
-                "error": f"Invalid news date filter: {e}",
-                "hint": "Use ISO dates such as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS",
-            }
-
-        if from_dt and to_dt and from_dt > to_dt:
-            all_categories = list(set(r.category for r in records if r.category))
-            all_sources = list(set(r.source for r in records if r.source))
-            payload = {
-                "success": False,
-                "error": "from_date must be before or equal to to_date",
-                "error_code": "invalid_date_range",
-                "retryable": False,
-                "remediation": (
-                    "Set from_date to a timestamp earlier than or equal to to_date."
-                ),
-                "count": 0,
-                "total_records": len(records),
-                "database_path": str(news_db_path),
-                "header_info": parser.header_info,
-                "parse_health": parser.parse_health,
-                "available_categories": all_categories[:20],
-                "available_sources": all_sources[:20],
-                "news": [],
-            }
-            return _finalize_news_payload(payload, use_client_tz)
-
-        # Apply filters
-        filtered = records
-
-        if from_dt:
-            filtered = [r for r in filtered if r.timestamp >= from_dt]
-
-        if to_dt:
-            filtered = [r for r in filtered if r.timestamp <= to_dt]
-        
-        if category:
-            cat_lower = category.lower()
-            filtered = [r for r in filtered if cat_lower in r.category.lower()]
-        
-        if search_term:
-            term_lower = search_term.lower()
-            filtered = [r for r in filtered if term_lower in r.subject.lower()]
-        
-        # Sort by timestamp (newest first) and apply limit
-        filtered.sort(key=lambda x: x.timestamp, reverse=True)
-        filtered = filtered[:safe_limit]
-        
-        # Build response
-        now_utc = datetime.now(timezone.utc)
-        news_list = [r.to_dict(now=now_utc) for r in filtered]
-        
-        # Get unique categories for reference
-        all_categories = list(set(r.category for r in records if r.category))
-        all_sources = list(set(r.source for r in records if r.source))
-
-        payload = {
-            "success": True,
-            "count": len(news_list),
-            "limit": safe_limit,
-            "total_records": len(records),
-            "database_path": str(news_db_path),
-            "header_info": parser.header_info,
-            "parse_health": parser.parse_health,
-            "available_categories": all_categories[:20],
-            "available_sources": all_sources[:20],
-            "news": news_list
-        }
-        return _finalize_news_payload(payload, use_client_tz)
-        
-    except FileNotFoundError as e:
-        logger.error(f"News database not found: {e}")
-        return {
-            "error": str(e),
-            "hint": "Verify the path to news.dat or let the tool auto-detect from MT5 directories"
-        }
-    except Exception as e:
-        logger.exception(f"Error parsing MT5 news database: {e}")
-        return {
-            "error": f"Failed to parse news database: {str(e)}",
-            "hint": "The news.dat file format may have changed or the file may be corrupted"
-        }
+        parser = MT5NewsParser(path)
+        records = sorted(parser.parse(), key=lambda record: record.timestamp, reverse=True)
+    except Exception as exc:
+        logger.warning("Reading %s failed", path, exc_info=not isinstance(exc, (OSError, ValueError)))
+        return {"success": False, "error": f"The news of MT5 could not be read: {exc}"}
+    return {
+        "success": True,
+        "database_path": str(path),
+        "parse_health": parser.parse_health,
+        "oldest": records[-1].timestamp if records else None,
+        "news": [
+            {"published_at": record.timestamp, "subject": record.subject, "source": record.source, "flags": record.flags}
+            for record in records
+            if since is None or record.timestamp >= since
+        ],
+    }
 
 
 def _auto_detect_news_path() -> Optional[str]:

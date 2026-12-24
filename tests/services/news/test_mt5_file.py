@@ -23,10 +23,17 @@ def test_headlines_come_with_their_source_and_time_newest_first(path):
     write(path, [record(stamp(90), "Gold steady"), record(stamp(5), "Fed holds rates", "FXStreet")])
     result = get_mt5_news(str(path))
     assert [(row["subject"], row["source"], row["published_at"]) for row in result["news"]] == [
-        ("Fed holds rates", "FXStreet", "2026-12-02T11:55:00+00:00"),
-        ("Gold steady", "Wire", "2026-12-02T10:30:00+00:00"),
+        ("Fed holds rates", "FXStreet", NOON - timedelta(minutes=5)),
+        ("Gold steady", "Wire", NOON - timedelta(minutes=90)),
     ]
     assert result["parse_health"]["status"] == "ok"
+
+
+def test_only_headlines_since_a_time_are_given_with_the_time_of_the_oldest(path):
+    write(path, [record(stamp(minutes), f"Story of {minutes}") for minutes in (5, 60, 90)])
+    result = get_mt5_news(str(path), since=NOON - timedelta(minutes=60))
+    assert [row["subject"] for row in result["news"]] == ["Story of 5", "Story of 60"]
+    assert result["oldest"] == NOON - timedelta(minutes=90)
 
 
 @pytest.mark.parametrize("subject", ["Euro steady", "E" * 128])

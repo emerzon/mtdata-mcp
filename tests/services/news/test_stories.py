@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from mtdata.services import unified_news as service
-from tests.services.news._feed import ago, headline, titles
+from tests.services.news._feed import ago, headline, mt5_headline, titles
 
 # Written and labelled by two people. In the first pairs both titles tell the same event.
 SAME = [
@@ -59,7 +59,7 @@ def test_one_story_takes_one_row_with_the_first_report_and_names_the_others(feed
         headline(title, 58, source="bloomberg.com"),
         headline("Euro slips after decision", 3),
     ]
-    feed.mt5 = [{"subject": title, "source": "Dow Jones", "category": "Dow Jones", "published_at": ago(50).isoformat()}]
+    feed.mt5 = [mt5_headline(title, 50)]
     for symbol, bucket in ((None, "general_news"), ("EURUSD", "related_news"), ("BTCUSD", "impact_news")):
         answer = feed.news(symbol)
         (row,) = [row for key in answer["row_keys"] for row in answer[key] if "ECB" in row["title"]]
