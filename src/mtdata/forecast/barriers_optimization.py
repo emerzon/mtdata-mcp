@@ -64,6 +64,11 @@ _IN_UNITS = ["ev", "ev_from_timeouts", "ev_per_bar", "ev_cond", "ev_se"]
 _SHOWN = ["ev", "prob_tp_first", "prob_sl_first", "prob_no_hit"]
 
 
+def _only(row: pd.Series) -> pd.DataFrame:
+    """A table with this pair alone, ready to be scored again."""
+    return pd.DataFrame([row[_LEVELS]]).astype(float)
+
+
 @dataclass(frozen=True)
 class _Search:
     """What stays the same while pairs are scored."""
@@ -148,7 +153,7 @@ class _Search:
             ["rank_value", "tp", "sl"], ascending=[False, True, True], ignore_index=True,
         )
 
-    def verdict(self, row: Any, model: BarrierModel) -> Verdict:
+    def verdict(self, row: pd.Series, model: BarrierModel) -> Verdict:
         if self.objective in ROBUST_OBJECTIVES and row["ev"] > 0 >= row[self.objective]:
             return Verdict(False, "avoid", (
                 f"Its {self.objective} is {row[self.objective]:.2g}, so the gain does not survive the stressed cases."
@@ -158,6 +163,11 @@ class _Search:
             prob_open=row["prob_no_hit"], trend_basis=model.inputs.trend_basis, t_value=model.past_trend.t_value,
             unit=self.geometry.mode, missing_costs=self.geometry.costs.missing,
         )
+
+    def choice(self, ranked: pd.DataFrame, model: BarrierModel) -> Tuple[int, List[int]]:
+        """Row of the best pair that deserves a look, or else of the least bad one, and all rows that deserve one."""
+        viable = [i for i, (_, row) in enumerate(ranked.iterrows()) if self.verdict(row, model).viable]
+        return viable[0] if viable else 0, viable
 
 
 def _row(row: pd.Series) -> Dict[str, Any]:
@@ -306,7 +316,7 @@ def _walk_forward(search: _Search, method: str, history: BarHistory, bars: pd.Da
         except (ValueError, RuntimeError):
             continue
         if len(ranked):
-            best = ranked.iloc[0]
+            best = ranked.iloc[search.choice(ranked, model)[0]]
             folds.append({
                 "entry_index": seen, "tp": best["tp"], "sl": best["sl"], "expected_ev": best["ev"],
                 **_observed_result(search, bars, seen, best),
@@ -322,11 +332,10 @@ def _checks(search: _Search, model: BarrierModel, best: pd.Series, market: Marke
     """What the chosen pair depends on: the trend, its own levels, and the past."""
     settings, report = search.settings, {}
     if settings.enable_drift_stress:
-        pair = pd.DataFrame([best[_LEVELS]]).astype(float)
         report["drift_stress"] = [
             {
                 "multiplier": factor, "trend_pct_per_bar": 100 * factor * model.price_drift,
-                **search.score([model.with_trend(factor * model.price_drift)], pair)[_SHOWN].iloc[0].to_dict(),
+                **search.score([model.with_trend(factor * model.price_drift)], _only(best))[_SHOWN].iloc[0].to_dict(),
             }
             for factor in sorted(set(settings.drift_stress_multipliers))
         ]
@@ -572,21 +581,18 @@ def forecast_barrier_optimize(  # noqa: C901
                 scored = pd.concat([scored, score(finer)], ignore_index=True)
                 ranked = search.ranked(scored)
 
-        verdicts = [search.verdict(row, model) for _, row in ranked.iterrows()]
-        viable = [i for i, verdict in enumerate(verdicts) if verdict.viable]
+        chosen_row, viable = search.choice(ranked, model)
         limits = {name: value for name, (_, _, value) in search.limits().items()}
         found, best, checks = {}, None, {}
         if len(ranked):
-            # The best pair that deserves a look, or else the least bad one with the reason against it.
-            chosen_row = viable[0] if viable else 0
-            best, verdict = ranked.iloc[chosen_row], verdicts[chosen_row]
+            best = ranked.iloc[chosen_row]
+            verdict = search.verdict(best, model)
             status = "ok" if verdict.viable else "non_viable"
             recommendation, explanation = verdict.recommendation, verdict.reason
             found["best"] = {"viable": verdict.viable, **_row(best), "ev_without_trend": -search.cost}
             if ensemble:
-                pair = pd.DataFrame([best[_LEVELS]]).astype(float)
                 found["best"]["member_metrics"] = {
-                    name: search.score([member], pair)[_SHOWN].iloc[0].to_dict() for name, member in models.items()
+                    name: search.score([member], _only(best))[_SHOWN].iloc[0].to_dict() for name, member in models.items()
                 }
             else:
                 checks = _checks(search, model, best, market)

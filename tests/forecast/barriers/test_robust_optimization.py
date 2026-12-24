@@ -169,6 +169,17 @@ class TestPastBars:
         assert report["folds"][0]["realized_outcome"] == "timeout"
         assert report["folds"][0]["realized_ev"] == pytest.approx(100 * np.expm1(6 * 0.002))
 
+    def test_the_pairs_are_chosen_like_the_one_in_the_answer(self, market):
+        """The check traded the first pair of the ranking, also if the search would have passed it over."""
+        frame = walk(1500, seed=1, growth=4e-4, candles=True)
+        last = float(frame.close.iloc[-1])
+        market(frame, bid=last, ask=last)
+        result = _search(as_of=None, objective="prob_tp_first", params={
+            **self.CHECK, "spread_bps": 8, "min_barrier_multiplier": 0, "tp_steps": 5,
+        })
+        assert result["ranked_candidates"][0]["ev"] < 0 < result["best"]["ev"]
+        assert all(fold["expected_ev"] > 0 for fold in result["checks"]["walk_forward_oos"]["folds"])
+
     def test_bars_without_candles_are_checked_at_closes(self, market):
         assert self._report(market, walk())["folds"][0]["path_basis"] == "historical_close_only"
 
