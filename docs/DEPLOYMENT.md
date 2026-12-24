@@ -190,7 +190,7 @@ protocol endpoint.
 
 - The servers log to stdout/stderr; capture it via the scheduler action, NSSM (`AppStdout`/`AppStderr`), or a redirect wrapper (`mtdata-sse *> logs\mtdata-sse.log`).
 - Control MCP verbosity with `FASTMCP_LOG_LEVEL` (e.g. `DEBUG`, `INFO`).
-- Background training/task state persists under `~/.mtdata/` (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)) and survives restarts.
+- Stored forecast models and the list of trainings are under `~/.mtdata/` (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)) and survive a restart. A training that is still running ends with its server, so start it again afterwards.
 
 ---
 

@@ -343,7 +343,8 @@ mtdata-cli forecast_models_list
 ```
 
 You can also do the first two steps at once: `forecast_generate --model-cache reuse` stores the model
-that it trains. `model_info` in the answer names the stored model that was used or made.
+that it trains. When a forecast comes from a stored model, `model_info` in its answer names the model
+and says until when it was trained.
 
 ### How long is a model good for?
 
@@ -351,8 +352,8 @@ A forecast has to start from the latest price, and most models only know the pri
 from. They are good until the next bar closes. After that, `forecast_generate` trains a new one.
 
 The models of `mlf_rf`, `mlf_lightgbm` and `mlforecast` can go on with newer bars, for up to a day of
-bars, or a week of daily ones. `model_staleness_bars` in the answer counts the bars that came after the
-training, and `usable_until` in `forecast_models_list` says when it is over.
+bars, or a week of daily ones. With `--detail standard`, `model_staleness_bars` in the answer counts the
+bars that came after the training. `usable_until` in `forecast_models_list` says when it is over.
 
 ### In the background
 

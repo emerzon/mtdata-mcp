@@ -78,8 +78,8 @@ For `analog` forecasts, `best_matches` names the most similar past stretches; se
 | `--method` | `ensemble` | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
 | `--params` | — | Method-specific parameters (JSON or `key=value`) |
 | `--model-cache` | `use_existing` | What to do with [stored models](../FORECAST.md#background-training--model-store): `use_existing` takes a fitting one, or trains a model for this forecast only. `reuse` also stores that model for later. `ephemeral` ignores the store, and `require_existing` never trains |
-| `--model-id` | — | Reuse a compatible stored model artifact instead of training a new one |
-| `--async-mode` | `false` | Submit trainable methods to a persistent task runtime and return a task ID |
+| `--model-id` | — | Use exactly this stored model, with the lookback that it was trained with. If it does not fit the other settings, the answer names the differences |
+| `--async-mode` | `false` | Train the model [in the background](../FORECAST.md#in-the-background) and answer at once with a `task_id`. Not for single commands, because the training ends with its program |
 
 Method parameters are validated against the selected method before history is
 fetched. Misspelled or unsupported keys return `unknown_parameter` with
