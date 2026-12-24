@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from ..shared.symbol_catalog import (
@@ -5,6 +6,7 @@ from ..shared.symbol_catalog import (
     _symbol_search_sort_key,
     match_symbol_infos,
 )
+from ..shared.symbols import normalize_equity_provider_symbol
 from .market_metadata import build_tick_freshness_context
 from .quote import (
     enforce_quote_execution_readiness,
@@ -91,23 +93,24 @@ def find_live_extended_session_symbols(
     except Exception:
         return []
 
-    requested_upper = requested.upper()
+    def _ticker(name: str) -> str:
+        """Return the bare ticker, for example TSLA for TSLA.NAS-24."""
+        return normalize_equity_provider_symbol(re.sub(r"[._-]24(?:[/_]?[57]|HR?)?$", "", name.upper()))
+
     now_epoch = broker_now_epoch()
     matches: list[dict[str, str]] = []
     for info in symbol_infos:
         name = str(getattr(info, "name", "") or "").strip()
         if not name or name.casefold() == requested.casefold():
             continue
-        name_upper = name.upper()
         descriptor = " ".join(
             str(getattr(info, field, "") or "").upper()
             for field in ("name", "description", "path")
         )
-        is_related = name_upper.startswith(requested_upper)
         is_extended = any(
             marker in descriptor for marker in ("-24", "24HR", "24/5", "24H")
         )
-        if not is_related or not is_extended:
+        if not is_extended or _ticker(name) != _ticker(requested):
             continue
         try:
             with _symbol_ready_guard(name, info, gateway=gateway) as (error, _info):
