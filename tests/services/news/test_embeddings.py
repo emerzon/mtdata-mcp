@@ -76,6 +76,14 @@ def test_a_row_that_only_stands_on_the_companys_page_stays_behind_those_that_nam
     assert titles(feed.news("AAPL.NAS", limit=1), "related_news") == ["Apple shares fall"]
 
 
+def test_a_headline_that_the_model_dislikes_stays_in_one_bucket(feed, model):
+    feed.companies["AAPL"] = [headline("Chip makers shine", 1), headline("Apple shares fall", 60)]
+    model.likes["Chip"] = -1.0
+    answer = feed.news("AAPL.NAS")
+    assert titles(answer, "related_news") == ["Chip makers shine", "Apple shares fall"]
+    assert "general_news" not in answer
+
+
 def test_a_vector_that_is_no_number_gives_no_score(feed, model):
     feed.general = [headline("Nasdaq futures edge lower", 10), headline("Nasdaq rallies on chip results", 60)]
     model.likes["rallies"] = float("nan")

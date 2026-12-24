@@ -946,10 +946,10 @@ def _sort_into_buckets(
     headlines = _rate_and_merge([item for item in items if item.kind not in _UNRATED_KINDS], context)
     headlines.sort(key=lambda item: _points(item, now), reverse=True)
     related = [item for item in headlines if item.relevance_score > 0]
+    others = [item for item in headlines if item.relevance_score <= 0]
     related.sort(key=_is_only_listed)  # behind those that name the instrument
     if context is not None and _apply_embedding_rerank(related, context):
         related.sort(key=lambda item: (_is_only_listed(item), -_points(item, now)))
-    others = [item for item in headlines if item.relevance_score <= 0]
     shocks = [item for item in others if context is not None and item.importance_score == SHOCK][:_IMPACT_ROWS]
     general = [item for item in others if item not in shocks]
     buckets = {
