@@ -35,7 +35,7 @@ _STORE_ERRORS = (sqlite3.Error, OSError)
 _DECISIVE_FIELDS = (
     "error", "error_code", "ambiguous", "retcode_name", "execution_status", "order_status", "requested_volume",
     "filled_volume", "remaining_volume", "price", "ticket", "position_ticket", "order", "deal", "protection_status",
-    "order_sent", "warnings",
+    "order_sent",
 )
 
 
@@ -53,7 +53,7 @@ def run_once_per_key(
     The key is reserved before anything is sent. It keeps the answer if the broker accepted the request, or may have,
     and is free again after a clear refusal. Whatever goes wrong after the send, a retry is not sent.
     """
-    key = _Key(request, store or DEFAULT_STORE, gateway)
+    key = _Key(request, DEFAULT_STORE if store is None else store, gateway)
     with watch_sent_requests() as sent:
         answer = key.reserve()
         if answer is None:
@@ -148,12 +148,16 @@ class _Key:
                 "error_code": "idempotency_request_in_progress",
                 "remediation": "Use a new idempotency_key only if the first request was not carried out.",
             }
+        again = {name: first[name] for name in _DECISIVE_FIELDS if first.get(name) is not None}
+        # That a trade went out without guardrails is no news about this call, which sent nothing.
+        if warnings := [row for row in first.get("warnings") or () if "guardrails_not_configured" not in str(row)]:
+            again["warnings"] = warnings
         return {
             "success": infer_result_success(first),
             "duplicate": True,
             "sent_by_this_call": False,
             "message": f"Not sent again. {story}",
-            **{name: first[name] for name in _DECISIVE_FIELDS if first.get(name) is not None},
+            **again,
             "original_outcome": copy.deepcopy(first),
         }
 

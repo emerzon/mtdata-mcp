@@ -5,9 +5,10 @@ import sqlite3
 import pytest
 
 from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
+from mtdata.core.trading.requests import TradeModifyRequest
 from mtdata.core.trading.use_cases import keys
 from tests.core._terminal import text_answer
-from tests.trading._broker import BUY, close, modify, place, preview
+from tests.trading._broker import BUY, close, codes, modify, place, preview
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
 ORDER = {**LEVELS, "idempotency_key": "k"}
@@ -43,6 +44,15 @@ def test_the_repeated_answer_says_what_the_first_order_did(broker):
         assert again[field] == first[field], field
     text = text_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, **ORDER)
     assert "sent_by_this_call: false" in text and text.count("execution_status: complete") == 1
+    assert "guardrails_not_configured" in codes(first) and "warnings" not in again
+
+
+def test_a_store_of_its_own_is_used_even_while_it_is_empty(tmp_path):
+    """An empty store counts as false, so the requests went to the shared one."""
+    own, request = SQLiteIdempotencyStore(tmp_path / "own.sqlite3"), TradeModifyRequest(ticket=1, dry_run=False, idempotency_key="k")
+    for _ in range(2):
+        answer = keys.run_once_per_key(request, lambda: {"success": True}, operation="trade_modify", store=own)
+    assert answer["duplicate"] is True and len(own) == 1 and keys.DEFAULT_STORE.check("k") is None
 
 
 def test_a_repeated_request_with_an_unknown_outcome_keeps_the_warning(broker):
