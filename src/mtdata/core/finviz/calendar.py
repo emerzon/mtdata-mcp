@@ -654,7 +654,8 @@ def _normalize_finviz_earnings_amounts(item: Any) -> Any:
     for field in ("market_cap", "sales_estimate", "sales_actual"):
         if field in normalized:
             numeric = to_float_or_none(normalized[field])
-            normalized[field] = to_float_or_none(numeric * 1_000_000) if numeric is not None else None
+            # Without rounding, 2.01 times a million is 2009999.9999999998.
+            normalized[field] = to_float_or_none(round(numeric * 1_000_000, 2)) if numeric is not None else None
     for field in ("eps_estimate", "eps_actual"):
         if field in normalized:
             normalized[field] = to_float_or_none(normalized[field])

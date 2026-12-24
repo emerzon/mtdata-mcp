@@ -7,7 +7,7 @@ from mtdata.services.finviz import get_general_news, get_insider_activity
 from tests.services.finviz._site import performance_page
 
 asset_performance = performance_tool.__wrapped__
-AUDUSD = {"ticker": "AUDUSD", "label": "AUD/USD", "last": 0.68729, "perfDayPct": -0.76, "perfWeekPct": 0.18, "perfHalfYearPct": -5.1}
+AUDUSD = {"ticker": "AUDUSD", "label": "AUD/USD", "last": 0.68729, "perfDayPct": -0.76, "perfWeekPct": 0.18, "perfMtdPct": -2.24, "perfHalfYearPct": -5.1}
 YIELD = {"ticker": "10Y", "label": "10 Year Yield", "group": "RATES", "last": 4.941, "perf5minPct": 0.1, "perfDayPct": 1.48, "perfWeekPct": -0.16, "perfYearPct": 20.83}
 AUD = {"ticker": "6A", "label": "AUD", "group": "CURRENCIES", "last": 0.6867, "perf5minPct": 0, "perfDayPct": -0.77, "perfWeekPct": -1.32, "perfYearPct": 5.48}
 
@@ -17,6 +17,8 @@ def test_forex_shows_price_and_changes_in_percent(site):
     (row,) = asset_performance(universe="forex")["items"]
     assert row["symbol"] == "AUDUSD"
     assert (row["price"], row["perf_day_pct"], row["perf_week_pct"], row["perf_half_year_pct"]) == (0.68729, -0.76, 0.18, -5.1)
+    (row,) = asset_performance(universe="forex", detail="full")["items"]
+    assert row["perf_mtd_pct"] == -2.24
 
 
 def test_futures_have_prices_and_all_periods(site):

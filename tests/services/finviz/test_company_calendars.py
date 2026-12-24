@@ -160,6 +160,12 @@ def test_numbers_that_are_none_do_not_spoil_the_answer(site):
     assert "eps_surprise_direction_conflict" not in row
 
 
+def test_amounts_and_directions_are_exact(site):
+    _result, row = earnings_row(site, salesestimate=2.01, salesactual="1,234.5", epssurprise=1e-8, epsreportedsurprise=-1e-8)
+    assert (row["sales_estimate"], row["sales_actual"]) == (2_010_000, 1_234_500_000)
+    assert row["eps_surprise_direction_conflict"] is True
+
+
 def test_dividends_have_their_day_amounts_and_yield(site):
     row = {"symbol": "ADP", "company": "Automatic Data", "ordinary": 1.7, "special": 0.1, "yield": 2.878, "exdate": "2026-06-12"}
     site.pages["/api/calendar/dividends"] = calendar_feed([row], date_field="exdate")

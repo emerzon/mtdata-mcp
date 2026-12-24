@@ -745,7 +745,7 @@ def _normalize_finviz_market_payload(  # noqa: C901
     limit_value = _coerce_finviz_limit(limit, default=len(rows))
     offset_value = _coerce_finviz_offset(offset)
     output_rows = [
-        {key: round(value, 6) if key in _FINVIZ_PERFORMANCE_RANK_BY.values() else value for key, value in row.items()}
+        {key: round(value, 6) if key.startswith("perf_") else value for key, value in row.items()}
         for row in rows[offset_value : offset_value + limit_value]
     ]
     if detail_mode != "full":
