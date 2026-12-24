@@ -1,7 +1,7 @@
 import { LineStyle } from 'lightweight-charts'
 import type {
   ConfluenceResponse,
-  ExposureResponse,
+  ExposureRow,
   PivotLevel,
   PriceLineSpec,
   SupportResistanceLevel,
@@ -11,7 +11,6 @@ import type {
 
 export type ConfluenceLevel = NonNullable<ConfluenceResponse['levels']>[number]
 export type VolumeProfileLevels = Pick<VolumeProfileResponse, 'poc' | 'vah' | 'val'>
-export type ExposureRow = NonNullable<ExposureResponse['positions']>[number]
 export type IdeaGeometry = NonNullable<TradeIdeaPayload['geometry']>
 
 function line(
@@ -108,6 +107,9 @@ export function exposurePriceLines(
     const ticket = row.ticket_exact ?? (row.ticket != null ? String(row.ticket) : 'pend')
     const pendingLine = line(row.price, '#94a3b8', `Pend ${ticket}`)
     if (pendingLine) lines.push(pendingLine)
+    // A stop-limit order places a limit order at a second price once its trigger is reached.
+    const limitLine = line(row.stop_limit_price, '#94a3b8', `Pend limit ${ticket}`)
+    if (limitLine) lines.push(limitLine)
   }
   return lines
 }

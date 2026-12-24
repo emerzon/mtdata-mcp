@@ -465,29 +465,23 @@ export type VolumeProfileResponse = {
   val?: number
 }
 
+export type ExposureRow = {
+  ticket?: number | string
+  ticket_exact?: string
+  identifier_encoding?: string
+  type?: string
+  volume?: number
+  price?: number
+  stop_limit_price?: number
+  sl?: number
+  tp?: number
+}
+
 export type ExposureResponse = {
   success?: boolean
   symbol?: string
-  positions?: Array<{
-    ticket?: number | string
-    ticket_exact?: string
-    identifier_encoding?: string
-    type?: string
-    volume?: number
-    price?: number
-    sl?: number
-    tp?: number
-  }>
-  pending?: Array<{
-    ticket?: number | string
-    ticket_exact?: string
-    identifier_encoding?: string
-    type?: string
-    volume?: number
-    price?: number
-    sl?: number
-    tp?: number
-  }>
+  positions?: ExposureRow[]
+  pending?: ExposureRow[]
 }
 
 export type RadarRow = {

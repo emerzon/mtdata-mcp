@@ -83,41 +83,20 @@ def compact_volume_profile_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _compact_exposure_rows(payload: Any) -> List[Dict[str, Any]]:
-    if not isinstance(payload, dict):
-        return []
-    items = payload.get("items")
-    if not isinstance(items, list):
-        return []
+def _exposure_rows(payload: Dict[str, Any], price_field: str) -> List[Dict[str, Any]]:
+    """Rows with the price at which a position was opened or an order waits, never with the current price."""
     rows: List[Dict[str, Any]] = []
-    for item in items[:20]:
-        if not isinstance(item, dict):
-            continue
-        price = _as_float(
-            item.get("price_open")
-            or item.get("price_current")
-            or item.get("price")
-        )
-        row: Dict[str, Any] = {}
-        ticket = item.get("ticket") or item.get("order")
-        if ticket not in (None, ""):
-            row["ticket"] = ticket
-        side = item.get("type") or item.get("side") or item.get("order_type")
-        if side not in (None, ""):
-            row["type"] = side
-        volume = _as_float(item.get("volume"))
-        if volume is not None:
-            row["volume"] = volume
-        if price is not None:
-            row["price"] = price
-        sl = _as_float(item.get("sl") or item.get("stop_loss"))
-        tp = _as_float(item.get("tp") or item.get("take_profit"))
-        if sl is not None:
-            row["sl"] = sl
-        if tp is not None:
-            row["tp"] = tp
-        if row:
-            rows.append(row)
+    for item in payload["items"][:20]:
+        row = {
+            "ticket": item["ticket"],
+            "type": item.get("order_type") or item.get("side"),
+            "volume": _as_float(item.get("volume")),
+            "price": _as_float(item.get(price_field)),
+            "stop_limit_price": _as_float(item.get("stop_limit_price")) or None,  # 0 for all other order types
+            "sl": _as_float(item.get("sl")),
+            "tp": _as_float(item.get("tp")),
+        }
+        rows.append({name: value for name, value in row.items() if value is not None})
     return rows
 
 
@@ -130,8 +109,8 @@ def compact_exposure_payload(
     return {
         "success": True,
         "symbol": symbol,
-        "positions": _compact_exposure_rows(positions),
-        "pending": _compact_exposure_rows(pending),
+        "positions": _exposure_rows(positions, "entry_price"),
+        "pending": _exposure_rows(pending, "trigger_price"),
     }
 
 

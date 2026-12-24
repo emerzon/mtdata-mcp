@@ -46,6 +46,7 @@ Large modules use subdirectories for organization:
 | Directory | Contains | Original File |
 |-----------|----------|---------------|
 | `tests/core/cli/` | 6 focused CLI test files | `test_cli_coverage.py` (6,006 lines) |
+| `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`) | made-up rows in `test_web_api_geometry.py` and others |
 | `tests/patterns/coverage/` | 7 focused pattern test files | `test_patterns_core_coverage.py` (2,461 lines) |
 | `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points | `test_patterns_business_logic.py` (3,736 lines) |
 | `tests/trading/coverage/` | 7 focused trading test files | `test_trading_coverage.py` (2,837 lines) |

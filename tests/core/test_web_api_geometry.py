@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from mtdata.core.web_api import app
 from mtdata.core.web_api_geometry import (
     compact_confluence_payload,
-    compact_exposure_payload,
     compact_volume_profile_payload,
 )
 
@@ -58,27 +57,6 @@ def test_compact_volume_profile_payload_keeps_the_three_prices() -> None:
     prices = {"symbol": "EURUSD", "poc": 1.1000, "vah": 1.1020, "val": 1.0980}
     payload = compact_volume_profile_payload({**prices, "position": "inside the value area"})
     assert payload == {"success": True, **prices}
-
-
-def test_compact_exposure_payload_maps_open_and_pending() -> None:
-    payload = compact_exposure_payload(
-        symbol="EURUSD",
-        positions={
-            "items": [
-                {
-                    "ticket": 11,
-                    "type": "BUY",
-                    "volume": 0.1,
-                    "price_open": 1.1,
-                    "sl": 1.09,
-                    "tp": 1.11,
-                }
-            ]
-        },
-        pending={"items": [{"ticket": 22, "type": "BUY_LIMIT", "price": 1.095, "volume": 0.2}]},
-    )
-    assert payload["positions"][0]["ticket"] == 11
-    assert payload["pending"][0]["price"] == pytest.approx(1.095)
 
 
 def test_get_confluence_route_returns_compact_levels() -> None:
@@ -143,43 +121,3 @@ def test_volume_profile_route_has_one_kind_of_window(window, timeframe) -> None:
         response = _client.get("/api/v1/volume-profile", params={"symbol": "EURUSD", **window})
     assert response.status_code == 200
     assert mocked.call_args.kwargs["timeframe"] == timeframe
-
-
-def test_get_exposure_route_returns_both_legs() -> None:
-    def _fake(tool, **kwargs):
-        name = getattr(tool, "__name__", "")
-        if "open" in name:
-            return {"items": [{"ticket": 1, "type": "BUY", "price_open": 1.1, "volume": 0.1}]}
-        return {"items": []}
-
-    with patch("mtdata.core.web_api_geometry.call_tool_sync_structured", side_effect=_fake):
-        response = _client.get("/api/v1/exposure", params={"symbol": "EURUSD"})
-    assert response.status_code == 200
-    body = response.json()
-    assert body["positions"][0]["ticket"] == 1
-    assert body["pending"] == []
-
-
-def test_get_exposure_route_preserves_unsafe_ticket_as_exact_string() -> None:
-    unsafe_ticket = (1 << 53) + 1
-
-    def _fake(tool, **kwargs):
-        name = getattr(tool, "__name__", "")
-        if "open" in name:
-            return {
-                "items": [
-                    {
-                        "ticket": unsafe_ticket,
-                        "price_open": 1.1,
-                    }
-                ]
-            }
-        return {"items": []}
-
-    with patch(
-        "mtdata.core.web_api_geometry.call_tool_sync_structured", side_effect=_fake
-    ):
-        response = _client.get("/api/v1/exposure", params={"symbol": "EURUSD"})
-
-    assert response.status_code == 200
-    assert response.json()["positions"][0]["ticket_exact"] == str(unsafe_ticket)

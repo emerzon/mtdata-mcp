@@ -213,9 +213,12 @@ Compact POC / VAH / VAL prices for the chart.
 
 #### `GET /api/exposure`
 
-Read-only open positions and pending orders for one symbol. No mutations.
+Your open positions and waiting orders of one symbol, to draw them on a chart. It only reads.
 
 - **Query:** `symbol` (required).
+- **Response:** `positions` and `pending`, each with `ticket`, `type`, `volume`, `price`, and `sl` and `tp` if they
+  are set. `price` is where you entered or where the order waits, never the current price. A stop-limit order also has
+  `stop_limit_price`, the price of the limit order that it places once `price` is reached.
 
 #### `GET /api/radar`
 

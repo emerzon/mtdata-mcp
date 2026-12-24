@@ -62,6 +62,14 @@ describe('geometryOverlays', () => {
     expect(lines.some((row) => row.title === 'Pend 22')).toBe(true)
   })
 
+  it('draws both prices of a stop-limit order', () => {
+    const lines = exposurePriceLines([], [{ ticket: 22, price: 1.08, stop_limit_price: 1.079 }])
+    expect(lines.map((row) => [row.title, row.price])).toEqual([
+      ['Pend 22', 1.08],
+      ['Pend limit 22', 1.079],
+    ])
+  })
+
   it('uses exact ticket strings for unsafe JSON identifiers', () => {
     const unsafeTicket = '9007199254740993'
     const lines = exposurePriceLines(
