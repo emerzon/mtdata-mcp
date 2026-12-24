@@ -155,6 +155,13 @@ def test_a_losing_pair_inside_the_range_is_not_better_beyond_it(market):
     assert check["sl"] > result["search_config"]["sl_range"][1] * 1.2
 
 
+def test_finer_steps_are_taken_around_the_chosen_pair(market):
+    """They were taken around the first pair of the ranking, here one that does not pay its costs."""
+    coarse, fine = (_rising(market, "prob_resolve", refine=refine)["best"] for refine in (False, True))
+    assert coarse["viable"] and fine["viable"]
+    assert fine["prob_resolve"] > coarse["prob_resolve"] + 0.02
+
+
 def test_the_edge_of_the_range_is_noticed_with_coarse_ticks_as_well(market):
     # The farthest stop of 1.08 is rounded to 1.
     result = _rising(market, "ev", tick=0.2)

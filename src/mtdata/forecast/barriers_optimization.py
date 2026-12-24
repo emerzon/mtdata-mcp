@@ -612,7 +612,7 @@ def forecast_barrier_optimize(  # noqa: C901
             scored = score(table) if len(table) else table
         ranked = search.ranked(scored)
         if chosen.refine and len(ranked):
-            finer = _refined(search, ranked.iloc[0], pairs)
+            finer = _refined(search, ranked.iloc[search.choice(ranked, model)[0]], pairs)
             known = set(zip(scored["tp_price"], scored["sl_price"]))
             finer = finer[[levels not in known for levels in zip(finer["tp_price"], finer["sl_price"])]]
             if len(finer):
