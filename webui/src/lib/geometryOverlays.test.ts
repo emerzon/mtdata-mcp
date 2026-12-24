@@ -29,19 +29,26 @@ describe('geometryOverlays', () => {
 
   it('maps confluence types to colored lines', () => {
     const lines = confluencePriceLines([
-      { price: 1.1, type: 'support' },
-      { price: 1.2, type: 'resistance' },
-      { price: 1.05, role: 'below' },
+      { price: 1.1, role: 'below' },
+      { price: 1.2, role: 'above' },
+      { price: 1.15, role: 'inside' },
     ])
-    expect(lines).toHaveLength(3)
-    expect(lines[0].title).toBe('Conf support')
+    expect(lines.map((row) => row.title)).toEqual(['Conf support', 'Conf resistance', 'Conf inside'])
     expect(lines[1].color).toBe('#fb7185')
-    expect(lines[2].title).toBe('Conf support')
   })
 
   it('maps volume profile poc/vah/val', () => {
-    const lines = volumeProfilePriceLines({ poc: 1.1, vah: 1.12, val: 1.08 })
+    const lines = volumeProfilePriceLines({ poc: 1.1, vah: 1.12, val: 1.08, profile_source: 'ticks' })
     expect(lines.map((row) => row.title)).toEqual(['POC', 'VAH', 'VAL'])
+  })
+
+  it('says which volume profiles are estimates', () => {
+    const lines = volumeProfilePriceLines({ poc: 1.1, vah: 1.12, val: 1.08, profile_source: 'm1_bars' })
+    expect(lines.map((row) => row.title)).toEqual([
+      'POC (from M1 bars)',
+      'VAH (from M1 bars)',
+      'VAL (from M1 bars)',
+    ])
   })
 
   it('maps idea geometry and ignores invalid prices', () => {

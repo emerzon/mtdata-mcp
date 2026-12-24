@@ -524,42 +524,6 @@ def get_pivots_response(
     )
 
 
-def get_support_resistance_response(
-    *,
-    symbol: str,
-    timeframe: str,
-    lookback: int,
-    tolerance_pct: Optional[float],
-    min_touches: int,
-    max_levels: int,
-    max_distance_pct: Optional[float],
-    detail: str,
-    support_resistance_tool: Any,
-    call_tool_raw: Callable[[Any], Any],
-) -> Dict[str, Any]:
-    tool = call_tool_raw(support_resistance_tool)
-    result = require_success(
-        resolve_sync_tool_result(tool(
-            symbol=symbol,
-            timeframe=timeframe,
-            lookback=lookback,
-            tolerance_pct=tolerance_pct,
-            min_touches=min_touches,
-            max_levels=max_levels,
-            max_distance_pct=max_distance_pct,
-            detail=detail,
-        )),
-        operation="get_support_resistance",
-    )
-    if not any(result.get(key) for key in ("supports", "resistances", "ranges")):
-        raise http_error(
-            "No support/resistance levels detected",
-            code="support_resistance_levels_missing",
-            operation="get_support_resistance",
-        )
-    return result
-
-
 def get_tick_response(
     *,
     symbol: str,

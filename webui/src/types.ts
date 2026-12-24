@@ -449,8 +449,7 @@ export type ConfluenceResponse = {
   symbol?: string
   levels?: Array<{
     price: number
-    type?: string
-    role?: string
+    role?: 'below' | 'above' | 'inside'
     source_families?: string[]
     record_count?: number
     range?: { low?: number; high?: number }
@@ -463,6 +462,11 @@ export type VolumeProfileResponse = {
   poc?: number
   vah?: number
   val?: number
+  window?: { start: string; end: string }
+  /** `m1_bars`: estimated from one-minute bars, not counted from ticks. */
+  profile_source?: 'ticks' | 'm1_bars'
+  note?: string
+  warnings?: OutputWarningLike[]
 }
 
 export type ExposureRow = {

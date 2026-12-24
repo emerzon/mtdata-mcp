@@ -500,6 +500,7 @@ export function useChartWorkspace() {
           )
         : []),
       ...(isLive ? responseWarningMessages('Quote', tickData) : []),
+      ...responseWarningMessages('Volume profile', volumeProfileState.data ?? undefined),
       denoiseFeedback.warning ?? null,
       ...forecastWarnings,
       isLive && tickData && tickData.usable_for_live_trading !== true
@@ -507,7 +508,15 @@ export function useChartWorkspace() {
         : null,
     ].filter((value): value is string => Boolean(value))
     return Array.from(new Set(warnings))
-  }, [denoiseFeedback.warning, forecastWarnings, histDataResponse, isLive, liveDataResponse, tickData])
+  }, [
+    denoiseFeedback.warning,
+    forecastWarnings,
+    histDataResponse,
+    isLive,
+    liveDataResponse,
+    tickData,
+    volumeProfileState.data,
+  ])
 
   const workspaceErrors = useMemo(() => {
     const errors = [

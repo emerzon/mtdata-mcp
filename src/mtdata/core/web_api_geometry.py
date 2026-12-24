@@ -1,86 +1,23 @@
-"""Compact chart-geometry DTOs for dedicated Web API routes."""
+"""Price levels, positions and orders for the chart."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Sequence
 
 from ..utils.coercion import coerce_finite_float as _as_float
 from ._mcp_tools import shape_public_tool_output
 from .tool_calling import call_tool_sync_structured
 from .web_api_errors import http_error, require_success
 
-_CONFLUENCE_ROLE_TO_TYPE = {
-    "below": "support",
-    "above": "resistance",
-    "inside": "inside",
-    "support": "support",
-    "resistance": "resistance",
-}
 
-
-def _confluence_level_type(row: Dict[str, Any]) -> Optional[str]:
-    level_type = str(row.get("type") or "").strip().lower()
-    if level_type:
-        return level_type
-    role = str(row.get("role") or "").strip().lower()
-    return _CONFLUENCE_ROLE_TO_TYPE.get(role)
-
-
-def compact_confluence_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    levels: List[Dict[str, Any]] = []
-    raw_levels = payload.get("levels")
-    if isinstance(raw_levels, list):
-        for row in raw_levels[:8]:
-            if not isinstance(row, dict):
-                continue
-            price = _as_float(row.get("price") if "price" in row else row.get("value"))
-            if price is None:
-                continue
-            item: Dict[str, Any] = {"price": price}
-            level_type = _confluence_level_type(row)
-            if level_type:
-                item["type"] = level_type
-            role = str(row.get("role") or "").strip().lower()
-            if role:
-                item["role"] = role
-            record_count = row.get("record_count")
-            if isinstance(record_count, int):
-                item["record_count"] = record_count
-            families = row.get("source_families")
-            if isinstance(families, list):
-                compact_families = [
-                    str(name).strip()
-                    for name in families
-                    if str(name).strip()
-                ]
-                if compact_families:
-                    item["source_families"] = compact_families
-            range_payload = row.get("range")
-            if isinstance(range_payload, dict):
-                compact_range = {
-                    name: _as_float(range_payload.get(name))
-                    for name in ("low", "high")
-                    if _as_float(range_payload.get(name)) is not None
-                }
-                if compact_range:
-                    item["range"] = compact_range
-            levels.append(item)
-    return {
-        "success": True,
-        "symbol": payload.get("symbol"),
-        "pivot_timeframe": payload.get("pivot_timeframe"),
-        "sr_timeframe": payload.get("sr_timeframe"),
-        "levels": levels,
-    }
-
-
-def compact_volume_profile_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    prices = {name: _as_float(payload.get(name)) for name in ("poc", "vah", "val")}
-    return {
-        "success": True,
-        "symbol": payload.get("symbol"),
-        **{name: price for name, price in prices.items() if price is not None},
-    }
+def get_levels_response(
+    tool: Any, *, tool_name: str, found_in: Sequence[str], detail: str = "compact", **settings: Any
+) -> Dict[str, Any]:
+    """Answer like the tool that finds the price levels. If none of the fields ``found_in`` holds any, answer 404."""
+    answer = require_success(call_tool_sync_structured(tool, detail=detail, **settings), operation=tool_name)
+    if not any(answer.get(name) for name in found_in):
+        raise http_error("No price levels found.", code=f"{tool_name}_missing", operation=tool_name)
+    return shape_public_tool_output(answer, detail=detail, tool_name=tool_name)
 
 
 def _exposure_rows(items: List[Dict[str, Any]], price_field: str) -> List[Dict[str, Any]]:
@@ -98,89 +35,6 @@ def _exposure_rows(items: List[Dict[str, Any]], price_field: str) -> List[Dict[s
         }
         rows.append({name: value for name, value in row.items() if value is not None})
     return rows
-
-
-def get_confluence_response(
-    *,
-    symbol: str,
-    pivot_timeframe: str,
-    sr_timeframe: str,
-    confluence_tool: Any,
-) -> Dict[str, Any]:
-    result = call_tool_sync_structured(
-        confluence_tool,
-        symbol=symbol,
-        pivot_timeframe=pivot_timeframe,
-        sr_timeframe=sr_timeframe,
-        detail="compact",
-    )
-    payload = compact_confluence_payload(require_success(result, operation="get_confluence"))
-    if not payload["levels"]:
-        raise http_error(
-            "No confluence levels returned",
-            code="confluence_levels_missing",
-            operation="get_confluence",
-        )
-    return shape_public_tool_output(
-        payload,
-        detail="compact",
-        tool_name="confluence_levels",
-    )
-
-
-def get_volume_profile_response(
-    *,
-    symbol: str,
-    timeframe: Optional[str],
-    volume_profile_tool: Any,
-    start: Any = None,
-    end: Any = None,
-    lookback: Any = None,
-    source: str = "auto",
-    price_source: str = "mid",
-    volume_source: str = "auto",
-    bucket_size: Any = None,
-    bucket_points: Any = None,
-    bucket_count: Any = None,
-    max_buckets: int = 120,
-    value_area_pct: float = 70.0,
-    max_tick_window_days: int = 1,
-    max_ticks: int = 50_000,
-    max_m1_bars: int = 20_000,
-    detail: str = "compact",
-) -> Dict[str, Any]:
-    result = call_tool_sync_structured(
-        volume_profile_tool,
-        symbol=symbol,
-        timeframe=timeframe,
-        start=start,
-        end=end,
-        lookback=lookback,
-        source=source,
-        price_source=price_source,
-        volume_source=volume_source,
-        bucket_size=bucket_size,
-        bucket_points=bucket_points,
-        bucket_count=bucket_count,
-        max_buckets=max_buckets,
-        value_area_pct=value_area_pct,
-        max_tick_window_days=max_tick_window_days,
-        max_ticks=max_ticks,
-        max_m1_bars=max_m1_bars,
-        detail=detail,
-    )
-    payload = compact_volume_profile_payload(require_success(result, operation="get_volume_profile"))
-    if payload.get("poc") is None and payload.get("vah") is None and payload.get("val") is None:
-        raise http_error(
-            "No volume-profile levels returned",
-            code="volume_profile_levels_missing",
-            operation="get_volume_profile",
-        )
-    return shape_public_tool_output(
-        payload,
-        detail="compact",
-        tool_name="volume_profile_levels",
-    )
 
 
 def get_exposure_response(

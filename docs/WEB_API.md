@@ -217,18 +217,21 @@ Calculate pivot points.
 
 #### `GET /api/confluence`
 
-Zones in which levels of different kinds lie close together, nearest first. Each has `price`, `type`, `role`,
-`source_families`, `record_count`, and `range`. They are a map, not a signal; see
-[LEVELS.md](LEVELS.md#confluence_levels).
+Zones in which levels of different kinds lie close together, nearest first, as the tool lists them. They are a map,
+not a signal; [LEVELS.md](LEVELS.md#confluence_levels) explains the fields.
 
 - **Query:** `symbol` (required), `pivot_timeframe` (default `D1`), `sr_timeframe` (default `auto`).
 
 #### `GET /api/volume-profile`
 
-Compact POC / VAH / VAL prices for the chart.
+Prices at which most volume traded. The answer is that of the tool;
+[LEVELS.md](LEVELS.md#volume_profile_levels) explains the parameters and fields.
 
 - **Query:** `symbol` (required), and the parameters of `volume_profile_levels`. Without a `start` it covers
   200 bars of `timeframe` (default `H1`).
+- **Response:** `poc`, `vah`, and `val`, and the `window` that they cover. `profile_source=m1_bars` means that they
+  are estimated from one-minute bars, as `note` explains. `detail=standard` or `full` adds the volume of each price
+  range in `buckets`.
 
 #### `GET /api/exposure`
 

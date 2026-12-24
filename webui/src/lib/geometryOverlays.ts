@@ -10,7 +10,7 @@ import type {
 } from '../types'
 
 export type ConfluenceLevel = NonNullable<ConfluenceResponse['levels']>[number]
-export type VolumeProfileLevels = Pick<VolumeProfileResponse, 'poc' | 'vah' | 'val'>
+export type VolumeProfileLevels = Pick<VolumeProfileResponse, 'poc' | 'vah' | 'val' | 'profile_source'>
 export type IdeaGeometry = NonNullable<TradeIdeaPayload['geometry']>
 
 function line(
@@ -51,10 +51,9 @@ export function supportResistancePriceLines(
 }
 
 function confluenceKind(level: ConfluenceLevel): string {
-  const raw = String(level.type || level.role || '').toLowerCase()
-  if (raw === 'below') return 'support'
-  if (raw === 'above') return 'resistance'
-  return raw
+  if (level.role === 'below') return 'support'
+  if (level.role === 'above') return 'resistance'
+  return level.role ?? ''
 }
 
 export function confluencePriceLines(levels: ConfluenceLevel[] | null | undefined): PriceLineSpec[] {
@@ -73,10 +72,11 @@ export function volumeProfilePriceLines(
   profile: VolumeProfileLevels | null | undefined
 ): PriceLineSpec[] {
   if (!profile) return []
+  const source = profile.profile_source === 'm1_bars' ? ' (from M1 bars)' : ''
   return [
-    line(profile.poc, '#a78bfa', 'POC'),
-    line(profile.vah, '#818cf8', 'VAH'),
-    line(profile.val, '#818cf8', 'VAL'),
+    line(profile.poc, '#a78bfa', `POC${source}`),
+    line(profile.vah, '#818cf8', `VAH${source}`),
+    line(profile.val, '#818cf8', `VAL${source}`),
   ].filter((item): item is PriceLineSpec => item !== null)
 }
 

@@ -61,13 +61,10 @@ from .volume_profile import (
 )
 from .web_api_errors import require_success
 from .web_api_geometry import (
-    get_confluence_response as _get_confluence_response,
-)
-from .web_api_geometry import (
     get_exposure_response as _get_exposure_response,
 )
 from .web_api_geometry import (
-    get_volume_profile_response as _get_volume_profile_response,
+    get_levels_response as _get_levels_response,
 )
 from .web_api_handlers import (
     get_denoise_methods_response as _get_denoise_methods_response,
@@ -89,9 +86,6 @@ from .web_api_handlers import (
 )
 from .web_api_handlers import (
     get_pivots_response as _get_pivots_response,
-)
-from .web_api_handlers import (
-    get_support_resistance_response as _get_support_resistance_response,
 )
 from .web_api_handlers import (
     get_tick_response as _get_tick_response,
@@ -524,7 +518,10 @@ def get_support_resistance(
     max_distance_pct: Optional[float] = Query(None, ge=0.0, le=100.0),
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    return _get_support_resistance_response(
+    return _get_levels_response(
+        support_resistance_levels,
+        tool_name="support_resistance_levels",
+        found_in=("supports", "resistances", "ranges"),
         symbol=symbol,
         timeframe=timeframe,
         lookback=lookback,
@@ -533,8 +530,6 @@ def get_support_resistance(
         max_levels=max_levels,
         max_distance_pct=max_distance_pct,
         detail=detail,
-        support_resistance_tool=support_resistance_levels,
-        call_tool_raw=_call_tool_raw,
     )
 
 
@@ -544,11 +539,13 @@ def get_confluence(
     pivot_timeframe: str = Query("D1"),
     sr_timeframe: str = Query("auto"),
 ) -> Dict[str, Any]:
-    return _get_confluence_response(
+    return _get_levels_response(
+        confluence_levels,
+        tool_name="confluence_levels",
+        found_in=("levels",),
         symbol=symbol,
         pivot_timeframe=pivot_timeframe,
         sr_timeframe=sr_timeframe,
-        confluence_tool=confluence_levels,
     )
 
 
@@ -572,7 +569,10 @@ def get_volume_profile(
     max_m1_bars: int = Query(20_000, ge=1, le=100_000),
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    return _get_volume_profile_response(
+    return _get_levels_response(
+        volume_profile_levels,
+        tool_name="volume_profile_levels",
+        found_in=("poc",),
         symbol=symbol,
         timeframe=timeframe or ("H1" if start is None else None),
         start=start,
@@ -590,7 +590,6 @@ def get_volume_profile(
         max_ticks=max_ticks,
         max_m1_bars=max_m1_bars,
         detail=detail,
-        volume_profile_tool=volume_profile_levels,
     )
 
 
