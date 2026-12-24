@@ -1,0 +1,55 @@
+"""Deals of a terminal that keeps broker time: the right ones, at the right time, and no others."""
+
+from datetime import datetime, timezone
+
+import pytest
+
+from mtdata.core.data import use_cases as data_use_cases
+from mtdata.core.data.requests import WaitEventRequest
+from mtdata.core.mt5_gateway import create_mt5_gateway
+from mtdata.core.trading import account
+from mtdata.core.trading.requests import TradeHistoryRequest
+from mtdata.utils.mt5 import MT5Adapter
+from tests._terminal import Terminal, utc
+
+
+def _stopped_out(terminal: Terminal, when: str, ticket: int = 77, profit: float = -500.0):
+    return terminal.row(
+        ticket=ticket, order=ticket, position_id=ticket, symbol="EURUSD", time=utc(when), type=terminal.DEAL_TYPE_SELL,
+        entry=terminal.DEAL_ENTRY_OUT, reason=terminal.DEAL_REASON_SL, volume=0.1, price=1.1, profit=profit,
+        commission=0.0, swap=0.0, fee=0.0, magic=0, comment="", external_id="",
+    )
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    terminal = Terminal("2026-12-22 10:30").add("EURUSD")
+    return terminal.install(monkeypatch, offset_minutes=120)
+
+
+def _history(**request):
+    return account._run_trade_history_request(TradeHistoryRequest(**request))
+
+
+def test_an_empty_hour_does_not_bring_back_deals_from_one_broker_offset_earlier(terminal):
+    terminal.deals = [_stopped_out(terminal, "2026-12-22 08:05")]
+    window = {"start": "2026-12-22T09:30:00Z", "end": "2026-12-22T10:30:00Z"}
+
+    assert not _history(**window).get("items")
+
+    day = _history(start="2026-12-22T00:00:00Z", end="2026-12-22T10:30:00Z")["items"]
+    assert [(row["deal_ticket"], row["fill_time"]) for row in day] == [(77, "2026-12-22T08:05:00Z")]
+
+
+def test_a_wait_does_not_take_an_old_stop_loss_for_a_new_one(terminal):
+    terminal.deals = [_stopped_out(terminal, "2026-12-22 08:35")]
+
+    result = data_use_cases.run_wait_event(
+        WaitEventRequest(symbol="EURUSD", watch_for=[{"type": "sl_hit"}], max_wait_seconds=600),
+        gateway=create_mt5_gateway(adapter=MT5Adapter(), ensure_connection_impl=lambda: None),
+        sleep_impl=terminal.wait,
+        monotonic_impl=lambda: terminal.now,
+        now_utc_impl=lambda: datetime.fromtimestamp(terminal.now, timezone.utc),
+    )
+
+    assert result["status"] == "timeout"

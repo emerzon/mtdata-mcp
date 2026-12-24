@@ -824,67 +824,6 @@ def _timestamp_mode_for_history_query(
     )
 
 
-def _history_query_epoch(value: Any) -> float:
-    normalized = _to_server_query_dt(value, mode=_MT5_TIMESTAMP_MODE_NATIVE)
-    if isinstance(normalized, datetime):
-        return float(normalized.timestamp())
-    return float(normalized)
-
-
-def _history_row_epochs(rows: Any) -> list[float]:
-    epochs: list[float] = []
-    if rows is None:
-        return epochs
-    try:
-        iterator = iter(rows)
-    except TypeError:
-        return epochs
-    for row in iterator:
-        value = row.get("time") if isinstance(row, dict) else getattr(row, "time", None)
-        try:
-            epoch = float(value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if math.isfinite(epoch) and epoch > 0.0:
-            epochs.append(epoch)
-    return epochs
-
-
-def _history_rows_timestamp_mode(rows: Any, dt_from: Any, dt_to: Any) -> str:
-    """Infer a history response clock only when its bounds make that unambiguous."""
-    epochs = _history_row_epochs(rows)
-    if not epochs:
-        return _MT5_TIMESTAMP_MODE_NATIVE
-    try:
-        start_epoch = min(_history_query_epoch(dt_from), _history_query_epoch(dt_to))
-        end_epoch = max(_history_query_epoch(dt_from), _history_query_epoch(dt_to))
-    except (TypeError, ValueError, OverflowError, OSError):
-        return _MT5_TIMESTAMP_MODE_NATIVE
-    tolerance = 1.0
-    native_hits = sum(
-        start_epoch - tolerance <= epoch <= end_epoch + tolerance
-        for epoch in epochs
-    )
-    server_hits = sum(
-        start_epoch - tolerance
-        <= _server_epoch_to_utc(epoch)
-        <= end_epoch + tolerance
-        for epoch in epochs
-    )
-    if server_hits > native_hits:
-        return _MT5_TIMESTAMP_MODE_SERVER
-    # MT5 documents history epochs as UTC. Ambiguous broad ranges therefore
-    # stay native instead of inheriting unrelated live-symbol cache state.
-    return _MT5_TIMESTAMP_MODE_NATIVE
-
-
-def _history_rows_empty(rows: Any) -> bool:
-    try:
-        return rows is None or len(rows) == 0
-    except TypeError:
-        return False
-
-
 def _history_get_normalized(
     module: Any,
     method_name: str,
@@ -892,28 +831,14 @@ def _history_get_normalized(
     dt_to: Any,
     kwargs: Dict[str, Any],
 ) -> Any:
-    """Query MT5 history on the detected clock axis, with a mixed-terminal fallback."""
-    mode_hint = _timestamp_mode_for_history_query(module, kwargs)
-    fetch = getattr(module, method_name)
-    native_from = _to_server_query_dt(dt_from, mode=_MT5_TIMESTAMP_MODE_NATIVE)
-    native_to = _to_server_query_dt(dt_to, mode=_MT5_TIMESTAMP_MODE_NATIVE)
-    if mode_hint == _MT5_TIMESTAMP_MODE_SERVER:
-        # Server-clock terminals stamp deals on the broker clock. A native UTC
-        # window can return a self-confirming older subset and drop the most
-        # recent offset hours, so query the server axis first.
-        server_from = _to_server_query_dt(dt_from, mode=_MT5_TIMESTAMP_MODE_SERVER)
-        server_to = _to_server_query_dt(dt_to, mode=_MT5_TIMESTAMP_MODE_SERVER)
-        rows = fetch(server_from, server_to, **kwargs)
-        if not _history_rows_empty(rows):
-            return _normalize_object_time_rows(
-                rows,
-                mode=_MT5_TIMESTAMP_MODE_SERVER,
-            )
-        rows = fetch(native_from, native_to, **kwargs)
-        return _normalize_object_time_rows(rows, mode=_MT5_TIMESTAMP_MODE_NATIVE)
-    rows = fetch(native_from, native_to, **kwargs)
-    response_mode = _history_rows_timestamp_mode(rows, dt_from, dt_to)
-    return _normalize_object_time_rows(rows, mode=response_mode)
+    """Query MT5 history on the terminal's clock. No rows means that nothing happened in the window."""
+    mode = _timestamp_mode_for_history_query(module, kwargs)
+    rows = getattr(module, method_name)(
+        _to_server_query_dt(dt_from, mode=mode),
+        _to_server_query_dt(dt_to, mode=mode),
+        **kwargs,
+    )
+    return _normalize_object_time_rows(rows, mode=mode)
 
 
 def broker_now() -> datetime:

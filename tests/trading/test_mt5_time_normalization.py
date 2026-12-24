@@ -286,50 +286,7 @@ def test_standalone_history_probes_open_position_clock_mode(monkeypatch) -> None
     assert mt5_mod.get_mt5_timestamp_mode("TSLA.NAS-24") == "server_clock"
 
 
-def test_warm_server_clock_cache_does_not_shift_native_history(monkeypatch) -> None:
-    now = datetime(2026, 7, 14, 14, 45, tzinfo=timezone.utc)
-    now_epoch = now.timestamp()
-    Tick = namedtuple("Tick", ["time", "time_msc", "bid", "ask"])
-    Deal = namedtuple("Deal", ["time", "ticket"])
-    server_epoch = int(now_epoch + 3 * 60 * 60)
-    native_deal = Deal(time=int(now_epoch - 30), ticket=123)
-    observed_bounds = []
-
-    def history_deals_get(dt_from, dt_to, **kwargs):
-        observed_bounds.append((dt_from, dt_to))
-        # Mixed terminal: live ticks are server-clock, history is native UTC.
-        if float(dt_to) > now_epoch + 60:
-            return ()
-        return (native_deal,)
-
-    module = SimpleNamespace(
-        symbol_info_tick=lambda _symbol: Tick(
-            server_epoch,
-            server_epoch * 1000,
-            397.4,
-            397.5,
-        ),
-        history_deals_get=history_deals_get,
-    )
-    monkeypatch.setitem(sys.modules, "MetaTrader5", module)
-    monkeypatch.setattr(mt5_mod.time, "time", lambda: now_epoch)
-    monkeypatch.setattr(
-        mt5_mod.mt5_config,
-        "get_time_offset_seconds",
-        lambda at_time=None: 3 * 60 * 60,
-    )
-    monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 0)
-
-    adapter = mt5_mod.MT5Adapter()
-    adapter.symbol_info_tick("SERVER.CLOCK")
-    deals = adapter.history_deals_get(now_epoch - 60, now_epoch)
-
-    assert observed_bounds[0] == (now_epoch - 60 + 3 * 60 * 60, now_epoch + 3 * 60 * 60)
-    assert observed_bounds[-1] == (now_epoch - 60, now_epoch)
-    assert deals[0].time == native_deal.time
-
-
-def test_history_retries_server_axis_only_after_empty_native_query(monkeypatch) -> None:
+def test_history_is_queried_once_on_the_clock_of_the_terminal(monkeypatch) -> None:
     now = datetime(2026, 7, 14, 14, 45, tzinfo=timezone.utc)
     now_epoch = now.timestamp()
     Tick = namedtuple("Tick", ["time", "time_msc", "bid", "ask"])
