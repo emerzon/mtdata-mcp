@@ -1388,6 +1388,8 @@ def _patch_options_barrier_price_schema(schema: Dict[str, Any]) -> None:
         "spot",
         "strike",
         "barrier",
+        "maturity_days",
+        "volatility",
         "heston_v0",
         "heston_kappa",
         "heston_theta",
@@ -1396,9 +1398,6 @@ def _patch_options_barrier_price_schema(schema: Dict[str, Any]) -> None:
         field_schema = params.get(field_name)
         if isinstance(field_schema, dict):
             field_schema["exclusiveMinimum"] = 0.0
-    maturity = params.get("maturity_days")
-    if isinstance(maturity, dict):
-        maturity["minimum"] = 1
     rho = params.get("heston_rho")
     if isinstance(rho, dict):
         rho.update({"minimum": -1.0, "maximum": 1.0})
@@ -1414,17 +1413,8 @@ def _patch_options_barrier_price_schema(schema: Dict[str, Any]) -> None:
         schema,
         {
             "if": _explicit_value("model", "heston"),
-            "then": {"required": list(heston_fields)},
-            "else": {
-                "allOf": [
-                    _forbid_fields(*heston_fields),
-                    {
-                        "properties": {
-                            "volatility": {"exclusiveMinimum": 0.0}
-                        }
-                    },
-                ]
-            },
+            "then": {"required": list(heston_fields), **_forbid_fields("volatility")},
+            "else": _forbid_fields(*heston_fields),
         },
     )
 

@@ -5,14 +5,15 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import threading
+from contextlib import contextmanager
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from ..services.options_service import get_options_chain, get_options_expirations
-from ..utils.coercion import coerce_finite_float
+from ..utils.coercion import coerce_finite_float, finite_real
 
 _DEFAULT_QUANTLIB_CALENDAR = "UnitedStates.NYSE"
 _DEFAULT_MATURITY_BASIS = "calendar_days"
@@ -83,7 +84,70 @@ _HESTON_GRID = (400, 100, 50)
 # than 2%, and 8% of the others. It refuses none of 98 ordinary cases.
 _GRID_ERROR_LIMIT, _WORTHLESS = 0.005, 5e-5
 _BARRIER_MODELS = ("black_scholes_merton", "heston")
+_BARRIER_TYPES = ("up_in", "up_out", "down_in", "down_out")
+_CALENDAR_ALIASES = {"nyse": "unitedstates.nyse", "unitedstates": "unitedstates.nyse"}
+_DEFAULT_RATE = 0.02
 _QUANTLIB_SETTINGS_LOCK = threading.RLock()
+
+
+class Refused(ValueError):
+    """What keeps a tool from answering. ``answer`` is the error that the caller gets."""
+
+    def __init__(self, message: str, code: str, **fields: Any) -> None:
+        super().__init__(message)
+        self.answer = {"success": False, "error": message, "error_code": code, **fields}
+
+
+def _wrong(parameter: str, value: Any, message: str, *, code: str = "invalid_input", **fields: Any) -> Refused:
+    shown = value if value is None or isinstance(value, (int, str)) or finite_real(value) is not None else str(value)
+    return Refused(message, code, parameter=parameter, value=shown, **fields)
+
+
+def _number(name: str, value: Any, *, above: Optional[float] = None, minimum: Optional[float] = None) -> float:
+    number = finite_real(value)
+    if number is None or (above is not None and number <= above) or (minimum is not None and number < minimum):
+        limit = f" above {above:g}" if above is not None else f" of at least {minimum:g}" if minimum is not None else ""
+        raise _wrong(name, value, f"{name} must be a number{limit}.")
+    return number
+
+
+def _choice(name: str, value: Any, choices: tuple[str, ...]) -> str:
+    text = str(value).strip().lower()
+    if text not in choices:
+        raise _wrong(name, value, f"Invalid {name}: {value}. Use {'|'.join(choices)}.", valid_values=list(choices))
+    return text
+
+
+def percent_warnings(**rates: Optional[float]) -> List[str]:
+    """Point out yearly rates that look like percent. They are not refused, because a few countries had such rates."""
+    return [
+        f"{name}={rate:g} means {rate:.0%} a year. Rates are decimal fractions: write 0.05 for 5%."
+        for name, rate in rates.items() if rate is not None and rate >= 1.0
+    ]
+
+
+@contextmanager
+def quantlib_on(day: _dt.date) -> Iterator[Any]:
+    """Lend QuantLib with ``day`` as its date. That date is global, so the lock lets in one caller at a time."""
+    ql = _quantlib()
+    with _QUANTLIB_SETTINGS_LOCK:
+        settings = ql.Settings.instance()
+        before = settings.evaluationDate
+        settings.evaluationDate = ql.Date.from_date(day)
+        try:
+            yield ql
+        finally:
+            settings.evaluationDate = before
+
+
+def _quantlib() -> Any:
+    try:
+        import QuantLib
+    except ImportError as ex:
+        raise Refused(
+            "This tool needs QuantLib. Install it with: pip install QuantLib", "dependency_missing",
+        ) from ex
+    return QuantLib
 
 
 def _isolated_quantlib_settings(func: Any) -> Any:
@@ -158,8 +222,8 @@ def _normalize_maturity_basis(maturity_basis: Any) -> str:
 
 
 def _valuation_timezone_for_calendar(calendar_name: Any) -> Optional[str]:
-    normalized_name = _normalize_quantlib_calendar_name(calendar_name)
-    return _QUANTLIB_CALENDAR_TIMEZONES.get(normalized_name)
+    name = _normalize_quantlib_calendar_name(calendar_name)
+    return _QUANTLIB_CALENDAR_TIMEZONES.get(name) or _QUANTLIB_CALENDAR_TIMEZONES.get(name.split(".")[0])
 
 
 def _default_valuation_date(
@@ -188,56 +252,65 @@ def _default_valuation_date(
     )
 
 
-def _resolve_quantlib_calendar(ql: Any, calendar_name: Any) -> tuple[Any, str]:
-    normalized_name = _normalize_quantlib_calendar_name(calendar_name)
-    if "." in normalized_name:
-        class_name, market_name = normalized_name.split(".", 1)
-        calendar_factory = getattr(ql, class_name, None)
-        market = getattr(calendar_factory, market_name, None) if calendar_factory is not None else None
-        if calendar_factory is None or market is None:
-            raise ValueError(
-                f"Invalid calendar: {normalized_name}. "
-                "Use QuantLib calendar names such as UnitedStates.NYSE or NullCalendar."
-            )
-        return calendar_factory(market), normalized_name
-    calendar_factory = getattr(ql, normalized_name, None)
-    if calendar_factory is None:
-        raise ValueError(
-            f"Invalid calendar: {normalized_name}. "
-            "Use QuantLib calendar names such as UnitedStates.NYSE or NullCalendar."
-        )
+def _valuation_day(value: Any, calendar_name: str) -> tuple[_dt.date, str, str, Optional[str]]:
+    """Return the day to price for, its time zone, where the day comes from, and a warning if that is unsure."""
+    if value in (None, ""):
+        return _default_valuation_date(calendar_name)
     try:
-        return calendar_factory(), normalized_name
-    except TypeError as exc:
-        raise ValueError(
-            f"Invalid calendar: {normalized_name}. "
-            "Use QuantLib calendar names such as UnitedStates.NYSE or NullCalendar."
-        ) from exc
+        day = _dt.datetime.strptime(str(value).strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise _wrong(
+            "valuation_date", value, f"Invalid valuation_date: {value}. Use YYYY-MM-DD.",
+            code="invalid_valuation_date", expected_format="YYYY-MM-DD",
+        ) from None
+    if not 1901 <= day.year < 2200:
+        raise _wrong("valuation_date", value, "valuation_date must lie between 1901 and 2199.")
+    return day, _valuation_timezone_for_calendar(calendar_name) or "UTC", "explicit", None
+
+
+def _resolve_quantlib_calendar(ql: Any, calendar_name: Any) -> tuple[Any, str]:
+    """Find a calendar by its name in QuantLib, such as TARGET or UnitedStates.NYSE, in capitals or not."""
+    wanted = _normalize_quantlib_calendar_name(calendar_name).lower()
+    class_name, _, market = _CALENDAR_ALIASES.get(wanted, wanted).partition(".")
+    for kind in vars(ql).values():
+        if isinstance(kind, type) and issubclass(kind, ql.Calendar) and kind.__name__.lower() == class_name:
+            markets = {name.lower(): name for name, value in vars(kind).items() if isinstance(value, int)}
+            try:
+                if not market:
+                    return kind(), kind.__name__
+                return kind(getattr(kind, markets[market])), f"{kind.__name__}.{markets[market]}"
+            except (AttributeError, KeyError, TypeError):
+                break
+    raise _wrong(
+        "calendar",
+        calendar_name,
+        f"Invalid calendar: {calendar_name}. Use a calendar of QuantLib, such as UnitedStates.NYSE, TARGET, "
+        "WeekendsOnly or NullCalendar.",
+        code="invalid_calendar",
+        valid_values=sorted(_QUANTLIB_CALENDAR_TIMEZONES),
+    )
 
 
 def _quantlib_date(ql: Any, day: _dt.date) -> Any:
     return ql.Date(int(day.day), int(day.month), int(day.year))
 
 
-def _python_date_from_quantlib(value: Any) -> _dt.date:
-    return _dt.date(
-        int(value.year()),
-        int(value.month()),
-        int(value.dayOfMonth()),
-    )
+def _maturity(ql: Any, today: Any, calendar: Any, days: float, basis: str) -> tuple[Any, float]:
+    """Return the day of expiry, and the share of the time until then that the option really has.
 
-
-def _advance_maturity_date(
-    *,
-    ql: Any,
-    ql_today: Any,
-    calendar: Any,
-    maturity_days: int,
-    maturity_basis: str,
-) -> Any:
-    if maturity_basis == "business_days":
-        return calendar.advance(ql_today, int(maturity_days), ql.Days)
-    return ql_today + int(maturity_days)
+    QuantLib counts whole days only, so 1.25 days are priced as 62.5% of two days.
+    """
+    try:
+        if basis == "business_days":
+            if days != int(days):
+                raise _wrong(
+                    "maturity_days", days, "maturity_days must be a whole number with maturity_basis=business_days.",
+                )
+            return calendar.advance(today, int(days), ql.Days), 1.0
+        whole = math.ceil(days)
+        return today + whole, days / whole
+    except (RuntimeError, TypeError) as ex:  # TypeError: the number of days does not fit into QuantLib's integer.
+        raise _wrong("maturity_days", days, "maturity_days is too long. QuantLib knows dates up to 2199.") from ex
 
 
 def _days_to_expiry(
@@ -259,14 +332,11 @@ def _days_to_expiry(
 
 
 def validate_option_rates(risk_free_rate: float, dividend_yield: float) -> Dict[str, Any] | None:
-    for name, rate in (("risk_free_rate", risk_free_rate), ("dividend_yield", dividend_yield)):
-        if _option_observation(rate) is None:
-            return {
-                "success": False,
-                "error_code": "invalid_parameter",
-                "error": f"{name} must be a finite decimal rate.",
-                "parameter": name,
-            }
+    try:
+        _number("risk_free_rate", risk_free_rate)
+        _number("dividend_yield", dividend_yield)
+    except Refused as ex:
+        return ex.answer
     return None
 
 
@@ -295,8 +365,15 @@ def _price_option(
     dividend: float,
     vol: float,
     heston: Optional[Dict[str, float]],
+    time_share: float = 1.0,
 ) -> Dict[str, Optional[float]]:
-    """Price a barrier option, or a plain one if ``barrier`` is None, with its Greeks."""
+    """Price a barrier option, or a plain one if ``barrier`` is None, with its Greeks.
+
+    ``time_share`` is the part of the time until ``maturity`` that the option has. A shorter time has the same effect as
+    lower rates and a lower volatility.
+    """
+    if heston is not None:
+        heston = {name: value if name == "rho" else value * time_share for name, value in heston.items()}
     exercise = ql.EuropeanExercise(maturity)
     payoff = ql.PlainVanillaPayoff(ql.Option.Call if option_type == "call" else ql.Option.Put, strike)
 
@@ -310,7 +387,9 @@ def _price_option(
     option = ql.VanillaOption(payoff, exercise) if barrier is None else with_barrier(barrier_type, rebate)
 
     def process(spot: float = spot, vol: float = vol) -> Any:
-        return _flat_market(ql, today, spot, rate, dividend, vol, heston)
+        return _flat_market(
+            ql, today, spot, rate * time_share, dividend * time_share, vol * math.sqrt(time_share), heston,
+        )
 
     def value(spot: float = spot, vol: float = vol) -> float:
         if heston is not None:
@@ -372,18 +451,17 @@ def _check_heston_grid(
         )
 
 
-@_isolated_quantlib_settings
-def price_barrier_option_quantlib(  # noqa: C901
+def price_barrier_option_quantlib(
     *,
     spot: float,
     strike: float,
     barrier: float,
-    maturity_days: int,
+    maturity_days: float,
     option_type: str = "call",
-    barrier_type: str = "up_out",
-    risk_free_rate: float = 0.02,
+    barrier_type: Optional[str] = None,
+    risk_free_rate: Optional[float] = None,
     dividend_yield: float = 0.0,
-    volatility: float = 0.2,
+    volatility: Optional[float] = None,
     rebate: float = 0.0,
     valuation_date: Optional[str] = None,
     calendar: str = _DEFAULT_QUANTLIB_CALENDAR,
@@ -401,333 +479,227 @@ def price_barrier_option_quantlib(  # noqa: C901
     An explicit prior knock-out assumes its on-hit rebate was settled before
     valuation. Such historical cashflows are excluded from remaining premium.
     """
-    rate_error = validate_option_rates(risk_free_rate, dividend_yield)
-    if rate_error:
-        return rate_error
+    heston = {
+        "heston_v0": heston_v0, "heston_kappa": heston_kappa, "heston_theta": heston_theta,
+        "heston_sigma": heston_sigma, "heston_rho": heston_rho,
+    }
     try:
-        model_norm = _normalize_barrier_model(model)
-    except ValueError as ex:
-        return {
-            "error": str(ex),
-            "error_code": "invalid_parameter",
-            "parameter": "model",
-            "value": model,
-            "valid_values": list(_BARRIER_MODELS),
+        contract = {
+            "spot": _number("spot", spot, above=0),
+            "strike": _number("strike", strike, above=0),
+            "barrier": _number("barrier", barrier, above=0),
+            "option_type": _choice("option_type", option_type, ("call", "put")),
+            "rebate": _number("rebate", rebate, minimum=0),
         }
-    heston_values = (heston_v0, heston_kappa, heston_theta, heston_sigma, heston_rho)
-    heston_provided = any(value is not None for value in heston_values)
-    if model_norm == "black_scholes_merton" and heston_provided:
-        return {
-            "error": (
-                "Heston parameters require --model heston. "
-                "Omit heston_* or switch the pricing model."
-            ),
-            "error_code": "invalid_parameter",
-            "parameter": "model",
-            "remediation": (
-                "Pass --model heston with heston_v0/kappa/theta/sigma/rho, or "
-                "omit Heston parameters to keep Black-Scholes-Merton flat vol."
-            ),
-        }
-    heston_params: Optional[Dict[str, float]] = None
-    if model_norm == "heston":
-        validated = _validate_heston_barrier_params(
-            heston_v0=heston_v0,
-            heston_kappa=heston_kappa,
-            heston_theta=heston_theta,
-            heston_sigma=heston_sigma,
-            heston_rho=heston_rho,
+        kind = "down_out" if contract["barrier"] < contract["spot"] else "up_out"
+        if barrier_type is not None:
+            kind = _choice("barrier_type", barrier_type, _BARRIER_TYPES)
+        elif barrier_already_hit:
+            raise _wrong(
+                "barrier_type", None,
+                "barrier_type is needed with barrier_already_hit: after a hit a knock-out is worth nothing, and a "
+                "knock-in is a plain option.",
+                valid_values=list(_BARRIER_TYPES),
+            )
+        return _price_contract(
+            {**contract, "barrier_type": kind},
+            type_was_derived=barrier_type is None,
+            days=_number("maturity_days", maturity_days, above=0),
+            basis=_choice("maturity_basis", maturity_basis, ("calendar_days", "business_days")),
+            rate=None if risk_free_rate is None else _number("risk_free_rate", risk_free_rate),
+            dividend=_number("dividend_yield", dividend_yield),
+            volatility=volatility,
+            model=_choice("model", model, _BARRIER_MODELS),
+            heston=heston,
+            already_hit=bool(barrier_already_hit),
+            valuation_date=valuation_date,
+            calendar=calendar,
         )
-        if validated.get("error"):
-            return validated
-        heston_params = {
-            "v0": float(validated["v0"]),
-            "kappa": float(validated["kappa"]),
-            "theta": float(validated["theta"]),
-            "sigma": float(validated["sigma"]),
-            "rho": float(validated["rho"]),
-        }
-    try:
-        spot_val = float(spot)
-        strike_val = float(strike)
-        barrier_val = float(barrier)
-        maturity_val = int(maturity_days)
-        rf = float(risk_free_rate)
-        div = float(dividend_yield)
-        vol = float(volatility) if heston_params is None else 0.0
-        rebate_val = float(rebate)
-    except Exception:
-        return {
-            "error": "Invalid numeric input for barrier pricing",
-            "error_code": "invalid_parameter",
-        }
+    except Refused as ex:
+        return ex.answer
 
-    for parameter, value in (
-        ("spot", spot_val),
-        ("strike", strike_val),
-        ("barrier", barrier_val),
-    ):
-        if not math.isfinite(value) or value <= 0:
-            return {
-                "error": f"{parameter} must be a positive number.",
-                "error_code": "invalid_parameter",
-                "details": {
-                    "parameter": parameter,
-                    "received": value,
-                    "required_minimum": 0,
-                },
-            }
-    if maturity_val <= 0:
-        return {
-            "error": "maturity_days must be a positive integer.",
-            "error_code": "invalid_parameter",
-            "details": {
-                "parameter": "maturity_days",
-                "received": maturity_val,
-                "required_minimum": 1,
-            },
-        }
-    if heston_params is None and (not math.isfinite(vol) or vol <= 0):
-        return {
-            "error": "volatility must be a positive number.",
-            "error_code": "invalid_parameter",
-            "details": {
-                "parameter": "volatility",
-                "received": vol,
-                "required_minimum": 0,
-            },
-        }
-    if not math.isfinite(rebate_val) or rebate_val < 0:
-        return {
-            "error": "rebate must be finite and nonnegative",
-            "error_code": "invalid_rebate",
-        }
 
-    option_type_norm = str(option_type).strip().lower()
-    barrier_type_norm = str(barrier_type).strip().lower()
-    opt_choices = {"call", "put"}
-    barrier_choices = {"up_in", "up_out", "down_in", "down_out"}
-    if option_type_norm not in opt_choices:
-        return {"error": f"Invalid option_type: {option_type}. Use call|put."}
-    if barrier_type_norm not in barrier_choices:
-        return {"error": f"Invalid barrier_type: {barrier_type}. Use up_in|up_out|down_in|down_out."}
-    try:
-        maturity_basis_norm = _normalize_maturity_basis(maturity_basis)
-    except ValueError as ex:
-        return {"error": str(ex)}
-    calendar_name = _normalize_quantlib_calendar_name(calendar)
-    try:
-        import QuantLib as ql
-    except Exception as ex:
-        return {"error": f"QuantLib is required: {ex}"}
-    try:
-        calendar_obj, calendar_name = _resolve_quantlib_calendar(ql, calendar_name)
-    except ValueError as ex:
-        return {
-            "error": str(ex),
-            "error_code": "invalid_calendar",
-            "parameter": "calendar",
-            "value": calendar,
-        }
-    valuation_warning: Optional[str] = None
-    if valuation_date is None:
-        (
-            valuation_day,
-            valuation_timezone,
-            valuation_date_source,
-            valuation_warning,
-        ) = _default_valuation_date(calendar_name)
-    else:
-        try:
-            valuation_day = _dt.datetime.strptime(
-                str(valuation_date).strip(),
-                "%Y-%m-%d",
-            ).date()
-        except (TypeError, ValueError):
-            return {
-                "error": (
-                    f"Invalid valuation_date: {valuation_date}. Use YYYY-MM-DD."
+def _price_contract(
+    contract: Dict[str, Any],
+    *,
+    type_was_derived: bool,
+    days: float,
+    basis: str,
+    rate: Optional[float],
+    dividend: float,
+    volatility: Any,
+    model: str,
+    heston: Dict[str, Any],
+    already_hit: bool,
+    valuation_date: Optional[str],
+    calendar: str,
+) -> Dict[str, Any]:
+    state = _barrier_option_status(
+        barrier_type=contract["barrier_type"], spot=contract["spot"], barrier=contract["barrier"],
+        barrier_already_hit=already_hit,
+    )
+    parameters, vol = _volatility_inputs(model, heston, volatility, needed=state != "knocked_out")
+    warnings = [
+        *_contract_warnings(contract, state=state, already_hit=already_hit),
+        *percent_warnings(risk_free_rate=rate, dividend_yield=dividend),
+    ]
+    if vol is not None and vol >= 5.0:
+        warnings.append(f"volatility={vol:g} means {vol:.0%} a year. Write 0.2 for 20%.")
+    if rate is None and days > 90 and state != "knocked_out":
+        warnings.append(
+            f"risk_free_rate was not given, so {_DEFAULT_RATE:.0%} was used. It matters for an option this long: a call "
+            "at the money for one year costs 11% more at 4%."
+        )
+    rate = _DEFAULT_RATE if rate is None else rate
+
+    calendar_obj, calendar_name = _resolve_quantlib_calendar(_quantlib(), calendar)
+    day, timezone, day_source, day_warning = _valuation_day(valuation_date, calendar_name)
+    warnings += [day_warning] if day_warning else []
+    with quantlib_on(day) as ql:
+        today = ql.Date.from_date(day)
+        maturity, time_share = _maturity(ql, today, calendar_obj, days, basis)
+        years = (maturity - today) * time_share / 365
+        if state == "knocked_out":
+            # A rebate for an earlier hit has been paid.
+            values = {"price": 0.0 if already_hit else contract["rebate"], "delta": 0.0, "gamma": 0.0, "vega": 0.0}
+        else:
+            option = {**contract, "barrier": None} if state == "knocked_in" else contract
+            try:
+                values = _price_option(
+                    ql, today, maturity, **option, rate=rate, dividend=dividend, vol=vol or 0.0, heston=parameters,
+                    time_share=time_share,
                 )
-            }
-        valuation_timezone = _valuation_timezone_for_calendar(calendar_name) or "UTC"
-        valuation_date_source = "explicit"
+            except _OutsideEngineRange as ex:
+                raise Refused(
+                    str(ex),
+                    "heston_parameters_outside_engine_range",
+                    remediation=(
+                        "Use the parameters of options_heston_calibrate unchanged, or price with "
+                        "model=black_scholes_merton and a volatility."
+                    ),
+                ) from ex
+            except Exception as ex:
+                raise Refused(f"QuantLib pricing failed: {ex}", "pricing_failed") from ex
+            if values["price"] == 0.0:
+                warnings.append("The option is worth less than the calculation can resolve, so its price is shown as 0.")
 
-    barrier_status = _barrier_option_status(
-        barrier_type=barrier_type_norm,
-        spot=spot_val,
-        barrier=barrier_val,
-        barrier_already_hit=barrier_already_hit,
-    )
-    if barrier_status == "knocked_out":
-        params_used = _barrier_option_params(
-            spot=spot_val,
-            strike=strike_val,
-            barrier=barrier_val,
-            maturity_days=maturity_val,
-            option_type=option_type_norm,
-            barrier_type=barrier_type_norm,
-            risk_free_rate=rf,
-            dividend_yield=div,
-            volatility=vol,
-            rebate=rebate_val,
-            calendar=calendar_name,
-            maturity_basis=maturity_basis_norm,
-            valuation_date=valuation_day.isoformat(),
-            model=model_norm,
-            heston_params=heston_params,
-            barrier_already_hit=barrier_already_hit,
-        )
-        knocked_out: Dict[str, Any] = {
-            "success": True,
-            "price": 0.0 if barrier_already_hit else float(rebate_val),
-            "rebate_cashflow": {
-                "amount": float(rebate_val),
-                "units": "per_underlying_unit",
-                "settlement": (
-                    "assumed_paid_before_valuation"
-                    if barrier_already_hit
-                    else "due_at_valuation"
-                ),
-                "included_in_price": not bool(barrier_already_hit),
-            },
-            "status": "knocked_out",
-            "option_status": "knocked_out",
-            "barrier_state_source": (
-                "explicit_prior_hit"
-                if barrier_already_hit
-                else "spot_at_or_beyond_barrier"
-            ),
-            "valuation_date": valuation_day.isoformat(),
-            "valuation_timezone": valuation_timezone,
-            "valuation_date_source": valuation_date_source,
-            "delta": 0.0,
-            "gamma": 0.0,
-            "vega": 0.0,
-            "greeks_status": "complete",
-            "greeks_method": (
-                "knocked_out_settled" if barrier_already_hit else "knocked_out_boundary"
-            ),
-            "pricing_assumptions": _quantlib_pricing_assumptions(
-                "previously knocked-out option (rebate assumed settled)"
-                if barrier_already_hit
-                else _barrier_model_label(
-                    model=model_norm,
-                    heston_params=heston_params,
-                    knocked_status="knocked_out",
-                ),
-                calendar=calendar_name,
-                maturity_basis=maturity_basis_norm,
-            ),
-            "params_used": params_used,
-        }
-        if valuation_warning:
-            knocked_out["warnings"] = [valuation_warning]
-        return knocked_out
-
-    ql_today = _quantlib_date(ql, valuation_day)
-    ql.Settings.instance().evaluationDate = ql_today
-    maturity = _advance_maturity_date(
-        ql=ql,
-        ql_today=ql_today,
-        calendar=calendar_obj,
-        maturity_days=maturity_val,
-        maturity_basis=maturity_basis_norm,
-    )
-    knocked_in = barrier_status == "knocked_in"
-    try:
-        values = _price_option(
-            ql,
-            ql_today,
-            maturity,
-            spot=spot_val,
-            strike=strike_val,
-            barrier=None if knocked_in else barrier_val,
-            option_type=option_type_norm,
-            barrier_type=barrier_type_norm,
-            rebate=rebate_val,
-            rate=rf,
-            dividend=div,
-            vol=vol,
-            heston=heston_params,
-        )
-    except _OutsideEngineRange as ex:
-        return {
-            "success": False,
-            "error": str(ex),
-            "error_code": "heston_parameters_outside_engine_range",
-            "remediation": (
-                "Use the parameters of options_heston_calibrate unchanged, or price with "
-                "model=black_scholes_merton and a volatility."
-            ),
-        }
-    except Exception as ex:
-        return {"success": False, "error_code": "pricing_failed", "error": f"QuantLib pricing failed: {ex}"}
     greeks = {name: coerce_finite_float(values[name]) for name in ("delta", "gamma", "vega")}
-    expected_greeks = [name for name in greeks if name != "vega" or heston_params is None]
-    known_greeks = sum(greeks[name] is not None for name in expected_greeks)
-    warnings = [valuation_warning] if valuation_warning else []
-    if values["price"] == 0.0:
-        warnings.append("The option is worth less than the calculation can resolve, so its price is shown as 0.")
-
+    rebate_cashflow = {
+        "amount": contract["rebate"],
+        "units": "per_underlying_unit",
+        "settlement": "assumed_paid_before_valuation" if already_hit else "due_at_valuation",
+        "included_in_price": not already_hit,
+    }
     return {
         "success": True,
         "price": values["price"],
-        **({"status": "knocked_in", "option_status": "knocked_in"} if knocked_in else {}),
+        **({"status": state, "option_status": state} if state else {}),
+        **({"rebate_cashflow": rebate_cashflow} if state == "knocked_out" else {}),
+        **contract,
+        **({"barrier_type_derived": True} if type_was_derived else {}),
+        "maturity_days": int(days) if days == int(days) else days,
+        "barrier_already_hit": already_hit,
         "barrier_state_source": (
-            "explicit_prior_hit"
-            if barrier_already_hit
-            else "spot_at_or_beyond_barrier"
-            if knocked_in
+            "explicit_prior_hit" if already_hit else "spot_at_or_beyond_barrier" if state
             else "assumed_unhit_at_valuation"
         ),
-        "valuation_date": valuation_day.isoformat(),
-        "valuation_timezone": valuation_timezone,
-        "valuation_date_source": valuation_date_source,
-        "maturity_date": _python_date_from_quantlib(maturity).isoformat(),
-        "time_to_maturity_years": float((maturity - ql_today) / 365.0),
+        "valuation_date": day.isoformat(),
+        "valuation_timezone": timezone,
+        "valuation_date_source": day_source,
+        # With a part of a day the date depends on the hour of the valuation, which is not known.
+        **({"maturity_date": maturity.to_date().isoformat()} if time_share == 1.0 else {}),
+        "time_to_maturity_years": years,
         **greeks,
         "greeks_status": (
-            "complete" if known_greeks == len(expected_greeks) else "partial" if known_greeks else "unavailable"
+            "complete" if all(greeks[name] is not None for name in greeks if name != "vega" or parameters is None)
+            else "partial"
         ),
         "greeks_method": (
-            "central_difference" if heston_params is None or knocked_in else "heston_grid"
+            "knocked_out" if state == "knocked_out"
+            else "central_difference" if parameters is None or state == "knocked_in" else "heston_grid"
         ),
         **({"warnings": warnings} if warnings else {}),
         "pricing_assumptions": {
             **_quantlib_pricing_assumptions(
-                _barrier_model_label(
-                    model=model_norm,
-                    heston_params=heston_params,
-                    knocked_status="knocked_in" if knocked_in else None,
-                ),
+                _barrier_model_label(model=model, heston_params=parameters, knocked_status=state),
                 calendar=calendar_name,
-                maturity_basis=maturity_basis_norm,
+                maturity_basis=basis,
             ),
-            **(
-                {"heston_fd_grid": "t={},x={},v={}".format(*_HESTON_GRID)}
-                if heston_params is not None and not knocked_in
-                else {}
-            ),
+            **({"heston_fd_grid": "t={},x={},v={}".format(*_HESTON_GRID)} if parameters and not state else {}),
         },
-        "params_used": _barrier_option_params(
-            spot=spot_val,
-            strike=strike_val,
-            barrier=barrier_val,
-            maturity_days=maturity_val,
-            option_type=option_type_norm,
-            barrier_type=barrier_type_norm,
-            risk_free_rate=rf,
-            dividend_yield=div,
-            volatility=vol,
-            rebate=rebate_val,
-            calendar=calendar_name,
-            maturity_basis=maturity_basis_norm,
-            valuation_date=valuation_day.isoformat(),
-            model=model_norm,
-            heston_params=heston_params,
-            barrier_already_hit=barrier_already_hit,
-        ),
+        "pricing_inputs": {
+            "model": model,
+            **({"volatility": vol} if vol is not None else {}),
+            **{f"heston_{name}": value for name, value in (parameters or {}).items()},
+            "risk_free_rate": rate,
+            "dividend_yield": dividend,
+        },
     }
+
+
+def _volatility_inputs(
+    model: str, heston: Dict[str, Any], volatility: Any, *, needed: bool,
+) -> tuple[Optional[Dict[str, float]], Optional[float]]:
+    """Return Heston's parameters or the volatility, whichever the model uses."""
+    given = [name for name, value in heston.items() if value is not None]
+    if model == "heston":
+        if volatility is not None:
+            raise _wrong(
+                "volatility", volatility,
+                "volatility has no effect with model=heston, where heston_v0 sets its level. Leave it out.",
+            )
+        missing = [name for name in heston if name not in given]
+        if missing:
+            raise _wrong(
+                ",".join(missing), None,
+                f"model=heston needs all five parameters. Missing: {', '.join(missing)}.",
+                missing_parameters=missing,
+                remediation=(
+                    "Take the five values from params of options_heston_calibrate, or use model=black_scholes_merton "
+                    "with a volatility."
+                ),
+            )
+        parameters = {
+            name.removeprefix("heston_"): _number(name, value, above=None if name == "heston_rho" else 0)
+            for name, value in heston.items()
+        }
+        if not -1 <= parameters["rho"] <= 1:
+            raise _wrong("heston_rho", parameters["rho"], "heston_rho must lie between -1 and 1.")
+        return parameters, None
+    if given:
+        raise _wrong(
+            "model", model, f"{', '.join(given)} needs model=heston. Leave it out, or switch the model.",
+        )
+    if volatility is None and needed:
+        raise _wrong(
+            "volatility", None,
+            "volatility is missing. It decides the price more than any other input.",
+            remediation=(
+                "Take implied_volatility of a similar option from options_chain, or volatility_annualized from "
+                "forecast_volatility_estimate. 0.2 means 20% a year."
+            ),
+        )
+    return None, None if volatility is None else _number("volatility", volatility, above=0)
+
+
+def _contract_warnings(contract: Dict[str, Any], *, state: Optional[str], already_hit: bool) -> List[str]:
+    """Say when a contract is probably not the one that was meant."""
+    spot, strike, barrier = contract["spot"], contract["strike"], contract["barrier"]
+    side, effect = contract["barrier_type"].split("_")
+    if state and not already_hit:
+        outcome = f"so this option is {state.replace('_', ' ')} at once"
+        if barrier == spot:
+            return [f"The barrier equals spot, {outcome}."]
+        place, other = ("below", "down") if side == "up" else ("above", "up")
+        return [f"The barrier {barrier:g} is {place} spot {spot:g}, {outcome}. Did you mean {other}_{effect}?"]
+    never_pays = (side, contract["option_type"]) == ("up", "call") and strike >= barrier
+    never_pays |= (side, contract["option_type"]) == ("down", "put") and strike <= barrier
+    if effect == "out" and not state and never_pays:
+        return [
+            f"This option can never pay off: price cannot pass the strike {strike:g} without touching the barrier "
+            f"{barrier:g}, which ends the option." + (" Its value is that of the rebate." if contract["rebate"] else "")
+        ]
+    return []
 
 
 def _barrier_option_status(
@@ -745,52 +717,6 @@ def _barrier_option_status(
     if kind.startswith("down_") and barrier >= spot:
         return "knocked_out" if kind.endswith("_out") else "knocked_in"
     return None
-
-
-def _barrier_option_params(
-    *,
-    spot: float,
-    strike: float,
-    barrier: float,
-    maturity_days: int,
-    option_type: str,
-    barrier_type: str,
-    risk_free_rate: float,
-    dividend_yield: float,
-    volatility: float,
-    rebate: float,
-    calendar: str,
-    maturity_basis: str,
-    valuation_date: Optional[str] = None,
-    model: str = "black_scholes_merton",
-    heston_params: Optional[Dict[str, float]] = None,
-    barrier_already_hit: bool = False,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
-        "spot": float(spot),
-        "strike": float(strike),
-        "barrier": float(barrier),
-        "maturity_days": int(maturity_days),
-        "option_type": str(option_type),
-        "barrier_type": str(barrier_type),
-        "risk_free_rate": float(risk_free_rate),
-        "dividend_yield": float(dividend_yield),
-        "rebate": float(rebate),
-        "calendar": str(calendar),
-        "maturity_basis": str(maturity_basis),
-        "model": str(model),
-        "barrier_already_hit": bool(barrier_already_hit),
-        **({"valuation_date": valuation_date} if valuation_date else {}),
-    }
-    if heston_params:
-        out["heston_v0"] = float(heston_params["v0"])
-        out["heston_kappa"] = float(heston_params["kappa"])
-        out["heston_theta"] = float(heston_params["theta"])
-        out["heston_sigma"] = float(heston_params["sigma"])
-        out["heston_rho"] = float(heston_params["rho"])
-    else:
-        out["volatility"] = float(volatility)
-    return out
 
 
 def _barrier_model_label(
@@ -874,23 +800,6 @@ def _heston_chain_provenance(source: Optional[Dict[str, Any]]) -> Dict[str, Any]
         if market_state not in (None, ""):
             out["market_state"] = market_state
     return out
-
-
-def _normalize_barrier_model(model: Any) -> str:
-    value = str(model or "black_scholes_merton").strip().lower()
-    aliases = {
-        "bsm": "black_scholes_merton",
-        "black_scholes": "black_scholes_merton",
-        "black-scholes-merton": "black_scholes_merton",
-        "black_scholes_merton": "black_scholes_merton",
-        "heston": "heston",
-    }
-    normalized = aliases.get(value)
-    if normalized is None:
-        raise ValueError(
-            f"Invalid model: {model}. Use black_scholes_merton|heston."
-        )
-    return normalized
 
 
 def _validate_heston_barrier_params(

@@ -9,7 +9,7 @@ from mtdata.forecast.quantlib_tools import price_barrier_option_quantlib
 
 from ._formulas import BARRIER_TYPES, barrier_price, curvature, slope
 
-pytest.importorskip("QuantLib")
+ql = pytest.importorskip("QuantLib")
 
 DAYS = 60
 MARKET = {"vol": 0.3, "rate": 0.04, "dividend": 0.015}
@@ -58,6 +58,31 @@ def test_results_hold_for_other_price_levels_and_near_barriers(spot, barrier, vo
     assert result["price"] == pytest.approx(exact(spot), abs=1e-9 * spot)
     step = min(abs(barrier - spot) / 10, spot / 1000)
     assert result["delta"] == pytest.approx(slope(exact, spot, step), abs=1e-5)
+
+
+def test_vega_is_right_at_a_volatility_close_to_zero():
+    contract = {"barrier_type": "up_out", "option_type": "call"}
+    result = _price(100.0, 100.0, 101.0, vol=0.001, rate=0.0, dividend=0.0, days=30, **contract)
+
+    def exact(vol):
+        return barrier_price(100.0, 100.0, 101.0, 30 / 365, vol, **contract)
+
+    assert result["vega"] == pytest.approx(slope(exact, 0.001, 1e-5), rel=1e-3)
+
+
+@pytest.mark.parametrize("already_hit", [False, True])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0])
+def test_an_impossible_price_is_an_error(monkeypatch, already_hit, value):
+    for option in (ql.BarrierOption, ql.VanillaOption):
+        monkeypatch.setattr(option, "NPV", lambda self: value)
+
+    result = price_barrier_option_quantlib(
+        spot=100.0, strike=102.0, barrier=110.0, maturity_days=30, volatility=0.2, barrier_type="up_in",
+        barrier_already_hit=already_hit,
+    )
+
+    assert result["error_code"] == "pricing_failed"
+    assert "price" not in result
 
 
 def test_a_knock_in_and_a_knock_out_make_up_the_plain_option():

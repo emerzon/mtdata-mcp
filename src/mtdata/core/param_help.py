@@ -409,7 +409,15 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("options_barrier_price", "option_type"): "Option side: call or put.",
     ("options_barrier_price", "calendar"): (
-        "QuantLib calendar name, such as UnitedStates.NYSE, TARGET, or NullCalendar."
+        "Calendar of QuantLib that sets the time zone of today's date and counts business days, "
+        "such as UnitedStates.NYSE, TARGET or NullCalendar."
+    ),
+    ("options_barrier_price", "maturity_days"): (
+        "Time to expiry in days. Parts of a day count: 1.25 is 30 hours."
+    ),
+    ("options_barrier_price", "barrier_type"): (
+        "up_in, up_out, down_in or down_out. An _out option ends when price touches the barrier, an _in option "
+        "starts then. Omit it for a knock-out on the side of spot where the barrier lies."
     ),
     ("options_barrier_price", "maturity_basis"): (
         "Interpret maturity_days as calendar_days or business_days in the selected QuantLib calendar."
@@ -419,8 +427,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "and strike. This is a numeric parametric pricer; it does not fetch a symbol quote."
     ),
     ("options_barrier_price", "barrier_already_hit"): (
-        "Set true when an existing monitored contract touched its barrier before "
-        "valuation, even if current spot has returned to the unbreached side."
+        "True if price touched the barrier earlier in the life of the contract, even if it has come back since. "
+        "Needs barrier_type. The rebate of a knock-out counts as paid."
     ),
     ("options_barrier_price", "model"): (
         "Pricing model: black_scholes_merton (default analytic barrier with "
@@ -444,13 +452,13 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Heston spot-variance correlation rho in [-1, 1]. Required with --model heston."
     ),
     ("options_barrier_price", "volatility"): (
-        "Annualized Black volatility as a decimal fraction; 0.20 = 20%. Used "
-        "only with --model black_scholes_merton. For a smile-consistent price, "
-        "use --model heston with calibrated parameters."
+        "Yearly volatility as a decimal fraction; 0.20 = 20%. Required with model=black_scholes_merton, refused with "
+        "model=heston. Take implied_volatility from options_chain or volatility_annualized from "
+        "forecast_volatility_estimate."
     ),
     ("options_barrier_price", "risk_free_rate"): (
-        "Annual domestic/quote-currency risk-free rate r as a decimal fraction; "
-        "0.05 = 5%. Equity/index Black-Scholes-Merton uses this as r."
+        "Yearly risk-free rate r of the currency in which the option is priced, as a decimal fraction; 0.05 = 5%. "
+        "Default 0.02."
     ),
     ("options_barrier_price", "dividend_yield"): (
         "Annual dividend yield q as a decimal fraction; 0.01 = 1%. For FX, q is "

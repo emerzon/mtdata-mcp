@@ -92,26 +92,3 @@ def test_heston_diagnostic_failure_restores_valuation_date(chain, backend, monke
     result = _calibrate()
     assert result["error_code"] == "heston_calibration_failed"
     assert backend.Settings.instance().evaluationDate == before
-
-
-def _price(**kwargs):
-    return qtools.price_barrier_option_quantlib(
-        spot=100, strike=105, barrier=120, maturity_days=30, valuation_date="2026-12-01", **kwargs,
-    )
-
-
-@pytest.mark.parametrize("knocked_in", [False, True])
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1])
-def test_invalid_premium_is_a_pricing_failure(backend, monkeypatch, knocked_in, value):
-    option = backend.VanillaOption if knocked_in else backend.BarrierOption
-    monkeypatch.setattr(option, "NPV", lambda self: value)
-    result = _price(barrier_type="up_in", barrier_already_hit=knocked_in)
-    assert result["error_code"] == "pricing_failed"
-    assert "price" not in result
-
-
-@pytest.mark.parametrize("volatility", [1e-7, 1e-5, 0.2])
-def test_low_volatility_vega_is_centered_on_requested_volatility(backend, monkeypatch, volatility):
-    monkeypatch.setattr(backend.BarrierOption, "NPV", lambda self: self._engine.process.vol ** 2)
-    result = _price(volatility=volatility)
-    assert result["vega"] == pytest.approx(2 * volatility)

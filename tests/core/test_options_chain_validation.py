@@ -239,11 +239,22 @@ def test_invalid_options_controls_rejected_before_provider_access(monkeypatch, t
     assert result["parameter"] == parameter
 
 
-@pytest.mark.parametrize("days", [True, 2.5, float("inf")])
-def test_barrier_maturity_cannot_be_truncated(days):
-    result = unwrap(options_mod.options_barrier_price)(spot=100, strike=100, barrier=120, maturity_days=days)
-    assert result["error_code"] == "invalid_parameter"
-    assert result["details"]["parameter"] == "maturity_days"
+@pytest.mark.parametrize("days", [True, float("inf")])
+def test_barrier_maturity_must_be_a_number_of_days(days):
+    result = unwrap(options_mod.options_barrier_price)(
+        spot=100, strike=100, barrier=120, maturity_days=days, volatility=0.2,
+    )
+    assert result["error_code"] == "invalid_input"
+    assert result["parameter"] == "maturity_days"
+
+
+def test_barrier_maturity_cannot_be_truncated():
+    pytest.importorskip("QuantLib")
+    price = unwrap(options_mod.options_barrier_price)
+    two, more, three = (
+        price(spot=100, strike=100, barrier=120, maturity_days=days, volatility=0.2)["price"] for days in (2, 2.5, 3)
+    )
+    assert two < more < three
 
 
 @pytest.mark.parametrize("parameter", ["risk_free_rate", "dividend_yield"])
@@ -256,5 +267,5 @@ def test_options_rates_must_be_finite_before_pricing_or_calibration(monkeypatch,
     )
     calibration = unwrap(options_mod.options_heston_calibrate)("AAPL", **args)
     for result in (price, calibration):
-        assert result["error_code"] == "invalid_parameter"
+        assert result["error_code"] == "invalid_input"
         assert result["parameter"] == parameter

@@ -1527,7 +1527,7 @@ _COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
     ),
     "options_barrier_price": (
         f"{CLI_PROGRAM} options_barrier_price 150 --strike 155 --barrier 140 "
-        "--maturity-days 30 --barrier-type down_out",
+        "--maturity-days 30 --volatility 0.25",
         None,
     ),
     "wait_event": (

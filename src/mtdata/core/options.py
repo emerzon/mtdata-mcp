@@ -10,7 +10,6 @@ from typing import Annotated, Any, Dict, Literal, Optional
 
 from pydantic import Field
 
-from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import (
     build_pagination_meta,
@@ -579,32 +578,6 @@ def _compact_option_contract(
     return out
 
 
-def _barrier_pricing_inputs(payload: Dict[str, Any]) -> Dict[str, Any]:
-    params = payload.get("params_used")
-    source = params if isinstance(params, dict) else payload
-    inputs = {
-        key: source[key]
-        for key in (
-            "model",
-            "risk_free_rate",
-            "dividend_yield",
-            "volatility",
-            "rebate",
-            "heston_v0",
-            "heston_kappa",
-            "heston_theta",
-            "heston_sigma",
-            "heston_rho",
-        )
-        if source.get(key) is not None
-    }
-    if inputs:
-        inputs["rate_unit"] = "decimal_fraction"
-        if "volatility" in inputs:
-            inputs["volatility_unit"] = "decimal_fraction"
-    return inputs
-
-
 def _normalize_options_pagination(payload: Dict[str, Any]) -> Dict[str, Any]:
     pagination = payload.get("pagination")
     if not isinstance(pagination, dict) or not isinstance(
@@ -644,9 +617,6 @@ def _apply_options_detail(
                 "vega": "premium_change_per_1.0_decimal_volatility",
             },
         )
-        pricing_inputs = _barrier_pricing_inputs(out)
-        if pricing_inputs:
-            out["pricing_inputs"] = pricing_inputs
     if detail_mode == "full":
         return out
 
@@ -797,12 +767,8 @@ def _apply_options_detail(
                 "success",
                 "option_type",
                 "barrier_type",
+                "barrier_type_derived",
                 "spot",
-                "spot_as_of",
-                "spot_data_age_seconds",
-                "spot_freshness",
-                "spot_source",
-                "spot_session",
                 "strike",
                 "barrier",
                 "barrier_already_hit",
@@ -822,11 +788,9 @@ def _apply_options_detail(
                 "vega",
                 "greeks_status",
                 "greeks_method",
-                "greeks_warnings",
                 "units",
                 "pricing_assumptions",
                 "pricing_inputs",
-                "pricing_note",
                 "warnings",
                 "detail",
             )
@@ -1301,28 +1265,12 @@ def options_barrier_price(
     spot: float,
     strike: float,
     barrier: float,
-    maturity_days: int,
+    maturity_days: float,
     option_type: Literal["call", "put"] = "call",  # type: ignore
-    barrier_type: Literal["up_in", "up_out", "down_in", "down_out"] = "up_out",  # type: ignore
-    risk_free_rate: Annotated[
-        float,
-        Field(
-            description=(
-                "Annual domestic/quote-currency risk-free rate r as a decimal "
-                "fraction; 0.05 = 5%. Equity/index BSM uses this as r."
-            )
-        ),
-    ] = 0.02,
-    dividend_yield: Annotated[
-        float,
-        Field(
-            description=(
-                "Annual dividend yield q as a decimal fraction; 0.01 = 1%. "
-                "For FX, q is approximately the foreign/base-currency rate."
-            )
-        ),
-    ] = 0.0,
-    volatility: float = 0.2,
+    barrier_type: Optional[Literal["up_in", "up_out", "down_in", "down_out"]] = None,  # type: ignore
+    risk_free_rate: Optional[float] = None,
+    dividend_yield: float = 0.0,
+    volatility: Optional[float] = None,
     rebate: float = 0.0,
     valuation_date: Optional[str] = None,
     calendar: str = "UnitedStates.NYSE",
@@ -1333,110 +1281,32 @@ def options_barrier_price(
     heston_theta: Optional[float] = None,
     heston_sigma: Optional[float] = None,
     heston_rho: Optional[float] = None,
-    barrier_already_hit: Annotated[
-        bool,
-        Field(
-            description=(
-                "Whether the barrier was touched before the valuation instant. "
-                "Set this for an existing monitored contract whose spot later "
-                "returned to the unbreached side. For knock-outs, the prior "
-                "on-hit rebate is assumed paid and remaining premium is zero."
-            )
-        ),
-    ] = False,
+    barrier_already_hit: bool = False,
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
-    """Price a barrier option using QuantLib with optional calendar overrides.
+    """Price a European barrier option on your machine, without market data.
 
-    Default ``model=black_scholes_merton`` uses a single flat ``volatility``
-    with QuantLib's analytic barrier engine (equity/index BSM:
-    ``risk_free_rate`` is r, ``dividend_yield`` is q; for FX, q is
-    approximately the foreign/base-currency rate). ``model=heston`` prices
-    with QuantLib ``FdHestonBarrierEngine`` and requires the five calibrated
-    Heston parameters from ``options_heston_calibrate``. Both rates are
-    echoed in ``pricing_inputs``.
+    The barrier ends a knock-out (``_out``) and starts a knock-in (``_in``).
+    Without ``barrier_type`` the option is a knock-out: ``down_out`` if the
+    barrier lies below spot, otherwise ``up_out``. ``volatility`` is required,
+    unless ``model=heston`` prices with the five parameters from
+    ``options_heston_calibrate``. The barrier is watched all the time, not only
+    at the close of a day.
     """
-    date_error = _validate_options_valuation_date(valuation_date)
-    if date_error is not None:
-        return _run_options_operation(
-            "options_barrier_price",
-            option_type=option_type,
-            barrier_type=barrier_type,
-            maturity_days=maturity_days,
-            valuation_date=valuation_date,
-            calendar=calendar,
-            maturity_basis=maturity_basis,
-            detail=detail,
-            func=lambda: date_error,
-        )
     from ..forecast.quantlib_tools import price_barrier_option_quantlib as _impl
-    from ..forecast.quantlib_tools import validate_option_rates
-
-    def _positive_input_error(parameter: str, received: Any) -> Dict[str, Any]:
-        return build_error_payload(
-            f"{parameter} must be a positive number.",
-            code="invalid_parameter",
-            operation="options_barrier_price",
-            details={
-                "parameter": parameter,
-                "received": received,
-                "required_minimum": 0,
-            },
-            remediation=f"Set {parameter} to a value greater than 0.",
-            valid_values={parameter: "number > 0"},
-        )
 
     def _run() -> Dict[str, Any]:
-        maturity_error = _validate_options_integer("maturity_days", maturity_days, minimum=1)
-        if maturity_error:
-            return build_error_payload(
-                "maturity_days must be a positive integer.",
-                code="invalid_parameter",
-                operation="options_barrier_price",
-                details={
-                    "parameter": "maturity_days",
-                    "received": maturity_error["value"],
-                    "required_minimum": 1,
-                },
-                remediation="Set maturity_days to at least 1.",
-                valid_values={"maturity_days": "integer >= 1"},
-                example="--maturity-days 30",
-            )
-        model_name = str(model).strip().lower()
-        for parameter, raw_value in (
-            ("spot", spot),
-            ("strike", strike),
-            ("barrier", barrier),
-        ):
-            try:
-                parsed = float(raw_value)
-            except (TypeError, ValueError):
-                return _positive_input_error(parameter, raw_value)
-            if not math.isfinite(parsed) or parsed <= 0:
-                return _positive_input_error(parameter, parsed)
-        if model_name != "heston":
-            try:
-                parsed_vol = float(volatility)
-            except (TypeError, ValueError):
-                return _positive_input_error("volatility", volatility)
-            if not math.isfinite(parsed_vol) or parsed_vol <= 0:
-                return _positive_input_error("volatility", parsed_vol)
-        rate_error = validate_option_rates(risk_free_rate, dividend_yield)
-        if rate_error:
-            return rate_error
-        rate_value = float(risk_free_rate)
-        vol_value = float(volatility)
         payload = _impl(
-            spot=float(spot),
-            strike=float(strike),
-            barrier=float(barrier),
-            maturity_days=int(maturity_days),
+            spot=spot,
+            strike=strike,
+            barrier=barrier,
+            maturity_days=maturity_days,
             option_type=option_type,
             barrier_type=barrier_type,
-            risk_free_rate=rate_value,
-            dividend_yield=float(dividend_yield),
-            volatility=vol_value,
-            rebate=float(rebate),
+            risk_free_rate=risk_free_rate,
+            dividend_yield=dividend_yield,
+            volatility=volatility,
+            rebate=rebate,
             valuation_date=valuation_date,
             calendar=calendar,
             maturity_basis=maturity_basis,
@@ -1448,37 +1318,6 @@ def options_barrier_price(
             heston_rho=heston_rho,
             barrier_already_hit=barrier_already_hit,
         )
-        if isinstance(payload, dict) and payload.get("success"):
-            warnings_out = list(payload.get("warnings") or [])
-            if rate_value >= 1.0:
-                warnings_out.append(
-                    "risk_free_rate is a decimal fraction; 5 means 500%, not 5%. Use 0.05 for 5%."
-                )
-            if str(model).strip().lower() != "heston" and vol_value >= 5.0:
-                warnings_out.append(
-                    "volatility is a decimal fraction; 20 means 2000%, not 20%. Use 0.20 for 20%."
-                )
-            if warnings_out:
-                payload["warnings"] = warnings_out
-            payload.update(
-                {
-                    "option_type": option_type,
-                    "barrier_type": barrier_type,
-                    "spot": float(spot),
-                    "strike": float(strike),
-                    "barrier": float(barrier),
-                    "barrier_already_hit": bool(barrier_already_hit),
-                    "maturity_days": int(maturity_days),
-                    "price_basis": (
-                        "premium per underlying unit, in the same currency/units as "
-                        "the supplied spot, strike and barrier (no symbol context)."
-                    ),
-                    "pricing_note": (
-                        f"{barrier_type} {option_type}: spot={float(spot)}, "
-                        f"strike={float(strike)}, barrier={float(barrier)}."
-                    ),
-                }
-            )
         return _apply_options_detail(
             payload,
             detail=detail,

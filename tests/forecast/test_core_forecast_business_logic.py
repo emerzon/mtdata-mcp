@@ -2026,38 +2026,6 @@ def test_options_and_quantlib_tool_routing(monkeypatch):
     assert out["valuation_date"] == "2026-07-03"
     assert out["barrier_already_hit"] is True
 
-    rejected = raw_price(
-        spot=100.0,
-        strike=105.0,
-        barrier=120.0,
-        maturity_days=0,
-    )
-    assert rejected["error_code"] == "invalid_parameter"
-    assert rejected["details"]["required_minimum"] == 1
-    assert rejected["valid_values"] == {"maturity_days": "integer >= 1"}
-
-    rejected_vol = raw_price(
-        spot=150.0,
-        strike=155.0,
-        barrier=140.0,
-        maturity_days=30,
-        volatility=-0.5,
-    )
-    assert rejected_vol["error_code"] == "invalid_parameter"
-    assert rejected_vol["details"]["parameter"] == "volatility"
-    assert rejected_vol["details"]["received"] == -0.5
-    assert "options_provider_status" not in str(rejected_vol)
-
-    rejected_strike = raw_price(
-        spot=150.0,
-        strike=0.0,
-        barrier=140.0,
-        maturity_days=30,
-    )
-    assert rejected_strike["error_code"] == "invalid_parameter"
-    assert rejected_strike["details"]["parameter"] == "strike"
-    assert "options_provider_status" not in str(rejected_strike)
-
     out = raw_cal(
         symbol="AAPL",
         expiration="2026-06-19",
@@ -2337,22 +2305,6 @@ def test_options_tools_validate_controls_before_provider_gate(
     assert result["parameter"] == parameter
 
 
-def test_options_barrier_price_rejects_relative_valuation_date():
-    raw_price = _unwrap(opt.options_barrier_price)
-
-    result = raw_price(
-        spot=100.0,
-        strike=105.0,
-        barrier=90.0,
-        maturity_days=30,
-        valuation_date="yesterday",
-    )
-
-    assert result["success"] is False
-    assert result["error_code"] == "invalid_valuation_date"
-    assert result["parameter"] == "valuation_date"
-
-
 def test_options_chain_tools_short_circuit_when_provider_not_ready(monkeypatch):
     raw_exp = _unwrap(opt.options_expirations)
     raw_chain = _unwrap(opt.options_chain)
@@ -2450,11 +2402,10 @@ def test_options_barrier_compact_keeps_numeric_pricing_inputs():
         "barrier_state_source": "explicit_prior_hit",
         "price": 1.23,
         "delta": 0.4,
-        "params_used": {
+        "pricing_inputs": {
             "risk_free_rate": 0.05,
             "dividend_yield": 0.01,
             "volatility": 0.2,
-            "rebate": 0.0,
         },
     }
 
@@ -2468,9 +2419,6 @@ def test_options_barrier_compact_keeps_numeric_pricing_inputs():
         "risk_free_rate": 0.05,
         "dividend_yield": 0.01,
         "volatility": 0.2,
-        "rebate": 0.0,
-        "rate_unit": "decimal_fraction",
-        "volatility_unit": "decimal_fraction",
     }
     assert result["option_status"] == "knocked_out"
     assert result["status"] == "expired"
@@ -2616,17 +2564,10 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
             "valuation_date": kwargs.get("valuation_date") or "2026-07-03",
             "maturity_date": "2026-08-02",
             "time_to_maturity_years": 30 / 365,
-            "params_used": {
-                "spot": kwargs["spot"],
-                "strike": kwargs["strike"],
-                "barrier": kwargs["barrier"],
-                "option_type": kwargs["option_type"],
-                "barrier_type": kwargs["barrier_type"],
-                "maturity_days": kwargs["maturity_days"],
+            "pricing_inputs": {
                 "risk_free_rate": kwargs["risk_free_rate"],
                 "dividend_yield": kwargs["dividend_yield"],
                 "volatility": kwargs["volatility"],
-                "rebate": kwargs["rebate"],
             },
         },
     )
@@ -2707,6 +2648,8 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
         105,
         120,
         30,
+        risk_free_rate=0.02,
+        volatility=0.2,
         valuation_date="2026-07-03",
         detail="compact",
     )
@@ -2728,9 +2671,6 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
         "risk_free_rate": 0.02,
         "dividend_yield": 0.0,
         "volatility": 0.2,
-        "rebate": 0.0,
-        "rate_unit": "decimal_fraction",
-        "volatility_unit": "decimal_fraction",
     }
     full_price = raw_price(100, 105, 120, 30, detail="full")
     assert full_price["delta"] == 0.4
@@ -2741,8 +2681,6 @@ def test_options_tools_support_compact_and_full_detail(monkeypatch):
     assert full_price["units"]["vega"] == (
         "premium_change_per_1.0_decimal_volatility"
     )
-    assert full_price["params_used"]["spot"] == 100
-
     compact_cal = raw_cal("AAPL", detail="compact")
     assert compact_cal["params"] == {"kappa": 1.0}
     assert compact_cal["spot_as_of"] == "2026-06-01T20:00:00Z"

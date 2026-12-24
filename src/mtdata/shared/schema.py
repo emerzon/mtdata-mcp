@@ -445,7 +445,7 @@ PARAM_HINTS = {
     "min_volume": "Minimum option volume filter.",
     "risk_free_rate": "Annual risk-free rate as a decimal fraction; 0.05 = 5% (default 0.02).",
     "dividend_yield": "Annual dividend yield for option pricing/calibration.",
-    "maturity_days": "Option time-to-maturity in days.",
+    "maturity_days": "Time to expiry in days.",
     "spot": "Current underlying spot price.",
     "strike": "Option strike price.",
     "max_contracts": "Maximum option contracts to use during calibration.",
@@ -454,7 +454,7 @@ PARAM_HINTS = {
         "Cash rebate: for knock-out options, paid when the barrier is hit; for "
         "knock-in options, paid at expiry if the barrier is never hit."
     ),
-    "volatility": "Annualized volatility as a decimal fraction; 0.20 = 20% (default 0.2).",
+    "volatility": "Yearly volatility as a decimal fraction; 0.20 = 20%.",
     # Finviz parameters
     "news_type": "News type: 'news' or 'blogs'.",
     "filters": "JSON filter dict for stock screener.",

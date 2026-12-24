@@ -53,8 +53,11 @@ def _make_fake_quantlib():  # noqa: C901
         def dayOfMonth(self):
             return _dt.date.fromordinal(self.ordinal).day
 
-    class _UnitedStates:
-        NYSE = "NYSE"
+    class _Calendar:
+        pass
+
+    class _UnitedStates(_Calendar):
+        NYSE = 1
 
         def __init__(self, market=None):
             self.market = market
@@ -65,12 +68,14 @@ def _make_fake_quantlib():  # noqa: C901
         def businessDaysBetween(self, start, end):
             return max(0, (end - start) - 4)
 
-    class _NullCalendar:
+    class _NullCalendar(_Calendar):
         def advance(self, date, days, _unit):
             return date + int(days)
 
         def businessDaysBetween(self, start, end):
             return max(0, end - start)
+
+    _UnitedStates.__name__, _NullCalendar.__name__ = "UnitedStates", "NullCalendar"
 
     class _Option:
         Call = "call"
@@ -250,6 +255,7 @@ def _make_fake_quantlib():  # noqa: C901
         Date=_Date,
         Settings=_Settings,
         Actual365Fixed=lambda: object(),
+        Calendar=_Calendar,
         UnitedStates=_UnitedStates,
         NullCalendar=_NullCalendar,
         Option=_Option,
@@ -315,139 +321,6 @@ def _qualified_contract(
         "quote_quality": "two_sided",
         "quote_usable_for_live_analysis": True,
     }
-
-
-def test_price_barrier_option_quantlib_rejects_non_positive_inputs():
-    cases = (
-        ("spot", {"spot": -150.0, "strike": 100.0, "barrier": 120.0, "volatility": 0.2}),
-        ("strike", {"spot": 100.0, "strike": 0.0, "barrier": 120.0, "volatility": 0.2}),
-        ("barrier", {"spot": 100.0, "strike": 100.0, "barrier": -1.0, "volatility": 0.2}),
-        ("volatility", {"spot": 100.0, "strike": 100.0, "barrier": 120.0, "volatility": -0.5}),
-    )
-    for parameter, kwargs in cases:
-        out = qtools.price_barrier_option_quantlib(
-            maturity_days=30,
-            **kwargs,
-        )
-        assert out["error_code"] == "invalid_parameter"
-        assert out["details"]["parameter"] == parameter
-        assert "options_provider_status" not in str(out)
-
-
-def test_price_barrier_option_quantlib_rejects_negative_rebate():
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=120.0,
-        maturity_days=30,
-        rebate=-1.0,
-    )
-
-    assert out["error_code"] == "invalid_rebate"
-
-
-def test_default_valuation_date_uses_selected_calendar_timezone():
-    valuation_day, timezone_name, source, warning = qtools._default_valuation_date(
-        "UnitedStates.NYSE",
-        now_utc=_dt.datetime(2026, 8, 14, 1, 10, tzinfo=_dt.timezone.utc),
-    )
-
-    assert valuation_day == _dt.date(2026, 8, 13)
-    assert timezone_name == "America/New_York"
-    assert source == "default_calendar_local_date"
-    assert warning is None
-
-
-def test_price_barrier_option_quantlib_exposes_calendar_overrides(monkeypatch):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=120.0,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_out",
-        calendar="NullCalendar",
-        maturity_basis="business_days",
-        valuation_date="2026-07-03",
-    )
-
-    assert out["success"] is True
-    assert out["pricing_assumptions"]["calendar"] == "NullCalendar"
-    assert out["pricing_assumptions"]["maturity_basis"] == "business_days"
-    assert out["params_used"]["calendar"] == "NullCalendar"
-    assert out["params_used"]["maturity_basis"] == "business_days"
-    assert out["valuation_date"] == "2026-07-03"
-    assert out["valuation_timezone"] == "UTC"
-    assert out["valuation_date_source"] == "explicit"
-    assert out["maturity_date"] == "2026-08-02"
-    assert out["time_to_maturity_years"] == 30 / 365
-    assert out["params_used"]["valuation_date"] == "2026-07-03"
-
-
-def test_price_barrier_option_quantlib_returns_knocked_out_payoff(monkeypatch):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-    out = qtools.price_barrier_option_quantlib(
-        spot=115.0,
-        strike=100.0,
-        barrier=110.0,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_out",
-        risk_free_rate=0.02,
-        dividend_yield=0.0,
-        volatility=0.2,
-        rebate=0.0,
-    )
-
-    assert out["success"] is True
-    assert out["price"] == 0.0
-    assert out["status"] == "knocked_out"
-    assert out["delta"] == 0.0
-    assert out["gamma"] == 0.0
-    assert out["vega"] == 0.0
-    assert out["params_used"]["spot"] == 115.0
-    assert out["params_used"]["barrier"] == 110.0
-
-
-def test_price_barrier_option_quantlib_accepts_explicit_prior_hit(monkeypatch):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=110.0,
-        maturity_days=30,
-        option_type="call",
-        barrier_type="up_out",
-        barrier_already_hit=True,
-        valuation_date="2026-07-03",
-    )
-
-    assert out["success"] is True
-    assert out["status"] == "knocked_out"
-    assert out["barrier_state_source"] == "explicit_prior_hit"
-    assert out["params_used"]["barrier_already_hit"] is True
-
-
-def test_price_barrier_option_quantlib_restores_global_evaluation_date(monkeypatch):
-    fake = _make_fake_quantlib()
-    original_date = fake.Date(2, 1, 2025)
-    fake.Settings.instance().evaluationDate = original_date
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", fake)
-
-    out = qtools.price_barrier_option_quantlib(
-        spot=115.0,
-        strike=100.0,
-        barrier=110.0,
-        maturity_days=30,
-        barrier_type="up_out",
-        valuation_date="2026-07-03",
-    )
-
-    assert out["success"] is True
-    assert fake.Settings.instance().evaluationDate.ordinal == original_date.ordinal
 
 
 def test_calibrate_heston_quantlib_from_options_with_fake_backend(monkeypatch):
@@ -1016,56 +889,6 @@ def test_calibrate_heston_rejects_nonpositive_contract_maturity(
     assert out["expiration"] == "2026-12-19"
 
 
-def test_price_barrier_option_validates_calendar_before_knocked_out_payoff(
-    monkeypatch,
-):
-    monkeypatch.setitem(__import__("sys").modules, "QuantLib", _make_fake_quantlib())
-    out = qtools.price_barrier_option_quantlib(
-        spot=150.0,
-        strike=155.0,
-        barrier=140.0,
-        maturity_days=30,
-        barrier_type="up_out",
-        calendar="DefinitelyNotARealCalendar",
-    )
-
-    assert out.get("success") is not True
-    assert out["error_code"] == "invalid_calendar"
-    assert "DefinitelyNotARealCalendar" in out["error"]
-
-
-def test_default_valuation_date_maps_japan_and_uk_timezones():
-    japan_day, japan_tz, japan_source, japan_warning = qtools._default_valuation_date(
-        "Japan",
-        now_utc=_dt.datetime(2026, 8, 14, 15, 10, tzinfo=_dt.timezone.utc),
-    )
-    uk_day, uk_tz, uk_source, uk_warning = qtools._default_valuation_date(
-        "UnitedKingdom",
-        now_utc=_dt.datetime(2026, 8, 14, 1, 10, tzinfo=_dt.timezone.utc),
-    )
-
-    assert japan_tz == "Asia/Tokyo"
-    assert japan_source == "default_calendar_local_date"
-    assert japan_warning is None
-    assert japan_day == _dt.date(2026, 8, 15)
-    assert uk_tz == "Europe/London"
-    assert uk_source == "default_calendar_local_date"
-    assert uk_warning is None
-    assert uk_day == _dt.date(2026, 8, 14)
-
-
-def test_unmapped_calendar_uses_utc_fallback_label():
-    day, timezone_name, source, warning = qtools._default_valuation_date(
-        "NullCalendar",
-        now_utc=_dt.datetime(2026, 8, 14, 1, 10, tzinfo=_dt.timezone.utc),
-    )
-
-    assert timezone_name == "UTC"
-    assert source == "default_calendar_local_date"
-    assert warning is None
-    assert day == _dt.date(2026, 8, 14)
-
-
 def _yahoo_proxy_contract(
     strike: float,
     *,
@@ -1220,16 +1043,3 @@ def test_calibrate_heston_rejection_keeps_provider_provenance(monkeypatch):
     assert out["retrieved_at"] == "2026-12-01T20:00:00Z"
     assert out["market_state"] == "POSTPOST"
     assert out["underlying_quote"]["market_state"] == "POSTPOST"
-
-
-def test_price_barrier_option_quantlib_rejects_heston_params_without_model():
-    out = qtools.price_barrier_option_quantlib(
-        spot=100.0,
-        strike=100.0,
-        barrier=120.0,
-        maturity_days=30,
-        heston_v0=0.04,
-    )
-
-    assert out["error_code"] == "invalid_parameter"
-    assert out["parameter"] == "model"

@@ -194,8 +194,8 @@ calendar-local date. Invalid calendars are rejected before any knocked-out
 early return.
 
 ```bash
-# Down-and-out call (knock-out if price falls to barrier)
-mtdata-cli options_barrier_price 150 --strike 155 --barrier 140 --maturity-days 30 --option-type call --barrier-type down_out --volatility 0.25 --json
+# A call that ends if price falls to 140 (a down-and-out call)
+mtdata-cli options_barrier_price 150 --strike 155 --barrier 140 --maturity-days 30 --volatility 0.25 --json
 
 # Up-and-in put (activates if price rises to barrier)
 mtdata-cli options_barrier_price 150 --strike 145 --barrier 160 --maturity-days 60 --option-type put --barrier-type up_in --volatility 0.3 --json
@@ -204,7 +204,7 @@ mtdata-cli options_barrier_price 150 --strike 145 --barrier 160 --maturity-days 
 mtdata-cli options_barrier_price 150 --strike 155 --barrier 140 --maturity-days 30 --barrier-type down_out --model heston --heston-v0 0.04 --heston-kappa 1.5 --heston-theta 0.04 --heston-sigma 0.3 --heston-rho -0.5 --json
 
 # Existing contract whose barrier was touched before valuation
-mtdata-cli options_barrier_price 150 --strike 145 --barrier 160 --maturity-days 60 --barrier-type up_in --barrier-already-hit true --json
+mtdata-cli options_barrier_price 150 --strike 145 --barrier 160 --maturity-days 60 --barrier-type up_in --barrier-already-hit true --volatility 0.3 --json
 ```
 
 | Parameter | Default | Description |
@@ -212,19 +212,19 @@ mtdata-cli options_barrier_price 150 --strike 145 --barrier 160 --maturity-days 
 | `spot` (positional) | (required) | Current spot price |
 | `--strike` | (required) | Strike price |
 | `--barrier` | (required) | Barrier level |
-| `--maturity-days` | (required) | Time to maturity in calendar days |
+| `--maturity-days` | (required) | Days to expiry. Parts of a day count: `1.25` is 30 hours |
 | `--option-type` | `call` | `call` or `put` |
-| `--barrier-type` | `up_out` | `up_in`, `up_out`, `down_in`, `down_out` |
-| `--barrier-already-hit` | `false` | Set `true` for an existing monitored contract whose barrier was touched before valuation, even when current spot has returned to the unbreached side. A prior knock-out assumes the on-hit rebate is already paid and returns zero remaining premium |
-| `--risk-free-rate` | 0.02 | Risk-free rate (decimal) |
-| `--dividend-yield` | 0.0 | Dividend yield (decimal) |
-| `--volatility` | 0.2 | Black implied volatility (decimal, e.g., 0.2 = 20%). Used only with `--model black_scholes_merton` |
+| `--barrier-type` | `down_out` or `up_out` | `up_in`, `up_out`, `down_in`, `down_out`. Omitted, the option ends at the barrier: `down_out` if it lies below spot, otherwise `up_out`. The answer then says `barrier_type_derived: true` |
+| `--barrier-already-hit` | `false` | Set `true` if price touched the barrier earlier in the life of the contract, even if it has come back since. Needs `--barrier-type`. The rebate of a knock-out counts as paid, so nothing is left of it |
+| `--risk-free-rate` | 0.02 | Yearly risk-free rate, as a decimal fraction. The answer reminds you of the default if the option lasts longer than 90 days |
+| `--dividend-yield` | 0.0 | Yearly dividend yield, as a decimal fraction |
+| `--volatility` | (required) | Yearly volatility as a decimal fraction: `0.2` is 20%. No input matters more: this call costs 0.31 at 10%, 1.61 at 20% and 5.28 at 50%. Take `implied_volatility` of a similar option from `options_chain`, or `volatility_annualized` from [`forecast_volatility_estimate`](forecast/VOLATILITY.md). Not used with `--model heston` |
 | `--model` | `black_scholes_merton` | `black_scholes_merton` (analytic flat-vol barrier) or `heston` (`FdHestonBarrierEngine`) |
 | `--heston-v0` / `--heston-kappa` / `--heston-theta` / `--heston-sigma` / `--heston-rho` | (required with `--model heston`) | The five Heston parameters from `options_heston_calibrate` |
 | `--rebate` | 0.0 | Knock-out: paid if the barrier is hit. Knock-in: paid at expiry only if the barrier is never hit |
 | `--valuation-date` | mapped calendar local date | Valuation date in `YYYY-MM-DD`; omitted uses the calendar's IANA local date, or UTC with `utc_fallback` when unmapped |
-| `--calendar` | `UnitedStates.NYSE` | QuantLib calendar name (for example `UnitedStates.NYSE` or `NullCalendar`) |
-| `--maturity-basis` | `calendar_days` | Interpret `--maturity-days` as `calendar_days` or `business_days` in the selected calendar |
+| `--calendar` | `UnitedStates.NYSE` | Calendar of QuantLib, for example `NYSE`, `TARGET`, `UnitedKingdom` or `NullCalendar`. A wrong name returns the list of valid ones |
+| `--maturity-basis` | `calendar_days` | Interpret `--maturity-days` as `calendar_days` or as whole `business_days` in the selected calendar |
 
 **Barrier types explained:**
 
@@ -234,6 +234,10 @@ mtdata-cli options_barrier_price 150 --strike 145 --barrier 160 --maturity-days 
 | `up_out` | Option deactivates when price rises through barrier |
 | `down_in` | Option activates when price falls through barrier |
 | `down_out` | Option deactivates when price falls through barrier |
+
+The answer has a warning if the contract is probably not the one you mean: if
+price is beyond the barrier already, or if the option can never pay, such as an
+`up_out` call whose strike lies above the barrier.
 
 **Returns:** Option price and Greeks (delta, gamma, vega). Gamma is quoted per
 squared underlying-price unit. Vega is quoted per `1.0` change in decimal
@@ -350,7 +354,7 @@ Heston barrier engine, not the analytic Black–Scholes barrier.
 |------|---------|
 | List expirations | `mtdata-cli options_expirations AAPL` |
 | Options chain | `mtdata-cli options_chain AAPL --option-type call` |
-| Barrier option price | `mtdata-cli options_barrier_price 150 --strike 155 --barrier 140 --maturity-days 30` |
+| Barrier option price | `mtdata-cli options_barrier_price 150 --strike 155 --barrier 140 --maturity-days 30 --volatility 0.25` |
 | Heston calibration | `mtdata-cli options_heston_calibrate AAPL` |
 
 ---
