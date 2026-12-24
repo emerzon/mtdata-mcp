@@ -123,7 +123,7 @@ def test_with_a_limit_per_bucket_the_offset_counts_in_each_bucket(busy):
 
 
 def test_an_answer_says_nothing_twice_and_has_no_empty_fields(feed):
-    feed.general = [headline("Euro edges up")]
+    feed.general = [headline("Euro edges up"), headline("Shop opens", date="Dec-01")]
     feed.calendar = [
         release("Fed Interest Rate Decision", "2026-12-03T14:00:00", forecast="3.75%", previous="4.00%"),
         release("GDP Growth Rate QoQ Final", "2026-12-04T08:30:00", category="GDP Growth Rate"),
@@ -131,6 +131,8 @@ def test_an_answer_says_nothing_twice_and_has_no_empty_fields(feed):
     compact = feed.news("EURUSD")
     assert compact["is_realtime"] is False
     assert not {"delivery", "freshness_warning", "market_wide_note"} & {*compact}
+    (dated,) = compact["general_news"]
+    assert {*dated} == {"title", "source", "kind", "publication_date", "url"}
     decision, growth = compact["upcoming_events"]
     assert decision == {
         "title": "Fed Interest Rate Decision (USD)",

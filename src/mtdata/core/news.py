@@ -43,9 +43,9 @@ _NEWS_BUCKET_KEYS = (
 )
 # What a compact row shows, in this order.
 _COMPACT_ROW_FIELDS = (
-    "title", "event", "source", "provider", "kind", "impact", "published_at", "publication_date", "source_timezone",
-    "scheduled_at", "event_time_precision", "reference_date", "relative_time", "timestamp_quality", "future_by_seconds",
-    "relevance_score", "match_reason", "merged_titles", "url", "summary",
+    "title", "event", "source", "provider", "kind", "impact", "published_at", "publication_date", "scheduled_at",
+    "event_time_precision", "reference_date", "relative_time", "timestamp_quality", "future_by_seconds", "relevance_score",
+    "match_reason", "merged_titles", "url", "summary",
 )  # fmt: skip
 _NEWS_COMPACT_BROAD_LIMIT = 10
 
