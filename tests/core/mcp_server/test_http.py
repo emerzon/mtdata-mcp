@@ -131,6 +131,17 @@ def started(monkeypatch):
     return calls
 
 
+@pytest.mark.parametrize("host", ["0.0.0.0", "127.0.0.1"])
+def test_the_log_names_an_address_that_works_on_this_computer(monkeypatch, started, capsys, host):
+    for name, value in {**LAN, "MCP_AUTH_TOKEN": TOKEN, "FASTMCP_HOST": host}.items():
+        monkeypatch.setenv(name, value)
+    server.main_streamable_http()
+
+    log = capsys.readouterr().err
+    assert "Address for clients: http://127.0.0.1:8000/mcp\n" in log and "mt5.example.com" in log
+    assert started[-1]["host"] == host
+
+
 @pytest.mark.parametrize("start, path", [(server.main_streamable_http, "/mcp"), (server.main_sse, "/sse")])
 def test_the_log_says_where_to_connect(monkeypatch, started, capsys, start, path):
     monkeypatch.setenv("FASTMCP_PORT", "8765")

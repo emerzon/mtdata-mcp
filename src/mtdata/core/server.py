@@ -109,7 +109,8 @@ def _serve_http(runtime: McpRuntimeSettings) -> None:
 
     from ._mcp_http import http_app
 
-    address = f"http://{f'[{runtime.host}]' if ':' in runtime.host else runtime.host}:{runtime.port}"
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(runtime.host, runtime.host)  # Nobody can connect to a wildcard.
+    address = f"http://{f'[{host}]' if ':' in host else host}:{runtime.port}"
     logger.info("Address for clients: %s%s", address, runtime.path)
     logger.info("Address for monitors: %s/live and %s/ready", address, address)
     logger.info("Accepted host names: %s. MCP_ALLOWED_HOSTS adds others.", ", ".join(runtime.allowed_hosts))
