@@ -47,6 +47,15 @@ def screener(
             )
         ),
     ] = None,
+    signal: Annotated[
+        Optional[str],
+        Field(
+            description=(
+                "Ready-made screen of Finviz, for example Top Gainers, Unusual "
+                "Volume, New High, or Oversold. Goes together with filters."
+            )
+        ),
+    ] = None,
     order: Annotated[
         str,
         Field(
@@ -73,7 +82,7 @@ def screener(
         Field(
             description=(
                 "Exact filter name to describe when list_filters is true; order "
-                "lists all sort keys."
+                "and signal list the values of these parameters."
             )
         ),
     ] = None,
@@ -130,6 +139,7 @@ def screener(
         valid_values = {
             "results": [
                 "filters",
+                "signal",
                 "order",
                 "view",
                 "limit",
@@ -150,6 +160,8 @@ def screener(
             invalid = []
             if not _screener_filters_are_default(filters):
                 invalid.append("filters")
+            if signal not in (None, ""):
+                invalid.append("signal")
             if str(order) != "-marketcap":
                 invalid.append("order")
             if str(view) != "overview":
@@ -167,7 +179,7 @@ def screener(
                     details={"invalid": invalid, "mode": "list_filters"},
                     valid_values=valid_values,
                     remediation=(
-                        "Drop --filters/--order/--view/--page to list the "
+                        "Drop --filters/--signal/--order/--view/--page to list the "
                         "filter catalog, or omit --list-filters to screen."
                     ),
                 )
@@ -208,6 +220,7 @@ def screener(
                 )
             payload = finviz_screen(
                 filters=filters,
+                signal=signal,
                 order=order,
                 limit=int(limit),
                 page=int(page),

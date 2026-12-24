@@ -51,11 +51,16 @@ def _screen_view(name: str) -> Any:
 
 @finviz_page
 def screen_page(
-    view: str, filters: Tuple[Tuple[str, str], ...] = (), order: str = "Ticker", ascend: bool = True, number: int = 1
+    view: str,
+    filters: Tuple[Tuple[str, str], ...] = (),
+    signal: str = "",
+    order: str = "Ticker",
+    ascend: bool = True,
+    number: int = 1,
 ) -> ScreenPage:
     """Read one page of a screen: up to 20 stocks, and how many match in all."""
     screener = _screen_view(view)
-    screener.set_filter(filters_dict=dict(filters))
+    screener.set_filter(signal=signal, filters_dict=dict(filters))
     frame = screener.screener_view(order=order, ascend=ascend, select_page=number, verbose=0)
     return ScreenPage(_records(frame), screener.total)
 

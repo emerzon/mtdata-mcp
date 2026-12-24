@@ -196,6 +196,17 @@ def _find_finviz_label(name: str, codes: Dict[str, str], ours: Optional[Dict[str
     return known.get(_compact_finviz_filter_token(name))
 
 
+def _unknown_finviz_name(parameter: str, name: str, message: str, codes: Dict[str, str], remediation: str) -> Dict[str, Any]:
+    return _finviz_error_payload(
+        message,
+        code="finviz_invalid_parameter",
+        operation="finviz_screen",
+        details={parameter: name},
+        valid_values={parameter: list(codes)},
+        remediation=remediation,
+    )
+
+
 def _resolve_finviz_screen_order(order: str) -> tuple[str, bool, Optional[Dict[str, Any]]]:
     """Return the label to sort by and whether the smallest comes first, or an error with all labels."""
     from finvizfinance.constants import order_dict
@@ -203,16 +214,27 @@ def _resolve_finviz_screen_order(order: str) -> tuple[str, bool, Optional[Dict[s
     label = _find_finviz_label(order, order_dict, _ORDER_CODES)
     if label is not None:
         return label, not order.strip().startswith("-"), None
-    return "", True, _finviz_error_payload(
+    return "", True, _unknown_finviz_name(
+        "order",
+        order,
         f"The screener cannot sort by {order!r}.",
-        code="finviz_invalid_parameter",
-        operation="finviz_screen",
-        details={"order": order},
-        valid_values={"order": list(order_dict)},
-        remediation=(
-            "Choose a name from valid_values.order or a column of the answer, with a leading minus for the largest "
-            "first, for example --order=-dividend_yield."
-        ),
+        order_dict,
+        "Choose a name from valid_values.order or a column of the answer, with a leading minus for the largest first, "
+        "for example --order=-dividend_yield.",
+    )
+
+
+def _resolve_finviz_signal(signal: Optional[str]) -> tuple[str, Optional[Dict[str, Any]]]:
+    """Return the label of a ready-made screen, or an error with all labels."""
+    from finvizfinance.constants import signal_dict
+
+    if not signal:
+        return "", None
+    label = _find_finviz_label(signal, signal_dict)
+    if label is not None:
+        return label, None
+    return "", _unknown_finviz_name(
+        "signal", signal, f"Finviz has no signal {signal!r}.", signal_dict, "Choose a name from valid_values.signal."
     )
 
 
@@ -412,10 +434,10 @@ def _finviz_filter_search_rank(
 
 
 def _screener_catalogue() -> Dict[str, Dict[str, Any]]:
-    """The filters of the screener, and in the same form the values of its parameter order."""
-    from finvizfinance.constants import order_dict
+    """The filters of the screener, and in the same form the values of its parameters order and signal."""
+    from finvizfinance.constants import order_dict, signal_dict
 
-    return {"order": {"option": order_dict}, **_finviz_filter_dict()}
+    return {"order": {"option": order_dict}, "signal": {"option": signal_dict}, **_finviz_filter_dict()}
 
 
 def finviz_filters_list(
@@ -579,6 +601,7 @@ def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[
 
 def finviz_screen(
     filters: Optional[Union[str, Dict[str, Any]]] = None,
+    signal: Optional[str] = None,
     order: str = "-marketcap",
     limit: Annotated[int, Field(ge=1)] = 20,
     page: Annotated[int, Field(ge=1)] = 1,
@@ -588,24 +611,34 @@ def finviz_screen(
     """Screen US stocks. Internal adapter of the tool ``screener``.
 
     ``filters`` are a dictionary such as {"Exchange": "NASDAQ"}, the same as JSON, pairs such as "country=USA,pe_under=15",
-    or Finviz's own tokens such as "cap_largeover,exch_nyse". ``order`` is a label or code of Finviz or a column of the
-    answer, with a leading minus for the largest first.
+    or Finviz's own tokens such as "cap_largeover,exch_nyse". ``signal`` is one of Finviz's ready-made screens, such as
+    "Top Gainers". ``order`` is a label or code of Finviz or a column of the answer, with a leading minus for the largest
+    first.
     """
 
     def _run() -> Dict[str, Any]:
         filters_dict, filter_error = _resolve_finviz_screen_filters(filters)
         if filter_error is not None:
             return filter_error
+        signal_label, signal_error = _resolve_finviz_signal(signal)
+        if signal_error is not None:
+            return signal_error
         order_label, ascend, order_error = _resolve_finviz_screen_order(order)
         if order_error is not None:
             return order_error
         result = screen_stocks(
-            filters=filters_dict, order=order_label, ascend=ascend, limit=limit, page=page, view=view
+            filters=filters_dict,
+            signal=signal_label,
+            order=order_label,
+            ascend=ascend,
+            limit=limit,
+            page=page,
+            view=view,
         )
         if not result.get("success"):
             return result
-        return _screen_payload({**result, "order": order}, limit=limit, detail=detail)
+        asked = {"signal": signal_label, "order": order} if signal_label else {"order": order}
+        return _screen_payload({**result, **asked}, limit=limit, detail=detail)
 
-    return _run_logged_tool(
-        "finviz_screen", {"limit": limit, "page": page, "view": view, "order": order, "detail": detail}, _run
-    )
+    fields = {"limit": limit, "page": page, "view": view, "signal": signal, "order": order, "detail": detail}
+    return _run_logged_tool("finviz_screen", fields, _run)

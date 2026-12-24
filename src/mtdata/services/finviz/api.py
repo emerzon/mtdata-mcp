@@ -192,6 +192,7 @@ def get_stock_peers(symbol: str) -> Dict[str, Any]:
 @_answer("screener")
 def screen_stocks(
     filters: Optional[Dict[str, str]] = None,
+    signal: str = "",
     order: str = "Market Cap.",
     ascend: bool = False,
     limit: int = 20,
@@ -200,11 +201,12 @@ def screen_stocks(
 ) -> Dict[str, Any]:
     """Screen US stocks. All cells stay as Finviz prints them, for example "9.47%" and "5.07T".
 
-    ``filters`` maps Finviz's filter names to their options, for example ``{"Exchange": "NASDAQ"}``. ``order`` is
-    Finviz's name of the column to sort by. ``view`` picks the columns.
+    ``filters`` maps Finviz's filter names to their options, for example ``{"Exchange": "NASDAQ"}``. ``signal`` is the
+    name of a ready-made screen such as "Top Gainers", and ``order`` that of the column to sort by. ``view`` picks the
+    columns.
     """
     limit, page = sanitize_pagination(limit, page)
-    request = (view, tuple((filters or {}).items()), order, ascend)
+    request = (view, tuple((filters or {}).items()), signal, order, ascend)
     stocks, total = _read_rows(
         lambda number: screen_page(*request, number), SCREEN_PAGE_ROWS, start=(page - 1) * limit, count=limit
     )
@@ -320,7 +322,7 @@ def get_earnings_calendar(
     first_day, last_day = finviz_earnings_period_window(period_key, now.date())
 
     def load(number: int) -> Any:
-        return screen_page("financial", (("Earnings Date", period),), "Earnings Date", True, number)
+        return screen_page("financial", (("Earnings Date", period),), "", "Earnings Date", True, number)
 
     def session_of(row: Dict[str, Any]) -> tuple[Optional[datetime.date], Optional[str], datetime.time]:
         cell = str(row.get("Earnings") or "")

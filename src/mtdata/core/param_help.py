@@ -186,6 +186,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("wait_event", "magic"): "MT5 magic number filter for account events from one strategy or EA. Omit for all magic numbers.",
     ("screener", "filters"): "Filter key=value pairs, operator aliases like beta_under=1, Finviz shorthand, or JSON object. Examples: 'country=USA,marketcap=mega', 'pe_under=15,beta_under=1', 'cap_largeover,exch_nyse', '{\"Exchange\":\"NASDAQ\",\"Sector\":\"Technology\"}'. Common keys include Exchange, Index, Sector, Industry, Country, Market Cap., P/E, Dividend Yield, RSI (14), Average Volume, and Price.",
     ("screener", "limit"): "Max screener results to return on this page.",
+    ("screener", "signal"): (
+        "Ready-made screen of Finviz, e.g. 'Top Gainers', 'Unusual Volume', or "
+        "Oversold; goes together with --filters. --list-filters true "
+        "--filter-name signal lists all names."
+    ),
     ("screener", "order"): (
         "Sort key: a column of the answer or a name of Finviz, with a leading "
         "minus for the largest first (default -marketcap), e.g. "

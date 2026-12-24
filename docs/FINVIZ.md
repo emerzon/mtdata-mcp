@@ -169,13 +169,18 @@ mtdata-cli screener --list-filters true --json
 mtdata-cli screener --list-filters true --search dividend --json
 mtdata-cli screener --list-filters true --filter-name "Market Cap." --json
 
-# All names that --order takes
+# The largest gains of the day among companies worth more than 10 billion dollars
+mtdata-cli screener --signal "Top Gainers" --filters cap_largeover --order=-change --json
+
+# All names that --order and --signal take
 mtdata-cli screener --list-filters true --filter-name order --value-limit 100 --json
+mtdata-cli screener --list-filters true --filter-name signal --value-limit 100 --json
 ```
 
 | Flag | Default | What it does |
 |------|---------|----------------|
 | `--filters` | (none) | JSON object, `key=value` pairs, or Finviz shorthand. Names are provider-defined. |
+| `--signal` | (none) | One of Finviz's ready-made screens, such as `Top Gainers`, `Unusual Volume`, `New High`, `Oversold`, or `Double Bottom`. Filters narrow it down further. |
 | `--order` | `-marketcap` | What to sort by: a column of the answer, such as `pe_ratio`, or a name of Finviz. A leading minus puts the largest first: `--order=-dividend_yield`. |
 | `--view` | `overview` | Column set: `overview`, `valuation`, `financial`, `ownership`, `performance`, `technical`. |
 | `--list-filters` | `false` | List valid filter names instead of screening. |
