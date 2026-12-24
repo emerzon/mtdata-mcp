@@ -65,7 +65,7 @@ def ohlc_arrays(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray, n
     """Open, high, low and close of the bars."""
     prices = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
     if not (np.isfinite(prices) & (prices > 0)).all():
-        raise ValueError("Every bar needs an open, high, low and close above zero.")
+        raise ValueError("Some bars have no price above zero. Choose a time range without them.")
     open_, high, low, close = prices.T
     return open_, high, low, close
 

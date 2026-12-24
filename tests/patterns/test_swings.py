@@ -125,5 +125,5 @@ def test_bars_without_a_price_are_an_error(price):
     frame = random_bars(20, 0)
     frame.loc[3, "low"] = price
 
-    with pytest.raises(ValueError, match="needs an open, high, low and close above zero"):
+    with pytest.raises(ValueError, match="no price above zero"):
         ohlc_arrays(frame)
