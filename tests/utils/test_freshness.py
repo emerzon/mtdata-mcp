@@ -4,12 +4,10 @@ from mtdata.utils import time as time_utils
 from mtdata.utils.freshness import (
     closed_session_context,
     completed_bar_freshness_fields,
+    forex_closure_window,
     format_freshness_label,
     freshness_hole_explained_by_session,
-    freshness_hole_explained_by_weekend,
-    is_standard_weekend_closure,
     round_age_seconds,
-    standard_weekend_overlap_seconds,
 )
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.time import bar_close_epoch
@@ -206,8 +204,8 @@ def test_weekend_boundary_tracks_new_york_daylight_saving_time() -> None:
     winter_before_reopen = datetime(2026, 1, 4, 21, 30, tzinfo=timezone.utc)
     winter_after_reopen = datetime(2026, 1, 4, 22, 30, tzinfo=timezone.utc)
 
-    assert is_standard_weekend_closure(winter_before_reopen)
-    assert not is_standard_weekend_closure(winter_after_reopen)
+    assert forex_closure_window(winter_before_reopen)
+    assert not forex_closure_window(winter_after_reopen)
 
 
 def test_monthly_bar_close_uses_calendar_month_boundary(monkeypatch) -> None:
@@ -270,43 +268,47 @@ def test_monthly_bar_close_uses_broker_local_month(monkeypatch) -> None:
     assert bar_close_epoch(opened, "MN1") == expected
 
 
-def test_weekend_overlap_covers_friday_close_to_saturday_cutoff() -> None:
-    last_completed = datetime(2026, 8, 28, 21, tzinfo=timezone.utc).timestamp()
-    cutoff = datetime(2026, 8, 29, 21, tzinfo=timezone.utc).timestamp()
-
-    assert standard_weekend_overlap_seconds(last_completed, cutoff) == 24 * 60 * 60
-    assert freshness_hole_explained_by_weekend(
-        last_completed_epoch=last_completed,
-        cutoff_epoch=cutoff,
+def _hole_is_explained(last_completed: str, cutoff: str) -> bool:
+    start, end = (datetime.fromisoformat(value).replace(tzinfo=timezone.utc) for value in (last_completed, cutoff))
+    return freshness_hole_explained_by_session(
+        "EURUSD",
+        last_completed_epoch=start.timestamp(),
+        cutoff_epoch=end.timestamp(),
         bar_seconds=86400,
     )
 
 
-def test_weekday_freshness_hole_is_not_explained_by_weekend() -> None:
-    last_completed = datetime(2026, 8, 24, 21, tzinfo=timezone.utc).timestamp()
-    cutoff = datetime(2026, 8, 25, 21, tzinfo=timezone.utc).timestamp()
-
-    assert standard_weekend_overlap_seconds(last_completed, cutoff) == 0.0
-    assert not freshness_hole_explained_by_weekend(
-        last_completed_epoch=last_completed,
-        cutoff_epoch=cutoff,
-        bar_seconds=86400,
-    )
+def test_a_missing_day_is_explained_by_a_weekend_or_a_forex_holiday_only() -> None:
+    assert _hole_is_explained("2026-08-28T21:00", "2026-08-29T21:00")
+    assert _hole_is_explained("2026-12-24T22:00", "2026-12-27T22:00")
+    assert not _hole_is_explained("2026-08-24T21:00", "2026-08-25T21:00")
+    assert not _hole_is_explained("2026-12-23T22:00", "2026-12-24T22:00")
 
 
-def test_standard_weekend_closure_uses_new_york_close_boundaries() -> None:
-    assert is_standard_weekend_closure(
-        datetime(2026, 6, 14, 20, 59, tzinfo=timezone.utc)
-    )
-    assert not is_standard_weekend_closure(
-        datetime(2026, 6, 14, 21, 0, tzinfo=timezone.utc)
-    )
-    assert not is_standard_weekend_closure(
-        datetime(2026, 6, 12, 20, 59, tzinfo=timezone.utc)
-    )
-    assert is_standard_weekend_closure(
-        datetime(2026, 6, 12, 21, 0, tzinfo=timezone.utc)
-    )
+def test_forex_closures_start_and_end_at_17_00_in_new_york() -> None:
+    def window(text: str):
+        found = forex_closure_window(datetime.fromisoformat(text).replace(tzinfo=timezone.utc))
+        return found and tuple(moment.strftime("%m-%d %H:%M") for moment in found)
+
+    summer_weekend = ("06-12 21:00", "06-14 21:00")
+    assert window("2026-06-12T20:59") is None
+    assert window("2026-06-12T21:00") == summer_weekend
+    assert window("2026-06-14T20:59") == summer_weekend
+    assert window("2026-06-14T21:00") is None
+    # Christmas on a Friday and the weekend after it are one closure, New Year's Day in mid-week is short.
+    assert window("2026-12-24T21:59") is None
+    assert window("2026-12-24T22:00") == window("2026-12-27T21:59") == ("12-24 22:00", "12-27 22:00")
+    assert window("2025-01-01T12:00") == ("12-31 22:00", "01-01 22:00")
+
+
+def test_the_forex_holidays_are_called_by_their_name() -> None:
+    christmas = closed_session_context("EURUSD", now_epoch=datetime(2026, 12, 25, 12, tzinfo=timezone.utc).timestamp())
+    day_after = closed_session_context("EURUSD", now_epoch=datetime(2026, 12, 26, 12, tzinfo=timezone.utc).timestamp())
+
+    assert (christmas["market_status_reason"], christmas["holiday"]) == ("holiday", "Christmas Day")
+    assert (day_after["market_status_reason"], day_after.get("holiday")) == ("weekend", None)
+    assert christmas["assumed_closure_end"] == day_after["assumed_closure_end"] == "2026-12-27T22:00:00Z"
+    assert closed_session_context("BTCUSD", now_epoch=datetime(2026, 12, 25, 12, tzinfo=timezone.utc).timestamp()) is None
 
 
 def test_closed_session_context_does_not_relax_very_old_data():

@@ -15,7 +15,7 @@ from ..shared.market_units import forex_points_per_pip
 from ..utils.coercion import finite_real
 from ..utils.freshness import (
     closed_session_context,
-    standard_weekend_window,
+    forex_closure_window,
 )
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import resolve_public_symbol, symbol_price_digits, symbol_price_point
@@ -179,7 +179,7 @@ def analyze_microstructure(  # noqa: C901
         and request.start is None
         and request.end is None
     ):
-        closure = standard_weekend_window(end)
+        closure = forex_closure_window(end)
         if closure is not None:
             completed_end = closure[0]
             completed_start = completed_end - timedelta(minutes=request.minutes_back)

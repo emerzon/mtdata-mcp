@@ -919,13 +919,14 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
 
     @patch(_RATES_FROM)
     def test_include_incomplete_does_not_relax_unverified_stale_policy(self, mock_from):
-        stale_rates = _make_rates(5, base_ts=60 * 60 * 5, step=60 * 60)
+        tuesday = 5 * 86400  # 1970-01-06
+        stale_rates = _make_rates(5, base_ts=tuesday + 60 * 60 * 5, step=60 * 60)
         mock_from.return_value = stale_rates
         diagnostics = {}
         with (
             patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2),
             patch(f'{_DS}.FETCH_RETRY_DELAY', 0),
-            patch(f'{_DS}._utc_epoch_seconds', return_value=12 * 60 * 60),
+            patch(f'{_DS}._utc_epoch_seconds', return_value=tuesday + 12 * 60 * 60),
         ):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD', 16385, 'H1', 5, 0, None, None,
@@ -939,13 +940,14 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
 
     @patch(_RATES_FROM)
     def test_live_completed_bars_require_verified_closed_session(self, mock_from):
-        stale_rates = _make_rates(5, base_ts=60 * 60 * 5, step=60 * 60)
+        tuesday = 5 * 86400  # 1970-01-06
+        stale_rates = _make_rates(5, base_ts=tuesday + 60 * 60 * 5, step=60 * 60)
         mock_from.return_value = stale_rates
         diagnostics = {}
         with (
             patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2),
             patch(f'{_DS}.FETCH_RETRY_DELAY', 0),
-            patch(f'{_DS}._utc_epoch_seconds', return_value=12 * 60 * 60),
+            patch(f'{_DS}._utc_epoch_seconds', return_value=tuesday + 12 * 60 * 60),
         ):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD', 16385, 'H1', 5, 0, None, None,
@@ -959,9 +961,10 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
 
     @patch(_RATES_FROM)
     def test_latest_h1_rejects_tail_missing_completed_bars(self, mock_from):
+        tuesday = 5 * 86400  # 1970-01-06
         stale_rates = _make_rates(
             5,
-            base_ts=9 * 60 * 60,
+            base_ts=tuesday + 9 * 60 * 60,
             step=60 * 60,
         )
         mock_from.return_value = stale_rates
@@ -970,7 +973,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         with (
             patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2),
             patch(f'{_DS}.FETCH_RETRY_DELAY', 0),
-            patch(f'{_DS}._utc_epoch_seconds', return_value=12 * 60 * 60),
+            patch(f'{_DS}._utc_epoch_seconds', return_value=tuesday + 12 * 60 * 60),
         ):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD',
@@ -990,7 +993,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertEqual(mock_from.call_count, 2)
         self.assertEqual(
             diagnostics['freshness']['freshness_cutoff_epoch'],
-            12 * 60 * 60,
+            tuesday + 12 * 60 * 60,
         )
 
     @patch(_RATES_FROM)

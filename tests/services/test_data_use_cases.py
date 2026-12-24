@@ -837,10 +837,11 @@ def test_run_data_fetch_candles_compact_flags_stale_latest_data():
 
 
 def test_latest_candles_inherit_stale_quote_readiness(monkeypatch):
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: 10_000.0)
+    tuesday = 5 * 86_400.0  # 1970-01-06, forex is open
+    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: tuesday + 10_000.0)
     monkeypatch.setattr(
         "mtdata.core.data.use_cases.resolve_quote_tick",
-        lambda *_args, **_kwargs: (SimpleNamespace(time=1_000.0), {}),
+        lambda *_args, **_kwargs: (SimpleNamespace(time=tuesday + 1_000.0), {}),
     )
     request = DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=1)
 

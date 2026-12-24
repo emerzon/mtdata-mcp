@@ -45,6 +45,9 @@ from mtdata.utils.time import _format_time_minimal
 RS = np.random.RandomState(42)
 
 
+TUESDAY = 5 * 86_400.0  # 1970-01-06, forex is open
+
+
 # ===================================================================
 # 1. edge_pad_to_length
 # ===================================================================
@@ -496,7 +499,7 @@ class TestFormatForecastOutput:
         vals = np.array([101.0, 102.0, 103.0])
         with patch("mtdata.forecast.forecast_engine._use_client_tz", return_value=False):
             result = _format_forecast_output(
-                forecast_values=vals, last_epoch=1000.0, tf_secs=3600,
+                forecast_values=vals, last_epoch=TUESDAY + 1000.0, tf_secs=3600,
                 horizon=3, base_col="close", df=self._make_df(),
                 ci_alpha=None, ci_values=None, method="theta",
                 quantity="price", denoise_used=False,
@@ -507,9 +510,9 @@ class TestFormatForecastOutput:
         assert len(result["forecast_price"]) == 3
         assert len(result["forecast_epoch"]) == 3
         assert result["forecast_time"] == [
-            _format_time_minimal(4600.0),
-            _format_time_minimal(8200.0),
-            _format_time_minimal(11800.0),
+            _format_time_minimal(TUESDAY + 4600.0),
+            _format_time_minimal(TUESDAY + 8200.0),
+            _format_time_minimal(TUESDAY + 11800.0),
         ]
         assert "last_epoch" not in result
 
@@ -577,17 +580,17 @@ class TestFormatForecastOutput:
     def test_future_epochs_correct(self):
         vals = np.array([1.0, 2.0, 3.0])
         result = _format_forecast_output(
-            forecast_values=vals, last_epoch=1000.0, tf_secs=60,
+            forecast_values=vals, last_epoch=TUESDAY + 1000.0, tf_secs=60,
             horizon=3, base_col="close", df=self._make_df(),
             ci_alpha=None, ci_values=None, method="naive",
             quantity="price", denoise_used=False,
         )
-        assert result["forecast_epoch"] == [1060.0, 1120.0, 1180.0]
+        assert result["forecast_epoch"] == [TUESDAY + 1060.0, TUESDAY + 1120.0, TUESDAY + 1180.0]
 
     def test_forecast_target_bar_states_distinguish_forming_and_future(self):
         result = _format_forecast_output(
             forecast_values=np.array([1.0, 2.0, 3.0]),
-            last_epoch=1000.0,
+            last_epoch=TUESDAY + 1000.0,
             tf_secs=60,
             horizon=3,
             base_col="close",
@@ -597,7 +600,7 @@ class TestFormatForecastOutput:
             method="naive",
             quantity="price",
             denoise_used=False,
-            now_epoch=1090.0,
+            now_epoch=TUESDAY + 1090.0,
         )
 
         assert result["forecast_bar_states"] == ["forming", "future", "future"]
@@ -608,7 +611,7 @@ class TestFormatForecastOutput:
     def test_forecast_target_bar_state_closes_at_bar_boundary(self):
         result = _format_forecast_output(
             forecast_values=np.array([1.0, 2.0]),
-            last_epoch=1000.0,
+            last_epoch=TUESDAY + 1000.0,
             tf_secs=60,
             horizon=2,
             base_col="close",
@@ -618,7 +621,7 @@ class TestFormatForecastOutput:
             method="naive",
             quantity="price",
             denoise_used=False,
-            now_epoch=1120.0,
+            now_epoch=TUESDAY + 1120.0,
         )
 
         assert result["forecast_bar_states"] == ["closed", "forming"]
@@ -655,24 +658,24 @@ class TestFormatForecastOutput:
         vals = np.array([1.0, 2.0])
         with patch("mtdata.forecast.forecast_engine._use_client_tz", return_value=False):
             result = _format_forecast_output(
-                forecast_values=vals, last_epoch=1000.0, tf_secs=300,
+                forecast_values=vals, last_epoch=TUESDAY + 1000.0, tf_secs=300,
                 horizon=2, base_col="close", df=self._make_df(),
                 ci_alpha=None, ci_values=None, method="naive",
                 quantity="price", denoise_used=False,
             )
-        assert result["last_observation_epoch"] == 1300.0
-        assert result["last_bar_open_epoch"] == 1000.0
-        assert result["last_bar_open"] == _format_time_minimal(1000.0)
-        assert result["forecast_start_epoch"] == 1300.0
-        assert result["last_observation_time"] == _format_time_minimal(1300.0)
-        assert result["data_as_of"] == _format_time_minimal(1300.0)
-        assert result["forecast_start_time"] == _format_time_minimal(1300.0)
+        assert result["last_observation_epoch"] == TUESDAY + 1300.0
+        assert result["last_bar_open_epoch"] == TUESDAY + 1000.0
+        assert result["last_bar_open"] == _format_time_minimal(TUESDAY + 1000.0)
+        assert result["forecast_start_epoch"] == TUESDAY + 1300.0
+        assert result["last_observation_time"] == _format_time_minimal(TUESDAY + 1300.0)
+        assert result["data_as_of"] == _format_time_minimal(TUESDAY + 1300.0)
+        assert result["forecast_start_time"] == _format_time_minimal(TUESDAY + 1300.0)
         assert result["forecast_start_gap_bars"] == 1.0
         assert result["forecast_step_seconds"] == 300
         assert result["forecast_anchor"] == "next_timeframe_bar_after_last_observation"
         assert result["timezone"] == "UTC"
         assert result["forecast_from"] == {
-            "time": _format_time_minimal(1300.0),
+            "time": _format_time_minimal(TUESDAY + 1300.0),
             "anchor": "last_completed_bar_close",
         }
 
@@ -696,6 +699,18 @@ class TestFormatForecastOutput:
                 quantity="price", denoise_used=False,
             )
         assert result["timezone"] == "America/New_York"
+
+    def test_a_forecast_skips_christmas_and_the_weekend_after_it(self):
+        with patch("mtdata.forecast.forecast_engine._use_client_tz", return_value=False):
+            result = _format_forecast_output(
+                forecast_values=np.array([1.0, 2.0, 3.0]),
+                last_epoch=pd.Timestamp("2026-12-24 20:00", tz="UTC").timestamp(),
+                tf_secs=3600, horizon=3, base_col="close", df=self._make_df(),
+                ci_alpha=None, ci_values=None, method="theta", quantity="price",
+                denoise_used=False, symbol="EURUSD", timeframe="H1",
+            )
+        assert result["forecast_time"] == ["2026-12-24T21:00Z", "2026-12-27T22:00Z", "2026-12-27T23:00Z"]
+        assert result["horizon_note"] == "3 trading bars forecast; 72 H1 bars skipped (holiday)."
 
     def test_forex_intraday_forecast_skips_weekend_gap(self):
         vals = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])

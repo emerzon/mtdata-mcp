@@ -7,7 +7,7 @@ from numbers import Real
 from typing import Any, Dict, Literal, Optional
 
 from .coercion import exact_integer
-from .freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS, standard_weekend_window
+from .freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS, forex_closure_window
 from .market_metadata import (
     TICK_FUTURE_TOLERANCE_SECONDS,
     build_tick_freshness_context,
@@ -457,7 +457,7 @@ def _latest_stream_ticks(
     start = end - timedelta(minutes=15, seconds=5)
     # Probe recent trading first. A frozen weekend market only needs a
     # separate narrow window around Friday's close.
-    closure = standard_weekend_window(datetime.fromtimestamp(now_epoch, tz=timezone.utc))
+    closure = forex_closure_window(datetime.fromtimestamp(now_epoch, tz=timezone.utc))
     try:
         rows = gateway.copy_ticks_range(
             symbol,

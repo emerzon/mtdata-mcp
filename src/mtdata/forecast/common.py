@@ -44,7 +44,7 @@ from ..shared.symbols import (
     is_probably_forex_symbol,
 )
 from ..utils.coercion import exact_integer, finite_real
-from ..utils.freshness import is_standard_weekend_closure, standard_weekend_window
+from ..utils.freshness import forex_closure_window
 from ..utils.ohlcv import paired_returns
 from ..utils.time import bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
@@ -401,7 +401,7 @@ def is_standard_weekend_closed_epoch(epoch: Any) -> bool:
         dt_utc = datetime.fromtimestamp(float(epoch), tz=timezone.utc)
     except Exception:
         return False
-    return is_standard_weekend_closure(dt_utc)
+    return forex_closure_window(dt_utc) is not None
 
 
 def uses_standard_weekend_projection(symbol: Optional[str], tf_secs: int) -> bool:
@@ -714,7 +714,7 @@ def describe_forecast_calendar_treatment(
 
 def _next_standard_weekend_open_epoch(epoch: float) -> float:
     dt_utc = datetime.fromtimestamp(float(epoch), tz=timezone.utc)
-    window = standard_weekend_window(dt_utc)
+    window = forex_closure_window(dt_utc)
     if window is None:
         return float(epoch)
     return float(window[1].timestamp())

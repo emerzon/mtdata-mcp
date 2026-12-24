@@ -45,7 +45,11 @@ from ..utils.denoise import (
 from ..utils.denoise import (
     normalize_denoise_spec as _normalize_denoise_spec,
 )
-from ..utils.freshness import completed_bar_freshness_fields, format_age_seconds
+from ..utils.freshness import (
+    completed_bar_freshness_fields,
+    forex_holiday,
+    format_age_seconds,
+)
 from ..utils.mt5 import (
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
@@ -184,12 +188,13 @@ def _forecast_calendar_gap_rows(
             continue
         skipped_bars = max(1, int(round(delta / step)) - 1)
         total_skipped += skipped_bars
+        holiday = forex_holiday(datetime.fromtimestamp(float(previous_epoch) + step, tz=timezone.utc))
         gaps.append(
             {
                 "from": fmt_time(float(previous_epoch) + step),
                 "to": fmt_time(float(current_epoch) - step),
                 "skipped_bars": skipped_bars,
-                "reason": "weekend",
+                "reason": "holiday" if holiday else "weekend",
             }
         )
     return gaps, total_skipped
@@ -1558,7 +1563,8 @@ def _format_forecast_output(
         result["forecast_calendar_gaps"] = calendar_gaps
         result["horizon_note"] = (
             f"{horizon} trading bars forecast; {skipped_bars} "
-            f"{str(timeframe or '').upper() or 'timeframe'} bars skipped (weekend)."
+            f"{str(timeframe or '').upper() or 'timeframe'} bars skipped "
+            f"({', '.join(dict.fromkeys(gap['reason'] for gap in calendar_gaps))})."
         )
     elif (
         not weekend_projection

@@ -19,7 +19,7 @@ from mtdata.shared.runtime_metadata import attach_mt5_source, run_mt5_logged_ope
 from ...bootstrap.settings import mt5_config
 from ...shared.schema import DetailLiteral
 from ...utils.coercion import coerce_finite_float, coerce_optional_bool, round_finite
-from ...utils.freshness import is_standard_weekend_closure
+from ...utils.freshness import forex_closure_window
 from ...utils.journal_costs import EntryCostPool
 from ...utils.mt5 import (
     MT5ConnectionError,
@@ -1335,7 +1335,7 @@ def trade_account_info(
             payload.pop("account_context_id", None)
         if margin == 0:
             payload["margin_level_note"] = "N/A (no open margin/positions)"
-        if is_standard_weekend_closure(retrieved_dt):
+        if forex_closure_window(retrieved_dt) is not None:
             payload["session_note"] = (
                 "FX/metals/equities are typically closed; "
                 "trade_allowed is account-level. Use trade_session_context "

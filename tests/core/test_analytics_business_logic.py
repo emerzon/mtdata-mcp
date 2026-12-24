@@ -646,7 +646,7 @@ def test_microstructure_uses_completed_session_window_when_weekend_is_closed(
         },
     )
     monkeypatch.setattr(
-        "mtdata.analytics.microstructure.standard_weekend_window",
+        "mtdata.analytics.microstructure.forex_closure_window",
         lambda _now: (
             completed_end,
             datetime(2026, 8, 2, 21, tzinfo=timezone.utc),

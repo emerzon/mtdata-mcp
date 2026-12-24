@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
+TUESDAY = 5 * 86_400.0 + 20_000.0  # 1970-01-06 05:33 UTC, forex is open
+
 
 def test_top_markets_rank_by_help_discloses_time_follows_data_source():
     from mtdata.core.param_help import COMMAND_PARAM_HELP_OVERRIDES
@@ -869,7 +871,7 @@ def test_market_scan_completed_rates_drops_forming_bar(mock_rates, mock_time, _r
 
 
 @patch("mtdata.core.symbols.scan._ensure_symbol_ready", return_value=None)
-@patch("mtdata.core.symbols.time.time", return_value=20_000.0)
+@patch("mtdata.core.symbols.time.time", return_value=TUESDAY)
 @patch("mtdata.core.symbols.scan._mt5_copy_rates_from")
 @patch("mtdata.core.symbols.scan._mt5_copy_rates_from_pos")
 def test_market_scan_completed_rates_refreshes_stale_open_session_tail(
@@ -884,13 +886,13 @@ def test_market_scan_completed_rates_refreshes_stale_open_session_tail(
     fresh = _make_bars([4.0, 5.0, 6.0])
     for row, timestamp in zip(
         stale,
-        [20_000.0 - 5 * 3600, 20_000.0 - 4 * 3600, 20_000.0 - 3 * 3600],
+        [TUESDAY - 5 * 3600, TUESDAY - 4 * 3600, TUESDAY - 3 * 3600],
         strict=True,
     ):
         row["time"] = timestamp
     for row, timestamp in zip(
         fresh,
-        [20_000.0 - 3 * 3600, 20_000.0 - 2 * 3600, 20_000.0 - 3600],
+        [TUESDAY - 3 * 3600, TUESDAY - 2 * 3600, TUESDAY - 3600],
         strict=True,
     ):
         row["time"] = timestamp
@@ -911,7 +913,7 @@ def test_market_scan_completed_rates_refreshes_stale_open_session_tail(
 
 @patch("mtdata.core.symbols.scan.time.sleep")
 @patch("mtdata.core.symbols.scan._ensure_symbol_ready", return_value=None)
-@patch("mtdata.core.symbols.scan.time.time", return_value=20_000.0)
+@patch("mtdata.core.symbols.scan.time.time", return_value=TUESDAY)
 @patch("mtdata.core.symbols.scan._mt5_copy_rates_from")
 @patch("mtdata.core.symbols.scan._mt5_copy_rates_from_pos")
 def test_market_scan_completed_rates_omits_unverified_open_session_tail(
@@ -926,7 +928,7 @@ def test_market_scan_completed_rates_omits_unverified_open_session_tail(
     stale = _make_bars([1.0, 2.0, 3.0])
     for row, timestamp in zip(
         stale,
-        [20_000.0 - 5 * 3600, 20_000.0 - 4 * 3600, 20_000.0 - 3 * 3600],
+        [TUESDAY - 5 * 3600, TUESDAY - 4 * 3600, TUESDAY - 3 * 3600],
         strict=True,
     ):
         row["time"] = timestamp

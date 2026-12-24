@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -17,7 +17,7 @@ from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
 )
-from .time import bar_close_epoch, format_epoch_utc
+from .time import as_utc, bar_close_epoch, format_epoch_utc
 
 # Keep market-data readiness aligned with the pre-trade validator so the same
 # quote age is not rejected by one public surface and accepted by another.
@@ -91,73 +91,65 @@ COMPLETED_BAR_FRESHNESS_KEYS = (
 )
 
 
-def standard_weekend_window(now_utc: datetime) -> Optional[tuple[datetime, datetime]]:
-    """Return the DST-aware FX weekend window containing ``now_utc``."""
-    utc_value = now_utc if now_utc.tzinfo else now_utc.replace(tzinfo=timezone.utc)
-    new_york = utc_value.astimezone(_NEW_YORK)
-    days_since_friday = (new_york.weekday() - 4) % 7
-    friday = new_york.date() - timedelta(days=days_since_friday)
-    close_local = datetime.combine(friday, time(17), tzinfo=_NEW_YORK)
-    open_local = datetime.combine(friday + timedelta(days=2), time(17), tzinfo=_NEW_YORK)
-    close_utc = close_local.astimezone(timezone.utc)
-    open_utc = open_local.astimezone(timezone.utc)
-    if close_utc <= utc_value < open_utc:
-        return close_utc, open_utc
-    return None
+TradingHours = list[tuple[datetime, datetime]]
+_FOREX_HOLIDAYS = {(1, 1): "New Year's Day", (12, 25): "Christmas Day"}
 
 
-def is_standard_weekend_closure(now_utc: datetime) -> bool:
-    return standard_weekend_window(now_utc) is not None
+def _forex_day(moment: datetime) -> date:
+    """Return the forex day of a moment. It starts at 17:00 in New York on the day before."""
+    return (moment.astimezone(_NEW_YORK) + timedelta(hours=7)).date()
 
 
-def _friday_session_close_on_or_before(utc_value: datetime) -> datetime:
-    """Return the NY 17:00 Friday close at or before *utc_value*."""
-    new_york = utc_value.astimezone(_NEW_YORK)
-    days_since_friday = (new_york.weekday() - 4) % 7
-    friday = new_york.date() - timedelta(days=days_since_friday)
-    close_local = datetime.combine(friday, time(17), tzinfo=_NEW_YORK)
-    close_utc = close_local.astimezone(timezone.utc)
-    if close_utc > utc_value:
-        previous_friday = friday - timedelta(days=7)
-        close_local = datetime.combine(previous_friday, time(17), tzinfo=_NEW_YORK)
-        close_utc = close_local.astimezone(timezone.utc)
-    return close_utc
+def _forex_trades_on(day: date) -> bool:
+    return day.weekday() < 5 and (day.month, day.day) not in _FOREX_HOLIDAYS
 
 
-def standard_weekend_overlap_seconds(start_epoch: float, end_epoch: float) -> float:
-    """Return seconds of ``[start_epoch, end_epoch]`` that fall in FX weekend closures."""
-    try:
-        start_value = float(start_epoch)
-        end_value = float(end_epoch)
-    except (TypeError, ValueError):
-        return 0.0
-    if not (math.isfinite(start_value) and math.isfinite(end_value)):
-        return 0.0
-    if end_value <= start_value:
-        return 0.0
-    start_dt = datetime.fromtimestamp(start_value, tz=timezone.utc)
-    end_dt = datetime.fromtimestamp(end_value, tz=timezone.utc)
-    overlap = 0.0
-    close_utc = _friday_session_close_on_or_before(start_dt)
-    for _ in range(8):
-        close_local = close_utc.astimezone(_NEW_YORK)
-        open_local = datetime.combine(
-            close_local.date() + timedelta(days=2),
-            time(17),
-            tzinfo=_NEW_YORK,
-        )
-        open_utc = open_local.astimezone(timezone.utc)
-        overlap_start = max(start_dt, close_utc)
-        overlap_end = min(end_dt, open_utc)
-        if overlap_end > overlap_start:
-            overlap += (overlap_end - overlap_start).total_seconds()
-        next_friday = close_local.date() + timedelta(days=7)
-        close_utc = datetime.combine(
-            next_friday, time(17), tzinfo=_NEW_YORK
-        ).astimezone(timezone.utc)
-        if close_utc >= end_dt:
-            break
-    return overlap
+def _forex_hours(first: date, last: date) -> TradingHours:
+    """Return the trading hours of the forex days from ``first`` to ``last``."""
+    hours = []
+    for offset in range((last - first).days + 1):
+        day = first + timedelta(days=offset)
+        if _forex_trades_on(day):
+            opened = datetime.combine(day - timedelta(days=1), time(17), tzinfo=_NEW_YORK)
+            closed = datetime.combine(day, time(17), tzinfo=_NEW_YORK)
+            hours.append((opened.astimezone(timezone.utc), closed.astimezone(timezone.utc)))
+    return hours
+
+
+def _closure_at(moment: datetime, hours: TradingHours) -> Optional[tuple[datetime, datetime]]:
+    """Return the pause between two trading periods that contains ``moment``."""
+    closes = [closed for _opened, closed in hours if closed <= moment]
+    opens = [opened for opened, _closed in hours if opened > moment]
+    if not closes or not opens or any(opened <= moment < closed for opened, closed in hours):
+        return None
+    return max(closes), min(opens)
+
+
+def _closed_seconds(start: datetime, end: datetime, hours: TradingHours) -> float:
+    """Return how many seconds between ``start`` and ``end`` lie outside the trading hours."""
+    trading = sum(
+        max(0.0, (min(end, closed) - max(start, opened)).total_seconds())
+        for opened, closed in hours
+    )
+    return max(0.0, (end - start).total_seconds() - trading)
+
+
+def forex_closure_window(now_utc: datetime) -> Optional[tuple[datetime, datetime]]:
+    """Return the forex closure that contains ``now_utc``: a weekend, 25 December or 1 January.
+
+    A holiday next to a weekend belongs to the same closure.
+    """
+    moment = as_utc(now_utc)
+    day = _forex_day(moment)
+    if _forex_trades_on(day):
+        return None
+    return _closure_at(moment, _forex_hours(day - timedelta(days=4), day + timedelta(days=4)))
+
+
+def forex_holiday(now_utc: datetime) -> Optional[str]:
+    """Return the name of the forex holiday at ``now_utc``, if there is one."""
+    day = _forex_day(as_utc(now_utc))
+    return _FOREX_HOLIDAYS.get((day.month, day.day))
 
 
 def _symbol_info_text(symbol_info: Any, field: str) -> str:
@@ -314,111 +306,36 @@ def _market_active_intervals(
     return [(opened, closed)]
 
 
+def _equity_hours(market: dict[str, Any], first: date, last: date) -> TradingHours:
+    return [
+        (opened.astimezone(timezone.utc), closed.astimezone(timezone.utc))
+        for offset in range((last - first).days + 1)
+        for opened, closed in _market_active_intervals(market, first + timedelta(days=offset))
+    ]
+
+
 def _equity_closure_window(
     market: dict[str, Any],
     now_utc: datetime,
 ) -> Optional[tuple[datetime, datetime, str, Optional[str]]]:
-    market_tz = ZoneInfo(str(market["timezone"]))
-    now_local = now_utc.astimezone(market_tz)
-    intervals: list[tuple[datetime, datetime]] = []
-    for offset in range(-14, 15):
-        intervals.extend(
-            _market_active_intervals(
-                market,
-                now_local.date() + timedelta(days=offset),
-            )
-        )
-    if any(opened <= now_local < closed for opened, closed in intervals):
+    now_local = now_utc.astimezone(ZoneInfo(str(market["timezone"])))
+    today = now_local.date()
+    closure = _closure_at(
+        now_utc,
+        _equity_hours(market, today - timedelta(days=14), today + timedelta(days=14)),
+    )
+    if closure is None:
         return None
-
-    previous_closes = [
-        closed for _opened, closed in intervals if closed <= now_local
-    ]
-    next_opens = [
-        opened for opened, _closed in intervals if opened > now_local
-    ]
-    if not previous_closes or not next_opens:
-        return None
-
     holiday, holiday_name = _exchange_holiday(market, now_local)
     if holiday:
         reason = "holiday"
     elif now_local.weekday() >= 5:
         reason = "weekend"
-    elif any(
-        closed <= now_local < next_open
-        for (_opened, closed), (next_open, _next_closed) in zip(
-            intervals,
-            intervals[1:],
-        )
-        if closed.date() == next_open.date()
-    ):
+    elif closure[0].astimezone(now_local.tzinfo).date() == closure[1].astimezone(now_local.tzinfo).date():
         reason = "midday_break"
     else:
         reason = "outside_regular_session"
-    return (
-        max(previous_closes).astimezone(timezone.utc),
-        min(next_opens).astimezone(timezone.utc),
-        reason,
-        holiday_name,
-    )
-
-
-def _equity_closed_overlap_seconds(
-    market: dict[str, Any],
-    start_epoch: float,
-    end_epoch: float,
-) -> float:
-    start_utc = datetime.fromtimestamp(float(start_epoch), tz=timezone.utc)
-    end_utc = datetime.fromtimestamp(float(end_epoch), tz=timezone.utc)
-    duration = (end_utc - start_utc).total_seconds()
-    if duration <= 0 or duration > 62 * 86_400:
-        return 0.0
-
-    market_tz = ZoneInfo(str(market["timezone"]))
-    first_date = start_utc.astimezone(market_tz).date() - timedelta(days=1)
-    last_date = end_utc.astimezone(market_tz).date() + timedelta(days=1)
-    open_seconds = 0.0
-    day = first_date
-    while day <= last_date:
-        for opened, closed in _market_active_intervals(market, day):
-            overlap_start = max(start_utc, opened.astimezone(timezone.utc))
-            overlap_end = min(end_utc, closed.astimezone(timezone.utc))
-            if overlap_end > overlap_start:
-                open_seconds += (overlap_end - overlap_start).total_seconds()
-        day += timedelta(days=1)
-    return max(0.0, duration - open_seconds)
-
-
-def freshness_hole_explained_by_weekend(
-    *,
-    last_completed_epoch: float,
-    cutoff_epoch: float,
-    bar_seconds: float,
-) -> bool:
-    """True when the latest-N freshness hole is a standard weekend closure."""
-    try:
-        last_epoch = float(last_completed_epoch)
-        cutoff = float(cutoff_epoch)
-        seconds_per_bar = float(bar_seconds)
-    except (TypeError, ValueError):
-        return False
-    if not (
-        math.isfinite(last_epoch)
-        and math.isfinite(cutoff)
-        and math.isfinite(seconds_per_bar)
-        and seconds_per_bar > 0
-    ):
-        return False
-    hole = cutoff - last_epoch
-    if hole <= 0:
-        return False
-    overlap = standard_weekend_overlap_seconds(last_epoch, cutoff)
-    if overlap <= 0:
-        return False
-    unexplained = hole - overlap
-    slack = min(3600.0, max(1.0, seconds_per_bar * 0.25))
-    return unexplained <= slack
+    return (*closure, reason, holiday_name)
 
 
 def freshness_hole_explained_by_session(
@@ -451,10 +368,16 @@ def freshness_hole_explained_by_session(
     )
     if session_kind == "continuous_24_7":
         return False
+    start = datetime.fromtimestamp(last_epoch, tz=timezone.utc)
+    end = datetime.fromtimestamp(cutoff, tz=timezone.utc)
+    if end - start > timedelta(days=62):
+        return False
+    first, last = start.date() - timedelta(days=1), end.date() + timedelta(days=1)
     if session_kind == "equity" and market is not None:
-        overlap = _equity_closed_overlap_seconds(market, last_epoch, cutoff)
+        hours = _equity_hours(market, first, last)
     else:
-        overlap = standard_weekend_overlap_seconds(last_epoch, cutoff)
+        hours = _forex_hours(first, last)
+    overlap = _closed_seconds(start, end, hours)
     if overlap <= 0:
         return False
     unexplained = cutoff - last_epoch - overlap
@@ -491,12 +414,13 @@ def closed_session_context(
         close_utc, open_utc, reason, holiday_name = equity_closure
         source = "exchange_calendar"
     else:
-        closure_window = standard_weekend_window(now_utc)
+        closure_window = forex_closure_window(now_utc)
         if closure_window is None:
             return None
         close_utc, open_utc = closure_window
-        reason = "weekend"
-        source = "standard_weekend_hours"
+        holiday_name = forex_holiday(now_utc)
+        reason = "holiday" if holiday_name else "weekend"
+        source = "standard_forex_holidays" if holiday_name else "standard_weekend_hours"
 
     item_label = str(item or "data").strip() or "data"
     out = {
