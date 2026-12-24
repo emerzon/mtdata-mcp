@@ -1025,23 +1025,21 @@ def _coerce_kwargs_for_callable(func: Any, kwargs: Dict[str, Any]) -> Dict[str, 
     return kwargs
 
 
+def request_model_of(func: Any) -> Optional[type[BaseModel]]:
+    """Return the model that is the only parameter of a tool, if it has one."""
+    try:
+        params = list(get_runtime_signature(func).parameters.values())
+    except Exception:
+        return None
+    if len(params) != 1:
+        return None
+    base_ann, _ = _unwrap_optional_annotation(params[0].annotation)
+    return base_ann if isinstance(base_ann, type) and issubclass(base_ann, BaseModel) else None
+
+
 def _request_model_signature_fields(func: Any) -> List[inspect.Parameter]:
     """Flatten a single request-model parameter into top-level keyword params."""
-    try:
-        sig = get_runtime_signature(func)
-    except Exception:
-        return []
-
-    params = list(sig.parameters.values())
-    if len(params) != 1:
-        return []
-
-    request_param = params[0]
-    base_ann, _ = _unwrap_optional_annotation(request_param.annotation)
-    if not (isinstance(base_ann, type) and issubclass(base_ann, BaseModel)):
-        return []
-
-    model_fields = _get_pydantic_model_fields(base_ann)
+    model_fields = _get_pydantic_model_fields(request_model_of(func))
     if model_fields:
         flattened: List[inspect.Parameter] = []
         for field_name, field in model_fields.items():

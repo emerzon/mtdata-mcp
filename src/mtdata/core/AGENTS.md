@@ -89,6 +89,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Purpose |
 |------|---------|
 | `_mcp_instance.py` | Singleton MCP server instance |
+| `_mcp_server.py` | The server class: refuses argument names that a tool does not have |
 | `_mcp_tools.py` | Tool registration decorator, type coercion, `shape_public_tool_output` for all transports |
 | `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
 | `output_serialization.py` | Turns answers into plain JSON values, once for CLI, MCP and Web API |

@@ -89,7 +89,10 @@ Stay off `trade_*` until you have read [TRADING_SAFETY.md](TRADING_SAFETY.md).
 
 ## Deeper detail
 
-- Tool names and flags match the [CLI](CLI.md).
+- Tool names and flags match the [CLI](CLI.md): `--stop-loss` there is the
+  argument `stop_loss` here.
+- A call with a name that the tool does not have, such as `sl`, is refused before
+  anything runs. The answer says which name to use.
 - Tools answer with the short text that the CLI prints. A client that wants
   JSON passes `json=true` in the call; the fields are the same.
 - Compact results omit healthy telemetry and surface non-nominal conditions
