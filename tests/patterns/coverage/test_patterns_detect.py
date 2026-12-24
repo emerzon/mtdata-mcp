@@ -91,7 +91,7 @@ class TestFetchPatternData:
         whole, _ = self._call("EURUSD", "H1", 200, start="2024-01-01")
 
         assert len(cut) == 150 and len(whole) == 200
-        assert "Only the last 150 bars were searched, not all since 2024-01-01: lookback limits them." in cut.attrs["warnings"]
+        assert "Only the last 150 bars were searched, not all since 2024-01-01. lookback sets their number." in cut.attrs["warnings"]
         assert not [text for text in whole.attrs.get("warnings", []) if "bars were searched" in text]
 
     @patch("mtdata.core.patterns.mt5")

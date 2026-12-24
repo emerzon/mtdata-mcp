@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from ..patterns.candlestick import select_patterns
 from ..patterns.ensemble import classic_engine_config_error
@@ -57,13 +57,11 @@ def _apply_classic_age_limit(cfg: Any, options: Dict[str, Any], timeframe: str) 
         cfg.max_pattern_age_bars = max(30, min(400, 180 * 86400 // TIMEFRAME_SECONDS[timeframe]))
 
 
-def _search_limit_warnings(cfg: Any, lookback: int) -> List[str]:
-    if lookback <= cfg.max_bars:
+def _search_limit_warnings(cfg: Any, lookback: int, frames: Iterable[Any]) -> List[str]:
+    """Say so if chart patterns were searched in fewer bars than the caller asked for and there are."""
+    if lookback <= cfg.max_bars or all(len(frame) < cfg.max_bars for frame in frames):
         return []
-    return [
-        f"Only the newest {cfg.max_bars} of {lookback} bars were searched for chart patterns. "
-        "max_bars in config sets this limit."
-    ]
+    return [f"Only the newest {cfg.max_bars} bars were searched for chart patterns: max_bars in config limits them."]
 
 
 _ALL_MODE_SECTION_KEYS = ("classic", "elliott", "fractal", "harmonic", "candlestick")
@@ -432,7 +430,7 @@ def run_patterns_detect(  # noqa: C901
             )
         rows = deps.merge_classic_ensemble(per_engine) if len(engines) > 1 else per_engine[engines[0]]
         resp = wave_response(request, {tf_single: (df, rows)}, swing_atr=cfg.swing_atr)
-        if limits := _search_limit_warnings(cfg, request.lookback):
+        if limits := _search_limit_warnings(cfg, request.lookback, [df]):
             resp.setdefault("warnings", []).extend(limits)
         resp["engine"] = "ensemble" if len(engines) > 1 else engines[0]
         if len(engines) > 1:
@@ -818,7 +816,7 @@ def run_patterns_detect(  # noqa: C901
 
         warnings = [
             f"{tf}: {warning}" for tf, frame in frames.items() for warning in frame.attrs.get("warnings") or []
-        ] + _search_limit_warnings(classic_cfg, request.lookback)
+        ] + _search_limit_warnings(classic_cfg, request.lookback, frames.values())
         if warnings:
             resp["warnings"] = warnings
         if section_errors:

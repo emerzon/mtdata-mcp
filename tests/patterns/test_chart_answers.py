@@ -101,7 +101,9 @@ def test_a_longer_lookback_keeps_prices_and_dates_of_the_same_patterns(ask, mode
         assert [row.get(key) for row in short] == [row.get(key) for row in long]
     assert [row["end_index"] + 500 for row in short] == [row["end_index"] for row in long]
     assert "warnings" not in answers[0]
-    assert "Only the newest 1500 of 2000 bars were searched for chart patterns." in answers[1]["warnings"][0]
+    assert answers[1]["warnings"] == [
+        "Only the newest 1500 bars were searched for chart patterns: max_bars in config limits them."
+    ]
 
 
 @pytest.mark.parametrize(
@@ -123,6 +125,16 @@ def test_no_more_bars_are_loaded_than_are_searched(monkeypatch, options, loaded)
     assert asked == [loaded] and answer["searched_bars"] == loaded
 
 
+@pytest.mark.parametrize("mode", ["classic", "all"])
+def test_a_lookback_beyond_the_history_leaves_nothing_out(ask, mode):
+    """The answer once said that only 1,500 bars had been searched, although there were no more."""
+    answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode=mode, timeframe="H1", lookback=5_000)
+
+    assert "warnings" not in answer
+    if mode == "classic":
+        assert answer["note"] == "No forming chart patterns in the 200 H1 bars searched."
+
+
 def test_too_few_bars_are_an_error_that_says_how_many_are_needed(ask, classic):
     """The answer once said that nothing was found, although nothing had been searched."""
     answer = classic(random_bars(99, 1))
@@ -130,7 +142,8 @@ def test_too_few_bars_are_an_error_that_says_how_many_are_needed(ask, classic):
 
     assert answer["success"] is False
     assert answer["error"] == (
-        "Chart patterns need at least 100 bars, got 99. Use a longer lookback or a shorter timeframe."
+        "Chart patterns need at least 100 bars, got 99. "
+        "Use a longer lookback or time window, or a shorter timeframe."
     )
     assert scan["success"] is True and scan["partial_failure"] is True
     assert scan["failed_items"] == [{"section": "classic", "timeframe": "W1", "error": answer["error"]}]

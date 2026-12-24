@@ -349,7 +349,7 @@ def wave_response(
         if request.mode == "classic" and not request.include_completed:
             label = "forming " + label
         out["note"] = f"No {label} in the {searched} bars searched."
-        if request.last_n_bars is None:
+        if any(own["searched_bars"] >= request.lookback for own in facts.values()):
             out["note"] += " A longer lookback covers more history."
     warnings = [
         f"{timeframe}: {warning}" if scan else str(warning)

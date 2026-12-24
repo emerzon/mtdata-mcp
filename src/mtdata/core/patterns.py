@@ -381,7 +381,9 @@ def _fetch_pattern_data_after_select(  # noqa: C901
     if len(df) > int(limit):
         df = df.iloc[-int(limit):].copy()
         if start:
-            warnings_out.append(f"Only the last {limit} bars were searched, not all since {start}: lookback limits them.")
+            warnings_out.append(
+                f"Only the last {limit} bars were searched, not all since {start}. lookback sets their number."
+            )
 
     # Freshness warning: flag when the most recent bar is unusually old.
     # Uses a generous threshold (7 days) to tolerate weekend/holiday closures.

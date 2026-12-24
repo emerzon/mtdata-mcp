@@ -90,7 +90,8 @@ def detect_classic_patterns(
         raise ValueError(problems[0])
     if len(df) < MIN_BARS:
         raise ValueError(
-            f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}. Use a longer lookback or a shorter timeframe."
+            f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}. "
+            "Use a longer lookback or time window, or a shorter timeframe."
         )
     chart = Chart(*ohlc_arrays(df), cfg, price)
     found = _scan(chart) if cfg.scan_historical else _detect(chart)

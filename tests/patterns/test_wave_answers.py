@@ -169,7 +169,7 @@ def test_a_history_that_is_too_short_is_named_with_and_without_a_timeframe(ask, 
 
 def test_an_empty_answer_names_the_bars_that_were_searched(ask):
     frame = bars_through([(0, 100.0), (199, 150.0)])
-    answer = ask({"H1": frame}, mode="elliott", timeframe="H1", lookback=500)
+    answer = ask({"H1": frame}, mode="elliott", timeframe="H1", lookback=200)
 
     assert answer["n_patterns"] == 0 and answer["searched_bars"] == 200
     assert answer["note"] == "No Elliott waves in the 200 H1 bars searched. A longer lookback covers more history."
