@@ -217,6 +217,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Insider activity view when universe=insider: latest, latest buys/sales, "
         "top week buys/sales, or top owner trade/buys/sales."
     ),
+    ("calendar", "view"): (
+        "range: a table for a range of days, with filters for economic releases. "
+        "period: the companies that report in a week or month, with price and "
+        "volume (--kind earnings only)."
+    ),
     ("calendar", "start"): (
         "Inclusive range start (YYYY-MM-DD, ISO timestamp, or relative such as "
         "today). Dates are days in New York. A timestamp selects economic releases "
@@ -953,6 +958,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("screener", "filter_name"): (
         "Exact screener filter name to describe; omit it to list filters."
+    ),
+    ("equity_profile", "sections"): (
+        "Comma-separated parts: summary (default), valuation, performance, "
+        "technical, dividends, ownership, profile, all, description, ratings, "
+        "peers, insider."
     ),
     ("equity_profile", "fields"): (
         "Comma-separated metrics to return in place of the summary, e.g. "

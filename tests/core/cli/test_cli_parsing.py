@@ -2640,6 +2640,16 @@ class TestResolveParamKwargs:
         assert "--order=-dividend_yield" in kwargs["help"]
         assert "--filter-name order" in kwargs["help"]
 
+    @pytest.mark.parametrize(
+        ("cmd_name", "name", "words"),
+        [("calendar", "view", ["range", "period"]), ("equity_profile", "sections", ["dividends", "insider"])],
+    )
+    def test_help_names_the_values_of_this_command(self, cmd_name, name, words):
+        param = {"name": name, "type": Optional[str], "required": False, "default": None}
+        kwargs, _ = _resolve_param_kwargs(param, None, cmd_name=cmd_name)
+        assert all(word in kwargs["help"] for word in words)
+        assert "Screener" not in kwargs["help"]
+
     def test_screener_descending_order_uses_parser_safe_equals_form(self):
         parser = argparse.ArgumentParser(allow_abbrev=False)
 
