@@ -131,11 +131,21 @@ session, quote, and open or pending exposure. It does not send orders.
 
 For “is this equity venue open?” vs “can I open a *new* position on this
 broker symbol?", `market_status` reports both. `can_open_new_positions` needs
-a live-ready quote and a matching market session. Recognized equities use
-their venue's regular session and holiday calendar; FX keeps the Friday 17:00
-through Sunday 17:00 America/New_York weekend; crypto remains continuous.
-Inferred session (`current_time_in_recent_session`) remains advisory for
-unclassified broker CFDs.
+a live-ready quote and a matching market session. mtdata knows these trading
+hours, all in New York time unless the exchange has its own:
+
+| Symbol | Closed |
+|--------|--------|
+| Forex, metals, and everything unknown | Friday 17:00 to Sunday 17:00, 25 December, 1 January |
+| Index CFDs | the same days, and every day from 17:00 to 18:00 |
+| Stocks | outside the regular hours and on the holidays of their exchange |
+| Crypto | never |
+
+A symbol counts as a stock only if the broker says so: in its path
+(`Stocks\US`), its exchange field, or a suffix such as `.NAS` or `.DE`. If the
+exchange of a stock is unknown, only the weekend counts as closed. And a live
+quote always wins: while quotes arrive, the market is open, whatever a
+calendar says.
 
 The symbol forms of `market_ticker`, `market_status`, and `market_snapshot`
 share `quote_as_of` as the UTC tick join key. Compact responses keep

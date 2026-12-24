@@ -1000,7 +1000,8 @@ def _check_symbol_market_status(
         local_session_open = True
     else:
         local_session_open = None
-    scheduled_closure = closed_session_context(
+    # A quote that has just arrived proves that the market is open, whatever a calendar says.
+    scheduled_closure = None if tick_freshness == "live" else closed_session_context(
         symbol_name,
         now_epoch=now_utc.timestamp(),
         item="tick",

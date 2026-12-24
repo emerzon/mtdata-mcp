@@ -41,7 +41,7 @@ def test_equity_weekend_uses_cash_session_until_monday_open() -> None:
 
     friday = closed_session_context("AAPL.NAS", now_epoch=friday_after_close)
     sunday = closed_session_context("AAPL.NAS", now_epoch=sunday_evening)
-    bare_ticker = closed_session_context("AAPL", now_epoch=sunday_evening)
+    bare_ticker = closed_session_context("AAPL", now_epoch=sunday_evening, symbol_info={"path": "Stocks\\US"})
 
     assert friday is not None
     assert friday["market_status_reason"] == "outside_regular_session"
@@ -471,9 +471,9 @@ def test_format_freshness_label_ignores_textual_stale_flags():
 
 
 def test_extended_broker_sessions_override_cash_calendar():
-    from mtdata.utils.freshness import _symbol_session_profile
-
+    saturday = datetime(2026, 6, 6, 12, tzinfo=timezone.utc).timestamp()
+    night = datetime(2026, 6, 4, 2, tzinfo=timezone.utc).timestamp()
     for name in ["XAUUSD-24_7", "Gold 24/7", r"Gold 24\7"]:
-        assert _symbol_session_profile(name)[0] == "continuous_24_7"
-    assert _symbol_session_profile("TSLA.NAS-24")[1] is None
-    assert _symbol_session_profile("TSLA.NAS")[1] == "NASDAQ"
+        assert closed_session_context(name, now_epoch=saturday) is None
+    assert closed_session_context("TSLA.NAS-24", now_epoch=night) is None
+    assert closed_session_context("TSLA.NAS", now_epoch=night)["market_venue"] == "NASDAQ"

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import math
 import re
+from contextlib import suppress
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
 from ..shared.constants import SANITY_BARS_TOLERANCE, TIMEFRAME_SECONDS
@@ -27,23 +28,20 @@ QUOTE_ORDER_MAX_AGE_SECONDS = 60
 QUOTE_STALE_SECONDS = 300
 TIMESTAMP_FUTURE_TOLERANCE_SECONDS = 10
 _NEW_YORK = ZoneInfo("America/New_York")
-_EQUITY_VENUE_SUFFIXES = {
-    "AMEX": "NYSE",
-    "ARCA": "NYSE",
-    "ASE": "NYSE",
-    "BATS": "NYSE",
+_VENUE_BY_SUFFIX = {
+    **dict.fromkeys(EQUITY_BROKER_SUFFIXES, "NYSE"),
+    "AX": "ASX",
+    "DE": "XETRA",
     "L": "LSE",
     "NAS": "NASDAQ",
     "NASDAQ": "NASDAQ",
     "NQ": "NASDAQ",
-    "NY": "NYSE",
-    "NYSE": "NYSE",
-    "NYS": "NYSE",
-    "NYQ": "NYSE",
     "O": "NASDAQ",
-    "US": "NYSE",
+    "PA": "EURONEXT",
 }
-_VENUE_TEXT_HINTS = {
+# In Tokyo and Hong Kong the names of stocks are numbers.
+_VENUE_BY_NUMBER_SUFFIX = {"HK": "HKEX", "T": "TSE"}
+_VENUE_BY_TEXT = {
     "NASDAQ": "NASDAQ",
     "NYSE": "NYSE",
     "NEW YORK STOCK EXCHANGE": "NYSE",
@@ -60,6 +58,11 @@ _VENUE_TEXT_HINTS = {
     "AUSTRALIAN SECURITIES": "ASX",
     "ASX": "ASX",
 }
+_STOCK_CALC_MODES = {32, 38}  # SYMBOL_CALC_MODE_EXCH_STOCKS and SYMBOL_CALC_MODE_EXCH_STOCKS_MOEX
+_STOCK_WORDS = re.compile(r"\b(?:STOCKS?|EQUIT(?:Y|IES)|SHARES?|ETFS?)\b")
+_INDEX_WORDS = re.compile(r"\b(?:INDEX|INDEXES|INDICES)\b")
+_INDEX_NAME = re.compile(r"\W?[A-Z]{2,7}\d{2,4}(?:\W\w+)?")  # US500, #GER40, NAS100.cash
+_ALL_WEEK = re.compile(r"(?<!\d)24\s*[/_\\-]\s*7(?!\d)")
 
 COMPLETED_BAR_FRESHNESS_KEYS = (
     "data_as_of",
@@ -105,13 +108,16 @@ def _forex_trades_on(day: date) -> bool:
     return day.weekday() < 5 and (day.month, day.day) not in _FOREX_HOLIDAYS
 
 
-def _forex_hours(first: date, last: date) -> TradingHours:
-    """Return the trading hours of the forex days from ``first`` to ``last``."""
+def _forex_hours(first: date, last: date, *, opening: int = 17) -> TradingHours:
+    """Return the trading hours of the forex days from ``first`` to ``last``.
+
+    Index CFDs have the same days, but open an hour later, at 18:00 in New York.
+    """
     hours = []
     for offset in range((last - first).days + 1):
         day = first + timedelta(days=offset)
         if _forex_trades_on(day):
-            opened = datetime.combine(day - timedelta(days=1), time(17), tzinfo=_NEW_YORK)
+            opened = datetime.combine(day - timedelta(days=1), time(opening), tzinfo=_NEW_YORK)
             closed = datetime.combine(day, time(17), tzinfo=_NEW_YORK)
             hours.append((opened.astimezone(timezone.utc), closed.astimezone(timezone.utc)))
     return hours
@@ -153,79 +159,51 @@ def forex_holiday(now_utc: datetime) -> Optional[str]:
     return _FOREX_HOLIDAYS.get((day.month, day.day))
 
 
-def _symbol_info_text(symbol_info: Any, field: str) -> str:
-    try:
-        value = (
-            symbol_info.get(field)
-            if isinstance(symbol_info, dict)
-            else getattr(symbol_info, field, None)
-        )
-    except Exception:
-        value = None
-    return str(value or "").strip()
+def _symbol_detail(symbol_info: Any, field: str) -> Any:
+    return symbol_info.get(field) if isinstance(symbol_info, dict) else getattr(symbol_info, field, None)
 
 
-def _equity_venue_for_symbol(
-    symbol: Any,
-    *,
-    symbol_info: Any = None,
-) -> Optional[str]:
-    metadata_text = " ".join(
-        (
-            _symbol_info_text(symbol_info, "path"),
-            _symbol_info_text(symbol_info, "description"),
-            _symbol_info_text(symbol_info, "exchange"),
-        )
-    ).upper()
-    for hint, venue in _VENUE_TEXT_HINTS.items():
-        if hint in metadata_text:
-            return venue
+def _trading_schedule(symbol: Any, symbol_info: Any = None) -> tuple[str, Optional[str]]:
+    """Tell which hours a symbol trades: crypto, stock (with its exchange), index or forex.
 
-    normalized = str(symbol or "").strip().upper()
-    suffix_match = re.fullmatch(r".+[._-]([A-Z0-9]+)", normalized)
-    if suffix_match is not None:
-        suffix = suffix_match.group(1)
-        venue = _EQUITY_VENUE_SUFFIXES.get(suffix)
-        if venue:
-            return venue
-        if suffix in EQUITY_BROKER_SUFFIXES:
-            return "NYSE"
+    A symbol is a stock only if the broker says so. Forex hours also stand for everything unknown: they
+    claim no more than that nothing trades on weekends.
+    """
+    name = str(symbol or "").strip().upper()
+    if symbol_info is None:
+        from .mt5 import get_symbol_info_cached  # utils.mt5 needs this module
 
-    explicit_equity = any(
-        hint in metadata_text
-        for hint in ("STOCK", "EQUITY", "SHARE", "ETF")
+        with suppress(Exception):
+            symbol_info = get_symbol_info_cached(str(symbol).strip())
+    path, description, exchange = (
+        text.upper() if isinstance(text := _symbol_detail(symbol_info, field), str) else ""
+        for field in ("path", "description", "exchange")
     )
-    if explicit_equity or re.fullmatch(r"[A-Z]{1,5}(?:[./-][A-Z])?", normalized):
-        # A bare ticker cannot identify its listing venue. XNYS supplies the
-        # shared US cash-session and holiday calendar used by both US venues.
-        return "NYSE"
-    return None
+    details = f"{path} {description} {exchange}"
 
+    def _says(*words: str) -> bool:
+        return re.search(rf"\b(?:{'|'.join(words)})\b", details) is not None
 
-def _symbol_session_profile(
-    symbol: Any,
-    *,
-    symbol_info: Any = None,
-) -> tuple[str, Optional[str], Optional[dict[str, Any]]]:
-    path = _symbol_info_text(symbol_info, "path")
-    description = _symbol_info_text(symbol_info, "description")
-    metadata = f"{path} {description}".lower()
-    if re.search(r"(?<!\d)24\s*[/_\\-]\s*7(?!\d)", f"{symbol} {metadata}"):
-        return "continuous_24_7", None, None
-    if is_probably_crypto_symbol(symbol) or "crypto" in metadata:
-        return "continuous_24_7", None, None
-    if re.search(r"[._-]24$", str(symbol or "").strip()):
-        return "fx", None, None  # Extended weekday hours, exact breaks unknown.
-    if is_probably_fx_session_symbol(symbol, path=path) or any(
-        hint in metadata
-        for hint in ("forex", "foreign exchange", "metal", "commodity", "index")
+    if is_probably_crypto_symbol(name) or "CRYPTO" in details or _ALL_WEEK.search(f"{name} {details}"):
+        return "crypto", None
+    if re.search(r"[._-]24$", name):
+        return "forex", None  # A stock with extended hours on weekdays. Its exact pauses are unknown.
+    if _INDEX_WORDS.search(path) or not _STOCK_WORDS.search(path):  # A stock can be described as a metal or index fund.
+        if _INDEX_WORDS.search(details) or not path and _INDEX_NAME.fullmatch(name):
+            return "index", None
+        if is_probably_fx_session_symbol(name, path=path):
+            return "forex", None
+
+    venue = next((venue for hint, venue in _VENUE_BY_TEXT.items() if _says(hint)), None)
+    if venue is None and (ticker := re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", name)):
+        venue = _VENUE_BY_SUFFIX.get(ticker[2])
+        if venue is None and ticker[1][0].isdigit():
+            venue = _VENUE_BY_NUMBER_SUFFIX.get(ticker[2])
+    if venue is None and _says("US", "USA", "UNITED STATES") and (
+        _STOCK_WORDS.search(details) or _symbol_detail(symbol_info, "trade_calc_mode") in _STOCK_CALC_MODES
     ):
-        return "fx", None, None
-    venue = _equity_venue_for_symbol(symbol, symbol_info=symbol_info)
-    if venue and venue in MARKET_SESSIONS:
-        return "equity", venue, MARKET_SESSIONS[venue]
-    # Preserve the established near-24/5 fallback for unclassified broker CFDs.
-    return "fx", None, None
+        venue = "NYSE"
+    return ("stock", venue) if venue else ("forex", None)
 
 
 def _exchange_holiday(
@@ -307,36 +285,57 @@ def _market_active_intervals(
     return [(opened, closed)]
 
 
-def _equity_hours(market: dict[str, Any], first: date, last: date) -> TradingHours:
+def _trading_hours(schedule: str, venue: Optional[str], first: date, last: date) -> TradingHours:
+    if schedule != "stock":
+        return _forex_hours(first, last, opening=18 if schedule == "index" else 17)
     return [
         (opened.astimezone(timezone.utc), closed.astimezone(timezone.utc))
         for offset in range((last - first).days + 1)
-        for opened, closed in _market_active_intervals(market, first + timedelta(days=offset))
+        for opened, closed in _market_active_intervals(MARKET_SESSIONS[venue], first + timedelta(days=offset))
     ]
 
 
-def _equity_closure_window(
-    market: dict[str, Any],
-    now_utc: datetime,
-) -> Optional[tuple[datetime, datetime, str, Optional[str]]]:
-    now_local = now_utc.astimezone(ZoneInfo(str(market["timezone"])))
-    today = now_local.date()
-    closure = _closure_at(
-        now_utc,
-        _equity_hours(market, today - timedelta(days=14), today + timedelta(days=14)),
-    )
-    if closure is None:
+class _Closure(NamedTuple):
+    """A pause in trading, and why there is one."""
+
+    start: datetime
+    end: datetime
+    reason: str
+    source: str
+    venue: Optional[str] = None
+    holiday: Optional[str] = None
+
+
+def _closure_now(symbol: Any, moment: datetime, symbol_info: Any) -> Optional[_Closure]:
+    """Return the scheduled pause of a symbol that contains ``moment``."""
+    schedule, venue = _trading_schedule(symbol, symbol_info)
+    if schedule == "crypto":
         return None
-    holiday, holiday_name = _exchange_holiday(market, now_local)
-    if holiday:
-        reason = "holiday"
-    elif now_local.weekday() >= 5:
-        reason = "weekend"
-    elif closure[0].astimezone(now_local.tzinfo).date() == closure[1].astimezone(now_local.tzinfo).date():
-        reason = "midday_break"
-    else:
-        reason = "outside_regular_session"
-    return (*closure, reason, holiday_name)
+    reach = timedelta(days=14 if schedule == "stock" else 5)
+    window = _closure_at(moment, _trading_hours(schedule, venue, moment.date() - reach, moment.date() + reach))
+    if window is None:
+        return None
+    if schedule == "stock":
+        market = MARKET_SESSIONS[venue]
+        local, start, end = (at.astimezone(ZoneInfo(str(market["timezone"]))) for at in (moment, *window))
+        holiday, name = _exchange_holiday(market, local)
+        if holiday:
+            reason = "holiday"
+        elif local.weekday() >= 5:
+            reason = "weekend"
+        else:
+            reason = "midday_break" if start.date() == end.date() else "outside_regular_session"
+        return _Closure(*window, reason, "exchange_calendar", venue, name)
+    day = _forex_day(moment)
+    if _forex_trades_on(day):
+        # Only index CFDs are closed at the start of a trading day: for an hour, or since the weekend.
+        if window[1] - window[0] <= timedelta(hours=1):
+            return _Closure(*window, "daily_break", "standard_index_hours")
+        day -= timedelta(days=1)
+    name = _FOREX_HOLIDAYS.get((day.month, day.day))
+    if name:
+        return _Closure(*window, "holiday", "standard_forex_holidays", holiday=name)
+    return _Closure(*window, "weekend", "standard_weekend_hours")
 
 
 def freshness_hole_explained_by_session(
@@ -363,21 +362,12 @@ def freshness_hole_explained_by_session(
     ):
         return False
 
-    session_kind, _venue, market = _symbol_session_profile(
-        symbol,
-        symbol_info=symbol_info,
-    )
-    if session_kind == "continuous_24_7":
-        return False
+    schedule, venue = _trading_schedule(symbol, symbol_info)
     start = datetime.fromtimestamp(last_epoch, tz=timezone.utc)
     end = datetime.fromtimestamp(cutoff, tz=timezone.utc)
-    if end - start > timedelta(days=62):
+    if schedule == "crypto" or end - start > timedelta(days=62):
         return False
-    first, last = start.date() - timedelta(days=1), end.date() + timedelta(days=1)
-    if session_kind == "equity" and market is not None:
-        hours = _equity_hours(market, first, last)
-    else:
-        hours = _forex_hours(first, last)
+    hours = _trading_hours(schedule, venue, start.date() - timedelta(days=1), end.date() + timedelta(days=1))
     overlap = _closed_seconds(start, end, hours)
     if overlap <= 0:
         return False
@@ -401,45 +391,26 @@ def closed_session_context(
     except Exception:
         return None
 
-    session_kind, venue, market = _symbol_session_profile(
-        symbol,
-        symbol_info=symbol_info,
-    )
-    if session_kind == "continuous_24_7":
-        return None
-    holiday_name: Optional[str] = None
-    if session_kind == "equity" and market is not None:
-        equity_closure = _equity_closure_window(market, now_utc)
-        if equity_closure is None:
-            return None
-        close_utc, open_utc, reason, holiday_name = equity_closure
-        source = "exchange_calendar"
-    else:
-        closure_window = forex_closure_window(now_utc)
-        if closure_window is None:
-            return None
-        close_utc, open_utc = closure_window
-        holiday_name = forex_holiday(now_utc)
-        reason = "holiday" if holiday_name else "weekend"
-        source = "standard_forex_holidays" if holiday_name else "standard_weekend_hours"
+    closure = _closure_now(symbol, now_utc, symbol_info)
+    return None if closure is None else _describe_closure(closure, now_utc, item, data_age_seconds)
 
+
+def _describe_closure(closure: _Closure, now_utc: datetime, item: str, data_age_seconds: Any) -> dict[str, Any]:
     item_label = str(item or "data").strip() or "data"
     out = {
         "market_status": "closed",
-        "market_status_reason": reason,
-        "market_status_source": source,
+        "market_status_reason": closure.reason,
+        "market_status_source": closure.source,
         "note": f"Market is closed; showing the latest completed session {item_label}.",
-        "assumed_closure_start": close_utc.isoformat().replace("+00:00", "Z"),
-        "assumed_closure_end": open_utc.isoformat().replace("+00:00", "Z"),
-        "assumed_closure_seconds": round_age_seconds(
-            (open_utc - close_utc).total_seconds()
-        ),
+        "assumed_closure_start": closure.start.isoformat().replace("+00:00", "Z"),
+        "assumed_closure_end": closure.end.isoformat().replace("+00:00", "Z"),
+        "assumed_closure_seconds": round_age_seconds((closure.end - closure.start).total_seconds()),
     }
-    if venue and market is not None:
-        out["market_venue"] = venue
-        out["session_calendar"] = market.get("exchange_calendar") or venue
-    if holiday_name:
-        out["holiday"] = holiday_name
+    if closure.venue:
+        out["market_venue"] = closure.venue
+        out["session_calendar"] = MARKET_SESSIONS[closure.venue].get("exchange_calendar") or closure.venue
+    if closure.holiday:
+        out["holiday"] = closure.holiday
     if data_age_seconds is not None:
         try:
             raw_age_seconds = float(data_age_seconds)
@@ -456,7 +427,7 @@ def closed_session_context(
                     math.isfinite(data_epoch)
                     and raw_age_seconds >= 0
                     and data_epoch
-                    >= close_utc.timestamp() - float(QUOTE_STALE_SECONDS)
+                    >= closure.start.timestamp() - float(QUOTE_STALE_SECONDS)
                 ),
             }
         )
@@ -630,15 +601,14 @@ def completed_bar_freshness_fields(
             f"The latest complete bar ends {future_skew_seconds:.0f} s ahead of the PC clock. "
             "Correct the PC clock before you rely on it."
         )
-    closed_session = closed_session_context(
-        symbol,
-        now_epoch=observed_at,
-        item=item,
-        data_age_seconds=None if timestamp_in_future else age_seconds,
-    )
-    if closed_session:
-        out.update(closed_session)
-    out["history_policy_ok"] = not data_stale and not bool(closed_session)
+    now_utc = datetime.fromtimestamp(observed_at, tz=timezone.utc)
+    closure = _closure_now(symbol, now_utc, None) if str(symbol or "").strip() else None
+    if closure is not None and opened_at >= closure.start.timestamp() and age_seconds <= step_seconds:
+        # This bar opened during the pause and has just closed, so the market does trade.
+        closure = None
+    if closure is not None:
+        out.update(_describe_closure(closure, now_utc, item, None if timestamp_in_future else age_seconds))
+    out["history_policy_ok"] = not data_stale and closure is None
     policy_relaxed = out.get("freshness_policy_relaxed") is not False
     if timestamp_in_future:
         label = (

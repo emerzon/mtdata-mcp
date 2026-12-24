@@ -185,9 +185,7 @@ remain true because it describes the dominant interval, while
 Latest-N freshness is anchored to the completed bar expected on the current
 broker/timeframe grid, not to the last bar returned by the feed. A missing
 completed bar is therefore stale unless a scheduled closure explains the gap.
-Closure handling keeps the FX Friday 17:00–Sunday 17:00 New York window,
-uses exchange sessions and holidays for recognized equities, and treats crypto
-as continuous.
+[MARKET.md](MARKET.md) lists the trading hours that mtdata knows.
 
 For completed-bar analytics, `data_as_of` is the latest completed-bar close.
 MT5 row timestamps stay bar-open and are exposed as `last_bar_open` (forecast
