@@ -143,13 +143,19 @@ def johansen(monkeypatch):
 @pytest.mark.parametrize("field, value", [
     ("trace_stat", [np.inf, 1]), ("max_eig_stat", [19, np.nan]),
     ("trace_stat_crit_vals", np.zeros((2, 3))), ("max_eig_stat_crit_vals", np.ones((1, 3))),
-    ("evec", [[0, 1], [0, 1]]), ("evec", [[np.inf, 1], [0, 1]]), ("evec", [[1]]),
+    ("evec", [[0, 1], [0, 1]]), ("evec", [[np.inf, 1], [0, 1]]), ("evec", [[1]]), ("evec", [[1, 0], [1j, 1]]),
 ])
 def test_invalid_johansen_evidence_cannot_publish_rank(coint_tool, johansen, field, value):
     setattr(johansen, field, np.asarray(value))
     result = coint_tool("A,B", method="johansen")
     assert result["error_code"] == "test_failed"
     assert "cointegration_rank" not in result
+
+
+def test_johansen_vectors_may_come_as_complex_numbers_without_imaginary_part(coint_tool, johansen):
+    real = coint_tool("A,B", method="johansen")["cointegrating_vectors"]
+    johansen.evec = johansen.evec.astype(complex)
+    assert real and coint_tool("A,B", method="johansen")["cointegrating_vectors"] == real
 
 
 def test_johansen_rejects_unsupported_critical_table_size(coint_tool):

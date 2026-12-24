@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import warnings
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 import numpy as np
@@ -492,7 +493,7 @@ def _johansen_rank(statistics: np.ndarray, critical_values: np.ndarray, column: 
 def _johansen_vectors(evec: Any, symbols: List[str], rank: int) -> List[Dict[str, Any]]:
     if not rank:
         return []
-    vectors = np.asarray(evec)
+    vectors = np.real_if_close(evec)  # numpy 2.5 returns every eigenvector as complex numbers
     if vectors.ndim != 2 or vectors.shape[0] != len(symbols) or vectors.shape[1] < rank:
         raise ValueError("Incomplete Johansen eigenvectors for the selected rank.")
     selected = vectors[:, :rank]
@@ -989,11 +990,14 @@ def cointegration_test(  # noqa: C901
             det_order = {"n": -1, "c": 0, "ct": 1}[trend_value]
             significance_column = {0.1: 0, 0.05: 1, 0.01: 2}[float(significance)]
             try:
-                johansen = coint_johansen(
-                    sample.to_numpy(dtype=float),
-                    det_order,
-                    int(k_ar_diff),
-                )
+                with warnings.catch_warnings():
+                    # statsmodels 0.15 takes the real part of what numpy 2.5 returns.
+                    warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
+                    johansen = coint_johansen(
+                        sample.to_numpy(dtype=float),
+                        det_order,
+                        int(k_ar_diff),
+                    )
                 trace_rank = _johansen_rank(
                     johansen.trace_stat, johansen.trace_stat_crit_vals, significance_column, len(symbols_used),
                 )

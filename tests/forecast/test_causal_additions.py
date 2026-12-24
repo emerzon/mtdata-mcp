@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import mtdata.core.causal as causal
 from mtdata.core.causal import cointegration, cross
@@ -260,6 +261,7 @@ def test_cross_correlation_exposes_zero_lag_and_best_nonzero(monkeypatch):
     assert result["best_nonzero"]["inference_valid"] is False
 
 
+@pytest.mark.filterwarnings("error::numpy.exceptions.ComplexWarning")  # The command line shows such warnings.
 def test_cointegration_johansen_reports_positive_rank(monkeypatch):
     rng = np.random.default_rng(8)
     base = np.cumsum(rng.normal(size=500)) + 100.0
