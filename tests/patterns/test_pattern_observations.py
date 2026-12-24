@@ -96,6 +96,13 @@ def test_rows_with_turning_points_are_one_shape_if_most_of_them_agree(bars, coun
     assert len(merge_classic_ensemble({"0.8": [first], "1": [second]})) == count
 
 
+def test_a_shape_that_both_engines_find_keeps_its_prices():
+    """The rows of stock_pattern have none and always end at the newest bar, so that they once took the place of ours."""
+    ours = _shape(10, 90, trigger_price=1.1, points=[{"index": bar, "price": 1.0} for bar in (10, 50, 90)])
+    pattern, = merge_classic_ensemble({"native": [ours], "stock_pattern": [_shape(8, 120)]})
+    assert pattern == {**ours, "source_engines": ["native", "stock_pattern"]}
+
+
 def test_a_merged_pattern_that_is_completed_has_its_break():
     """The state once came from one version of the pattern and the rest from another that was still forming."""
     broken = _shape(0, 118, "completed", direction="bearish", breakout_date="2026-01-05T04:00Z")

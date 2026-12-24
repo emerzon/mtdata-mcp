@@ -58,11 +58,12 @@ def _related(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
 
 
 def _consensus(found: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
-    """The most advanced version of a shape, the latest if there are several, and who found the shape. Everything
-    comes from one version, so that no completed row lacks its break."""
-    def rank(item: tuple[str, dict[str, Any]]) -> tuple[int, int, int, str]:
+    """The most advanced version of a shape and who found the shape. Everything comes from one version, so that no
+    completed row lacks its break. Of several in the same state ours comes first, because the others name no prices,
+    then the latest."""
+    def rank(item: tuple[str, dict[str, Any]]) -> tuple[int, bool, int, int, str]:
         engine, row = item
-        return _STATE_ORDER.get(row["status"], 0), -row["end_index"], row["start_index"], engine
+        return _STATE_ORDER.get(row["status"], 0), "points" not in row, -row["end_index"], row["start_index"], engine
 
     _, row = min(found, key=rank)
     return {**row, "source_engines": sorted({engine for engine, _ in found})}
