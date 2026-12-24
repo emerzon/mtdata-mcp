@@ -116,21 +116,32 @@ def test_ttl_of_zero_keeps_models_forever(tmp_path):
 
 def test_cleanup_removes_what_ended_programs_left_behind(store):
     kept = store.save("m", "S_H1", "p", b"data")
-    half = store.root / "m" / "S_H1" / "half"
-    half.mkdir()
-    (half / "model.bin").write_bytes(b"saved, but the metadata is missing")
+    for name in ("model.bin", "tmp1234.tmp"):
+        half = store.root / "m" / "S_H1" / f"half {name}"
+        half.mkdir()
+        (half / name).write_bytes(b"saved, but the metadata is missing")
     logs = [store.root / ".task-diagnostics" / name for name in ("old.log", "new.log")]
     for path in (*logs, store.root / ".locks" / "m" / "p.lock", store.root / ".deleted" / "x" / "model.bin"):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     os.utime(logs[0], (0, 0))
     (store.root / "empty" / "S_H1").mkdir(parents=True)
-    assert store.cleanup_expired() == 1
+    assert store.cleanup_expired() == 2
     assert _files(store) == {
         ".lock", ".cleaned", ".task-diagnostics/new.log",
         *(f"{kept.model_id}/{name}" for name in ("model.bin", "metadata.json")),
     }
     assert not (store.root / "empty").exists()
+
+
+def test_cleanup_leaves_the_files_of_others_alone(store):
+    """MTDATA_MODEL_STORE may point to a folder that somebody uses for other things as well."""
+    others = {"photos/2025/summer/a.jpg", "whisper/snapshots/1a2b/model.bin", "whisper/snapshots/1a2b/config.json", "x/y/z/deep/b.txt"}
+    for name in others:
+        (store.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (store.root / name).write_text("mine")
+    assert store.cleanup_expired() == 0
+    assert _files(store) == {".lock", ".cleaned", *others}
 
 
 def test_saving_cleans_up_once_a_day(store):

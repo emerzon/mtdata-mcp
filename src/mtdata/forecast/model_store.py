@@ -280,9 +280,9 @@ class ModelStore:
             (self._root / ".cleaned").touch()
             for model_dir in self._model_dirs():
                 handle = self._read_handle(model_dir)
-                # Without metadata, a program ended while it was saving. Unreadable metadata may still be repaired.
-                incomplete = not (model_dir / "metadata.json").exists()
-                if incomplete or (handle and self.has_expired(handle)):
+                # What a program left that ended while it was saving. Everything else may belong to somebody.
+                half_saved = all(file.name == "model.bin" or file.suffix == ".tmp" for file in model_dir.iterdir())
+                if half_saved or (handle and self.has_expired(handle)):
                     removed += self._remove(model_dir)
             for log in self._root.glob(".task-diagnostics/*.log"):
                 with suppress(OSError):
