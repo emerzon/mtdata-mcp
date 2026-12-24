@@ -67,7 +67,7 @@ def _load_page(load: Callable[..., Any], *args: Any) -> Any:
         if response is None or response.status_code != 429:
             raise
         wanted = response.headers.get("Retry-After", "")
-        seconds = int(wanted) if wanted.isdigit() else _PAUSE_SECONDS
+        seconds = (int(wanted) if wanted.isdigit() else 0) or _PAUSE_SECONDS
         _closed_until = time.monotonic() + seconds
         raise FinvizRateLimited(seconds) from exc
     except ValueError as exc:

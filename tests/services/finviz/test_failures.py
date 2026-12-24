@@ -144,7 +144,9 @@ def test_a_company_without_such_rows_is_told_from_a_failure(site, section):
     assert both["section_errors"][section]["error_code"] == "finviz_no_data"
 
 
-@pytest.mark.parametrize(("headers", "seconds"), [({"Retry_After": "7"}, 7), ({}, 60), ({"Retry_After": "soon"}, 60)])
+@pytest.mark.parametrize(
+    ("headers", "seconds"), [({"Retry_After": "7"}, 7), ({}, 60), ({"Retry_After": "soon"}, 60), ({"Retry_After": "0"}, 60)]
+)
 def test_finviz_is_left_alone_for_as_long_as_it_wants(site, waits, monkeypatch, headers, seconds):
     clock = [1_000.0]
     monkeypatch.setattr("mtdata.services.finviz.client.time.monotonic", lambda: clock[0])
