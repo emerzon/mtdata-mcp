@@ -305,7 +305,8 @@ def _choose_side(
         return enough[:max_levels], []
     if near:
         code = "fewer_touches"
-        message = f"No {side} has {min_touches} touches; the nearest turning point is shown instead."
+        within = "" if max_distance_pct is None else f" within max_distance_pct={max_distance_pct:g}"
+        message = f"No {side}{within} has {min_touches} touches; the nearest turning point is shown instead."
     elif rows:
         code = f"no_{side}_levels"
         away = abs(rows[0]["distance_pct"])

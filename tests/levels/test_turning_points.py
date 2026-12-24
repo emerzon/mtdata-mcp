@@ -130,7 +130,16 @@ def test_side_without_enough_touches_shows_the_nearest_turning_point():
     (row,) = result["supports"]
     assert row["touches"] == 1 and row["value"] == pytest.approx(96, abs=0.5)
     (warning,) = [item for item in result["warnings"] if item["side"] == "support"]
-    assert warning["code"] == "fewer_touches"
+    assert warning["code"] == "fewer_touches" and warning["message"].startswith("No support has 2 touches")
+
+
+def test_level_beyond_the_distance_limit_is_not_denied():
+    bars = bars_from(legs([110, 90, 105, 90, 110, 99, 105]))
+    assert [round(row["value"]) for row in _find(bars, price=104.0)["supports"]] == [90]
+    result = _find(bars, price=104.0, max_distance_pct=6)
+    (row,), (warning,) = result["supports"], [item for item in result["warnings"] if item["side"] == "support"]
+    assert round(row["value"]) == 99 and row["touches"] == 1
+    assert warning["message"].startswith("No support within max_distance_pct=6 has 2 touches")
 
 
 def test_price_beyond_all_turning_points_says_so():
