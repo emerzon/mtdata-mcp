@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
@@ -199,6 +200,44 @@ _METHOD_ERROR_CODES = frozenset(
 )
 
 
+# The text of an error says more than a code that only names the tool. Some exceptions pass many handlers.
+_CODE_OF_TEXT = (
+    ("mtdata loads at most", "history_request_too_large"),
+    ("that MT5 keeps", "mt5_clock_error"),
+    ("Invalid as_of time", "invalid_datetime"),
+    ("Could not parse date", "invalid_datetime"),
+)
+_CODE_OF_TEXT_IF_GENERIC = (
+    ("Invalid method:", "invalid_method"),
+    ("Feature-bearing forecasts require", "feature_consumption_unsupported"),
+)
+# Words in the codes of a request that is wrong and would fail again.
+_WRONG_REQUEST = re.compile(
+    "invalid|unknown|unsupported|unverified|conflicting|contradictory|incompatible|mismatch|duplicate|too_many|too_large"
+    "|required|requires|forbidden|future|local_time|parameters?_missing|inputs_missing|missing_forecast_parameter"
+    "|parameter_dependency|no_modification_fields|empty_symbol_selector|_infer|noncausal_denoise|candidate_limit"
+    "|(indicator|column|sections|filter)_not_found"
+)
+# These have such a word, but name what is wrong with prices, the account, the terminal or a result.
+_NOT_THE_REQUEST = frozenset({
+    "data_shape_invalid", "fill_volume_unverified", "invalid_account_equity", "invalid_calculated_volume",
+    "invalid_forecast_history", "invalid_forecast_path", "invalid_market_quote", "invalid_pending_order_volume",
+    "invalid_series", "invalid_spread", "invalid_target_tickets", "invalid_tick_configuration",
+    "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "regime_invalid_fit",
+    "regime_invalid_history", "required_quote_side_missing", "unsupported_pending_order_type",
+    "volatility_component_invalid",
+})
+
+
+def is_wrong_request(code: Any) -> bool:
+    """Whether an error code blames the request. All others blame the data, the terminal or a provider.
+
+    An unknown symbol, ticket, model or task is no wrong request: it depends on the broker or on what is stored.
+    """
+    text = str(code or "").strip().lower()
+    return text not in _NOT_THE_REQUEST and _WRONG_REQUEST.search(text) is not None
+
+
 def new_request_id() -> str:
     return current_request_id() or uuid4().hex[:12]
 
@@ -370,11 +409,9 @@ def _canonical_error_code(
         and normalized_code == f"{normalized_operation}_error"
     )
     text = str(payload.get("error"))
-    # HistoryRequestTooLargeError and MT5TimestampConfigurationError pass many handlers that know no code for them.
-    if "mtdata loads at most" in text:
-        return "history_request_too_large"
-    if "that MT5 keeps" in text:
-        return "mt5_clock_error"
+    for words, code in _CODE_OF_TEXT:
+        if words in text:
+            return code
     if normalized_code == "invalid_date":
         return "invalid_datetime"
     if normalized_code.endswith(_WRONG_INPUT_CODES):
@@ -390,6 +427,9 @@ def _canonical_error_code(
         if text.startswith("Failed to connect to MetaTrader5"):
             return "mt5_connection_error"
         return "symbol_not_found" if "was not found in MT5" in text else current_code
+    for words, code in _CODE_OF_TEXT_IF_GENERIC:
+        if words in text:
+            return code
     evidence = " ".join(
         _error_payload_text(
             {

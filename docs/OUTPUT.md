@@ -435,7 +435,7 @@ Failures return a **structured** payload (not just a string) so callers can reac
 | `documentation` | | Relevant doc pointer |
 | `details` | | Structured, tool-specific context |
 
-Prefer `error_code` over string-matching `error` when you need to branch on failure type. On the CLI, tool/provider failures share [exit code `1`](CLI.md#exit-codes), so parse `error_code` to distinguish them.
+Prefer `error_code` over string-matching `error` when you need to branch on failure type. On the CLI, all wrong requests share [exit code `2`](CLI.md#exit-codes) and all other failures `1`, so parse `error_code` to distinguish them.
 
 For `symbol_not_found`, market-data tools consistently include
 `details.did_you_mean`, an ordered array of broker catalog candidates with

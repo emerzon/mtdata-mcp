@@ -24,7 +24,11 @@ from typing import (
     get_args,
 )
 
-from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
+from mtdata.shared.error_envelope import (
+    build_error_payload,
+    is_wrong_request,
+    normalize_error_payload,
+)
 from mtdata.shared.output_contract import resolve_output_contract
 from mtdata.shared.request_context import ensure_request_id_scope
 
@@ -231,33 +235,11 @@ def _result_has_tool_error(result: Any) -> bool:
     return False
 
 
-_CLI_USAGE_ERROR_CODES = frozenset(
-    {
-        "ambiguous_local_time",
-        "cli_background_process_required",
-        "cli_invalid_arguments",
-        "cli_missing_required",
-        "future_date_range",
-        "invalid_date",
-        "invalid_date_range",
-        "invalid_datetime",
-        "invalid_input",
-        "invalid_minutes_back",
-        "nonexistent_local_time",
-        "report_end_in_future",
-        "trade_idea_as_of_in_future",
-    }
-)
-
-
 def _result_exit_status(result: Any) -> int:
     if not _result_has_tool_error(result):
         return 0
-    if isinstance(result, dict):
-        error_category = str(result.get("error_category") or "").strip().lower()
-        error_code = str(result.get("error_code") or "").strip().lower()
-        if error_category == "usage" or error_code in _CLI_USAGE_ERROR_CODES:
-            return 2
+    if isinstance(result, dict) and is_wrong_request(result.get("error_code")) and not result.get("order_sent"):
+        return 2
     return 1
 
 

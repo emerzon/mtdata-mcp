@@ -249,15 +249,19 @@ metadata envelope. TOON may also apply numeric display precision.
 | Code | Meaning |
 |------|---------|
 | `0` | Command completed without a tool error |
-| `1` | Tool/provider failure, a library that cannot be loaded (`tool_unavailable`), unresolved output projection, blocked trading preview, invalid tool payload, interrupted command, internal CLI error, or no command selected |
-| `2` | Command-line usage or request-validation error, including a missing required symbol, malformed date or mapping, invalid preset, or unsupported one-shot invocation; or a setting that cannot be read (`invalid_configuration`) |
+| `1` | Something else than the command failed: the terminal, a data provider, too little data, a blocked trading preview, an unresolved output projection, a library that cannot be loaded (`tool_unavailable`), an interrupt, or no command selected |
+| `2` | The command is wrong and would fail again: a missing or unknown option, a value, date, mapping, method or preset that does not exist or does not fit, options that contradict each other, an unsupported one-shot invocation, or a setting that cannot be read (`invalid_configuration`) |
+
+A symbol, ticket, model or task that is not found gives `1`, because that depends
+on your broker or on what is stored. So does every failure after an order was sent.
 
 Calling `mtdata-cli` without a command intentionally remains exit `1`. Scripts
 should parse the JSON `error_code` field when they need to
 distinguish failures within an exit-code class.
 
 Trading dry-runs with a top-level or nested `preview_ok=false` print the retained
-preview body and exit `1`. Most execution previews also return
+preview body and exit `1`, or `2` if the request itself was wrong, such as
+`trade_close` without a scope. Most execution previews also return
 `success=false`; `trade_idea_compose` may retain `success=true` when composition
 succeeded but its nested execution preview was blocked. Eligible previews
 return `preview_ok=true` and exit `0`. Always inspect `blockers` before live use.
