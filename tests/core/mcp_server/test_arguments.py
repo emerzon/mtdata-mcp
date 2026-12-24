@@ -166,10 +166,10 @@ def test_every_advice_names_an_argument_that_some_tool_has():
     ("wait_event", {"max_wait_seconds": 0.1, "watch_for": [{"type": "price_touch_level", "level": 1e-9}], "json": True}),
 ])
 def test_symbols_are_a_list_or_separated_by_commas(monkeypatch, tool, more):
-    """Seven tools refused a list, and wait_event refused the text."""
+    """Seven tools refused a list, and wait_event refused the text. Some clients write a list as JSON text."""
     connect(monkeypatch, _mt5_stub)
     names = ["XRPUSD", "BTCUSD"]
-    answers = [text_of(call(tool, symbols=symbols, **more)) for symbols in (names, "XRPUSD, BTCUSD")]
+    answers = [text_of(call(tool, symbols=symbols, **more)) for symbols in (names, "XRPUSD, BTCUSD", json.dumps(names))]
 
     assert all("invalid_input" not in answer and "BTCUSD" in answer for answer in answers)
     empty = call(tool, symbols=[], **more)

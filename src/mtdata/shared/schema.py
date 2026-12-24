@@ -5,6 +5,7 @@ Provides reusable $defs such as TimeframeSpec and helpers to apply them
 to per-tool parameter schemas.
 """
 import inspect
+import json
 import re
 from typing import (
     Annotated,
@@ -465,6 +466,11 @@ def spell_timeframe(value: Any) -> Any:
 
 
 def _with_commas(value: Any) -> Any:
+    if isinstance(value, str) and value.lstrip().startswith("["):
+        try:
+            value = json.loads(value)  # Some clients write a list as JSON text.
+        except ValueError:
+            return value
     if not isinstance(value, (list, tuple)):
         return value
     if not value:
