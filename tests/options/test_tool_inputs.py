@@ -31,7 +31,7 @@ def test_the_additions_of_a_broker_are_removed(market, typed, asked):
     ("EURUSD", "options_unsupported_symbol", "has no options here"),
     ("BTCUSD", "options_unsupported_symbol", "has no options here"),
     ("", "invalid_symbol", "must be a ticker"), ("A B", "invalid_symbol", "must be a ticker"),
-    ("$(rm)", "invalid_symbol", "must be a ticker"),
+    ("$(rm)", "invalid_symbol", "must be a ticker"), ("AAPL?query=1", "invalid_symbol", "must be a ticker"),
 ])
 def test_other_symbols_are_refused(market, tool, symbol, code, words):
     result = _call(tool, symbol)
@@ -74,7 +74,7 @@ def test_a_range_must_not_be_upside_down(market, name):
 
 
 @pytest.mark.parametrize("tool", ["options_chain", "options_heston_calibrate"])
-@pytest.mark.parametrize("value", ["tomorrow", "2026-13-01", "20261218", "0d", "-3d", "3w"])
+@pytest.mark.parametrize("value", ["GTC", "2026-02-30", "2026/12/18", "20261218", "0d", "3w"])
 def test_an_expiration_is_a_date_or_a_distance(market, tool, value):
     result = _call(tool, "AAPL", expiration=value)
 

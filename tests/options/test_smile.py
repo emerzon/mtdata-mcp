@@ -179,6 +179,6 @@ def test_without_pairs_or_with_a_dividend_the_forward_follows_from_the_price(sid
 
     smile = read_smile(rows, 100.0, rate=0.03, dividend=dividend)
 
-    assert smile.from_parity is False
+    assert smile.forward_source == ("price_and_rate" if dividend is None else "dividend_yield")
     assert smile.forward == pytest.approx(100.0 * exp(carry * 50 / 365))
     assert read_smile(rows[:1], None) is None

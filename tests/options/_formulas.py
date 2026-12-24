@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from math import exp, log, sqrt
-from typing import Callable
+from math import exp, log, pi, sqrt
+from typing import Callable, Dict
 
+import numpy as np
 from scipy.stats import norm
 
 BARRIER_TYPES = ("up_in", "up_out", "down_in", "down_out")
@@ -70,6 +71,24 @@ def black_price(forward: float, strike: float, years: float, vol: float, *, side
     point = log(forward / strike) / deviation + deviation / 2
     cdf = norm.cdf
     return exp(-rate * years) * sign * (forward * cdf(sign * point) - strike * cdf(sign * (point - deviation)))
+
+
+def heston_price(forward: float, strike: float, years: float, params: Dict[str, float], *, side: str, rate: float) -> float:
+    """Price of a plain option in Heston's model: Lewis (2001), with the characteristic function of Albrecher et al. (2007)."""
+    v0, kappa, theta, sigma, rho = (params[name] for name in ("v0", "kappa", "theta", "sigma", "rho"))
+    points, weights = np.polynomial.legendre.leggauss(64)
+    edges = max(200.0, 60.0 / sqrt(max(v0, theta) * years)) * np.linspace(0, 1, 41) ** 2
+    half = np.diff(edges)[:, None] / 2
+    u = (edges[:-1, None] + half + half * points).ravel()
+    iz = 1j * (u - 0.5j)
+    drift = kappa - rho * sigma * iz
+    root = np.sqrt(drift**2 + sigma**2 * (iz + (u - 0.5j) ** 2))
+    ratio, decay = (drift - root) / (drift + root), np.exp(-root * years)
+    level = kappa * theta / sigma**2 * ((drift - root) * years - 2 * np.log((1 - ratio * decay) / (1 - ratio)))
+    spread = (drift - root) / sigma**2 * (1 - decay) / (1 - ratio * decay)
+    wave = np.exp(1j * u * log(forward / strike) + level + spread * v0).real / (u**2 + 0.25)
+    call = forward - sqrt(forward * strike) / pi * float(wave @ (half * weights).ravel())
+    return exp(-rate * years) * (call if side == "call" else call - forward + strike)
 
 
 def slope(price: Callable[[float], float], at: float, step: float) -> float:

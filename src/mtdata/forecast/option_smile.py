@@ -20,21 +20,26 @@ class Smile:
     """The quotes of one expiration, and what follows from them."""
 
     forward: float
-    from_parity: bool
+    forward_source: str
     years: float
     discount: float
     quotes: Dict[Tuple[str, float], Tuple[float, float]]
 
-    def volatility(self, strike: float) -> Optional[float]:
-        """Return the volatility at which a strike is quoted, from the side that is out of the money.
+    @property
+    def is_guess(self) -> bool:
+        """Without a pair of a call and a put the forward is a guess. Volatilities from it can be off by some points."""
+        return self.forward_source == "price_and_rate"
 
-        In the money the volatility drowns in the price of the shares. Black's formula knows no early exercise, but out of
-        the money that hardly matters: on 570 made-up chains of American options, some with dividends, 90% of the
+    def volatility(self, strike: float, side: Optional[str] = None) -> Optional[float]:
+        """Return the volatility at which a strike is quoted, by default from the side that is out of the money.
+
+        In the money the volatility drowns in the price of the shares. Black's formula knows no early exercise, but out
+        of the money that hardly matters: on 570 made-up chains of American options, some with dividends, 90% of the
         volatilities were within 0.19 points. QuantLib's American model was no better and took 70 times as long.
         """
         import QuantLib as ql
 
-        side = self.side(strike)
+        side = side or self.side(strike)
         quote = self.quotes.get((side, strike))
         if quote is None:
             return None
@@ -44,6 +49,11 @@ class Smile:
         except RuntimeError:  # No volatility gives this price.
             return None
         return deviation / math.sqrt(self.years)
+
+    def half_spread(self, side: str, strike: float, volatility: float) -> float:
+        """Return half of the distance between bid and ask, in volatility."""
+        bid, ask = self.quotes[side, strike]
+        return (ask - bid) / 2 / (100 * self.greeks(side, strike, volatility)["vega_per_vol_point"])
 
     def side(self, strike: float) -> str:
         """Name the side that is out of the money."""
@@ -71,8 +81,8 @@ def read_smile(
     """Read the quotes of contracts with the same root and expiration.
 
     The forward price comes from the quotes themselves: where a call and a put cost the same, the strike is the forward.
-    That needs no guess about rates and dividends, and it fits the quotes even if ``spot`` is newer. With ``dividend``, or
-    without such a pair, it is worked out from ``spot``.
+    That needs no guess about rates and dividends, and it fits the quotes even if ``spot`` is newer. With ``dividend``,
+    or without such a pair, it is worked out from ``spot``.
     """
     contracts = list(contracts)
     years = min((contract["days_to_expiry"] for contract in contracts), default=0.0) / 365
@@ -87,18 +97,20 @@ def read_smile(
         strike: (sum(call) - sum(quotes["put", strike])) / 2
         for (side, strike), call in quotes.items() if side == "call" and ("put", strike) in quotes
     }
-    from_parity = bool(gaps) and dividend is None
-    if from_parity:
+    if dividend is None and gaps:
         nearest = sorted(gaps, key=lambda strike: abs(gaps[strike]))[:_PARITY_STRIKES]
-        forward = median(strike + gaps[strike] / discount for strike in nearest)
+        forward, source = median(strike + gaps[strike] / discount for strike in nearest), "put_call_parity"
     elif spot:
         forward = spot * math.exp((rate - (dividend or 0.0)) * years)
+        source = "price_and_rate" if dividend is None else "dividend_yield"
     else:
         return None
-    return Smile(forward, from_parity, years, discount, quotes) if forward > 0 else None
+    return Smile(forward, source, years, discount, quotes) if forward > 0 else None
 
 
-def add_volatility_and_greeks(rows: List[Dict[str, Any]], contracts: List[Dict[str, Any]], spot: Optional[float]) -> None:
+def add_volatility_and_greeks(
+    rows: List[Dict[str, Any]], contracts: List[Dict[str, Any]], spot: Optional[float],
+) -> None:
     """Replace the volatility of the provider, which can be an hour old, and fill in Greeks where it sends none."""
     try:
         import QuantLib  # noqa: F401
@@ -113,7 +125,7 @@ def add_volatility_and_greeks(rows: List[Dict[str, Any]], contracts: List[Dict[s
     smiles = {root: read_smile(by_root[root], spot) for root in {row["root"] for row in rows}}
     for row in rows:
         smile = smiles[row["root"]]
-        own = smile and smile.volatility(row["strike"])
+        own = smile and not smile.is_guess and smile.volatility(row["strike"])
         if own:
             row["implied_volatility"], row["implied_volatility_source"] = round(own, 4), "mid_of_bid_and_ask"
             row.pop("implied_volatility_as_of", None)

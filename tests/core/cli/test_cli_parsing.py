@@ -1790,12 +1790,8 @@ class TestResolveParamKwargs:
             ("temporal_analyze", "session_calendar", "auto, fx, equity, or continuous_24_7"),
             ("temporal_analyze", "time_range", "in --timezone"),
             ("temporal_analyze", "return_basis", "overnight/session gaps"),
-            ("options_heston_calibrate", "valuation_date", "chain snapshot date"),
-            (
-                "options_heston_calibrate",
-                "calendar",
-                "valuation timezone",
-            ),
+            ("options_heston_calibrate", "expiration", "at least 7 days away"),
+            ("options_heston_calibrate", "option_type", "out of the money"),
             ("seasonality_detect", "max_period", "period in bars"),
         ],
     )

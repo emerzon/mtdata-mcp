@@ -286,7 +286,9 @@ near zero, when variance is close to zero most of the time. mtdata therefore
 prices two plain options on the same grid, whose exact price is known. If the
 grid misses them by more than 0.5% of the knock-out price, the answer is the
 error `heston_parameters_outside_engine_range` instead of a wrong price.
-Parameters from `options_heston_calibrate` normally pass.
+Parameters from `options_heston_calibrate` normally pass. A price that passes is
+usually within 1% of the truth and can be off by 5%, or by 10% if the option
+costs less than about 0.3% of spot.
 
 A rebate is a consolation payment. If spot knocks the option out now, the
 rebate is due at once and is the whole price (`rebate_cashflow:
@@ -300,83 +302,63 @@ you is not part of this calculation.
 
 ### `options_heston_calibrate`
 
-Fit a **single-expiry** Heston smile from live options data. This is a
-cross-sectional calibration to one expiration, not a term-structure fit.
-Parameters such as `kappa` and `theta` are weakly identified from one slice
-and should not be treated as general variance dynamics for other maturities.
-The result is labeled `calibration_mode: single_expiry_fit`.
+Real markets do not have one volatility for all strikes: options far below the
+price are usually dearer. This pattern is called the *smile*. Barrier options
+depend on it, so one flat volatility can misprice them badly. This tool fits
+[Heston's model](GLOSSARY.md#heston-model), in which volatility itself moves, to
+the smile of one expiration. It returns five numbers for `options_barrier_price`.
 
 ```bash
-# Calibrate from call options
-mtdata-cli options_heston_calibrate AAPL --option-type call --json
+# Fit the options that expire in about a month
+mtdata-cli options_heston_calibrate AAPL --expiration 30d --json
 
-# Calibrate from the nearest eligible expiration with liquidity filters
-mtdata-cli options_heston_calibrate TSLA --option-type both --min-open-interest 50 --min-volume 10 --max-contracts 30 --json
+# Then price a barrier option that ends at about the same time
+mtdata-cli options_barrier_price 230 --strike 230 --barrier 255 --maturity-days 30 --model heston --heston-v0 0.075 --heston-kappa 3 --heston-theta 0.0685 --heston-sigma 0.78 --heston-rho -0.6 --json
 ```
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `symbol` | (required) | Stock ticker |
-| `--expiration` | (nearest eligible) | Specific expiration to calibrate against; when omitted, selects the nearest listed expiry at least 7 calendar days after the provider observation date |
-| `--option-type` | `call` | `call`, `put`, or `both` |
-| `--risk-free-rate` | 0.02 | Risk-free rate (decimal) |
-| `--dividend-yield` | 0.0 | Dividend yield (decimal) |
-| `--valuation-date` | provider observation date | Options-chain observation date in `YYYY-MM-DD`; an explicit value must match the provider snapshot date |
-| `--min-open-interest` | 0 | Min open interest for contract selection; must be at least 0 |
-| `--min-volume` | 0 | Min volume for contract selection; must be at least 0 |
-| `--max-contracts` | 25 | Max contracts used in calibration; must be at least 5 |
-| `--calendar` | `UnitedStates.NYSE` | QuantLib calendar for valuation timezone and the reported business-day `days_to_expiry` diagnostic. Calibration helper maturity is fixed to calendar days ending on the contract expiry (`NullCalendar`); this flag does not change helper dates |
-| `--maturity-basis` | `calendar_days` | Basis for the reported `days_to_expiry` diagnostic. The Heston helper maturity is always anchored to the contract's calendar expiry date. |
+| `symbol` | (required) | US-listed share, fund or index |
+| `--expiration` | (next one at least 7 days away) | A listed date, or a distance such as `30d` |
+| `--option-type` | `otm` | `otm` takes the options that are out of the money on both sides. Their volatilities are the most exact. `call`, `put` and `both` also take those in the money |
+| `--risk-free-rate` | 0.02 | Yearly rate as a decimal fraction. It hardly matters here |
+| `--dividend-yield` | (from the quotes) | Yearly dividend yield. Omit it, and the forward price comes from the chain itself |
+| `--min-open-interest` / `--min-volume` | 0 | Leave out contracts that few people hold or trade |
+| `--max-contracts` | 25 | Most contracts to fit, at least 5. They are spread evenly over the smile |
 
-Calibration requires a timezone-qualified `underlying_as_of` timestamp and at
-least five two-sided contracts whose last trade is within 15 minutes of the
-spot observation. Providers do not currently supply option quote timestamps, so
-this gate is an explicit `last_trade_proxy` rather than quote freshness.
-Contracts that fail timestamp, last-trade recency, two-sided quote, or
-spot-skew checks are excluded before fitting. If fewer than five remain,
-calibration is not attempted and returns `heston_contract_inputs_rejected`
-with rejection counts.
+**Reading the answer**
 
-`calibration_data_status: current` and `usable_for_pricing: true` therefore
-qualify both the underlying and every selected contract. A stale underlying
-sets `calibration_data_status: stale`, adds `stale_underlying_data` to
-`pricing_usability_failures`, and returns `heston_calibration_rejected`. The
-same failure contract applies to parameter and IV-error quality gates.
-Calibrate a current, accepted snapshot before using the parameters to price an
-option. Omit `--valuation-date` to derive it from the underlying observation.
-When `--expiration` is omitted, calibration skips same-day and short-dated
-contracts that do not meet its seven-calendar-day minimum.
+| Field | Meaning |
+|-------|---------|
+| `params` | The five numbers for `options_barrier_price --model heston` |
+| `usable_for_pricing` | Whether the model comes close enough to the quotes. If not, the answer is the error `heston_calibration_rejected`, with the numbers for a look |
+| `calibration_error_rmse`, `calibration_error_limit` | How far the model misses the volatilities on average, and how far it may: half of the usual spread, but between 0.01 and 0.03. `0.01` is one point of volatility |
+| `calibration_data_status` | `current`; `delayed` if the newest sign of life in the chain is more than a minute old; `last_session` if the market is closed |
+| `days_to_expiry`, `risk_free_rate`, `dividend_yield` | What to pass on to `options_barrier_price`. The dividend yield is there only if the price of the stock and the quotes are from the same minute |
 
-US equity options such as AAPL and TSLA are American. Calibration still uses
-QuantLib `HestonModelHelper` / `AnalyticHestonEngine` (European). When selected
-contracts have `exercise_style=american`, the result sets
-`american_surface_approximated_as_european=true` and warns that early exercise
-is not modeled. Prefer cash-settled European index options (SPX/SPXW) when you
-need a European surface. `usable_for_pricing` does not mean the American
-premium was priced.
+**What the numbers mean**
 
-Every success and failure copies the chain's provider envelope: `provider`,
-`providers_used`, `cached`, `retrieved_at`, and `underlying_quote` (including
-market state). Use those fields to diagnose timestamp quality.
+| Parameter | Description |
+|-----------|-------------|
+| `v0` | Variance now, the square of volatility. 0.0625 is a volatility of 25% |
+| `theta` | Variance in the long run |
+| `kappa` | How fast variance returns from `v0` to `theta` |
+| `sigma` | How much variance itself moves. It bends the smile |
+| `rho` | Whether volatility rises when the price falls (below 0) or rises with it. It tilts the smile |
 
-To price a barrier with the fitted smile, pass `--model heston` and the five
-`params` values to `options_barrier_price`. That path uses a finite-difference
-Heston barrier engine, not the analytic Black–Scholes barrier.
+One expiration does not show `kappa` and `theta`, so they are set: `kappa` to 3,
+and `theta` to the variance at the money (`fixed_parameters`). The numbers
+therefore fit options that end at about the same time. Calibrate again for
+another maturity.
 
-**Heston parameters returned:**
+**When it works.** The tool needs at least five contracts with a bid and an ask.
+US options trade from 9:30 to 16:00 New York time, and outside these hours Yahoo
+mostly sends empty quotes. Yahoo's option quotes are about 15 minutes old, so its
+parameters describe the market of that time. With Tradier they are current.
 
-| Parameter | Symbol | Description |
-|-----------|--------|-------------|
-| `v0` | v₀ | Initial variance |
-| `kappa` | κ | Mean reversion speed |
-| `theta` | θ | Long-term average variance |
-| `sigma` | σ | Volatility of volatility ("vol of vol") |
-| `rho` | ρ | Correlation between asset and volatility processes |
-
-**Use cases:**
-- Smile-consistent barrier pricing via `options_barrier_price --model heston` and the five returned parameters
-- Volatility smile/skew analysis
-- European exotic option valuation inputs, with the American-to-European approximation labeled when it applies
+**How exact is it?** On made-up markets whose true model was known, barrier
+prices from this fit were off by about 1% or less in 9 of 10 cases. Real smiles
+are less regular, and `calibration_error_rmse` tells how well yours fits.
 
 ---
 

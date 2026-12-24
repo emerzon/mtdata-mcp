@@ -12,7 +12,14 @@ from pydantic import Field
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 
-from ..forecast.option_inputs import Refused, choice, number, whole_number, wrong
+from ..forecast.option_inputs import (
+    DEFAULT_RATE,
+    Refused,
+    choice,
+    number,
+    whole_number,
+    wrong,
+)
 from ..shared.schema import DetailLiteral
 from ..shared.symbols import (
     NON_US_VENUE_SUFFIXES,
@@ -460,57 +467,37 @@ def options_barrier_price(
 def options_heston_calibrate(
     symbol: str,
     expiration: Optional[str] = None,
-    valuation_date: Optional[str] = None,
-    option_type: Literal["call", "put", "both"] = "call",  # type: ignore
-    risk_free_rate: float = 0.02,
-    dividend_yield: float = 0.0,
+    option_type: Literal["otm", "call", "put", "both"] = "otm",  # type: ignore
+    risk_free_rate: float = DEFAULT_RATE,
+    dividend_yield: Optional[float] = None,
     min_open_interest: Annotated[int, Field(ge=0)] = 0,
     min_volume: Annotated[int, Field(ge=0)] = 0,
     max_contracts: Annotated[int, Field(ge=5)] = 25,
-    calendar: str = "UnitedStates.NYSE",
-    maturity_basis: Literal["calendar_days", "business_days"] = "calendar_days",  # type: ignore
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
-    """Calibrate a single-expiry Heston smile from the options-chain provider.
+    """Fit Heston's volatility model to the options of one expiration.
 
-    This is a cross-sectional fit to one expiration, not a term-structure
-    calibration. Mean-reversion speed (kappa) and long-run variance (theta)
-    are weakly identified from a single smile slice and should not be used
-    as general dynamics for other maturities.
-
-    Tradier requires MTDATA_OPTIONS_API_KEY. Yahoo Finance uses anonymous
-    cookie/crumb negotiation and may still return 401 responses. When provider mode is `tradier` or
-    `auto`, mtdata retries Yahoo if Tradier is unavailable or misconfigured. For
-    reliable options-chain data, configure Tradier with
-    MTDATA_OPTIONS_PROVIDER=tradier and MTDATA_OPTIONS_API_KEY. Tradier API
-    tokens: https://documentation.tradier.com/. Use `calendar` and
-    `maturity_basis` to override the default `UnitedStates.NYSE` /
-    `calendar_days` maturity assumptions. The selected expiry must be at least
-    seven calendar days after the chain observation date. Calibration requires
-    at least five current, two-sided contracts whose last trade is within 15
-    minutes of the underlying timestamp. Providers do not supply option quote
-    timestamps, so this gate is a last-trade proxy rather than quote
-    freshness. The fit is not attempted when that input gate fails. Fits that
-    hit parameter or IV-error quality gates return `success=false`,
-    `usable_for_pricing=false`, and `calibration_status=rejected`, while
-    preserving fitted parameters for diagnostics.
+    The five numbers in ``params`` price barrier options with
+    ``options_barrier_price --model heston``, if those end at about the same
+    time. ``kappa`` and ``theta`` are set and not fitted, because one
+    expiration does not show them. ``usable_for_pricing`` says whether the
+    model comes close enough to the quotes, and ``calibration_data_status``
+    whether these quotes are current. Without ``expiration`` the next one is
+    taken that is at least 7 days away.
     """
-    from ..forecast.quantlib_tools import (
-        calibrate_heston_quantlib_from_options as _impl,
-    )
+    from .options_use_cases import calibration_answer
+
     def make() -> Dict[str, Any]:
-        return _impl(
+        return calibration_answer(
             symbol=_underlier(symbol),
             expiration=_expiration(expiration),
-            valuation_date=valuation_date,
-            option_type=choice("option_type", option_type, ("call", "put", "both")),
+            option_type=choice("option_type", option_type, ("otm", "call", "put", "both")),
             risk_free_rate=number("risk_free_rate", risk_free_rate),
-            dividend_yield=number("dividend_yield", dividend_yield),
+            dividend_yield=None if dividend_yield is None else number("dividend_yield", dividend_yield),
             min_open_interest=whole_number("min_open_interest", min_open_interest, minimum=0),
             min_volume=whole_number("min_volume", min_volume, minimum=0),
             max_contracts=whole_number("max_contracts", max_contracts, minimum=5),
-            calendar=calendar,
-            maturity_basis=maturity_basis,
+            full=_is_full(detail),
         )
 
     return _answer(

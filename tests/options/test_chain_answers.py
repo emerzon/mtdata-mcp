@@ -136,6 +136,23 @@ def test_the_short_answer_tells_common_facts_once(market):
     assert full["units"]["vega_per_vol_point"]
 
 
+def test_the_default_page_is_short_unless_details_are_wanted(market):
+    market.chains["2026-12-18"] = [contract(side, float(k)) for k in range(100, 350) for side in ("call", "put")]
+
+    assert len(_chain()["options"]) == 20
+    assert len(_chain(detail="full")["options"]) == 200
+
+
+def test_the_call_is_logged(market, caplog):
+    with caplog.at_level("DEBUG", logger="mtdata.core.options"):
+        _chain(expiration="2026-12-18")
+        _chain("EURUSD")
+
+    ends = [record.getMessage() for record in caplog.records if "event=finish" in record.getMessage()]
+    assert "operation=options_chain success=True" in ends[0]
+    assert "error_code=options_unsupported_symbol" in ends[1]
+
+
 def test_what_differs_stays_with_its_contract(market):
     market.chains["2026-12-18"] = [contract("call", 230.0), contract("call", 240.0, bid=0.0)]
 

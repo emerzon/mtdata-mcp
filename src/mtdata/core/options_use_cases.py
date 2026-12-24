@@ -18,7 +18,10 @@ from ..utils.time import parse_iso_utc
 
 CHAIN_ORDERS = ("nearest_strike", "strike", "open_interest", "volume", "moneyness_pct")
 _NO_PRICE = {"quote_unavailable", "quote_zero_sided", "quote_one_sided", "quote_crossed"}
-_FULL_ONLY = {"expirations", "market_open", "provider_attempts", "retrieved_at", "underlying_price_source"}
+_FULL_ONLY = {
+    "contracts", "exercise_style", "expirations", "forward_source", "market_open", "provider_attempts", "retrieved_at",
+    "underlying_price_source",
+}
 _FULL_ONLY_IN_ROWS = {"change", "in_the_money", "percent_change", "quote_age_seconds", "rho", "root"}
 # Every other field of a contract is told once if it is the same for all.
 _OWN_FIELDS = {
@@ -90,6 +93,13 @@ def chain_answer(
         "pagination": build_pagination_meta(total=len(rows), returned=len(page), offset=offset, limit=limit),
         **({"units": _CHAIN_UNITS} if full else {}),
     }
+
+
+def calibration_answer(*, full: bool, **settings: Any) -> Dict[str, Any]:
+    """Fit Heston's model, and leave out details unless they are wanted. That goes for failures, too."""
+    from ..forecast.heston_calibration import calibrate_heston
+
+    return _facts(calibrate_heston(**settings), full)
 
 
 def _facts(answer: Dict[str, Any], full: bool) -> Dict[str, Any]:

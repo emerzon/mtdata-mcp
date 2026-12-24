@@ -302,10 +302,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "omitted full output returns the complete calendar. Pagination includes "
         "has_more when more expirations remain."
     ),
-    ("options_heston_calibrate", "valuation_date"): (
-        "Options-chain observation date in YYYY-MM-DD format; omit to use the "
-        "provider chain snapshot date. A different calendar date is rejected."
-    ),
     ("options_barrier_price", "valuation_date"): (
         "Valuation date in YYYY-MM-DD format; omit for the selected calendar's local date."
     ),
@@ -499,24 +495,24 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("options_expirations", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
     ("options_heston_calibrate", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
     ("equity_profile", "symbol"): "US equity ticker, e.g. AAPL or TSLA.",
-    ("options_heston_calibrate", "calendar"): (
-        "QuantLib calendar for valuation timezone and the reported business-day "
-        "days_to_expiry diagnostic, such as UnitedStates.NYSE or NullCalendar. "
-        "Calibration helper maturity is fixed to calendar days ending on the "
-        "contract expiry (NullCalendar); this flag does not change helper dates."
-    ),
-    ("options_heston_calibrate", "maturity_basis"): (
-        "Basis for the reported days_to_expiry diagnostic; calibration remains anchored to the contract expiry date."
-    ),
     ("options_chain", "expiration"): (
         "Listed expiration, e.g. 2026-07-17, or a distance such as 30d for the listed date nearest to it. "
         "Omit it for the next one that still trades."
     ),
     ("options_heston_calibrate", "expiration"): (
-        "Listed option expiration date in YYYY-MM-DD format, e.g. 2026-07-17. "
-        "Omit to use the provider's nearest listed expiration at least 7 "
-        "calendar days after the observation date."
+        "Listed expiration, e.g. 2026-07-17, or a distance such as 30d for the listed date nearest to it. "
+        "Omit it for the next one that is at least 7 days away."
     ),
+    ("options_heston_calibrate", "option_type"): (
+        "Options to fit: otm (out of the money on both sides, the most exact), call, put or both."
+    ),
+    ("options_heston_calibrate", "risk_free_rate"): (
+        "Yearly risk-free rate as a decimal fraction; 0.05 = 5%. It hardly matters here. Default 0.02."
+    ),
+    ("options_heston_calibrate", "dividend_yield"): (
+        "Yearly dividend yield as a decimal fraction; 0.01 = 1%. Omit it to read the forward price from the quotes."
+    ),
+    ("options_heston_calibrate", "max_contracts"): "Most contracts to fit. They are spread evenly over the strikes.",
     ("indicators_list", "detail"): "Output detail: compact table or full rows with aliases and descriptions.",
     ("market_snapshot", "sections"): (
         "Analysis modules to include: quote, status, levels, patterns, regime, "
