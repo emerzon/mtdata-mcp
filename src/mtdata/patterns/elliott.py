@@ -2,14 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-
-if TYPE_CHECKING:
-    from sklearn.mixture import GaussianMixture
-    from sklearn.preprocessing import StandardScaler
 
 from ..utils.utils import to_float_np
 from .common import PatternResultBase, _coerce_pattern_time_epoch
@@ -27,7 +23,7 @@ class ElliottWaveConfig:
     - Detection is single ZigZag degree; multi-degree nesting is not modeled.
 
     Structural scoring is based on hard-rule validity and Fibonacci-template
-    fit. The optional GMM classifier is diagnostic-only. When scale_mode is
+    fit. When scale_mode is
     "auto", request-scoped trailing-window calibration selects market-relative
     ZigZag scales and may conservatively smooth the close-based pivot signal.
     Its filters are causal, but its terminal selection is not a walk-forward
@@ -43,14 +39,10 @@ class ElliottWaveConfig:
     adaptive_min_improvement: float = 0.05
 
     # New options
-    schema_version: int = 2
     pivot_price_source: str = "close"  # "close" or causal OHLC-extrema geometry
     swing_threshold_pct: Optional[float] = None  # ZigZag swing threshold in percent
     scan_thresholds_pct: Optional[List[float]] = None
     scan_min_distances: Optional[List[int]] = None
-    gmm_components: int = 2  # Impulsive vs corrective clusters
-    min_gmm_waves: int = 12
-    enable_gmm_classifier: bool = False
     wave_min_len: int = 3
     use_volume_confirmation: bool = True
     volume_confirm_min_ratio: float = 1.05
@@ -68,11 +60,6 @@ class ElliottWaveConfig:
         default_factory=lambda: [0.30, 0.35, 0.20, 0.15]
     )
 
-    # NOTE: there is deliberately no rule/classifier confidence blend. Scenario
-    # confidence is the rule-based structural score, adjusted only by pivot
-    # confirmation; ``cls_score`` is reported for inspection but never mixed in.
-    # The former impulse_/correction_ rule_weight and cls_weight knobs were
-    # removed rather than left accepted-and-ignored.
     use_regime_context: bool = True
     regime_window_bars: int = 160
     regime_trend_strength_threshold: float = 1.25
@@ -97,7 +84,6 @@ class ElliottWaveConfig:
     # and unconfirmed_terminal_pivot_penalty knobs were unread and are removed.
     unconfirmed_terminal_pivot_confidence_cap: float = 0.72
     top_k: int = 10
-    include_fallback_candidate: bool = True
     recent_bars: Optional[int] = None
     correction_min_c_vs_a: float = 0.25
     correction_exclusion_bar_tolerance: int = 1
@@ -114,7 +100,7 @@ class ElliottWaveConfig:
 class ElliottWaveResult(PatternResultBase):
     """Result of an Elliott Wave pattern detection."""
 
-    wave_type: str  # "Impulse", "Correction", or "Candidate"
+    wave_type: str  # "Impulse" or "Correction"
     wave_sequence: List[int]
     details: Dict[str, Any] = field(default_factory=dict)
     available_at_index: Optional[int] = None
@@ -145,15 +131,10 @@ class ElliottScenario:
     pivots: List[int]
     bullish: bool
     confidence: float
-    cls_score: float
     rule_eval: ElliottRuleEvaluation
     threshold_used: float
     min_distance_used: int
-    fallback_candidate: bool = False
-    synthetic_terminal_pivot: bool = False
     wave_type: str = "Impulse"
-    validated_wave_type: Optional[str] = None
-    classification_available: bool = False
     base_confidence: Optional[float] = None
     pivot_confirmations: Optional[List[bool]] = None
     confidence_adjustments: Dict[str, float] = field(default_factory=dict)
@@ -179,8 +160,6 @@ def _normalize_pattern_types(config: ElliottWaveConfig, *, strict: bool = False)
 
 
 def _validate_config(config: ElliottWaveConfig) -> None:
-    if int(config.schema_version) != 2:
-        raise ValueError("schema_version must be 2")
     source = str(config.pivot_price_source or "").strip().lower()
     if source not in {"close", "ohlc"}:
         raise ValueError("pivot_price_source must be 'close' or 'ohlc'")
@@ -197,7 +176,6 @@ def _validate_config(config: ElliottWaveConfig) -> None:
     for name in (
         "min_distance",
         "wave_min_len",
-        "min_gmm_waves",
         "min_impulse_bars",
         "min_correction_bars",
         "adaptive_window_bars",
@@ -211,8 +189,6 @@ def _validate_config(config: ElliottWaveConfig) -> None:
         raise ValueError("recent_bars must be None or an integer >= 1")
     if isinstance(config.top_k, bool) or int(config.top_k) < 0:
         raise ValueError("top_k must be an integer >= 0")
-    if int(config.gmm_components) != 2:
-        raise ValueError("gmm_components must be 2")
 
     thresholds: List[Any] = [config.min_prominence_pct]
     if config.swing_threshold_pct is not None:
@@ -655,91 +631,6 @@ def _enforce_kind_alternation(
     return out
 
 
-def _segment_waves_from_pivots(pivots: List[int]) -> List[Tuple[int, int]]:
-    waves: List[Tuple[int, int]] = []
-    if len(pivots) < 2:
-        return waves
-    for i in range(len(pivots) - 1):
-        s, e = pivots[i], pivots[i + 1]
-        if e > s:
-            waves.append((s, e))
-    return waves
-
-
-def _extract_wave_features_with_index(
-    waves: List[Tuple[int, int]],
-    close: np.ndarray,
-) -> Tuple[np.ndarray, Dict[int, int]]:
-    """Extract per-wave features and preserve the source wave index mapping."""
-    features: List[List[float]] = []
-    wave_index_map: Dict[int, int] = {}
-    for wave_idx, (start, end) in enumerate(waves):
-        if end <= start:
-            continue
-        s = float(close[start])
-        e = float(close[end])
-        if not np.isfinite(s) or not np.isfinite(e):
-            continue
-
-        duration = float(end - start)
-        price_change = e - s
-        slope = price_change / duration if duration > 0 else 0.0
-        normalized_price_change = price_change / s if s != 0 else 0.0
-        wave_index_map[wave_idx] = len(features)
-        features.append([duration, normalized_price_change, slope])
-
-    if not features:
-        return np.empty((0, 3), dtype=float), {}
-    return np.asarray(features, dtype=float), wave_index_map
-
-
-def _cluster_impulsive_score(cluster_mean: np.ndarray) -> float:
-    price_change = abs(float(cluster_mean[1])) if cluster_mean.size > 1 else 0.0
-    slope = abs(float(cluster_mean[2])) if cluster_mean.size > 2 else 0.0
-    # A negative standardized duration means shorter-than-average, which must
-    # not become "impulsive" merely because it is far from the mean.
-    duration = max(0.0, float(cluster_mean[0])) if cluster_mean.size > 0 else 0.0
-    return float(price_change + 0.75 * slope + 0.1 * duration)
-
-
-def _select_impulsive_cluster(cluster_means: np.ndarray) -> Optional[int]:
-    if cluster_means.ndim != 2 or cluster_means.shape[0] < 1:
-        return None
-    scores = np.asarray(
-        [
-            _cluster_impulsive_score(cluster_means[i])
-            for i in range(cluster_means.shape[0])
-        ],
-        dtype=float,
-    )
-    if scores.size == 0 or not np.all(np.isfinite(scores)):
-        return None
-    return int(np.argmax(scores))
-
-
-def _cluster_direction_score(cluster_mean: np.ndarray) -> float:
-    price_change = float(cluster_mean[1]) if cluster_mean.size > 1 else 0.0
-    slope = float(cluster_mean[2]) if cluster_mean.size > 2 else 0.0
-    return float(price_change + 0.75 * slope)
-
-
-def _select_directional_cluster(
-    cluster_means: np.ndarray, bullish: bool
-) -> Optional[int]:
-    if cluster_means.ndim != 2 or cluster_means.shape[0] < 1:
-        return None
-    scores = np.asarray(
-        [
-            _cluster_direction_score(cluster_means[i])
-            for i in range(cluster_means.shape[0])
-        ],
-        dtype=float,
-    )
-    if scores.size == 0 or not np.all(np.isfinite(scores)):
-        return None
-    return int(np.argmax(scores) if bullish else np.argmin(scores))
-
-
 def _normalized_impulse_fib_weights(
     config: Optional[ElliottWaveConfig],
 ) -> Tuple[float, float, float, float]:
@@ -759,70 +650,6 @@ def _normalized_impulse_fib_weights(
     if total <= 1e-12:
         return defaults
     return tuple(float(v / total) for v in weights)
-
-
-def _classify_waves(
-    features: np.ndarray,
-    config: ElliottWaveConfig,
-) -> Tuple[
-    np.ndarray,
-    Optional[GaussianMixture],
-    Optional[StandardScaler],
-    Optional[np.ndarray],
-    Optional[int],
-]:
-    """Classify waves with GMM; return cluster labels, model, scaler, probabilities and impulsive cluster id."""
-
-    feature_count = (
-        int(features.shape[1]) if features.ndim == 2 and features.size else 0
-    )
-    statistical_floor = max(
-        int(config.gmm_components),
-        int(max(1, feature_count)) * 4,
-        int(config.gmm_components) * int(max(1, feature_count)) * 2,
-    )
-    min_waves = max(
-        int(config.gmm_components),
-        int(max(1, getattr(config, "min_gmm_waves", 12))),
-        statistical_floor,
-    )
-    if features.shape[0] < min_waves:
-        return np.array([]), None, None, None, None
-
-    try:
-        from sklearn.mixture import GaussianMixture
-        from sklearn.preprocessing import StandardScaler
-
-        feature_std = np.nanstd(features, axis=0)
-        if (
-            not np.all(np.isfinite(feature_std))
-            or float(np.nanmax(np.abs(feature_std))) <= 1e-8
-        ):
-            return np.array([]), None, None, None, None
-
-        scaler = StandardScaler()
-        scaled = scaler.fit_transform(features)
-        if not np.all(np.isfinite(scaled)):
-            return np.array([]), None, None, None, None
-
-        gmm = GaussianMixture(
-            n_components=config.gmm_components,
-            random_state=42,
-            # Skip default KMeans initialization — it blocks indefinitely in
-            # asyncio.to_thread worker threads on Windows (joblib CPU probe).
-            init_params="random_from_data",
-        )
-        gmm.fit(scaled)
-        labels = gmm.predict(scaled)
-        if np.unique(labels).size < int(config.gmm_components):
-            return np.array([]), None, None, None, None
-        probs = gmm.predict_proba(scaled)
-        impulsive_cluster = _select_impulsive_cluster(gmm.means_)
-        if impulsive_cluster is None:
-            return np.array([]), None, None, None, None
-        return labels.astype(int), gmm, scaler, probs, impulsive_cluster
-    except Exception:
-        return np.array([]), None, None, None, None
 
 
 def _window_hit(v: float, lo: float, hi: float, taper: float = 0.2) -> float:
@@ -1075,111 +902,6 @@ def _evaluate_correction_rules(
         metrics=metrics,
         violations=violations,
     )
-
-
-def _classification_score_window(
-    probs: Optional[np.ndarray],
-    cluster_means: Optional[np.ndarray],
-    k: int,
-    bullish: bool,
-    window_len: int,
-    trend_slots: List[int],
-    counter_slots: List[int],
-    wave_index_map: Optional[Dict[int, int]] = None,
-    impulsive_cluster: Optional[int] = None,
-) -> float:
-    if probs is None or cluster_means is None:
-        return 0.5
-    if cluster_means.ndim != 2 or cluster_means.shape[0] < 1:
-        return 0.5
-
-    # Prefer the magnitude-based impulsive cluster when available; fall back to
-    # directional cluster so scoring still works if selection fails.
-    cluster_for_trend: Optional[int]
-    if impulsive_cluster is not None and 0 <= int(impulsive_cluster) < int(
-        cluster_means.shape[0]
-    ):
-        cluster_for_trend = int(impulsive_cluster)
-    else:
-        cluster_for_trend = _select_directional_cluster(cluster_means, bullish)
-    if cluster_for_trend is None:
-        return 0.5
-    if wave_index_map is not None:
-        mapped_rows: List[int] = []
-        for offset in range(window_len):
-            mapped = wave_index_map.get(int(k + offset))
-            if mapped is None:
-                return 0.5
-            mapped_rows.append(int(mapped))
-        window_probs = probs[np.asarray(mapped_rows, dtype=int), cluster_for_trend]
-    else:
-        if probs.shape[0] < (k + window_len):
-            return 0.5
-        window_probs = probs[k : k + window_len, cluster_for_trend]
-    if window_probs.shape[0] != window_len:
-        return 0.5
-
-    trend_vals = [
-        float(window_probs[i]) for i in trend_slots if 0 <= int(i) < window_len
-    ]
-    counter_vals = [
-        float(window_probs[i]) for i in counter_slots if 0 <= int(i) < window_len
-    ]
-    if not trend_vals and not counter_vals:
-        return 0.5
-
-    trend_score = float(sum(trend_vals) / len(trend_vals)) if trend_vals else 0.5
-    counter_score = (
-        float(sum(counter_vals) / len(counter_vals)) if counter_vals else 0.5
-    )
-    cls_score = 0.5 * trend_score + 0.5 * (1.0 - counter_score)
-    return float(min(1.0, max(0.0, cls_score)))
-
-
-def _classify_waves_through_index(
-    features: np.ndarray,
-    config: ElliottWaveConfig,
-    wave_index_map: Dict[int, int],
-    through_wave_idx: int,
-    *,
-    cache: Optional[
-        Dict[
-            int,
-            Tuple[Optional[np.ndarray], Optional[np.ndarray], bool, Optional[int]],
-        ]
-    ] = None,
-) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], bool, Optional[int]]:
-    through_key = int(through_wave_idx)
-    if through_key in wave_index_map:
-        max_row = int(wave_index_map[through_key])
-    else:
-        eligible_rows = [
-            int(row)
-            for wave_idx, row in wave_index_map.items()
-            if int(wave_idx) <= through_key
-        ]
-        if not eligible_rows:
-            return None, None, False, None
-        max_row = max(eligible_rows)
-
-    if max_row < 0:
-        return None, None, False, None
-    if cache is not None and max_row in cache:
-        return cache[max_row]
-
-    prefix_features = features[: max_row + 1]
-    _, gmm, _, probs, impulsive_cluster = _classify_waves(prefix_features, config)
-    cluster_means = gmm.means_ if gmm is not None else None
-    classification_available = probs is not None and cluster_means is not None
-    result = (
-        probs,
-        cluster_means,
-        classification_available,
-        int(impulsive_cluster) if impulsive_cluster is not None else None,
-    )
-    if cache is not None:
-        cache[max_row] = result
-    return result
 
 
 def _result_priority_score(result: ElliottWaveResult) -> float:
@@ -1544,7 +1266,7 @@ def _group_scale_alternatives(
 
 def _causal_result_sort_key(
     result: ElliottWaveResult, *, n_bars: int, recent_bars: int
-) -> Tuple[int, float, float, int, str, Tuple[int, ...]]:
+) -> Tuple[int, float, int, str, Tuple[int, ...]]:
     details = result.details if isinstance(result.details, dict) else {}
     state = str(details.get("structure_state") or result.structure_state).lower()
     available = int(
@@ -1559,17 +1281,13 @@ def _causal_result_sort_key(
         0
         if state == "developing"
         else 1
-        if state == "fallback"
-        else 2
         if recent
-        else 3
+        else 2
     )
     structural = float(details.get("structural_score") or 0.0)
-    candidate = float(details.get("candidate_score") or 0.0)
     return (
         category,
         -structural,
-        -candidate,
         -available,
         str(result.wave_type).lower(),
         tuple(int(i) for i in result.wave_sequence),
@@ -1605,9 +1323,6 @@ class ElliottWaveAnalyzer:
         # Request-scoped caches
         self._pivot_cache: Dict[Tuple[float, int], List[int]] = {}
         self._pivot_record_cache: Dict[Tuple[float, int], List[ElliottPivot]] = {}
-        self._wave_feature_cache: Dict[
-            Tuple[float, int], Tuple[np.ndarray, Dict[int, int], List[Tuple[int, int]]]
-        ] = {}
 
     def _normalized_pivot_price_source(self) -> str:
         raw = (
@@ -1811,25 +1526,9 @@ class ElliottWaveAnalyzer:
         if len(piv_idx) < 4:
             return []
 
-        # Cache wave features by the same key
-        feat_key = (float(threshold_pct), int(min_distance))
-        cached_feat = self._wave_feature_cache.get(feat_key)
-        if cached_feat is not None:
-            features, wave_index_map, waves = cached_feat
-        else:
-            waves = _segment_waves_from_pivots(piv_idx)
-            if not waves:
-                return []
-            features, wave_index_map = _extract_wave_features_with_index(
-                waves, self.close
-            )
-            if features.shape[0] == 0:
-                return []
-            self._wave_feature_cache[feat_key] = (features, wave_index_map, waves)
-
         out: List[ElliottScenario] = []
         pattern_types = _normalize_pattern_types(self.config)
-        total_waves = len(waves)
+        total_waves = len(piv_idx) - 1
         min_wave_span = int(max(1, max(min_distance, self.config.wave_min_len)))
         correction_exclusions: List[Tuple[int, ...]] = []
         correction_bar_tolerance = max(
@@ -1843,10 +1542,6 @@ class ElliottWaveAnalyzer:
                 ),
             )
         )
-        classification_cache: Dict[
-            int,
-            Tuple[Optional[np.ndarray], Optional[np.ndarray], bool, Optional[int]],
-        ] = {}
         record_by_index = {
             int(record.index): record
             for record in self._pivot_record_cache.get(
@@ -1891,27 +1586,6 @@ class ElliottWaveAnalyzer:
                 if structural_score < float(self.config.min_structural_score):
                     continue
 
-                if bool(getattr(self.config, "enable_gmm_classifier", False)):
-                    probs, cluster_means, classification_available, impulsive_cluster = _classify_waves_through_index(
-                        features,
-                        self.config,
-                        wave_index_map,
-                        through_wave_idx=int(k + 4),
-                        cache=classification_cache,
-                    )
-                else:
-                    probs, cluster_means, classification_available, impulsive_cluster = (None, None, False, None)
-                cls_score = _classification_score_window(
-                    probs,
-                    cluster_means,
-                    k,
-                    bullish,
-                    window_len=5,
-                    trend_slots=[0, 2, 4],
-                    counter_slots=[1, 3],
-                    wave_index_map=wave_index_map,
-                    impulsive_cluster=impulsive_cluster,
-                )
                 pivot_confirmations = [record.confirmed for record in scenario_records]
                 base_confidence = structural_score
                 confidence, confidence_adjustments = (
@@ -1930,12 +1604,10 @@ class ElliottWaveAnalyzer:
                         bullish=bullish,
                         confidence=confidence,
                         base_confidence=base_confidence,
-                        cls_score=cls_score,
                         rule_eval=rule_eval,
                         threshold_used=float(threshold_pct),
                         min_distance_used=int(min_distance),
                         wave_type="Impulse",
-                        classification_available=classification_available,
                         pivot_confirmations=pivot_confirmations,
                         confidence_adjustments=confidence_adjustments,
                         pivot_records=scenario_records,
@@ -1993,27 +1665,6 @@ class ElliottWaveAnalyzer:
                 if structural_score < float(self.config.min_structural_score):
                     continue
 
-                if bool(getattr(self.config, "enable_gmm_classifier", False)):
-                    probs, cluster_means, classification_available, impulsive_cluster = _classify_waves_through_index(
-                        features,
-                        self.config,
-                        wave_index_map,
-                        through_wave_idx=int(k + 2),
-                        cache=classification_cache,
-                    )
-                else:
-                    probs, cluster_means, classification_available, impulsive_cluster = (None, None, False, None)
-                cls_score = _classification_score_window(
-                    probs,
-                    cluster_means,
-                    k,
-                    bullish,
-                    window_len=3,
-                    trend_slots=[0, 2],
-                    counter_slots=[1],
-                    wave_index_map=wave_index_map,
-                    impulsive_cluster=impulsive_cluster,
-                )
                 pivot_confirmations = [record.confirmed for record in scenario_records]
                 base_confidence = structural_score
                 confidence, confidence_adjustments = (
@@ -2032,12 +1683,10 @@ class ElliottWaveAnalyzer:
                         bullish=bullish,
                         confidence=confidence,
                         base_confidence=base_confidence,
-                        cls_score=cls_score,
                         rule_eval=rule_eval,
                         threshold_used=float(threshold_pct),
                         min_distance_used=int(min_distance),
                         wave_type="Correction",
-                        classification_available=classification_available,
                         pivot_confirmations=pivot_confirmations,
                         confidence_adjustments=confidence_adjustments,
                         pivot_records=scenario_records,
@@ -2062,10 +1711,6 @@ class ElliottWaveAnalyzer:
             labels = [str(j) for j in range(len(piv_seq))]
             structure_type = "impulse_strict"
             pattern_family = "impulse"
-        elif wave_type_key == "candidate":
-            labels = [str(j) for j in range(len(piv_seq))]
-            structure_type = "candidate"
-            pattern_family = "candidate"
         else:
             labels = [str(j) for j in range(len(piv_seq))]
             structure_type = wave_type_key or "unknown"
@@ -2145,7 +1790,6 @@ class ElliottWaveAnalyzer:
             "sequence_direction": sequence_direction,
             "pattern_family": pattern_family,
             "structure_type": structure_type,
-            "schema_version": 2,
             "validation_scope": "outer_leg_heuristic",
             "pivot_price_source": pivot_price_source,
             # Unified price contract: rules and display share pivot_price_source.
@@ -2159,7 +1803,6 @@ class ElliottWaveAnalyzer:
             "confidence_basis": "heuristic_not_probability",
             "rule_confidence": float(rule_confidence),
             "rule_violations": list(scenario.rule_eval.violations),
-            "cls_score": float(scenario.cls_score),
             "base_confidence": float(
                 scenario.base_confidence
                 if scenario.base_confidence is not None
@@ -2168,21 +1811,12 @@ class ElliottWaveAnalyzer:
             "scan_threshold_pct": float(scenario.threshold_used),
             "scan_scale_id": scale_id,
             "min_distance_used": int(scenario.min_distance_used),
-            "fallback_candidate": bool(scenario.fallback_candidate),
-            "synthetic_terminal_pivot": bool(scenario.synthetic_terminal_pivot),
-            "classification_available": bool(scenario.classification_available),
             "pattern_confirmed": pattern_confirmed,
             "structure_complete": pattern_confirmed,
             "terminal_confirmed": terminal_confirmed,
             "has_unconfirmed_terminal_pivot": not terminal_confirmed,
             "invalidation_level": invalidation_level,
-            "structure_state": (
-                "fallback"
-                if scenario.fallback_candidate
-                else "confirmed"
-                if pattern_confirmed
-                else "developing"
-            ),
+            "structure_state": "confirmed" if pattern_confirmed else "developing",
             "geometry_end_index": end_index,
             "span_bars": span_bars,
             "span_share_of_lookback": float(span_bars / max(1, self.close.size)),
@@ -2209,8 +1843,6 @@ class ElliottWaveAnalyzer:
                 else "causal_confirmation"
             ),
         }
-        if scenario.fallback_candidate:
-            details["candidate_score"] = float(scenario.confidence)
         if records:
             details["pivots"] = [
                 {
@@ -2268,11 +1900,6 @@ class ElliottWaveAnalyzer:
                     wave5_targets["retrospective"] = True
             if wave5_targets:
                 details["wave5_targets"] = wave5_targets
-        if scenario.fallback_candidate and scenario.validated_wave_type:
-            details["candidate_validates_as"] = str(
-                scenario.validated_wave_type
-            ).lower()
-
         return ElliottWaveResult(
             wave_type=scenario.wave_type,
             wave_sequence=piv_seq,
@@ -2288,179 +1915,6 @@ class ElliottWaveAnalyzer:
             ),
             structure_state=str(details["structure_state"]),
         )
-
-    def build_fallback(
-        self, threshold_base: float, min_distance: int
-    ) -> Optional[ElliottWaveResult]:
-        if not bool(self.config.include_fallback_candidate):
-            return None
-
-        n = int(self.close.size)
-        if n < 2:
-            return None
-        if not np.isfinite(float(self.close[-1])):
-            return None
-
-        thr_cand = float(min(0.2, max(0.01, threshold_base)))
-        piv_idx = list(self._get_pivots(thr_cand, max(1, min_distance)))
-        if len(piv_idx) < 1:
-            return None
-
-        synthetic_terminal_pivot = False
-        if int(piv_idx[-1]) != int(n - 1):
-            piv_idx = list(piv_idx) + [int(n - 1)]
-            synthetic_terminal_pivot = True
-            piv_idx = _enforce_min_distance_on_pivots(
-                piv_idx, self.pivot_signal, max(1, min_distance)
-            )
-            piv_idx = _enforce_pivot_alternation(piv_idx, self.pivot_signal)
-            if not piv_idx or int(piv_idx[-1]) != int(n - 1):
-                return None
-        if len(piv_idx) < 2:
-            return None
-
-        pattern_types = _normalize_pattern_types(self.config)
-        preferred_len = 6 if "impulse" in pattern_types else 4
-        seq_len = min(preferred_len, len(piv_idx))
-        piv_seq = [int(i) for i in piv_idx[-seq_len:]]
-        min_wave_span = int(max(1, max(min_distance, self.config.wave_min_len)))
-        if any(
-            (piv_seq[j + 1] - piv_seq[j]) < min_wave_span
-            for j in range(len(piv_seq) - 1)
-        ):
-            return None
-        bullish_opt = self._sequence_bullish(piv_seq)
-        bullish = bool(bullish_opt) if bullish_opt is not None else bool(
-            float(self.close[piv_seq[-1]]) > float(self.close[piv_seq[0]])
-        )
-
-        rule_eval = ElliottRuleEvaluation(
-            valid=False, fib_score=0.0, metrics={}, violations=["fallback_candidate"]
-        )
-        validated_wave_type: Optional[str] = None
-        price_series = self._price_series_for_pivots(piv_seq, bullish=bullish)
-        if len(piv_seq) == 6 and "impulse" in pattern_types:
-            rule_eval = _evaluate_impulse_rules(
-                price_series, piv_seq, bullish=bullish, config=self.config
-            )
-            if rule_eval.valid:
-                validated_wave_type = "Impulse"
-        elif len(piv_seq) == 4 and "correction" in pattern_types:
-            rule_eval = _evaluate_correction_rules(
-                price_series,
-                piv_seq,
-                bullish=bullish,
-                config=self.config,
-            )
-            if rule_eval.valid:
-                validated_wave_type = "Correction"
-
-        if validated_wave_type is not None:
-            conf_raw = 0.35 * float(_rule_confidence_from_eval(rule_eval))
-        elif len(piv_seq) in (4, 6):
-            conf_raw = 0.30 * float(rule_eval.fib_score)
-        else:
-            conf_raw = 0.2
-        conf = float(min(0.45, max(0.1, conf_raw)))
-        required_span = (
-            int(self.config.min_impulse_bars)
-            if len(piv_seq) == 6
-            else int(self.config.min_correction_bars)
-            if len(piv_seq) == 4
-            else 1
-        )
-        if (piv_seq[-1] - piv_seq[0] + 1) < required_span:
-            return None
-        if self.config.max_pattern_span_bars is not None and (
-            piv_seq[-1] - piv_seq[0] + 1
-        ) > int(self.config.max_pattern_span_bars):
-            return None
-        if conf < float(self.config.min_confidence):
-            return None
-
-        # Prefer the kind the pivot detector actually assigned. Re-deriving it
-        # from sequence parity assumes the window starts on the leg the parity
-        # implies; when it does not, every kind flips, and because the prices
-        # below are selected by kind under OHLC geometry, the reported wave
-        # points and invalidation level come from the wrong extreme.
-        detected_kinds = {
-            int(record.index): str(record.kind)
-            for record in self._pivot_record_cache.get(
-                (float(thr_cand), int(max(1, min_distance))), []
-            )
-            if str(record.kind) in {"peak", "trough"}
-        }
-        fallback_kinds: Dict[int, str] = {}
-        for pos, idx in enumerate(piv_seq):
-            key = int(idx)
-            detected = detected_kinds.get(key)
-            if detected is not None:
-                fallback_kinds[key] = detected
-                continue
-            # The appended terminal bar is not a detected pivot. Derive it by
-            # alternation from its predecessor, falling back to the direction of
-            # the closing leg.
-            if pos > 0:
-                previous = fallback_kinds.get(int(piv_seq[pos - 1]))
-                if previous in {"peak", "trough"}:
-                    fallback_kinds[key] = (
-                        "trough" if previous == "peak" else "peak"
-                    )
-                    continue
-            reference = int(piv_seq[pos - 1]) if pos > 0 else key
-            fallback_kinds[key] = (
-                "peak"
-                if float(self.close[key]) >= float(self.close[reference])
-                else "trough"
-            )
-        fallback_prices = {
-            int(idx): float(
-                self.high[int(idx)]
-                if self._normalized_pivot_price_source() == "ohlc"
-                and fallback_kinds[int(idx)] == "peak"
-                else self.low[int(idx)]
-                if self._normalized_pivot_price_source() == "ohlc"
-                else self.close[int(idx)]
-            )
-            for idx in piv_seq
-        }
-        pivot_records = _build_pivot_records(
-            piv_seq,
-            self.pivot_signal,
-            thr_cand,
-            high=self.high if self._normalized_pivot_price_source() == "ohlc" else None,
-            low=self.low if self._normalized_pivot_price_source() == "ohlc" else None,
-            kinds=fallback_kinds,
-            prices=fallback_prices,
-        )
-        if pivot_records:
-            pivot_records[-1] = ElliottPivot(
-                index=pivot_records[-1].index,
-                kind=pivot_records[-1].kind,
-                confirmed=False,
-                confirmation_index=None,
-                price=pivot_records[-1].price,
-                price_source=pivot_records[-1].price_source,
-            )
-
-        scenario = ElliottScenario(
-            pivots=piv_seq,
-            bullish=bullish,
-            confidence=conf,
-            cls_score=0.5,
-            rule_eval=rule_eval,
-            threshold_used=thr_cand,
-            min_distance_used=int(min_distance),
-            fallback_candidate=True,
-            synthetic_terminal_pivot=bool(synthetic_terminal_pivot),
-            wave_type="Candidate",
-            validated_wave_type=validated_wave_type,
-            classification_available=False,
-            pivot_confirmations=[record.confirmed for record in pivot_records],
-            pivot_records=pivot_records,
-        )
-        return self.build_result(scenario)
-
 
 def _adaptive_close_pivots(
     signal: np.ndarray, threshold_pct: float, min_distance: int
@@ -2646,7 +2100,6 @@ def detect_elliott_waves(  # noqa: C901 - orchestration kept explicit for scan a
     )
 
     results_by_key: Dict[Tuple[str, Tuple[int, ...]], ElliottWaveResult] = {}
-    fallback_result: Optional[ElliottWaveResult] = None
 
     use_multi_scan = explicit_scan
     if adaptive_scan_pairs is not None:
@@ -2743,57 +2196,9 @@ def detect_elliott_waves(  # noqa: C901 - orchestration kept explicit for scan a
             result, n_bars=n, recent_bars=recent_bars
         )
     )
-    has_recent = any(
-        int(
-            (r.details or {}).get("available_at_index")
-            if (r.details or {}).get("available_at_index") is not None
-            else r.available_at_index
-            if r.available_at_index is not None
-            else r.end_index
-        )
-        >= int(n - recent_bars)
-        for r in results
-    )
-    if not has_recent:
-        thr_base = float(
-            adaptation_diagnostics.get("base_threshold_pct")
-            if adaptation_diagnostics.get("base_threshold_pct") is not None
-            else config.swing_threshold_pct
-            if config.swing_threshold_pct is not None
-            else config.min_prominence_pct
-        )
-        fallback = analyzer.build_fallback(thr_base, int(max(1, config.min_distance)))
-        if fallback is not None:
-            fallback_result = fallback
-            _upsert_elliott_result(results_by_key, fallback)
-            results = _filter_overlapping_corrections(
-                list(results_by_key.values())
-            )
-            # Re-apply deduplication after adding fallback
-            results = _dedupe_similar_waves(results, proximity_bars=24)
-            results = _group_scale_alternatives(results)
-
-    results.sort(
-        key=lambda result: _causal_result_sort_key(
-            result, n_bars=n, recent_bars=recent_bars
-        )
-    )
     k = int(getattr(config, "top_k", 10))
     if k > 0:
         results = results[:k]
-        if fallback_result is not None and all(
-            _elliott_result_key(result) != _elliott_result_key(fallback_result)
-            for result in results
-        ):
-            if results:
-                results[-1] = fallback_result
-            else:
-                results = [fallback_result]
-            results.sort(
-                key=lambda result: _causal_result_sort_key(
-                    result, n_bars=n, recent_bars=recent_bars
-                )
-            )
     adaptation_summary = {
         key: value
         for key, value in adaptation_diagnostics.items()

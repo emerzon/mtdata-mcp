@@ -42,16 +42,6 @@ class TestAnalyzerPivotCache:
         # Calling again should use cached pivots
         assert (0.5, 3) in analyzer._pivot_cache
 
-    def test_analyze_once_populates_caches(self):
-        close = _zigzag_close(200)
-        times = np.arange(close.size, dtype=float)
-        cfg = ElliottWaveConfig(min_distance=3, min_confidence=0.0, wave_min_len=1)
-        analyzer = ElliottWaveAnalyzer(close, times, cfg)
-
-        analyzer.analyze_once(0.5, 3)
-        assert (0.5, 3) in analyzer._pivot_cache
-        assert (0.5, 3) in analyzer._wave_feature_cache
-
     def test_analyze_once_reuses_cached_pivots(self):
         close = _zigzag_close(200)
         times = np.arange(close.size, dtype=float)
@@ -65,17 +55,3 @@ class TestAnalyzerPivotCache:
         cached_pivots = analyzer._pivot_cache[(0.5, 3)]
         assert tuple(int(i) for i in cached_pivots) == sig
 
-    def test_wave_feature_cache_hit(self):
-        close = _zigzag_close(200)
-        times = np.arange(close.size, dtype=float)
-        cfg = ElliottWaveConfig(min_distance=3, min_confidence=0.0, wave_min_len=1)
-        analyzer = ElliottWaveAnalyzer(close, times, cfg)
-
-        r1 = analyzer.analyze_once(0.5, 3)
-        feat1 = analyzer._wave_feature_cache.get((0.5, 3))
-        r2 = analyzer.analyze_once(0.5, 3)
-        feat2 = analyzer._wave_feature_cache.get((0.5, 3))
-        # Same cached object
-        assert feat1 is feat2
-        # Results should be identical
-        assert len(r1) == len(r2)

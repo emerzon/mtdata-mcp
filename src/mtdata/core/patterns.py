@@ -834,13 +834,7 @@ def _format_elliott_patterns(  # noqa: C901 - response contract is intentionally
             ).strip().lower()
             if not state and "pattern_confirmed" in details:
                 state = "confirmed" if bool(details.get("pattern_confirmed")) else "developing"
-            status = (
-                "fallback"
-                if wave_type.strip().lower() == "candidate" or state == "fallback"
-                else "confirmed"
-                if state == "confirmed"
-                else "developing"
-            )
+            status = "confirmed" if state == "confirmed" else "developing"
             row: Dict[str, Any] = {
                 "wave_type": wave_type,
                 "status": status,
@@ -862,7 +856,6 @@ def _format_elliott_patterns(  # noqa: C901 - response contract is intentionally
             for key in (
                 "rule_valid",
                 "template_fit",
-                "candidate_score",
                 "scan_threshold_pct",
                 "scan_scale_id",
                 "alternate_group_id",
@@ -872,39 +865,6 @@ def _format_elliott_patterns(  # noqa: C901 - response contract is intentionally
             ):
                 if details.get(key) is not None:
                     row[key] = details[key]
-
-            if wave_type.strip().lower() == "candidate":
-                wave_points = details.get("wave_points_labeled") or details.get("wave_points") or []
-                wave_count = len(wave_points) if isinstance(wave_points, list) else None
-                validates_as = str(details.get("candidate_validates_as") or "").strip().lower()
-                if validates_as:
-                    structure = f"{validates_as}-validating"
-                elif wave_count == 6:
-                    structure = "impulse-like"
-                elif wave_count == 4:
-                    structure = "correction-like"
-                elif wave_count:
-                    structure = f"{wave_count}-pivot"
-                else:
-                    structure = "unvalidated"
-                row["pattern"] = f"Elliott {structure} candidate"
-                row["validation_status"] = "fallback_candidate"
-                if validates_as:
-                    row["candidate_note"] = (
-                        "Low-confidence fallback candidate; structure passes "
-                        f"{validates_as} hard rules but is not promoted to a full "
-                        "Elliott detection (recent-structure fallback only)."
-                    )
-                else:
-                    row["candidate_note"] = (
-                        "Low-confidence fallback candidate; Elliott rules did not "
-                        "validate a specific impulse or outer ABC structure."
-                    )
-                if wave_count:
-                    row["wave_count"] = int(wave_count)
-                violations = details.get("rule_violations")
-                if isinstance(violations, list) and violations:
-                    row["validation_issues"] = [str(item) for item in violations[:3]]
 
             # v2 status is causal; recency is independent metadata.
             structure_complete = details.get("structure_complete")

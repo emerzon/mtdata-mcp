@@ -11,8 +11,6 @@ from mtdata.patterns.elliott import (
     ElliottWaveConfig,
     ElliottWaveResult,
     _apply_confirmation_confidence_adjustments,
-    _classification_score_window,
-    _classify_waves,
     _enforce_min_distance_on_pivots,
     _enforce_pivot_alternation,
     _evaluate_correction_rules,
@@ -21,7 +19,6 @@ from mtdata.patterns.elliott import (
     _normalize_pattern_types,
     _result_sort_key,
     _rule_confidence_from_eval,
-    _segment_waves_from_pivots,
     _window_hit,
     _zigzag_pivots_indices,
     detect_elliott_waves,
@@ -154,121 +151,6 @@ class TestEnforceMinDistanceExtended:
         close = np.array([100, 110, 120], dtype=float)
         out = _enforce_min_distance_on_pivots([0, 0, 1, 2], close, 1)
         assert out.count(0) <= 1
-
-
-# ===== _classify_waves (lines 280-284) =====================================
-
-class TestClassifyWaves:
-    def test_too_few_features(self):
-        features = np.array([[1.0, 0.1, 0.01]])
-        labels, gmm, scaler, probs, imp = _classify_waves(features, ElliottWaveConfig())
-        assert labels.size == 0
-
-    def test_respects_min_gmm_wave_floor(self):
-        rng = np.random.RandomState(7)
-        features = rng.randn(6, 3)
-        labels, gmm, scaler, probs, imp = _classify_waves(
-            features,
-            ElliottWaveConfig(min_gmm_waves=8),
-        )
-        assert labels.size == 0
-        assert gmm is None
-        assert scaler is None
-        assert probs is None
-        assert imp is None
-
-    def test_default_floor_requires_statistically_stable_sample(self):
-        rng = np.random.RandomState(11)
-        features = rng.randn(10, 3)
-        labels, gmm, scaler, probs, imp = _classify_waves(features, ElliottWaveConfig())
-        assert labels.size == 0
-        assert gmm is None
-        assert scaler is None
-        assert probs is None
-        assert imp is None
-
-    def test_enough_features(self):
-        """Lines 280-284: successful GMM classification."""
-        rng = np.random.RandomState(42)
-        features = np.vstack([
-            rng.randn(10, 3) * [5, 0.02, 0.01],
-            rng.randn(10, 3) * [3, 0.05, 0.02] + [0, 0.1, 0.05],
-        ])
-        labels, gmm, scaler, probs, imp_cluster = _classify_waves(features, ElliottWaveConfig())
-        assert labels.shape[0] == 20
-        assert gmm is not None
-        assert probs is not None
-        assert imp_cluster in (0, 1)
-
-    def test_non_finite_scaled(self):
-        """Lines 275-276: non-finite after scaling."""
-        features = np.array([[np.inf, 0, 0], [1, 2, 3]], dtype=float)
-        labels, _, _, _, _ = _classify_waves(features, ElliottWaveConfig())
-        assert labels.size == 0
-
-
-# ===== _classification_score_window (lines 422-440) ========================
-
-class TestClassificationScoreWindow:
-    def test_none_probs(self):
-        """Line 420-421."""
-        assert _classification_score_window(None, None, 0, True, 5, [0, 2], [1]) == 0.5
-
-    def test_insufficient_probs(self):
-        """Line 422-423."""
-        probs = np.random.rand(3, 2)
-        means = np.random.rand(2, 3)
-        assert _classification_score_window(probs, means, 0, True, 5, [0], [1]) == 0.5
-
-    def test_bad_cluster_means_shape(self):
-        """Line 424-425."""
-        probs = np.random.rand(20, 2)
-        means = np.array([1.0])  # 1D
-        assert _classification_score_window(probs, means, 0, True, 5, [0], [1]) == 0.5
-
-    def test_valid_bullish(self):
-        """Lines 427-440."""
-        rng = np.random.RandomState(0)
-        probs = rng.rand(20, 2)
-        means = np.array([[0.1, 0.5, 0.1], [-0.1, -0.3, 0.0]])
-        score = _classification_score_window(probs, means, 0, True, 5, [0, 2, 4], [1, 3])
-        assert 0.0 <= score <= 1.0
-
-    def test_valid_bearish(self):
-        rng = np.random.RandomState(0)
-        probs = rng.rand(20, 2)
-        means = np.array([[0.1, 0.5, 0.1], [-0.1, -0.3, 0.0]])
-        score = _classification_score_window(probs, means, 0, False, 5, [0, 2, 4], [1, 3])
-        assert 0.0 <= score <= 1.0
-
-    def test_empty_slots(self):
-        """Lines 434-435: no trend_vals and no counter_vals."""
-        probs = np.random.rand(20, 2)
-        means = np.array([[0.1, 0.5], [-0.1, -0.3]])
-        score = _classification_score_window(probs, means, 0, True, 5, [], [])
-        assert score == 0.5
-
-    def test_window_mismatch(self):
-        """Line 429: window_probs.shape[0] != window_len."""
-        probs = np.random.rand(7, 2)
-        means = np.array([[0.1, 0.5], [-0.1, -0.3]])
-        score = _classification_score_window(probs, means, 5, True, 5, [0], [1])
-        assert score == 0.5
-
-    def test_missing_wave_mapping_returns_neutral(self):
-        probs = np.random.rand(3, 2)
-        means = np.array([[0.1, 0.5], [-0.1, -0.3]])
-        score = _classification_score_window(
-            probs,
-            means,
-            0,
-            True,
-            3,
-            [0, 2],
-            [1],
-            wave_index_map={0: 0, 2: 1, 3: 2},
-        )
-        assert score == 0.5
 
 
 # ===== _evaluate_impulse_rules and _evaluate_correction_rules ==============
@@ -523,8 +405,7 @@ class TestBuildResult:
         analyzer = ElliottWaveAnalyzer(c, t, ElliottWaveConfig())
         rule_eval = _evaluate_correction_rules(c, [0, 1, 2, 3], bullish=True)
         scenario = ElliottScenario(
-            pivots=[0, 1, 2, 3], bullish=True, confidence=0.5, cls_score=0.5,
-            rule_eval=rule_eval, threshold_used=1.0, min_distance_used=1,
+            pivots=[0, 1, 2, 3], bullish=True, confidence=0.5, rule_eval=rule_eval, threshold_used=1.0, min_distance_used=1,
             wave_type="Correction",
         )
         result = analyzer.build_result(scenario)
@@ -543,8 +424,7 @@ class TestBuildResult:
         analyzer = ElliottWaveAnalyzer(c, t, ElliottWaveConfig())
         rule_eval = _evaluate_impulse_rules(c, [0, 1, 2, 3, 4, 5], bullish=True)
         scenario = ElliottScenario(
-            pivots=[0, 1, 2, 3, 4, 5], bullish=True, confidence=0.7, cls_score=0.6,
-            rule_eval=rule_eval, threshold_used=1.0, min_distance_used=1,
+            pivots=[0, 1, 2, 3, 4, 5], bullish=True, confidence=0.7, rule_eval=rule_eval, threshold_used=1.0, min_distance_used=1,
             wave_type="Impulse",
         )
         result = analyzer.build_result(scenario)
@@ -554,7 +434,7 @@ class TestBuildResult:
         assert result.details["rule_price_source"] == result.details["pivot_price_source"]
         assert result.details["price_contract"] == "unified"
 
-    def test_build_result_marks_unconfirmed_terminal_pivot_and_classifier_state(self):
+    def test_build_result_marks_unconfirmed_terminal_pivot(self):
         c = _impulse_close()
         t = np.arange(6, dtype=float) * 3600 + 1_700_000_000
         analyzer = ElliottWaveAnalyzer(c, t, ElliottWaveConfig())
@@ -564,12 +444,10 @@ class TestBuildResult:
             bullish=True,
             confidence=0.7,
             base_confidence=0.92,
-            cls_score=0.5,
             rule_eval=rule_eval,
             threshold_used=1.0,
             min_distance_used=1,
             wave_type="Impulse",
-            classification_available=False,
             pivot_confirmations=[True, True, True, True, True, False],
             confidence_adjustments={
                 "unconfirmed_pattern_penalty": 0.12,
@@ -579,35 +457,11 @@ class TestBuildResult:
 
         result = analyzer.build_result(scenario)
 
-        assert result.details["classification_available"] is False
         assert result.details["pattern_confirmed"] is False
         assert result.details["has_unconfirmed_terminal_pivot"] is True
         assert result.details["base_confidence"] == pytest.approx(0.92)
         assert result.details["confidence_adjustments"]["unconfirmed_pattern_penalty"] == pytest.approx(0.12)
         assert result.details["wave_points_labeled"][-1]["is_confirmed"] is False
-
-    def test_fallback_result_exposes_validated_wave_type(self):
-        c = _impulse_close()
-        t = np.arange(6, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(c, t, ElliottWaveConfig())
-        rule_eval = _evaluate_impulse_rules(c, [0, 1, 2, 3, 4, 5], bullish=True)
-        scenario = ElliottScenario(
-            pivots=[0, 1, 2, 3, 4, 5],
-            bullish=True,
-            confidence=0.4,
-            cls_score=0.5,
-            rule_eval=rule_eval,
-            threshold_used=0.5,
-            min_distance_used=1,
-            fallback_candidate=True,
-            wave_type="Candidate",
-            validated_wave_type="Impulse",
-        )
-
-        result = analyzer.build_result(scenario)
-
-        assert result.wave_type == "Candidate"
-        assert result.details["candidate_validates_as"] == "impulse"
 
     def test_impulse_result_includes_wave5_targets(self):
         c = _impulse_close()
@@ -618,7 +472,6 @@ class TestBuildResult:
             pivots=[0, 1, 2, 3, 4, 5],
             bullish=True,
             confidence=0.7,
-            cls_score=0.6,
             rule_eval=rule_eval,
             threshold_used=1.0,
             min_distance_used=1,
@@ -642,7 +495,6 @@ class TestBuildResult:
             pivots=[0, 1, 2, 3, 4, 5],
             bullish=True,
             confidence=0.7,
-            cls_score=0.6,
             rule_eval=rule_eval,
             threshold_used=1.0,
             min_distance_used=1,
@@ -662,63 +514,6 @@ class TestBuildResult:
         assert result.details["wave5_targets"]["equal_wave1"] == pytest.approx(156.0)
         assert result.details["wave5_targets"]["wave3_0_618"] == pytest.approx(160.9)
         assert result.details["wave5_targets"]["retrospective"] is True
-
-
-# ===== ElliottWaveAnalyzer.build_fallback (lines 623-651) ==================
-
-class TestBuildFallback:
-    def test_disabled_fallback(self):
-        """Line 618-619."""
-        cfg = ElliottWaveConfig(include_fallback_candidate=False)
-        c = _trending_close(50)
-        t = np.arange(50, dtype=float) * 3600
-        analyzer = ElliottWaveAnalyzer(c, t, cfg)
-        assert analyzer.build_fallback(1.0, 3) is None
-
-    def test_too_short(self):
-        """Lines 621-623."""
-        cfg = ElliottWaveConfig()
-        c = np.array([100.0])
-        t = np.array([0.0])
-        analyzer = ElliottWaveAnalyzer(c, t, cfg)
-        assert analyzer.build_fallback(1.0, 3) is None
-
-    def test_fallback_produces_result(self):
-        """Lines 625-667: full fallback path."""
-        cfg = ElliottWaveConfig(include_fallback_candidate=True, min_distance=1)
-        close = _trending_close(60, seed=10)
-        t = np.arange(60, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(close, t, cfg)
-        result = analyzer.build_fallback(0.5, 1)
-        # May or may not produce depending on data, but shouldn't crash
-        assert result is None or isinstance(result, ElliottWaveResult)
-
-    def test_fallback_correction_only(self):
-        """Line 637: correction-only pattern_types → preferred_len=4."""
-        cfg = ElliottWaveConfig(
-            include_fallback_candidate=True, min_distance=1,
-            pattern_types=["correction"],
-        )
-        close = _trending_close(60, seed=20)
-        t = np.arange(60, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(close, t, cfg)
-        result = analyzer.build_fallback(0.5, 1)
-        assert result is None or isinstance(result, ElliottWaveResult)
-
-    def test_fallback_marks_synthetic_terminal_pivot(self, monkeypatch):
-        cfg = ElliottWaveConfig(include_fallback_candidate=True, min_distance=1, pattern_types=["correction"])
-        close = _trending_close(20, seed=21)
-        t = np.arange(20, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(close, t, cfg)
-
-        monkeypatch.setattr(elliott_mod, "_zigzag_pivots_indices", lambda *_args, **_kwargs: ([0, 4, 8], ["up", "down", "up"]))
-        monkeypatch.setattr(elliott_mod, "_enforce_min_distance_on_pivots", lambda pivots, *_args, **_kwargs: list(pivots))
-
-        result = analyzer.build_fallback(0.5, 1)
-
-        assert result is not None
-        assert result.wave_sequence[-1] == len(close) - 1
-        assert result.details["synthetic_terminal_pivot"] is True
 
 
 # ===== detect_elliott_waves (lines 672-728, 747-751) =======================
@@ -814,29 +609,11 @@ class TestDetectElliottWaves:
         keys = [(r.wave_type, tuple(r.wave_sequence)) for r in results]
         assert len(keys) == len(set(keys)), "Duplicate wave sequences should be deduped"
 
-    def test_fallback_appended_when_no_recent(self):
-        """Lines 738-745: fallback candidate appended."""
-        rng = np.random.RandomState(55)
-        # Build data where waves end early, leaving tail without recent detection
-        close = np.concatenate([
-            _trending_close(50, seed=55),
-            np.full(50, 100.0) + rng.randn(50) * 0.01,
-        ])
-        df = _make_df(close)
-        cfg = ElliottWaveConfig(
-            scan_thresholds_pct=[0.2, 0.3, 0.5, 0.75, 1.0],
-            min_distance=2, min_confidence=0.0,
-            include_fallback_candidate=True, recent_bars=3,
-        )
-        results = detect_elliott_waves(df, cfg)
-        assert isinstance(results, list)
-
     def test_threshold_scan_duplicate_sequence_keeps_highest_confidence(self, monkeypatch):
         df = _make_df(np.linspace(100.0, 120.0, 80))
         cfg = ElliottWaveConfig(
             scan_thresholds_pct=[0.2, 0.5],
             scan_min_distances=[1],
-            include_fallback_candidate=False,
             min_confidence=0.0,
             top_k=10,
         )
@@ -854,7 +631,6 @@ class TestDetectElliottWaves:
                     pivots=[0, 10, 20, 30],
                     bullish=True,
                     confidence=float(threshold_pct),
-                    cls_score=0.5,
                     rule_eval=ElliottRuleEvaluation(valid=True, fib_score=0.5, metrics={}),
                     threshold_used=float(threshold_pct),
                     min_distance_used=int(min_distance),
@@ -875,7 +651,6 @@ class TestDetectElliottWaves:
         cfg = ElliottWaveConfig(
             scan_thresholds_pct=[0.2, 0.5],
             scan_min_distances=[1],
-            include_fallback_candidate=False,
             min_confidence=0.0,
             top_k=10,
         )
@@ -895,7 +670,6 @@ class TestDetectElliottWaves:
                     pivots=[0, 10, 20, 30],
                     bullish=True,
                     confidence=0.6,
-                    cls_score=0.5,
                     rule_eval=ElliottRuleEvaluation(valid=True, fib_score=0.5, metrics={}),
                     threshold_used=float(threshold_pct),
                     min_distance_used=int(min_distance),
@@ -915,7 +689,6 @@ class TestDetectElliottWaves:
         cfg = ElliottWaveConfig(
             scan_thresholds_pct=[0.2, 0.3, 0.4, 0.5],
             scan_min_distances=[1],
-            include_fallback_candidate=False,
             min_confidence=0.0,
             scan_skip_repeated_pivots=False,
             scan_early_stop_repeats=2,
@@ -938,7 +711,6 @@ class TestDetectElliottWaves:
                     pivots=[0, 20 + shift, 40, 60],
                     bullish=True,
                     confidence=0.6,
-                    cls_score=0.5,
                     rule_eval=ElliottRuleEvaluation(valid=True, fib_score=0.5, metrics={}),
                     threshold_used=float(threshold_pct),
                     min_distance_used=int(min_distance),
@@ -959,7 +731,6 @@ class TestDetectElliottWaves:
         cfg = ElliottWaveConfig(
             scan_thresholds_pct=[0.2, 0.5],
             scan_min_distances=[1],
-            include_fallback_candidate=False,
             min_confidence=0.0,
             top_k=10,
         )
@@ -978,7 +749,6 @@ class TestDetectElliottWaves:
                         pivots=[0, 10, 20, 30],
                         bullish=True,
                         confidence=0.6,
-                        cls_score=0.5,
                         rule_eval=ElliottRuleEvaluation(valid=True, fib_score=0.5, metrics={}),
                         threshold_used=float(threshold_pct),
                         min_distance_used=int(min_distance),
@@ -990,7 +760,6 @@ class TestDetectElliottWaves:
                     pivots=[0, 10, 20, 30, 40, 50],
                     bullish=True,
                     confidence=0.7,
-                    cls_score=0.5,
                     rule_eval=ElliottRuleEvaluation(valid=True, fib_score=0.5, metrics={}),
                     threshold_used=float(threshold_pct),
                     min_distance_used=int(min_distance),
@@ -1018,24 +787,10 @@ class TestDetectElliottWaves:
                 min_correction_bars=1,
                 min_confidence=0.0,
                 pattern_types=["impulse", "correction"],
-                include_fallback_candidate=False,
             ),
         )
 
         monkeypatch.setattr(elliott_mod, "_zigzag_pivots_indices", lambda *_args, **_kwargs: ([0, 1, 2, 3, 4, 5], ["down", "up", "down", "up", "down", "up"]))
-
-        fake_gmm = type("FakeGMM", (), {"means_": np.array([[0.0, -0.1, 0.0], [0.0, 0.1, 0.0]])})()
-        monkeypatch.setattr(
-            elliott_mod,
-            "_classify_waves",
-            lambda features, config: (
-                np.array([1, 0, 1, 0, 1], dtype=int),
-                fake_gmm,
-                None,
-                np.full((features.shape[0], 2), 0.5, dtype=float),
-                1,
-            ),
-        )
 
         scenarios = analyzer.analyze_once(1.0, 1)
 
@@ -1055,7 +810,6 @@ class TestDetectElliottWaves:
                 min_correction_bars=1,
                 min_confidence=0.0,
                 pattern_types=["impulse", "correction"],
-                include_fallback_candidate=False,
                 correction_exclusion_bar_tolerance=1,
                 correction_exclusion_overlap_ratio=0.9,
             ),
@@ -1078,106 +832,10 @@ class TestDetectElliottWaves:
             },
         )
 
-        fake_gmm = type("FakeGMM", (), {"means_": np.array([[0.0, -0.1, 0.0], [0.0, 0.1, 0.0]])})()
-        monkeypatch.setattr(
-            elliott_mod,
-            "_classify_waves",
-            lambda features, config: (
-                np.arange(features.shape[0], dtype=int) % 2,
-                fake_gmm,
-                None,
-                np.full((features.shape[0], 2), 0.5, dtype=float),
-                1,
-            ),
-        )
-
         scenarios = analyzer.analyze_once(1.0, 1)
 
         assert any(s.wave_type == "Impulse" for s in scenarios)
         assert not any(s.wave_type == "Correction" for s in scenarios)
-
-    def test_analyze_once_uses_rule_score_when_classification_unavailable(self, monkeypatch):
-        close = _impulse_close()
-        t = np.arange(close.size, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(
-            close,
-            t,
-            ElliottWaveConfig(
-                min_distance=1,
-                wave_min_len=1,
-                min_impulse_bars=1,
-                min_confidence=0.0,
-                pattern_types=["impulse"],
-                include_fallback_candidate=False,
-            ),
-        )
-
-        monkeypatch.setattr(elliott_mod, "_zigzag_pivots_indices", lambda *_args, **_kwargs: ([0, 1, 2, 3, 4, 5], ["down", "up", "down", "up", "down", "up"]))
-        monkeypatch.setattr(
-            elliott_mod,
-            "_classify_waves",
-            lambda features, config: (np.array([]), None, None, None, None),
-        )
-
-        scenarios = analyzer.analyze_once(1.0, 1)
-
-        assert scenarios
-        assert scenarios[0].classification_available is False
-        rule_conf = _rule_confidence_from_eval(scenarios[0].rule_eval)
-        expected, adjustments = _apply_confirmation_confidence_adjustments(
-            rule_conf,
-            scenarios[0].pivot_confirmations,
-            analyzer.config,
-        )
-        assert scenarios[0].confidence == pytest.approx(expected)
-        assert scenarios[0].base_confidence == pytest.approx(rule_conf)
-        assert scenarios[0].confidence_adjustments == adjustments
-        assert scenarios[0].pivot_confirmations[:-1] == [True] * (len(scenarios[0].pivot_confirmations) - 1)
-        assert scenarios[0].pivot_confirmations[-1] is False
-
-    def test_analyze_once_keeps_gmm_diagnostic_only(self, monkeypatch):
-        close = _impulse_close()
-        t = np.arange(close.size, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(
-            close,
-            t,
-            ElliottWaveConfig(
-                min_distance=1,
-                wave_min_len=1,
-                min_impulse_bars=1,
-                enable_gmm_classifier=True,
-                min_confidence=0.0,
-                pattern_types=["impulse"],
-                include_fallback_candidate=False,
-            ),
-        )
-
-        monkeypatch.setattr(elliott_mod, "_zigzag_pivots_indices", lambda *_args, **_kwargs: ([0, 1, 2, 3, 4, 5], ["down", "up", "down", "up", "down", "up"]))
-        monkeypatch.setattr(
-            elliott_mod,
-            "_classify_waves",
-            lambda features, config: (
-                np.arange(features.shape[0], dtype=int),
-                type("FakeGMM", (), {"means_": np.array([[0.0, -0.1, 0.0], [0.0, 0.1, 0.0]])})(),
-                None,
-                np.full((features.shape[0], 2), 0.75, dtype=float),
-                1,
-            ),
-        )
-
-        scenarios = analyzer.analyze_once(1.0, 1)
-
-        assert scenarios
-        rule_conf = _rule_confidence_from_eval(scenarios[0].rule_eval)
-        expected = rule_conf
-        adjusted, adjustments = _apply_confirmation_confidence_adjustments(
-            expected,
-            scenarios[0].pivot_confirmations,
-            analyzer.config,
-        )
-        assert scenarios[0].base_confidence == pytest.approx(expected)
-        assert scenarios[0].confidence == pytest.approx(adjusted)
-        assert scenarios[0].confidence_adjustments == adjustments
 
     def test_apply_confirmation_confidence_adjustments_caps_unconfirmed_terminal(self):
         cfg = ElliottWaveConfig(
@@ -1192,51 +850,6 @@ class TestDetectElliottWaves:
 
         assert adjusted == pytest.approx(0.98 * 0.72)
         assert adjustments["confirmation_factor"] == pytest.approx(0.72)
-
-    def test_analyze_once_classifies_with_prefix_only(self, monkeypatch):
-        close = np.array([100.0, 120.0, 108.0, 150.0, 135.0, 160.0, 148.0], dtype=float)
-        t = np.arange(close.size, dtype=float) * 3600 + 1_700_000_000
-        analyzer = ElliottWaveAnalyzer(
-            close,
-            t,
-            ElliottWaveConfig(
-                min_distance=1,
-                wave_min_len=1,
-                min_impulse_bars=1,
-                enable_gmm_classifier=True,
-                min_confidence=0.0,
-                pattern_types=["impulse"],
-                include_fallback_candidate=False,
-            ),
-        )
-
-        monkeypatch.setattr(
-            elliott_mod,
-            "_zigzag_pivots_indices",
-            lambda *_args, **_kwargs: ([0, 1, 2, 3, 4, 5, 6], ["down", "up", "down", "up", "down", "up", "down"]),
-        )
-        monkeypatch.setattr(
-            elliott_mod,
-            "_evaluate_impulse_rules",
-            lambda *args, **kwargs: ElliottRuleEvaluation(valid=True, fib_score=0.5, metrics={}, violations=[]),
-        )
-
-        seen_feature_lengths = []
-
-        def _fake_classify(features, config):
-            _ = config
-            seen_feature_lengths.append(int(features.shape[0]))
-            probs = np.full((features.shape[0], 2), 0.75, dtype=float)
-            fake_gmm = type("FakeGMM", (), {"means_": np.array([[0.0, -0.1, 0.0], [0.0, 0.1, 0.0]])})()
-            return np.zeros(features.shape[0], dtype=int), fake_gmm, None, probs, 1
-
-        monkeypatch.setattr(elliott_mod, "_classify_waves", _fake_classify)
-
-        scenarios = analyzer.analyze_once(1.0, 1)
-
-        assert scenarios
-        assert seen_feature_lengths == [5, 6]
-
 
 # ===== _window_hit =========================================================
 

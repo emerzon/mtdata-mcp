@@ -365,7 +365,7 @@ class TestElliottAvailabilityIsReproducible:
         for seed in range(6):
             df = self._frame(seed)
             cfg = ElliottWaveConfig(
-                include_fallback_candidate=False, min_confidence=0.0
+                min_confidence=0.0
             )
             for result in detect_elliott_waves(df, cfg) or []:
                 checked += 1

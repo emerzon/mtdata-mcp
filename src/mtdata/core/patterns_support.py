@@ -158,7 +158,7 @@ def _pattern_has_status(row: Any, status: str) -> bool:
     actual = _pattern_status_value(row)
     requested = str(status).strip().lower()
     if requested == "forming":
-        return actual in {"forming", "developing", "fallback"}
+        return actual in {"forming", "developing"}
     if requested == "completed":
         return actual in {"completed", "confirmed"}
     return actual == requested
@@ -751,9 +751,6 @@ def _compact_patterns_payload(  # noqa: C901
             strongest_compact["direction"] = direction
         for key in (
             "confidence",
-            "wave_count",
-            "validation_status",
-            "candidate_note",
         ):
             value = strongest_row.get(key)
             if key == "confidence":
@@ -790,8 +787,6 @@ def _compact_patterns_payload(  # noqa: C901
             "timeframe",
             "status",
             "confidence",
-            "wave_count",
-            "candidate_note",
             "age_bars",
             "is_recent",
             "bias_scope",
@@ -1827,12 +1822,6 @@ def _attach_elliott_volume_confirmation(
     wave_type = (
         str(out.get("wave_type") or details.get("pattern_family") or "").strip().lower()
     )
-    if wave_type == "candidate":
-        payload["status"] = "candidate"
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
     family = str(details.get("pattern_family") or wave_type).strip().lower()
     structure_type = str(details.get("structure_type") or "").strip().lower()
     if family not in {"impulse", "correction"} and structure_type not in {

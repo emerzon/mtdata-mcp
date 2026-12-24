@@ -1113,7 +1113,7 @@ def run_patterns_detect(  # noqa: C901
                     d
                     for d in tf_patterns
                     if str(d.get("status", "")).lower()
-                    in {"forming", "developing", "fallback"}
+                    in {"forming", "developing"}
                 ]
             )
             completed_hidden = (

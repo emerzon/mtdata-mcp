@@ -1410,56 +1410,6 @@ def test_build_pattern_response_compact_keeps_actionable_fields():
     assert "recent_patterns" not in compact
 
 
-def test_build_pattern_response_compact_keeps_elliott_candidate_context():
-    df = pd.DataFrame({"time": [1, 2, 3], "close": [10.0, 11.0, 12.0]})
-    candidate_note = (
-        "Low-confidence fallback candidate; Elliott rules did not validate a "
-        "specific impulse or correction."
-    )
-    patterns = [
-        {
-            "pattern": "Elliott impulse-like candidate",
-            "wave_type": "Candidate",
-            "status": "forming",
-            "confidence": 0.1,
-            "end_index": 2,
-            "wave_count": 6,
-            "validation_status": "fallback_candidate",
-            "candidate_note": candidate_note,
-            "details": {"sequence_direction": "bullish"},
-        }
-    ]
-
-    compact = _build_pattern_response(
-        "EURUSD",
-        "H1",
-        100,
-        "elliott",
-        patterns,
-        include_completed=False,
-        include_series=False,
-        series_time="string",
-        df=df,
-        detail="compact",
-    )
-
-    assert compact["pattern_status"] == "uncertain"
-    assert compact["review_recommended"] is False
-    assert "bias" not in compact
-    assert compact["pattern_confidence"] == 0.1
-    assert "suggested_review" not in compact
-    assert compact["top_patterns"] == [
-        {
-            "name": "Elliott impulse-like candidate",
-            "status": "forming",
-            "match_score": 0.1,
-            "wave_count": 6,
-            "candidate_note": candidate_note,
-            "validation_status": "fallback_candidate",
-        }
-    ]
-
-
 def test_build_pattern_response_compact_keeps_fractal_breakout_fields():
     df = pd.DataFrame({"time": [1, 2, 3], "close": [10.0, 10.5, 9.8]})
     patterns = [

@@ -48,7 +48,6 @@ def test_include_confirmed_alias_is_rejected() -> None:
     [
         (ElliottWaveConfig(pivot_price_source="hybrid"), "pivot_price_source"),
         (ElliottWaveConfig(swing_threshold_pct=0.0), "threshold"),
-        (ElliottWaveConfig(gmm_components=1), "gmm_components"),
         (ElliottWaveConfig(top_k=-1), "top_k"),
         (ElliottWaveConfig(min_structural_score=-0.1), "min_structural_score"),
     ],
@@ -81,7 +80,6 @@ def test_result_exposes_geometry_and_causal_availability_separately() -> None:
         pivots=list(range(6)),
         bullish=True,
         confidence=0.7,
-        cls_score=0.5,
         rule_eval=ElliottRuleEvaluation(True, 0.8, {}, []),
         threshold_used=4.0,
         min_distance_used=1,
@@ -97,22 +95,6 @@ def test_result_exposes_geometry_and_causal_availability_separately() -> None:
     assert result.structure_state == "confirmed"
     assert result.details["pivots"][0]["time"] == 0.0
     assert np.isfinite(result.details["pivots"][0]["price"])
-
-
-def test_terminal_nan_never_becomes_fallback_geometry() -> None:
-    close = np.array(([100.0, 110.0, 104.0, 115.0] * 10), dtype=float)
-    close[-1] = np.nan
-    analyzer = ElliottWaveAnalyzer(
-        close,
-        np.arange(close.size, dtype=float),
-        ElliottWaveConfig(
-            min_distance=1,
-            wave_min_len=1,
-            min_correction_bars=1,
-            pattern_types=["correction"],
-        ),
-    )
-    assert analyzer.build_fallback(0.5, 1) is None
 
 
 def test_dedupe_retains_disjoint_patterns_with_nearby_end_bars() -> None:
@@ -143,10 +125,8 @@ def test_explicit_swing_threshold_uses_single_scale(monkeypatch) -> None:
         return []
 
     monkeypatch.setattr(elliott.ElliottWaveAnalyzer, "analyze_once", fake_analyze)
-    monkeypatch.setattr(elliott.ElliottWaveAnalyzer, "build_fallback", lambda *args: None)
     config = ElliottWaveConfig(
         swing_threshold_pct=0.8,
-        include_fallback_candidate=False,
         pattern_types=["correction"],
     )
     detect_elliott_waves(pd.DataFrame({"close": np.linspace(100.0, 120.0, 100)}), config)
@@ -161,14 +141,12 @@ def test_mixed_mode_does_not_apply_impulse_floor_to_corrections(monkeypatch) -> 
         return []
 
     monkeypatch.setattr(elliott.ElliottWaveAnalyzer, "analyze_once", fake_analyze)
-    monkeypatch.setattr(elliott.ElliottWaveAnalyzer, "build_fallback", lambda *args: None)
     config = ElliottWaveConfig(
         min_distance=1,
         wave_min_len=1,
         min_impulse_bars=30,
         min_correction_bars=10,
         pattern_types=["impulse", "correction"],
-        include_fallback_candidate=False,
     )
     detect_elliott_waves(pd.DataFrame({"close": np.linspace(100.0, 110.0, 20)}), config)
     assert calls
@@ -207,34 +185,6 @@ def test_ohlc_record_provenance_does_not_reinfer_kind_from_close() -> None:
     ]
     assert [record.price for record in records] == [95.0, 112.0, 96.0, 109.0]
     assert records[1].confirmation_index == 2
-
-
-def test_invalid_fallback_has_zero_structural_score() -> None:
-    close = np.array([100.0, 110.0, 105.0, 115.0, 112.0, 114.0])
-    scenario = ElliottScenario(
-        pivots=list(range(6)),
-        bullish=True,
-        confidence=0.2,
-        cls_score=0.5,
-        rule_eval=ElliottRuleEvaluation(
-            valid=False,
-            fib_score=0.75,
-            metrics={},
-            violations=["wave3_shortest"],
-        ),
-        threshold_used=0.5,
-        min_distance_used=1,
-        fallback_candidate=True,
-        wave_type="Candidate",
-    )
-    result = ElliottWaveAnalyzer(
-        close, np.arange(close.size, dtype=float), ElliottWaveConfig()
-    ).build_result(scenario)
-
-    assert result.details["template_fit"] == pytest.approx(0.75)
-    assert result.details["rule_valid"] is False
-    assert result.details["structural_score"] == 0.0
-    assert result.details["candidate_score"] == pytest.approx(0.2)
 
 
 def test_scale_grouping_collapses_alternatives_but_keeps_nested_degree() -> None:

@@ -42,23 +42,10 @@ def test_impulse_rule_rejects_shortest_wave3_after_large_advance():
     assert "wave3_shortest" in evaluation.violations
 
 
-def test_detect_elliott_waves_returns_candidate_for_fallback():
+def test_a_straight_line_has_no_wave_structure():
     df = pd.DataFrame({"close": np.linspace(100.0, 150.0, 120)})
-    cfg = ElliottWaveConfig(
-        swing_threshold_pct=0.5,
-        min_distance=5,
-        include_fallback_candidate=True,
-        top_k=5,
-    )
 
-    results = detect_elliott_waves(df, cfg)
-    assert len(results) >= 1
-    assert results[0].wave_type == "Candidate"
-    assert bool(results[0].details.get("fallback_candidate")) is True
-    assert len(results[0].wave_sequence) < 6
-    assert results[0].start_time is None
-    assert results[0].end_time is None
-    assert all(point["time"] is None for point in results[0].details["wave_points_labeled"])
+    assert detect_elliott_waves(df, ElliottWaveConfig(swing_threshold_pct=0.5)) == []
 
 
 def test_zigzag_pretrend_uses_running_extrema_before_trend_is_set():
@@ -82,7 +69,6 @@ def test_wave_min_len_filters_short_leg_sequences():
         min_distance=1,
         wave_min_len=1,
         pattern_types=["impulse"],
-        include_fallback_candidate=False,
         top_k=10,
     )
     strict_cfg = ElliottWaveConfig(
@@ -90,7 +76,6 @@ def test_wave_min_len_filters_short_leg_sequences():
         min_distance=1,
         wave_min_len=6,
         pattern_types=["impulse"],
-        include_fallback_candidate=False,
         top_k=10,
     )
 
@@ -114,7 +99,6 @@ def test_detect_abc_correction_when_enabled():
         min_distance=2,
         wave_min_len=2,
         pattern_types=["correction"],
-        include_fallback_candidate=False,
         top_k=10,
     )
     results = detect_elliott_waves(df, cfg)
@@ -137,7 +121,6 @@ def test_pattern_type_filter_impulse_only_excludes_correction():
         min_distance=2,
         wave_min_len=2,
         pattern_types=["impulse"],
-        include_fallback_candidate=False,
         top_k=10,
     )
     results = detect_elliott_waves(df, cfg)
