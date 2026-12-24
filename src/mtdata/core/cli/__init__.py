@@ -8,6 +8,7 @@ from typing import Optional, Sequence
 
 from mtdata.shared.error_envelope import build_error_payload
 
+from ...shared.version import package_version as cli_version
 from ...utils.minimal_output import format_result_minimal
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
@@ -27,7 +28,6 @@ from .output_format import (
     CLI_FORMAT_JSON,
     resolve_cli_output_format_env,
 )
-from .version import cli_version
 
 _GLOBAL_OPTIONS_WITH_VALUES = frozenset(
     {"--output-fields", "--precision", "--timeframe"}

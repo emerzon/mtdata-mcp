@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core.web_api_runtime import (
-    _package_version,
     create_web_api_app,
     mount_webui,
     resolve_webui_dist,
@@ -22,16 +21,6 @@ def test_web_api_version_comes_from_installed_package_metadata():
     app = create_web_api_app(settings=WebApiRuntimeSettings())
 
     assert app.version == version("mtdata-mcp")
-
-
-def test_package_version_has_deterministic_source_checkout_fallback():
-    from importlib.metadata import PackageNotFoundError
-
-    with patch(
-        "mtdata.core.web_api_runtime.importlib_metadata.version",
-        side_effect=PackageNotFoundError,
-    ):
-        assert _package_version() == "0+unknown"
 
 
 def test_resolve_webui_dist_requires_index_html(tmp_path: Path):

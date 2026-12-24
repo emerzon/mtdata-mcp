@@ -196,9 +196,9 @@ _BACKGROUND_COMMAND_REMEDIATION = (
 
 
 def _cli_version() -> str:
-    from .version import cli_version
+    from ...shared.version import package_version
 
-    return cli_version()
+    return package_version()
 
 
 def _argv_option_present_after_command(

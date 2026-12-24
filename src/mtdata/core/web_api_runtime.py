@@ -8,7 +8,6 @@ import logging
 from dataclasses import dataclass
 from functools import wraps
 from http import HTTPStatus
-from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +38,7 @@ from ..bootstrap.runtime import (
     is_loopback_host,
     load_web_api_runtime_settings,
 )
+from ..shared.version import package_version
 from .output_serialization import dumps_json
 from .web_api_errors import error_for_exception, invalid_request
 
@@ -46,14 +46,6 @@ logger = logging.getLogger(__name__)
 
 WEBUI_MOUNT_PATH = "/app"
 _MISSING_UI_STATUS = 503
-_PACKAGE_DISTRIBUTION = "mtdata-mcp"
-
-
-def _package_version() -> str:
-    try:
-        return importlib_metadata.version(_PACKAGE_DISTRIBUTION)
-    except importlib_metadata.PackageNotFoundError:
-        return "0+unknown"
 
 
 class SafeJSONResponse(JSONResponse):
@@ -170,7 +162,7 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
     runtime = settings or load_web_api_runtime_settings()
     app = FastAPI(
         title="mtdata-webui",
-        version=_package_version(),
+        version=package_version(),
         default_response_class=SafeJSONResponse,
     )
 

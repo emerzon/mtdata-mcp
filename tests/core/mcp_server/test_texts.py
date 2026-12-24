@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from importlib import metadata
 from typing import Any, Iterator
 
 import jsonschema
@@ -52,6 +54,19 @@ def test_descriptions_say_that_trade_tools_preview_by_default(offered):
         assert "repeat it with the same idempotency_key" in text
     assert "The call blocks until then" in offered["wait_event"].description
     assert all("\n" not in tool.description and tool.description[-1] in ".!?)" for tool in offered.values())
+
+
+def test_the_server_introduces_itself():
+    """It gave the version of the MCP library, so reports of faults named the wrong one, and no instructions."""
+    async def greet():
+        async with session() as client:
+            return await client.initialize()
+
+    hello = asyncio.run(greet())
+    assert hello.serverInfo.version == metadata.version("mtdata-mcp")
+    assert "only preview unless dry_run=false" in hello.instructions
+    assert set(re.findall(r"\b(?:trade|symbols|tools)_\w+", hello.instructions)) <= set(SCHEMAS)
+    assert len(hello.instructions) < 1_000
 
 
 def test_clients_learn_which_tools_only_read(offered):

@@ -78,17 +78,17 @@ def test_dynamic_tools_list_subprocess_has_clean_stderr():
 def test_cli_version_reads_mtdata_mcp_distribution():
     from importlib.metadata import PackageNotFoundError
 
-    from mtdata.core.cli.version import cli_version
+    from mtdata.shared.version import package_version as cli_version
 
     with patch(
-        "mtdata.core.cli.version.importlib_metadata.version",
+        "mtdata.shared.version.importlib_metadata.version",
         return_value="0.1.0",
     ) as version_lookup:
         assert cli_version() == "0.1.0"
     version_lookup.assert_called_once_with("mtdata-mcp")
 
     with patch(
-        "mtdata.core.cli.version.importlib_metadata.version",
+        "mtdata.shared.version.importlib_metadata.version",
         side_effect=PackageNotFoundError,
     ):
         assert cli_version() == "0.1.0"
