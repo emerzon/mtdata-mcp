@@ -12,8 +12,10 @@ Thin service layer for external data sources. No business logic — data retriev
 | `options_service.py` | — | Options chain data retrieval |
 | `news_service.py` | — | MT5/news data retrieval |
 | `unified_news.py` | — | Unified news provider orchestration |
+| `news_markets.py` | — | What a symbol stands for: one table of currencies, indices, commodities and coins with their words and names elsewhere |
+| `news_words.py` | — | Word lists: whether a headline is about an instrument, and how much it matters |
 | `news_embeddings.py` | — | Optional news embedding/reranking backend |
-| `news_text.py` | — | News text helpers |
+| `news_text.py` | — | Text repair, and whether a headline names a company |
 | `__init__.py` | — | Empty |
 
 ## CONVENTIONS

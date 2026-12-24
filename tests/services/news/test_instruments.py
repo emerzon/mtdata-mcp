@@ -1,0 +1,133 @@
+"""What a symbol stands for: from the broker's data, or from its name if there are none."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from mtdata.services.news_markets import describe_instrument
+
+
+def described(symbol, group, description, base="USD", profit="USD"):
+    path = f"{group}\\{symbol}"
+    info = SimpleNamespace(path=path, description=description, currency_base=base, currency_profit=profit)
+    return describe_instrument(symbol, info)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "group", "description", "asset_class", "tickers"),
+    [
+        ("GS.NYSE", "Stock CFD's\\NYSE", "Goldman Sachs Group Inc", "equity", ["GS"]),
+        ("NEE.NYSE", "Stock CFD's\\NYSE", "NextEra Energy Inc", "equity", ["NEE"]),
+        ("GOLD.NYSE", "Stocks\\NYSE", "Barrick Gold Corp", "equity", ["GOLD"]),
+        ("SOLV.NYSE", "Stock CFD's\\NYSE", "Solventum Corp", "equity", ["SOLV"]),
+        ("ETHA.NAS", "Stock CFD's\\Nasdaq", "iShares Ethereum Trust", "equity", ["ETHA"]),
+        ("MSFT", "Equities\\US", "Microsoft Corp", "equity", ["MSFT"]),
+        ("WMT", "NYSE", "Walmart Inc", "equity", ["WMT"]),
+        ("SONY", "CFD\\US", "Sony Group Corp ADR", "equity", ["SONY"]),
+        ("SPY", "ETFs", "SPDR S&P 500 ETF Trust", "equity", ["SPY"]),
+        ("TSLA.NAS-24", "Stock CFD's\\Nasdaq", "Tesla Inc", "equity", ["TSLA"]),
+        ("BRK.B", "Stock CFD's\\NYSE", "Berkshire Hathaway Inc", "equity", ["BRK-B"]),
+        ("AAPLm", "Stocks", "Apple Inc", "equity", ["AAPL"]),
+        # An unknown suffix is tried first, because it may belong to the ticker.
+        ("AAPL.OQ", "Stocks", "Apple Inc", "equity", ["AAPL.OQ", "AAPL"]),
+    ],
+)
+def test_the_brokers_group_makes_a_share_a_share(symbol, group, description, asset_class, tickers):
+    context = described(symbol, group, description)
+    assert (context.asset_class, context.tickers) == (asset_class, tickers)
+    assert (context.base_asset, context.quote_asset) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "group", "description", "base", "profit", "expected"),
+    [
+        ("XTIUSD", "Commodities", "West Texas Intermediate Crude Oil", "USD", "USD", ("commodity", "WTI", "USD")),
+        ("XNGUSD", "Commodities", "Natural Gas", "USD", "USD", ("commodity", "NG", "USD")),
+        ("XPTUSD", "Metals", "Platinum vs US Dollar", "XPT", "USD", ("commodity", "XPT", "USD")),
+        ("XAUUSDm", "Forex\\Metals", "Gold vs US Dollar", "XAU", "USD", ("commodity", "XAU", "USD")),
+        ("USOILm", "Energies", "WTI Crude Oil", "USD", "USD", ("commodity", "WTI", "USD")),
+        ("OILB", "Energies", "Brent Crude Oil", "USD", "USD", ("commodity", "BRENT", "USD")),
+        ("COCOA", "Softs\\Commodities", "US Cocoa Cash", "USD", "USD", ("commodity", "COCOA", "USD")),
+        ("BTCUSDT", "Crypto", "Bitcoin vs Tether", "BTC", "USDT", ("crypto", "BTC", "USDT")),
+        ("BTCUSDm", "Crypto", "Bitcoin vs US Dollar", "BTC", "USD", ("crypto", "BTC", "USD")),
+        ("PEPEUSDm", "Crypto", "Pepe vs US Dollar", "PEP", "USD", ("crypto", "PEPE", "USD")),
+        ("US100", "Indices", "Nasdaq 100 Index", "USD", "USD", ("index", "NAS", None)),
+        ("SP500", "Indices", "S&P 500 Index", "USD", "USD", ("index", "SPX", None)),
+        ("USTECH", "Indices", "US Tech 100 Index", "USD", "USD", ("index", "NAS", None)),
+        ("US500.cash", "Indices", "US 500 Cash", "USD", "USD", ("index", "SPX", None)),
+        ("GER30", "Indices", "Germany 30 Index", "EUR", "EUR", ("index", "DAX", None)),
+        ("EURUSDm", "Forex", "Euro vs US Dollar", "EUR", "USD", ("forex", "EUR", "USD")),
+        ("US10Y", "Bonds", "US 10-Year Treasury Note", "USD", "USD", ("bond", None, None)),
+    ],
+)
+def test_other_kinds_come_from_the_group_and_the_table(symbol, group, description, base, profit, expected):
+    context = described(symbol, group, description, base, profit)
+    assert (context.asset_class, context.base_asset, context.quote_asset) == expected
+    assert context.currencies == ({"EUR", "USD"} if expected[0] == "forex" else {"EUR"} if base == "EUR" else {"USD"})
+    assert context.names and context.tickers == []
+
+
+@pytest.mark.parametrize(
+    ("symbol", "expected"),
+    [
+        ("EURUSD", ("forex", "EUR", "USD")),
+        ("EUR/USD", ("forex", "EUR", "USD")),
+        ("DOGEUSD", ("crypto", "DOGE", "USD")),
+        ("BNBUSDT", ("crypto", "BNB", "USDT")),
+        ("AAVEUSDT", ("crypto", "AAVE", "USDT")),
+        ("LINKUSD", ("crypto", "LINK", "USD")),
+        ("BTC", ("crypto", "BTC", None)),
+        ("NAS100.cash", ("index", "NAS", None)),
+        ("US500.cash", ("index", "SPX", None)),
+        ("USTEC", ("index", "NAS", None)),
+        ("FTSE100", ("index", "FTSE", None)),
+        ("NIKKEI225", ("index", "NIKKEI", None)),
+        ("JPN225", ("index", "NIKKEI", None)),
+        ("XAUUSD.a", ("commodity", "XAU", "USD")),
+        ("GOLD", ("commodity", "XAU", "USD")),
+        ("USOIL", ("commodity", "WTI", "USD")),
+        ("XBRUSD", ("commodity", "BRENT", "USD")),
+        ("NGAS", ("commodity", "NG", "USD")),
+        # Tickers that only begin like a coin or an index.
+        ("SOLV", ("equity", None, None)),
+        ("SPXL", ("equity", None, None)),
+        ("DOW", ("equity", None, None)),
+        ("ZZZZNOTREAL", ("equity", None, None)),
+    ],
+)
+def test_without_a_broker_the_whole_name_has_to_fit(symbol, expected):
+    context = describe_instrument(symbol)
+    assert (context.asset_class, context.base_asset, context.quote_asset) == expected
+    assert context.description is None
+
+
+def test_an_index_or_currency_outside_the_tables_takes_its_words_from_the_broker():
+    hong_kong = described("HK50", "Stock Indices\\Asia", "Hong Kong 50 Index", "USD", "HKD")
+    assert (hong_kong.asset_class, hong_kong.base_asset, hong_kong.currencies) == ("index", "HK50", {"HKD"})
+    assert "Hong Kong" in hong_kong.market_names
+    lira = described("USDTRY", "Forex\\Exotics", "US Dollar vs Turkish Lira", "USD", "TRY")
+    assert {"turkish", "lira"} <= {*lira.names} and "Fed" in lira.market_names
+
+
+@pytest.mark.parametrize(
+    ("symbol", "description", "profit"),
+    [("BA.L", "BAE Systems plc", "GBP"), ("MC.PA", "LVMH", "EUR"), ("ALV.DE", "Allianz SE", "EUR"), ("BAE", "BAE Systems", "GBX")],
+)
+def test_foreign_shares_have_no_ticker_at_us_sites(symbol, description, profit):
+    # BA is Boeing in the US.
+    assert described(symbol, "Stock CFD's\\Europe", description, profit, profit).tickers == []
+
+
+def test_names_at_finviz_and_cnbc():
+    def elsewhere(symbol):
+        context = describe_instrument(symbol)
+        return context.finviz_row, context.cnbc_symbols
+
+    assert elsewhere("EURUSD.pro") == ("EURUSD", ["EUR="])
+    assert elsewhere("USDJPY") == ("USDJPY", ["JPY="])
+    assert elsewhere("EURGBP") == ("EURGBP", ["EURGBP="])
+    assert elsewhere("BTCUSDT") == ("BTCUSD", ["BTC.CM="])
+    assert elsewhere("XAUUSD") == ("GC", ["@GC.1"])
+    assert elsewhere("XAGUSD") == ("SI", ["@SI.1"])
+    assert elsewhere("NAS100") == ("NQ", [".NDX"])
+    assert elsewhere("AAPL") == (None, ["AAPL"])
