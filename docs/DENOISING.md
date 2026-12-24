@@ -229,6 +229,21 @@ retrospective analysis, not backtesting or live trading.
 
 ---
 
+## Why the Limit Does Not Matter
+
+Many filters remember old prices, so their first values depend on where the data begin. For candles, mtdata loads as
+many earlier bars as each filter needs and leaves them out of the answer. A candle then has the same smoothed price with
+`--limit 20` and `--limit 2000`.
+
+- `kalman` and `kalman_robust` estimate the noise from everything before a value. They get 800 and 3,000 earlier bars.
+  After a price jump, a small difference can remain.
+- If a symbol has too few earlier bars, the warning `denoise_warmup_insufficient` says how many are missing.
+- `preaverage` never settles. It adds up smoothed price changes from the first loaded bar on, so its whole curve shifts
+  by up to several bar ranges when the limit or the start changes. Use its shape, not its level. The warning
+  `denoise_level_shifted` reminds you.
+
+---
+
 ## Method Selection Guide
 
 | Noise Type | Recommended Method |

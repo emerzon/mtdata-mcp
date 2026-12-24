@@ -253,6 +253,6 @@ raw result.
 Ichimoku candle features use the observed-time component frame. The backend's separate forward-projected frame is not appended as candles. The future-dependent Chikou column is unsupported (`include_chikou` must be `false`). DPO uses `centered=false` so each value depends only on data available at that candle. Negative or fractional offsets are rejected; nonnegative whole-bar lags remain available. Indicator specifications that produce the same output name are rejected; request lagged variants separately to avoid ambiguous columns.
 
 
-EMA denoising fetches settling history independently of the output limit and other indicators. The initial seed's weight is reduced to at most 1e-8, using the effective alpha (or 2 / (span + 1)). Additional history is capped at 100,000 bars; insufficient history produces a warmup warning and full output records the seed policy and tolerance. This is a numerical settling tolerance, not exact equality with an infinite-history EMA. Zero-phase filtering still depends on the available right boundary.
+Filters get as many earlier bars as they need, whatever the limit and the indicators are. See [DENOISING.md](DENOISING.md#why-the-limit-does-not-matter). For `ema`, the first loaded price keeps at most 1e-8 of its weight. The number is capped at 100,000 bars. Zero-phase filtering still depends on the last bar of the request.
 
 EMA settings whose decay rounds to zero at floating-point precision are rejected as invalid parameters.

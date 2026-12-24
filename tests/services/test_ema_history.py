@@ -7,6 +7,7 @@ import pytest
 from mtdata.services.data_service import candles
 from mtdata.utils.denoise import apply_denoise
 from mtdata.utils.denoise.base import DenoiseParameterError
+from mtdata.utils.denoise.filters.moving_average import ema_alpha
 
 
 @pytest.mark.parametrize("params", [{"span": 10}, {"alpha": 0.3}, {"alpha": 1.0}])
@@ -20,7 +21,7 @@ def test_ema_settling_history_is_independent_of_display_length(params):
         apply_denoise(frame, {"method": "ema", "params": params})
         values.append(frame["close_dn"].iloc[-1])
     np.testing.assert_allclose(values, values[0], atol=1e-7, rtol=0)
-    assert (1 - context["alpha"]) ** warmup <= context["seed_weight_tolerance"] if warmup else context["alpha"] == 1
+    assert (1 - ema_alpha(params)) ** warmup <= (1e-8 if warmup else 1)
 
 
 @pytest.mark.parametrize("params", [{"span": -5}, {"span": 0}, {"span": 1.5}, {"alpha": 0}, {"alpha": 1.1}, {"alpha": "nan"}, {"alpha": 1e-320}, {"span": 1e300}])

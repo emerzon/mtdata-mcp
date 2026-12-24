@@ -54,7 +54,7 @@ from ...utils.denoise import (
     normalize_denoise_spec as _normalize_denoise_spec,
 )
 from ...utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
-from ...utils.denoise.filters.moving_average import ema_alpha
+from ...utils.denoise.history import filter_history
 from ...utils.denoise.parameters import require_filter_inputs
 from ...utils.freshness import (
     QUOTE_STALE_SECONDS,
@@ -1141,7 +1141,7 @@ def _append_denoise_application(
 def _denoise_history_context(
     denoise: Optional[DenoiseSpec],
 ) -> Optional[Dict[str, Any]]:
-    """Return method-specific history needed for stable denoise output."""
+    """Say how many bars a filter needs before the first returned candle, and how many at all."""
     normalized = _normalize_denoise_spec(denoise, default_when="pre_ti")
     if not normalized:
         return None
@@ -1149,74 +1149,31 @@ def _denoise_history_context(
     params = dict(normalized.get("params") or {})
     require_filter_inputs(method, params)
     causality = str(normalized.get("causality") or "causal").strip().lower()
-    context: Dict[str, Any] = {
+    warmup_bars, minimum_bars = filter_history(method, params, causality)
+    return {
         "method": method,
         "causality": causality,
-        "warmup_bars": 0,
+        "warmup_bars": min(warmup_bars, MAX_HISTORY_BARS),
+        "minimum_bars": minimum_bars,
     }
-    if method == "ema":
-        alpha = ema_alpha(params)
-        tolerance = 1e-8
-        settling_bars = math.ceil(math.log(tolerance) / math.log1p(-alpha)) if alpha < 1 else 0
-        context.update({
-            "alpha": alpha,
-            "seed_weight_tolerance": tolerance,
-            "initialization": "first_fetched_value",
-            "warmup_bars": min(settling_bars, 100_000),
-            "recommended_bars": settling_bars + 1,
-        })
-    elif method == "butterworth" and causality == "zero_phase":
-        order = max(1, int(params.get("order", 4)))
-        btype = str(params.get("btype") or "low").strip().lower()
-        coefficient_count = (
-            2 * order + 1
-            if btype in {"band", "bandpass", "bandstop"}
-            else order + 1
+
+
+def _filter_start_warning(context: Dict[str, Any], bars_before: int) -> Optional[Dict[str, Any]]:
+    """Say if smoothed values depend on where the loaded data begin."""
+    method, needed = context["method"], context["warmup_bars"]
+    if method == "preaverage":
+        code, message = "denoise_level_shifted", (
+            "preaverage adds up price changes from the first loaded bar on, so its whole curve shifts if limit or start "
+            "changes. Use its shape, not its level."
         )
-        configured_padlen = params.get("padlen")
-        padlen = (
-            max(0, int(configured_padlen))
-            if configured_padlen is not None
-            else 3 * coefficient_count
+    elif bars_before < needed:
+        code, message = "denoise_warmup_insufficient", (
+            f"{method} needs {needed} bars before the first candle to settle, and MT5 has {bars_before}. "
+            "The first smoothed values depend on where the data begin."
         )
-        context["minimum_bars"] = padlen + 1
-        context["warmup_bars"] = padlen + 1
-    elif method in {"kalman", "kalman_robust"}:
-        context["recommended_bars"] = 20
-        context["warmup_bars"] = 20
-    elif method in {"sma", "median", "hampel", "beta"}:
-        window = params["window"]
-        context["warmup_bars"] = window // 2 if causality == "zero_phase" else window - 1
-        context["recommended_bars"] = window
-    elif method in {"gaussian", "bilateral"}:
-        scale = params["sigma"] if method == "gaussian" else params["sigma_s"]
-        radius = scale * params["truncate"]
-        context["warmup_bars"] = int(radius + 0.5) if method == "gaussian" else max(1, round(radius))
-    elif method in {"lms", "rls", "whittaker"}:
-        # The adaptive predictor needs a full lag vector before its first
-        # estimate. An order-d difference also needs d+1 observations.
-        context["warmup_bars"] = params["order"]
-        context["minimum_bars"] = params["order"] + 1
-    elif method in {"stl", "ssa"}:
-        width = params["period"] if method == "stl" else params["window"]
-        # Aim for two cycles (STL) or a full-width trajectory (SSA). Both
-        # backends need more history than the requested period/window.
-        context["minimum_bars"] = max(4 if method == "ssa" else 3, width + 1)
-        context["recommended_bars"] = 2 * width
-        context["warmup_bars"] = min(100_000, 2 * width - 1)
-    elif method == "savgol" and causality == "zero_phase":
-        width = params["window"] | 1
-        context["minimum_bars"] = width
-        context["warmup_bars"] = width - 1
-    elif method in {"savgol", "kama", "preaverage"}:
-        window = params["window"]
-        context["warmup_bars"] = window
-        context["recommended_bars"] = window
-    elif method == "supersmoother":
-        period = max(2, int(params.get("period", 10)))
-        context["warmup_bars"] = period
-        context["recommended_bars"] = period
-    return context
+    else:
+        return None
+    return {"code": code, "scope": "candles", "message": message}
 
 
 def _apply_stage_denoise(
@@ -1981,9 +1938,7 @@ def fetch_candles(  # noqa: C901
                 bar_seconds = TIMEFRAME_SECONDS.get(timeframe)
                 if bar_seconds and bar_seconds < 86400:
                     indicator_warmup_bars = max(indicator_warmup_bars, math.ceil(25 * 3600 / bar_seconds))
-            denoise_warmup_bars = int(
-                (denoise_history_context or {}).get("warmup_bars") or 0
-            )
+            denoise_warmup_bars = denoise_history_context["warmup_bars"] if denoise_history_context else 0
             # Each stage needs usable values from its predecessor. In
             # particular, post-TI smoothing cannot count indicator NaNs as
             # part of its history, and pre-TI windows need their own seed.
@@ -2080,11 +2035,9 @@ def fetch_candles(  # noqa: C901
         denoise_apps: List[Dict[str, Any]] = []
         denoise_warnings: List[str] = []
         ti_warnings: List[Dict[str, Any]] = []
-        minimum_denoise_bars = int(
-            (denoise_history_context or {}).get("minimum_bars") or 0
-        )
-        if minimum_denoise_bars and len(df) < minimum_denoise_bars:
-            method = str((denoise_history_context or {}).get("method") or "denoise")
+        minimum_denoise_bars = denoise_history_context["minimum_bars"] if denoise_history_context else 0
+        if len(df) < minimum_denoise_bars:
+            method = denoise_history_context["method"]
             return {
                 "success": False,
                 "error_code": "denoise_insufficient_history",
@@ -2103,16 +2056,6 @@ def fetch_candles(  # noqa: C901
                     f"{minimum_denoise_bars} bars are available, or omit --denoise."
                 ),
             }
-        recommended_denoise_bars = int(
-            (denoise_history_context or {}).get("recommended_bars") or 0
-        )
-        if recommended_denoise_bars and len(df) < recommended_denoise_bars:
-            denoise_warnings.append(
-                "denoise_warmup_insufficient: "
-                f"{(denoise_history_context or {}).get('method')} received {len(df)} "
-                f"bars; request at least {recommended_denoise_bars} bars to reduce "
-                "initial-state effects."
-            )
         _apply_stage_denoise(df, headers, denoise, denoise_apps, when="pre_ti")
         denoise_warnings.extend(consume_denoise_warnings(df))
         try:
@@ -2136,6 +2079,7 @@ def fetch_candles(  # noqa: C901
         denoise_warnings.extend(consume_denoise_warnings(df))
 
         # Filter out warmup region to return the intended target window only
+        loaded_epochs = df["__epoch"]
         df = _trim_df_to_target(
             df,
             start_datetime,
@@ -2150,6 +2094,10 @@ def fetch_candles(  # noqa: C901
         page_opens = df["__epoch"].iloc[[0, -1]].tolist() if len(df) else None
         if missing_values := _missing_values_warning(df, ti_cols):
             ti_warnings.append(missing_values)
+        if denoise_apps and page_opens:
+            bars_before = int((loaded_epochs < page_opens[0]).sum())
+            if unsettled := _filter_start_warning(denoise_history_context, bars_before):
+                ti_warnings.append(unsettled)
 
         # Ensure headers are unique and exist in df
         headers = [h for h in headers if h in df.columns]
