@@ -302,7 +302,7 @@ mtdata-cli options_barrier_price 230 --strike 230 --barrier 255 --maturity-days 
 
 | Field | Meaning |
 |-------|---------|
-| `params` | The five numbers for `options_barrier_price --model heston` |
+| `params` | The five numbers for `options_barrier_price --model heston`. `note` says for which maturity they are |
 | `usable_for_pricing` | Whether the model comes close enough to the quotes. If not, the answer is the error `heston_calibration_rejected`, with the numbers for a look |
 | `calibration_error_rmse`, `calibration_error_limit` | How far the model misses the volatilities on average, and how far it may: half of the usual spread, but between 0.01 and 0.03. `0.01` is one point of volatility |
 | `calibration_data_status` | `current`; `delayed` if the newest sign of life in the chain is more than a minute old; `last_session` if the market is closed |

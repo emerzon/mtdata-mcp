@@ -103,12 +103,15 @@ def calibrate_heston(
         "symbol": chain["symbol"],
         "params": {name: round_significant(value) for name, value in params.items()},
         "fixed_parameters": ["kappa", "theta"],
+        **({
+            "note": f"For options that end in about {round(days)} days. Calibrate again for another maturity.",
+        } if miss <= limit else {}),
         "usable_for_pricing": miss <= limit,
         "calibration_error_rmse": round(miss, 4),
         "calibration_error_max": round(max(map(abs, misses)), 4),
         "calibration_error_limit": round(limit, 4),
         "expiration": chain["expiration"],
-        "days_to_expiry": contracts[0]["days_to_expiry"],
+        "days_to_expiry": days,
         "underlying_price": chain["underlying_price"],
         "forward_price": round_significant(smile.forward),
         "risk_free_rate": risk_free_rate,
@@ -160,8 +163,8 @@ def _choose(
             points = _evenly(points, count)
     if len(points) < _MIN_CONTRACTS:
         raise Refused(
-            f"{len(points) or 'No'} contracts have a bid and an ask at a useful strike, and the fit needs "
-            f"{_MIN_CONTRACTS}.",
+            f"The fit needs {_MIN_CONTRACTS} contracts with a bid and an ask at useful strikes, and found "
+            f"{len(points) or 'none'}.",
             "heston_contract_inputs_rejected",
             remediation=(
                 "Choose another expiration or symbol, or lower min_open_interest and min_volume." if market_open

@@ -75,7 +75,8 @@ _INDEX_OPTIONS = {
 }
 # What a broker calls an index, and roots of weekly options, by the index whose options are listed.
 _LISTED_INDEX = {
-    "US500": "SPX", "NAS100": "NDX", "USTEC": "NDX", "US2000": "RUT", "US30": "DJX",
+    "US500": "SPX", "SPX500": "SPX", "NAS100": "NDX", "US100": "NDX", "USTEC": "NDX", "US2000": "RUT", "US30": "DJX",
+    "DJ30": "DJX",
     "SPXW": "SPX", "NDXP": "NDX", "RUTW": "RUT", "VIXW": "VIX",
 }
 # Root, date, side and strike, as in SPXW261218C06900000. A digit at the end of the root marks an adjusted contract.

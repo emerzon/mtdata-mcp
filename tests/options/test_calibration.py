@@ -88,6 +88,7 @@ def test_what_one_expiration_cannot_show_is_set_and_said(market):
     result = _calibrate()
 
     assert result["fixed_parameters"] == ["kappa", "theta"]
+    assert "in about 45 days" in result["note"]
     assert result["params"]["kappa"] == 3.0
     assert result["params"]["theta"] == pytest.approx(result["atm_volatility"] ** 2, rel=1e-3)
     assert result["days_to_expiry"] == 45.2084
@@ -138,6 +139,7 @@ def test_noise_is_not_usable(market, seed):
     assert result["calibration_error_max"] > result["calibration_error_rmse"]
     # The numbers are still there for a look.
     assert set(result["params"]) == {"v0", "kappa", "theta", "sigma", "rho"}
+    assert "note" not in result
 
 
 @pytest.mark.parametrize("half_spread, limit", [(0.01, 0.01), (0.25, None), (2.0, 0.03)])
@@ -160,6 +162,13 @@ def test_half_of_the_spread_is_told_in_volatility(market):
     # At the money 0.5 is 0.5 / vega of volatility.
     vega = (_flat(0.251)(231, "call") - _flat(0.249)(231, "call")) / 0.002
     assert result["calibration_error_limit"] == pytest.approx(0.5 / vega, rel=0.03)
+
+
+@pytest.mark.parametrize("size, style", [(100, "american"), (None, "unknown")])
+def test_an_unknown_exercise_style_is_not_called_european(market, size, style):
+    _quote(market, size=size)
+
+    assert _calibrate()["exercise_style"] == style
 
 
 def test_quotes_with_one_side_do_not_count(market):
