@@ -117,9 +117,9 @@ understand the text, so take the choice as a help for reading, not as a signal.
 - **Which market it is about.** Your broker's group, currencies and description
   say what a symbol stands for. Whole words count, and capital letters matter:
   `Fed` is the central bank, `fed` is not. `match_reason` shows the words that
-  were found. A name counts 2 points and the wider market 1, for example the
-  euro and the Fed for EURUSD. A headline that names the company of a share
-  counts 3; one that only stands on its Finviz page comes last.
+  were found. A name or the symbol itself counts 2 points and the wider market 1,
+  for example the euro and the Fed for EURUSD. A headline that names the company
+  of a share counts 3; one that only stands on its Finviz page comes last.
 - **How much it matters.** 3 points for a shock, 2 for the economy, 1 for a
   market. A shock takes two hints: what happened, and to which market or
   country. So a price war or a film called Star Wars is none.
