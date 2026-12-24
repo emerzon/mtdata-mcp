@@ -162,6 +162,11 @@ class PathInputs:
         """Variance of each coming bar relative to the average one."""
         return self.coming_sizes**2 / np.mean(self.coming_sizes**2)
 
+    @property
+    def sigma_by_bar(self) -> np.ndarray:
+        """Volatility of each coming bar."""
+        return self.sigma * np.sqrt(self.shares)
+
     def with_trend(self, price_drift: float) -> "PathInputs":
         mu = None if self.sigma is None else price_drift - self.sigma**2 / 2
         return replace(self, price_drift=price_drift, mu=mu)

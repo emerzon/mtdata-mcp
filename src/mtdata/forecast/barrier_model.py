@@ -70,7 +70,7 @@ def learn(
     closes, runs = simulate(
         method, history, inputs, horizon=horizon + wait, n_sims=n_sims, seed=seed, params=params, n_seeds=n_seeds,
     )
-    sigma = inputs.sigma * np.sqrt(inputs.shares) if bridge else None
+    sigma = inputs.sigma_by_bar if bridge else None
     fills = None
     if wait:
         closes, bars, fills = pending_paths(closes, order, bid=float(history.closes[-1]), horizon=horizon)

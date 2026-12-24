@@ -8,6 +8,7 @@ import numpy as np
 
 from .barrier_bridge import joint_hits, level_hits, uses_joint
 from .barrier_calibration import GBM_METHODS, BarHistory, PathInputs, with_drift
+from .barrier_constants import EXACT_METHOD
 from .barrier_outcomes import PairOutcomes, log_growth
 from .common import annualization_context
 from .monte_carlo import (
@@ -33,7 +34,11 @@ def _run(
 ) -> dict[str, Any]:
     """Run one simulator. ``shared`` holds what all of them take: horizon, paths and seed."""
     shared["price_drift"] = inputs.price_drift
-    if method in GBM_METHODS:
+    if method == EXACT_METHOD:
+        # As in the exact law, trend and volatility follow the hours.
+        shared["price_drift"] = inputs.price_drift * inputs.shares
+        return simulate_gbm_mc(closes, mu=inputs.mu, sigma=inputs.sigma_by_bar, **shared)
+    if method == "mc_gbm":
         return simulate_gbm_mc(closes, mu=inputs.mu, sigma=inputs.sigma, **shared)
     if method == "hmm_mc":
         return simulate_hmm_mc(closes, n_states=int(params.get("n_states") or 2), **shared)
@@ -105,7 +110,10 @@ class PathSample:
     gap_aware_stops: bool = False
 
     def with_trend(self, price_drift: float) -> "PathSample":
-        return replace(self, closes=with_price_drift(self.closes, 1.0, price_drift))
+        if self.sigma is None:
+            return replace(self, closes=with_price_drift(self.closes, 1.0, price_drift))
+        shares = self.sigma**2 / np.mean(self.sigma**2, axis=-1, keepdims=True)
+        return replace(self, closes=with_price_drift(self.closes, 1.0, price_drift * shares))
 
     def with_volatility(self, factor: float) -> "PathSample":
         sigma = None if self.sigma is None else self.sigma * factor

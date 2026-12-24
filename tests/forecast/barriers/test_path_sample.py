@@ -12,7 +12,7 @@ from mtdata.forecast.barrier_calibration import BarHistory
 from mtdata.forecast.barrier_model import learn
 from mtdata.forecast.barrier_paths import PathSample
 
-from ._helpers import SIMULATORS, walk
+from ._helpers import SIMULATORS, by_the_clock, walk
 
 METHODS = ("mc_gbm", "hmm_mc", "garch", "bootstrap", "heston", "jump_diffusion")
 
@@ -67,6 +67,18 @@ def test_costs_and_mirrored_paths_treat_both_directions_alike():
     free = _trade(closes, 100.5, 99.5)
     assert long.ev[0] == pytest.approx(free.ev[0] - 0.0005)
     assert long.prob_tp[0] == free.prob_tp[0]
+
+
+@pytest.mark.parametrize("params", [{"drift_mode": "zero"}, {"mu": 5.0}])
+def test_paths_of_the_exact_method_know_the_hours_as_well(params):
+    """Waiting orders and stops that fill at closes simulate it. Their closes moved alike in calm and busy hours,
+    which misstated the odds by up to six points, and by 16 with a trend of the user."""
+    history = BarHistory.from_frame(by_the_clock(5), "BTCUSD", "H1")
+    trade = {"tp": [100.4, 100.8], "sl": [99.6, 99.4], "anchor": 100.0, "entry": 100.0}
+    exact, model = (learn("mc_gbm_bb", params, history, 8, n_sims=20_000, gap_aware_stops=gaps) for gaps in (False, True))
+    for paths in (model, model.with_trend(model.price_drift)):
+        for name in ("tp_by_bar", "sl_by_bar"):
+            np.testing.assert_allclose(getattr(paths.score(**trade), name), getattr(exact.score(**trade), name), atol=0.015)
 
 
 def test_each_level_is_looked_up_once():

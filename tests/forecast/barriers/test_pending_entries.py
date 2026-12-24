@@ -7,7 +7,7 @@ from mtdata.forecast.barrier_entries import BarrierEntry, pending_paths
 from mtdata.forecast.barriers_optimization import forecast_barrier_optimize
 from mtdata.forecast.barriers_probabilities import forecast_barrier_hit_probabilities
 
-from ._helpers import RESEARCH, bars, walk
+from ._helpers import RESEARCH, bars, by_the_clock, walk
 
 NO_FILL = {"type": "sell_limit", "price": 200, "expiry_bars": 3}
 
@@ -43,6 +43,16 @@ def test_odds_only_count_orders_that_fill(market, tool):
     assert result["calculation"] == "simulated"
     if "best" in result:
         assert result["ev_per_order"] == pytest.approx(result["prob_fill"] * odds["ev"])
+
+
+def test_an_order_rarely_fills_while_the_market_is_calm(market):
+    """The calm hours before noon looked as busy as the average of the wait and the trade."""
+    order = {"type": "sell_limit", "price": 100.3, "expiry_bars": 5}
+    fills = []
+    for last_hour in (6, 12):  # the wait ends before noon, or takes place after it
+        market(by_the_clock(last_hour))
+        fills.append(_pair(direction="short", entry=order, horizon=12, **RESEARCH)["prob_fill"])
+    assert fills[0] < 0.05 and fills[1] > 0.5
 
 
 def test_an_assumed_price_replaces_the_market_and_brings_its_own_spread(market):

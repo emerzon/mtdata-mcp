@@ -27,6 +27,13 @@ def walk(count=600, *, seed=3, sigma=0.002, growth=0.0, last=100.0, **shape):
     return bars(closes / closes[-1] * last, **shape)
 
 
+def by_the_clock(last_hour, *, days=60, calm=0.0005, busy=0.004):
+    """Hourly bars that are calm until noon and busy after it. The last one opens at ``last_hour`` and closes at 100."""
+    hours = np.arange(24 * days + last_hour + 1) % 24
+    returns = np.random.default_rng(2).normal(0, np.where(hours >= 12, busy, calm))
+    return bars(100 * np.exp(np.cumsum(returns) - returns.sum()))
+
+
 def climb(count=500, *, step=0.002, **shape):
     """Bars that rise by the same rate every time."""
     return bars(np.exp(np.arange(count) * step), **shape)

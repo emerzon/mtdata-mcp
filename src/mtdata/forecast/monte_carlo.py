@@ -145,28 +145,27 @@ def path_groups(count: int) -> int:
     return max(1, min(10, count // 100))
 
 
-def _growth_correction(price_paths: np.ndarray, start: float, price_drift: float) -> np.ndarray:
-    """Log factor per bar that makes the average price grow by ``price_drift`` per bar.
+def _growth_correction(price_paths: np.ndarray, start: float, price_drift: Union[float, np.ndarray]) -> np.ndarray:
+    """Log factor per bar that makes the average price grow by ``price_drift``, one number or one for each bar.
 
     Applying it is known as empirical martingale simulation (Duan and Simonato, 1998).
     Paths keep their volatility and tails, but lose any trend that the simulator, or a
     limited number of draws, created by itself. Every group of paths is corrected alone,
     so that the scatter between the groups shows how exact a result really is.
     """
-    bars = np.arange(1, price_paths.shape[1] + 1)
+    growth = np.cumsum(price_drift * np.ones(price_paths.shape[1]), axis=-1)
     groups = np.array_split(price_paths, path_groups(len(price_paths)))
-    return np.vstack([
-        np.broadcast_to(price_drift * bars - np.log(group.mean(axis=0) / start), group.shape) for group in groups
-    ])
+    averages = np.vstack([np.broadcast_to(group.mean(axis=0), group.shape) for group in groups])
+    return growth - np.log(averages / start)
 
 
-def with_price_drift(price_paths: np.ndarray, start: float, price_drift: float) -> np.ndarray:
+def with_price_drift(price_paths: np.ndarray, start: float, price_drift: Union[float, np.ndarray]) -> np.ndarray:
     """Rescale simulated prices so that their average grows by ``price_drift`` per bar."""
     return price_paths * np.exp(_growth_correction(price_paths, start, price_drift))
 
 
 def _simulated_paths(
-    last_price: float, return_paths: np.ndarray, price_drift: Optional[float],
+    last_price: float, return_paths: np.ndarray, price_drift: Union[float, np.ndarray, None],
 ) -> Dict[str, np.ndarray]:
     """Turn log returns into the paths a simulator reports, with a given trend if any."""
     price_paths = float(last_price) * np.exp(np.cumsum(return_paths, axis=1))
@@ -543,18 +542,19 @@ def simulate_gbm_mc(
     n_sims: int = 500,
     seed: Optional[int] = 42,
     mu: Optional[float] = None,
-    sigma: Optional[float] = None,
-    price_drift: Optional[float] = None,
+    sigma: Union[float, np.ndarray, None] = None,
+    price_drift: Union[float, np.ndarray, None] = None,
 ) -> Dict[str, np.ndarray]:
     """Calibrate GBM from historical log-returns and simulate forward paths.
 
     Returns dict with keys 'price_paths', 'return_paths', 'mu', and 'sigma'.
     ``price_drift`` sets the growth of the average price per bar exactly, which removes
-    the sampling noise that otherwise shifts every path-based profit estimate.
+    the sampling noise that otherwise shifts every path-based profit estimate. It and
+    ``sigma`` may hold one value for each coming bar.
     """
     _, rets, last_price = _prepare_simulation_history(prices, "gbm")
     mu = float(np.mean(rets)) if mu is None else float(mu)
-    sigma = float(np.std(rets, ddof=1) + 1e-12) if sigma is None else float(sigma)
+    sigma = float(np.std(rets, ddof=1) + 1e-12) if sigma is None else sigma
     returns = np.random.RandomState(seed).normal(mu, sigma, (int(n_sims), int(horizon)))
     return {**_simulated_paths(last_price, returns, price_drift), 'mu': mu, 'sigma': sigma}
 
