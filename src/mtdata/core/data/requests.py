@@ -377,8 +377,8 @@ class _DetailNormalizedRequest(BaseModel):
 
     @field_validator("limit", mode="before", check_fields=False)
     @classmethod
-    def _validate_limit(cls, value: Any) -> int:
-        return exact_integer(value)
+    def _validate_limit(cls, value: Any) -> Optional[int]:
+        return None if value is None else exact_integer(value)
 
     @field_validator("detail", mode="before", check_fields=False)
     @classmethod
@@ -390,8 +390,8 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
     detail: DetailLiteral = "compact"
-    limit: int = Field(
-        DATA_FETCH_CANDLES_DEFAULT_LIMIT,
+    limit: Optional[int] = Field(
+        None,
         ge=1,
         le=DATA_FETCH_CANDLES_MAX_LIMIT,
         description=(

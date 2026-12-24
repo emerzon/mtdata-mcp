@@ -401,25 +401,22 @@ def get_history_response(  # noqa: C901
         except ValueError as exc:
             raise http_error(exc, code="denoise_params_invalid", operation="get_history") from exc
 
-    request_values: Dict[str, Any] = {
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "start": start,
-        "end": end,
-        "cursor": cursor,
-        "ohlcv": ohlcv,
-        "include_spread": include_spread,
-        "indicators": indicators,
-        "denoise": denoise_spec,
-        "include_incomplete": include_incomplete,
-        "allow_stale": allow_stale,
-        "timestamp_format": timestamp_format,
-        "detail": detail,
-    }
-    # The answer tells whether the limit is the caller's own or the default of the tool.
-    if limit is not None:
-        request_values["limit"] = limit
-    request = DataFetchCandlesRequest(**request_values)
+    request = DataFetchCandlesRequest(
+        symbol=symbol,
+        timeframe=timeframe,
+        limit=limit,
+        start=start,
+        end=end,
+        cursor=cursor,
+        ohlcv=ohlcv,
+        include_spread=include_spread,
+        indicators=indicators,
+        denoise=denoise_spec,
+        include_incomplete=include_incomplete,
+        allow_stale=allow_stale,
+        timestamp_format=timestamp_format,
+        detail=detail,
+    )
     result = require_success(
         run_data_fetch_candles(
             request,

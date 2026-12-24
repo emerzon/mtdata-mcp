@@ -382,7 +382,6 @@ def test_run_data_fetch_candles_uses_compact_plain_default_limit():
     )
 
     assert result["success"] is True
-    assert request.limit == 20
     assert captured["kwargs"]["limit"] == 20
 
 
@@ -2900,7 +2899,6 @@ def test_data_fetch_candles_request_defaults_to_compact_detail():
     request = DataFetchCandlesRequest(symbol="EURUSD")
 
     assert request.detail == "compact"
-    assert request.limit == 20
 
 
 def test_data_fetch_candles_wrapper_respects_detail_contract(monkeypatch):
@@ -2911,7 +2909,7 @@ def test_data_fetch_candles_wrapper_respects_detail_contract(monkeypatch):
             "success": True,
             "symbol": request.symbol,
             "data": [],
-            "meta": {"diagnostics": {"query": {"requested_bars": request.limit}}},
+            "meta": {"diagnostics": {"query": {"requested_bars": 20}}},
         },
     )
 

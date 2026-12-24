@@ -2,6 +2,8 @@
 
 import pytest
 
+from mtdata.bootstrap.tools import bootstrap_tools
+from mtdata.core._mcp_instance import mcp
 from mtdata.core.data import data_fetch_ticks
 
 from ._market import times
@@ -31,6 +33,18 @@ def test_a_period_ends_with_the_last_day_that_it_names(market, start, end, first
     market.load("EURUSD", "H1", 51)
     answer = market.ask(start=start, end=end, limit=2000)
     assert (times(answer)[0], times(answer)[-1]) == (first, last)
+
+
+def test_a_form_that_sends_the_defaults_of_the_schema_gets_the_whole_period(market):
+    """The Tools page fills its form with them. The schema said 20, which is right only without a start."""
+    bootstrap_tools()
+    fields = mcp._tool_manager.get_tool("data_fetch_candles").parameters["properties"]
+    defaults = {name: field["default"] for name, field in fields.items() if "default" in field and name != "json"}
+    market = market()
+    market.load("EURUSD", "H1", 10)
+
+    assert len(market.ask(**defaults, start="yesterday", end="yesterday")["data"]) == 24
+    assert len(market.ask(**defaults)["data"]) == 20
 
 
 @pytest.mark.parametrize("timeframe", ["H1", "D1"])

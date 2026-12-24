@@ -69,6 +69,7 @@ from ...utils.utils import (
 )
 from ..mt5_gateway import mt5_connection_error
 from .requests import (
+    DATA_FETCH_CANDLES_DEFAULT_LIMIT,
     DATA_FETCH_CANDLES_PERIOD_LIMIT,
     DATA_FETCH_TICKS_DEFAULT_LIMIT,
     DataFetchCandlesRequest,
@@ -881,8 +882,10 @@ def _normalize_candle_query_error(  # noqa: C901
 
 
 def _effective_candle_limit(request: DataFetchCandlesRequest) -> int:
-    if "limit" in request.model_fields_set or not request.start:
+    if request.limit is not None:
         return request.limit
+    if not request.start:
+        return DATA_FETCH_CANDLES_DEFAULT_LIMIT
     # A sketch of a period shows all of it.
     return DATA_FETCH_CANDLES_PERIOD_LIMIT if request.simplify is None else MAX_HISTORY_BARS
 
@@ -1056,7 +1059,7 @@ def _attach_candle_page(
     from_start = _selects_from_start(request)
     query_applied = result.setdefault("query_applied", {})
     query_applied["selection"] = "first_n" if from_start else "last_n"
-    query_applied["limit_source"] = "user" if "limit" in request.model_fields_set else "default"
+    query_applied["limit_source"] = "default" if request.limit is None else "user"
 
     more = bool(query.get("more_bars"))
     if more and from_start:
