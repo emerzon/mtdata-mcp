@@ -94,7 +94,7 @@ def test_a_date_lasts_until_its_end_in_every_spelling(broker, monkeypatch, expir
     assert "requested_expiration" not in answer
 
 
-@pytest.mark.parametrize("expiration", ["2020-01-01", "gibberish", "-5", "nan", 0])
+@pytest.mark.parametrize("expiration", ["2020-01-01", "gibberish", "-5", "nan", 0, "now"])
 def test_an_expiration_that_makes_no_sense_never_becomes_an_order_without_one(broker, expiration):
     for answer in (preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)):
         assert answer["error_code"] == "invalid_pending_expiration"

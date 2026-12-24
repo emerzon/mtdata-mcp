@@ -359,7 +359,8 @@ def _parse_moment(text: str) -> tuple[Optional[datetime], bool]:
     found = DateDataParser(settings={
         "PREFER_DATES_FROM": "future", "RELATIVE_BASE": now, "RETURN_TIME_AS_PERIOD": True,
     }).get_date_data(text)
-    return found.date_obj, found.period == "time" or bool(_CLOCK_UNIT.search(text))
+    # "now" is no day, although dateparser calls it one.
+    return found.date_obj, found.period == "time" or found.date_obj == now or bool(_CLOCK_UNIT.search(text))
 
 
 def _normalize_pending_expiration(expiration: Optional[ExpirationValue]) -> Tuple[Optional[int], bool]:
