@@ -202,7 +202,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
     if "cursor" in params:
         params["cursor"]["description"] = (
             "Opaque continuation cursor from pagination.next_cursor; reuse it "
-            "with the same symbol, timeframe, start, and end."
+            "with the same symbol, timeframe, start, and end. It needs start or end."
         )
     if "indicators" in params:
         indicator_options = [
@@ -216,7 +216,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
     _set_simplify_param(params, required_params)
     _append_schema_rules(
         schema,
-        {"dependentRequired": {"cursor": ["start"]}},
+        {"if": {"required": ["cursor"]}, "then": _require_any("start", "end")},
         {
             "not": {
                 "allOf": [
@@ -332,6 +332,7 @@ def _patch_trade_stress_test_schema(schema: Dict[str, Any]) -> None:
     additional["exclusiveMinimum"] = -100
     shocks["minProperties"] = 1
     shocks["propertyNames"] = {"pattern": _NONBLANK_PATTERN}
+    _append_schema_rules(schema, _at_most_one("shocks", "shock_pct"), _require_any("shocks", "shock_pct"))
 
 
 def _patch_forecast_barrier_prob_schema(schema: Dict[str, Any]) -> None:
@@ -1166,6 +1167,7 @@ def _patch_relative_strength_schema(schema: Dict[str, Any]) -> None:
             "if": _explicit_value("universe", "all"),
             "then": _require_any("symbols", "group"),
         },
+        {"dependentRequired": {"as_of": ["symbols"]}},
     )
 
 

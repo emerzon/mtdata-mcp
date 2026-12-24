@@ -253,6 +253,12 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "cursor": "x"},
     ),
     (
+        "candles-cursor-end",
+        "data_fetch_candles",
+        {"symbol": "EURUSD", "end": "2026-01-01", "cursor": "x"},
+        {"symbol": "EURUSD", "cursor": "x"},
+    ),
+    (
         "candles-end-only-selection",
         "data_fetch_candles",
         {"symbol": "EURUSD", "end": "2026-01-01", "selection": "last_n"},

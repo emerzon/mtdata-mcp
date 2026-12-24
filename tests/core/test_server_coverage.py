@@ -1062,30 +1062,25 @@ class TestRecordingToolDecorator:
             tools._ORIG_TOOL_DECORATOR = original
 
 
+def _offered_tools():
+    """What an MCP client gets when it asks for the tools."""
+    from mtdata.bootstrap.tools import bootstrap_tools
+    from tests.core.mcp_server._client import session
+
+    async def _list():
+        async with session() as client:
+            return {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    bootstrap_tools()
+    return asyncio.run(_list())
+
+
 class TestMcpToolSchemas:
 
     def test_all_list_tools_schemas_use_public_output_contract(self):
-        from mcp import ClientSession
-        from mcp.client.stdio import StdioServerParameters, stdio_client
-
         from mtdata.core import schema_attach
 
-        async def _run() -> dict[str, dict]:
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-c", "from mtdata.core.server import main_stdio; main_stdio()"],
-            )
-            async with stdio_client(server) as streams:
-                async with ClientSession(*streams) as session:
-                    await session.initialize()
-                    tools = await session.list_tools()
-                    items = getattr(tools, "tools", tools)
-                    return {
-                        str(getattr(tool, "name", "")): getattr(tool, "inputSchema", {}) or {}
-                        for tool in items
-                    }
-
-        schemas = asyncio.run(_run())
+        schemas = {name: tool.inputSchema for name, tool in _offered_tools().items()}
 
         assert schemas
         for name, schema in schemas.items():
@@ -1095,23 +1090,7 @@ class TestMcpToolSchemas:
             schema_attach._validate_local_def_refs(schema)
 
     def test_wait_event_list_tools_schema_omits_legacy_varargs(self):
-        from mcp import ClientSession
-        from mcp.client.stdio import StdioServerParameters, stdio_client
-
-        async def _run() -> dict:
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-c", "from mtdata.core.server import main_stdio; main_stdio()"],
-            )
-            async with stdio_client(server) as streams:
-                async with ClientSession(*streams) as session:
-                    await session.initialize()
-                    tools = await session.list_tools()
-                    items = getattr(tools, "tools", tools)
-                    tool = next(t for t in items if getattr(t, "name", None) == "wait_event")
-                    return getattr(tool, "inputSchema", {}) or {}
-
-        schema = asyncio.run(_run())
+        schema = _offered_tools()["wait_event"].inputSchema
         props = schema.get("properties") or {}
         watch_for = props["watch_for"]
         end_on = props["end_on"]
@@ -1178,29 +1157,7 @@ class TestMcpToolSchemas:
         }
 
     def test_prioritized_tools_list_tools_schemas_are_compact_and_aligned(self):
-        from mcp import ClientSession
-        from mcp.client.stdio import StdioServerParameters, stdio_client
-
-        async def _run() -> dict[str, tuple[str, dict]]:
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-c", "from mtdata.core.server import main_stdio; main_stdio()"],
-            )
-            async with stdio_client(server) as streams:
-                async with ClientSession(*streams) as session:
-                    await session.initialize()
-                    tools = await session.list_tools()
-                    items = getattr(tools, "tools", tools)
-                    selected = {}
-                    for name in ("forecast_generate", "data_fetch_candles", "patterns_detect", "trade_place"):
-                        tool = next(t for t in items if getattr(t, "name", None) == name)
-                        selected[name] = (
-                            getattr(tool, "description", "") or "",
-                            getattr(tool, "inputSchema", {}) or {},
-                        )
-                    return selected
-
-        selected = asyncio.run(_run())
+        selected = {name: (tool.description, tool.inputSchema) for name, tool in _offered_tools().items()}
 
         forecast_desc, forecast_schema = selected["forecast_generate"]
         assert "\n" not in forecast_desc
@@ -1230,23 +1187,7 @@ class TestMcpToolSchemas:
         }
 
     def test_regime_detect_list_tools_schema_preserves_direct_annotations(self):
-        from mcp import ClientSession
-        from mcp.client.stdio import StdioServerParameters, stdio_client
-
-        async def _run() -> dict:
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-c", "from mtdata.core.server import main_stdio; main_stdio()"],
-            )
-            async with stdio_client(server) as streams:
-                async with ClientSession(*streams) as session:
-                    await session.initialize()
-                    tools = await session.list_tools()
-                    items = getattr(tools, "tools", tools)
-                    tool = next(t for t in items if getattr(t, "name", None) == "regime_detect")
-                    return getattr(tool, "inputSchema", {}) or {}
-
-        schema = asyncio.run(_run())
+        schema = _offered_tools()["regime_detect"].inputSchema
         props = schema.get("properties") or {}
 
         assert props["timeframe"]["type"] == "string"
