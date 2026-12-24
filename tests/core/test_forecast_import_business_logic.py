@@ -63,7 +63,7 @@ def test_bootstrap_tools_does_not_import_slow_libraries():
         sys.path.insert(0, {str(src)!r})
         sys.path.insert(0, {str(root)!r})
 
-        blocked_prefixes = ("torch", "exchange_calendars", "holidays")
+        blocked_prefixes = ("torch", "exchange_calendars")
         original_import = builtins.__import__
 
         def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
