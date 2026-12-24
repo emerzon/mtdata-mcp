@@ -65,6 +65,7 @@ def test_start_and_max_age_both_count(feed):
         ({"start": "2026-12-14T05:00Z", "end": "2026-12-19T04:59Z"}, [14, 18]),
         ({"start": "2026-12-14T05:00Z"}, [14, 18]),
         ({"end": "2026-12-15T04:59Z"}, [14]),
+        ({"end": "2026-11-28T04:59Z"}, [-7]),
         ({"start": "2026-11-23T05:00Z", "end": "2026-11-24T04:59Z"}, [-7]),
     ],
 )
@@ -149,6 +150,7 @@ def test_the_answer_says_which_time_the_providers_do_not_know(feed):
     partly = feed.news(start="2026-11-20")
     assert partly["recency"]["headlines_since"] == {"finviz": "2026-12-02T10:00:00Z", "mt5": "2026-11-29T15:00:00Z"}
     assert "headlines_since" not in feed.news(max_age="4h")["recency"]
+    assert "headlines_since" not in feed.news(detail="full")
     nothing = feed.news(start="2026-11-20", end="2026-11-25")
     assert (nothing["status"], nothing["empty_reason"]) == ("no_results", "not_covered")
     assert nothing["hint"] == "No provider has headlines from that time. The oldest are of 2026-11-29."

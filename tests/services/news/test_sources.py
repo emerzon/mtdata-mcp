@@ -215,6 +215,13 @@ def test_the_answer_says_which_part_is_missing(feed):
     }  # fmt: skip
 
 
+def test_different_failures_of_a_provider_are_summed_up_with_all_codes(feed):
+    feed.general, feed.calendar = CHANGED_PAGE, RATE_LIMIT
+    failure = feed.news()["provider_failures"]["finviz"]
+    assert failure["error_codes"] == ["finviz_parse_error", "finviz_rate_limited"]
+    assert (failure["error_code"], failure["retryable"]) == ("finviz_parse_error", True)
+
+
 def test_a_company_page_without_headlines_is_no_failure(feed):
     feed.companies["AAPL"] = {"success": False, "error": "Finviz lists no news.", "error_code": "finviz_no_data"}
     answer = feed.news("AAPL.NAS")

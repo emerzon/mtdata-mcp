@@ -64,6 +64,7 @@ def test_its_headlines_join_the_others(feed, cnbc):
         ("December 1, 2026", "publication_date", "2026-12-01"),
         ("Tue, Dec 1st 2026", "publication_date", "2026-12-01"),
         ("2 days ago", "publication_date", "2026-11-30"),
+        ("Dec 30", "publication_date", "2025-12-30"),
     ],
 )
 def test_its_times_are_understood_and_none_is_made_up(feed, cnbc, text, field, value):
