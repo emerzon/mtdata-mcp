@@ -261,9 +261,7 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
                 raise too_many_bars("The period from the first to the last test point has")
         else:
             count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or horizon) + horizon
-            bars, first = history_with_warmup(
-                fetch, count, training, timeframe=setup.timeframe, start=setup.start, end=setup.end,
-            )
+            bars, first = history_with_warmup(fetch, count, training, start=setup.start, end=setup.end)
     except (NoHistory, RuntimeError) as exc:
         raise BacktestRefused({"error": str(exc), "error_code": "history_unavailable"}) from exc
 

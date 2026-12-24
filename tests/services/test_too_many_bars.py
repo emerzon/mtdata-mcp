@@ -69,8 +69,9 @@ def test_tools_say_that_a_request_is_too_large(terminal, request_):
 
 
 def test_analyses_of_a_long_period_are_refused(terminal):
-    with pytest.raises(ValueError, match="mtdata loads at most"):
+    with pytest.raises(RuntimeError, match="The period has more than 100,000 bars. mtdata loads at most"):
         data_service.fetch_history_frame("BTCUSD", "M1", 500, start="2024-01-01", end="2026-12-01")
+    assert max(terminal.asked) <= MAX_HISTORY_BARS + 2
 
 
 def test_the_largest_allowed_page_still_works(terminal):

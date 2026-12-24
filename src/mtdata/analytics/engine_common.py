@@ -288,5 +288,5 @@ def _rates_with_warmup(
 ) -> Tuple[pd.DataFrame, int]:
     """Load bars to evaluate and up to ``warmup`` bars before them."""
     return history_with_warmup(
-        partial(_rates, gateway, symbol, timeframe), count, warmup, timeframe=timeframe, start=start, end=end,
+        partial(_rates, gateway, symbol, timeframe), count, warmup, start=start, end=end,
     )

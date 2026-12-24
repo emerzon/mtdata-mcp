@@ -978,8 +978,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "mixed validation sets."
     ),
     ("labels_triple_barrier", "start"): (
-        "Optional UTC start of the labeled history window. Combine with end; "
-        "cannot be used with as_of."
+        "Label all bars since this time, up to end or the latest closed bar. "
+        "Cannot be used with as_of."
     ),
     ("labels_triple_barrier", "end"): (
         "Optional UTC cutoff. Combined with start, this is the analysis window "

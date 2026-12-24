@@ -410,10 +410,8 @@ def _fetch_mt5_rates_guarded(
     if cached is not None and cached[0] >= count:
         return cached[1][-count:], None
     try:
-        # With a start alone, the loader would return the first bars after it.
         rates = fetch_history_frame(
-            symbol, str(timeframe), count, as_of, start=start, end=end or ("now" if start else None),
-            include_incomplete=False,
+            symbol, str(timeframe), count, as_of, start=start, end=end, include_incomplete=False,
         )
     except (RuntimeError, ValueError) as exc:
         return None, str(exc)

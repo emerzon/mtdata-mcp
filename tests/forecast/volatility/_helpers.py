@@ -68,17 +68,16 @@ class PriceHistory:
         self.frame.loc[:, "open":] = self.frame.loc[:, "open":].mul(np.exp(np.cumsum(jumps)), axis=0)
 
     def fetch(self, symbol, timeframe, need, as_of=None, *, start=None, end=None, include_incomplete=False):
-        """Stand in for the history loader. With a start alone it returns the first bars after it."""
+        """Stand in for the history loader: the newest bars, or with a start all bars of the period."""
         self.calls.append({"timeframe": timeframe, "need": need, "as_of": as_of, "start": start, "end": end})
         bars = self.bars(timeframe)
         cutoff = as_of or end
-        if cutoff and cutoff != "now":
+        if cutoff:
             closed = _parse_end_datetime(cutoff).replace(tzinfo=timezone.utc).timestamp()
             bars = bars[bars["time"] + TIMEFRAME_SECONDS[timeframe] <= closed]
         if start:
             bars = bars[bars["time"] >= _parse_start_datetime(start).replace(tzinfo=timezone.utc).timestamp()]
-        bars = bars.iloc[:need] if start and not end else bars.iloc[-need:]
-        bars = bars.reset_index(drop=True)
+        bars = (bars if start else bars.iloc[-need:]).reset_index(drop=True)
         bars.attrs["warnings"] = self.warnings
         return bars
 

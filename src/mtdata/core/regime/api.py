@@ -306,8 +306,8 @@ def regime_detect(  # noqa: C901
       For rule_based, an explicit fetch_limit also becomes params.window_bars when
       that parameter and lookback are omitted; at least 20 bars are required.
       Other methods require at least 10 bars.
-    - start/end: Optional UTC-compatible analysis window. If provided, an explicit
-      `fetch_limit` or `lookback` caps bars analyzed after the window is fetched.
+    - start/end: Optional UTC-compatible analysis window. Without an end, it runs to the
+      latest closed bar. An explicit `fetch_limit` or `lookback` takes its last bars.
     - method: Default is 'rule_based' (fast trend/ranging/transition classification).
       Other options: 'bocpd' (Bayesian online change-point; Gaussian), 'pelt' (offline penalized change-point segmentation), 'hmm' (Gaussian hidden Markov model), 'gmm' (i.i.d. Gaussian mixture),
       'ms_ar' (Markov-switching AR), 'clustering' (rolling-feature clustering via tsfresh + KMeans/Spectral),
@@ -775,7 +775,7 @@ def regime_detect(  # noqa: C901
             if not df["time"].is_unique or not df["time"].is_monotonic_increasing:
                 df = df.drop_duplicates("time", keep="last").sort_values("time", ignore_index=True)
                 global_warnings.append("Ordered regime history by timestamp using each candle's last revision.")
-        if not start and not end and len(df):
+        if not end and len(df):
             freshness_meta = completed_bar_freshness_fields(
                 symbol,
                 timeframe,

@@ -421,7 +421,7 @@ def load_market(
     start: Optional[str] = None, end: Optional[str] = None, entry: Optional[Dict[str, Any]] = None,
     use_quote: bool = True,
 ) -> Market:
-    """Load closed bars, and a quote unless the trade is assumed or starts in the past.
+    """Load closed bars, and a quote unless the trade is assumed or starts in the past. A start alone ends now.
 
     A long trade is bought at the ask and closed at the bid, a short trade the other way round.
     """
@@ -430,7 +430,7 @@ def load_market(
     if len(frame) < 10:
         raise MissingPrices("Insufficient history for simulation")
     long = direction == "long"
-    live = use_quote and not (as_of or start or end or entry)
+    live = use_quote and not (as_of or end or entry)
     quote = _live_reference_time_context(symbol) if live else {}
     price = quote.get("reference_ask" if long else "reference_bid")
     closes = frame["close"].astype(float)

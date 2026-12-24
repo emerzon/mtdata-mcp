@@ -1802,28 +1802,9 @@ class NoHistory(ValueError):
 def too_many_bars(what: str) -> RuntimeError:
     """Refuse a request for more bars than it may load."""
     return RuntimeError(
-        f"{what} more than {MAX_HISTORY_BARS:,} bars, the most that one request may load. "
-        "Use a shorter period or a longer timeframe."
+        f"{what} more than {MAX_HISTORY_BARS:,} bars. mtdata loads at most that many for one request, because the "
+        "terminal answers no program while it downloads old ones. Use a shorter period or a longer timeframe."
     )
-
-
-def _bars_between(
-    fetch: Callable[..., pd.DataFrame], timeframe: str, start: str, end: str
-) -> pd.DataFrame:
-    first, _ = _parse_fetch_datetime_arg(start, timeframe=timeframe, end_bound=False)
-    last, _ = _parse_fetch_datetime_arg(end, timeframe=timeframe, end_bound=True)
-    if first is None or last is None:
-        return fetch(1, start=start, end=end)  # says what is wrong with the date
-    if (last - first).total_seconds() <= MAX_HISTORY_BARS * TIMEFRAME_SECONDS[timeframe]:
-        return fetch(1, start=start, end=end)
-    # Markets close at night or on weekends, so the bars may still be few enough.
-    newest = fetch(MAX_HISTORY_BARS, end=end)
-    inside = newest["time"] >= first.timestamp() if len(newest) else pd.Series(dtype=bool)
-    if len(newest) >= MAX_HISTORY_BARS and inside.all():
-        raise too_many_bars("The period has")
-    frame = newest[inside].reset_index(drop=True)
-    frame.attrs = dict(newest.attrs)
-    return frame
 
 
 def history_with_warmup(
@@ -1831,22 +1812,20 @@ def history_with_warmup(
     count: int,
     warmup: int,
     *,
-    timeframe: str,
     start: Optional[str] = None,
     end: Optional[str] = None,
 ) -> Tuple[pd.DataFrame, int]:
     """Load bars to evaluate and up to ``warmup`` bars before them.
 
     ``fetch(count, start=..., end=...)`` loads closed bars. Returns the frame and
-    the position of the first bar to evaluate. A start without an end runs to the
-    latest complete bar and ignores ``count``.
+    the position of the first bar to evaluate. A period with a start ignores ``count``.
     """
     if not start:
         if count + warmup > MAX_HISTORY_BARS:
             raise too_many_bars("The test needs")
         frame = fetch(count + warmup, end=end)
         return frame, max(0, len(frame) - count)
-    frame = _bars_between(fetch, timeframe, start, end or "now")
+    frame = fetch(1, start=start, end=end)
     if frame.empty:
         return frame, 0
     first = float(frame["time"].iloc[0])
@@ -1877,8 +1856,9 @@ def fetch_history_frame(  # noqa: C901
 ) -> pd.DataFrame:
     """Return analysis-ready MT5 candles with native UTC epoch timestamps.
 
-    ``range_selection="last_n"`` loads and returns only the newest ``count`` bars
-    of the window that starts at ``start``.
+    Without ``start``, these are the newest ``count`` bars before ``end`` or ``as_of``. With it, they are all bars of
+    the period, whatever ``count`` is. A period without an end runs to the newest bar.
+    ``range_selection="last_n"`` loads and returns only the newest ``count`` bars of the period.
 
     History-quality diagnostics and any cleanup warnings are attached to the
     returned frame's ``attrs`` without changing the DataFrame return contract.
@@ -1907,7 +1887,7 @@ def fetch_history_frame(  # noqa: C901
         if gateway is None
         else resolve_broker_symbol_name(symbol, gateway=gateway)
     )
-    resolved_end = as_of or end
+    resolved_end = as_of or end or ("now" if start else None)
     parsed_start = parsed_end = None
     for value, end_bound in ((start, False), (resolved_end, True)):
         if not value:
@@ -1923,15 +1903,12 @@ def fetch_history_frame(  # noqa: C901
         else:
             parsed_start = parsed
             start = parsed.isoformat().replace("+00:00", "Z")
-    fetch_count = requested_count
-    newest_only = range_selection == "last_n"
-    if parsed_start is not None and parsed_end is not None and not newest_only:
-        span_seconds = max(0.0, (parsed_end - parsed_start).total_seconds())
-        seconds_per_bar = int(TIMEFRAME_SECONDS[timeframe])
-        fetch_count = max(
-            requested_count,
-            int(math.ceil(span_seconds / max(1, seconds_per_bar))) + 2,
-        )
+    newest_only = parsed_start is None or range_selection == "last_n"
+    fetch_count = requested_count if newest_only else MAX_HISTORY_BARS
+    if not newest_only:
+        # Markets close at night and on weekends, so a long period may still have few enough bars. Count from its end.
+        bars_at_most = (parsed_end - parsed_start).total_seconds() / TIMEFRAME_SECONDS[timeframe]
+        range_selection = "last_n" if bars_at_most > MAX_HISTORY_BARS else None
 
     info_before = (
         get_symbol_info_cached(resolved_symbol)
@@ -1966,6 +1943,8 @@ def fetch_history_frame(  # noqa: C901
             resolved_end,
             **fetch_kwargs,
         )
+    if not newest_only and diagnostics.get("range_fetch", {}).get("provider_bounded"):
+        raise too_many_bars("The period has")
     if rates_error:
         if isinstance(rates_error, dict):
             raise RuntimeError(str(rates_error.get("error") or "data_shape_invalid"))
@@ -2007,9 +1986,7 @@ def fetch_history_frame(  # noqa: C901
     if not include_incomplete and not resolved_end:
         df, _trimmed = _drop_incomplete_tail_df(df, timeframe)
 
-    if start and not resolved_end and not newest_only and len(df) > requested_count:
-        df = df.iloc[:requested_count]
-    elif (newest_only or not start) and len(df) > requested_count:
+    if newest_only and len(df) > requested_count:
         df = df.iloc[-requested_count:]
     df = df.reset_index(drop=True)
 
@@ -2018,8 +1995,6 @@ def fetch_history_frame(  # noqa: C901
     if df.attrs.get("invalid_candle_epochs") and len(df):
         lower = float(df["time"].iloc[0])
         upper = min(parsed_end.timestamp(), broker_now_epoch()) if parsed_end else broker_now_epoch()
-        if start and not resolved_end and not newest_only and len(df) == requested_count:
-            upper = float(df["time"].iloc[-1]) if include_incomplete else bar_close_epoch(df["time"].iloc[-1], timeframe)
         df.attrs["invalid_candle_epochs"] = tuple(
             epoch for epoch in df.attrs["invalid_candle_epochs"]
             if lower < epoch <= upper and (include_incomplete or bar_close_epoch(epoch, timeframe) <= upper)

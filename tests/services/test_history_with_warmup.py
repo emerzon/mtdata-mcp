@@ -36,7 +36,7 @@ def _load(count, warmup, *, bars=BARS, requests=None, **period):
             requests.append(count)
         return fetch(count, **bounds)
 
-    frame, first = history_with_warmup(counted, count, warmup, timeframe="H1", **period)
+    frame, first = history_with_warmup(counted, count, warmup, **period)
     return ((frame["time"] - MONDAY) / HOUR).tolist(), first
 
 
@@ -68,7 +68,7 @@ def test_a_period_up_to_now_waits_for_the_newest_bars(end):
     broker = Behind(BARS)
     broker.tick = SimpleNamespace(time=MONDAY + 500 * HOUR - 60, bid=1.0, ask=1.0)
     fetch = partial(fetch_history_frame, "TEST", "H1", gateway=broker)
-    frame, _ = history_with_warmup(fetch, 1, 0, timeframe="H1", start=at(300), end=end)
+    frame, _ = history_with_warmup(fetch, 1, 0, start=at(300), end=end)
     assert ((frame["time"] - MONDAY) / HOUR).tolist() == list(range(300, 500))
 
 
@@ -112,10 +112,9 @@ def test_more_bars_than_one_test_may_load_are_refused(limit):
     requests = []
     with pytest.raises(RuntimeError, match="The test needs more than 100 bars"):
         _load(80, 30, requests=requests)
-    # A period says nothing about its number of bars before they are loaded.
+    assert requests == []
     with pytest.raises(RuntimeError, match="The period has more than 100 bars"):
-        _load(1, 30, start=at(100), end=at(400), requests=requests)
-    assert requests == [100]
+        _load(1, 30, start=at(100), end=at(400))
     assert "shorter period" in str(too_many_bars("The test needs"))
 
 
@@ -131,6 +130,6 @@ def test_notes_about_the_bars_are_kept():
     frame = BARS.iloc[:50].copy()
     frame.attrs["warnings"] = ["1 bar was removed"]
     joined, _ = history_with_warmup(
-        lambda count, start=None, end=None: frame, 10, 5, timeframe="H1", start=at(0), end=at(40),
+        lambda count, start=None, end=None: frame, 10, 5, start=at(0), end=at(40),
     )
     assert joined.attrs["warnings"] == ["1 bar was removed"]

@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 
 from ..bootstrap.settings import mt5_config
-from ..services.data_service import history_with_warmup
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
     DEFAULT_FORECAST_METHOD,
@@ -430,7 +429,7 @@ def _resolve_history_context(
     elif newest_only:
         df = load(int(need), start=start, end=end, range_selection="last_n")
     else:
-        df, _ = history_with_warmup(load, int(need), 0, timeframe=timeframe, start=start, end=end)
+        df = load(int(need), start=start, end=end)
     if len(df) < 3:
         raise ValueError("Not enough closed bars to compute forecast")
 

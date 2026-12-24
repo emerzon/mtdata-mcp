@@ -36,7 +36,6 @@ def test_history_grows_with_the_requested_window(method, params, bars):
 
 
 def test_a_start_alone_means_everything_from_then_until_now():
-    # The loader returns the first bars after a start, which used to be mistaken for the latest ones.
     history = PriceHistory(200, size=lambda times: np.where(times < times[-1] - 30 * DAY, 1e-3, 3e-3))
     result = history.forecast(start="2024-01-02")
     assert result["volatility_per_bar"] == pytest.approx(3e-3 * 12**0.5, rel=0.1)

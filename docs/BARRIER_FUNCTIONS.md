@@ -170,7 +170,7 @@ A long trade is bought at the ask and closed at the bid, a short trade the other
 - Stops are filled at their level. `gap_aware_stops=true` in `--params` of the search fills them at the first bar close beyond it instead, which is more careful if your stops often slip. What that loses without a trend is part of `ev_without_trend`.
 - `trading_costs.missing_assumptions` lists what the search does not know. Pass `0` for costs that you do not pay. `forecast_barrier_prob` knows only the spread.
 - Costs in `--params`, such as `spread_pips`, `slippage_bps` or `commission_pct`, are totals of a round trip, not per fill.
-- With `--as-of`, `--start` or `--end`, prices start at a past close without a spread. Such answers never recommend a trade.
+- With `--as-of` or `--end`, prices start at a past close without a spread. Such answers never recommend a trade. `--start` alone means "learn from the bars since then"; prices start at the present quote.
 
 ## Models
 
