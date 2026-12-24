@@ -1,5 +1,6 @@
 """What a client reads after a live order. An error status would make it send the order again."""
 
+import json
 import time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -43,8 +44,11 @@ def trade(broker, client, mt5_module, monkeypatch):
             "dry_run": False, **more,
         }
         return client.post(
-            f"/api/v1/tools/{tool}/invoke", json={"arguments": arguments, "confirm": True},
-            headers={"Authorization": "Bearer secret", **({"Idempotency-Key": key} if key else {})},
+            f"/api/v1/tools/{tool}/invoke", content=json.dumps({"arguments": arguments, "confirm": True}),
+            headers={
+                "Authorization": "Bearer secret", "Content-Type": "application/json",
+                **({"Idempotency-Key": key} if key else {}),
+            },
         )
 
     return send
@@ -83,6 +87,13 @@ def test_a_bug_after_the_send_says_that_the_order_may_be_live(broker, trade, mon
     result = response.json()["result"]
     assert (response.json()["success"], result["order_sent"], result["execution_status"]) == (False, True, "unverified")
     assert "may have been carried out" in result["error"] and "trade_get_open" in result["remediation"]
+
+
+def test_half_an_emoji_in_the_comment_hides_no_executed_order(broker, trade):
+    """Programs that cut comments to a length send such texts. The order was filled and the answer HTTP 422."""
+    response = trade(DONE, comment="rocket \ud83d")
+    assert broker.sent and response.status_code == 200, response.text
+    assert response.json()["result"]["execution_status"] == "complete"
 
 
 def test_a_refused_order_is_an_error_that_no_client_repeats_by_itself(broker, trade, monkeypatch):
