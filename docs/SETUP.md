@@ -92,7 +92,7 @@ Skip this block until candles and a forecast with the default method already wor
 
 The base package is intentionally lean. Install extras as needed:
 
-> Windows note: install Visual Studio Build Tools 2022 with the **Desktop development with C++** workload before the full install. Several optional dependencies include native extensions, and pip may need MSVC when a compatible wheel is unavailable. The manual `stock-pattern` path also requires Git on `PATH`.
+> Windows note: install Visual Studio Build Tools 2022 with the **Desktop development with C++** workload before any install, the lean one included. `hmmlearn` has no ready build for Python 3.14, so pip compiles it. The manual `stock-pattern` path also requires Git on `PATH`.
 
 - Classical forecasting / optimization:
   `pip install -e .[forecast-classical]`
