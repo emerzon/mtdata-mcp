@@ -468,11 +468,12 @@ def pivot_compute_points(
             if detail_value not in {"standard", "full"}:
                 detail_value = "compact"
             selected = method_filter or ("classic" if detail_value == "compact" else None)
+            digits = symbol_price_digits_optional(info)
             methods = [
                 {**levels, **_PIVOT_METHOD_INFO.get(levels["method"], {})}
                 for levels in compute_pivot_methods(
                     open_price=bar["open"], high_price=bar["high"], low_price=bar["low"], close_price=bar["close"],
-                    digits=symbol_price_digits_optional(info), methods=[selected] if selected else None,
+                    digits=digits, methods=[selected] if selected else None,
                 )
             ]
             opened, closed = float(bar["time"]), bar_close_epoch(float(bar["time"]), timeframe)
@@ -533,6 +534,8 @@ def pivot_compute_points(
                 if detail_value == "full":
                     payload["methods"] = methods
             payload.update(period=period, timezone=timezone_label)
+            if digits is not None:
+                payload["price_precision"] = digits
             if warnings:
                 payload["warnings"] = warnings
             return payload

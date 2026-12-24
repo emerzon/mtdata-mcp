@@ -2449,6 +2449,10 @@ def _normalize_timezone_display_meta(value: Any) -> Dict[str, Any]:
     return out
 
 
+# Their text shows all digits of a price, so it need not name how many there are.
+_LEVEL_TOOLS = frozenset({"confluence_levels", "pivot_compute_points"})
+
+
 def format_result_minimal(  # noqa: C901
     result: Any,
     verbose: bool = True,
@@ -2595,9 +2599,14 @@ def format_result_minimal(  # noqa: C901
             normalized = _move_top_level_metadata_to_tail(normalized)
         if isinstance(normalized, str):
             return normalized.strip()
+        price_precision = None
+        if resolved_tool_name in _LEVEL_TOOLS and isinstance(normalized, dict):
+            price_precision = normalized.get("price_precision")
+            normalized = {key: value for key, value in normalized.items() if key != "price_precision"}
         toon_text = _format_to_toon(
             normalized,
             simplify_numbers=precision_policy.simplify_numbers,
+            price_precision=price_precision,
         )
         return toon_text.strip()
     except Exception:

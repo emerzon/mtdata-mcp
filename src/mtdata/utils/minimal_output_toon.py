@@ -68,7 +68,7 @@ _SYMBOL_PRICE_PRECISION_FIELDS = {
     key.lower()
     for key, value in _QUOTE_DECIMALS_BY_FIELD.items()
     if int(value) == 8
-}
+} | {"classic", "fibonacci", "camarilla", "woodie", "demark"}  # columns of the pivot table
 _PROBABILITY_FIELDS = frozenset(
     {"p_value", "p_value_raw", "q_value", "adjusted_p_value"}
 )
@@ -313,7 +313,7 @@ def _stringify_cell(
     price_context: bool = False,
 ) -> str:
     local_price_context = price_context or (
-        str(key or "").lower() in {"range", "zone", "price_range"}
+        str(key or "").lower() in {"range", "zone", "price_range", "sources"}
         and str(parent_key or "").lower() in _PRICE_CONTAINER_KEYS
     )
     if _is_scalar_value(value):

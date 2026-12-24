@@ -86,7 +86,7 @@ def test_public_answer_holds_no_more_than_the_zones_need(waves):
     answer = confluence_levels("BTCUSD", json=True)
     assert set(answer) - {"timezone", "source", "meta"} == {
         "success", "symbol", "reference_price", "reference_price_source", "reference_price_as_of", "spread",
-        "price_basis", "levels", "pivot_period",
+        "price_basis", "levels", "pivot_period", "price_precision",
     }
     for zone in answer["levels"]:
         assert set(zone) == {"price", "range", "role", "distance_pct", "source_families", "record_count"}
