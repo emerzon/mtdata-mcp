@@ -28,7 +28,7 @@ from typing import (
 import anyio
 from mcp.server.fastmcp import Context
 from mcp.server.lowlevel.server import request_ctx
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field, ValidationError
 
 from mtdata.shared.error_envelope import (
@@ -1952,6 +1952,13 @@ async def _report_progress(operation: str, seconds: float) -> None:
         logger.debug("operation=%s No progress message could be sent", operation, exc_info=True)
 
 
+def tool_annotations(name: str) -> ToolAnnotations:
+    """Tell clients which tools only read, so that they need not ask before each call."""
+    if name not in MUTATING_TOOLS:
+        return ToolAnnotations(readOnlyHint=True)
+    return ToolAnnotations(readOnlyHint=False, destructiveHint=name != "forecast_train")
+
+
 def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # noqa: C901
     if _ORIG_TOOL_DECORATOR is None:
         def _noop(func):
@@ -1963,7 +1970,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
     structured_in_args = len(dargs) >= 5
     if not structured_in_args and "structured_output" not in kwargs:
         kwargs["structured_output"] = False
-    dec = _ORIG_TOOL_DECORATOR(*dargs, **kwargs)
+    register = _ORIG_TOOL_DECORATOR
 
     def _sanitize_annotations(func):
         flattened_params = _request_model_signature_fields(func)
@@ -2128,8 +2135,8 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                 exc,
             )
 
-        res = dec(_async_wrapped)
         name = getattr(func, "__name__", None)
+        res = register(*dargs, **{"annotations": tool_annotations(name), **kwargs})(_async_wrapped)
         try:
             _wrapped._mcp_async_wrapper = _async_wrapped
             _wrapped._mcp_tool_object = res

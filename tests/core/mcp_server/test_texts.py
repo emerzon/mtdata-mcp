@@ -12,6 +12,7 @@ import pytest
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import schema_evaluation, tool_texts
 from mtdata.core.schema_attach import get_public_tool_schemas
+from mtdata.shared.tool_policy import MUTATING_TOOLS
 from tests.core._terminal import Terminal, connect
 from tests.core.mcp_server._client import call, session, text_of
 
@@ -51,6 +52,15 @@ def test_descriptions_say_that_trade_tools_preview_by_default(offered):
         assert "repeat it with the same idempotency_key" in text
     assert "The call blocks until then" in offered["wait_event"].description
     assert all("\n" not in tool.description and tool.description[-1] in ".!?)" for tool in offered.values())
+
+
+def test_clients_learn_which_tools_only_read(offered):
+    """Without annotations a client has to treat market_ticker like trade_close."""
+    hints = {name: tool.annotations for name, tool in offered.items()}
+    assert hints["market_ticker"].readOnlyHint is hints["wait_event"].readOnlyHint is True
+    changing = {name for name, hint in hints.items() if not hint.readOnlyHint}
+    assert changing == MUTATING_TOOLS
+    assert {name for name in changing if not hints[name].destructiveHint} == {"forecast_train"}
 
 
 def _examples(text: str) -> Iterator[Any]:

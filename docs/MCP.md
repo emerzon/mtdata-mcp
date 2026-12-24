@@ -137,6 +137,8 @@ Stay off `trade_*` until you have read [TRADING_SAFETY.md](TRADING_SAFETY.md).
   argument `stop_loss` here.
 - A call with a name that the tool does not have, such as `sl`, is refused before
   anything runs. The answer says which name to use.
+- Each tool says in its annotations whether it only reads (`readOnlyHint`). A
+  client can use that to ask you before orders and not before quotes.
 - Tools answer with the short text that the CLI prints. A client that wants
   JSON passes `json=true` in the call; the fields are the same. Failures are
   marked with `isError`, as the protocol provides.
