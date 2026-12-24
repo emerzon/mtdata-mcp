@@ -949,23 +949,14 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
 
 _RECURSIVE_WARMUP_MULTIPLIER = 25
 _FINITE_WINDOW_WARMUP_MULTIPLIER = 3
+# Each value of these depends on the one before it, so they settle slowly. Measured on 9,000 bars of five markets with
+# periods up to four times the default: the newest value of all others is within 0.01 standard deviations of the value
+# from the whole history. Running totals such as obv depend on their first bar for good.
 _RECURSIVE_INDICATORS = frozenset(
     {
-        "adx",
-        "adxr",
-        "atr",
-        "dema",
-        "dm",
-        "ema",
-        "kama",
-        "kc",
-        "natr",
-        "qqe",
-        "rma",
-        "rsi",
-        "supertrend",
-        "t3",
-        "tema",
+        "aberration", "adx", "adxr", "atr", "dema", "dm", "dx", "efi", "ema", "ht_dcphase", "ht_sine", "inertia",
+        "kama", "kc", "kvo", "macdext", "mcgd", "minus_dm", "natr", "pgo", "plus_dm", "pvo", "qqe", "rma", "rsi",
+        "rsx", "rvi", "smi", "stc", "stochrsi", "supertrend", "t3", "tema", "thermo", "trix", "trixh", "tsi", "vidya",
     }
 )
 

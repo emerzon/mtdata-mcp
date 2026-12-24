@@ -152,6 +152,10 @@ Analyze trading activity and participation.
 
 **Note:** Volume indicators are most useful for instruments with reliable volume data (equities, futures). Forex volume is typically indicative only.
 
+`obv`, `ad`, `aobv`, `pvt`, `nvi`, `pvi`, and `wad` are running totals. They start at the first bar that mtdata
+loads, so their level depends on how many candles you ask for. Only their changes mean something: is `obv` rising
+or falling, and does it follow the price?
+
 ### Additional Categories
 
 The indicator engine (via pandas_ta) supports additional categories beyond the four above:
