@@ -127,6 +127,21 @@ def test_other_sides_can_be_chosen(market, option_type, sides, warned):
     assert any("can be exercised early" in warning for warning in result.get("warnings", [])) is warned
 
 
+@pytest.mark.parametrize("option_type", ["otm", "call", "put", "both"])
+@pytest.mark.parametrize("count", [5, 11])
+def test_as_many_contracts_are_fitted_as_wanted(market, option_type, count):
+    # All 33 strikes lie within one standard deviation.
+    _quote(market, strikes=range(215, 248))
+
+    result = _calibrate(option_type=option_type, max_contracts=count)
+
+    assert result.get("contracts_used") == count, result
+    assert result["strike_range"] == [215.0, 247.0]
+    strikes = [row["strike"] for row in result["contracts"] if option_type != "both" or row["side"] == "call"]
+    steps = [b - a for a, b in zip(strikes, strikes[1:])]
+    assert max(steps) - min(steps) <= 2
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_noise_is_not_usable(market, seed):
     _quote(market, _noise(seed))

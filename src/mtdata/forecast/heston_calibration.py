@@ -155,12 +155,11 @@ def _choose(
         points = [_Point(row, volatility, math.log(k / smile.forward) / deviation) for k, volatility, row in quoted]
         points = [point for point in points if _LOWEST <= point.distance <= _HIGHEST]
         if option_type == "both":
-            sides = ([point for point in points if point.contract["side"] == side] for side in ("call", "put"))
-            points = sorted(
-                (point for side in sides for point in _evenly(side, count // 2)), key=lambda point: point.distance,
-            )
+            calls, puts = ([point for point in points if point.contract["side"] == side] for side in ("call", "put"))
+            points = _evenly(calls, count // 2) + _evenly(puts, count - count // 2)
         else:
             points = _evenly(points, count)
+        points.sort(key=lambda point: point.distance)
     if len(points) < _MIN_CONTRACTS:
         raise Refused(
             f"The fit needs {_MIN_CONTRACTS} contracts with a bid and an ask at useful strikes, and found "
@@ -175,12 +174,13 @@ def _choose(
 
 
 def _evenly(points: List[_Point], count: int) -> List[_Point]:
-    """Pick at most ``count`` contracts that lie evenly over the range."""
+    """Pick ``count`` contracts that lie evenly over the range which they cover, or all if there are fewer."""
     if len(points) <= count:
         return points
-    targets = np.linspace(_LOWEST, _HIGHEST, count)
-    nearest = {min(range(len(points)), key=lambda place: abs(points[place].distance - target)) for target in targets}
-    return [points[place] for place in sorted(nearest)]
+    left, chosen = dict(enumerate(points)), []
+    for target in np.linspace(points[0].distance, points[-1].distance, count):
+        chosen.append(left.pop(min(left, key=lambda place: abs(left[place].distance - target))))
+    return chosen
 
 
 def _fit(smile: Smile, points: List[_Point], at_the_money: float, rate: float) -> tuple[Dict[str, float], List[float]]:
