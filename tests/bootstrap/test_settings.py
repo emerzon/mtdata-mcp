@@ -127,6 +127,15 @@ def test_an_installed_program_finds_the_settings_file(tmp_path):
     assert limit(MTDATA_ENV_FILE=str(tmp_path / "named")) == "0.1"
 
 
+def test_the_settings_of_another_project_do_not_matter(tmp_path):
+    """The MCP library read the .env of the working folder, too, and could not be imported if that is UTF-16."""
+    (tmp_path / ".env").write_text("SOMETHING=else", encoding="utf-16")
+    result = subprocess.run(
+        [sys.executable, "-c", "import mtdata.core._mcp_instance"], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("name, value, problem", [
     ("MT5_LOGIN", "x", "Invalid MT5_LOGIN; expected the number of the account"),
     ("MTDATA_ENV_FILE", "missing.env", "MTDATA_ENV_FILE names no file: missing.env"),

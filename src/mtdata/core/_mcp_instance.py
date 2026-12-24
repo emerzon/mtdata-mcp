@@ -12,5 +12,7 @@ from ._mcp_tools import install_tool_registry
 # forward reference until Pydantic rebuilds the settings model.  Rebuild it
 # before FastMCP creates Settings so warning-strict startup remains clean.
 Settings.model_rebuild()
+# The library would read the .env of the working folder as well, and stop with a traceback if it cannot.
+Settings.model_config["env_file"] = None
 mcp = ToolServer(SERVICE_NAME)
 install_tool_registry(mcp)
