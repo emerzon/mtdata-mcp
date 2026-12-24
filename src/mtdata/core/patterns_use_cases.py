@@ -306,7 +306,7 @@ def run_patterns_detect(  # noqa: C901
                 "Remove engine for this mode, or set mode='classic' and choose "
                 "a supported classic engine."
             ),
-            "example": "--mode classic --engine native",
+            "example": "--mode=classic --engine=native",
         }
     if request.ensemble and mode_value != "classic":
         return {"error": "ensemble applies only to mode='classic'."}

@@ -210,7 +210,7 @@ def test_the_trades_of_the_market_keep_proposals_apart(site):
     assert summary["top_proposed_sales"][0]["value_usd"] == 7_717_114.0
     assert summary["top_purchases"][0]["symbol"] == "NMM"
     assert result["ordering"] == "filed_at_descending"
-    assert result["hint"] == "For one company use equity_profile SYMBOL --sections insider."
+    assert result["hint"] == "For one company use equity_profile SYMBOL --sections=insider."
 
 
 def test_a_page_of_the_market_and_its_links(site):

@@ -60,4 +60,4 @@ def test_patterns_detect_rejects_engine_for_non_classic_mode() -> None:
     assert out["error_code"] == "incompatible_parameters"
     assert out["details"]["mode"] == "candlestick"
     assert out["valid_values"]["mode_with_engine"] == ["classic"]
-    assert out["example"] == "--mode classic --engine native"
+    assert out["example"] == "--mode=classic --engine=native"

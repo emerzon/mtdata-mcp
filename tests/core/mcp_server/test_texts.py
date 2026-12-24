@@ -125,7 +125,11 @@ def test_the_schema_check_finds_texts_that_do_not_fit(text, code):
 @pytest.mark.parametrize("text, expected", [
     ("Use --detail full, or --as-of.", "Use detail=full, or as_of."),
     ("Pass --close-all true or --ticket <ticket>.", "Pass close_all=true or ticket=<ticket>."),
-    ("Run mtdata-cli symbols_list --search-term EUR --limit 5", "Run symbols_list search_term EUR limit=5"),
+    ("Run mtdata-cli forecast_generate X --method analog --limit 5", "Run forecast_generate X method=analog limit=5"),
+    ("usage: mtdata-cli trade_place --side buy,The --method value", "usage: trade_place side=buy,The method value"),
+    ("Then use trade_modify --ticket TICKET now", "Then use trade_modify ticket=TICKET now"),
+    ("Pass --clear-stop-loss --dry-run false", "Pass clear_stop_loss dry_run=false"),
+    ("Use --barrier kind=tp_sl", "Use barrier kind=tp_sl"),
     ("Omit --order to keep it, or --order=-volume.", "Omit order to keep it, or order=-volume."),
     ("Rates--unknown rose --", "Rates--unknown rose --"),
     ("pip install --upgrade x", "pip install --upgrade x"),

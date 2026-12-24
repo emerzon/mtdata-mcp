@@ -245,7 +245,7 @@ def _select_finviz_metrics(
                 details={"requested_fields": asked, "missing_fields": missing},
                 valid_values={"fields": sorted(metrics)},
                 remediation=(
-                    "Choose a field from valid_values.fields, or omit fields and use --sections all to see every "
+                    "Choose a field from valid_values.fields, or omit fields and use --sections=all to see every "
                     "available metric."
                 ),
             )

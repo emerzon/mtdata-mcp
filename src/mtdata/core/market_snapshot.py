@@ -812,7 +812,7 @@ def market_snapshot(
                 details={"parameter": "sections", "received": sections},
                 remediation="Choose one or more supported snapshot sections.",
                 valid_values={"sections": sorted(_VALID_SECTIONS)},
-                example="--sections quote,status,levels",
+                example="--sections=quote,status,levels",
             )
         detail_mode = str(detail or "compact").strip().lower()
         try:

@@ -407,7 +407,7 @@ def finviz_insider_activity(
                     "omitted."
                 ),
             },
-            "hint": "For one company use equity_profile SYMBOL --sections insider.",
+            "hint": "For one company use equity_profile SYMBOL --sections=insider.",
         }
         if option.startswith("latest"):
             out["ordering"] = "filed_at_descending"
