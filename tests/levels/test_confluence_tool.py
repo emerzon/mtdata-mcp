@@ -166,6 +166,7 @@ def test_points_need_a_point_size(waves):
 
 def test_symbol_without_digits_keeps_exact_prices(waves):
     waves.info.digits = None
+    waves.path[["open", "high", "low", "close"]] += 0.0001  # Else all levels can fall on whole cents.
     result = _zones(detail="full", min_source_families=1)
     assert "price_precision" not in result
     assert any(row["price"] != round(row["price"], 2) for row in result["candidates"])
