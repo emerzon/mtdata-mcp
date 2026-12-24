@@ -3,6 +3,7 @@
 import pytest
 
 from mtdata.core.equity_profile import equity_profile as profile_tool
+from mtdata.services.finviz import client
 from tests.services.finviz._site import company_page
 
 # Cells of the page recorded on 24 December 2026.
@@ -85,6 +86,25 @@ def test_a_cell_that_cannot_be_read_stays_as_text(site):
     assert run(symbol="AAPL", fields="eps_past_3_5_y")["fundamentals"] == {"eps_past_5y_cagr_pct": 9.85}
 
 
+def test_a_missing_cell_is_left_out(site):
+    # A fund, or a share in its first days.
+    cells = [("Price", "24.10"), ("P/E", "-"), ("Volatility", "-"), ("52W High", "-"), ("Dividend Gr. 3/5Y", "- -"), ("Trades", "")]
+    site.pages["/quote.ashx"] = company_page(cells)
+    metrics = profile_tool.__wrapped__(symbol="NEW", sections="all")["fundamentals"]
+    assert metrics.keys() == {"company", "sector", "industry", "country", "exchange", "price"}
+    client._pages.clear()
+    site.pages["/quote.ashx"] = company_page([("Price", "24.10"), ("Volatility", "")])
+    assert "volatility" not in profile_tool.__wrapped__(symbol="NEW", sections="all")["fundamentals"]
+
+
+def test_a_section_without_any_metric_is_no_empty_success(site):
+    site.pages["/quote.ashx"] = company_page([("Price", "24.10"), ("Dividend TTM", "-"), ("Payout", "-")])
+    result = profile_tool.__wrapped__(symbol="NEW", sections="dividends")
+    assert (result["success"], result["error_code"]) == (False, "finviz_no_data")
+    assert result["error"] == "Finviz lists no dividends metrics for NEW."
+    assert profile_tool.__wrapped__(symbol="NEW", sections="dividends,technical")["fundamentals"] == {"price": 24.1}
+
+
 def test_fields_take_our_names_and_the_labels_of_finviz(profile):
     chosen = profile(fields="P/E, rsi_14,SMA20,EPS next Y,pe_ratio,Missing")
     assert chosen["fundamentals"] == {
@@ -95,6 +115,12 @@ def test_fields_take_our_names_and_the_labels_of_finviz(profile):
     }
     assert chosen["missing_fields"] == ["Missing"]
     assert chosen["partial_failure"] is True
+    # Every name of an answer can be asked for, in any capitals.
+    assert profile(fields="market_cap_formatted, HIGH_52W_PRICE")["fundamentals"] == {
+        "market_cap": 4_976_250_000_000,
+        "market_cap_formatted": "4.98T",
+        "high_52w_price": 360.83,
+    }
 
     unknown = profile(fields="nonsense,also_fake,nonsense")
     assert unknown["error_code"] == "finviz_fundamentals_fields_invalid"

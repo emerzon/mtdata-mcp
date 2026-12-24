@@ -7,10 +7,12 @@ from .client import FINVIZ_PAGE_LIMIT_MAX
 
 
 def _sanitize_finviz_cell(value: Any) -> Any:
-    """Return None for a missing cell: Finviz prints "-", pandas has NaN, and some cells are blank."""
+    """Return None for a missing cell: Finviz prints nothing, "-" or, for two numbers, "- -", and pandas has NaN."""
     if isinstance(value, float) and not math.isfinite(value):
         return None
-    if isinstance(value, str) and value.strip().lower() in {"", "-", "nan"}:
+    if isinstance(value, list):  # what the library leaves of a cell in which it does not find two numbers
+        value = " ".join(value)
+    if isinstance(value, str) and (value.strip().lower() == "nan" or not any(map(str.isalnum, value))):
         return None
     return value
 

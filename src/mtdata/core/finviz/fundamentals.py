@@ -31,6 +31,7 @@ from mtdata.services.finviz.dates import (
     normalize_finviz_date_string,
     parse_finviz_earnings_date,
 )
+from mtdata.services.finviz.errors import FinvizNoData, finviz_failure
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.schema import DetailLiteral
 
@@ -231,7 +232,8 @@ def _select_finviz_metrics(
         asked = list(dict.fromkeys(field.strip() for field in fields.split(",") if field.strip()))
         wanted: List[str] = []
         for field in asked:
-            found = [field] if field in metrics else names.get(field.lower(), [])
+            name = field.lower().removesuffix("_formatted")
+            found = [name] if name in metrics else names.get(name, [])
             wanted += found
             if not found:
                 missing.append(field)
@@ -254,6 +256,9 @@ def _select_finviz_metrics(
         wanted = [name if name in metrics else f"raw_{name}" for name in wanted]
 
     shown = {name: metrics[name] for name in wanted if name in metrics}
+    if not shown:
+        nothing = FinvizNoData(f"Finviz lists no {', '.join(sections)} metrics for {result['symbol']}.")
+        return finviz_failure(nothing, symbol=result["symbol"], endpoint="fundamentals")
     omitted = len(metrics) - len(shown)
     _add_finviz_large_number_formats(shown)
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
