@@ -54,7 +54,7 @@ Monte Carlo         : mc_gbm, hmm_mc
 Analog / ensemble   : analog, ensemble
 Machine learning    : mlforecast, mlf_rf, mlf_lightgbm
 Foundation (pretr.) : chronos3, timestral, chronos2, chronos_bolt, timesfm, timesfm3
-Neural              : nhits, nbeatsx, tft, patchtst
+Neural              : nhits, nbeatsx, tft, patchtst (not available at the moment)
 StatsForecast       : statsforecast + sf_* family (sf_autoarima, sf_autoets, sf_theta, …)
 Sktime              : sktime + skt_theta, skt_naive, skt_autoets
 ```
@@ -74,7 +74,7 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 | Ensemble | `ensemble` | native | none |
 | Machine learning | `mlforecast`, `mlf_rf`, `mlf_lightgbm` | mlforecast | `mlforecast` + `scikit-learn` / `lightgbm` |
 | Foundation | `chronos3`, `timestral`, `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | pretrained | `chronos-forecasting` / `timestral` / `timesfm` (+ `torch`) |
-| Neural | `nhits`, `nbeatsx`, `tft`, `patchtst` | neuralforecast | `neuralforecast` (+ `torch`) |
+| Neural | `nhits`, `nbeatsx`, `tft`, `patchtst` | neuralforecast | [not available at the moment](#neural-neuralforecast) |
 | StatsForecast | `statsforecast`, `sf_*` | statsforecast | `statsforecast` |
 | Sktime | `sktime`, `skt_*` | sktime | `sktime` |
 
@@ -301,19 +301,9 @@ Chronos-Bolt only know those from 10 to 90%, so wider ranges are extended from t
 
 ## Neural (`neuralforecast`)
 
-Deep models via NeuralForecast. Not installed by `requirements.txt` or any extra today — install manually with `pip install neuralforecast torch` where the dependency stack resolves. On Windows Python 3.14 this currently fails because `ray` has no Windows cp314 wheels.
-
-| Method | Key params (default) | Notes |
-|--------|----------------------|-------|
-| `nhits` | `input_size=auto`, `max_steps=50`, `batch_size=32`, `seed=42` | N-HiTS |
-| `nbeatsx` | `input_size=auto`, `max_steps=50`, `batch_size=32`, `seed=42` | N-BEATSx |
-| `tft` | `input_size=auto`, `max_steps=50`, `batch_size=32`, `seed=42` | Temporal Fusion Transformer |
-| `patchtst` | `input_size=auto`, `max_steps=50`, `batch_size=32`, `seed=42` | PatchTST |
-
-Neural training seeds Lightning and the model's supported random-seed API and
-enables deterministic trainer mode. The effective seed is stored in model
-metadata and participates in artifact identity; override `seed` when you want a
-separate reproducible training run.
+`nhits`, `nbeatsx`, `tft` and `patchtst` do not work at the moment: NeuralForecast refuses the way in
+which mtdata numbers the bars. Installing the package does not help. For volume and the size of bars,
+use a [foundation model](#foundation-models-pretrained) instead.
 
 ---
 

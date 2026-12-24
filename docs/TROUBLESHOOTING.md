@@ -154,7 +154,6 @@ pip install arch                       # For GARCH
 pip install statsmodels                # For ARIMA/ETS + causal_discover_signals
 pip install -e ".[dimred-ext]"         # For UMAP dimred (Web UI / analysis); or: pip install umap-learn
 pip install QuantLib                   # For barrier option pricing & Heston calibration
-pip install neuralforecast torch       # For neural models; fails on Windows Python 3.14 (no ray win/cp314 wheel)
 pip install -e ".[forecast-timesfm]"   # For TimesFM 2.5 and 3
 ```
 
@@ -434,13 +433,13 @@ pip install cmaes  # only for sampler=cmaes
 
 ### Neural Forecast Models Unavailable
 
-**Symptom:** NHiTS, TFT, PatchTST, or NBEATSx show `available: false` in `forecast_list_methods`.
+**Symptom:** `nhits`, `tft`, `patchtst` and `nbeatsx` show `available: false` in `forecast_list_methods`.
 
-**Solution:**
-```bash
-pip install neuralforecast torch
-```
-These models require PyTorch and a NeuralForecast dependency stack compatible with your Python version. On Windows Python 3.14, install fails because `ray` (required by NeuralForecast) does not publish Windows wheels for Python 3.14.
+**Cause:** They do not work with current versions of NeuralForecast, which refuses the way in which
+mtdata numbers the bars. Installing the package does not help.
+
+**Instead:** For volume and the size of bars, use a [foundation model](forecast/METHODS.md#foundation-models-pretrained)
+such as `chronos3`. For prices, you miss little: no method was reliably better than repeating the last price.
 
 ---
 
@@ -458,7 +457,7 @@ These models require PyTorch and a NeuralForecast dependency stack compatible wi
 | QuantLib import error | `pip install QuantLib` |
 | Finviz error | Look at `error_code`: [Finviz Errors](#finviz-errors) |
 | Optuna not found | `pip install -e .` from the repository root |
-| Neural models unavailable | Use `forecast_list_methods --json`; NeuralForecast needs `ray` Windows cp314 wheels (not published yet) |
+| Neural models unavailable | They do not work at the moment; for volume, use `chronos3` |
 
 ---
 

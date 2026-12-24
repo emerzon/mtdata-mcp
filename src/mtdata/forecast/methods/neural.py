@@ -108,6 +108,11 @@ def _neural_resolve_validation_settings(
 
 
 class NeuralForecastMethod(ForecastMethod):
+    # NeuralForecast (looked at: 1.7.4 to 3.4.1) refuses bars that are numbered 0, 1, 2 and still called hourly.
+    UNAVAILABLE_REASON = (
+        "mtdata does not work with current versions of NeuralForecast. Installing the package does not help."
+    )
+
     PARAMS: List[Dict[str, Any]] = [
         {"name": "input_size", "type": "int|null", "description": "Lookback context for the model (auto if omitted)."},
         {"name": "max_steps", "type": "int|null", "description": "Training steps (fallback to max_epochs, default: 50)."},

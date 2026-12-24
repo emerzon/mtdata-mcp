@@ -156,7 +156,6 @@ tuned method was reliably better than `adaptive`.
 | `analog` | `window_size` from 16 to 64, `top_k` from 50 to 400 |
 | `mlf_lightgbm` | `n_estimators` from 25 to 400, `num_leaves` from 3 to 31, `min_child_samples` from 20 to 200 |
 | `mlf_rf` | `min_samples_leaf` from 0.01 to 0.2 |
-| neural networks | length of the input, epochs, batch size, learning rate |
 | `chronos3`, `timestral` and other pretrained models | `context_length` from 250 to 4,000 bars |
 | `ewma` (volatility) | `lambda_` from 0.9 to 0.995 |
 | `yang_zhang` and other window methods (volatility) | `window` from 10 to 500 bars |

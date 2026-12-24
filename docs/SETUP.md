@@ -83,7 +83,6 @@ pip install -r requirements.txt
 ```
 
 This path intentionally stays on package-index releases, and includes Chronos and TimesFM. The CNBC extra (`ycnbc`) stays opt-in via `[news-ycnbc]`. [Timestral](#timestral) and the manual `stock-pattern` add-on stay out of the default install.
-NeuralForecast-based models are also kept out of this default path: on Windows Python 3.14, `neuralforecast` cannot resolve because its required `ray` dependency does not publish Windows wheels for 3.14 (Ray has cp314 wheels for Linux/macOS only). Treat `nhits`, `tft`, `patchtst`, and `nbeatsx` as manual/nonstandard setup.
 
 ## Deeper detail: optional extras
 
@@ -127,7 +126,7 @@ Feature notes:
 - Simplification accelerator: `tsdownsample` is included in the full package-index install path (`requirements.txt` / `[all]`; pin `>=0.1.5.1`) and remains optional for lean installs
 - Barrier option pricing & Heston calibration: `QuantLib`
 - `sampler=cmaes` in `forecast_barrier_optimize`: `cmaes`
-- Neural network forecasters (`nhits`, `tft`, `patchtst`, `nbeatsx`): manual/nonstandard setup only; not included in `requirements.txt` or a package extra (blocked on Windows 3.14 by missing `ray` wheels)
+- Neural network forecasters (`nhits`, `tft`, `patchtst`, `nbeatsx`): [do not work at the moment](TROUBLESHOOTING.md#neural-forecast-models-unavailable), so there is nothing to install
 - TA-Lib: optional `pandas-ta` oracle backend. Indicators work without it; install `TA-Lib` if you want the C implementations
 
 Tip: `mtdata-cli forecast_list_methods --json` shows `available` and `requires` per method.

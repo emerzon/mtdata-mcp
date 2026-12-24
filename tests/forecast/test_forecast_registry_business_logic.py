@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from mtdata.forecast import forecast_registry as fr
+from mtdata.forecast.forecast_validation import forecast_method_resolution_error
 
 
 def test_method_discovery_does_not_import_feature_reduction():
@@ -46,7 +47,7 @@ def test_check_requirements_marks_mlf_rf_unavailable_and_normalizes_sklearn(monk
 
     monkeypatch.setattr(fr._importlib_util, "find_spec", fake_find_spec)
 
-    available, reqs = fr._check_requirements("mlf_rf", FakeMlfRf.required_packages)
+    available, reqs = fr._check_requirements(FakeMlfRf.required_packages)
 
     assert available is False
     assert reqs == ["mlforecast", "scikit-learn>=1.6"]
@@ -67,10 +68,7 @@ def test_check_requirements_strips_versions_and_maps_python_dotenv(monkeypatch):
 
     monkeypatch.setattr(fr._importlib_util, "find_spec", fake_find_spec)
 
-    available, reqs = fr._check_requirements(
-        "custom_method",
-        FakeCustomMethod.required_packages,
-    )
+    available, reqs = fr._check_requirements(FakeCustomMethod.required_packages)
 
     assert available is True
     assert reqs == ["python-dotenv>=1.0.0", "numpy==2.0.0"]
@@ -151,11 +149,25 @@ def test_torchvision_is_not_needed(installed):
     assert _row("chronos3")["available"] is True
 
 
+@pytest.mark.parametrize("method", ["nhits", "nbeatsx", "tft", "patchtst"])
+def test_neural_methods_say_that_installing_their_library_does_not_help(installed, method):
+    versions, _ = installed
+    for version in ("1.7.4", "3.4.1", None):
+        versions["neuralforecast"] = version
+        fr._cached_forecast_methods_snapshot.cache_clear()
+        assert _row(method)["available"] is False
+        assert _row(method)["unavailable_reason"].endswith("Installing the package does not help.")
+    error = forecast_method_resolution_error(method)
+    assert "current versions of NeuralForecast" in error["error"]
+    assert "pip install" not in error["error"]
+    assert error["required_packages"] == []
+
+
 def test_requirement_with_an_address_is_found_by_its_name(monkeypatch):
     checked = []
     monkeypatch.setattr(fr._importlib_util, "find_spec", lambda name: checked.append(name))
 
-    available, reqs = fr._check_requirements("timestral", ["timestral @ https://example.com/timestral-1.0.zip"])
+    available, reqs = fr._check_requirements(["timestral @ https://example.com/timestral-1.0.zip"])
 
     assert available is False
     assert checked == ["timestral"]
@@ -260,7 +272,7 @@ def test_get_forecast_methods_data_assembles_categories_and_skips_broken(monkeyp
 
     class MissingParamsMethod:
         supports_features = None
-        required_packages = []
+        required_packages = ["some_pkg"]
         PARAMS = {"invalid": "shape"}
         category = None
 
@@ -285,10 +297,8 @@ def test_get_forecast_methods_data_assembles_categories_and_skips_broken(monkeyp
             }
             return mapping[name]
 
-    def fake_check_requirements(method, requires):
-        if method == "missing_params":
-            return False, ["some_pkg"]
-        return True, list(requires)
+    def fake_check_requirements(requires):
+        return "some_pkg" not in requires, list(requires)
 
     monkeypatch.setattr(fr, "ForecastRegistry", FakeRegistry)
     monkeypatch.setattr(fr, "_ensure_registry_loaded", lambda: None)

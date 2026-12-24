@@ -41,7 +41,7 @@ ranges.
 | NumPy | 2.5.2 | sktime 1.1.0 still requires `numpy<2.5` (numba 0.67 allows `numpy<2.6`) | sktime raises its ceiling |
 | scikit-learn | 1.9.0 | sktime 1.1.0 requires `scikit-learn<1.8` | sktime raises its ceiling |
 | ruptures | 1.1.10 | Stable release declares `Requires-Python <3.14` and has no cp314 wheel | A stable release accepts real Python 3.14 patch versions |
-| NeuralForecast | 3.2.1 | Requires Ray; Ray 2.57 has cp314 wheels for Linux/macOS but not Windows | Ray publishes a Windows cp314 wheel or NeuralForecast makes Ray optional |
+| NeuralForecast | 3.4.1 | Can be installed on Windows since Ray 2.59.1 of November 2026, but refuses what mtdata's adapter passes to it: bars numbered 0, 1, 2 with an hourly frequency. `nhits`, `nbeatsx`, `tft` and `patchtst` are therefore reported as not available | The adapter is repaired or removed |
 | MCP SDK | 2.0.0 | MCP 2 renamed `FastMCP` to `MCPServer` and removed `mcp.server.fastmcp` | Server import paths are migrated |
 | hmmlearn | 0.3.3 | No upstream cp314 wheel, but the MSVC source build succeeds and remains in core | Prefer an upstream wheel to remove the compiler prerequisite |
 | GluonTS / Lag-Llama | GluonTS 0.17.0 | GluonTS now resolves, but mtdata has no GluonTS or Lag-Llama adapter to enable | An adapter and model contract are implemented and tested |

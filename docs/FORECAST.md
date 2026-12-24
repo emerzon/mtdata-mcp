@@ -57,7 +57,7 @@ mtdata-cli forecast_list_methods --supports-training true
 Availability depends on extras you installed:
 
 - Pretrained models such as `chronos3`, `timestral` and `timesfm` need [one more installation](forecast/METHODS.md#which-one-and-what-may-i-use-it-for).
-- NeuralForecast methods (`nhits`, `tft`, `patchtst`, `nbeatsx`) need a manual `neuralforecast` + `torch` setup. On Windows Python 3.14 they do not resolve because `ray` (a NeuralForecast dependency) has no Windows cp314 wheels.
+- The neural methods (`nhits`, `tft`, `patchtst`, `nbeatsx`) [do not work at the moment](TROUBLESHOOTING.md#neural-forecast-models-unavailable).
 - Always trust `forecast_list_methods --json` over static docs for what runs locally.
 - The unfiltered default searches the full catalog but returns the first 20
   methods. Follow `pagination.next_offset`, or pass `--limit 100`, to retrieve
@@ -74,7 +74,6 @@ settings and dependencies.
 | **Seasonal** | `seasonal_naive`, `ets`, `holt_winters_add`, `holt_winters_mul`, `sarima`, `fourier_ols` | Volume and other data that repeat every day |
 | **Statistical** | `sf_autoarima`, `sf_autoets`, `sf_autotheta` | Models that choose their own settings |
 | **ML-Based** | `mlf_lightgbm`, `mlf_rf` | Forecasts with extra features |
-| **Neural** | `nhits`, `tft`, `patchtst`, `nbeatsx` | Deep learning, long horizons; manual `neuralforecast` install required |
 | **Foundation** | `chronos3`, `timestral`, `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | Volume and the size of bars, without training; optional deps and a download |
 | **Simulation** | `mc_gbm`, `hmm_mc` | Ranges under your own assumptions, calm and wild phases |
 

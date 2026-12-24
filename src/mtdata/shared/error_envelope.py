@@ -90,8 +90,8 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
     },
     "method_dependency_missing": {
         "remediation": (
-            "Install the missing forecast dependency, then retry. Use "
-            "forecast_list_methods --show-unavailable to see required packages."
+            "Follow the advice in the error, or choose a method that "
+            "forecast_list_methods shows as available."
         ),
         "related_tools": ["forecast_list_methods"],
     },

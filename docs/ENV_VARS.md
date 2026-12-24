@@ -174,8 +174,8 @@ Provider configuration for the options-chain tools (`options_expirations`, `opti
 |----------|---------|-------------|
 | `MTDATA_FORECAST_PROCESS_ISOLATION` | `gpu` | Which forecasts run in a process of their own. `gpu`: those that may use a graphics card, because only the end of a process gives all of its memory back. If the installed PyTorch cannot use one, or the request says `device=cpu`, they run in the server. `all`: every call of a forecast tool. `off`: none. |
 | `MTDATA_FORECAST_PROCESS_TIMEOUT_SECONDS` | - | Longest time for a forecast in a process of its own. Forecasts that run in the server have no limit. Without a value, or with `0`, there is none at all. |
-| `MTDATA_NF_ACCEL` | auto-detect | Accelerator for NeuralForecast models: `gpu` or `cpu` |
-| `CUDA_VISIBLE_DEVICES` | — | Restrict CUDA to specific GPU device(s). Auto-restricted to the first GPU when multiple are detected. |
+| `MTDATA_NF_ACCEL` | auto-detect | `gpu` or `cpu` for the neural methods, which [do not work at the moment](TROUBLESHOOTING.md#neural-forecast-models-unavailable). |
+| `CUDA_VISIBLE_DEVICES` | — | The graphics cards that PyTorch may use, for example `0`. |
 
 ---
 

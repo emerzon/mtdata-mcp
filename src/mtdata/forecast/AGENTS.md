@@ -85,7 +85,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `statsforecast.py` | — | StatsForecast wrappers | forecast-classical |
 | `sktime.py` | — | sktime model wrappers | forecast-classical |
 | `mlforecast.py` | — | LightGBM via mlforecast | forecast-classical |
-| `neural.py` | — | Neural network models | forecast-foundation |
+| `neural.py` | — | Neural network models. Reported as not available, see `UNAVAILABLE_REASON` | — |
 | `pretrained.py` | — | Chronos, TimesFM, Timestral: one base class and a thin adapter per library | forecast-foundation, forecast-timesfm |
 | `analog.py` | — | Analog/pattern-matching forecast | core |
 | `monte_carlo.py` | — | MC-specific forecast method | core |

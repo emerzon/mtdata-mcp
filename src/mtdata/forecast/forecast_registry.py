@@ -165,13 +165,14 @@ def _build_forecast_methods_snapshot() -> Tuple[List[Dict[str, Any]], Dict[str, 
 
         supports = dict(inst.supports_features or DEFAULT_METHOD_SUPPORTS)
         supports["volatility"] = method in {"arima", "sarima", "ets", "theta"}
-        requires = list(getattr(inst, "required_packages", []) or [])
+        does_not_work = getattr(cls, "UNAVAILABLE_REASON", None)
+        requires = [] if does_not_work else list(getattr(inst, "required_packages", []) or [])
         params = getattr(inst, "PARAMS", None)
         if not isinstance(params, list):
             params = []
         desc = _extract_description(cls, method)
-        available, reqs = _check_requirements(method, requires)
-        problem = _installation_problem(reqs) if available else None
+        available, reqs = _check_requirements(requires)
+        problem = does_not_work or (_installation_problem(reqs) if available else None)
         cat = str(getattr(inst, "category", "unknown") or "unknown").lower()
 
         entry = {
@@ -290,31 +291,7 @@ def _torchvision_mismatch() -> Optional[Tuple[str, str]]:
     )
 
 
-@lru_cache(maxsize=1)
-def _check_neuralforecast_runtime_support() -> Tuple[bool, List[str]]:
-    """Check for the modern NeuralForecast API without importing torch."""
-    try:
-        if _importlib_util.find_spec("neuralforecast") is None:
-            return False, ["neuralforecast>=1.0.0"]
-    except Exception:
-        return False, ["neuralforecast>=1.0.0"]
-
-    try:
-        version = _importlib_metadata.version("neuralforecast")
-    except Exception:
-        return True, []
-
-    parts: List[int] = []
-    for token in str(version).replace("-", ".").split("."):
-        if not token.isdigit():
-            break
-        parts.append(int(token))
-    if parts and tuple(parts[:2]) < (1, 0):
-        return False, ["neuralforecast>=1.0.0"]
-    return True, []
-
-
-def _check_requirements(method: str, requires: List[str]) -> Tuple[bool, List[str]]:
+def _check_requirements(requires: List[str]) -> Tuple[bool, List[str]]:
     available = True
     reqs: List[str] = []
     seen: set[str] = set()
@@ -346,19 +323,6 @@ def _check_requirements(method: str, requires: List[str]) -> Tuple[bool, List[st
                 available = False
         except Exception:
             available = False
-
-    extra_reqs: List[str] = []
-    if method in ("nhits", "nbeatsx", "tft", "patchtst"):
-        neural_ok, neural_reqs = _check_neuralforecast_runtime_support()
-        if not neural_ok:
-            available = False
-            extra_reqs.extend(neural_reqs)
-    for extra in extra_reqs:
-        name = str(extra).strip()
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        reqs.append(name)
 
     return available, reqs
 

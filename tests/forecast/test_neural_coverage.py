@@ -293,3 +293,22 @@ class TestNeuralForecastMethodForecast:
         series = _make_series(3)
         with pytest.raises(ValueError, match="at least 5"):
             m.forecast(series, horizon=12, seasonality=24, params={})
+
+    def test_adapter_still_passes_bars_that_neuralforecast_refuses(self, monkeypatch):
+        """If this fails, the adapter was repaired, and UNAVAILABLE_REASON can go."""
+        validation = pytest.importorskip("utilsforecast.validation")
+
+        class NeuralForecast:
+            """Does only what the original does first with the bars."""
+
+            def __init__(self, models, freq):
+                self.freq = freq
+
+            def fit(self, df, val_size=0, verbose=False):
+                validation.validate_freq(df["ds"], self.freq)
+
+        monkeypatch.setitem(sys.modules, "neuralforecast", types.SimpleNamespace(NeuralForecast=NeuralForecast))
+        monkeypatch.setattr("mtdata.forecast.methods.neural._resolve_nf_model_class", lambda name: lambda **settings: None)
+        with pytest.raises(ValueError, match="contains integers but the specified frequency is not an integer"):
+            NHITSMethod().train(_make_series(200), 12, 24, {}, timeframe="H1")
+        assert "Installing the package does not help" in NHITSMethod.UNAVAILABLE_REASON

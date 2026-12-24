@@ -171,7 +171,7 @@ Keep the first session **read-only** unless you are on a demo account and intent
 | Classical / foundation forecast extras | `pip install -e .[forecast-classical]` / `pip install -e .[forecast-foundation]` |
 | TimesFM, Timestral, manual add-ons | See [docs/SETUP.md](docs/SETUP.md) |
 
-Dependency caveats (NeuralForecast optional installs, Python 3.14 exclusions, optional native accelerators) live in **[Setup](docs/SETUP.md)** so this page stays focused on getting you productive.
+Dependency caveats (Python 3.14 exclusions, optional native accelerators) live in **[Setup](docs/SETUP.md)** so this page stays focused on getting you productive.
 
 ### Naming
 
