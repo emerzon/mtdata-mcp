@@ -472,10 +472,9 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
     include_spread: bool = Field(
         False,
         description=(
-            "Request MT5 historical per-bar spread values. When unavailable, returns "
-            "spread_mode=single_reference with one non-historical live/tick reference, "
-            "or spread_mode=unavailable. Defaults false because the per-bar column "
-            "increases every row."
+            "Add the lowest spread inside each bar, which is what MT5 stores: spread_low in the "
+            "price and spread_low_points in points. The usual spread is higher, and more so in "
+            "longer bars. For costs, read the bid and ask of data_fetch_ticks or market_ticker."
         ),
     )
     include_incomplete: bool = Field(

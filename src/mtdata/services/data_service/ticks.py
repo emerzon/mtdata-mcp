@@ -53,7 +53,6 @@ from ...utils.quote import (
     canonical_quote_spread,
     enforce_quote_execution_readiness,
     positive_quote_value,
-    resolve_quote_tick,
     tick_epoch,
 )
 from ...utils.quote import tick_value as _tick_field_value
@@ -607,68 +606,6 @@ def _fetch_ticks_forward(
 
     collected.sort(key=lambda tick: tick_epoch(tick) or float("-inf"))
     return collected[:limit]
-
-
-def _live_tick_spread_reference(
-    symbol: str,
-    *,
-    symbol_info: Any = None,
-) -> Tuple[Optional[float], Dict[str, Any]]:
-    now_epoch = broker_now_epoch()
-    try:
-        raw_tick = mt5.symbol_info_tick(symbol)
-    except Exception:
-        raw_tick = None
-    tick, quote_source = resolve_quote_tick(
-        mt5,
-        symbol,
-        raw_tick,
-        now_epoch=now_epoch,
-    )
-    bid = _tick_field_value(tick, "bid") if tick is not None else None
-    ask = _tick_field_value(tick, "ask") if tick is not None else None
-    try:
-        bid_f = float(bid)
-        ask_f = float(ask)
-    except Exception:
-        spread = None
-    else:
-        spread = (
-            ask_f - bid_f
-            if math.isfinite(bid_f) and math.isfinite(ask_f) and ask_f > bid_f
-            else None
-        )
-    epoch = tick_epoch(tick) if tick is not None else None
-    context = build_tick_freshness_context(
-        symbol,
-        tick_epoch=epoch,
-        now_epoch=broker_now_epoch(),
-        item="spread reference",
-        symbol_info=symbol_info,
-    )
-    live_usable = (
-        context.get("usable_for_live_trading") is True
-        and spread is not None
-        and spread > 0.0
-    )
-    if not live_usable:
-        spread = None
-        if context.get("usable_for_live_trading") is True:
-            context["freshness_reason"] = "locked_or_invalid_quote"
-    freshness = {
-        "reference_time": (
-            format_epoch_utc(epoch, timespec="milliseconds")
-            if epoch is not None
-            else None
-        ),
-        "reference_time_epoch": epoch,
-        "data_age_seconds": context.get("data_age_seconds"),
-        "freshness_state": context.get("freshness_state") or "unknown",
-        "freshness_reason": context.get("freshness_reason"),
-        "usable_for_live_trading": live_usable,
-        **quote_source,
-    }
-    return spread, freshness
 
 
 def _mt5_tick_flag_value(name: str, default: int) -> int:

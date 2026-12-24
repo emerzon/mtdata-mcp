@@ -642,7 +642,7 @@ _DECLARED_OUTPUT_PATHS = {
     "data_fetch_candles": frozenset(
         f"data.{field}" for field in (
             "time", "open", "high", "low", "close", "tick_volume", "real_volume",
-            "volume", "spread", "spread_points", "spread_available", "broker_session_date", "bar_state",
+            "volume", "spread_low", "spread_low_points", "broker_session_date", "bar_state",
         )
     ),
     "data_fetch_ticks": frozenset(

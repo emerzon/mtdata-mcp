@@ -1258,7 +1258,6 @@ def _compact_candles_payload(
         "candle_counts",
         "hint",
         "incomplete_candles_skipped",
-        "spread_note",
         "volume_note",
         "bar_time_convention",
         "meta",
@@ -1331,8 +1330,6 @@ def _compact_candles_payload(
     ):
         if key in public_diagnostics:
             compact[key] = public_diagnostics[key]
-    if "spread_estimate" in public_diagnostics:
-        compact["spread_estimate"] = public_diagnostics["spread_estimate"]
     _attach_denoise_disclosure(compact)
     attach_candle_volume_semantics(compact)
     for key in (
@@ -1560,9 +1557,6 @@ def _slim_projected_candles_payload(payload: Dict[str, Any]) -> None:
     if not projected_fields or "real_volume" not in projected_fields:
         for key in ("real_volume_type", "real_volume_unit"):
             payload.pop(key, None)
-    if projected_fields.isdisjoint({"spread", "spread_points"}):
-        payload.pop("spread_estimate", None)
-        payload.pop("spread_unavailable", None)
     _filter_candle_units_to_projected_fields(payload, projected_fields)
     if not bool(payload.get("forming_candle_included")):
         payload.pop("has_forming_candle", None)
@@ -1629,7 +1623,6 @@ def _standard_candles_payload(result: Dict[str, Any]) -> Dict[str, Any]:
         "query_end_gap_metric",
         "mt5_time_alignment",
         "stale_warning",
-        "spread_estimate",
         "indicator_warmup_bars",
         "history_bars_fetched",
         "indicator_columns",
@@ -1809,21 +1802,6 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
         engine = result.get("indicator_engine")
         if isinstance(engine, dict) and engine:
             public["indicator_engine"] = engine
-
-    spread_estimate = diagnostics.get("spread_estimate")
-    if isinstance(spread_estimate, dict):
-        value = spread_estimate.get("estimated_mean")
-        source = spread_estimate.get("source")
-        unit = spread_estimate.get("unit")
-        if value is not None or source:
-            public_estimate: Dict[str, Any] = {}
-            if value is not None:
-                public_estimate["value"] = value
-            if source:
-                public_estimate["source"] = source
-            if unit:
-                public_estimate["unit"] = unit
-            public["spread_estimate"] = public_estimate
 
     freshness = diagnostics.get("freshness")
     page = result.get("pagination") or {}

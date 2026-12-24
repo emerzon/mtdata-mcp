@@ -222,7 +222,6 @@ _CANDLE_COMPACT_OMIT = frozenset(
         "row_key",
         "session_gaps",
         "source_bar_spacing",
-        "spread_note",
         "timestamp_format_hint",
         "timezone_note",
         "units",

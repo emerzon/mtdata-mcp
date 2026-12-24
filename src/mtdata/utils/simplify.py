@@ -609,13 +609,13 @@ def _aggregate_resample_segment(seg: pd.DataFrame, columns: List[str]) -> Dict[s
         if col == "open":
             row[col] = _first_non_null_value(series)
             continue
-        if col in {"high", "low", "tick_volume", "real_volume", "volume"}:
+        if col in {"high", "low", "spread_low", "spread_low_points", "tick_volume", "real_volume", "volume"}:
             numeric = pd.to_numeric(series, errors="coerce").dropna()
             if numeric.empty:
                 row[col] = _last_non_null_value(series)
             elif col == "high":
                 row[col] = float(numeric.max())
-            elif col == "low":
+            elif col in {"low", "spread_low", "spread_low_points"}:
                 row[col] = float(numeric.min())
             else:
                 row[col] = float(numeric.sum())

@@ -392,7 +392,7 @@ def data_fetch_candles(
     Features:
     ---------
     - OHLCV data as tabular rows
-    - Optional historical candle spread column via include_spread=true
+    - Optional lowest spread of each candle via include_spread=true
     - Technical indicators (RSI, MACD, EMA, SMA, etc.)
     - Data denoising and smoothing
     - Data simplification for large datasets
@@ -439,10 +439,10 @@ def data_fetch_candles(
         comma-separated field names such as "open,high,low,close,volume".
 
     include_spread : bool, optional
-        Request the historical MT5 per-bar spread column. When unavailable,
-        the result reports spread_mode=single_reference with one non-historical
-        live/tick reference, or spread_mode=unavailable. Defaults to false.
-    
+        Add the lowest spread inside each bar, as spread_low in the price and
+        spread_low_points in points. The usual spread is higher, so do not
+        take it for the cost of a trade. Defaults to false.
+
     indicators : list, optional
         Technical indicators list, e.g., [{"name": "rsi", "params": [14]}]
         Or compact string: "rsi(14),ema(20),macd(12,26,9)"
@@ -504,7 +504,7 @@ def data_fetch_candles(
         indicators="rsi(14),ema(20),macd(12,26,9)"
     )
 
-    # Opt in to historical candle spread output
+    # Add the lowest spread inside each candle
     data_fetch_candles(symbol="EURUSD", include_spread=True)
     """
     return run_logged_operation(

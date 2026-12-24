@@ -225,8 +225,8 @@ PARAM_HINTS = {
         "Return fewer rows: a mode such as select, or {\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}."
     ),
     "include_spread": (
-        "Request MT5 historical per-bar spread values; when unavailable, the result "
-        "reports a single non-historical reference or spread_mode=unavailable."
+        "Add the lowest spread inside each bar as spread_low and spread_low_points. The usual "
+        "spread is higher, so do not take it for the cost of a trade."
     ),
     "include_incomplete": "Include the latest forming candle; defaults to false. Compact candle responses expose forming_candle_status=skipped and an inclusion hint when a forming bar is omitted; full detail also includes forming-candle counts and booleans.",
     "allow_stale": (

@@ -192,7 +192,8 @@ Fetch OHLCV candles for a symbol.
   - `cursor` (string, optional): If a range has more bars than `limit`, the answer has
     `pagination.next_cursor`. Repeat the request with it to get the next bars.
   - `ohlcv` (string): Column selector (default "ohlc").
-  - `include_spread` (bool): Append the historical candle `spread` field without changing the default row shape.
+  - `include_spread` (bool): Append `spread_low` (price) and `spread_low_points` (points), the
+    lowest spread inside each bar. The usual spread is higher, so this is not the cost of a trade.
   - `include_incomplete` (bool): Include the latest forming candle.
   - `allow_stale` (bool): Return the newest bars that MT5 has, even if quotes show
     that later bars are missing or the terminal has lost its broker (default

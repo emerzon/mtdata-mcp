@@ -7,7 +7,7 @@ from mtdata.core.cli.api import _result_has_tool_error
 @pytest.mark.parametrize("tool, field", [
     ("data_fetch_candles", "close"), ("data_fetch_ticks", "bid"),
     ("symbols_list", "symbol"), ("market_scan", "rsi"),
-    ("data_fetch_candles", "spread_available"), ("data_fetch_ticks", "flags_decoded"),
+    ("data_fetch_candles", "spread_low"), ("data_fetch_ticks", "flags_decoded"),
     ("market_scan", "quote_age_seconds"), ("market_scan", "sma_distance_pct"),
 ])
 @pytest.mark.parametrize("empty", [False, True])

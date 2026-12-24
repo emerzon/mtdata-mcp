@@ -191,7 +191,7 @@ _MT5_INVALID_DATE_RANGE_ERROR = (
 )
 
 
-_CANDLE_PRICE_COLUMNS = frozenset({"open", "high", "low", "close", "spread"})
+_CANDLE_PRICE_COLUMNS = frozenset({"open", "high", "low", "close", "spread_low"})
 
 
 def _round_price_value(value: Any, digits: int) -> Any:
@@ -1025,7 +1025,7 @@ def _extend_unique_headers(headers: List[str], columns: List[str]) -> None:
             headers.append(column)
 
 
-def _build_candle_headers(rates: pd.DataFrame, ohlcv: Optional[str], *, include_spread: bool = False) -> List[str]:
+def _build_candle_headers(rates: pd.DataFrame, ohlcv: Optional[str]) -> List[str]:
     """Name the columns of the answer before indicators and filters add theirs."""
     requested = _normalize_ohlcv_arg(ohlcv)
     if requested is None:
@@ -1035,7 +1035,7 @@ def _build_candle_headers(rates: pd.DataFrame, ohlcv: Optional[str], *, include_
     else:
         names = {"O": "open", "H": "high", "L": "low", "C": "close", "V": "tick_volume"}
         headers = ["time", *(name for letter, name in names.items() if letter in requested)]
-    return [*headers, "spread_points"] if include_spread else headers
+    return headers
 
 
 def _candle_volume_metadata(headers: List[str]) -> Dict[str, Any]:
@@ -1054,45 +1054,24 @@ def _candle_volume_metadata(headers: List[str]) -> Dict[str, Any]:
     if "real_volume" in headers:
         meta["real_volume_type"] = "traded_volume"
         units["real_volume"] = "traded_volume"
-    if "spread" in headers:
-        units["spread"] = "absolute_price"
-    if "spread_points" in headers:
-        units["spread_points"] = "broker_points"
+    if "spread_low" in headers:
+        units["spread_low"] = "absolute_price"
+    if "spread_low_points" in headers:
+        units["spread_low_points"] = "broker_points"
     if units:
         meta["units"] = units
     return meta
 
 
-def _normalize_candle_spread_columns(
-    df: pd.DataFrame,
-    headers: List[str],
-    *,
-    price_point: Optional[float],
-) -> None:
-    """Expose MT5 candle spread with explicit price and point units."""
-    if "spread_points" not in df.columns and "spread" in df.columns:
-        df.rename(columns={"spread": "spread_points"}, inplace=True)
-    if "spread_points" not in df.columns:
+def _add_spread_columns(df: pd.DataFrame, headers: List[str], *, price_point: Optional[float]) -> None:
+    """Add the lowest spread inside each bar, which is what MT5 stores. Raw-spread accounts do record zeros."""
+    if "spread" not in df.columns:
         return
-    spread_points = pd.to_numeric(df["spread_points"], errors="coerce")
-    spread_available = spread_points.notna() & spread_points.gt(0.0)
-    df["spread_available"] = spread_available
-    df["spread_points"] = spread_points.astype(object).where(
-        spread_available,
-        None,
-    )
-    if "spread_points" not in headers:
-        headers.append("spread_points")
-    if "spread_available" not in headers:
-        headers.append("spread_available")
-    if price_point is None or price_point <= 0.0:
-        return
-    df["spread"] = (spread_points * float(price_point)).astype(object).where(
-        spread_available,
-        None,
-    )
-    if "spread" not in headers:
-        headers.insert(headers.index("spread_points"), "spread")
+    if price_point is not None and price_point > 0.0:
+        df["spread_low"] = df["spread"] * float(price_point)
+        headers.append("spread_low")
+    df["spread_low_points"] = df["spread"]
+    headers.append("spread_low_points")
 
 
 def _candle_time_convention_metadata(timeframe: str) -> Dict[str, str]:
@@ -1436,7 +1415,7 @@ def _prepare_candle_window(
 ) -> Tuple[pd.DataFrame, List[str], int, int]:
     """Resolve revisions and bar completion before any stateful transform."""
     if include_spread:
-        _normalize_candle_spread_columns(df, headers, price_point=price_point)
+        _add_spread_columns(df, headers, price_point=price_point)
     original_count = len(df)
     df, notices = validate_and_clean_ohlcv_frame(df, epoch_col="__epoch")
     clean_count = len(df)
@@ -2123,7 +2102,7 @@ def fetch_candles(  # noqa: C901
         # Requested bounds only clip the returned window. Bar completion is a
         # live fact and must never be advanced by a future range end.
         completion_reference_epoch = live_bar_reference_epoch
-        headers = _build_candle_headers(rates, ohlcv, include_spread=include_spread)
+        headers = _build_candle_headers(rates, ohlcv)
         client_tz = None if force_utc else _resolve_client_tz()
         _use_ctz = client_tz is not None
         try:
@@ -2553,10 +2532,6 @@ def fetch_candles(  # noqa: C901
             payload["hint"] = "Set include_incomplete=true to include the latest forming candle."
         if isinstance(freshness_diagnostics, dict):
             payload["meta"]["diagnostics"]["freshness"] = dict(freshness_diagnostics)
-        if include_spread:
-            payload["spread_historical_source"] = "mt5_candle"
-            payload["spread_historical_available"] = True
-            payload["spread_mode"] = "per_bar"
         if session_gap_warning:
             payload["meta"]["diagnostics"]["session_gaps"]["warning"] = session_gap_warning
         payload["timezone"] = display_timezone_label(
@@ -2689,80 +2664,6 @@ def fetch_candles(  # noqa: C901
             warns.append(session_gap_warning)
             payload['warnings'] = warns
 
-        # If include_spread requested but spread data is missing or all zero, try fallback estimate from recent ticks.
-        if include_spread:
-            data_rows = payload.get("data", []) or []
-            spread_row_count = len(data_rows)
-            spread_available_count = 0
-            for row in data_rows:
-                if isinstance(row, dict):
-                    if row.get("spread_available") is True:
-                        spread_available_count += 1
-
-            spread_missing_count = max(0, spread_row_count - spread_available_count)
-            coverage_pct = (
-                (spread_available_count / float(spread_row_count)) * 100.0
-                if spread_row_count
-                else 0.0
-            )
-            payload["spread_historical_available"] = bool(
-                spread_row_count and spread_missing_count == 0
-            )
-            payload["spread_historical_coverage_pct"] = round(coverage_pct, 2)
-            payload["spread_missing_count"] = spread_missing_count
-            payload["spread_source"] = (
-                "mt5_candle"
-                if spread_missing_count == 0 and spread_row_count
-                else "mt5_candle_partial"
-                if spread_available_count
-                else "unavailable"
-            )
-            if spread_missing_count:
-                payload["spread_mode"] = (
-                    "partial_per_bar" if spread_available_count else "unavailable"
-                )
-                payload.setdefault("warnings", []).append(
-                    "Historical candle spread is unavailable for "
-                    f"{spread_missing_count} of {spread_row_count} row(s); those "
-                    "spread values are null and must not be treated as zero cost."
-                )
-            if spread_available_count == 0:
-                try:
-                    live_spread, reference_freshness = _live_tick_spread_reference(
-                        symbol,
-                        symbol_info=_info or _info_before,
-                    )
-                    if live_spread is not None:
-                        estimate = float(live_spread)
-                        payload.setdefault("warnings", []).append(
-                            "include_spread requested but historical per-bar spread is "
-                            "unavailable; a single current live ticker reference "
-                            f"({estimate:g}) is returned "
-                            "at payload level and is not per-bar historical spread."
-                        )
-                        payload["spread_reference"] = {
-                            "value": estimate,
-                            "unit": "price",
-                            "source": "live_ticker",
-                            "basis": "single_reference_not_per_bar_historical",
-                            **reference_freshness,
-                        }
-                        payload["spread_mode"] = "single_reference"
-                        payload["spread_source"] = "live_ticker"
-                        payload.setdefault("meta", {}).setdefault("diagnostics", {}).setdefault("spread_estimate", {})["estimated_mean"] = estimate
-                        payload["meta"]["diagnostics"]["spread_estimate"]["source"] = "live_ticker"
-                        payload["meta"]["diagnostics"]["spread_estimate"]["unit"] = "price"
-                except Exception:
-                    payload.setdefault("warnings", []).append("include_spread requested but spread unavailable; no fallback available.")
-                if payload.get("spread_mode") == "unavailable" and not any(
-                    "include_spread requested" in str(item)
-                    for item in payload.get("warnings", [])
-                ):
-                    payload.setdefault("warnings", []).append(
-                        "include_spread requested but historical per-bar spread and a "
-                        "live/tick reference are unavailable."
-                    )
-
         return payload
     except DenoiseParameterError as exc:
         return build_error_payload(
@@ -2816,9 +2717,3 @@ def fetch_candles(  # noqa: C901
                 "end": str(end) if end else None,
             },
         }
-
-
-def _live_tick_spread_reference(symbol: str, *, symbol_info: Any = None):
-    from .ticks import _live_tick_spread_reference as resolve_live_tick_spread
-
-    return resolve_live_tick_spread(symbol, symbol_info=symbol_info)

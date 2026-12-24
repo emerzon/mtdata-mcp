@@ -462,7 +462,7 @@ def get_history(
     ohlcv: Annotated[Optional[str], Query()] = "ohlc",
     include_spread: Annotated[
         bool,
-        Query(description="Append historical candle spread to each row."),
+        Query(description="Append the lowest spread inside each bar."),
     ] = False,
     include_incomplete: Annotated[
         bool,
