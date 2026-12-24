@@ -11,6 +11,8 @@ from tests.services.finviz._site import Site
 @pytest.fixture
 def site(monkeypatch):
     """finviz.com for one test: what it serves is put into ``site.pages``."""
+    if not hasattr(finvizfinance.util, "set_session"):
+        pytest.fail("These tests need the finvizfinance version of pyproject.toml. Run: pip install -e .")
     monkeypatch.setattr(client, "_closed_until", 0.0)
     client._pages.clear()
     stand_in = Site()

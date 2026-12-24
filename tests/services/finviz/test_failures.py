@@ -28,7 +28,7 @@ PAGES = {
 
 
 @pytest.fixture(autouse=True)
-def waits(monkeypatch):
+def waits(site, monkeypatch):
     """How long the library waited before each repetition."""
     pauses = []
     monkeypatch.setattr("finvizfinance.util.time.sleep", pauses.append)
