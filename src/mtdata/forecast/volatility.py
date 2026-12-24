@@ -36,7 +36,6 @@ from ..utils.time import _format_time_minimal, bar_close_epoch
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
-    default_seasonality,
     describe_forecast_calendar_treatment,
     log_returns_from_prices,
     next_times_from_last,
@@ -55,6 +54,7 @@ from .requests import (
     VolatilityProxyLiteral,
     volatility_lookback,
 )
+from .series_traits import default_seasonality
 from .volatility_catalog import (
     GARCH_METHODS,
     GARCH_MIN_RETURNS,
@@ -847,7 +847,7 @@ def _estimate_garch(request: _Request, inputs: _Inputs) -> _Estimate:
 
 
 def _season(request: _Request, inputs: _Inputs) -> int:
-    """Bars after which the forecaster expects a pattern to repeat, or 0 for none."""
+    """Bars after which a pattern may repeat, or 0 if there should be none."""
     settings, sarima = request.settings, request.method == "sarima"
     order = settings.get("seasonal_order")
     asked = order[3] if isinstance(order, (list, tuple)) and len(order) == 4 else settings.get("seasonality")
@@ -892,6 +892,8 @@ def _estimate_proxy(request: _Request, inputs: _Inputs) -> _Estimate:
     params: Dict[str, Any] = {
         key: value for key, value in request.settings.items() if key not in ("lookback", "time_of_day", "seasonality")
     }
+    if request.settings.get("seasonality") is not None:
+        params["seasonality"] = season
     evidence = _describe_inputs(
         request, inputs, count, operation=f"forecast_{method}_on_{proxy}_volatility_proxy",
         model_input=series, fields=[proxy], transformation=f"scale_{proxy}_to_an_average_near_one",
@@ -945,8 +947,7 @@ def _estimate_proxy(request: _Request, inputs: _Inputs) -> _Estimate:
             context={"method": method, "timeframe": request.timeframe},
         )
     params["fit_bars"] = count
-    # ETS reports a season of 0 if the history does not show the one that it was offered.
-    params.setdefault("seasonality", season)
+    params.setdefault("seasonality", 0)
     return _Estimate(variances, count, params, evidence, details, warnings)
 
 

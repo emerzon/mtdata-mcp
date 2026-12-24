@@ -42,7 +42,6 @@ def build_model_reuse_metadata(
     params = dict(canonical.get("params") or {})
     training_context = params.pop("_training_context", None)
     quantity = str(params.pop("quantity", "price"))
-    params["seasonality"] = int(canonical.get("seasonality") or 1)
 
     timeframe = str(canonical.get("timeframe") or "")
     scope = str(data_scope)

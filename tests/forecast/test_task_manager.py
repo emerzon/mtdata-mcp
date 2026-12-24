@@ -410,7 +410,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
                 "method": "fake",
                 "horizon": 5,
                 "quantity": "price",
-                "params": {"alpha": 0.1, "seasonality": 1},
+                "params": {"alpha": 0.1},
                 "features": {"lags": [1, 2]},
                 "start": "2025-01-01",
                 "end": "2025-12-31",

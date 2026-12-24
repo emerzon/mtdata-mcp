@@ -20,7 +20,6 @@ from mtdata.forecast.common import (
     _extract_forecast_values,
     _normalize_weights,
     build_ci_diagnostics,
-    default_seasonality,
     edge_pad_to_length,
     fetch_history,
     log_returns_from_prices,
@@ -251,47 +250,6 @@ class TestCreateTrainingDataframes:
         series = np.array([5.0, 10.0, 15.0])
         Y_df, _, _ = _create_training_dataframes(series, fh=1)
         np.testing.assert_array_equal(Y_df["y"].values, series)
-
-
-# ===================================================================
-# 5. default_seasonality
-# ===================================================================
-class TestDefaultSeasonality:
-    def test_m1(self):
-        # M1 = 60s, 86400/60 = 1440
-        assert default_seasonality("M1") == 1440
-
-    def test_h1(self):
-        # H1 = 3600s, 86400/3600 = 24
-        assert default_seasonality("H1") == 24
-
-    def test_h4(self):
-        # H4 = 14400s, 86400/14400 = 6
-        assert default_seasonality("H4") == 6
-
-    def test_d1(self):
-        assert default_seasonality("D1") == 5
-
-    def test_w1(self):
-        assert default_seasonality("W1") == 52
-
-    def test_mn1(self):
-        assert default_seasonality("MN1") == 12
-
-    def test_unknown_timeframe(self):
-        assert default_seasonality("INVALID") == 0
-
-    def test_m5(self):
-        # M5 = 300s, 86400/300 = 288
-        assert default_seasonality("M5") == 288
-
-    def test_m15(self):
-        # M15 = 900s, 86400/900 = 96
-        assert default_seasonality("M15") == 96
-
-    def test_m30(self):
-        # M30 = 1800s, 86400/1800 = 48
-        assert default_seasonality("M30") == 48
 
 
 # ===================================================================

@@ -55,14 +55,10 @@ def test_seasonal_naive_validation_and_repeating_pattern():
 
     out = method.forecast(pd.Series([1.0, 2.0, 3.0, 4.0]), horizon=5, seasonality=2, params={})
     assert np.allclose(out.forecast, [3.0, 4.0, 3.0, 4.0, 3.0])
-    assert out.params_used == {"m": 2}
+    assert out.params_used == {"seasonality": 2}
 
 
-def test_theta_forecast_tracks_trend_and_reports_alpha_and_slope(monkeypatch):
-    monkeypatch.setattr(
-        "mtdata.forecast.methods.statsforecast.GenericStatsForecastMethod.forecast",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("unavailable")),
-    )
+def test_theta_forecast_tracks_trend_and_reports_alpha_and_slope():
     method = cl.ThetaMethod()
     series = pd.Series([2.0, 4.0, 6.0, 8.0])
     out = method.forecast(series, horizon=2, seasonality=0, params={})
@@ -71,8 +67,7 @@ def test_theta_forecast_tracks_trend_and_reports_alpha_and_slope(monkeypatch):
     assert out.params_used is not None
     assert 0.0 < out.params_used["alpha"] <= 1.0
     assert out.params_used["trend_slope"] == pytest.approx(2.0, abs=1e-10)
-    assert out.params_used["m"] == 1
-    assert out.params_used["seasonality_applied"] is False
+    assert out.params_used["seasonality"] == 0
     assert out.forecast.shape == (2,)
     assert np.all(out.forecast > 0.0)
 
@@ -84,27 +79,30 @@ def test_theta_forecast_rejects_non_finite_series_values():
         method.forecast(pd.Series([2.0, np.nan, 6.0]), horizon=2, seasonality=0, params={})
 
 
-def test_theta_forecast_deseasonalizes_and_restores_requested_cycle(monkeypatch):
-    monkeypatch.setattr(
-        "mtdata.forecast.methods.statsforecast.GenericStatsForecastMethod.forecast",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("unavailable")),
-    )
+def test_theta_forecast_deseasonalizes_and_restores_a_cycle():
     method = cl.ThetaMethod()
     trend = 10.0 + 0.5 * np.arange(24, dtype=float)
     seasonal = np.tile(np.array([-2.0, 1.0, 3.0, -2.0]), 6)
     series = pd.Series(trend + seasonal)
 
     out = method.forecast(series, horizon=8, seasonality=4, params={})
-    nonseasonal = method.forecast(series, horizon=8, seasonality=1, params={})
+    nonseasonal = method.forecast(series, horizon=8, seasonality=0, params={"seasonality": 0})
 
-    assert out.params_used["m"] == 4
-    assert out.params_used["seasonality_applied"] is True
+    assert (out.params_used["seasonality"], nonseasonal.params_used["seasonality"]) == (4, 0)
     assert not np.allclose(out.forecast, nonseasonal.forecast)
     assert np.allclose(np.diff(out.forecast[:4]), np.diff(out.forecast[4:]))
 
 
+def test_theta_uses_a_season_only_if_asked_to_or_if_the_history_shows_one():
+    prices = pd.Series(100 + np.cumsum(np.random.default_rng(3).normal(0, 0.1, 300)))
+    seasons = [
+        cl.ThetaMethod().forecast(prices, 5, 24, params).params_used["seasonality"] for params in ({}, {"seasonality": 24})
+    ]
+    assert seasons == [0, 24]
+
+
 def test_theta_forecast_rejects_noncanonical_parameters():
-    with pytest.raises(ValueError, match="does not accept"):
+    with pytest.raises(ValueError, match="takes no parameter but seasonality"):
         cl.ThetaMethod().forecast(
             pd.Series([1.0, 2.0, 3.0]),
             horizon=2,
@@ -136,8 +134,7 @@ def test_theta_forecast_reports_native_fit_parameters():
     )
 
     assert out.params_used["theta"] == 2.0
-    assert out.params_used["m"] == 1
-    assert out.params_used["seasonality_applied"] is False
+    assert out.params_used["seasonality"] == 0
     assert out.params_used["trend_slope"] == pytest.approx(2.0, abs=1e-10)
 
 def test_fourier_ols_default_and_custom_params():
@@ -145,20 +142,24 @@ def test_fourier_ols_default_and_custom_params():
     series = pd.Series(np.linspace(10.0, 20.0, 24))
 
     default = method.forecast(series, horizon=3, seasonality=12, params={})
-    assert default.params_used == {"seasonality": 12, "terms": 1, "trend": False}
-    assert default.forecast.shape == (3,)
-    assert np.issubdtype(default.forecast.dtype, np.floating)
+    assert default.params_used == {"seasonality": 0, "terms": 0, "trend": False}
+    assert default.forecast == pytest.approx([20.0] * 3)
+
+    asked = method.forecast(series, horizon=3, seasonality=12, params={"seasonality": 12})
+    assert asked.params_used == {"seasonality": 12, "terms": 1, "trend": False}
+    shown = method.forecast(series + np.tile([1.0, -1.0], 12), horizon=3, seasonality=2, params={})
+    assert shown.params_used == {"seasonality": 2, "terms": 1, "trend": False}
 
     no_seasonality = method.forecast(series, horizon=2, seasonality=0, params={"terms": 2, "trend": None})
     assert no_seasonality.params_used == {"seasonality": 0, "terms": 0, "trend": False}
     assert no_seasonality.forecast == pytest.approx([20.0, 20.0])
 
-    custom = method.forecast(series, horizon=2, seasonality=12, params={"terms": 9, "trend": "true"})
+    custom = method.forecast(series, horizon=2, seasonality=12, params={"seasonality": 12, "terms": 9, "trend": "true"})
     assert custom.params_used == {"seasonality": 12, "terms": 6, "trend": True}
     assert custom.forecast.shape == (2,)
 
     seasonality_one = method.forecast(series, horizon=2, seasonality=1, params={"terms": 3, "trend": True})
-    assert seasonality_one.params_used == {"seasonality": 1, "terms": 0, "trend": True}
+    assert seasonality_one.params_used == {"seasonality": 0, "terms": 0, "trend": True}
     assert seasonality_one.forecast.shape == (2,)
 
     with pytest.raises(ValueError, match="finite"):
@@ -197,7 +198,7 @@ def test_fourier_ols_continues_a_trend_and_a_seasonal_pattern():
 def test_fourier_ols_needs_two_full_cycles_for_a_seasonal_pattern():
     prices = 100.0 + np.cumsum(np.random.default_rng(5).normal(0.0, 0.1, 60))
 
-    out = cl.FourierOLSMethod().forecast(pd.Series(prices), horizon=12, seasonality=288, params={"terms": 3})
+    out = cl.FourierOLSMethod().forecast(pd.Series(prices), horizon=12, seasonality=288, params={"seasonality": 288, "terms": 3})
 
     assert out.params_used["terms"] == 0
     assert np.max(np.abs(out.forecast - prices[-1])) < 1.0

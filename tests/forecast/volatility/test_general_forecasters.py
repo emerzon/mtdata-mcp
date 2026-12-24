@@ -19,8 +19,8 @@ def forecaster(monkeypatch):
         {"name": "p", "type": "int", "description": "AR order."},
         {"name": "seasonal_order", "type": "tuple", "description": "(P,D,Q,m) order."},
     ])
-    fake.forecast.side_effect = lambda series, horizon, **_: SimpleNamespace(
-        forecast=np.ones(horizon), params_used={"fitted": True},
+    fake.forecast.side_effect = lambda series, horizon, seasonality, **_: SimpleNamespace(
+        forecast=np.ones(horizon), params_used={"fitted": True, "seasonality": seasonality},
     )
     monkeypatch.setattr(vol.ForecastRegistry, "get", lambda _method: fake)
     return fake.forecast
@@ -108,8 +108,8 @@ def test_ets_says_if_the_history_shows_no_season():
 def test_settings_of_the_tool_are_not_passed_to_the_forecaster(forecaster):
     result = PriceHistory(30).forecast(method="sarima", params={"p": 2, "lookback": 200, "seasonality": 6})
     passed = forecaster.call_args.kwargs
-    assert passed["params"]["p"] == 2
-    assert not {"lookback", "time_of_day", "seasonality"} & set(passed["params"])
+    # The season is passed on, because the forecaster would only use another one if the history shows it.
+    assert passed["params"] == {"p": 2, "seasonality": 6}
     assert (passed["horizon"], passed["seasonality"], passed["timeframe"]) == (1, 6, "H1")
     assert result["params_used"]["fitted"] is True
     assert result["params_used"]["lookback"] == 200

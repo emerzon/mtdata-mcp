@@ -12,6 +12,7 @@ from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..common import build_ci_diagnostics as _build_ci_diagnostics
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
+from ..series_traits import season_in_use
 
 try:
     from statsmodels.tsa.holtwinters import ExponentialSmoothing as _ETS
@@ -54,12 +55,16 @@ _ALPHA = {"name": "alpha", "type": "float|null", "description": "Weight of the l
 _BETA = {"name": "beta", "type": "float|null", "description": "Weight of the latest change in the trend (estimated if omitted)."}
 _GAMMA = {"name": "gamma", "type": "float|null", "description": "Weight of the latest season (estimated if omitted)."}
 _DAMPED = {"name": "damped", "type": "bool", "description": "Let the trend fade out (default: true)."}
-_SEASONALITY = {"name": "seasonality", "type": "int", "description": "Bars after which the pattern repeats."}
+_SEASONALITY = {
+    "name": "seasonality", "type": "int",
+    "description": "Bars after which the pattern repeats (default: a day of bars, if the history shows a pattern).",
+}
 
 # Trend, whether it fades out, and seasonal pattern.
 _Parts = Tuple[Optional[str], bool, Optional[str]]
 
 # The time that a seasonal ARIMA needs grows with the square of the season or faster.
+# With a day of short bars, a fit would take minutes, so it is only used if asked for.
 _LONGEST_AUTOMATIC_SEASON = 24
 
 
@@ -185,8 +190,11 @@ class HoltWintersAddMethod(ETSArimaMethod):
         exog_future: Optional[pd.DataFrame] = None,
         **kwargs
     ) -> ForecastResult:
+        damped = _reads_damped(params)
+        if params.get("seasonality") is None and season_in_use(params, series.values, seasonality) < 2:
+            return _smooth(series, horizon, params, [("add", damped, None)])
         period = _seasonal_period(seasonality, len(series), "Holt-Winters", kwargs.get("timeframe"))
-        return _smooth(series, horizon, params, [("add", _reads_damped(params), self._seasonal)], period)
+        return _smooth(series, horizon, params, [("add", damped, self._seasonal)], period)
 
 
 @ForecastRegistry.register("holt_winters_mul")
@@ -241,7 +249,7 @@ class ETSMethod(ETSArimaMethod):
         **kwargs
     ) -> ForecastResult:
         trend, seasonal, damped = self._part(params, "trend"), self._part(params, "seasonal"), _reads_damped(params)
-        period = int(seasonality or 0)
+        period = season_in_use(params, series.values, seasonality) if seasonal == "auto" else 1
         seasons = [None, "add"] if period > 1 and len(series) >= 2 * period else [None]
         if seasonal != "auto":
             seasons = [seasonal]
@@ -261,6 +269,27 @@ _ARIMA_TREND = {
 def _typical_size(values: np.ndarray) -> float:
     size = float(np.std(values))
     return size if np.isfinite(size) and size > 0 else 1.0
+
+
+def _seasonal_order(values: np.ndarray, seasonality: Any, params: Dict[str, Any]) -> Tuple[int, ...]:
+    """The seasonal part of the model, if the user asks for one or the history shows a season."""
+    if params.get("seasonal_order") is not None:
+        return tuple(int(value) for value in params["seasonal_order"])
+    given = [params.get(name) for name in "PDQ"]
+    orders = tuple(int(value or 0) for value in given)
+    asked = any(orders) or params.get("seasonality") is not None
+    season = int(seasonality or 0) if asked else season_in_use(params, values, seasonality)
+    if season > _LONGEST_AUTOMATIC_SEASON and params.get("seasonality") is None:
+        if asked:
+            raise ValueError(
+                f"A seasonal ARIMA with a season of {season} bars takes minutes to fit. "
+                "Give a shorter seasonality, for example 4 or 24, or use arima."
+            )
+        season = 0
+    if all(value is None for value in given):
+        orders = (0, 1, 1)
+    # A season of one bar is no season, which statsmodels only accepts as zero.
+    return (*orders, season) if season > 1 and any(orders) else (0, 0, 0, 0)
 
 
 def arima_trend(order: Sequence[int], seasonal_order: Sequence[int] = ()) -> str:
@@ -317,21 +346,7 @@ class ARIMAMethod(ETSArimaMethod):
         else:
             order = tuple(1 if params.get(name) is None else int(params[name]) for name in "pdq")
 
-        # A season of one bar is no season, which statsmodels only accepts as zero.
-        season = int(seasonality or 0)
-        season = season if season > 1 else 0
-        if seasonal and season > _LONGEST_AUTOMATIC_SEASON and not (params.get('seasonality') or params.get('seasonal_order')):
-            raise ValueError(
-                f"A seasonal ARIMA with a season of {season} bars takes minutes to fit. "
-                "Give a shorter seasonality, for example 4 or 24, or use arima."
-            )
-        if params.get('seasonal_order') is not None:
-            seasonal_order = tuple(int(v) for v in params.get('seasonal_order'))
-        else:
-            seasonal_order = (*(int(params.get(name) or 0) for name in "PDQ"), season)
-        if seasonal and season and not any(seasonal_order[:3]):
-            seasonal_order = (0, 1, 1, season)
-
+        seasonal_order = _seasonal_order(vals, seasonality, params) if seasonal else (0, 0, 0, 0)
         trend = params.get('trend') or arima_trend(order, seasonal_order)
         ci_alpha = kwargs.get('ci_alpha', params.get('alpha', 0.05))
         
@@ -447,8 +462,8 @@ class SARIMAMethod(ARIMAMethod):
         {"name": "d", "type": "int", "description": "Differencing order (default: 1)."},
         {"name": "q", "type": "int", "description": "MA order (default: 1)."},
         {"name": "P", "type": "int", "description": "Seasonal AR order (default: 0)."},
-        {"name": "D", "type": "int", "description": "Seasonal differencing order (default: 0)."},
-        {"name": "Q", "type": "int", "description": "Seasonal MA order (default: 0)."},
+        {"name": "D", "type": "int", "description": "Seasonal differencing order (default: 1 with a season)."},
+        {"name": "Q", "type": "int", "description": "Seasonal MA order (default: 1 with a season)."},
         _SEASONALITY,
         _ARIMA_TREND,
         {"name": "alpha", "type": "float", "description": "CI alpha (default: 0.05)."},

@@ -178,12 +178,12 @@ def test_a_single_other_setting_is_not_called_the_best(monkeypatch):
 
 def test_a_method_without_settings_is_only_compared_with_the_benchmark(monkeypatch):
     hourly(monkeypatch)
-    answer = tune(methods=["theta"])
+    answer = tune(methods=["drift"])
     assert answer["recommendation"]["explanation"] == (
-        "theta has no settings to tune. It was not reliably better than assuming that the price stays where it is, "
+        "drift has no settings to tune. It was not reliably better than assuming that the price stays where it is, "
         "so it gives no direction worth trading."
     )
-    assert answer["tuning_plan"]["settings_tried"] == {"theta": 0}
+    assert answer["tuning_plan"]["settings_tried"] == {"drift": 0}
 
 
 def test_settings_that_fail_are_counted_and_the_search_goes_on(monkeypatch):
@@ -302,7 +302,7 @@ def test_methods_are_chosen_automatically(monkeypatch):
     rising(monkeypatch)
     answer = tune(methods=None, n_trials=2, steps=4)
     assert set(answer["params_per_method"]) == {"fourier_ols", "holt", "ses", "theta"}
-    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 0}
+    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 2}
     assert answer["tuning_plan"]["chosen_automatically"][:2] == ["methods", "search_space"]
 
 

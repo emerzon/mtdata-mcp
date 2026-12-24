@@ -10,6 +10,12 @@ from statsmodels.tsa.forecasting.theta import ThetaModel
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
+from ..series_traits import season_in_use, wanders
+
+_SEASONALITY = {
+    "name": "seasonality", "type": "int",
+    "description": "Bars after which the pattern repeats, or 0 for none (default: a day of bars, if the history shows a pattern).",
+}
 
 
 class ClassicalMethod(ForecastMethod):
@@ -79,7 +85,7 @@ class DriftMethod(ClassicalMethod):
 @ForecastRegistry.register("seasonal_naive")
 class SeasonalNaiveMethod(ClassicalMethod):
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "seasonality", "type": "int", "description": "Seasonal period (m)."},
+        {"name": "seasonality", "type": "int", "description": "Bars to repeat (default: a day of bars)."},
     ]
 
     @property
@@ -104,11 +110,11 @@ class SeasonalNaiveMethod(ClassicalMethod):
             raise ValueError("SeasonalNaive forecast requires last m values to be finite")
         reps = int(math.ceil(int(horizon) / float(m)))
         f_vals = np.tile(last_season, reps)[: int(horizon)]
-        return ForecastResult(forecast=f_vals, params_used={"m": m})
+        return ForecastResult(forecast=f_vals, params_used={"seasonality": m})
 
 @ForecastRegistry.register("theta")
 class ThetaMethod(ClassicalMethod):
-    PARAMS: List[Dict[str, Any]] = []
+    PARAMS: List[Dict[str, Any]] = [_SEASONALITY]
 
     @property
     def name(self) -> str:
@@ -135,17 +141,17 @@ class ThetaMethod(ClassicalMethod):
             raise ValueError("Theta forecast requires at least 1 data point")
         if not np.all(np.isfinite(vals)):
             raise ValueError("Theta forecast requires all series values to be finite")
-        if params:
+        if set(params) - {"seasonality"}:
             raise ValueError(
-                "Theta does not accept method parameters; smoothing is fitted "
+                "Theta takes no parameter but seasonality; smoothing is fitted "
                 "by the canonical Theta model."
             )
-        m = max(1, int(seasonality))
-        seasonality_applied = m > 1 and n >= 2 * m
+        m = season_in_use(params, vals, seasonality)
+        seasonal = m > 1 and n >= 2 * m
         model = ThetaModel(
             pd.Series(vals),
-            period=m if seasonality_applied else None,
-            deseasonalize=seasonality_applied,
+            period=m if seasonal else None,
+            deseasonalize=seasonal,
             use_test=False,
             method="additive",
         )
@@ -159,15 +165,14 @@ class ThetaMethod(ClassicalMethod):
                 "alpha": float(fitted._alpha),
                 "trend_slope": float(fitted._b0),
                 "theta": 2.0,
-                "m": m,
-                "seasonality_applied": seasonality_applied,
+                "seasonality": m if seasonal else 0,
             },
         )
 
 @ForecastRegistry.register("fourier_ols")
 class FourierOLSMethod(ClassicalMethod):
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "seasonality", "type": "int", "description": "Bars after which the pattern repeats, or 0 for none."},
+        _SEASONALITY,
         {"name": "terms", "type": "int", "description": "Number of waves in the pattern (default: 1)."},
         {"name": "trend", "type": "bool", "description": "Continue the straight trend of the history (default: False)."},
     ]
@@ -189,12 +194,13 @@ class FourierOLSMethod(ClassicalMethod):
 
         One wave without a trend made the smallest errors in tests on past prices of
         many markets. More waves and a trend mostly repeat the noise of the history.
+        Without a season or a trend, the forecast repeats the last price.
         """
         vals = np.asarray(series.values, dtype=float)
         if not np.all(np.isfinite(vals)):
             raise ValueError("FourierOLS forecast requires all series values to be finite")
         n = int(vals.size)
-        period = max(int(seasonality), 0)
+        period = season_in_use(params, vals, seasonality)
         terms = 1 if params.get('terms') is None else max(int(params['terms']), 0)
         trend = parse_bool_like(params.get('trend'), allow_none=True)
         if trend is UNPARSED_BOOL:
@@ -219,12 +225,12 @@ class FourierOLSMethod(ClassicalMethod):
         misses = vals - curve[:n]
         # Prices wander away from any fitted curve, so the last miss carries over
         # to the next bars. Returns scatter around it, and their last miss doesn't.
-        if n > 1 and np.mean(np.abs(np.diff(misses))) < np.mean(np.abs(misses)):
+        if wanders(misses):
             f_vals = f_vals + misses[-1]
         return ForecastResult(
             forecast=f_vals.astype(float, copy=False), 
             params_used={
-                "seasonality": period,
+                "seasonality": period if waves else 0,
                 "terms": waves,
                 "trend": bool(trend),
             },

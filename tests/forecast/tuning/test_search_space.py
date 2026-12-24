@@ -42,7 +42,7 @@ def test_methods_know_the_settings_that_are_tried_by_default(quantity):
 
 
 def test_methods_without_settings_have_nothing_to_try():
-    assert default_space("theta", "price") == {}
+    assert default_space("drift", "price") == {}
     assert default_space("naive", "price") == {}
     assert extremes({}) == [{}]
 

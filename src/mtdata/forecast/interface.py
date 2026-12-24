@@ -612,9 +612,7 @@ class ForecastMethod(ABC):
         for model identity.  Override to include method-specific training
         parameters that affect the trained artifact.
         """
-        _PREDICTION_ONLY_KEYS = frozenset({
-            "ci_alpha", "as_of", "seasonality",
-        })
+        _PREDICTION_ONLY_KEYS = frozenset({"ci_alpha", "as_of"})
         filtered_params = {
             k: v for k, v in sorted((params or {}).items())
             if k not in _PREDICTION_ONLY_KEYS

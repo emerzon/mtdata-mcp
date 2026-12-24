@@ -172,7 +172,7 @@ def test_an_unknown_timeframe_is_refused():
     ({"params_per_method": {"theta": {}, "THETA": {}}}, "Duplicate params_per_method key 'theta'"),
     ({"methods": ["ses"], "params": {"alfa": 0.5}}, "'ses' key(s): alfa"),
     ({"methods": ["ses", "theta"], "params": {"alpha": 0.5}}, "'theta' key(s): alpha"),
-    ({"params_per_method": {"theta": {"seasonality": 24}}}, "'theta' key(s): seasonality"),
+    ({"params_per_method": {"theta": {"season": 24}}}, "'theta' key(s): season"),
     ({"methods": ["ewma"], "quantity": "volatility", "params": {"lambda": 0.9}}, "Unknown ewma params key(s): lambda"),
     ({"dimred_method": "pca"}, "dimred_method requires features"),
     ({"denoise": {"method": "wavelet", "causality": "causal"}}, "does not support causality='causal'"),

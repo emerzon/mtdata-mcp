@@ -303,16 +303,14 @@ class TestTrainingFingerprint(unittest.TestCase):
         )
         self.assertNotIn("ci_alpha", fp["params"])
         self.assertNotIn("as_of", fp["params"])
-        self.assertNotIn("seasonality", fp["params"])
-        self.assertEqual(fp["params"]["quantity"], "price")
-        self.assertIn("lr", fp["params"])
+        self.assertEqual(fp["params"], {"lr": 0.01, "quantity": "price", "seasonality": 1})
 
-        without_duplicate = m.training_fingerprint(
-            horizon=10,
-            seasonality=1,
-            params={"lr": 0.01, "quantity": "price"},
-        )
-        self.assertEqual(fp, without_duplicate)
+    def test_a_season_that_was_asked_for_makes_another_model(self):
+        # Without a request, a season is only used if the history shows one.
+        m = _TrainableDummy()
+        asked = m.training_fingerprint(horizon=10, seasonality=24, params={"seasonality": 24})
+        tried = m.training_fingerprint(horizon=10, seasonality=24, params={})
+        self.assertNotEqual(m.hash_fingerprint(asked), m.hash_fingerprint(tried))
 
     def test_fingerprint_deterministic(self):
         m = _TrainableDummy()

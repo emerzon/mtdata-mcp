@@ -23,6 +23,7 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
+from ..utils.coercion import finite_real
 from ..utils.denoise import (
     apply_denoise,
     consume_denoise_warnings,
@@ -52,7 +53,6 @@ from ..utils.utils import (
 from . import forecast_preprocessing as _forecast_preprocessing
 from .common import (
     _parse_as_of_bound,
-    default_seasonality,
     describe_forecast_calendar_treatment,
     is_standard_weekend_closed_epoch,
     next_times_from_last,
@@ -83,6 +83,7 @@ from .model_compatibility import (
 )
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
 from .requests import MAX_FORECAST_HORIZON, forecast_ci_alpha
+from .series_traits import default_seasonality
 
 if TYPE_CHECKING:
     from .interface import ForecastMethod
@@ -312,10 +313,27 @@ _HISTORY_YEARS = 5
 _HISTORY_SEASONS = 3
 # Least history of a forecast of the past, if no lookback says otherwise.
 FEWEST_TRAINING_BARS = 50
+# Methods that repeat the last season, even if the history shows no pattern.
+_SEASONAL_METHODS = frozenset({"seasonal_naive", "sf_seasonalnaive"})
+
+
+def _season_to_show(method_l: str, seasonality: int, params: Dict[str, Any]) -> int:
+    """The season that the history has to contain several times, or 0.
+
+    One that nobody asked for makes no history longer. If the bars are too few to show it,
+    the forecast does without.
+    """
+    if params.get("seasonality") is not None:
+        return seasonality
+    given = params.get("season_length")
+    lengths = [finite_real(value) for value in (given if isinstance(given, (list, tuple)) else [given])]
+    longest = max((int(length) for length in lengths if length is not None), default=0)
+    return longest or (seasonality if method_l in _SEASONAL_METHODS else 0)
 
 
 def _fewest_bars(method_l: str, horizon: int, seasonality: int, params: Dict[str, Any]) -> int:
     """History below which a forecast is marked as unreliable."""
+    season = _season_to_show(method_l, seasonality, params)
     if method_l == 'analog':
         window_size, search_depth = analog_window(params)
         return max(100, search_depth + analog_overhead_bars(window_size, horizon))
@@ -336,12 +354,10 @@ def _fewest_bars(method_l: str, horizon: int, seasonality: int, params: Dict[str
             return max(100, min_train + int(horizon) + cv_points + 2)
         return max(100, int(horizon) + 10)
     if method_l == 'seasonal_naive':
-        return max(3 * seasonality, int(horizon) + seasonality + 2)
+        return max(3 * season, int(horizon) + season + 2)
     if method_l in ('theta', 'fourier_ols'):
-        return max(300, int(horizon) + (2 * seasonality if seasonality else 50))
-    if method_l in ('holt_winters_add', 'holt_winters_mul'):
-        return max(100, int(horizon) + 2 * seasonality)
-    return max(100, int(horizon) + 10)
+        return max(300, int(horizon) + (2 * season if season else 50))
+    return max(100, int(horizon) + (2 * season if season else 10))
 
 
 def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int],
@@ -350,19 +366,12 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
     """History that a forecast learns from: the given lookback, or the default."""
     if lookback is not None and lookback > 0:
         return int(lookback)
-    fewest = _fewest_bars(method_l, horizon, seasonality, params or {})
+    params = params or {}
+    fewest = _fewest_bars(method_l, horizon, seasonality, params)
     if method_l == 'analog':
         return fewest
     years = int(_HISTORY_YEARS * 365.25 * 86400 / TIMEFRAME_SECONDS[timeframe])
-    bars = max(fewest, min(_HISTORY_BARS, years))
-    seasons = _HISTORY_SEASONS * seasonality
-    return max(bars, seasons) if seasons > bars and _takes_season(method_l) else bars
-
-
-def _takes_season(method_l: str) -> bool:
-    from .forecast_methods import get_method_param_names
-
-    return not {"seasonality", "season_length"}.isdisjoint(get_method_param_names(method_l))
+    return max(fewest, min(_HISTORY_BARS, years), _HISTORY_SEASONS * _season_to_show(method_l, seasonality, params))
 
 
 def default_training_bars(
@@ -838,9 +847,6 @@ def build_training_context(
             f"{feature_info['error']}"
         )
     training_params = dict(p)
-    # Seasonality is a shared engine argument passed positionally to every
-    # forecaster. Do not also leak it into method-specific parameter mappings.
-    training_params.pop("seasonality", None)
     training_params["_training_context"] = _training_context_fingerprint(
         df=df,
         target_series=target_series,

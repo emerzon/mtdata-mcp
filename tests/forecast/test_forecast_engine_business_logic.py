@@ -208,15 +208,20 @@ def test_weekly_and_monthly_forecasts_do_not_ask_for_decades_of_prices():
     assert fe.default_training_bars("holt", 12, "MN1") == 100
 
 
-def test_methods_with_a_season_get_three_of_them():
-    assert fe.default_training_bars("fourier_ols", 12, "M1") == 3 * 1_440
-    assert fe.default_training_bars("holt_winters_add", 12, "M1") == 3 * 1_440
+def test_a_season_that_is_needed_or_asked_for_gets_three_of_them():
+    assert fe.default_training_bars("seasonal_naive", 12, "M1") == 3 * 1_440
+    assert fe.default_training_bars("sf_seasonalnaive", 12, "M1") == 3 * 1_440
     assert fe.default_training_bars("holt_winters_add", 12, "H1", {"seasonality": 500}) == 1_500
-    assert fe.default_training_bars("holt", 12, "M1") == 1_000
+    assert fe.default_training_bars("sf_mstl", 12, "H1", {"season_length": "500"}) == 1_500
+    assert fe.default_training_bars("sf_mstl", 12, "H1", {"season_length": [24, 500]}) == 1_500
+    # A day of short bars is only tried, and left out if the history does not show it.
+    for method in ("fourier_ols", "holt_winters_add", "theta", "sf_mstl"):
+        assert fe.default_training_bars(method, 12, "M1") == 1_000
 
 
 def test_holt_winters_with_less_than_two_seasons_is_marked_as_short_of_history():
-    assert fe._fewest_bars("holt_winters_add", 12, 96, {}) == 2 * 96 + 12
+    assert fe._fewest_bars("holt_winters_add", 12, 96, {"seasonality": 96}) == 2 * 96 + 12
+    assert fe._fewest_bars("holt_winters_add", 12, 96, {}) == 100
 
 
 def test_forecast_history_sample_quality_flags_short_windows():

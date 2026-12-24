@@ -348,45 +348,6 @@ def _create_training_dataframes(series: np.ndarray, fh: int, exog_used: Optional
     return Y_df, X_df, Xf_df
 
 
-def _bars_until_same_time(observed_times: Any) -> int:
-    """After how many bars the same time of day usually comes again, or 0 if it never does.
-
-    Counting the bars of every date would be misled by the first and the last day,
-    which a history usually cuts off.
-    """
-    observed = pd.Series(observed_times)
-    unit = "s" if pd.api.types.is_numeric_dtype(observed) else None
-    times = pd.Series(pd.to_datetime(observed, unit=unit, utc=True, errors="coerce")).dropna()
-    positions = pd.Series(np.arange(len(times)), index=times.index)
-    waits = positions.groupby(times.dt.time).diff().dropna()
-    bars = int(waits.median()) if len(waits) else 0
-    return bars if bars > 1 else 0
-
-
-def default_seasonality(timeframe: str, observed_times: Any = None) -> int:
-    try:
-        sec = TIMEFRAME_SECONDS.get(timeframe)
-        if not sec or sec <= 0:
-            return 0
-        if sec < 86400:
-            if observed_times is not None:
-                try:
-                    if season := _bars_until_same_time(observed_times):
-                        return season
-                except Exception:
-                    pass
-            return int(round(86400.0 / float(sec)))
-        if timeframe == 'D1':
-            return 5
-        if timeframe == 'W1':
-            return 52
-        if timeframe == 'MN1':
-            return 12
-        return 0
-    except Exception:
-        return 0
-
-
 def observed_bars_per_session(observed_times: Any) -> Optional[float]:
     """Estimate median complete UTC-session bar count from observed timestamps."""
     try:

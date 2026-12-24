@@ -112,11 +112,21 @@ def test_ets_refuses_unknown_parts():
 @pytest.mark.parametrize(("method", "params"), [
     (ea.ETSMethod, {"seasonal": "add"}), (ea.HoltWintersAddMethod, {}), (ea.HoltWintersMulMethod, {}),
 ])
-def test_a_season_has_to_occur_twice(method, params):
+def test_a_season_that_was_asked_for_has_to_occur_twice(method, params):
     with pytest.raises(ValueError, match="seasonality of at least 2"):
-        method().forecast(_prices(), horizon=1, seasonality=1, params=params)
+        method().forecast(_prices(), horizon=1, seasonality=1, params={"seasonality": 1, **params})
     with pytest.raises(ValueError, match=r"at least 192 observations \(2 full cycles of 96 bars on M15\); got 150"):
-        method().forecast(_prices(150), horizon=12, seasonality=96, params=params, timeframe="M15")
+        method().forecast(_prices(150), horizon=12, seasonality=96, params={"seasonality": 96, **params}, timeframe="M15")
+
+
+@pytest.mark.parametrize(("method", "seasonal"), [(ea.HoltWintersAddMethod, "add"), (ea.HoltWintersMulMethod, "mul")])
+def test_holt_winters_without_a_season_is_holt(method, seasonal):
+    plain = method().forecast(_prices(), horizon=5, seasonality=24, params={})
+    assert (plain.params_used["seasonal"], plain.params_used["seasonality"]) == (None, 0)
+    assert plain.forecast == pytest.approx(ea.HoltMethod().forecast(_prices(), horizon=5, seasonality=24, params={}).forecast)
+    for prices, params in ((_seasonal(24), {}), (_prices(), {"seasonality": 24})):
+        used = method().forecast(prices, horizon=5, seasonality=24, params=params).params_used
+        assert (used["seasonal"], used["seasonality"]) == (seasonal, 24)
 
 
 def test_ets_leaves_out_a_season_that_the_history_cannot_show():
@@ -179,7 +189,7 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
         pd.Series([10.0, 11.0, 12.0]),
         horizon=2,
         seasonality=12,
-        params={"p": 2, "d": 0, "q": 1, "P": 1, "D": 0, "Q": 1, "trend": "n", "alpha": 0.1},
+        params={"p": 2, "d": 0, "q": 1, "trend": "n", "alpha": 0.1},
         exog_future=exog_future,
         exog_used=exog_used,
     )
@@ -190,12 +200,12 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
     assert np.allclose(out.ci_values[1], [31.0, 32.0])
     assert out.params_used == {
         "order": (2, 0, 1),
-        "seasonal_order": (1, 0, 1, 12),
+        "seasonal_order": (0, 0, 0, 0),
         "trend": "n",
         "exog": {"n_features": 2},
     }
     assert tuple(calls["init"]["order"]) == (2, 0, 1)
-    assert tuple(calls["init"]["seasonal_order"]) == (1, 0, 1, 12)
+    assert tuple(calls["init"]["seasonal_order"]) == (0, 0, 0, 0)
     assert isinstance(calls["init"]["exog"], np.ndarray)
     assert calls["fit"] == {"method": "lbfgs", "disp": False, "maxiter": 100}
     assert calls["forecast"]["steps"] == 2
@@ -203,10 +213,15 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
     assert calls["ci_alpha"] == 0.1
 
 
-@pytest.mark.parametrize("params", [{}, {"P": 0, "D": 0, "Q": 0}, {"seasonal_order": (0, 0, 0, 0)}])
-def test_sarima_has_a_seasonal_part_by_default(params):
-    result = ea.SARIMAMethod().forecast(_prices(100), horizon=1, seasonality=6, params=params)
-    assert result.params_used["seasonal_order"] == (0, 1, 1, 6)
+@pytest.mark.parametrize(("prices", "params", "seasonal_order"), [
+    (_seasonal(6, 100), {}, (0, 1, 1, 6)), (_prices(100), {}, (0, 0, 0, 0)),
+    (_prices(100), {"seasonality": 6}, (0, 1, 1, 6)), (_prices(100), {"Q": 1}, (0, 0, 1, 6)),
+    (_prices(100), {"P": 1, "D": None}, (1, 0, 0, 6)), (_seasonal(6, 100), {"P": 0, "D": 0, "Q": 0}, (0, 0, 0, 0)),
+    (_seasonal(6, 100), {"seasonal_order": (0, 0, 0, 0)}, (0, 0, 0, 0)), (_prices(100), {"seasonal_order": [0, 1, 0, 4]}, (0, 1, 0, 4)),
+])
+def test_sarima_has_a_seasonal_part_if_it_is_asked_for_or_the_history_shows_one(prices, params, seasonal_order):
+    result = ea.SARIMAMethod().forecast(prices, horizon=1, seasonality=6, params=params)
+    assert result.params_used["seasonal_order"] == seasonal_order
 
 
 def test_arima_without_weights_repeats_the_last_price():
@@ -219,14 +234,12 @@ def test_arima_without_weights_repeats_the_last_price():
     assert half[0] == pytest.approx(1.96 * np.sqrt(np.mean(np.diff(prices) ** 2)), rel=0.01)
 
 
-def test_sarima_refuses_a_long_season_that_nobody_asked_for():
-    prices = pd.Series(100 + np.cumsum(np.random.default_rng(2).normal(size=60)))
+def test_sarima_uses_a_season_that_takes_minutes_only_if_asked_to():
+    assert ea.SARIMAMethod().forecast(_seasonal(30, 200), 3, 30, {}).params_used["seasonal_order"] == (0, 0, 0, 0)
     with pytest.raises(ValueError, match="season of 96 bars takes minutes to fit. Give a shorter seasonality"):
-        ea.SARIMAMethod().forecast(prices, 3, 96, {})
-    # Asked for, it is tried. The other methods have no use for the season.
-    asked = {"seasonality": 30, "p": 0, "q": 0, "seasonal_order": (0, 1, 0, 30)}
-    assert ea.SARIMAMethod().forecast(prices, 3, 30, asked).params_used["seasonal_order"] == (0, 1, 0, 30)
-    assert np.isfinite(ea.ARIMAMethod().forecast(prices, 3, 96, {}).forecast).all()
+        ea.SARIMAMethod().forecast(_prices(60), 3, 96, {"Q": 1})
+    asked = {"seasonality": 30, "p": 0, "q": 0, "D": 1}
+    assert ea.SARIMAMethod().forecast(_prices(60), 3, 30, asked).params_used["seasonal_order"] == (0, 1, 0, 30)
 
 
 def test_arima_conf_int_errors_are_reported_in_metadata(monkeypatch):
@@ -317,7 +330,7 @@ def test_arima_adds_a_constant_only_without_differences(params, trend):
 
 
 def test_seasonal_differences_need_no_constant_either():
-    assert ea.SARIMAMethod().forecast(_prices(100), 2, 6, {"d": 0}).params_used["trend"] == "n"
+    assert ea.SARIMAMethod().forecast(_prices(100), 2, 6, {"d": 0, "D": 1}).params_used["trend"] == "n"
 
 
 def test_arima_does_not_depend_on_the_size_of_its_inputs():
