@@ -176,6 +176,8 @@ EXPIRATION_DESCRIPTION = (
 
 class TradePlaceRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    # Two names of a broker can differ only in upper and lower case, so an order must not change the spelling.
+    symbol_as_written: ClassVar[bool] = True
 
     symbol: str = Field(min_length=1)
     volume: TradeVolume = Field(

@@ -1261,9 +1261,9 @@ def _normalize_public_symbol_inputs(kwargs: Dict[str, Any]) -> None:
         nested_symbol = getattr(value, "symbol", None)
         if not isinstance(nested_symbol, str):
             continue
-        kwargs[name] = value.model_copy(
-            update={"symbol": nested_symbol.strip().upper()}
-        )
+        written = nested_symbol.strip()
+        as_written = getattr(type(value), "symbol_as_written", False)
+        kwargs[name] = value.model_copy(update={"symbol": written if as_written else written.upper()})
 
 
 def shape_public_tool_output(

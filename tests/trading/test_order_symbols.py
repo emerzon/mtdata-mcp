@@ -3,7 +3,7 @@
 import pytest
 
 from tests.core._terminal import json_answer
-from tests.trading._broker import Broker
+from tests.trading._broker import Broker, place
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
 
@@ -18,3 +18,13 @@ def test_symbols_with_lower_case_letters_can_be_traded(monkeypatch, name, dry_ru
         assert (answer["success"], answer["symbol"]) == (True, name), answer
         assert "symbol_input" not in answer
     assert {request["symbol"] for request in broker.sent} == (set() if dry_run else {name})
+
+
+def test_names_that_differ_only_in_case_are_not_mixed_up(monkeypatch):
+    """Tool calls turned every symbol into capitals, so an order for EURUSDm bought EURUSDM."""
+    broker = Broker().add("EURUSDM", price=2.0).add("EURUSDm").install(monkeypatch)
+    for name in ("EURUSDm", "EURUSDM"):
+        assert place(symbol=name, stop_loss=1.09 if name == "EURUSDm" else 1.95)["symbol"] == name
+    assert [request["symbol"] for request in broker.sent] == ["EURUSDm", "EURUSDM"]
+    answer = place(symbol="eurusdm", stop_loss=1.09)
+    assert answer["error_code"] == "symbol_not_found" and "EURUSDM, EURUSDm" in answer["error"] and len(broker.sent) == 2

@@ -137,7 +137,7 @@ def resolve_trading_symbol_request(
 ) -> tuple[Any, Optional[str]]:
     """Replace the symbol by the broker's spelling, such as EURUSDm or EURUSD.raw.
 
-    Tool calls bring symbols in upper case, and the broker's names are case-sensitive.
+    The broker's names are case-sensitive, and most tool calls bring symbols in upper case.
     """
     requested = str(getattr(request, "symbol", None) or "").strip()
     if not requested:
