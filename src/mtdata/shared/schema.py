@@ -333,7 +333,7 @@ PARAM_HINTS = {
     "expiration": (
         "Expiration time/date. Trade-order YYYY-MM-DD values last through 23:59:59 "
         "in the client calendar; also accepts a dateparser string, UTC epoch seconds, "
-        "or GTC. Option tools accept YYYY-MM-DD."
+        "or GTC."
     ),
     "dry_run": "Preview the action without applying changes.",
     "check_only": "Return sample sufficiency/status checks without running the full analysis.",
@@ -366,17 +366,6 @@ PARAM_HINTS = {
     ),
     "max_moneyness_pct": (
         "Maximum moneyness percent: (strike / underlying_price - 1) * 100."
-    ),
-    "quote_usable_only": (
-        "Keep only contracts with a two-sided quote and a provider quote "
-        "timestamp within the live age threshold. Yahoo and Tradier do not "
-        "supply option-quote timestamps, so this filter is rejected as "
-        "capability_unavailable."
-    ),
-    "max_quote_age_seconds": (
-        "Maximum age in seconds for a provider quote timestamp. Unknown quote "
-        "timestamps are excluded. Yahoo and Tradier do not supply option-quote "
-        "timestamps, so this filter is rejected as capability_unavailable."
     ),
     "sort_by": (
         "Option-chain sort: nearest_strike, strike, open_interest, volume, or "

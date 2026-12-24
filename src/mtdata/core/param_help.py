@@ -413,7 +413,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("options_barrier_price", "barrier_type"): (
         "up_in, up_out, down_in or down_out. An _out option ends when price touches the barrier, an _in option "
-        "starts then. Omit it for a knock-out on the side of spot where the barrier lies."
+        "starts then. Default: _out, on the side where the barrier lies."
     ),
     ("options_barrier_price", "maturity_basis"): (
         "Interpret maturity_days as calendar_days or business_days in the selected QuantLib calendar."
@@ -448,9 +448,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Heston spot-variance correlation rho in [-1, 1]. Required with --model heston."
     ),
     ("options_barrier_price", "volatility"): (
-        "Yearly volatility as a decimal fraction; 0.20 = 20%. Required with model=black_scholes_merton, refused with "
-        "model=heston. Take implied_volatility from options_chain or volatility_annualized from "
-        "forecast_volatility_estimate."
+        "Per year, as a fraction: 0.2 is 20%. Required, but refused with model=heston. Take implied_volatility "
+        "of options_chain or volatility_annualized of forecast_volatility_estimate."
     ),
     ("options_barrier_price", "risk_free_rate"): (
         "Yearly risk-free rate r of the currency in which the option is priced, as a decimal fraction; 0.05 = 5%. "
