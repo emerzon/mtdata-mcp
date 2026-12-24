@@ -18,7 +18,7 @@ def test_a_market_order_goes_out_with_its_levels(broker, order, side, price):
     )
     assert (answer["success"], answer["filled_volume"]) == (True, 0.1)
     assert (answer["price"], answer["position_ticket"]) == (price, 1001)
-    assert answer["protection_status"] == "protected"
+    assert answer["protection_status"] == "protected" and answer["slippage_points"] == 0
 
 
 @pytest.mark.parametrize("wrong, code, word", [
@@ -164,12 +164,43 @@ def requoted(broker, points):
     return reply
 
 
+def test_requotes_cannot_add_up_to_more_than_the_allowed_slippage(broker):
+    """Each requote was accepted with the full allowance again: with 20 points allowed, 600 were possible."""
+    broker.replies = [requoted(broker, 8), requoted(broker, 8), requoted(broker, 8)]
+    answer = place(**LEVELS, deviation=20)
+    assert [request["deviation"] for request in broker.sent] == [20, 12, 4]
+    assert answer["error_code"] == "price_moved_beyond_deviation" and not broker.book
+    assert (answer["quoted_price"], answer["price_now"]) == (1.1001, pytest.approx(1.10034))
+
+
+def test_a_requote_within_the_allowance_is_accepted_and_reported(broker):
+    broker.replies = [requoted(broker, 8)]
+    answer = place(**LEVELS, deviation=20)
+    assert (answer["quoted_price"], answer["price"], answer["slippage_points"]) == (1.1001, pytest.approx(1.10018), 8)
+
+
 def test_the_price_is_read_after_the_pause_and_not_before(broker):
     moments = []
     broker.on_send = lambda request: moments.append((broker.now, request["price"]))
     broker.replies = [requoted(broker, 5)]
     place(**LEVELS)
     assert moments[1][0] - moments[0][0] == pytest.approx(0.15, abs=1e-3) and moments[1][1] == pytest.approx(1.10015)
+
+
+@pytest.mark.parametrize("spread, limit, allowed", [(5, None, 20), (400, None, 800), (400, "300", 300)])
+def test_the_usual_allowance_follows_the_spread(monkeypatch, limits, spread, limit, allowed):
+    """20 points are a 25th of the spread of BTCUSD, and half a percent of the price of LTCUSD."""
+    broker = Broker().add(spread=spread, trade_exemode=1).install(monkeypatch)
+    if limit:
+        limits(SAFETY_MAX_DEVIATION=limit)
+    place(**LEVELS)
+    assert broker.sent[0]["deviation"] == allowed
+
+
+def test_a_broker_that_ignores_the_allowance_is_named(monkeypatch):
+    Broker().add(trade_exemode=2).install(monkeypatch)
+    assert "deviation_has_no_effect" in codes(preview(**LEVELS, deviation=5))
+    assert "deviation_has_no_effect" not in codes(preview(**LEVELS))
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
@@ -222,4 +253,4 @@ def test_too_large_an_order_is_refused_with_the_volume_that_fits(broker):
 
 def test_an_answer_shows_the_same_in_json(broker):
     answer = json_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, **LEVELS)
-    assert (answer["price"], answer["sl_tp_result"]["status"]) == (1.1001, "applied")
+    assert (answer["quoted_price"], answer["price"], answer["sl_tp_result"]["status"]) == (1.1001, 1.1001, "applied")

@@ -260,7 +260,7 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 | `MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL` | — | Per-symbol max volume map. Format: `SYMBOL:VALUE,SYMBOL=VALUE`, e.g. `EURUSD:0.50,BTCUSD=0.03`. |
 | `MTDATA_TRADE_SAFETY_MAX_VOLUME` | — | Optional max-volume cap applied through the safety-policy layer. Usually `MTDATA_TRADE_MAX_VOLUME` is easier to reason about. |
 | `MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS` | `false` | Require a stop-loss for guarded orders. Recommended when wallet-risk caps are enabled. |
-| `MTDATA_TRADE_SAFETY_MAX_DEVIATION` | — | Maximum allowed MT5 deviation/slippage value in points. |
+| `MTDATA_TRADE_SAFETY_MAX_DEVIATION` | — | Maximum allowed MT5 deviation/slippage value in points. Orders without `--deviation` ask for no more than this. |
 | `MTDATA_TRADE_SAFETY_REDUCE_ONLY` | `false` | Only allow orders that reduce existing exposure. |
 | `MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT` | — | Block orders when account margin level is below this threshold. |
 | `MTDATA_TRADE_MAX_FLOATING_LOSS` | — | Block orders when current unrealized account loss exceeds this amount. |

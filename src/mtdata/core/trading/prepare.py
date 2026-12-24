@@ -37,6 +37,12 @@ _OPPOSITE = {"BUY": "SELL", "SELL": "BUY"}
 _ORDER_TYPE_CODES = {name: code for code, name in enumerate(
     ("BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT")
 )}
+# Slippage that an order allows if nobody says otherwise, in points. Where brokers enforce it, 20 points are half a
+# percent for LTCUSD, but only a 25th of the usual spread of BTCUSD. With twice the spread, the price moves away by more
+# between two ticks in at most 1.1% of the cases for each of 15 symbols (31% for BTCUSD with 20 points), measured on
+# the later half of 99,000 M1 bars each.
+_LEAST_DEVIATION = 20
+
 
 @dataclass
 class OrderPlan:
@@ -113,7 +119,7 @@ def prepare_order(
     expiration: Any = None,
     comment: Optional[str] = None,
     magic: Optional[int] = None,
-    deviation: int = 20,
+    deviation: Optional[int] = None,
     require_stop_loss: bool = False,
     tag: Optional[str] = None,
     dry_run: bool = False,
@@ -156,7 +162,7 @@ def _check_new_symbol(mt5: Any, plan: OrderPlan, not_ready: Optional[str], wante
 
 def _check(
     mt5: Any, plan: OrderPlan, *, price: Any, stop_limit_price: Any, stop_loss: Any, take_profit: Any, expiration: Any,
-    comment: Optional[str], magic: Optional[int], deviation: int, require_stop_loss: bool, tag: Optional[str],
+    comment: Optional[str], magic: Optional[int], deviation: Optional[int], require_stop_loss: bool, tag: Optional[str],
     dry_run: bool,
 ) -> None:
     account, account_state, account_block = _assess_order_account_state(mt5)
@@ -193,6 +199,7 @@ def _check(
         _check_money(mt5, plan, account, entry, opposite)
     if dry_run and quote and not plan.pending:
         _compare_spread(mt5, plan, quote)
+    deviation = _allowed_slippage(plan, deviation, quote)
     _check_guardrails(mt5, plan, account, entry, deviation, dry_run)
     _build_request(mt5, plan, entry, comment, magic, deviation, expiration, tag)
     plan.shown["account_state"] = account_state
@@ -452,6 +459,24 @@ def _compare_spread(mt5: Any, plan: OrderPlan, quote: Dict[str, float]) -> None:
         + (f" This order costs about {extra:,.2f} more than at other times." if extra else "")
         + " Consider waiting, or a limit order."
     ))
+
+
+def _allowed_slippage(plan: OrderPlan, deviation: Optional[int], quote: Dict[str, float]) -> int:
+    """Points that the price may be worse than the quote. Only brokers with instant or request execution mind it."""
+    enforced = {0: True, 1: True, 2: False, 3: False}.get(validation._safe_int_attr(plan.info, "trade_exemode", -1))
+    plan.shown["deviation_enforced"] = enforced
+    if deviation is not None:
+        if enforced is False and not plan.pending:
+            plan.warn("deviation_has_no_effect", (
+                f"The broker fills orders for {plan.symbol} at its own price, so deviation does not limit the slippage."
+            ))
+        return deviation
+    point = validation._safe_float_attr(plan.info, "point") or 0.0
+    spread = (quote["ask"] - quote["bid"]) / point if quote and point > 0 else 0.0
+    allowed = max(_LEAST_DEVIATION, math.ceil(2 * spread - 1e-6))
+    config = _guardrail_snapshot(trade_guardrails_config)
+    most = config.safety_policy.max_deviation if config.is_enabled() else None
+    return allowed if most is None else min(allowed, int(most))
 
 
 def _why_quote_is_unusable(symbol: str, context: Dict[str, Any]) -> tuple[str, str, str]:

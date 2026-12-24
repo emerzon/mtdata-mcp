@@ -59,7 +59,7 @@ def _reject_numeric_flag(value: Any) -> Any:
 
 TradePrice = Annotated[Union[int, float], BeforeValidator(_reject_numeric_flag)]
 TradeAmount = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
-TradeDeviation = Annotated[int, BeforeValidator(_reject_numeric_flag)]
+TradeDeviation = Annotated[int, Field(ge=0), BeforeValidator(_reject_numeric_flag)]
 TradeCount = Annotated[int, BeforeValidator(exact_integer)]
 # Keep bounds on the numeric schema inside the pre-validator and optional union.
 TradeHistoryMinutes = Annotated[int, Field(ge=1, le=MAX_TRADING_MINUTES_BACK), BeforeValidator(exact_integer)]
@@ -206,10 +206,12 @@ class TradePlaceRequest(BaseModel):
             "strategy trades. Defaults to configured order_magic when omitted."
         ),
     )
-    deviation: TradeDeviation = Field(
-        default=20,
-        ge=0,
-        description="Maximum allowed execution slippage in points.",
+    deviation: Optional[TradeDeviation] = Field(
+        default=None,
+        description=(
+            "How many points the price of a market order may be worse than the quote. By default twice the current "
+            "spread, and at least 20. Brokers with market execution ignore it."
+        ),
     )
     dry_run: StrictTradeBool = Field(
         default=True,
@@ -383,7 +385,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
         ),
     )
     comment: Optional[str] = None
-    deviation: TradeDeviation = Field(default=20, ge=0)
+    deviation: TradeDeviation = 20
     idempotency_key: Optional[str] = Field(
         default=None,
         description=IDEMPOTENCY_KEY_DESCRIPTION,

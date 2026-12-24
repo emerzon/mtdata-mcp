@@ -99,7 +99,8 @@ later (`--magic`). It is a label, not a luck charm.
 ### Deviation (slippage tolerance)
 On a market order, how many **points** the fill may differ from the quote you
 saw. Larger deviation → more likely to fill in a fast market; smaller → more
-likely to be rejected.
+likely to be rejected. Many brokers ignore it and fill at their own price
+([more](TRADING_SAFETY.md#slippage)).
 
 ### GTC vs expiration
 - **GTC** (“good till cancelled”): a pending order stays until you cancel it or

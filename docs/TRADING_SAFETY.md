@@ -93,7 +93,7 @@ eligible preview, including an unconfirmed bulk dry run, exits `0`.
 A blocked preview leaves out the figures of the order that is not sent, such as
 margin and distances. `--detail full` shows them, and for every preview the quote
 with its age, the state of the account, the smallest distance that the broker
-allows for stops, and all limits in `guardrails_preview`.
+allows for stops, the allowed slippage, and all limits in `guardrails_preview`.
 If your guardrails do not count on a demo account but would stop the same order on
 a real one, the preview says so with the blocker `guardrails_would_block_live`.
 
@@ -138,7 +138,7 @@ Requires `symbol`, `volume`, and `order_type`.
 | `--price` | — | Entry for pending orders; **omit for market orders** |
 | `--stop-loss` | — | Stop-loss price |
 | `--take-profit` | — | Take-profit price |
-| `--deviation` | `20` | Max slippage in points (market orders) |
+| `--deviation` | twice the spread, at least 20 | How many points the price of a market order may be worse than the quote ([more](#slippage)) |
 | `--require-stop-loss` | `true` | Refuse an order without a stop loss |
 | `--expiration` | — | Future pending-order expiry (`dateparser` or positive UTC epoch seconds); literal `GTC` means no expiry |
 | `--magic` | `MTDATA_ORDER_MAGIC` | Strategy identifier stamped on the order |
@@ -214,11 +214,22 @@ target that you asked for, or that a pending order is waiting. Otherwise look at
 | `order_queued` | The broker has taken the order, but not filled it yet. |
 | `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
+| `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
 
 Other codes with `order_accepted=false` are refusals of the broker, for example
 `market_closed` or `not_enough_money`. `retryable=true` means that the same order can
-work a moment later.
+work a moment later. `quoted_price` is the price that you saw before the order, and
+`slippage_points` how much worse the fill was; below zero it was better.
+
+### Slippage
+
+Without `--deviation`, an order allows twice the current spread, and at least 20
+points. The limit counts from the quote before the order, also if the broker asks for
+a new price in between. A configured
+[`MTDATA_TRADE_SAFETY_MAX_DEVIATION`](ENV_VARS.md#trade-guardrails) caps it. Many brokers fill at
+their own price, whatever you allow ("market execution"). The preview says so if you
+set `--deviation` for such a symbol.
 
 ### Accounts with one position per symbol
 

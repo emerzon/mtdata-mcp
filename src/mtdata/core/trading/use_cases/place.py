@@ -150,7 +150,7 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
         preview.update(
             quote_context=shown.get("quote_context"), account_state=shown.get("account_state"),
             guardrails_preview=guardrails, min_distance_points=shown.get("min_distance_points"),
-            deviation=order.get("deviation"), magic=order.get("magic"),
+            deviation=order.get("deviation"), deviation_enforced=shown.get("deviation_enforced"), magic=order.get("magic"),
         )
         preview = comments._attach_comment_preview_metadata(
             preview, request.comment, default="mtdata pending order" if plan.pending else "mtdata order",
@@ -219,8 +219,9 @@ def _close_fill(answer: Dict[str, Any], request: TradePlaceRequest, close_positi
     volume = positive_quote_value(answer.get("filled_volume"))
     if volume is None or volume > request.volume + 1e-12:
         return {"error": "Auto-close skipped: filled volume unverified."}
+    slippage = {} if request.deviation is None else {"deviation": request.deviation}
     return close_positions(
         ticket=ticket, volume=found.get("position_volume") or volume, symbol=request.symbol, side=request.order_type,
         magic=found.get("magic_filter"), comment="AUTO-CLOSE: TP/SL protection unresolved", require_live_quote=False,
-        deviation=request.deviation,
+        **slippage,
     )

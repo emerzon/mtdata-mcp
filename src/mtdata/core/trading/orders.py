@@ -79,15 +79,27 @@ def _prepare_order_gateway(
 
 
 def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dict[str, Any]:
+    quoted, allowed = plan.request["price"], plan.request["deviation"]
     stopped: Dict[str, Any] = {}
 
     def refresh_price(request: Dict[str, Any]) -> bool:
-        """After a requote, check the order again at the new price."""
+        """After a requote, check the order again. The allowed slippage counts from the first quote."""
         again = prepare_order(mt5, **wanted)
         if again.problems:
             stopped.update(refusal(again.problems))
             return False
-        request["price"] = again.request["price"]
+        price = again.request["price"]
+        worse = _slippage(plan, quoted, price) or 0.0
+        if worse > allowed + 1e-6:
+            stopped.update(
+                success=False,
+                error=f"The price moved from {quoted} to {price} before the broker filled the order. That is more than "
+                f"the {allowed} points that deviation allows.",
+                error_code="price_moved_beyond_deviation", quoted_price=quoted, price_now=price, retryable=True,
+                remediation="Look whether the trade still makes sense at the new price, and send it again or allow more.",
+            )
+            return False
+        request.update(price=price, deviation=int(allowed - max(0.0, worse)))
         return True
 
     sent, failed = _submit(mt5, plan, refresh_price)
@@ -133,6 +145,8 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
         out.update(_price_from_lists(
             mt5, plan, order=order, deal=deal, since=sent.sent_at, ticket=found.get("position_ticket"),
         ))
+    if filled:
+        out.update(quoted_price=quoted, slippage_points=_slippage(plan, quoted, out["price"]))
     out.update(
         bid=_value(reply, "bid") or None, ask=_value(reply, "ask") or None, comment=_value(reply, "comment"),
         mt5_request_id=_value(reply, "request_id"), type_filling_used=sent.request.get("type_filling"), **found,
@@ -151,6 +165,14 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
             f"The broker has taken the order{f' as number {order}' if order else ''}, but not filled it yet. {_LOOK_FIRST}"
         ))
     return _with_comment_and_warnings(out, plan, sent, wanted)
+
+
+def _slippage(plan: OrderPlan, quoted: float, price: Optional[float]) -> Optional[float]:
+    """How many points a price is worse than the quoted one. Below zero it is better."""
+    point = validation._safe_float_attr(plan.info, "point") or 0.0
+    if not price or point <= 0:
+        return None
+    return round((price - quoted) / point * (1 if plan.side == "BUY" else -1), 1)
 
 
 def _price_from_lists(
