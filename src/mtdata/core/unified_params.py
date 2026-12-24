@@ -1,14 +1,7 @@
-"""
-Simple global parameter definitions for mtdata functions.
-
-This module provides global parameters that work across all functions.
-"""
+"""Options that every command has: how to write the answer."""
 
 import argparse
-from typing import Optional
-
-from ..shared.constants import DEFAULT_TIMEFRAME
-from ..shared.parameter_contracts import PARAMETER_HELP
+from typing import Collection
 
 
 def _output_paths(value: str) -> str:
@@ -19,73 +12,43 @@ def _output_paths(value: str) -> str:
 
 def add_global_args_to_parser(
     parser: argparse.ArgumentParser,
-    exclude_params: Optional[list] = None,
+    exclude_params: Collection[str] = (),
     *,
     suppress_defaults: bool = False,
 ) -> None:
-    """Add all global parameters to an argument parser"""
-    
-    exclude_params = exclude_params or []
-    
-    # Timeframe
-    if 'timeframe' not in exclude_params:
-        timeframe_kwargs = {
-            "help": PARAMETER_HELP["timeframe"],
-        }
-        if suppress_defaults:
-            timeframe_kwargs["default"] = argparse.SUPPRESS
-        else:
-            timeframe_kwargs["default"] = DEFAULT_TIMEFRAME
-        parser.add_argument(
-            '--timeframe',
-            **timeframe_kwargs,
-        )
-    
-    # Output format: TOON by default, JSON when explicitly requested.
-    if 'json' not in exclude_params:
-        json_kwargs = {
-            "action": "store_true",
-            "dest": "json",
-            "help": (
-                "Output structured JSON. Default is TOON text unless "
-                "MTDATA_OUTPUT_FORMAT=json is set."
-            ),
-        }
-        if suppress_defaults:
-            json_kwargs["default"] = argparse.SUPPRESS
-        parser.add_argument(
-            '--json',
-            **json_kwargs,
-        )
+    """Add these options to a parser, apart from those that a command has itself."""
 
-    if 'output_fields' not in exclude_params:
-        fields_kwargs = {
-            "dest": "output_fields",
-            "type": _output_paths,
-            "default": None,
-            "metavar": "FIELD[,FIELD...]",
-            "help": (
+    def default(value: object) -> object:
+        return argparse.SUPPRESS if suppress_defaults else value
+
+    if "json" not in exclude_params:
+        parser.add_argument(
+            "--json",
+            action="store_true",
+            default=default(False),
+            help="Output structured JSON. Default is TOON text unless MTDATA_OUTPUT_FORMAT=json is set.",
+        )
+    if "output_fields" not in exclude_params:
+        parser.add_argument(
+            "--output-fields",
+            type=_output_paths,
+            default=default(None),
+            metavar="FIELD[,FIELD...]",
+            help=(
                 "Return only the selected output fields, plus success/error, "
                 "symbol/timeframe, pagination, warnings, and quote trust fields "
                 "(time/quote_as_of, data_stale, usable_for_live_trading, source, "
                 "freshness) when present."
             ),
-        }
-        if suppress_defaults:
-            fields_kwargs["default"] = argparse.SUPPRESS
-        parser.add_argument("--output-fields", **fields_kwargs)
-
-    if 'precision' not in exclude_params:
-        precision_kwargs = {
-            "choices": ("auto", "full"),
-            "type": str.lower,
-            "default": "auto",
-            "help": (
+        )
+    if "precision" not in exclude_params:
+        parser.add_argument(
+            "--precision",
+            choices=("auto", "full"),
+            type=str.lower,
+            default=default("auto"),
+            help=(
                 "Numbers in text: auto writes seven significant digits, full writes "
                 "every digit. JSON always has every digit."
             ),
-        }
-        if suppress_defaults:
-            precision_kwargs["default"] = argparse.SUPPRESS
-        parser.add_argument("--precision", **precision_kwargs)
-
+        )

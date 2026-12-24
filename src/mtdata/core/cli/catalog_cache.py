@@ -76,7 +76,8 @@ def is_cacheable_catalog_invocation(
     """Return whether an argv can be replayed as a static catalog query."""
     normalized = str(command or "").strip().lower().replace("-", "_")
     help_requested = any(str(token) in {"-h", "--help"} for token in argv)
-    return help_requested or normalized in CACHEABLE_CATALOG_COMMANDS
+    # The words help and ? ask for help in the place of a command only: elsewhere they can be a text of the user.
+    return help_requested or normalized in CACHEABLE_CATALOG_COMMANDS or normalized in {"help", "?"}
 
 
 def _cache_directory() -> Path:

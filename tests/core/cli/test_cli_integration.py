@@ -36,18 +36,13 @@ pytestmark = pytest.mark.usefixtures("_isolate_env")
 # but the pure-logic helpers can be imported directly.
 from mtdata.core.cli import api as cli_api
 from mtdata.core.cli.api import (
-    _CLI_DESCRIPTION,
     _argparse_color_enabled,
-    _build_epilog,
     _build_usage_examples,
-    _extract_help_query,
     _first_line,
     _format_result_for_cli,
     _match_commands,
     _print_extended_help,
     _quote_cli_value,
-    _suggest_commands,
-    _type_name,
     main,
 )
 from mtdata.core.cli.parsing.discovery import format_cli_literal, get_function_info
@@ -248,7 +243,7 @@ class TestMain:
     def test_version_flag_exits_without_tool_discovery(self, mock_discover, capsys):
         with (
             patch("sys.argv", ["cli.py", "--version"]),
-            patch("mtdata.core.cli.api._cli_version", return_value="9.8.7"),
+            patch("mtdata.core.cli.cli_version", return_value="9.8.7"),
         ):
             result = main()
 
@@ -257,15 +252,17 @@ class TestMain:
         assert capsys.readouterr().out.strip() == "mtdata-cli 9.8.7"
 
     @patch("mtdata.core.cli.api.discover_tools", return_value={})
+    @patch("sys.argv", ["cli.py", "market_ticker", "EURUSD"])
     def test_no_tools(self, mock_discover, capsys):
         result = main()
         assert result == 1
         assert "No tools discovered" in capsys.readouterr().err
 
+    @patch("sys.argv", ["cli.py", "market_ticker", "EURUSD"])
     def test_no_tools_reports_discovery_cause(self, capsys):
         from mtdata.core.cli import api as cli_api
 
-        def fail_discovery():
+        def fail_discovery(*_modules):
             cli_api._DISCOVERY_ERRORS.append(
                 "bootstrap_tools failed: missing optional package"
             )
@@ -1198,9 +1195,8 @@ class TestMain:
         with patch("sys.argv", ["cli.py", "--json", "no-such-command"]):
             result = main()
 
-        assert result == 1
-        assert "No tools discovered" in capsys.readouterr().err
-        mock_discover.assert_called_once()
+        assert result == 2
+        assert json.loads(capsys.readouterr().out)["error_code"] == "cli_unknown_command"
 
     @patch("mtdata.core.cli.api.discover_tools")
     def test_json_output_suppresses_stream_noise_and_third_party_logs(
@@ -1485,11 +1481,8 @@ class TestMain:
                 "_cli_func_info": info,
             },
         }
-        with (
-            patch("sys.argv", ["cli.py", "trade_account_info", "--help"]),
-            pytest.raises(SystemExit),
-        ):
-            main()
+        with patch("sys.argv", ["cli.py", "trade_account_info", "--help"]):
+            assert main() == 0
         out = capsys.readouterr().out
         assert "--timeframe" not in out
 
@@ -1513,8 +1506,8 @@ class TestMain:
             },
         }
 
-        with patch("sys.argv", ["cli.py", "--help"]), pytest.raises(SystemExit):
-            main()
+        with patch("sys.argv", ["cli.py", "--help"]):
+            assert main() == 0
 
         out = " ".join(capsys.readouterr().out.split())
         assert "Default MT5 timeframe for commands with a timeframe parameter" in out
@@ -1543,11 +1536,8 @@ class TestMain:
                 "_cli_func_info": info,
             },
         }
-        with (
-            patch("sys.argv", ["cli.py", "my_tool", "--help"]),
-            pytest.raises(SystemExit),
-        ):
-            main()
+        with patch("sys.argv", ["cli.py", "my_tool", "--help"]):
+            assert main() == 0
         out = capsys.readouterr().out
         assert "positional arguments:" in out
         assert "symbol" in out
@@ -2589,15 +2579,8 @@ class TestEdgeCases:
         assert cmd_fn(argparse.Namespace(json=False, verbose=False)) == 0
         assert "limit" not in mock_fn.call_args.kwargs
 
-    def test_extract_help_query_no_args(self):
-        assert _extract_help_query([]) is None
-
     def test_first_line_only_whitespace_lines(self):
         assert _first_line("   \n   \n   ") == ""
-
-    def test_type_name_with_generic(self):
-        result = _type_name(List[str])
-        assert isinstance(result, str)
 
     def test_quote_cli_value_no_whitespace(self):
         assert _quote_cli_value("abc123") == "abc123"
@@ -2658,14 +2641,6 @@ class TestEdgeCases:
 
 
 class TestHelpSuggestions:
-    def test_suggest_commands_returns_close_matches(self):
-        functions = {
-            "forecast_generate": {"func": lambda: None},
-            "indicators_list": {"func": lambda: None},
-            "market_ticker": {"func": lambda: None},
-        }
-        assert _suggest_commands(functions, "forecast_generat") == ["forecast_generate"]
-
     def test_extended_help_shows_did_you_mean_for_typos(self, capsys):
         fns = {
             "indicators_list": {
@@ -2746,103 +2721,6 @@ class TestArgparseColorEnabled:
         monkeypatch.delenv("NO_COLOR", raising=False)
         monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
         assert _argparse_color_enabled() is True
-
-
-# ========================================================================
-# _build_epilog
-# ========================================================================
-
-
-class TestBuildEpilog:
-    def test_basic(self):
-        def my_func(symbol: str):
-            """My func."""
-            pass
-
-        info = get_function_info(my_func)
-        functions = {
-            "my_func": {
-                "func": my_func,
-                "meta": {"description": "Do something"},
-                "_cli_func_info": info,
-            },
-        }
-        epilog = _build_epilog(functions)
-        assert "my_func" in epilog
-        assert "Commands and Arguments" in epilog
-
-    def test_labels_triple_barrier_renders_canonical_literal_choices(self):
-        def labels_triple_barrier(
-            symbol: str,
-            detail: Literal["compact", "standard", "summary", "full"] = "compact",
-        ):
-            """Label bars."""
-            pass
-
-        info = get_function_info(labels_triple_barrier)
-        functions = {
-            "labels_triple_barrier": {
-                "func": labels_triple_barrier,
-                "meta": {"description": "Label bars"},
-                "_cli_func_info": info,
-            },
-        }
-
-        epilog = _build_epilog(functions)
-
-        assert "--summary-only" not in epilog
-        assert "--detail{compact,standard,summary,full}" in epilog
-        assert "<Literal>" not in epilog
-
-    def test_description_promotes_warm_workflows(self):
-        assert "One-shot commands initialize the requested tool family" in _CLI_DESCRIPTION
-        assert "mtdata-cli shell" in _CLI_DESCRIPTION
-        assert "long-lived stdio or HTTP server" in _CLI_DESCRIPTION
-
-    def test_formats_required_args_like_runtime_parser(self):
-        def trade_place_like(symbol: str, volume: float, order_type: str):
-            """Place order."""
-
-        info = get_function_info(trade_place_like)
-        functions = {
-            "trade_place_like": {
-                "func": trade_place_like,
-                "meta": {"description": "Place order"},
-                "_cli_func_info": info,
-            },
-        }
-
-        epilog = _build_epilog(functions)
-        assert "trade_place_like: symbol<str> --volume<float> --order-type<str>" in epilog
-
-    def test_groups_commands_by_category(self):
-        def data_fetch_candles(symbol: str):
-            """Fetch candles."""
-
-        def forecast_generate(symbol: str):
-            """Generate forecast."""
-
-        def trade_place(symbol: str, volume: float):
-            """Place order."""
-
-        functions = {}
-        for func in (data_fetch_candles, forecast_generate, trade_place):
-            info = get_function_info(func)
-            functions[func.__name__] = {
-                "func": func,
-                "meta": {"description": info["doc"].splitlines()[0]},
-                "_cli_func_info": info,
-            }
-
-        epilog = _build_epilog(functions)
-
-        assert "Commands and Arguments by Section:" in epilog
-        assert "DATA ACCESS:" in epilog
-        assert "FORECASTING:" in epilog
-        assert "TRADING:" in epilog
-        assert epilog.index("DATA ACCESS:") < epilog.index("- data_fetch_candles:")
-        assert epilog.index("FORECASTING:") < epilog.index("- forecast_generate:")
-        assert epilog.index("TRADING:") < epilog.index("- trade_place:")
 
 
 # ========================================================================
@@ -2935,37 +2813,6 @@ class TestPrintExtendedHelp:
         assert "wait=false" not in out
         assert "one-shot cli and stdin batches wait by default" in out.lower()
         assert "--wait false is rejected" in out.lower()
-
-
-# ========================================================================
-# _extract_help_query
-# ========================================================================
-
-
-class TestExtractHelpQuery:
-    def test_help_with_query(self):
-        assert _extract_help_query(["--help", "forecast"]) == "forecast"
-
-    def test_help_with_multi_word_query(self):
-        assert (
-            _extract_help_query(["--help", "forecast", "generate"])
-            == "forecast generate"
-        )
-
-    def test_help_without_query(self):
-        assert _extract_help_query(["--help"]) is None
-
-    def test_no_help(self):
-        assert _extract_help_query(["forecast_generate", "EURUSD"]) is None
-
-    def test_short_help_flag(self):
-        assert _extract_help_query(["-h", "data"]) == "data"
-
-    def test_help_followed_by_flag(self):
-        assert _extract_help_query(["--help", "--verbose"]) is None
-
-    def test_help_with_query_then_flag(self):
-        assert _extract_help_query(["--help", "forecast", "--verbose"]) == "forecast"
 
 
 # ========================================================================

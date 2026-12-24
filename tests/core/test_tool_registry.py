@@ -388,7 +388,7 @@ def test_tools_list_full_includes_parser_only_controls_and_aliases():
     days_binding = next(
         binding
         for binding in history["cli"]["bindings"]
-        if binding["destination"] == "_trade_days"
+        if "value_transform" in binding
     )
     assert days_binding["value_transform"] == {
         "operation": "multiply",

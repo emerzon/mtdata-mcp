@@ -77,15 +77,30 @@ _COMMAND_PARAM_CHOICE_OVERRIDES: Dict[tuple[str, str], list[str]] = {
 
 _POSITIONAL_ONLY_OPTIONAL_PARAMS: set[tuple[str, str]] = set()
 
-_SEARCH_ALIAS_COMMANDS = frozenset(
-    {
-        "screener",
-        "forecast_list_methods",
-        "indicators_list",
-        "symbols_list",
-        "tools_list",
-    }
-)
+# Second names of options.
+_OTHER_NAMES: Dict[tuple[str, str], tuple[str, ...]] = {
+    ("confluence_levels", "pivot_timeframe"): ("--timeframe",),
+    ("forecast_optimize_hints", "timeframes"): ("--timeframe",),
+    ("temporal_analyze", "group_by"): ("--by",),
+    ("trade_history", "history_kind"): ("--kind",),
+    ("trade_history", "position_ticket"): ("--ticket",),
+    ("trade_place", "order_type"): ("--side",),
+    **{
+        (command, "methods"): ("--method",)
+        for command in (
+            "forecast_backtest_run", "forecast_optimize_hints", "forecast_tune_genetic", "forecast_tune_optuna",
+        )
+    },
+    **{
+        (command, "window_bars"): ("--lookback",)
+        for command in ("causal_discover_signals", "cointegration_test", "correlation_matrix", "cross_correlation")
+    },
+    **{
+        (command, name): (other,)
+        for command in ("screener", "forecast_list_methods", "indicators_list", "symbols_list", "tools_list")
+        for name, other in (("search", "--search-term"), ("search_term", "--search"))
+    },
+}
 
 _OPTION_ALIAS_DEST_PREFIX = "_cli_option_"
 
@@ -299,6 +314,13 @@ def _parse_cli_strict_bool_value(value: Any) -> str:
     if parsed is UNPARSED_BOOL:
         raise argparse.ArgumentTypeError("expected true or false")
     return "true" if bool(parsed) else "false"
+
+
+def _minutes_of_days(value: str) -> int:
+    return round(float(value) * 1440)
+
+
+_minutes_of_days.__name__ = "number"  # argparse names it in its error.
 
 
 def format_cli_literal(value: Any) -> Optional[str]:
@@ -720,36 +742,6 @@ def add_dynamic_arguments(  # noqa: C901
             help_text = f"{help_text} (required)"
         return help_text
 
-    def _extra_option_flags(param_name: str, cmd_name_value: Optional[str]) -> tuple[str, ...]:
-        extras: list[str] = []
-        if cmd_name_value == "trade_history" and param_name == "position_ticket":
-            extras.append("--ticket")
-        if cmd_name_value == "trade_history" and param_name == "history_kind":
-            extras.append("--kind")
-        if cmd_name_value in {
-            "forecast_backtest_run",
-            "forecast_optimize_hints",
-            "forecast_tune_genetic",
-            "forecast_tune_optuna",
-        } and param_name == "methods":
-            extras.append("--method")
-        if cmd_name_value in _SEARCH_ALIAS_COMMANDS and param_name == "search":
-            extras.append("--search-term")
-        elif cmd_name_value in _SEARCH_ALIAS_COMMANDS and param_name == "search_term":
-            extras.append("--search")
-        if cmd_name_value == "temporal_analyze" and param_name == "group_by":
-            extras.append("--by")
-        if cmd_name_value in {
-            "causal_discover_signals",
-            "cointegration_test",
-            "correlation_matrix",
-            "cross_correlation",
-        } and param_name == "window_bars":
-            extras.append("--lookback")
-        if cmd_name_value == "trade_place" and param_name == "order_type":
-            extras.append("--side")
-        return tuple(extras)
-
     for param in param_info["params"]:
         if not should_expose_cli_param(cmd_name=cmd_name, param_name=str(param.get("name") or "")):
             continue
@@ -758,7 +750,7 @@ def add_dynamic_arguments(  # noqa: C901
         option_flags, hidden_option_flags = _split_visible_and_hidden_flags(
             hyph,
             uscr,
-            *_extra_option_flags(param["name"], cmd_name),
+            *_OTHER_NAMES.get((str(cmd_name or ""), str(param["name"])), ()),
         )
         if (
             str(cmd_name or "") == "wait_event"
@@ -955,15 +947,12 @@ def add_dynamic_arguments(  # noqa: C901
         if str(param["name"]) == "minutes_back" and str(cmd_name or "").startswith("trade_"):
             parser.add_argument(
                 "--days",
-                dest="_trade_days",
-                type=float,
+                dest="minutes_back",
+                type=_minutes_of_days,
                 default=argparse.SUPPRESS,
                 metavar="DAYS",
-                help=(
-                    "Alias for --minutes-back expressed in days; choose one "
-                    "lookback spelling."
-                ),
-        )
+                help="The same as --minutes-back, in days.",
+            )
 
         if is_mapping_type:
             has_mapping_param = True

@@ -146,8 +146,6 @@ def _parser_contract(  # noqa: C901
         mapped_parameter: Optional[str]
         if destination.startswith("_cli_option_"):
             mapped_parameter = destination.removeprefix("_cli_option_")
-        elif destination == "_trade_days":
-            mapped_parameter = "minutes_back"
         elif destination in parameter_names:
             mapped_parameter = destination
         elif destination.endswith("_params") and destination[:-7] in parameter_names:
@@ -157,6 +155,7 @@ def _parser_contract(  # noqa: C901
 
         is_public = action.help != argparse.SUPPRESS
         option_strings = [str(token) for token in action.option_strings]
+        in_days = "--days" in option_strings
         forms: List[Dict[str, Any]] = []
         if option_strings:
             expected = (
@@ -167,8 +166,6 @@ def _parser_contract(  # noqa: C901
             for token in option_strings:
                 if token.startswith("--no-") or token.startswith("--no_"):
                     role = "negated_option"
-                elif destination == "_trade_days":
-                    role = "alias"
                 elif token == expected:
                     role = "canonical"
                 elif "_" in token.removeprefix("--"):
@@ -181,7 +178,7 @@ def _parser_contract(  # noqa: C901
                     "role": role,
                     "visibility": "public" if is_public else "hidden",
                 }
-                if destination == "_trade_days":
+                if in_days:
                     form["value_transform"] = "days_to_minutes"
                 forms.append(form)
                 if token not in accepted_tokens:
@@ -221,7 +218,7 @@ def _parser_contract(  # noqa: C901
             binding["choices"] = [str(choice) for choice in action.choices]
         if is_public and isinstance(action.help, str) and action.help.strip():
             binding["description"] = action.help.strip()
-        if destination == "_trade_days":
+        if in_days:
             binding["value_transform"] = {
                 "operation": "multiply",
                 "factor": 1440,

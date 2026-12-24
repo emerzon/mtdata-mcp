@@ -80,7 +80,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Purpose |
 |------|---------|
 | `server.py` | Start of the MCP server (stdio, streamable HTTP, SSE) |
-| `cli/` | Dynamic CLI — discovers tools, builds argparse subparsers |
+| `cli/` | The command line. `__init__.py` answers at once what needs no tools; `api.py` loads the tools and builds the parser of one command, and runs the shell |
 | `web_api.py` | Web API entry point |
 | `web_api_runtime.py` | FastAPI app creation, CORS, uvicorn |
 | `web_api_errors.py` | The one mapping from failures and exceptions to HTTP answers, for all routes |
@@ -117,7 +117,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/symbol_catalog.py` | Pure symbol classification, matching, and ranking |
 | `../shared/market_sessions.py` | Hours, holidays, and half days of the stock exchanges, from `exchange_calendars` |
 | `../analytics/requests.py` | Validated analytics inputs |
-| `unified_params.py` | Shared parameter definitions |
+| `unified_params.py` | Options that every command has: how to write the answer |
 | `features.py` | Internal rolling feature extraction helper used by forecast/regime code |
 | `patterns_support.py` | Helpers of the pattern tool: the engine stock-pattern, settings, price series |
 | `patterns_waves.py` | Rows and answers of all pattern modes |

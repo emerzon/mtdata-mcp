@@ -7,6 +7,10 @@ catalog against drift from the dynamically registered MCP tools.
 from __future__ import annotations
 
 import os
+from difflib import get_close_matches
+from typing import Any, Collection, Sequence
+
+from mtdata.shared.error_envelope import build_error_payload
 
 from ...shared.feature_flags import (
     MARKET_DEPTH_FETCH_FEATURE,
@@ -15,8 +19,9 @@ from ...shared.feature_flags import (
 )
 from ...shared.tool_categories import TOOL_CATEGORY_IDS, tool_catalog_category
 
-# Shared by --help search and the unknown-command execute path.
-COMMAND_SUGGESTION_CUTOFF = 0.45
+HELP_WORDS = frozenset({"--help", "-h", "help", "?"})
+VERSION_WORDS = frozenset({"--version", "-V"})
+_GLOBAL_OPTIONS_WITH_VALUE = frozenset({"--output-fields", "--precision", "--timeframe"})
 
 CLI_COMMAND_NAMES = (
     "asset_performance",
@@ -121,9 +126,56 @@ MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS = frozenset(
     }
 )
 
+# A time frame before the command, or after `shell`, sets the one of these commands. It is left out for
+# forecast_models_list, where it would hide models without a word.
+SESSION_TIMEFRAME_COMMANDS = frozenset(
+    """
+    causal_discover_signals cointegration_test confluence_levels correlation_matrix cross_correlation
+    data_fetch_candles forecast_backtest_run forecast_barrier_backtest forecast_barrier_optimize forecast_barrier_prob
+    forecast_conformal_intervals forecast_generate forecast_optimize_hints forecast_train forecast_tune_genetic
+    forecast_tune_optuna forecast_volatility_estimate labels_triple_barrier market_radar market_relative_strength
+    market_scan market_snapshot outliers_detect patterns_detect pivot_compute_points portfolio_risk_decompose
+    regime_detect report_generate seasonality_detect stationarity_test strategy_backtest strategy_validate
+    support_resistance_levels symbols_top_markets temporal_analyze trade_idea_compose trade_var_cvar_calculate
+    volatility_term_structure volume_profile_levels wait_event
+    """.split()
+)
+
+
 def known_command_names() -> tuple[str, ...]:
     """Return the discoverable CLI command catalog."""
     return tuple(sorted(CLI_COMMAND_NAMES))
+
+
+def split_global_options(argv: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Return the global options in front, and the rest, which starts with the command."""
+    index = 0
+    while index < len(argv):
+        option, assigned, _value = str(argv[index]).partition("=")
+        if option == "--json":
+            index += 1
+        elif option in _GLOBAL_OPTIONS_WITH_VALUE:
+            index += 1 if assigned else 2
+        else:
+            break
+    return list(argv[:index]), list(argv[index:])
+
+
+def similar_commands(name: str, known: Collection[str] | None = None) -> list[str]:
+    """Commands with a name like this one."""
+    names = sorted({*CLI_COMMAND_NAMES, "shell"} if known is None else known)
+    return get_close_matches(name.lower().replace("-", "_"), names, n=3, cutoff=0.45)
+
+
+def unknown_command_error(name: str, program: str) -> dict[str, Any]:
+    similar = similar_commands(name)
+    return build_error_payload(
+        f"Unknown command: {name}" + (f". Did you mean: {', '.join(similar)}?" if similar else ""),
+        code="cli_unknown_command",
+        operation="cli",
+        remediation=f"Run '{program} --help' to list commands.",
+        documentation="docs/CLI.md",
+    )
 
 
 def display_program_name(argv0: object) -> str:
@@ -230,12 +282,3 @@ def format_root_help(program: str) -> str:
     if disabled:
         lines.extend(("", "  DISABLED FEATURES:", f"    {'; '.join(disabled)}"))
     return "\n".join(lines)
-
-
-__all__ = [
-    "CLI_COMMAND_NAMES",
-    "COMMAND_SUGGESTION_CUTOFF",
-    "MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS",
-    "known_command_names",
-    "format_root_help",
-]

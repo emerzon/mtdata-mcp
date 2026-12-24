@@ -40,8 +40,9 @@ For mixed failures, usage status `2` takes precedence over tool/provider status
 Batch output is [NDJSON](GLOSSARY.md#ndjson): one JSON object per input line,
 with `line`, `command`, `success`, and `status`. `result` holds parsed JSON, plain text,
 or null for an empty response. Diagnostics use `stderr`. Shared options may follow
-`shell`, for example `mtdata-cli shell --json --timeframe H4`. A shell
-timeframe applies only to child commands that accept one.
+`shell`, for example `mtdata-cli shell --json --timeframe H4`. The timeframe is the
+default of every command that has one. A command that says otherwise how long to
+wait or look, such as `wait_event --max-wait-seconds 30`, does without it.
 
 A failed line does not stop the batch. So never put an order after a wait: if the
 wait times out, the order still goes out. Two commands joined by `&&` stop at the

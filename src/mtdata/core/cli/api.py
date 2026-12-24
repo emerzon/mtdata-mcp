@@ -4,7 +4,6 @@ Automatically discovers function parameters and creates CLI arguments
 """
 
 import argparse
-import difflib
 import json
 import logging
 import shlex
@@ -12,6 +11,7 @@ import sys
 import textwrap
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import takewhile
 from typing import (
     Any,
     Dict,
@@ -41,12 +41,16 @@ from .._mcp_tools import get_tool_registry as get_registered_tools
 from .._mcp_tools import shape_public_tool_output
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
+from . import quick_answer, report_unknown_command
 from .catalog import (
-    COMMAND_SUGGESTION_CUTOFF,
+    HELP_WORDS,
+    SESSION_TIMEFRAME_COMMANDS,
     current_cli_program_name,
     display_program_name,
-    format_root_help,
     known_command_names,
+    similar_commands,
+    split_global_options,
+    unknown_command_error,
 )
 from .formatting import (
     _format_result_for_cli,
@@ -72,9 +76,7 @@ from .runtime import (
     _suppress_cli_side_output,
 )
 from .runtime import commands as cli_commands
-from .runtime.commands import (
-    missing_argument_guidance,
-)
+from .runtime.commands import missing_argument_guidance
 
 logger = logging.getLogger(__name__)
 
@@ -166,229 +168,23 @@ _BACKGROUND_COMMAND_REMEDIATION = (
 )
 
 
-def _cli_version() -> str:
-    from ...shared.version import package_version
-
-    return package_version()
+# With these options a command needs no time frame, or refuses one.
+_INSTEAD_OF_A_TIMEFRAME = {"wait_event": {"max_wait_seconds"}, "volume_profile_levels": {"start", "end"}}
 
 
-def _argv_option_present_after_command(
-    argv: List[str], command: str, option: str
-) -> bool:
-    return _argv_option_value_after_command(argv, command, option) is not None
-
-
-def _argv_option_value_after_command(
-    argv: List[str], command: str, option: str
-) -> Optional[str]:
-    cmd_index = _find_command_index(argv, command)
-    if cmd_index is None:
-        return None
-    last_value: Optional[str] = None
-    index = cmd_index + 1
-    while index < len(argv):
-        token = str(argv[index])
-        if token == option:
-            if index + 1 < len(argv):
-                last_value = str(argv[index + 1])
-                index += 2
-                continue
-            return last_value
-        if token.startswith(f"{option}="):
-            last_value = token.split("=", 1)[1]
-        index += 1
-    return last_value
-
-
-def _command_variants(command: str) -> Tuple[str, ...]:
-    text = str(command or "").strip()
-    if not text:
-        return ()
-    variants = [text]
-    hyphen = text.replace("_", "-")
-    underscore = text.replace("-", "_")
-    if hyphen not in variants:
-        variants.append(hyphen)
-    if underscore not in variants:
-        variants.append(underscore)
-    return tuple(variants)
-
-
-def _find_command_index(argv: List[str], command: str) -> Optional[int]:
-    for candidate in _command_variants(command):
-        try:
-            return argv.index(candidate)
-        except ValueError:
-            continue
-    return None
-
-
-def _command_aliases(command: str) -> List[str]:
-    text = str(command or "").strip()
-    if not text or "_" not in text:
-        return []
-    alias = text.replace("_", "-")
-    return [alias] if alias != text else []
-
-
-def _normalize_cli_argv_aliases(
-    argv: List[str], functions: Dict[str, ToolInfo]
-) -> List[str]:
-    normalized = list(argv)
-    alias_map: Dict[str, str] = {}
-    for command in functions.keys():
-        canonical = str(command or "").strip()
-        if not canonical:
-            continue
-        for alias in _command_aliases(canonical):
-            alias_map[alias] = canonical
-    for index, token in enumerate(normalized):
-        token_text = str(token)
-        canonical = alias_map.get(token_text)
-        if canonical:
-            normalized[index] = canonical
-            break
-        if token_text in functions:
-            break
-
-    confluence_index = _find_command_index(normalized, "confluence_levels")
-    if confluence_index is not None:
-        pivot_value = _argv_option_value_after_command(
-            normalized,
-            "confluence_levels",
-            "--pivot-timeframe",
-        ) or _argv_option_value_after_command(
-            normalized,
-            "confluence_levels",
-            "--pivot_timeframe",
-        )
-        timeframe_value = _argv_option_value_after_command(
-            normalized,
-            "confluence_levels",
-            "--timeframe",
-        )
-        if (
-            pivot_value is not None
-            and timeframe_value is not None
-            and str(pivot_value).strip().upper() != str(timeframe_value).strip().upper()
-        ):
-            raise ValueError(
-                "--timeframe and --pivot-timeframe both set and differ; "
-                "use --pivot-timeframe for confluence pivots."
-            )
-        if pivot_value is None:
-            for index in range(confluence_index + 1, len(normalized)):
-                token = str(normalized[index])
-                if token == "--timeframe":
-                    normalized[index] = "--pivot-timeframe"
-                elif token.startswith("--timeframe="):
-                    normalized[index] = "--pivot-timeframe=" + token.split("=", 1)[1]
-        else:
-            drop: set[int] = set()
-            index = confluence_index + 1
-            while index < len(normalized):
-                token = str(normalized[index])
-                if token == "--timeframe":
-                    drop.add(index)
-                    if index + 1 < len(normalized):
-                        drop.add(index + 1)
-                    index += 2
-                    continue
-                if token.startswith("--timeframe="):
-                    drop.add(index)
-                index += 1
-            if drop:
-                normalized = [
-                    token
-                    for index, token in enumerate(normalized)
-                    if index not in drop
-                ]
-    return normalized
-
-
-def _apply_global_cli_overrides(
-    args: Any,
-    argv: List[str],
-    *,
-    functions: Optional[Dict[str, ToolInfo]] = None,
-) -> Any:
-    command = getattr(args, "command", None)
-    if not isinstance(command, str) or not command:
-        return args
-    command = command.replace("-", "_")
-    args.command = command
-    global_timeframe = getattr(args, "_global_timeframe", None)
-    if command == "shell":
-        global_timeframe = None
-    if global_timeframe is not None:
-        if functions is not None and command not in {
-            "confluence_levels",
-            "forecast_generate",
-            "forecast_optimize_hints",
-        }:
-            tool = functions.get(command) or {}
-            func_info = tool.get("_cli_func_info") or {}
-            param_names = {
-                str(param.get("name") or "")
-                for param in (func_info.get("params") or [])
-                if isinstance(param, dict)
-            }
-            if "timeframe" not in param_names:
-                raise ValueError(
-                    f"--timeframe is not supported by command '{command}'."
-                )
-        if command == "confluence_levels":
-            pivot_timeframe_present = (
-                _argv_option_present_after_command(
-                    argv,
-                    command,
-                    "--pivot-timeframe",
-                )
-                or _argv_option_present_after_command(
-                    argv,
-                    command,
-                    "--pivot_timeframe",
-                )
-            )
-            if not pivot_timeframe_present:
-                args.pivot_timeframe = global_timeframe
-        elif command == "forecast_optimize_hints":
-            timeframes_present = (
-                _argv_option_present_after_command(
-                    argv,
-                    command,
-                    "--timeframes",
-                )
-                or _argv_option_present_after_command(
-                    argv,
-                    command,
-                    "--timeframe",
-                )
-            )
-            if not timeframes_present:
-                args.timeframes = [global_timeframe]
-        elif not _argv_option_present_after_command(
-            argv,
-            command,
-            "--timeframe",
-        ):
-            args.timeframe = global_timeframe
-    trade_days = getattr(args, "_trade_days", None)
-    if command.startswith("trade_") and trade_days is not None:
-        minutes_back_present = (
-            _argv_option_present_after_command(argv, command, "--minutes-back")
-            or _argv_option_present_after_command(argv, command, "--minutes_back")
-        )
-        if minutes_back_present:
-            raise ValueError(
-                "--days and --minutes-back are aliases and cannot be used together; "
-                "choose one lookback spelling."
-            )
-        try:
-            args.minutes_back = int(round(float(trade_days) * 1440.0))
-        except Exception:
-            args.minutes_back = trade_days
-    return args
+def _apply_session_timeframe(parser: argparse.ArgumentParser, args: Any, func_info: Dict[str, Any]) -> None:
+    """Use the time frame that stands before the command, unless the command has one of its own."""
+    timeframe = getattr(args, "_global_timeframe", None)
+    if timeframe is None:
+        return
+    name = {"confluence_levels": "pivot_timeframe", "forecast_optimize_hints": "timeframes"}.get(
+        args.command, "timeframe"
+    )
+    if name not in {param["name"] for param in func_info["params"]}:
+        parser.error(f"--timeframe is not supported by command '{args.command}'.")
+    given = getattr(args, "_given_options", {})
+    if name not in given and not _INSTEAD_OF_A_TIMEFRAME.get(args.command, set()) & given.keys():
+        setattr(args, name, [timeframe] if name == "timeframes" else timeframe)
 
 
 def _literal_choices_for_cli_param(
@@ -672,17 +468,8 @@ class _CLIArgumentParser(argparse.ArgumentParser):
                     + ", ".join(missing_arguments)
                     + "."
                 )
-        program_parts = str(self.prog or "").split()
-        last_program_part = program_parts[-1] if program_parts else ""
-        operation = (
-            "cli"
-            if last_program_part in {"mtdata", "mtdata-cli", "cli.py", "__main__.py"}
-            else last_program_part
-        )
-        if operation == "cli":
-            requested_command = _resolve_raw_cli_command(sys.argv[1:])
-            if requested_command:
-                operation = requested_command
+        words = split_global_options(sys.argv[1:])[1]
+        operation = words[0].replace("-", "_") if words and not words[0].startswith("-") else "cli"
         market_depth_disabled = (
             operation == "market_depth_fetch"
             and not feature_enabled(MARKET_DEPTH_FETCH_FEATURE)
@@ -693,14 +480,7 @@ class _CLIArgumentParser(argparse.ArgumentParser):
                 f"{MARKET_DEPTH_FETCH_ENV}=1 before starting the CLI. "
                 "The broker must also provide Level 2/DOM data."
             )
-        help_program = str(self.prog)
-        if operation != "cli" and last_program_part in {
-            "mtdata",
-            "mtdata-cli",
-            "cli.py",
-            "__main__.py",
-        }:
-            help_program = f"{self.prog} {operation}"
+        help_program = display_program_name(sys.argv[0]) + ("" if operation == "cli" else f" {operation}")
         missing_example = None
         unrecognized_arguments = (
             _unrecognized_argv_flags(self, sys.argv[1:])
@@ -836,13 +616,6 @@ def _create_command_handler(func_info: Dict[str, Any], *, cmd_name: str):
     return run_command
 
 
-def _type_name(t):
-    try:
-        return t.__name__
-    except Exception:
-        return str(t)
-
-
 def _first_line(text: Optional[str]) -> str:
     if not text:
         return ""
@@ -851,167 +624,6 @@ def _first_line(text: Optional[str]) -> str:
         if s:
             return s
     return ""
-
-
-def _format_epilog_param_usage(
-    param: Dict[str, Any], *, cmd_name: str, index: int
-) -> Optional[str]:
-    name = str(param.get("name") or "").strip()
-    if not name or not cli_discovery.should_expose_cli_param(
-        cmd_name=cmd_name,
-        param_name=name,
-    ):
-        return None
-    choices = _literal_choices_for_cli_param(param, cmd_name=cmd_name)
-    if choices:
-        type_token = "{" + ",".join(choices) + "}"
-    else:
-        try:
-            base_type, _ = cli_discovery._unwrap_optional_type(param.get("type"))
-        except Exception:
-            base_type = param.get("type")
-        type_token = f"<{_type_name(base_type or str)}>"
-
-    if bool(param.get("required")):
-        if index == 0:
-            return f"{name}{type_token}"
-        return f"--{name.replace('_', '-')}{type_token}"
-
-    default = param.get("default")
-    return f"--{name.replace('_', '-')}{type_token}=[{default}]"
-
-
-_COMMAND_HELP_CATEGORY_ORDER = (
-    "DATA ACCESS",
-    "FORECASTING",
-    "TRADING",
-    "PATTERNS & LEVELS",
-    "MARKET CONTEXT",
-    "ANALYTICS",
-    "NEWS & FUNDAMENTALS",
-    "REPORTS & TOOLS",
-    "OTHER TOOLS",
-)
-
-
-def _command_help_category(command: str) -> str:
-    name = str(command or "").strip().lower()
-    if name.startswith("data_") or name.startswith("market_depth"):
-        return "DATA ACCESS"
-    if name.startswith("forecast_") or name == "strategy_backtest":
-        return "FORECASTING"
-    if name.startswith("trade_"):
-        return "TRADING"
-    if (
-        name.startswith("patterns_")
-        or name.startswith("pivot_")
-        or name in {"confluence_levels", "support_resistance_levels", "volume_profile_levels"}
-    ):
-        return "PATTERNS & LEVELS"
-    if name.startswith("market_") or name.startswith("symbols_") or name.startswith("options_"):
-        return "MARKET CONTEXT"
-    if (
-        name.startswith("regime_")
-        or name.startswith("indicators_")
-        or name.startswith("denoise_")
-        or name.startswith("temporal_")
-        or name.startswith("causal_")
-        or name.startswith("labels_")
-        or name
-        in {
-            "cointegration_test",
-            "correlation_matrix",
-            "cross_correlation",
-            "outliers_detect",
-            "seasonality_detect",
-            "stationarity_test",
-        }
-    ):
-        return "ANALYTICS"
-    if (
-        name.startswith("news_")
-        or name in {
-            "news",
-            "calendar",
-            "equity_profile",
-            "screener",
-            "asset_performance",
-        }
-    ):
-        return "NEWS & FUNDAMENTALS"
-    if name.startswith("report_") or name.startswith("tools_") or name.startswith("diagnostics_"):
-        return "REPORTS & TOOLS"
-    return "OTHER TOOLS"
-
-
-_CLI_DESCRIPTION = (
-    "Dynamic CLI for MetaTrader5 MCP tools "
-    "(TOON by default; set MTDATA_OUTPUT_FORMAT=json for JSON). "
-    "One-shot commands initialize the requested tool family; for repeated local calls "
-    "use `mtdata-cli shell`, and for agents use a long-lived stdio or HTTP server."
-)
-
-
-def _build_epilog(functions: Dict[str, ToolInfo]) -> str:
-    lines = []
-    lines.append("Commands and Arguments by Section:")
-    grouped: Dict[str, List[Tuple[str, ToolInfo]]] = {
-        category: [] for category in _COMMAND_HELP_CATEGORY_ORDER
-    }
-    for cmd_name, tool in sorted(functions.items()):
-        grouped.setdefault(_command_help_category(cmd_name), []).append((cmd_name, tool))
-    for category in _COMMAND_HELP_CATEGORY_ORDER:
-        rows = grouped.get(category) or []
-        if not rows:
-            continue
-        lines.append("")
-        lines.append(f"{category}:")
-        for cmd_name, tool in rows:
-            func = tool["func"]
-            func_info = tool.setdefault(
-                "_cli_func_info",
-                cli_discovery.get_function_info(func),
-            )
-            cli_discovery.apply_schema_overrides(tool, func_info)
-            arg_strs = []
-            for index, param in enumerate(func_info["params"]):
-                rendered = _format_epilog_param_usage(param, cmd_name=cmd_name, index=index)
-                if rendered:
-                    arg_strs.append(rendered)
-            meta = tool.get("meta") or {}
-            desc = _first_line(func_info.get("doc")) or meta.get("description")
-            lines.append(f"- {cmd_name}: {' '.join(arg_strs) if arg_strs else '(no args)'}")
-            if desc:
-                lines.append(f"  {desc}")
-    lines.append("")
-    lines.append("Tip: Use `--help <keyword>` to search commands and examples.")
-    lines.append(
-        "Aliases: commands also accept kebab-case spellings (e.g. market-ticker)."
-    )
-    lines.append("Type Conventions:")
-    lines.append("  - int: integer")
-    lines.append("  - str: string")
-    lines.append("  - bool: pass true|false (e.g., --flag true)")
-    lines.append("")
-    lines.append("General Examples:")
-    lines.append("  # Basic forecast with a native method")
-    lines.append(
-        f"  {CLI_PROGRAM} forecast_generate EURUSD --library native --method theta --timeframe H1 --horizon 24"
-    )
-    lines.append("")
-    lines.append("  # Volume, with a pretrained model that also knows the hour and the weekday")
-    lines.append(
-        f"  {CLI_PROGRAM} forecast_generate BTCUSD --method chronos3 --timeframe H1 --horizon 12 \\"
-    )
-    lines.append(
-        '    --target-spec column=tick_volume --features "future_covariates=hour,dow" --json'
-    )
-    lines.append("")
-    lines.append("  # Would a forecast method have been better than guessing?")
-    lines.append(
-        f"  {CLI_PROGRAM} forecast_backtest_run EURUSD --timeframe H1 --methods theta,holt --horizon 12"
-    )
-    return "\n".join(lines)
 
 
 _EXTENDED_HELP_EXAMPLE_HINTS: Dict[str, Any] = {
@@ -1215,25 +827,6 @@ _COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
     ),
 }
 
-_TIMEFRAMELESS_GLOBAL_COMMANDS: set[str] = {
-    "indicators_describe",
-    "indicators_list",
-    "market_ticker",
-    "data_fetch_ticks",
-    "options_barrier_price",
-    "options_chain",
-    "options_expirations",
-    "options_heston_calibrate",
-    "symbols_describe",
-    "symbols_list",
-    "tools_list",
-    "trade_account_info",
-    "trade_close",
-    "trade_history",
-    "trade_modify",
-    "trade_risk_analyze",
-}
-
 def _add_tool_command_arguments(
     parser: argparse.ArgumentParser,
     *,
@@ -1243,26 +836,8 @@ def _add_tool_command_arguments(
 ) -> None:
     """Add the exact command-specific and universal CLI argument contract."""
     cli_discovery.refuse_repeated_options(parser)
-    existing_param_names = [str(param["name"]) for param in func_info["params"]]
-    exclude_globals = list(existing_param_names)
-    if "timeframe" not in existing_param_names:
-        exclude_globals.append("timeframe")
-    if cmd_name == "report_generate":
-        exclude_globals.append("timeframe")
-    if cmd_name in {
-        "news",
-        "calendar",
-        "equity_profile",
-        "screener",
-        "asset_performance",
-    }:
-        exclude_globals.append("timeframe")
-    if cmd_name in _TIMEFRAMELESS_GLOBAL_COMMANDS:
-        exclude_globals.append("timeframe")
     add_global_args_to_parser(
-        parser,
-        exclude_params=exclude_globals,
-        suppress_defaults=True,
+        parser, exclude_params=[param["name"] for param in func_info["params"]], suppress_defaults=True
     )
     cli_discovery.add_dynamic_arguments(
         parser,
@@ -1430,42 +1005,6 @@ def _match_commands(
     return [(name, tool, func_info) for _, name, tool, func_info in scored_matches]
 
 
-def _suggest_commands(
-    functions: Dict[str, ToolInfo], query: str, *, limit: int = 3
-) -> List[str]:
-    needle = str(query or "").strip().lower()
-    if not needle:
-        return []
-    name_map = {
-        str(name).strip().lower(): str(name)
-        for name in functions.keys()
-        if str(name).strip()
-    }
-    if not name_map:
-        return []
-    matches = difflib.get_close_matches(
-        needle,
-        list(name_map.keys()),
-        n=max(1, int(limit)),
-        cutoff=COMMAND_SUGGESTION_CUTOFF,
-    )
-    return [name_map[name] for name in matches]
-
-
-def _extract_help_query(argv: List[str]) -> Optional[str]:
-    for flag in ("--help", "-h"):
-        if flag in argv:
-            idx = argv.index(flag)
-            query_tokens: List[str] = []
-            for token in argv[idx + 1 :]:
-                if token.startswith("-"):
-                    break
-                query_tokens.append(token)
-            if query_tokens:
-                return " ".join(query_tokens)
-    return None
-
-
 _GLOBAL_FLAG_HELP: Dict[str, str] = {
     "precision": (
         "--precision {auto,full}: numbers in text with seven significant digits (auto) "
@@ -1531,7 +1070,7 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
             print(f"\nThese apply to every command. Run `{program} --help` for the full list.")
             return
         print(f"No commands match '{query}'.")
-        suggestions = _suggest_commands(functions, query)
+        suggestions = similar_commands(query, functions)
         if suggestions:
             print(f"Did you mean: {', '.join(suggestions)}")
         print(f"Run `{program} --help` to view the full command list.")
@@ -1590,34 +1129,8 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
         print("")
 
 
-def _resolve_raw_cli_command(argv: Sequence[str]) -> str:
-    """Find the command after any root-level output/help options."""
-    switches = {"--json", "--help", "-h"}
-    valued_options = {
-        "--output-fields",
-        "--precision",
-        "--timeframe",
-    }
-    index = 0
-    while index < len(argv):
-        token = str(argv[index])
-        if token in switches:
-            index += 1
-            continue
-        if token in valued_options:
-            if index + 1 >= len(argv):
-                return ""
-            index += 2
-            continue
-        if any(token.startswith(f"{option}=") for option in valued_options):
-            index += 1
-            continue
-        return "" if token.startswith("-") else token
-    return ""
-
-
-def main():  # noqa: C901
-    """Main CLI entry point with dynamic parameter discovery"""
+def main() -> int:
+    """Run the command line in sys.argv."""
     try:
         return _main()
     except Exception as exc:
@@ -1637,225 +1150,125 @@ def settings_status() -> Optional[int]:
     return None
 
 
-def _main():  # noqa: C901
-    """Main CLI entry point with dynamic parameter discovery"""
-    raw_argv = sys.argv[1:]
-    if raw_argv in (["--version"], ["-V"]):
-        print(f"{CLI_PROGRAM} {_cli_version()}")
-        return 0
+_TIMEFRAMES = tuple(TIMEFRAME_MAP)
 
-    if (status := settings_status()) is not None:
-        return status
-    invalid_format_status = cli_io.invalid_output_format_status(raw_argv)
-    if invalid_format_status is not None:
-        return invalid_format_status
-    # Discover only the requested command family for one-shot execution. Root
-    # help, search, tools_list, and unknown commands retain full discovery.
-    _DISCOVERY_ERRORS.clear()
-    raw_command = _resolve_raw_cli_command(raw_argv)
-    selective_modules = cli_tool_module_names(raw_command)
-    functions = (
-        discover_tools(selective_modules)
-        if selective_modules is not None
-        else discover_tools()
-    )
-    if not functions:
-        print("No tools discovered from server module.", file=sys.stderr)
-        if _DISCOVERY_ERRORS:
-            print(f"Discovery error: {_DISCOVERY_ERRORS[0]}", file=sys.stderr)
-            print(
-                "Set MTDATA_CLI_DEBUG=1 and rerun for full diagnostics.",
-                file=sys.stderr,
-            )
-        return 1
-    try:
-        argv = _normalize_cli_argv_aliases(sys.argv[1:], functions)
-    except ValueError as exc:
-        parser_prog = display_program_name(sys.argv[0])
-        cli_io.write_cli_text(
-            dumps_json(
-                build_error_payload(
-                    str(exc),
-                    code="cli_invalid_arguments",
-                    operation="cli",
-                    remediation=(
-                        "For confluence_levels, pass --pivot-timeframe only, "
-                        "or make --timeframe match it."
-                    ),
-                    documentation="docs/CLI.md",
-                ),
-                indent=2,
-            )
-            if "--json" in sys.argv
-            else str(exc)
-        )
-        return 2
-    help_query = _extract_help_query(argv)
-    if help_query:
-        _print_extended_help(functions, help_query)
-        return 0
 
-    parser_prog = display_program_name(sys.argv[0])
-
+def _global_parser(program: str, *, prog: Optional[str] = None, **texts: Any) -> _CLIArgumentParser:
+    """The parser of the options that stand before the command, or after `shell`."""
     parser = _CLIArgumentParser(
-        prog=parser_prog,
-        description=_CLI_DESCRIPTION,
+        prog=prog or program,
+        allow_abbrev=False,
+        suggest_on_error=True,
+        color=_argparse_color_enabled(),
+        **texts,
+    )
+    add_global_args_to_parser(parser, suppress_defaults=prog is not None)
+    parser.add_argument(
+        "--timeframe",
+        dest="_global_timeframe",
+        type=_case_insensitive_choice_parser(_TIMEFRAMES),
+        choices=_TIMEFRAMES,
+        default=argparse.SUPPRESS,
+        metavar="TIMEFRAME",
+        help=(
+            "Default MT5 timeframe for shell child commands that accept a timeframe. For confluence_levels, "
+            "this defaults --pivot-timeframe instead."
+        ),
+    )
+    return parser
+
+
+def _shell_parser(program: str) -> _CLIArgumentParser:
+    return _global_parser(
+        program,
+        prog=f"{program} shell",
+        description=(
+            "Run an interactive mtdata-cli session or read a batch from stdin. Enter ordinary command lines without "
+            "the mtdata-cli prefix; blank lines and comments are ignored, and exit or quit stops the session. Batch "
+            "output is one JSON envelope per command (NDJSON) with a stable key set: line, command, success, status, "
+            "and result. result is a parsed JSON object when the child printed JSON, otherwise the rendered stdout "
+            "string."
+        ),
+    )
+
+
+def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArgumentParser, Dict[str, Any]]:
+    """The parser of one command, and what is known of its parameters."""
+    func_info = tool.setdefault("_cli_func_info", cli_discovery.get_function_info(tool["func"]))
+    cli_discovery.apply_schema_overrides(tool, func_info)
+    meta = tool.get("meta") or {}
+    summary = textwrap.fill(meta.get("description") or _first_line(func_info["doc"]), 100)
+    if command == "wait_event":
+        summary = _wait_event_help_description(summary)
+    elif command in LIVE_TRADE_MUTATION_TOOLS:
+        summary += f"\n\n{LIVE_TRADE_MUTATION_WARNING}"
+    parser = _CLIArgumentParser(
+        prog=f"{program} {command}",
+        description=summary,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=_build_epilog(functions),
         allow_abbrev=False,
         suggest_on_error=True,
         color=_argparse_color_enabled(),
     )
-    # Add unified global parameters
-    parser.add_argument(
-        "--version",
-        "-V",
-        action="version",
-        version=f"{CLI_PROGRAM} {_cli_version()}",
-        help="Show installed mtdata version and exit.",
+    _add_tool_command_arguments(
+        parser, cmd_name=command, func_info=func_info, param_docs=meta.get("param_docs")
     )
-    add_global_args_to_parser(parser, exclude_params=["timeframe"])
-    parser.add_argument(
-        "--timeframe",
-        dest="_global_timeframe",
-        type=_case_insensitive_choice_parser(tuple(TIMEFRAME_MAP)),
-        default=argparse.SUPPRESS,
-        metavar="TIMEFRAME",
-        help=(
-            "Default MT5 timeframe for commands with a timeframe parameter; "
-            "command-level --timeframe overrides it. For confluence_levels, "
-            "this defaults --pivot-timeframe instead."
-        ),
-    )
+    return parser, func_info
 
-    subparsers = parser.add_subparsers(
-        dest="command", help="Available commands", metavar="<command>"
-    )
 
-    shell_parser = subparsers.add_parser(
-        "shell",
-        help="Run interactive commands or a stdin batch in one warm Python process",
-        description=(
-            "Run an interactive mtdata-cli session or read a batch from stdin. "
-            "Enter ordinary command lines without the mtdata-cli prefix; blank "
-            "lines and comments are ignored, and exit or quit stops the session. "
-            "Batch output is one JSON envelope per command (NDJSON) with a stable "
-            "key set: line, command, success, status, and result. result is a "
-            "parsed JSON object when the child printed JSON, otherwise the "
-            "rendered stdout string."
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        allow_abbrev=False,
-    )
-    add_global_args_to_parser(
-        shell_parser,
-        exclude_params=["timeframe"],
-        suppress_defaults=True,
-    )
-    shell_parser.add_argument(
-        "--timeframe",
-        dest="_global_timeframe",
-        type=_case_insensitive_choice_parser(tuple(TIMEFRAME_MAP)),
-        default=argparse.SUPPRESS,
-        metavar="TIMEFRAME",
-        help=(
-            "Default MT5 timeframe for shell child commands that accept a "
-            "timeframe. For confluence_levels, this defaults "
-            "--pivot-timeframe instead."
-        ),
-    )
-    shell_parser.set_defaults(
-        func=lambda shell_args: run_shell(
+def _main() -> int:
+    """Run one command line. Only the tools and the parser of its command are loaded."""
+    argv = sys.argv[1:]
+    program = display_program_name(sys.argv[0])
+    if (status := settings_status()) is not None:
+        return status
+    if (status := quick_answer(argv, program)) is not None:
+        return status
+
+    options, words = split_global_options(argv)
+    if words[0] in HELP_WORDS:
+        query = " ".join(takewhile(lambda word: not word.startswith("-"), split_global_options(words[1:])[1]))
+        _print_extended_help(discover_tools(cli_tool_module_names(query)), query)
+        return 0
+    parser = _global_parser(program)
+    if words[0].startswith("-"):
+        parser.error(f"unrecognized arguments: {words[0]}")
+    args = parser.parse_args(options)
+    args.command = command = words[0].replace("-", "_")
+    if command == "shell":
+        _shell_parser(program).parse_args(words[1:], args)
+        return run_shell(
             interactive=sys.stdin.isatty(),
-            inherited_argv=_shell_inherited_argv(shell_args),
-            timeframe_commands=_shell_timeframe_commands(functions),
-            command_names=set(functions),
-        )
-    )
-
-    for cmd_name, tool in sorted(functions.items()):
-        func = tool["func"]
-        func_info = tool.setdefault(
-            "_cli_func_info",
-            cli_discovery.get_function_info(func),
-        )
-        cli_discovery.apply_schema_overrides(tool, func_info)
-        meta = tool.get("meta") or {}
-        # Create subparser
-        summary = (
-            meta.get("description")
-            or (
-                func_info["doc"].split("\n")[0]
-                if func_info["doc"]
-                else f"Execute {cmd_name}"
-            )
-        ).replace("%", "%%")
-        cmd_parser = subparsers.add_parser(
-            cmd_name,
-            help=summary,
-            description=textwrap.fill(summary, 100),
-            formatter_class=argparse.RawDescriptionHelpFormatter,
-            allow_abbrev=False,
-            suggest_on_error=True,
-            color=_argparse_color_enabled(),
-        )
-        if cmd_name == "wait_event":
-            cmd_parser.description = _wait_event_help_description(cmd_parser.description)
-        elif cmd_name in LIVE_TRADE_MUTATION_TOOLS:
-            cmd_parser.description += f"\n\n{LIVE_TRADE_MUTATION_WARNING}"
-
-        _add_tool_command_arguments(
-            cmd_parser,
-            cmd_name=cmd_name,
-            func_info=func_info,
-            param_docs=meta.get("param_docs"),
+            inherited_argv=_shell_inherited_argv(args),
+            timeframe=getattr(args, "_global_timeframe", None),
         )
 
-        # Set the command function
-        cmd_parser.set_defaults(
-            func=_create_command_handler(func_info, cmd_name=cmd_name)
-        )
-
-    # Parse arguments
-    args = parser.parse_args(argv)
-    try:
-        args = _apply_global_cli_overrides(args, argv, functions=functions)
-    except ValueError as exc:
-        parser.error(str(exc))
-
-    if not args.command:
-        if _resolve_cli_formatter(args) == "json":
-            cli_io.write_cli_text(
-                dumps_json(
-                    build_error_payload(
-                        "A command is required.",
-                        code="cli_missing_command",
-                        operation="cli",
-                        remediation=f"Run '{parser_prog} --help' to list commands.",
-                        documentation="docs/CLI.md",
-                    ),
-                    indent=2,
-                )
-            )
-        else:
-            cli_io.write_cli_text(format_root_help(parser_prog))
+    tool = discover_tools(cli_tool_module_names(command)).get(command)
+    if tool is None and command not in known_command_names():
+        return report_unknown_command(words[0], argv, program)
+    if tool is None:
+        print("No tools discovered from server module.", file=sys.stderr)
+        if _DISCOVERY_ERRORS:
+            print(f"Discovery error: {_DISCOVERY_ERRORS[0]}", file=sys.stderr)
+            print("Set MTDATA_CLI_DEBUG=1 and rerun for full diagnostics.", file=sys.stderr)
         return 1
-
+    parser, func_info = _command_parser(program, command, tool)
+    if {"--help", "-h"} & set(words[1:]):
+        parser.print_help()
+        return 0
+    parser.parse_args(words[1:], args)
+    _apply_session_timeframe(parser, args, func_info)
     output_contract = _resolve_cli_output_contract_or_error(parser, args)
     _configure_cli_logging(verbose=output_contract.verbose)
 
     try:
-        status = args.func(args)
-        if isinstance(status, int):
-            return int(status)
-        return 0
+        return _create_command_handler(func_info, cmd_name=command)(args)
     except Exception as e:
         if _debug_enabled():
             import traceback
 
             traceback.print_exc()
         if _json_parse_errors_requested():
-            command = str(getattr(args, "command", None) or "cli")
             cli_io.write_cli_text(
                 dumps_json(
                     build_error_payload(
@@ -1958,100 +1371,30 @@ def _shell_inherited_argv(args: Any) -> List[str]:
         if isinstance(output_fields, (list, tuple)):
             output_fields = ",".join(str(item) for item in output_fields)
         inherited.extend(["--output-fields", str(output_fields)])
-    timeframe = getattr(args, "_global_timeframe", None)
-    if timeframe:
-        inherited.extend(["--timeframe", str(timeframe)])
     return inherited
 
 
-def _shell_timeframe_commands(functions: Dict[str, ToolInfo]) -> set[str]:
-    """Return shell child commands that can consume a session timeframe."""
-    supported = {
-        "confluence_levels",
-        "forecast_generate",
-        "forecast_optimize_hints",
-    }
-    for name, tool in functions.items():
-        normalized_name = str(name).replace("-", "_")
-        func_info = tool.get(
-            "_cli_func_info",
-        ) or cli_discovery.get_function_info(tool["func"])
-        param_names = {
-            str(param.get("name") or "")
-            for param in (func_info.get("params") or [])
-            if isinstance(param, dict)
-        }
-        if "timeframe" in param_names:
-            supported.add(normalized_name)
-    return supported
-
-
-def _shell_inherited_argv_for_command(
-    inherited_argv: Sequence[str],
-    command_argv: Sequence[str],
-    *,
-    timeframe_commands: Optional[set[str]],
-) -> List[str]:
-    """Drop a session timeframe for children that do not declare one."""
-    inherited = list(inherited_argv)
-    if timeframe_commands is None:
-        return inherited
-    command = _resolve_raw_cli_command(command_argv).replace("-", "_")
-    if command in timeframe_commands:
-        return inherited
-
-    filtered: List[str] = []
-    index = 0
-    while index < len(inherited):
-        token = str(inherited[index])
-        if token == "--timeframe":
-            index += 2
-            continue
-        if token.startswith("--timeframe="):
-            index += 1
-            continue
-        filtered.append(token)
-        index += 1
-    return filtered
-
-
 def _read_shell_line(
-    line: str,
-    *,
-    inherited: Sequence[str],
-    timeframe_commands: Optional[set[str]],
-    command_names: Optional[set[str]],
+    line: str, *, inherited: Sequence[str], timeframe: Optional[str]
 ) -> Tuple[List[str], Optional[Dict[str, Any]]]:
     """Split a line into arguments. Return them and, if the line cannot run, the error that says why."""
     try:
-        command_argv = _split_shell_command(line)
+        words = _split_shell_command(line)
     except ValueError as exc:
         return [], build_error_payload(
             f"Invalid command line: {exc}", code="cli_invalid_arguments", operation="shell"
         )
-    argv = [
-        *_shell_inherited_argv_for_command(inherited, command_argv, timeframe_commands=timeframe_commands),
-        *command_argv,
-    ]
-    raw_command = _resolve_raw_cli_command(argv)
-    command = raw_command.replace("-", "_")
+    name = (split_global_options(words)[1] or [""])[0]
+    command = name.replace("-", "_")
+    argv = [*inherited, *words]
+    if timeframe and command in SESSION_TIMEFRAME_COMMANDS:
+        argv = ["--timeframe", timeframe, *argv]
     if command == "shell":
         return argv, build_error_payload(
             "A shell session is already active.", code="cli_invalid_arguments", operation="shell"
         )
-    known = {*(command_names if command_names is not None else known_command_names()), "shell"}
-    if raw_command and command not in known:
-        message = f"Unknown command: {raw_command}"
-        suggestions = difflib.get_close_matches(command, sorted(known), n=3, cutoff=COMMAND_SUGGESTION_CUTOFF)
-        if suggestions:
-            message += f". Did you mean: {', '.join(suggestions)}?"
-        return argv, build_error_payload(
-            message,
-            code="cli_unknown_command",
-            operation="cli",
-            remediation=f"Run '{display_program_name(sys.argv[0])} --help' to list commands.",
-            documentation="docs/CLI.md",
-        )
+    if name and not name.startswith("-") and command not in {*known_command_names(), *HELP_WORDS}:
+        return argv, unknown_command_error(name, display_program_name(sys.argv[0]))
     return argv, None
 
 
@@ -2134,27 +1477,15 @@ def _run_prompt(program: str, **session: Any) -> int:
             print("\nAborted by user", file=sys.stderr)
 
 
-def run_shell(
-    *,
-    interactive: bool = True,
-    inherited_argv: Sequence[str] = (),
-    timeframe_commands: Optional[set[str]] = None,
-    command_names: Optional[set[str]] = None,
-) -> int:
+def run_shell(*, interactive: bool = True, inherited_argv: Sequence[str] = (), timeframe: Optional[str] = None) -> int:
     """Run repeated CLI commands while reusing the initialized Python process."""
     global _INTERACTIVE_SHELL_SESSION_DEPTH
 
     original_argv = list(sys.argv)
-    session = {
-        "inherited": inherited_argv, "timeframe_commands": timeframe_commands, "command_names": command_names,
-    }
     _INTERACTIVE_SHELL_SESSION_DEPTH += interactive
     try:
-        return (_run_prompt if interactive else _run_batch)(original_argv[0], **session)
+        run = _run_prompt if interactive else _run_batch
+        return run(original_argv[0], inherited=inherited_argv, timeframe=timeframe)
     finally:
         _INTERACTIVE_SHELL_SESSION_DEPTH -= interactive
         sys.argv = original_argv
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -46,7 +46,6 @@ def _isolate_env(monkeypatch):
 # but the pure-logic helpers can be imported directly.
 from mtdata.core.cli import api as cli_api
 from mtdata.core.cli.api import (
-    _type_name,
     discover_tools,
 )
 from mtdata.core.cli.parsing.discovery import (
@@ -391,23 +390,6 @@ class TestUnwrapOptionalType:
         base, origin = _unwrap_optional_type(annotation)
         assert base == annotation
         assert origin is Union
-
-
-# ========================================================================
-# _type_name
-# ========================================================================
-
-
-class TestTypeName:
-    def test_int(self):
-        assert _type_name(int) == "int"
-
-    def test_str(self):
-        assert _type_name(str) == "str"
-
-    def test_no_name(self):
-        result = _type_name(Optional[int])
-        assert isinstance(result, str)
 
 
 # ========================================================================

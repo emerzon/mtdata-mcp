@@ -727,11 +727,19 @@ def test_noninteractive_shell_uses_result_key_for_success_and_failure(
 def test_static_command_catalog_matches_registered_tools():
     from mtdata.bootstrap.tools import bootstrap_tools
     from mtdata.core.cli.api import discover_tools
-    from mtdata.core.cli.catalog import known_command_names
+    from mtdata.core.cli.catalog import SESSION_TIMEFRAME_COMMANDS, known_command_names
+    from mtdata.core.cli.parsing.discovery import get_function_info
 
     bootstrap_tools()
+    tools = discover_tools()
+    with_timeframe = {
+        name for name, tool in tools.items()
+        if {"timeframe", "timeframes", "pivot_timeframe"} & {param["name"] for param in get_function_info(tool["func"])["params"]}
+    }
 
-    assert set(known_command_names()) == set(discover_tools())
+    assert set(known_command_names()) == set(tools)
+    # There it is a filter: the time frame of a session would hide models without a word.
+    assert SESSION_TIMEFRAME_COMMANDS == with_timeframe - {"forecast_models_list"}
 
 
 def test_tool_metadata_registry_has_no_private_names():
@@ -754,9 +762,7 @@ def test_shell_is_registered_and_has_help(monkeypatch, capsys):
     }})
     monkeypatch.setattr(api.sys, "argv", ["mtdata-cli", "shell", "--help"])
 
-    with patch.object(api, "_cli_version", return_value="test"), pytest.raises(
-        SystemExit
-    ) as exc_info:
+    with pytest.raises(SystemExit) as exc_info:
         api.main()
 
     assert exc_info.value.code == 0
@@ -798,6 +804,7 @@ def test_shell_accepts_shared_options_before_or_after_command(
             }
         },
     )
+    monkeypatch.setattr(api, "known_command_names", lambda: ("sample_tool",))
     monkeypatch.setattr(api.sys, "stdin", io.StringIO("sample_tool\n"))
     monkeypatch.setattr(api.sys, "argv", ["mtdata-cli", *argv])
 
@@ -806,49 +813,6 @@ def test_shell_accepts_shared_options_before_or_after_command(
     assert status == 0
     record = json.loads(capsys.readouterr().out)
     assert record["result"] == {"success": True, "value": 7}
-
-
-def test_shell_timeframe_only_reaches_compatible_children(monkeypatch, capsys):
-    from mtdata.core.cli import api
-
-    def candles(timeframe: str = "H1", **_kwargs) -> dict:
-        return {"success": True, "timeframe": timeframe}
-
-    def ticker(**_kwargs) -> dict:
-        return {"success": True, "kind": "ticker"}
-
-    monkeypatch.setattr(api, "load_environment", lambda: None)
-    monkeypatch.setattr(
-        api,
-        "discover_tools",
-        lambda *_args: {
-            "candles": {
-                "func": candles,
-                "meta": {"description": "Candles"},
-            },
-            "ticker": {
-                "func": ticker,
-                "meta": {"description": "Ticker"},
-            },
-        },
-    )
-    monkeypatch.setattr(
-        api.sys,
-        "stdin",
-        io.StringIO("candles\nticker\n"),
-    )
-    monkeypatch.setattr(
-        api.sys,
-        "argv",
-        ["mtdata-cli", "shell", "--json", "--timeframe", "H4"],
-    )
-
-    status = api.main()
-
-    assert status == 0
-    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert records[0]["result"]["timeframe"] == "H4"
-    assert records[1]["result"]["kind"] == "ticker"
 
 
 def test_environment_json_for_lightweight_modes(monkeypatch, capsys):
