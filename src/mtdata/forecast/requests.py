@@ -380,8 +380,8 @@ class ForecastGenerateRequest(_PublicForecastRequest):
         if len(parts) != 3 or not all(parts):
             return out
         # The ID names the method. If that is a whole library, the request says which of its models.
-        method = str(out.get("method") or "")
-        if not method or str(out.get("library") or method.partition(":")[0]).strip().lower() != parts[0]:
+        library = str(out.get("library") or str(out.get("method") or "").partition(":")[0])
+        if library.strip().lower() != parts[0]:
             out["method"] = parts[0]
         return out
 

@@ -68,6 +68,7 @@ def test_forecast_uses_the_model_that_was_trained_under_the_same_name(tools, sto
     {"method": "sf_theta"},
     {"method": "skt_theta"},
     {"library": "statsforecast", "method": "Theta"},
+    {"library": "sktime"},
     {"library": "sktime", "method": "sktime.forecasting.naive.NaiveForecaster"},
     {"method": "statsforecast:naive"},
 ])
