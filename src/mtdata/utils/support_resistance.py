@@ -14,7 +14,6 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-import pandas_ta_classic as ta
 from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.signal import find_peaks
 
@@ -105,6 +104,8 @@ def distance_pct(value: float, price: float) -> float:
 
 def _bar_ranges(bars: pd.DataFrame) -> Tuple[np.ndarray, Optional[float]]:
     """The usual size of a bar at every bar, and ATR(14) at the last one if there are enough bars."""
+    import pandas_ta_classic as ta  # takes a second, so only when it is needed
+
     enough = len(bars) >= _ATR_BARS
     atr = ta.atr(bars["high"], bars["low"], bars["close"], length=_ATR_BARS, talib=False) if enough else None
     if atr is None or atr.isna().all():

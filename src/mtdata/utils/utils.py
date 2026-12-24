@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 import pandas as pd
-from dateparser.date import DateData, DateDataParser
 
 from .coercion import coerce_cli_scalar
 from .time import as_utc, lies_in_the_future, present
@@ -260,8 +259,10 @@ def to_float_np(
             return empty
 
 
-def _ask_dateparser(text: str, now: datetime, **settings: Any) -> DateData:
+def _ask_dateparser(text: str, now: datetime, **settings: Any) -> Any:
     """Let dateparser read a text. Words such as yesterday count from ``now``, a naive time."""
+    from dateparser.date import DateData, DateDataParser  # loads slowly
+
     if re.match(r"\d{4}-\d{2}-\d{2}(?:$|[T ])", text):
         try:
             date.fromisoformat(text[:10])

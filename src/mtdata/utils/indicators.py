@@ -14,14 +14,17 @@ import pandas as pd
 from .coercion import coerce_cli_scalar
 from .ohlcv import observed_real, observed_volume, select_ohlcv_volume
 
-try:
-    import pandas_ta_classic as pta
-except ModuleNotFoundError as exc:
-    raise ModuleNotFoundError(
-        "pandas-ta-classic not found. Install with: pip install pandas-ta-classic"
-    ) from exc
+
+class _LoadedOnUse:
+    """pandas-ta-classic takes a second to load, and most requests for bars name no indicator."""
+
+    def __getattr__(self, name: str) -> Any:
+        import pandas_ta_classic
+
+        return getattr(pandas_ta_classic, name)
 
 
+pta = _LoadedOnUse()
 _INDICATOR_SERIES_NAMES = ("open", "open_", "high", "low", "close", "volume")
 logger = logging.getLogger(__name__)
 _DEFAULT_TOKEN_RE = r"(?:'[^']*'|\"[^\"]*\"|True|False|None|null|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_]*)"

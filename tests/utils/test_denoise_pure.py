@@ -1,6 +1,7 @@
 """Comprehensive tests for mtdata.utils.denoise module."""
 
 import math
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -696,7 +697,7 @@ class TestDenoiseSeriesDispatch:
 
     def test_emd_missing_backend_raises(self, monkeypatch):
         s = _make_series(NOISY_SIGNAL)
-        monkeypatch.setattr("mtdata.utils.denoise.filters.decomposition._EMD", None)
+        monkeypatch.setitem(sys.modules, "PyEMD", None)
         with pytest.raises(RuntimeError, match="EMD-signal"):
             denoise_series(s, method="emd", causality="zero_phase")
 

@@ -1,6 +1,7 @@
 """Canonical denoising API."""
 import logging
 from copy import deepcopy
+from importlib.util import find_spec
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -393,9 +394,9 @@ def _denoise_availability(name: str, causality: str) -> tuple[bool, str]:
     if name == 'tv':
         return (filters.specialized._denoise_tv_chambolle is not None, 'scikit-image')
     if name in {'emd', 'eemd', 'ceemdan'}:
-        return (getattr(filters.decomposition, f"_{name.upper()}") is not None, 'EMD-signal')
+        return (find_spec("PyEMD") is not None, 'EMD-signal')
     if name == 'vmd':
-        return (filters.decomposition._VMD is not None, 'vmdpy')
+        return (find_spec("vmdpy") is not None, 'vmdpy')
     if name == "butterworth":
         signal = filters.spectral
         apply = signal._filtfilt if causality == "zero_phase" else signal._lfilter

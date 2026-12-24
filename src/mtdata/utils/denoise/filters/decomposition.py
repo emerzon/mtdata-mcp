@@ -9,23 +9,36 @@ from scipy.sparse.linalg import svds as _truncated_svd
 
 _logger = logging.getLogger(__name__)
 
-try:
-    from PyEMD import CEEMDAN as _CEEMDAN
-    from PyEMD import EEMD as _EEMD
-    from PyEMD import EMD as _EMD
-except Exception:
-    _EMD = _EEMD = _CEEMDAN = None  # type: ignore
-
-try:
-    from vmdpy import VMD as _VMD
-except Exception:
-    _VMD = None  # type: ignore
-
 from ..base import DenoiseExecutionError, _series_like, register_filter
 from ..parameters import mode_indices as _coerce_mode_indices
 from ..parameters import validate_decomposition_workspace
 
 _SSA_DEFAULT_MAX_WINDOW = 256
+
+
+# PyEMD brings matplotlib along, which takes a second, so these libraries wait until a filter needs them.
+def _EMD(**options: Any) -> Any:
+    from PyEMD import EMD
+
+    return EMD(**options)
+
+
+def _EEMD(**options: Any) -> Any:
+    from PyEMD import EEMD
+
+    return EEMD(**options)
+
+
+def _CEEMDAN(**options: Any) -> Any:
+    from PyEMD import CEEMDAN
+
+    return CEEMDAN(**options)
+
+
+def _VMD(*values: Any) -> Any:
+    from vmdpy import VMD
+
+    return VMD(*values)
 
 
 def _resolve_modes(value: Any, count: int) -> Optional[List[int]]:
@@ -166,8 +179,6 @@ def _vmd_denoise(
     drop_modes: Optional[Any],
     keep_ratio: Optional[float],
 ) -> np.ndarray:
-    if _VMD is None:
-        return x
     k_val = max(1, int(k))
     validate_decomposition_workspace("vmd", len(x), k=k_val)
     # vmdpy discards the last sample of odd-length inputs. Extend the
@@ -239,11 +250,7 @@ def _denoise_emd_family_series(
     method: str,
 ) -> pd.Series:
     del causality
-    backend = {"emd": _EMD, "eemd": _EEMD, "ceemdan": _CEEMDAN}.get(method)
-    if backend is None:
-        raise RuntimeError(
-            f"Denoise method '{method}' requires EMD-signal, but it is not installed."
-        )
+    backend = {"emd": _EMD, "eemd": _EEMD, "ceemdan": _CEEMDAN}[method]
     xnp = np.asarray(x, dtype=float)
     max_imfs = params.get('max_imfs', 'auto')
     if isinstance(max_imfs, str) and max_imfs == 'auto':

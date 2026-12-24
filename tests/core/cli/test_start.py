@@ -33,28 +33,45 @@ for words in commands:
     with redirect_stdout(out):
         status = cli.main([*words, "--json"])
     answers.append([status, json.loads(out.getvalue()), len(terminal.sent)])
-print(json.dumps(answers))
+print(json.dumps([answers, [name for name in sys.modules if "." not in name]]))
 """
 
 
-def _run_without(broken: tuple[str, ...], *commands: str) -> list[list]:
-    """Run commands in a new process in which these libraries cannot be loaded. Return status, answer and orders sent."""
+def _run(*commands: str, broken: tuple[str, ...] = ()) -> tuple[list[list], set[str]]:
+    """Run commands in a new process. Return status, answer and orders sent of each, and what the process has loaded."""
     process = subprocess.run(
         [sys.executable, "-c", _PROGRAM, json.dumps([broken, [command.split() for command in commands]])],
         cwd=ROOT, capture_output=True, text=True, timeout=120,
     )
     assert process.returncode == 0, process.stderr
-    return json.loads(process.stdout)
+    answers, loaded = json.loads(process.stdout)
+    return answers, set(loaded)
 
 
 def test_positions_can_be_closed_if_the_libraries_for_analysis_are_broken() -> None:
-    answers = _run_without(
-        ANALYSIS,
+    answers, _loaded = _run(
         "trade_get_open",
         "trade_modify --ticket 70002 --stop-loss 70000 --dry-run false",
         "trade_place XRPUSD --volume 0.1 --order-type BUY --stop-loss 1.0 --take-profit 1.2",
         "trade_close --ticket 70001 --dry-run false",
+        broken=ANALYSIS,
     )
 
     assert [status for status, _answer, _sent in answers] == [0, 0, 0, 0]
     assert [sent for _status, _answer, sent in answers] == [0, 1, 1, 2]
+
+
+def test_bars_load_no_libraries_for_indicators_filters_and_words_like_yesterday() -> None:
+    [(status, answer, _sent)], loaded = _run("data_fetch_candles XRPUSD --limit 3 --start 2026-12-01")
+
+    assert (status, len(answer["data"])) == (0, 3)
+    assert loaded.isdisjoint({"dateparser", "matplotlib", "pandas_ta_classic", "PyEMD", "vmdpy"})
+
+
+def test_an_indicator_says_which_library_is_broken() -> None:
+    [(status, answer, _sent)], _loaded = _run(
+        "data_fetch_candles XRPUSD --limit 3 --indicators rsi(3)", broken=("pandas_ta_classic",),
+    )
+
+    assert status == 1
+    assert "pandas_ta_classic is broken" in answer["error"]
