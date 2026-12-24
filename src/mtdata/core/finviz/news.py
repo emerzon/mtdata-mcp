@@ -24,6 +24,7 @@ from mtdata.core.finviz.common import (
     _run_logged_tool,
     _validate_positive_finviz_limit,
 )
+from mtdata.services.finviz import dates as finviz_dates
 from mtdata.services.finviz import (
     get_general_news,
     get_stock_news,
@@ -82,7 +83,7 @@ def _finviz_relative_time_from_text(
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    reference = now or datetime.now(timezone.utc)
+    reference = now or finviz_dates.finviz_now()
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=timezone.utc)
     delta = reference.astimezone(timezone.utc) - dt.astimezone(timezone.utc)
@@ -155,18 +156,9 @@ def _normalize_finviz_news_item(
                 continue
             value = resolved
         out[target_key] = value
-    reference = now or datetime.now(timezone.utc)
+    reference = now or finviz_dates.finviz_now()
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=timezone.utc)
-    raw_was_naive = isinstance(raw_published_at, datetime) and (
-        raw_published_at.tzinfo is None
-    )
-    if isinstance(raw_published_at, str):
-        try:
-            raw_dt = datetime.fromisoformat(raw_published_at)
-            raw_was_naive = raw_dt.tzinfo is None
-        except ValueError:
-            raw_was_naive = False
     published_text = out.get("published_at")
     try:
         published_dt = datetime.fromisoformat(
@@ -181,16 +173,9 @@ def _normalize_finviz_news_item(
             timezone.utc
         )
         if future_by > timedelta(minutes=5):
-            corrected = published_dt - timedelta(hours=12)
-            if raw_was_naive and corrected <= reference + timedelta(minutes=5):
-                out["original_published_at"] = published_text
-                out["published_at"] = corrected.astimezone(timezone.utc).isoformat()
-                out["timestamp_quality"] = "provider_meridiem_corrected"
-                out["timestamp_correction"] = "subtracted_12_hours_from_future_naive_provider_time"
-            else:
-                out["timestamp_quality"] = "future_provider_time"
-                out["timestamp_anomaly"] = True
-                out["future_by_seconds"] = int(future_by.total_seconds())
+            out["timestamp_quality"] = "future_provider_time"
+            out["timestamp_anomaly"] = True
+            out["future_by_seconds"] = int(future_by.total_seconds())
     if "relative_time" not in out:
         relative_time = (
             _finviz_relative_time_from_text(out.get("published_at"), now=reference)
@@ -247,7 +232,7 @@ def _normalize_finviz_news_payload(
         return out
 
     source_rows = news_rows if isinstance(news_rows, list) else items_rows
-    normalized_at = datetime.now(timezone.utc)
+    normalized_at = finviz_dates.finviz_now()
     normalized_items = [
         _normalize_finviz_news_item(item, kind=kind, now=normalized_at)
         for item in source_rows
@@ -287,8 +272,6 @@ def _normalize_finviz_news_payload(
             "content_type",
             "timestamp_quality",
             "timestamp_anomaly",
-            "timestamp_correction",
-            "original_published_at",
             "future_by_seconds",
         }
         out["items"] = [

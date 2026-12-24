@@ -47,6 +47,9 @@ def _fetch_finviz_profile(
 ) -> Dict[str, Any]:
     from . import finviz as finviz_impl
 
+    error = finviz_impl.finviz_company_error(symbol)
+    if error is not None:
+        return {"company": error}
     payloads: Dict[str, Any] = {}
 
     def fetch(section: str, operation: Callable[..., Any], **options: Any) -> None:

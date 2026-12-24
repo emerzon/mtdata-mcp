@@ -15,6 +15,7 @@ def test_the_metrics_of_all_tables_come_with_the_classification(site):
     site.pages["/quote.ashx"] = company_page([("P/E", "38.16"), ("Volatility", "1.91% 1.92%"), ("PEG", "-"), ("Trades", "\n")])
     result = get_stock_fundamentals("aapl.nas")
     assert site.requests[0].params == {"t": "AAPL"}
+    assert result.pop("data_fetched_at").endswith("Z")
     assert result == {
         "success": True,
         "symbol": "AAPL",

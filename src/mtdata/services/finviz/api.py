@@ -8,8 +8,10 @@ from typing import Any, Callable, Dict, List, Literal, Optional
 from zoneinfo import ZoneInfo
 
 from ...shared.symbols import normalize_equity_provider_symbol
+from ...utils.time import format_datetime_utc
 from ..news_text import normalize_news_text
 from . import dates
+from .client import download_times
 from .dates import (
     FINVIZ_CALENDAR_TIMEZONE,
     _finviz_market_date,
@@ -24,7 +26,6 @@ from .errors import FinvizNoData, finviz_failure
 from .pages import (
     CALENDAR_PAGE_ROWS,
     SCREEN_PAGE_ROWS,
-    _records,
     calendar_page,
     company_page,
     economic_page,
@@ -69,7 +70,9 @@ def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
         @wraps(fetch)
         def answer(*args: Any, **kwargs: Any) -> Dict[str, Any]:
             try:
-                return {"success": True, **fetch(*args, **kwargs)}
+                with download_times() as times:
+                    out = fetch(*args, **kwargs)
+                return {"success": True, **out, "data_fetched_at": format_datetime_utc(min(times, default=dates.finviz_now()))}
             except Exception as exc:
                 symbol = kwargs.get("symbol", args[0] if args else None) if company else None
                 ticker = normalize_equity_provider_symbol(symbol) if company else None
@@ -149,30 +152,39 @@ def _drop_duplicate_day_week_performance(rows: List[Dict[str, Any]]) -> bool:
     return True
 
 
-def _company(symbol: str) -> tuple[str, Any]:
+def _company(symbol: str, part: str) -> tuple[str, Any]:
     ticker = normalize_equity_provider_symbol(symbol)
-    return ticker, company_page(ticker)
+    content = company_page(ticker)[part]
+    if isinstance(content, Exception):
+        raise content
+    return ticker, content
+
+
+@_answer("company", company=True)
+def get_company_name(symbol: str) -> Dict[str, Any]:
+    """Get the name of a company. The other functions for companies read the same page, which is loaded only once."""
+    ticker, name = _company(symbol, "name")
+    return {"symbol": ticker, "company": name}
 
 
 @_answer("fundamentals", company=True)
 def get_stock_fundamentals(symbol: str) -> Dict[str, Any]:
     """Get the metrics of a company as Finviz prints them, for example P/E, EPS, market cap and sector."""
-    ticker, page = _company(symbol)
-    return {"symbol": ticker, "fundamentals": _sanitize_row(page.ticker_fundament())}
+    ticker, metrics = _company(symbol, "fundamentals")
+    return {"symbol": ticker, "fundamentals": _sanitize_row(metrics)}
 
 
 @_answer("description", company=True)
 def get_stock_description(symbol: str) -> Dict[str, Any]:
     """Get the description of a company."""
-    ticker, page = _company(symbol)
-    return {"symbol": ticker, "description": page.ticker_description()}
+    ticker, description = _company(symbol, "description")
+    return {"symbol": ticker, "description": description}
 
 
 @_answer("news", company=True)
 def get_stock_news(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any]:
     """Get the headlines of a company's page with title, link, date and source."""
-    ticker, company = _company(symbol)
-    rows = _records(company.ticker_news())
+    ticker, rows = _company(symbol, "news")
     if not rows:
         raise FinvizNoData(f"Finviz lists no news for {ticker}.")
     news, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
@@ -189,8 +201,7 @@ def get_stock_news(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any
 @_answer("insider_trades", company=True)
 def get_stock_insider_trades(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any]:
     """Get the insider trades of a company with owner, role, date, transaction, price, shares and value."""
-    ticker, company = _company(symbol)
-    rows = _records(company.ticker_inside_trader())
+    ticker, rows = _company(symbol, "insider_trades")
     if not rows:
         raise FinvizNoData(f"Finviz lists no insider trades for {ticker}.")
     trades, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
@@ -207,8 +218,7 @@ def get_stock_insider_trades(symbol: str, limit: int = 20, page: int = 1) -> Dic
 @_answer("ratings", company=True)
 def get_stock_ratings(symbol: str) -> Dict[str, Any]:
     """Get the analyst ratings of a company with date, action, firm, rating and price target."""
-    ticker, page = _company(symbol)
-    ratings = _records(page.ticker_outer_ratings())
+    ticker, ratings = _company(symbol, "ratings")
     if not ratings:
         raise FinvizNoData(f"Finviz lists no ratings for {ticker}.")
     return {"symbol": ticker, "count": len(ratings), "ratings": ratings}
@@ -217,9 +227,9 @@ def get_stock_ratings(symbol: str) -> Dict[str, Any]:
 @_answer("peers", company=True)
 def get_stock_peers(symbol: str) -> Dict[str, Any]:
     """Get the tickers of similar companies."""
-    ticker, page = _company(symbol)
+    ticker, peers = _company(symbol, "peers")
     # Finviz puts the company itself at the head of its peers.
-    peers = [peer for peer in page.ticker_peer() if peer != ticker]
+    peers = [peer for peer in peers if peer != ticker]
     if not peers:
         raise FinvizNoData(f"Finviz lists no peers for {ticker}.")
     return {"symbol": ticker, "peers": peers}

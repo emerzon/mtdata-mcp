@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from requests.adapters import HTTPAdapter
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
@@ -37,6 +38,19 @@ for _name, _file in {
     "XDG_CACHE_HOME": "cache",
 }.items():
     os.environ[_name] = str(_PRIVATE / _file)
+
+
+_send_request = HTTPAdapter.send
+
+
+def _send_unless_to_finviz(self, request, **options):
+    """Tests of the Finviz tools use the stand-in site of tests/services/finviz, never the real one."""
+    if "finviz.com" in request.url:
+        raise AssertionError(f"A test wanted to load {request.url}")
+    return _send_request(self, request, **options)
+
+
+HTTPAdapter.send = _send_unless_to_finviz
 
 
 def _make_mt5_stub() -> MagicMock:

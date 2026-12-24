@@ -26,6 +26,7 @@ from mtdata.core.finviz.common import (
     _validate_finviz_detail,
 )
 from mtdata.services.finviz import (
+    get_company_name,
     get_stock_description,
     get_stock_fundamentals,
 )
@@ -445,6 +446,15 @@ def finviz_fundamentals(
         _run,
         include_equity_session=True,
     )
+
+
+def finviz_company_error(symbol: str) -> Optional[Dict[str, Any]]:
+    """Load the page that all sections of a company profile are read from. Returns the error if that fails."""
+    ticker, error = _require_equity_symbol(symbol, tool_name="equity_profile")
+    result = get_company_name(ticker) if error is None else error
+    if result.get("success"):
+        return None
+    return _attach_finviz_symbol_identity(result, requested_symbol=symbol, finviz_ticker=ticker)
 
 
 _FINVIZ_DESCRIPTION_COMPACT_CHARS = 600

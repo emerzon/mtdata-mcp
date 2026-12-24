@@ -145,22 +145,6 @@ def test_finviz_news_promotes_only_explicit_symbol_evidence() -> None:
     ]
 
 
-def test_finviz_news_corrects_future_naive_meridiem_loss() -> None:
-    item = core_finviz._normalize_finviz_news_item(
-        {
-            "Title": "Morning headline",
-            "Source": "DigiTimes",
-            "Date": datetime(2026, 8, 12, 12, 29),
-        },
-        now=datetime(2026, 8, 12, 14, 0, tzinfo=timezone.utc),
-    )
-
-    assert item["published_at"] == "2026-08-12T04:29:00+00:00"
-    assert item["original_published_at"] == "2026-08-12T16:29:00+00:00"
-    assert item["timestamp_quality"] == "provider_meridiem_corrected"
-    assert item["relative_time"] == "9 hours ago"
-
-
 def test_finviz_news_marks_unresolved_aware_future_time() -> None:
     item = core_finviz._normalize_finviz_news_item(
         {
@@ -231,13 +215,8 @@ def test_finviz_news_requires_symbol_for_stock_news() -> None:
 
 @pytest.mark.parametrize("month, day, utc_hour", [(4, 27, 18), (7, 15, 18), (12, 15, 19)])
 def test_finviz_market_news_normalizes_items(monkeypatch, month, day, utc_hour) -> None:
-    class FixedClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            instant = datetime(2026, month, day, 20, 0, tzinfo=timezone.utc)
-            return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
-
-    monkeypatch.setattr(core_finviz, "datetime", FixedClock)
+    now = datetime(2026, month, day, 20, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("mtdata.services.finviz.dates.finviz_now", lambda: now)
     raw = _unwrap(finviz_market_news)
     service_result = {
         "success": True,

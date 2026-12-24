@@ -6,7 +6,6 @@ import re
 from datetime import (
     datetime,
     timedelta,
-    timezone,
 )
 from typing import (
     Annotated,
@@ -31,6 +30,7 @@ from mtdata.core.finviz.common import (
     _run_logged_tool,
     _validate_finviz_detail,
 )
+from mtdata.services.finviz import dates as finviz_dates
 from mtdata.services.finviz import (
     get_insider_activity,
     get_stock_insider_trades,
@@ -255,7 +255,7 @@ def _normalize_finviz_filing_timestamp(
     if reference_date is None:
         # Without a transaction date this is an already published filing.
         # Use the most recent matching date, even late in the calendar year.
-        reference_date = datetime.now(timezone.utc).astimezone(eastern).date()
+        reference_date = finviz_dates.finviz_now().date()
         for year in (reference_date.year, reference_date.year - 1):
             try:
                 candidate = datetime.strptime(f"{year} {text}", "%Y %b %d %I:%M %p")

@@ -1,6 +1,7 @@
 """Public Finviz service API."""
 
 from .api import (
+    get_company_name,
     get_crypto_performance,
     get_dividends_calendar_api,
     get_earnings_calendar,
@@ -20,6 +21,7 @@ from .api import (
 )
 
 __all__ = [
+    "get_company_name",
     "get_crypto_performance",
     "get_dividends_calendar_api",
     "get_earnings_calendar",

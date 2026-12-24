@@ -43,6 +43,8 @@ dependencies = [
     # services/finviz/pages.py overrides two of its private methods, so raise the limit only after a test.
     "finvizfinance>=1.7.1,<1.8",
     "requests>=2.32.0",
+    # Keeps pages of Finviz for a minute.
+    "cachetools>=7.0.1",
     # Compares installed versions with the needed ones.
     "packaging>=24.0",
 ]

@@ -2,7 +2,7 @@
 
 import warnings
 from importlib import import_module
-from typing import Any, Dict, List, NamedTuple, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from ...shared.symbols import normalize_equity_provider_symbol
@@ -60,18 +60,35 @@ def screen_page(
     return ScreenPage(_records(frame), screener.total)
 
 
+def _part(read: Callable[[], Any]) -> Any:
+    """Read one part of a page. If that fails, return the error, so that the other parts stay usable."""
+    try:
+        part = read()
+    except (AttributeError, LookupError, TypeError, ValueError) as exc:
+        return exc
+    return _records(part) if part is None or hasattr(part, "to_dict") else part
+
+
 @finviz_page
-def company_page(symbol: str) -> Any:
-    """Load the page of a company. The result reads the parts of the page on request."""
+def company_page(symbol: str) -> Dict[str, Any]:
+    """Read the page of a company: its name, and the parts that the tools use."""
     from finvizfinance.quote import finvizfinance
     from finvizfinance.util import require
 
     company = finvizfinance(symbol)
     if not company.flag:
         raise FinvizUnknownTicker(symbol)
-    heading = "h2.quote-header_ticker-wrapper_company"
-    require(company.soup.select_one(heading), company.quote_url, heading)
-    return company
+    selector = "h2.quote-header_ticker-wrapper_company"
+    heading = require(company.soup.select_one(selector), company.quote_url, selector)
+    return {
+        "name": heading.get_text(" ", strip=True),
+        "fundamentals": _part(company.ticker_fundament),
+        "description": _part(company.ticker_description),
+        "news": _part(company.ticker_news),
+        "insider_trades": _part(company.ticker_inside_trader),
+        "ratings": _part(company.ticker_outer_ratings),
+        "peers": _part(company.ticker_peer),
+    }
 
 
 @finviz_page

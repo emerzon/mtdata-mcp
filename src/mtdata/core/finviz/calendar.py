@@ -35,6 +35,7 @@ from mtdata.core.finviz.common import (
     _run_logged_tool,
     _validate_finviz_detail,
 )
+from mtdata.services.finviz import dates as finviz_dates
 from mtdata.services.finviz import (
     get_dividends_calendar_api,
     get_earnings_calendar,
@@ -284,7 +285,7 @@ def _parse_calendar_bound(
             "has_time": False,
             "original": text,
         }
-    period = _calendar_period_bounds(text, now=datetime.now(timezone.utc), calendar_timezone=ny)
+    period = _calendar_period_bounds(text, now=finviz_dates.finviz_now(), calendar_timezone=ny)
     if period is not None:
         return {
             "date_ny": period[int(inclusive_end)].date().isoformat(),
@@ -1023,7 +1024,7 @@ def _finviz_calendar_item_is_upcoming(
     raw_date = item.get("scheduled_at") or item.get("date") or item.get("earnings_date")
     if raw_date in (None, ""):
         return False
-    reference = now or datetime.now(timezone.utc)
+    reference = now or finviz_dates.finviz_now()
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=timezone.utc)
     if str(item.get("event_time_precision") or "").strip().lower() == "date_only":
@@ -1045,7 +1046,7 @@ def _finviz_calendar_item_is_upcoming(
 
 
 def _upcoming_releases(items: List[Any]) -> tuple[List[Any], int]:
-    now = datetime.now(timezone.utc)
+    now = finviz_dates.finviz_now()
     kept = []
     released = 0
     for item in items:
@@ -1822,9 +1823,7 @@ def finviz_earnings(
         try:
             reference_date = datetime.strptime(reference_date_text, "%Y-%m-%d").date()
         except ValueError:
-            reference_date = datetime.now(timezone.utc).astimezone(
-                ZoneInfo("America/New_York")
-            ).date()
+            reference_date = finviz_dates.finviz_now().date()
         normalized_items = _normalize_finviz_earnings_rows(
             items,
             period_key=period_key,

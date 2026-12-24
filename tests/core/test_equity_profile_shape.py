@@ -55,6 +55,7 @@ def test_profile_endpoint_exception_keeps_later_empty_but_valid_sections(monkeyp
     def timeout(*args, **kwargs):
         raise TimeoutError("endpoint timeout")
 
+    monkeypatch.setattr("mtdata.core.finviz.finviz_company_error", lambda _symbol: None)
     monkeypatch.setattr("mtdata.core.finviz.finviz_description", timeout)
     monkeypatch.setattr("mtdata.core.finviz.finviz_peers", lambda *a, **kw: {"success": True, "peers": []})
     sections = ("description", "peers")

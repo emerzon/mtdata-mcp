@@ -13,6 +13,7 @@ from mtdata.core.finviz.calendar import (
     run_finviz_calendar,
 )
 from mtdata.core.finviz.fundamentals import (
+    finviz_company_error,
     finviz_description,
     finviz_fundamentals,
 )
@@ -38,6 +39,7 @@ from mtdata.core.finviz.screen import (
 
 __all__ = [
     "finviz_calendar",
+    "finviz_company_error",
     "finviz_crypto",
     "finviz_description",
     "finviz_earnings",

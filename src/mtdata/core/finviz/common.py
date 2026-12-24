@@ -18,6 +18,7 @@ from typing import (
 )
 from zoneinfo import ZoneInfo
 
+from mtdata.services.finviz import dates as finviz_dates
 from mtdata.services.finviz.symbols import looks_like_non_equity_symbol
 from mtdata.services.finviz.utils import finviz_percent_value, to_float_or_none
 from mtdata.shared.error_envelope import build_error_payload
@@ -153,7 +154,7 @@ def _us_equity_session_context(
         is_early_close_session,
     )
 
-    now = now_utc or datetime.now(timezone.utc)
+    now = now_utc or finviz_dates.finviz_now()
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     market = MARKET_SESSIONS["NYSE"]
@@ -328,7 +329,7 @@ def _attach_finviz_fetch_timestamp(
     if "error" in payload or payload.get("success") is False:
         return payload
     out = dict(payload)
-    fetched_at = datetime.now(timezone.utc)
+    fetched_at = finviz_dates.finviz_now()
     out.setdefault("data_fetched_at", format_datetime_utc(fetched_at))
     rows = out.get("items")
     delayed_values = bool(

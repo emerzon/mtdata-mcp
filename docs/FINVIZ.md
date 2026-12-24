@@ -281,9 +281,14 @@ window, not a measured observation age. Equity snapshots also add NYSE
 `market_state`, `session_date`, and `latest_completed_session` from the
 exchange calendar. Outside regular hours a structured
 `observation_age_warning` makes it explicit that the 15–20 minute window
-does not bound quote age. Rapid calls can return
-`error_code=finviz_rate_limited` with `retryable=true` and numeric
-`retry_after_seconds`.
+does not bound quote age.
+
+Finviz limits how often it can be asked. mtdata therefore loads a page only
+once for all sections of a company, and keeps what it has read for a minute:
+the same question costs nothing, and `data_fetched_at` still says when the page
+was downloaded. If Finviz wants a pause, the answer is
+`error_code=finviz_rate_limited` with `retry_after_seconds`, and no tool asks
+Finviz again before that time is over.
 
 ### Company percentages and fields
 
