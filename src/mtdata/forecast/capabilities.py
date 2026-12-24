@@ -11,60 +11,50 @@ from .interface import ForecastCapabilityDescriptor
 
 _PRETRAINED_METHODS = {"chronos2", "chronos_bolt", "timesfm", "timesfm3"}
 
-# Meaningful descriptions for StatsForecast models
 _STATSFORECAST_MODEL_DESCRIPTIONS = {
-    "ADIDA": "Aggregate-Disaggregate Intermittent Demand Approach - aggregates sporadic data for stable forecasting then disaggregates results",
-    "ARCH": "Autoregressive Conditional Heteroskedasticity - models time-varying volatility for financial time series",
-    "ARIMA": "Autoregressive Integrated Moving Average - classical statistical model for univariate time series with trend and autocorrelation",
-    "AutoARIMA": "Automatically selects optimal ARIMA parameters (p,d,q) using information criteria - fast Numba-accelerated implementation",
-    "AutoCES": "Automatic Complex Exponential Smoothing - automatically selects CES parameters for capturing complex seasonal patterns",
-    "AutoETS": "Automatic Error-Trend-Seasonality - tests all valid ETS combinations and selects best model via information criteria",
-    "AutoMFLES": "Automatic Multi-Seasonal Holt-Winters - handles multiple seasonal patterns with automatic parameter selection",
-    "AutoRegressive": "Vanilla autoregressive model using OLS - predicts based on past values with automatically selected lag",
-    "AutoTBATS": "Automatic TBATS - Trigonometric seasonality, Box-Cox transformation, ARMA errors for complex seasonal patterns",
-    "AutoTheta": "Theta method with automatic parameter optimization - decomposes series into trend and noise components",
-    "ConstantModel": "Baseline model - forecasts constant value (mean or median of training data)",
-    "CrostonClassic": "Croston's method for intermittent demand - separately models demand sizes and intervals between occurrences",
-    "CrostonOptimized": "Optimized Croston's method - improved variant using optimized smoothing parameters for sparse demand",
-    "CrostonSBA": "Croston with Syntetos-Boylan Adjustment - variant addressing bias in original Croston's method",
-    "DynamicOptimizedTheta": "Theta method with dynamic optimization - combines trend and noise with optimized coefficients per timestamp",
-    "DynamicTheta": "Dynamic Theta method - Theta decomposition with time-varying parameters for evolving patterns",
-    "ETS": "Error-Trend-Seasonality exponential smoothing family - covers all additive/multiplicative combinations of components",
-    "GARCH": "Generalized Autoregressive Conditional Heteroskedasticity - advanced volatility model for financial data",
-    "HistoricAverage": "Historical average baseline - forecasts using average of historical values in sliding windows",
-    "Holt": "Holt's linear trend method - exponential smoothing with level and trend but no seasonality",
-    "HoltWinters": "Holt-Winters exponential smoothing - handles level, trend, and seasonality (additive or multiplicative)",
-    "IMAPA": "Integer-valued Multiplicative Auto-Regressive Processes for Adaptation - designed for count data",
-    "MFLES": "Multi-Seasonal Holt-Winters - handles data with multiple seasonal patterns at different frequencies",
-    "MSTL": "Multiple Seasonal-Trend decomposition using Loess - decomposes series into multiple seasonal and trend components",
-    "NaNModel": "Placeholder model - returns NaN for all forecasts (useful for testing/debugging)",
-    "Naive": "Naive forecast baseline - forecasts using last observed value (random walk assumption)",
-    "OptimizedTheta": "Theta method with optimized parameters - classical Theta with smoothing parameters optimized via grid search",
-    "RandomWalkWithDrift": "Random walk with drift - extends naive by adding estimated trend component",
-    "SeasonalExponentialSmoothing": "Seasonal exponential smoothing - exponential smoothing with multiplicative seasonality",
-    "SeasonalExponentialSmoothingOptimized": "Seasonal exponential smoothing with optimized parameters - improved variant with automatic parameter tuning",
-    "SeasonalNaive": "Seasonal naive baseline - uses value from same season in previous year",
-    "SeasonalWindowAverage": "Seasonal window average - averages past seasonal observations within a sliding window",
-    "SimpleExponentialSmoothing": "Simple exponential smoothing (SES) - exponential smoothing for non-seasonal data with constant level",
-    "SimpleExponentialSmoothingOptimized": "Simple exponential smoothing with optimized alpha - SES with automatic smoothing parameter selection",
-    "SklearnModel": "Sklearn regressor wrapper - uses any scikit-learn regressor as forecasting model via lagged features",
-    "TBATS": "Trigonometric seasonality, Box-Cox transformation, ARMA errors, Trend, Seasonal - handles complex seasonal patterns",
-    "TSB": "Temporal Sparsity and Box-Cox transform - designed for intermittent demand with sparse, irregular occurrences",
-    "Theta": "Classical Theta method - decomposes series into trend using Theta coefficient for decomposition",
-    "WindowAverage": "Window average baseline - forecasts using average of recent observations",
-    "ZeroModel": "Zero forecast baseline - forecasts zero for all predictions (useful for testing)",
+    "ADIDA": "Adds up sparse demand over longer periods, forecasts the sums, and splits them again.",
+    "ARCH": "Lets the variance of returns depend on the last shocks. Forecasts zero for the returns themselves.",
+    "ARIMA": "Autoregressive moving-average model of the changes, with a given order.",
+    "AutoARIMA": "ARIMA that picks its order by an information criterion.",
+    "AutoCES": "Complex exponential smoothing that picks its season type by an information criterion.",
+    "AutoETS": "Exponential smoothing that picks its error, trend, and season types by an information criterion.",
+    "AutoMFLES": "MFLES that picks its settings by cross-validation.",
+    "AutoRegressive": "Weighted sum of the last values.",
+    "AutoTBATS": "TBATS that picks its parts by an information criterion.",
+    "AutoTheta": "Fits four Theta models and uses the one that followed the history best.",
+    "ConformalSeasonalPool": "Repeats values from the same point of past seasons, weighted by age.",
+    "ConstantModel": "Always forecasts the given number.",
+    "CrostonClassic": "Croston's method for demand that is often zero.",
+    "CrostonOptimized": "Croston's method with fitted smoothing weights.",
+    "CrostonSBA": "Croston's method with the Syntetos-Boylan correction of its bias.",
+    "DynamicOptimizedTheta": "Theta model with a fitted theta and a trend that every value updates.",
+    "DynamicTheta": "Theta model with a trend that every value updates.",
+    "GARCH": "Lets the variance of returns depend on past shocks and variances. Forecasts zero for the returns themselves.",
+    "HistoricAverage": "Average of the whole history.",
+    "Holt": "Exponential smoothing with a trend.",
+    "HoltWinters": "Exponential smoothing with a trend and a season.",
+    "IMAPA": "Averages forecasts of sparse demand that was added up over several period lengths.",
+    "MFLES": "Adds trend, season, and smoothing step by step, each fitted to what the others left over.",
+    "MSTL": "Splits off one or more seasons and forecasts the rest with AutoETS.",
+    "Naive": "Repeats the last value.",
+    "OptimizedTheta": "Theta model with a fitted theta.",
+    "RandomWalkWithDrift": "Continues the average change of the history from the last value.",
+    "SeasonalExponentialSmoothing": "Smooths the values of each point of the season separately, with a given weight.",
+    "SeasonalExponentialSmoothingOptimized": "Smooths the values of each point of the season separately, with fitted weights.",
+    "SeasonalNaive": "Repeats the last season.",
+    "SeasonalWindowAverage": "Averages each point of the season over the last seasons.",
+    "SimpleExponentialSmoothing": "Weighted average that favors recent values, with a given weight.",
+    "SimpleExponentialSmoothingOptimized": "Weighted average that favors recent values, with a fitted weight.",
+    "TBATS": "Exponential smoothing with seasons made of waves, for long seasons or several at once.",
+    "TSB": "Teunter-Syntetos-Babai method for demand that is often zero and may end.",
+    "Theta": "Average of a line through the history and simple exponential smoothing.",
+    "WindowAverage": "Average of the last values.",
+    "ZeroModel": "Always forecasts zero.",
 }
 
 
 def _get_statsforecast_model_description(model_name: str) -> str:
-    """Get meaningful description for a StatsForecast model.
-    
-    Falls back to generic format if model not in predefined descriptions.
-    """
-    return _STATSFORECAST_MODEL_DESCRIPTIONS.get(
-        model_name,
-        f"StatsForecast model {model_name}."
-    )
+    return _STATSFORECAST_MODEL_DESCRIPTIONS.get(model_name, f"StatsForecast model {model_name}.")
 
 
 def _method_categories(method_data: Dict[str, Any]) -> Dict[str, str]:

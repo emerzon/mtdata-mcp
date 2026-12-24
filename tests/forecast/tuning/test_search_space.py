@@ -35,8 +35,7 @@ def test_methods_know_the_settings_that_are_tried_by_default(quantity):
     for method in methods:
         space = default_space(method, quantity)
         tunable += bool(space)
-        # Which constant to forecast is up to the user.
-        for settings in extremes(space) if method != "sf_constantmodel" else ():
+        for settings in extremes(space):
             check_params(method, settings, quantity)
     assert tunable > 15
 

@@ -134,6 +134,7 @@ def test_generic_statsforecast_get_model_wraps_constructor_type_errors(monkeypat
         def __init__(self, required):
             self.required = required
 
+    NeedsArg.__module__ = "statsforecast.models"
     models_mod.NeedsArg = NeedsArg
     fake_stats_mod.models = models_mod
 
@@ -146,28 +147,64 @@ def test_generic_statsforecast_get_model_wraps_constructor_type_errors(monkeypat
         method._get_model(1, {"model_name": "NeedsArg"})
 
 
+def _walk(bars: int = 300) -> pd.Series:
+    return pd.Series(100 * np.exp(np.cumsum(np.random.default_rng(1).normal(0, 1e-3, bars))))
+
+
+def _daily(period: int, bars: int = 300) -> pd.Series:
+    """Prices that are higher in the first half of every season."""
+    return _walk(bars) * (1 + 0.01 * (np.arange(bars) % period < period // 2))
+
+
 @pytest.mark.parametrize(
-    ("model", "day", "given", "season"),
+    ("model", "prices", "day", "given", "season"),
     [
-        ("AutoARIMA", 24, {}, 24),
-        ("AutoARIMA", 96, {}, 1),  # would take minutes
-        ("AutoARIMA", 96, {"season_length": 96}, 96),
-        ("AutoETS", 288, {}, 1),
-        ("HoltWinters", 288, {}, 288),
-        ("SeasonalNaive", 1_440, {}, 1_440),
-        ("AutoTheta", 0, {}, 1),
+        ("AutoTheta", _daily(24), 24, {}, 24),
+        ("AutoTheta", _walk(), 24, {}, 0),  # the history shows none
+        ("AutoTheta", _walk(), 24, {"season_length": 24}, 24),
+        ("AutoTheta", _walk(), 0, {}, 0),
+        ("AutoETS", _daily(48), 48, {}, 0),  # would take long
+        ("AutoETS", _daily(24), 24, {}, 24),
+        ("SeasonalNaive", _walk(), 48, {}, 48),
+        ("Naive", _daily(24), 24, {}, 0),
+        ("TBATS", _daily(24), 24, {}, 24),  # knows a list of seasons
+        ("AutoTBATS", _walk(), 24, {}, 0),
+        ("MFLES", _walk(), 24, {}, 0),
     ],
 )
-def test_slow_models_leave_out_a_long_season_unless_it_is_given(model, day, given, season):
+def test_a_season_is_used_if_it_was_asked_for_or_shows(model, prices, day, given, season):
     pytest.importorskip("statsforecast")
-    built = sfm.GenericStatsForecastMethod()._get_model(day, {"model_name": model, **given})
-    assert built.season_length == season
+    answer = sfm.GenericStatsForecastMethod().forecast(prices, 3, day, {"model_name": model, **given})
+    assert answer.params_used == {"seasonality": season, "model_name": model, **given}
+    assert np.isfinite(answer.forecast).all()
 
 
-def test_a_model_that_cannot_do_without_a_long_season_says_so():
+@pytest.mark.parametrize(("model", "without"), [("HoltWinters", "Holt"), ("MSTL", "AutoETS")])
+def test_seasonal_models_also_work_without_a_season(model, without):
     pytest.importorskip("statsforecast")
-    with pytest.raises(ValueError, match="takes minutes with a season of 1440 bars. Give a shorter season_length"):
-        sfm.GenericStatsForecastMethod()._get_model(1_440, {"model_name": "HoltWinters"})
+    method = sfm.GenericStatsForecastMethod()
+    assert type(method._get_model(1, {"model_name": model})).__name__ == without
+    assert type(method._get_model(1, {"model_name": model, "season_length": 1})).__name__ == without
+    assert type(method._get_model(24, {"model_name": model})).__name__ == model
+    plain = method.forecast(_walk(), 5, 24, {"model_name": model})
+    assert plain.params_used["seasonality"] == 0
+    assert plain.forecast == pytest.approx([_walk().iloc[-1]] * 5, rel=0.01)
+
+
+def test_tbats_draws_no_line_through_old_prices():
+    pytest.importorskip("statsforecast")
+    model = sfm.GenericStatsForecastMethod()._get_model(1, {"model_name": "TBATS"})
+    assert (model.use_trend, model.use_boxcox) == (False, False)
+    asked = sfm.GenericStatsForecastMethod()._get_model(1, {"model_name": "tbats", "use_trend": True})
+    assert (asked.use_trend, asked.use_boxcox) == (True, False)
+
+
+def test_arima_takes_differences_by_default():
+    # The library's own default is the average of the whole history.
+    pytest.importorskip("statsforecast")
+    prices = _walk() * np.linspace(1, 1.5, 300)
+    answer = sfm.GenericStatsForecastMethod().forecast(prices, 3, 24, {"model_name": "ARIMA"})
+    assert answer.forecast == pytest.approx([prices.iloc[-1]] * 3, rel=0.02)
 
 
 @pytest.mark.parametrize(("given", "approximation"), [({}, True), ({"approximation": False}, False)])
@@ -176,13 +213,22 @@ def test_auto_arima_compares_its_candidates_by_approximation(given, approximatio
     assert sfm.GenericStatsForecastMethod()._get_model(1, given).approximation is approximation
 
 
-def test_the_answer_names_the_season_that_was_used():
+def test_unknown_models_are_refused_with_the_known_names():
     pytest.importorskip("statsforecast")
-    prices = pd.Series(100 + np.cumsum(np.random.default_rng(1).normal(size=250)))
-    method = sfm.GenericStatsForecastMethod()
-    answer = method.forecast(prices, 3, 96, {"model_name": "AutoETS"})
-    assert answer.params_used == {"seasonality": 1, "model_name": "AutoETS"}
-    assert np.isfinite(answer.forecast).all()
+    with pytest.raises(ValueError, match="Unknown StatsForecast model: Thetaa. Available: ADIDA, .*Theta.*ZeroModel"):
+        sfm.GenericStatsForecastMethod()._get_model(1, {"model_name": "Thetaa"})
+    with pytest.raises(ValueError, match="Unknown StatsForecast model: ConformalIntervals"):
+        sfm.GenericStatsForecastMethod()._get_model(1, {"model_name": "ConformalIntervals"})
+
+
+@pytest.mark.parametrize("model", ["CrostonClassic", "GARCH", "ZeroModel", "AutoMFLES", "HoltWinters"])
+def test_models_that_cannot_forecast_prices_have_no_method_name(model):
+    from mtdata.forecast.forecast_validation import forecast_method_resolution_error
+
+    error = forecast_method_resolution_error(f"sf_{model.lower()}")["error"]
+    assert error.startswith(f"Invalid method: sf_{model.lower()}. StatsForecast's {model} ")
+    assert error.endswith(f"To use it anyway, set library to statsforecast and method to {model}.")
+    assert sfm.dropped_alias_note("sf_theta") is None
 
 
 def test_statsforecast_legacy_wrapper_removed():

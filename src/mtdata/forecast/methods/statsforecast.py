@@ -4,7 +4,7 @@ import inspect
 import json
 import logging
 import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
@@ -17,42 +17,135 @@ from ..interface import (
     ProgressReporter,
     TrainResult,
 )
+from ..series_traits import season_in_use
 
 logger = logging.getLogger(__name__)
 
-# Models that estimate one value for every bar of the season. With a season of a day in
-# bars of a few minutes, that takes minutes, so they use such a season only if asked to.
-_LONGEST_AUTOMATIC_SEASON = {"AutoARIMA": 24, "AutoETS": 24, "ETS": 24}
-_LONGEST_NEEDED_SEASON = {"HoltWinters": 288}
+# Settings that forecast prices better than those of the library, or as well in less time.
+# TBATS draws a line through old prices if it may use a trend. On past prices of 15
+# markets, that made its errors 13% larger.
+_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "ARIMA": {"order": (1, 1, 1)},
+    "AutoARIMA": {"approximation": True},
+    "AutoTBATS": {"use_boxcox": False, "use_trend": False},
+    "TBATS": {"use_boxcox": False, "use_trend": False},
+}
+
+# Models that estimate one value for every bar of the season. For a day in bars of a few
+# minutes, that takes long and mostly learns noise, so they need to be asked for it.
+_LONGEST_AUTOMATIC_SEASON = dict.fromkeys(("AutoARIMA", "AutoETS", "HoltWinters", "MSTL"), 24)
+
+# Models that repeat a season, even if the history shows none.
+_ALWAYS_SEASONAL = frozenset({
+    "SeasonalExponentialSmoothing", "SeasonalExponentialSmoothingOptimized", "SeasonalNaive", "SeasonalWindowAverage",
+})
+
+# What is left of a model without its season.
+_WITHOUT_SEASON = {"HoltWinters": "Holt", "MSTL": "AutoETS"}
 
 UNSUPPORTED_STATSFORECAST_MODELS = {
     "nanmodel": "NaNModel is a diagnostic placeholder, not a forecasting model.",
     "sklearnmodel": "SklearnModel requires a Python estimator object; use the mlforecast library instead.",
 }
 
+# The models with a method name of their own, such as sf_autoets. The list saves importing
+# the library at startup.
+_ALIASED_MODELS = (
+    "ARIMA",
+    "AutoARIMA",
+    "AutoCES",
+    "AutoETS",
+    "AutoTBATS",
+    "AutoTheta",
+    "DynamicOptimizedTheta",
+    "DynamicTheta",
+    "Holt",
+    "MFLES",
+    "MSTL",
+    "Naive",
+    "OptimizedTheta",
+    "RandomWalkWithDrift",
+    "SeasonalNaive",
+    "SimpleExponentialSmoothingOptimized",
+    "TBATS",
+    "Theta",
+)
+
+_FOR_SPARSE_DEMAND = "is made for demand that is often zero"
+_FOR_VOLATILITY = "says how much prices move, not where they go. forecast_volatility_estimate has such models"
+_BACK_TO_AVERAGE = "pulls every forecast back to an average of old prices"
+# Models that had a method name too, and why they lost it.
+_NOT_FOR_PRICES = {
+    "ADIDA": _FOR_SPARSE_DEMAND,
+    "ARCH": _FOR_VOLATILITY,
+    "AutoMFLES": "needs a test_size, and made larger errors than sf_mfles",
+    "AutoRegressive": f"{_BACK_TO_AVERAGE}. sf_arima with order=[1,1,0] does not",
+    "ConstantModel": "always forecasts the same number",
+    "CrostonClassic": _FOR_SPARSE_DEMAND,
+    "CrostonOptimized": _FOR_SPARSE_DEMAND,
+    "CrostonSBA": _FOR_SPARSE_DEMAND,
+    "GARCH": _FOR_VOLATILITY,
+    "HistoricAverage": _BACK_TO_AVERAGE,
+    "HoltWinters": "continues the latest trend without end. holt_winters_add lets it fade out",
+    "IMAPA": _FOR_SPARSE_DEMAND,
+    "SeasonalExponentialSmoothing": _BACK_TO_AVERAGE,
+    "SeasonalExponentialSmoothingOptimized": _BACK_TO_AVERAGE,
+    "SeasonalWindowAverage": _BACK_TO_AVERAGE,
+    "SimpleExponentialSmoothing": "needs a weight, which ses finds itself",
+    "TSB": _FOR_SPARSE_DEMAND,
+    "WindowAverage": _BACK_TO_AVERAGE,
+    "ZeroModel": "always forecasts zero",
+}
+
+
+def dropped_alias_note(method: Any) -> Optional[str]:
+    """Why a model no longer has a method name of its own, and how to use it anyway."""
+    wanted = str(method or "").strip().lower()
+    for model, reason in _NOT_FOR_PRICES.items():
+        if wanted == f"sf_{model.lower()}":
+            return f"StatsForecast's {model} {reason}. To use it anyway, set library to statsforecast and method to {model}."
+    return None
+
+
+def _model_class(model_name: Any) -> Any:
+    """Find a model of the installed library. Upper and lower case don't matter."""
+    wanted = str(model_name).strip().lower()
+    if wanted in UNSUPPORTED_STATSFORECAST_MODELS:
+        raise ValueError(UNSUPPORTED_STATSFORECAST_MODELS[wanted])
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=r"pkg_resources is deprecated as an API\..*", category=UserWarning)
+        warnings.filterwarnings(
+            "ignore", message=r"Deprecated call to `pkg_resources\.declare_namespace\(.*\)`\..*", category=DeprecationWarning,
+        )
+        from statsforecast import models
+    found = {
+        name.lower(): value for name, value in vars(models).items()
+        if inspect.isclass(value) and value.__module__ == models.__name__ and not name.startswith("_")
+    }
+    if wanted not in found:
+        names = sorted(value.__name__ for key, value in found.items() if key not in UNSUPPORTED_STATSFORECAST_MODELS)
+        raise ValueError(f"Unknown StatsForecast model: {model_name}. Available: {', '.join(names)}")
+    return found[wanted]
+
 
 def statsforecast_model_parameters(model_name: str, *, model_cls: Any = None) -> List[Dict[str, Any]]:
-    """Describe the selected installed constructor without importing it at startup."""
-    if str(model_name).lower() in UNSUPPORTED_STATSFORECAST_MODELS:
-        raise ValueError(UNSUPPORTED_STATSFORECAST_MODELS[str(model_name).lower()])
+    """Describe the settings of a model without importing the library at startup."""
     if model_cls is None:
-        from statsforecast import models
-
-        model_cls = next((getattr(models, name) for name in dir(models) if name.lower() == str(model_name).lower() and inspect.isclass(getattr(models, name))), None)
-    if model_cls is None:
-        raise ValueError(f"Unknown StatsForecast model: {model_name}")
+        model_cls = _model_class(model_name)
+    own_defaults = _DEFAULTS.get(model_cls.__name__, {})
     result = []
     for name, param in inspect.signature(model_cls).parameters.items():
         if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
             continue
         required = param.default is inspect.Parameter.empty
-        row: Dict[str, Any] = {"name": name, "required": required and name not in {"season_length", "period", "periods"}}
+        row: Dict[str, Any] = {"name": name, "required": required and name != "season_length"}
         if not required:
+            default = own_defaults.get(name, param.default)
             try:
-                json.dumps(param.default, allow_nan=False)
+                json.dumps(default, allow_nan=False)
             except (TypeError, ValueError):
                 continue
-            row["default"] = param.default
+            row["default"] = default
         annotation = param.annotation
         row["type"] = (
             getattr(annotation, "__name__", str(annotation))
@@ -82,20 +175,13 @@ def _coerce_params(params: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _automatic_season(model_name: str, season: int) -> int:
-    """The season of a model for which none was given."""
-    if season > _LONGEST_NEEDED_SEASON.get(model_name, season):
-        raise ValueError(
-            f"{model_name} takes minutes with a season of {season} bars. Give a shorter season_length, for example 60."
-        )
-    return max(1, season) if season <= _LONGEST_AUTOMATIC_SEASON.get(model_name, season) else 1
-
-
-def _settings_used(fitted: Any, seasonality: int, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The given settings, and the season that the model really has."""
-    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'seasonality'}
-    season = getattr(fitted.models[0], "season_length", seasonality)
-    return {"seasonality": season, **{k: v for k, v in params.items() if k not in internal_keys}}
+def _settings_used(fitted: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The given settings, and the season that the model really has, or 0 for none."""
+    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'seasonality', 'quantity'}
+    season = getattr(fitted.models[0], "season_length", 0)
+    if isinstance(season, (list, tuple)) and len(season) == 1:
+        season = season[0]
+    return {"seasonality": 0 if season == 1 else season, **{k: v for k, v in params.items() if k not in internal_keys}}
 
 
 class StatsForecastMethod(ForecastMethod):
@@ -115,6 +201,10 @@ class StatsForecastMethod(ForecastMethod):
 
     def _get_model(self, seasonality: int, params: Dict[str, Any]):
         raise NotImplementedError
+
+    def _season(self, values: Any, seasonality: int, params: Dict[str, Any]) -> int:
+        """The season of a model if its parameters give none, or 1."""
+        return season_in_use(params, values, seasonality)
 
     # ------------------------------------------------------------------
     # Train / predict lifecycle
@@ -202,7 +292,7 @@ class StatsForecastMethod(ForecastMethod):
 
         Y_df, X_df, _ = _create_training_dataframes(series.values, horizon, exog_used, exog_future_arr)
         clean_params = _coerce_params(p)
-        model = self._get_model(seasonality, clean_params)
+        model = self._get_model(self._season(series.values, seasonality, clean_params), clean_params)
         reporter.stage(1, "Fitting statsforecast model", force=True)
         if cancel_token is not None:
             cancel_token.raise_if_cancelled()
@@ -219,7 +309,7 @@ class StatsForecastMethod(ForecastMethod):
         reporter.stage(3, "Training complete", force=True)
         return TrainResult(
             artifact_bytes=artifact_bytes,
-            params_used=_settings_used(sf, seasonality, clean_params),
+            params_used=_settings_used(sf, clean_params),
         )
 
     def predict_with_model(
@@ -311,7 +401,7 @@ class StatsForecastMethod(ForecastMethod):
 
         return ForecastResult(
             forecast=f_vals, ci_values=ci_values,
-            params_used=_settings_used(sf, seasonality, _coerce_params(p)),
+            params_used=_settings_used(sf, _coerce_params(p)),
             metadata=metadata or None,
         )
 
@@ -327,158 +417,62 @@ class GenericStatsForecastMethod(StatsForecastMethod):
     def PARAMS(self) -> List[Dict[str, Any]]:
         selector = [{"name": "model_name", "type": "str", "description": "StatsForecast model class name."}]
         try:
-            return selector + statsforecast_model_parameters(getattr(self, "CAPABILITY_SELECTOR_VALUE", "AutoARIMA"))
+            return selector + statsforecast_model_parameters(self._model_name({}))
         except ImportError:
             return selector
-    
+
     @property
     def name(self) -> str:
         return "statsforecast"
-        
+
+    def _model_name(self, params: Dict[str, Any]) -> str:
+        return str(params.get("model_name") or "AutoARIMA")
+
+    def _season(self, values: Any, seasonality: int, params: Dict[str, Any]) -> int:
+        model = _model_class(self._model_name(params)).__name__
+        if model in _ALWAYS_SEASONAL:
+            return max(1, int(seasonality))
+        season = super()._season(values, seasonality, params)
+        return season if season <= _LONGEST_AUTOMATIC_SEASON.get(model, season) else 1
+
     def _get_model(self, seasonality: int, params: Dict[str, Any]):
-        model_name = params.get('model_name') or params.get('model') or 'autoarima'
-        if str(model_name).lower() in UNSUPPORTED_STATSFORECAST_MODELS:
-            raise ValueError(UNSUPPORTED_STATSFORECAST_MODELS[str(model_name).lower()])
-
+        model_cls = _model_class(self._model_name(params))
+        model = model_cls.__name__
+        accepted = inspect.signature(model_cls).parameters
+        settings = {**_DEFAULTS.get(model, {}), **{name: value for name, value in params.items() if name in accepted}}
+        if "season_length" in accepted:
+            settings.setdefault("season_length", max(1, int(seasonality)))
+        if model in _WITHOUT_SEASON and settings["season_length"] in (1, [1]):
+            model_cls = _model_class(_WITHOUT_SEASON[model])
+            accepted = inspect.signature(model_cls).parameters
+            settings = {name: value for name, value in settings.items() if name in accepted}
         try:
-            with warnings.catch_warnings():
-                warnings.filterwarnings(
-                    "ignore",
-                    message=r"pkg_resources is deprecated as an API\..*",
-                    category=UserWarning,
-                )
-                warnings.filterwarnings(
-                    "ignore",
-                    message=r"Deprecated call to `pkg_resources\.declare_namespace\(.*\)`\..*",
-                    category=DeprecationWarning,
-                )
-                from statsforecast import models  # type: ignore
-        except ImportError as ex:
-            raise RuntimeError(f"Failed to import statsforecast models: {ex}") from ex
-        
-        # Handle case-insensitive lookup (prefer classes to avoid function collisions)
-        public_names = [m for m in dir(models) if not m.startswith('_')]
-        class_names = [m for m in public_names if inspect.isclass(getattr(models, m, None))]
-        available = {m.lower(): m for m in class_names}
-        target = str(model_name).lower()
-        
-        if target not in available:
-            raise ValueError(f"Unknown StatsForecast model: {model_name}. Available: {list(available.keys())}")
-            
-        model_cls = getattr(models, available[target], None)
-        if not inspect.isclass(model_cls):
-            raise ValueError(f"StatsForecast model {model_name!r} is not available as a class")
-        
-        # Filter params for the model constructor
-        try:
-            sig = inspect.signature(model_cls)
-            valid_params = set(sig.parameters.keys())
-        except (TypeError, ValueError):
-            valid_params = set()
-            
-        model_params = {k: v for k, v in params.items() if k in valid_params}
-        
-        # Inject seasonality if applicable
-        if 'season_length' in valid_params and 'season_length' not in model_params:
-            model_params['season_length'] = _automatic_season(available[target], seasonality)
-        if 'period' in valid_params and 'period' not in model_params:
-            model_params['period'] = max(1, seasonality)
-        if 'periods' in valid_params and 'periods' not in model_params:
-            model_params['periods'] = [max(1, seasonality)]
-        # Comparing the candidates by approximation is as accurate and about six times faster.
-        if available[target] == "AutoARIMA":
-            model_params.setdefault('approximation', True)
-            
-        try:
-            return model_cls(**model_params)
+            return model_cls(**settings)
         except TypeError as ex:
-            raise ValueError(
-                f"Invalid parameters for StatsForecast model {available[target]}: {ex}"
-            ) from ex
-
-_SF_MODEL_CLASS_NAMES: Tuple[str, ...] = (
-    # Keep this list lightweight (no import-time statsforecast dependency).
-    # These correspond to common classes under statsforecast.models.
-    "ADIDA",
-    "ARCH",
-    "ARIMA",
-    "AutoARIMA",
-    "AutoCES",
-    "AutoETS",
-    "AutoMFLES",
-    "AutoRegressive",
-    "AutoTBATS",
-    "AutoTheta",
-    "ConstantModel",
-    "CrostonClassic",
-    "CrostonOptimized",
-    "CrostonSBA",
-    "DynamicOptimizedTheta",
-    "DynamicTheta",
-    "GARCH",
-    "HistoricAverage",
-    "Holt",
-    "HoltWinters",
-    "IMAPA",
-    "MFLES",
-    "MSTL",
-    "Naive",
-    "OptimizedTheta",
-    "RandomWalkWithDrift",
-    "SeasonalExponentialSmoothing",
-    "SeasonalExponentialSmoothingOptimized",
-    "SeasonalNaive",
-    "SeasonalWindowAverage",
-    "SimpleExponentialSmoothing",
-    "SimpleExponentialSmoothingOptimized",
-    "TBATS",
-    "TSB",
-    "Theta",
-    "WindowAverage",
-    "ZeroModel",
-)
+            raise ValueError(f"Invalid parameters for StatsForecast model {model}: {ex}") from ex
 
 
-def _build_sf_alias_class(model_name: str, alias: str):
+def _register_alias(alias: str, model: str) -> None:
     class _StatsForecastAlias(GenericStatsForecastMethod):
-        CAPABILITY_EXECUTION_LIBRARY = "statsforecast"
-        CAPABILITY_SELECTOR_KEY = "model_name"
-        CAPABILITY_SELECTOR_MODE = "class_name"
-        CAPABILITY_SELECTOR_VALUE = model_name
+        CAPABILITY_SELECTOR_VALUE = model
         CAPABILITY_ALIASES = (alias,)
 
         @property
         def name(self) -> str:
             return alias
 
-        def _get_model(self, seasonality: int, params: Dict[str, Any]):
-            p = dict(params or {})
-            p["model_name"] = model_name
-            return super()._get_model(seasonality, p)
+        def _model_name(self, params: Dict[str, Any]) -> str:
+            return model
 
-    _StatsForecastAlias.__name__ = f"SF_{model_name}"
-    _StatsForecastAlias.__qualname__ = _StatsForecastAlias.__name__
+    _StatsForecastAlias.__name__ = _StatsForecastAlias.__qualname__ = f"SF_{model}"
     _StatsForecastAlias.__doc__ = (
-        f"StatsForecast {model_name} (alias; equivalent to method='statsforecast' "
-        f"with params.model_name='{model_name}')."
+        f"StatsForecast {model} (alias; equivalent to method='statsforecast' "
+        f"with params.model_name='{model}')."
     )
-    return _StatsForecastAlias
+    ForecastRegistry.register(alias)(_StatsForecastAlias)
 
 
-def _register_statsforecast_aliases() -> None:
-    for model_name in _SF_MODEL_CLASS_NAMES:
-        alias = f"sf_{str(model_name).lower()}"
-        try:
-            cls = _build_sf_alias_class(model_name, alias)
-            ForecastRegistry.register(alias)(cls)
-        except Exception:
-            continue
-    # Compatibility alias: users often try sf_ets (AutoETS)
-    try:
-        cls = _build_sf_alias_class("AutoETS", "sf_ets")
-        ForecastRegistry.register("sf_ets")(cls)
-    except Exception:
-        pass
-
-
-_register_statsforecast_aliases()
+for _model in _ALIASED_MODELS:
+    _register_alias(f"sf_{_model.lower()}", _model)
+# People often look for this shorter name.
+_register_alias("sf_ets", "AutoETS")

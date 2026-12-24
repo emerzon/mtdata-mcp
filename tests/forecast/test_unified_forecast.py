@@ -81,8 +81,8 @@ class TestUnifiedForecast(unittest.TestCase):
         self.assertIsInstance(res, ForecastResult)
         self.assertEqual(len(res.forecast), 10)
         
-        # Test using a dynamically registered alias (e.g. sf_adida)
-        forecaster = ForecastRegistry.get('sf_adida')
+        # Test using a dynamically registered alias (e.g. sf_mfles)
+        forecaster = ForecastRegistry.get('sf_mfles')
         res = forecaster.forecast(self.series, horizon=10, seasonality=24, params={})
         self.assertIsInstance(res, ForecastResult)
         self.assertEqual(len(res.forecast), 10)

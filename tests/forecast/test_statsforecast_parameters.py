@@ -9,7 +9,7 @@ from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.forecast.use_cases.generate import run_forecast_generate
 
 
-@pytest.mark.parametrize(("method", "library", "params"), [("sf_simpleexponentialsmoothing", None, {"alpha": 0.3}), ("SimpleExponentialSmoothing", "statsforecast", {"alpha": 0.3}), ("sf_autoets", None, {"model": "AAN", "damped": False})])
+@pytest.mark.parametrize(("method", "library", "params"), [("SimpleExponentialSmoothing", "statsforecast", {"alpha": 0.3}), ("sf_autoets", None, {"model": "AAN", "damped": False})])
 def test_public_statsforecast_constructor_params_reach_model(method, library, params):
     pytest.importorskip("statsforecast")
     captured = {}
@@ -29,7 +29,7 @@ def test_public_statsforecast_constructor_params_reach_model(method, library, pa
 def test_public_statsforecast_rejects_invalid_params_before_execution(params, code):
     pytest.importorskip("statsforecast")
     forecast = Mock()
-    result = run_forecast_generate(ForecastGenerateRequest(symbol="EURUSD", method="sf_simpleexponentialsmoothing", params=params), forecast_impl=forecast, log_events=False)
+    result = run_forecast_generate(ForecastGenerateRequest(symbol="EURUSD", library="statsforecast", method="SimpleExponentialSmoothing", params=params), forecast_impl=forecast, log_events=False)
     assert result["error_code"] == code
     forecast.assert_not_called()
 
@@ -37,11 +37,9 @@ def test_public_statsforecast_rejects_invalid_params_before_execution(params, co
 def test_statsforecast_catalogs_describe_required_parameters_and_exclude_unusable_models():
     pytest.importorskip("statsforecast")
     rows = get_forecast_methods_snapshot()["methods"]
-    ses = next(r for r in rows if r["method"] == "sf_simpleexponentialsmoothing")
-    alpha = next(p for p in ses["params"] if p["name"] == "alpha")
-    assert alpha["required"] is True
-    assert alpha["type"] == "float"
-    assert not {"sf_nanmodel", "sf_sklearnmodel"} & {r["method"] for r in rows}
+    arima = next(r for r in rows if r["method"] == "sf_arima")
+    assert next(p for p in arima["params"] if p["name"] == "order")["default"] == (1, 1, 1)
+    assert not {"sf_nanmodel", "sf_sklearnmodel", "sf_zeromodel"} & {r["method"] for r in rows}
     library = get_library_capabilities("statsforecast")
     assert not {"NaNModel", "SklearnModel"} & {r["method"] for r in library}
     ses = next(r for r in library if r["method"] == "SimpleExponentialSmoothing")

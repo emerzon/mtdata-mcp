@@ -91,13 +91,6 @@ _PRICE_SPACES: Dict[str, Space] = {
     "sarima": {**_ARMA, "P": _whole(0, 1), "Q": _whole(0, 1), "seasonality": Choices((4, 6, 12))},
     "hmm_mc": {"n_states": _whole(2, 4)},
     "analog": {"window_size": _whole(16, 128, log=True), "top_k": _whole(5, 50)},
-    "sf_automfles": {"test_size": Choices((12, 24, 48)), "season_length": _SEASONS},
-    "sf_autoregressive": {"lags": _whole(1, 5)},
-    "sf_tsb": {"alpha_d": Range(0.05, 1.0), "alpha_p": Range(0.05, 1.0)},
-    "sf_simpleexponentialsmoothing": {"alpha": Range(0.05, 1.0)},
-    "sf_seasonalexponentialsmoothing": {"alpha": Range(0.05, 1.0), "season_length": _SEASONS},
-    "sf_windowaverage": {"window_size": _whole(2, 100, log=True)},
-    "sf_seasonalwindowaverage": {"window_size": _whole(1, 5), "season_length": _SEASONS},
     "mlf_rf": {"n_estimators": _whole(100, 500), "max_depth": Choices((None, 5, 10, 20))},
     "mlf_lightgbm": {
         "n_estimators": _whole(50, 500, log=True),

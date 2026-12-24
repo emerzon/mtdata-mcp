@@ -499,8 +499,12 @@ def remap_params_per_method(
 
 
 def format_invalid_method_error(method: Any, valid_methods: List[str]) -> str:
-    suggestions = suggest_forecast_methods(method, valid_methods)
+    from .methods.statsforecast import dropped_alias_note
+
     message = f"Invalid method: {method!s}."
+    if note := dropped_alias_note(method):
+        return f"{message} {note}"
+    suggestions = suggest_forecast_methods(method, valid_methods)
     if suggestions:
         descriptions = _method_description_map()
         suggestion_text = []
