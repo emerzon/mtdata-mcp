@@ -203,7 +203,9 @@ def test_a_page_on_another_origin_can_read_internal_errors(client, monkeypatch):
 def test_a_task_that_goes_on_after_the_wait_is_no_failure(client, monkeypatch, asked, waited):
     """It was a bad request, and one call could occupy a thread of the server for a day."""
     task = SimpleNamespace(
-        task_id="t1", method="nhits", data_scope="BTCUSD_H1", status="running", progress=None, result=None, error=None
+        task_id="t1", method="nhits", data_scope="BTCUSD_H1", params_hash="h", status="running", stage=None,
+        created_at=1.0, started_at=2.0, completed_at=None, heartbeat_at=None, pid=None, cancel_requested=False,
+        progress=None, result=None, forecast=None, error=None,
     )
     manager = Mock(runtime_snapshot=dict)
     manager.wait_for_status.return_value = task
