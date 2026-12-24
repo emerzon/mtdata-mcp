@@ -3,7 +3,11 @@
 import atexit
 import logging
 import os
-from typing import Any, Literal, Optional, cast
+import sys
+from typing import Any, Literal, Optional, TextIO, cast
+
+import anyio
+from mcp.server.stdio import stdio_server
 
 from ..bootstrap.runtime import (
     McpRuntimeSettings,
@@ -90,6 +94,27 @@ def _run_prefixed_sse(runtime: McpRuntimeSettings) -> None:
     )
 
 
+def _take_protocol_streams() -> tuple[TextIO, TextIO]:
+    """Keep standard input and output for the protocol alone.
+
+    What libraries and new processes print goes to standard error from now on, because clients take every line
+    of the output for a message. New processes get an empty input: on Windows they would hang at their start
+    for as long as this program waits for input on a pipe that they have inherited.
+    """
+    streams = open(os.dup(0), encoding="utf-8", errors="replace"), open(os.dup(1), "w", encoding="utf-8")
+    with open(os.devnull, "r+") as nothing:
+        os.dup2(nothing.fileno(), 0)
+        os.dup2(2 if sys.stderr else nothing.fileno(), 1)
+    sys.stdout = sys.stderr
+    return streams
+
+
+async def _serve_stdio(requests: TextIO, answers: TextIO) -> None:
+    """Like ``mcp.run_stdio_async``, which only knows the standard streams."""
+    async with stdio_server(anyio.wrap_file(requests), anyio.wrap_file(answers)) as streams:
+        await mcp._mcp_server.run(*streams, mcp._mcp_server.create_initialization_options())
+
+
 @atexit.register
 def _disconnect_mt5():
     mt5_connection.disconnect()
@@ -119,6 +144,7 @@ def main(
     """Main entry point for the MCP server"""
     load_environment()
     runtime = runtime_settings or load_mcp_runtime_settings(transport_override=transport)
+    protocol = _take_protocol_streams() if runtime.transport == "stdio" else None
     # sklearn asks joblib for the physical CPU count before every first
     # KMeans fit. On Windows, resolving that count from an asyncio worker can
     # leave joblib waiting indefinitely on its PowerShell topology probe.
@@ -162,6 +188,9 @@ def main(
             getattr(settings, 'port', 8000),
         )
 
+    if protocol is not None:
+        anyio.run(_serve_stdio, *protocol)
+        return
     run_fn = getattr(mcp, 'run', None)
     if run_fn is not None:
         if transport_name == "sse" and mount_path:

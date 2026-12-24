@@ -43,6 +43,7 @@ class MadeUp(ForecastMethod):
     training_category = "fast"
 
     def train(self, series, horizon, seasonality, params, **kwargs: Any) -> TrainResult:
+        os.write(1, b"printed by a C library\n")
         time.sleep(float(params.get("seconds", 0)))
         if "exit_code" in params:
             print("a last word", file=sys.stderr)

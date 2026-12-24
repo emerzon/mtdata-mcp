@@ -14,13 +14,13 @@ import os
 import re
 import signal
 import sqlite3
+import sys
 import threading
 import time
 import traceback
 import uuid
-from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, TextIO
+from typing import Any, Dict, List, Optional
 
 import psutil
 
@@ -145,37 +145,14 @@ def _remove_training_diagnostic(path: str | Path) -> None:
             logger.debug("Failed to remove training diagnostic file %s", path, exc_info=True)
 
 
-@contextmanager
-def _capture_training_diagnostics(path: str | Path, spec: TrainingSpec, task_id: str) -> Iterator[TextIO]:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("w", encoding="utf-8", buffering=1) as stream:
-        stream.write(
-            f"task_id={task_id} method={spec.method} "
-            f"data_scope={spec.data_scope} params_hash={spec.params_hash}\n"
-        )
-        handler = logging.StreamHandler(stream)
-        handler.setLevel(logging.WARNING)
-        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-        root_logger = logging.getLogger()
-        root_logger.addHandler(handler)
-        was_fault_handler_enabled = faulthandler.is_enabled()
-        try:
-            try:
-                faulthandler.enable(file=stream, all_threads=True)
-            except (OSError, RuntimeError):
-                pass
-            with redirect_stderr(stream):
-                yield stream
-        finally:
-            root_logger.removeHandler(handler)
-            try:
-                if was_fault_handler_enabled:
-                    faulthandler.enable(all_threads=True)
-                else:
-                    faulthandler.disable()
-            except (OSError, RuntimeError):
-                pass
+def _write_output_to(path: str) -> None:
+    """Send whatever a worker and its libraries print to a file. The output of its program may be a protocol."""
+    with open(path, "wb") as log:
+        for stream in (1, 2):
+            os.dup2(log.fileno(), stream)
+    sys.stdout.reconfigure(line_buffering=True)
+    faulthandler.enable()
+    logging.basicConfig(level=logging.WARNING)
 
 
 def _end_with_program() -> None:
@@ -193,19 +170,19 @@ def _end_with_program() -> None:
 def _run_worker(spec: TrainingSpec, task_id: str, store_root: str, outbox: Any, log_path: str) -> None:
     """What the process of a worker does. Every message changes the job; one with a status ends it."""
     _end_with_program()
-    with _capture_training_diagnostics(log_path, spec, task_id) as log:
-        try:
-            # The spec carries only the name, because the classes behind names such as sf_theta cannot be pickled.
-            method = ForecastRegistry.get(spec.method)
-            outbox.send({"stage": "fitting"})
-            trained = method.train(
-                spec.series, spec.horizon, spec.seasonality, dict(spec.params), exog=spec.exog, timeframe=spec.timeframe,
-            )
-            model = store_model(ModelStore(root=store_root), spec, trained, source_task_id=task_id)
-            outbox.send({"status": "completed", "result": model})
-        except BaseException as exc:
-            log.write(traceback.format_exc())
-            outbox.send({"status": "failed", "error": _public_training_error(exc, exception_type=type(exc).__name__)})
+    _write_output_to(log_path)
+    try:
+        # The spec carries only the name, because the classes behind names such as sf_theta cannot be pickled.
+        method = ForecastRegistry.get(spec.method)
+        outbox.send({"stage": "fitting"})
+        trained = method.train(
+            spec.series, spec.horizon, spec.seasonality, dict(spec.params), exog=spec.exog, timeframe=spec.timeframe,
+        )
+        model = store_model(ModelStore(root=store_root), spec, trained, source_task_id=task_id)
+        outbox.send({"status": "completed", "result": model})
+    except BaseException as exc:
+        traceback.print_exc()
+        outbox.send({"status": "failed", "error": _public_training_error(exc, exception_type=type(exc).__name__)})
 
 
 class TaskManager:

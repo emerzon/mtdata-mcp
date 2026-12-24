@@ -68,6 +68,7 @@ def test_other_programs_leave_jobs_alone_but_can_cancel_them(program, manager, t
     assert not psutil.pid_exists(worker)
     job = manager.get_status(last)
     assert (job.status, job.error) == ("cancelled", "The program that ran this training was closed.")
+    assert process.stdout.read() == ""  # what the workers printed is not in the output of their program
 
 
 def test_job_of_a_killed_program_is_lost_and_makes_room(program, manager, tools):
