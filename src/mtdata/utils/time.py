@@ -16,6 +16,8 @@ MAX_TRADING_MINUTES_BACK = 20 * 365 * 24 * 60
 
 # A PC clock may be wrong by up to this much. Larger differences come from the timezone settings.
 PC_CLOCK_TOLERANCE_SECONDS = 15 * 60.0
+# Windows sets the clock only every few hours, so a few seconds are normal in between. mtdata allows for them.
+PC_CLOCK_WARNING_SECONDS = 10.0
 # How many seconds the PC clock is behind the quotes of the broker. utils.mt5 measures it.
 _pc_clock_error = 0.0
 
@@ -30,11 +32,14 @@ def pc_clock_error() -> float:
 
 
 def pc_clock_warning() -> Optional[str]:
-    """Say how wrong the PC clock is, if it is wrong by more than two seconds."""
-    if abs(_pc_clock_error) <= 2.0:
+    """Say how wrong the PC clock is, if it is wrong by more than a clock that Windows sets regularly."""
+    if abs(_pc_clock_error) <= PC_CLOCK_WARNING_SECONDS:
         return None
     direction = "slow" if _pc_clock_error > 0 else "fast"
-    return f"The PC clock is {abs(_pc_clock_error):.0f} s {direction}. Turn on Windows time synchronisation."
+    return (
+        f"The PC clock is {abs(_pc_clock_error):.0f} s {direction}. mtdata allows for that. "
+        "To correct it, press 'Sync now' in the Windows settings for date and time."
+    )
 
 
 def present() -> datetime:

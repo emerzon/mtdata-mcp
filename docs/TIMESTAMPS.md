@@ -82,9 +82,10 @@ therefore checks the clock against the quotes, at most once a minute:
    seconds. The first new quote shows the present time exactly, and also that
    quotes still arrive.
 3. From then on ages, unfinished bars, the end of deal and tick queries and the
-   start of `wait_event` use the corrected time. If the error is larger than two
+   start of `wait_event` use the corrected time. If the error is larger than ten
    seconds, every answer says so in `warnings`, for example "The PC clock is 45 s
-   slow. Turn on Windows time synchronisation."
+   slow." Smaller errors are normal, because Windows sets the clock only every few
+   hours.
 
 You can use the times of one answer in the next request, even if the PC clock has
 not reached them yet: a `start`, `end`, or `as_of` may be up to 15 minutes ahead of

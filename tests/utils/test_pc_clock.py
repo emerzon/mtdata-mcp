@@ -10,7 +10,7 @@ from mtdata.core.data.requests import DataFetchCandlesRequest, DataFetchTicksReq
 from mtdata.utils import mt5
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.mt5 import broker_now_epoch
-from mtdata.utils.time import pc_clock_warning
+from mtdata.utils.time import pc_clock_error, pc_clock_warning
 from tests._terminal import HOUR, Terminal
 
 TUESDAY = "2026-12-08 14:00:00"
@@ -30,7 +30,7 @@ def test_the_next_quote_shows_how_wrong_the_pc_clock_is(monkeypatch, pc_error, s
     assert broker_now_epoch() == pytest.approx(terminal.now, abs=0.5)
     assert terminal.now - started < 2
     word = "slow" if pc_error < 0 else "fast"
-    assert f"The PC clock is {abs(pc_error)} s {word}. Turn on Windows time synchronisation" in pc_clock_warning()
+    assert f"The PC clock is {abs(pc_error)} s {word}. mtdata allows for that. To correct it, press 'Sync now'" in pc_clock_warning()
 
 
 @pytest.mark.parametrize("pc_error", [-1.5, 0.0, 1.5])
@@ -43,14 +43,15 @@ def test_a_good_pc_clock_costs_no_wait_and_no_warning(monkeypatch, pc_error):
     assert pc_clock_warning() is None
 
 
-def test_a_few_seconds_are_reported_without_waiting(monkeypatch):
-    """A quote from the future proves at least its own lead."""
+def test_a_few_seconds_are_allowed_for_without_waiting_or_warning(monkeypatch):
+    """A quote from the future proves at least its own lead. A clock that Windows sets every few hours can be that slow."""
     terminal = _terminal(monkeypatch, pc_error=-6)
     started = terminal.now
 
     assert broker_now_epoch() == pytest.approx(started, abs=1)
     assert terminal.now == started
-    assert "6 s slow" in pc_clock_warning()
+    assert pc_clock_error() == pytest.approx(6, abs=1)
+    assert pc_clock_warning() is None
 
 
 def test_one_quiet_symbol_does_not_make_the_pc_clock_suspect(monkeypatch):
@@ -108,19 +109,19 @@ def test_the_clock_is_checked_again_after_a_minute_and_after_every_correction(mo
 
 @pytest.mark.parametrize("quotes_until", [None, "2026-12-08 14:00:05"])
 @pytest.mark.parametrize("seconds_per_minute", [8, 2])
-def test_no_warning_remains_after_windows_has_corrected_the_clock(monkeypatch, quotes_until, seconds_per_minute):
+def test_it_is_noticed_when_windows_corrects_the_clock(monkeypatch, quotes_until, seconds_per_minute):
     """Small errors are corrected at once or little by little. Both are seen without another quote."""
     terminal = Terminal(TUESDAY, pc_error=-8).add("EURUSD", last_quote=quotes_until)
     terminal.install(monkeypatch, server_tz="America/New_York+7")
     broker_now_epoch()
-    assert "8 s slow" in pc_clock_warning()
+    assert pc_clock_error() == pytest.approx(8, abs=0.5)
 
     while terminal.pc_error < 0:
         terminal.pc_error += seconds_per_minute
         terminal.wait(61)
         assert broker_now_epoch() == pytest.approx(terminal.now, abs=0.5)
 
-    assert pc_clock_warning() is None
+    assert pc_clock_error() == pytest.approx(0, abs=0.5)
 
 
 def test_a_night_asleep_is_not_taken_for_a_corrected_clock(monkeypatch):
@@ -171,5 +172,6 @@ def test_a_wrong_pc_clock_does_not_change_the_rating_of_a_quote(monkeypatch):
     assert context["usable_for_live_trading"] is True
     assert context["data_age_seconds"] < 1.5
     assert "timestamp_warning" not in context
-    assert mt5.terminal_warnings() == ["The PC clock is 45 s slow. Turn on Windows time synchronisation."]
+    assert mt5.terminal_warnings() == [pc_clock_warning()]
+    assert "The PC clock is 45 s slow." in pc_clock_warning()
     assert terminal.connected
