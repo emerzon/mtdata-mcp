@@ -219,8 +219,6 @@ def finviz_news(
     """
     Raw Finviz per-ticker news provider endpoint.
 
-    Raw Finviz per-ticker news provider endpoint.
-
     Internal adapter. Public callers use ``news(view='ticker', source='finviz')``.
     
     Parameters
