@@ -832,7 +832,8 @@ _BLOCKED_PREVIEW_OMIT = frozenset(
     }
 )
 
-# Left out when a trade candidate is refused: everything about the positions that exist already.
+# Left out when a trade candidate is refused: everything about the positions that exist already, and what a
+# size would need. The error names what is missing.
 _REFUSED_CANDIDATE_OMIT = frozenset(
     {
         "account",
@@ -840,6 +841,7 @@ _REFUSED_CANDIDATE_OMIT = frozenset(
         "data_stale",
         "pending_orders",
         "portfolio_risk",
+        "position_sizing",
         "positions",
         "risk_visibility",
         "scope_warning",
@@ -849,6 +851,27 @@ _REFUSED_CANDIDATE_OMIT = frozenset(
     }
 )
 
+# Left out next to the levels of such a candidate: what follows from them.
+_REFUSED_LEVELS_OMIT = frozenset(
+    {
+        "entry_source",
+        "error",
+        "reward_per_lot",
+        "reward_risk_ratio",
+        "reward_risk_ratio_basis",
+        "reward_tick_value",
+        "risk_per_lot",
+        "risk_tick_value",
+        "sl_distance_pct",
+        "sl_distance_price",
+        "sl_distance_ticks",
+        "tick_size",
+        "tp_distance_pct",
+        "tp_distance_price",
+        "tp_distance_ticks",
+        "units",
+    }
+)
 
 # Left out of a quote that is a reason for the failure: how it was obtained, and its other spellings.
 _ERROR_QUOTE_OMIT = frozenset(
@@ -863,6 +886,8 @@ _ERROR_QUOTE_OMIT = frozenset(
         "quote_source_state",
         "quote_time_epoch",
         "quote_timezone",
+        "send_path_tick_source",
+        "sizing_reference_only",
         "stream_tick_time_epoch",
         "usable_for_live_trading_basis",
     }
@@ -890,7 +915,7 @@ def _compact_blocked_preview(payload: Mapping[str, Any]) -> Dict[str, Any]:
     guardrails = out.get("guardrails_preview") or {}
     if not any(guardrails.get(key) for key in ("blocked", "would_block_live", "checks_not_performed")):
         out.pop("guardrails_preview", None)
-    return out
+    return _without_empty(out, keep_false=True)
 
 
 def _compact_refused_candidate(payload: Mapping[str, Any]) -> Dict[str, Any]:
@@ -899,7 +924,7 @@ def _compact_refused_candidate(payload: Mapping[str, Any]) -> Dict[str, Any]:
     if isinstance(out.get("scope"), Mapping):
         out["scope"] = {key: value for key, value in out["scope"].items() if not key.endswith("_positions")}
     if isinstance(out.get("trade_evaluation"), Mapping):
-        out["trade_evaluation"] = _omit(out["trade_evaluation"], {"error", "units"})
+        out["trade_evaluation"] = _omit(out["trade_evaluation"], _REFUSED_LEVELS_OMIT)
     problem = out.get("position_sizing_error")
     if isinstance(problem, Mapping):
         said = (payload.get("error"), payload.get("remediation"))
@@ -925,7 +950,10 @@ def _compact_trading_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]
     if isinstance(quote, Mapping) and not (
         quote.get("usable_for_live_trading") is True and quote.get("send_path_tick_fresh") is not False
     ):
-        out["quote_context"] = _omit(quote, _ERROR_QUOTE_OMIT)
+        said = [payload.get("error"), *(item.get("message") for item in payload.get("warnings") or ())]
+        out["quote_context"] = {
+            key: value for key, value in _omit(quote, _ERROR_QUOTE_OMIT).items() if value not in said
+        }
     return _compact_error_payload(out)
 
 

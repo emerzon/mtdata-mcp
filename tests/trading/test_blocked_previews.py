@@ -10,6 +10,7 @@ from tests.core._terminal import Terminal, connect, json_answer
 _mt5_stub = Terminal()
 
 ORDER = {"symbol": "XRPUSD", "order_type": "BUY", "volume": 0.1, "stop_loss": 1.065, "take_profit": 1.08}
+CANDIDATE = {"symbol": "XRPUSD", "direction": "long", "sizing": {"method": "fixed_fraction", "risk_pct": 1.0}}
 
 
 @pytest.fixture(autouse=True)
@@ -40,10 +41,14 @@ def test_a_preview_names_every_violated_limit(monkeypatch, terminal, detail):
     assert terminal.sent == []
 
 
-def test_a_limit_without_a_code_of_its_own_blocks_the_preview(monkeypatch):
-    limit_trading(monkeypatch, MAX_VOLUME="0.05")
+@pytest.mark.parametrize("limit", [{"MAX_VOLUME": "0.05"}, {"MAX_RISK_PCT_OF_EQUITY": "0.01"}])
+def test_a_limit_without_a_code_of_its_own_blocks_the_preview(monkeypatch, limit):
+    limit_trading(monkeypatch, **limit)
 
-    assert json_answer("trade_place", **ORDER)["error_code"] == "preview_blocked"
+    answer = json_answer("trade_place", **ORDER)
+
+    assert answer["error_code"] == "preview_blocked"
+    assert {} not in answer.values()
 
 
 @pytest.mark.parametrize("name, arguments", [
@@ -62,14 +67,41 @@ def test_every_failed_preview_says_so_and_can_be_found_in_the_log(name, argument
 
 
 def test_a_refused_candidate_can_be_found_in_the_log():
-    answer = json_answer(
-        "trade_risk_analyze", symbol="XRPUSD", direction="long", entry=1.07, stop_loss=1.075,
-        sizing={"method": "fixed_fraction", "risk_pct": 1.0},
-    )
+    answer = json_answer("trade_risk_analyze", **CANDIDATE, entry=1.07, stop_loss=1.075)
 
     assert answer["candidate_valid"] is False
     assert answer["request_id"]
     assert "positions" not in answer
+
+
+def test_a_candidate_without_a_stop_says_only_what_is_missing():
+    answer = json_answer("trade_risk_analyze", **CANDIDATE, entry=1.07)
+
+    assert answer["missing_fields"] == ["stop_loss"]
+    assert "position_sizing" not in answer
+
+
+def test_a_candidate_with_an_old_quote_gives_the_reason_once(terminal):
+    terminal.quote_age = 700
+
+    answer = json_answer("trade_risk_analyze", **CANDIDATE, stop_loss=1.065, take_profit=1.08)
+
+    assert answer["error_code"] == "quote_not_live_ready"
+    assert answer["quote_context"]["freshness_state"] == "stale"
+    assert answer["error"] not in answer["quote_context"].values()
+    assert answer["trade_evaluation"].keys() == {
+        "status", "symbol", "direction", "direction_source", "entry", "sl", "tp",
+    }
+
+
+def test_a_preview_with_an_old_quote_gives_the_reason_once(terminal):
+    terminal.quote_age = 700
+
+    answer = json_answer("trade_place", **ORDER)
+
+    said = [warning["message"] for warning in answer["warnings"]]
+    assert any("stale" in message for message in said)
+    assert not set(said) & set(answer["quote_context"].values())
 
 
 def test_a_new_field_of_a_blocked_preview_reaches_the_reader():
