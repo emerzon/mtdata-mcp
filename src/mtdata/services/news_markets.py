@@ -173,7 +173,7 @@ class InstrumentContext:
     @property
     def cnbc_symbols(self) -> list[str]:
         if self.asset_class == "equity":
-            return self.tickers
+            return [ticker.replace("-", ".") for ticker in self.tickers[-1:]]  # BRK.B, and AAPL for AAPL.OQ
         if self.asset_class == "crypto":
             return [f"{self.base_asset}.CM="]
         if self.asset_class == "forex":

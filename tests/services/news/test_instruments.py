@@ -139,3 +139,5 @@ def test_names_at_finviz_and_cnbc():
     assert elsewhere("XAGUSD") == ("SI", ["@SI.1"])
     assert elsewhere("NAS100") == ("NQ", [".NDX"])
     assert elsewhere("AAPL") == (None, ["AAPL"])
+    assert elsewhere("BRK.B") == (None, ["BRK.B"])
+    assert described("AAPL.OQ", "Stocks", "Apple Inc").cnbc_symbols == ["AAPL"]
