@@ -21,7 +21,10 @@ Identifies visual patterns traders often watch for structure and timing context.
 some detector/timeframe pairs fail, the response sets `partial_failure: true`
 and includes requested, succeeded, and failed counts plus `failed_items`.
 Partial findings remain usable by default; pass `--allow-partial false` for a
-strict scan that returns `success: false` on any omission.
+strict scan that returns `success: false` on any omission. `highlights` ranks
+candlestick and chart patterns. Harmonic patterns, Elliott waves and fractal
+levels have no score, because none we tried said anything about the next move,
+so each of them has a section of its own.
 
 ### Candlestick Patterns
 
@@ -115,7 +118,9 @@ quadratic fit; `confirmation_index` identifies the extra candle. The
 ### Harmonic Patterns
 
 Harmonic patterns are zigzags whose legs have certain length ratios, mostly Fibonacci numbers.
-Textbooks expect the price to turn at the last point, which is called D in most of them.
+Textbooks expect the price to turn at the last point, which is called D in most of them. The
+legs are the larger swings of the chart: moves of at least three average bar ranges
+([ATR](../GLOSSARY.md#atr-average-true-range)) that last five bars or more.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --lookback 500
@@ -133,7 +138,7 @@ ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.67980,0.68314
 | `direction` | The turn that textbooks expect at the last point. `bullish` is a turn upwards. |
 | `completion_price` | Price of the last point. Only later bars prove that it was the extreme, so nobody can trade there. |
 | `target_price` | Here the price has taken back 38.2% of the last leg |
-| `invalidation_price` | Half an average bar ([ATR](../GLOSSARY.md#atr-average-true-range)) beyond the pattern. Here the shape is void. |
+| `invalidation_price` | Half an ATR beyond the pattern. Here the shape is void. |
 | `target_distance_atr`, `invalidation_distance_atr` | How far both prices are from the last close (`current_price`), in ATR |
 | `age_bars` | Bars since the last point |
 
@@ -160,22 +165,21 @@ invalidation price in 42% of the cases. If the price moved like a coin toss, it 
 | **Shark** | O, X, A, B, C | B passes X, and C comes back to about O |
 | **5-0** | X, A, B, C, D | D takes back half of the long leg from B to C |
 
-The legs are the same swings that Elliott mode uses: at least three ATR (`swing_atr`) and five
-bars long. `--detail full` adds the turning points, the measured and the expected ratios (`AB/XA`
-is the length of AB divided by the length of XA), a second target at 61.8%, and the zone from
+`--detail full` adds the turning points, the measured and the expected ratios (`AB/XA` is the
+length of AB divided by the length of XA), a second target at 61.8%, and the zone from
 `zone_low` to `zone_high` in which all ratios fit. Traders call it the potential reversal zone.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --config '{"pattern_types":["gartley","bat","crab"],"ratio_tolerance":0.04}'
 ```
 
-`ratio_tolerance` is how far a ratio may be off (0.06 by default), and `stop_buffer_atr` the room
-before a pattern is void (0.5 by default).
+`ratio_tolerance` is how far a ratio may be off (0.06 by default), `stop_buffer_atr` the room
+before a pattern is void (0.5), and `swing_atr` the size of the smallest leg (3).
 
 ### Elliott Waves
 
 Elliott theory reads a trend as five waves and the move against it as three. This mode looks
-for both shapes among the larger swings of the chart and tells you where each one started and
+for both shapes among the same swings as harmonic mode and tells you where each one started and
 ended.
 
 ```bash
@@ -199,10 +203,9 @@ Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,6
 | `confirmed` | The price has turned by at least one swing since the last point |
 | `bars_since_confirmation` | How many bars ago that happened |
 
-A swing is a move of at least three average bar ranges
-([ATR](../GLOSSARY.md#atr-average-true-range)). The answer gives this size in price as
-`swing_size`. To count larger or smaller waves, change it: `--config '{"swing_atr": 5}'`. Every
-wave lasts at least 5 bars and a whole count at most 250 (`max_pattern_span_bars`).
+The smallest wave is three ATR long, which the answer gives in price as `swing_size`. To count
+larger or smaller waves, change it: `--config '{"swing_atr": 5}'`. Every wave lasts at least 5
+bars and a whole count at most 250 (`max_pattern_span_bars`).
 `--detail full` adds each turning point with its price and the time at which it was confirmed.
 
 **What to expect.** A count describes what happened. We followed 6,118 newly confirmed counts
@@ -314,7 +317,7 @@ mixes smoothed and raw prices. When denoising fails, the response reports
 `denoise_applied: false` with `denoise_error` and
 `preprocessing_causality: "raw_prices"` — it never echoes the requested spec as
 if it had been applied. Zero-phase denoising sets `denoise_lookahead_bias: true`
-and rewrites every row's `status_basis`, because such results may repaint.
+and rewrites the `status_basis` of chart patterns, because such results may repaint.
 See [DENOISING.md](../DENOISING.md).
 
 Pattern names listed in this guide describe detector coverage, not a promise
@@ -349,7 +352,8 @@ remain small.
 
 `--detail` trades away per-row diagnostics, never the fields that tell you not
 to trust a result: `warnings`, `data_quality`, `candles` and `effective_window`
-are present at every detail level, including `summary`.
+are present at every detail level, including `summary`. Harmonic, Elliott and
+fractal mode give `warnings` and `searched_bars`.
 
 ### Filtering Patterns
 
