@@ -6,10 +6,12 @@ import asyncio
 import contextvars
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from mcp.shared.exceptions import McpError
 
+from mtdata.core.trading.gateway import send_order_once, watch_sent_requests
 from mtdata.shared import request_context
 from tests.core._terminal import Result, Terminal, connect
 from tests.core.mcp_server._client import call, cancel_last_request, session, text_of
@@ -103,6 +105,16 @@ def test_a_late_request_is_not_sent_and_its_key_stays_free(terminal, monkeypatch
 
     assert "order_sent: true" in text_of(call(name, **arguments, idempotency_key=key))
     assert len(terminal.sent) == requests
+
+
+def test_a_request_that_was_held_back_does_not_count_as_sent():
+    """Who watches the requests of a call must not take it for one whose outcome is unknown."""
+    def order_send(_request):
+        raise request_context.CallAbandoned
+
+    with watch_sent_requests() as sent, pytest.raises(request_context.CallAbandoned):
+        send_order_once(SimpleNamespace(order_send=order_send), {})
+    assert sent == []
 
 
 def test_a_filled_position_gets_its_stop_although_the_client_has_given_up(terminal, monkeypatch, caplog):

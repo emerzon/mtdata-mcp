@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
+from ...shared.request_context import CallAbandoned
 from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5_adapter,
@@ -43,6 +44,9 @@ def send_order_once(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Any]:
     watched.append(True)
     try:
         result = mt5.order_send(request)
+    except CallAbandoned:  # Nothing was sent.
+        watched.pop()
+        raise
     except Exception as exc:
         return None, {"operation": "order_send", "exception": type(exc).__name__}
     if result is not None:
