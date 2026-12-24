@@ -40,6 +40,7 @@ def test_almost_constant_variance_gives_the_black_scholes_price_and_greeks(contr
     assert result["gamma"] == pytest.approx(curvature(exact, 100.0, 0.05), abs=0.0003)
     # Heston's model has five parameters and no single volatility.
     assert "vega_per_vol_point" not in result
+    assert result["greeks_method"] == "heston_grid"
 
 
 # Prices from 60,000 paths with exact steps of the variance, 400 a contract, each accurate to about 0.5%.
@@ -146,6 +147,15 @@ def test_a_knocked_in_option_has_the_greeks_of_the_plain_one():
 
     assert result["delta"] == pytest.approx(plain["delta"], abs=1e-5)
     assert result["gamma"] == pytest.approx(plain["gamma"], rel=1e-4)
+    assert result["greeks_method"] == "central_difference"
+
+
+def test_a_cheap_option_is_not_refused_because_of_tiny_errors():
+    # The grid misses a plain option by 0.0012. That is 3% of this price, but only 0.0012% of spot.
+    result = _price((0.0479, 3.6915, 0.0579, 0.2187, -0.3855), barrier=103.0, barrier_type="up_out")
+
+    assert result["success"] is True, result
+    assert result["price"] == pytest.approx(0.0376, rel=0.1)  # simulated with 450,000 paths
 
 
 def test_a_knock_in_that_is_worth_nothing_costs_zero():

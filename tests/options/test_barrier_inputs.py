@@ -59,6 +59,8 @@ def test_an_option_that_can_never_pay_is_pointed_out(contract, words):
     warning, = result["warnings"]
     assert words in warning
     assert "warnings" not in _price(strike=150.0, barrier=160.0, barrier_type="up_out")
+    # An option that has ended needs no such hint.
+    assert "warnings" not in _price(**contract, barrier_already_hit=True)
 
 
 def test_a_barrier_that_was_hit_needs_the_type():
@@ -98,6 +100,8 @@ def test_an_assumed_rate_is_mentioned_where_it_matters(days, warned):
     assert result["pricing_inputs"]["risk_free_rate"] == 0.02
     assert any("risk_free_rate was not given" in warning for warning in result.get("warnings", [])) is warned
     assert "warnings" not in _price(maturity_days=days, risk_free_rate=0.02)
+    # An option that has ended has no use for a rate.
+    assert "warnings" not in _price(maturity_days=days, barrier_type="down_out", barrier_already_hit=True)
 
 
 @pytest.mark.parametrize("parameter", ["risk_free_rate", "dividend_yield"])

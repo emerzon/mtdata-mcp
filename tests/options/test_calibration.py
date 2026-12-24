@@ -142,6 +142,16 @@ def test_as_many_contracts_are_fitted_as_wanted(market, option_type, count):
     assert max(steps) - min(steps) <= 2
 
 
+def test_index_options_cannot_be_exercised_early(market):
+    _quote(market, root="SPXW")
+    market.symbol, market.kind = "SPX", "index"
+
+    result = _calibrate("SPX", option_type="call")
+
+    assert result["exercise_style"] == "european"
+    assert "warnings" not in result
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_noise_is_not_usable(market, seed):
     _quote(market, _noise(seed))
@@ -155,6 +165,32 @@ def test_noise_is_not_usable(market, seed):
     # The numbers are still there for a look.
     assert set(result["params"]) == {"v0", "kappa", "theta", "sigma", "rho"}
     assert "note" not in result
+
+
+def test_the_errors_are_those_of_the_model_with_these_parameters(market):
+    _quote(market, _noise(10))
+
+    result = _calibrate()
+
+    misses = []
+    for row in result["contracts"]:
+        terms = {"strike": row["strike"], "years": YEARS, "side": row["side"], "rate": 0.02}
+        expected = heston_price(result["forward_price"], params=result["params"], **terms)
+        assert black_price(result["forward_price"], vol=row["fitted_volatility"], **terms) == pytest.approx(
+            expected, abs=0.01,
+        )
+        misses.append(row["fitted_volatility"] - row["volatility"])
+    assert result["calibration_error_max"] == pytest.approx(max(map(abs, misses)), abs=2e-4)
+    # Three parameters fit a part of any noise.
+    spread = sum(miss**2 for miss in misses) / (len(misses) - 3)
+    assert result["calibration_error_rmse"] == pytest.approx(spread**0.5, abs=2e-4)
+
+
+def test_the_better_of_two_fits_counts(market):
+    _quote(market, _noise(3, points=0.02))
+
+    # From the first start alone the error is 0.0248.
+    assert _calibrate()["calibration_error_rmse"] < 0.0235
 
 
 @pytest.mark.parametrize("half_spread, limit", [(0.01, 0.01), (0.25, None), (2.0, 0.03)])
@@ -222,8 +258,9 @@ def test_liquidity_filters_apply(market):
     assert _calibrate(min_open_interest=5000)["error_code"] == "heston_contract_inputs_rejected"
 
 
-def test_a_narrow_range_is_pointed_out(market):
-    _quote(market, strikes=range(222, 243, 3))
+@pytest.mark.parametrize("strikes", [range(222, 243, 3), range(150, 243, 3), range(222, 300, 3)])
+def test_a_narrow_range_is_pointed_out(market, strikes):
+    _quote(market, strikes=strikes)
 
     warning, = _calibrate()["warnings"]
 
@@ -313,6 +350,8 @@ def test_without_pairs_the_volatilities_of_the_provider_are_used(market):
 
     assert result["forward_source"] == "price_and_rate"
     assert {row["volatility"] for row in result["contracts"]} == {0.31}
+    # That forward is a guess, so it says nothing about dividends.
+    assert "dividend_yield" not in result
 
 
 @pytest.mark.parametrize("parameter", ["risk_free_rate", "dividend_yield"])
