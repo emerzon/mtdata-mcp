@@ -25,6 +25,14 @@ def test_every_mode_makes_the_answer_shorter(market, mode, request_):
     assert codes(answer) == []
 
 
+@pytest.mark.parametrize("mode", ["select", "approximate", "resample"])
+def test_a_short_answer_stays_as_it_is(market, mode):
+    """150 candles are fewer than the 200 points of the default. Some buckets still held two of them."""
+    market = market()
+    market.load("EURUSD", "H1", 20)
+    assert market.ask(limit=150, simplify={"mode": mode})["data"] == market.ask(limit=150)["data"]
+
+
 def test_fewer_rows_are_no_shortfall(market):
     market = market()
     market.load("EURUSD", "H1", 60)

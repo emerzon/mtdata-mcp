@@ -721,6 +721,9 @@ def _handle_approximate_mode(
 
 def _handle_resample_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
     rule = spec.get("rule") or spec.get("interval")
+    wanted = spec.get("points") or spec.get("target_points") or spec.get("max_points")
+    if not rule and spec.get("bucket_seconds") is None and wanted and int(wanted) >= len(df):
+        return df, None  # There is nothing to merge.
     bucket_seconds = _resolve_resample_bucket_seconds(df, spec)
     if not rule and bucket_seconds is None:
         return df, {"error": "Missing rule for resample"}
