@@ -225,7 +225,7 @@ name or IP address of this computer (`192.168.1.10:*`), and a token of at least
 ## Logging
 
 - The servers log to stdout/stderr; capture it via the scheduler action, NSSM (`AppStdout`/`AppStderr`), or a redirect wrapper (`mtdata-streamable-http *> logs\mtdata-mcp.log`).
-- Control MCP verbosity with `FASTMCP_LOG_LEVEL` (e.g. `DEBUG`, `INFO`).
+- Control how much the MCP server logs with `FASTMCP_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`).
 - Stored forecast models and the list of trainings are under `~/.mtdata/` (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)) and survive a restart. A training that is still running ends with its server, so start it again afterwards.
 
 ---

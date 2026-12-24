@@ -113,8 +113,8 @@ def _clear_scipy_lru_cache():
 
 @pytest.fixture(autouse=True)
 def _restore_mtdata_logging_state():
-    """Keep mtdata logger mutations from leaking across tests."""
-    logger_names = ("mtdata", "mtdata.bootstrap", "mtdata.bootstrap.settings")
+    """Keep mutations of the root logger and those of mtdata from leaking across tests."""
+    logger_names = ("", "mtdata", "mtdata.bootstrap", "mtdata.bootstrap.settings")
     snapshots = {}
     for name in logger_names:
         logger = logging.getLogger(name)

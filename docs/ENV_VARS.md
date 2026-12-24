@@ -105,8 +105,8 @@ Optional runtime check for stale tick/bar data and implausible future UTC timest
 
 ## MCP Server
 
-Control how the MCP server binds and exposes endpoints. These settings count
-only for `mtdata-streamable-http` and `mtdata-sse`.
+Control how the MCP server binds and exposes endpoints. Except for the log
+level, these settings count only for `mtdata-streamable-http` and `mtdata-sse`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -116,7 +116,7 @@ only for `mtdata-streamable-http` and `mtdata-sse`.
 | `MCP_AUTH_TOKEN` | — | Token that clients must send as `Authorization: Bearer <token>` or `X-API-Key: <token>`. Optional on loopback. **Required** when binding to a non-loopback address, and then with at least 24 characters. ASCII characters only. Create one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `MCP_ALLOWED_HOSTS` | — | Comma-separated host names under which clients may ask, besides `localhost` and the bind address. `mt5.example.com:*` means this name with any port or none. Needed behind a proxy and **required** for wildcard binds such as `0.0.0.0`. Other names are refused with HTTP 421. |
 | `MCP_ALLOWED_ORIGINS` | — | The same for web pages that call the server, for example `https://app.example.com:*`. Pages from elsewhere get HTTP 403. |
-| `FASTMCP_LOG_LEVEL` | `INFO` | Logging level |
+| `FASTMCP_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `FASTMCP_MOUNT_PATH` | — | Path of streamable HTTP instead of `/mcp`. For SSE, a prefix of both paths below. |
 | `FASTMCP_SSE_PATH` | `/sse` | Path that SSE clients connect to |
 | `FASTMCP_MESSAGE_PATH` | `/message` | Path for the messages of SSE clients, which the server tells them |

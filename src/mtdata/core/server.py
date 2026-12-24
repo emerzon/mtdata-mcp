@@ -144,7 +144,8 @@ def main(transport: TransportLiteral = "streamable-http") -> None:
     except ValueError as exc:
         raise SystemExit(f"{SERVICE_NAME} cannot start. {exc}") from None
     protocol = _take_protocol_streams() if transport == "stdio" else None
-    logging.basicConfig(level=getattr(logging, runtime.log_level.upper(), logging.INFO))
+    # Replaces the handler of the MCP library, which breaks long lines and stays at INFO.
+    logging.basicConfig(level=runtime.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True)
     logger.info("Starting %s with transport %s", SERVICE_NAME, transport)
     logger.info("Settings file: %s", find_env_file() or "none found, only process variables count")
     # sklearn asks joblib for the physical CPU count before every first

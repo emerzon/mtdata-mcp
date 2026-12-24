@@ -10,6 +10,8 @@ from .env import get_bool_env, get_csv_env, get_int_env
 
 TransportLiteral = Literal["stdio", "sse", "streamable-http"]
 
+_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
 
 def is_loopback_host(value: Optional[str]) -> bool:
     host = str(value or "").strip().lower()
@@ -95,7 +97,9 @@ def _path_from_env(name: str, default: str) -> str:
 
 
 def load_mcp_runtime_settings(transport: TransportLiteral = "streamable-http") -> McpRuntimeSettings:
-    log_level = os.getenv("FASTMCP_LOG_LEVEL", "").strip() or "INFO"
+    log_level = os.getenv("FASTMCP_LOG_LEVEL", "").strip().upper() or "INFO"
+    if log_level not in _LOG_LEVELS:
+        raise ValueError(f"Invalid FASTMCP_LOG_LEVEL={log_level!r}. Accepted values are: {', '.join(_LOG_LEVELS)}.")
     if transport == "stdio":  # Nobody connects to it, so wrong settings for HTTP do not stop it.
         return McpRuntimeSettings(transport, log_level)
     host = _require_explicit_remote_bind(

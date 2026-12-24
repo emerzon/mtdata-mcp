@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 from starlette.testclient import TestClient
@@ -130,22 +131,43 @@ def started(monkeypatch):
 
 
 @pytest.mark.parametrize("start, path", [(server.main_streamable_http, "/mcp"), (server.main_sse, "/sse")])
-def test_the_log_says_where_to_connect(monkeypatch, started, caplog, start, path):
+def test_the_log_says_where_to_connect(monkeypatch, started, capsys, start, path):
     monkeypatch.setenv("FASTMCP_PORT", "8765")
-    with caplog.at_level("INFO"):
-        start()
+    start()
 
-    assert f"http://127.0.0.1:8765{path}\n" in caplog.text
-    assert "MCP_AUTH_TOKEN is missing or easy to guess" in caplog.text
+    log = capsys.readouterr().err
+    assert f"http://127.0.0.1:8765{path}\n" in log
+    assert "MCP_AUTH_TOKEN is missing or easy to guess" in log
     assert started == [
         "joblib is prepared", "tools are loaded", {"host": "127.0.0.1", "port": 8765, "log_level": "info"},
     ]
 
 
-def test_a_port_in_use_is_explained(monkeypatch, started, caplog):
+@pytest.mark.parametrize("level", ["debug", "WARNING"])
+def test_the_log_level_counts_for_mtdata_itself(monkeypatch, started, capsys, level):
+    """It counted for the requests only, and lines were broken after 80 characters."""
+    monkeypatch.setenv("FASTMCP_LOG_LEVEL", level)
+    server.main_sse()
+    capsys.readouterr()
+    for number in (logging.DEBUG, logging.WARNING):
+        logging.getLogger("mtdata.core.demo").log(number, "%s request_id=%s", "x" * 100, number)
+
+    lines = capsys.readouterr().err.splitlines()
+    assert [line.rpartition("=")[2] for line in lines] == (["10", "30"] if level == "debug" else ["30"])
+    assert started[-1]["log_level"] == level.lower()
+
+
+def test_an_unknown_log_level_is_refused(monkeypatch):
+    monkeypatch.setenv("FASTMCP_LOG_LEVEL", "loud")
+
+    with pytest.raises(SystemExit, match="Invalid FASTMCP_LOG_LEVEL='LOUD'. Accepted values are: DEBUG, INFO"):
+        server.main_stdio()
+
+
+def test_a_port_in_use_is_explained(monkeypatch, started, capsys):
     """uvicorn ends the program with a message in the language of Windows."""
     monkeypatch.setattr("uvicorn.run", lambda app, **options: (_ for _ in ()).throw(SystemExit(3)))
 
     with pytest.raises(SystemExit):
         server.main_sse()
-    assert "If port 8000 is in use, for example by mtdata-webapi, set FASTMCP_PORT" in caplog.text
+    assert "If port 8000 is in use, for example by mtdata-webapi, set FASTMCP_PORT" in capsys.readouterr().err
