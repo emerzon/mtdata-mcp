@@ -101,9 +101,12 @@ class Terminal:
         return self._answer(code, lambda bars: bars[bars["time"].between(start.timestamp(), end.timestamp())])
 
     def copy_ticks_range(self, _symbol: str, start: Any, end: Any, _flags: Any) -> Any:
-        """As many ticks per minute as the bar counts, spread evenly over the minute and its prices."""
+        """As many ticks per minute as the bar counts, spread evenly over the minute and its prices.
+
+        They end a second ago. A tick that is newer than the quote would replace it.
+        """
         bars = self.timeframe("M1")
-        first, last = start.timestamp(), min(end.timestamp(), time.time())
+        first, last = start.timestamp(), min(end.timestamp(), time.time() - 1)
         bars = bars[(bars["time"] > first - 60) & (bars["time"] <= last)]
         count = bars["tick_volume"].to_numpy(dtype=int)
         at = np.repeat(np.arange(len(bars)), count)
@@ -114,7 +117,7 @@ class Terminal:
         ticks["time"] = ticks["time_msc"] // 1000
         # Like at a broker, prices are whole points.
         ticks["bid"] = np.round((low + (high - low) * (step * 7 % 11) / 10) / self.info.point) * self.info.point
-        ticks["ask"] = ticks["bid"] + self.ask - self.bid
+        ticks["ask"] = ticks["bid"] + (self.ask - self.bid)
         ticks["flags"] = 6
         ticks = ticks[(ticks["time_msc"] >= first * 1000) & (ticks["time_msc"] <= last * 1000)]
         self.requests.append(("ticks", f"{(last - first) / 60:.0f} minutes", len(ticks)))

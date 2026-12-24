@@ -89,8 +89,6 @@ def _check_settings(
         raise WrongSetting("start", "Pass either start (and end), or timeframe with lookback, not both.")
     if lookback is not None and timeframe is None:
         raise WrongSetting("timeframe", "lookback counts bars of a timeframe.", "Pass a timeframe, too.")
-    if timeframe is not None:
-        known_timeframe("timeframe", timeframe)
     widths = [name for name, value in (
         ("bucket_size", bucket_size), ("bucket_points", bucket_points), ("bucket_count", bucket_count),
     ) if value is not None]
@@ -133,17 +131,15 @@ def _load_minutes(
     now: float,
 ) -> Tuple[pd.DataFrame, float, float, List[Dict[str, Any]]]:
     """Load the one-minute bars of the window. Returns them with its start and end, and warnings."""
-    until = now if end is None else _utc_epoch(_parse_end_datetime(end))
-    if start is None and timeframe is None:
-        bars, warnings = load_bars(symbol, "M1", min(_DEFAULT_MINUTES, max_bars), end=end)
-        return bars, float(bars["time"].iloc[0]), until, warnings
     if start is None:
-        frame, warnings = load_bars(symbol, timeframe, lookback, end=end)
-        first, until = float(frame["time"].iloc[0]), bar_close_epoch(float(frame["time"].iloc[-1]), timeframe)
-        if timeframe == "M1" and len(frame) <= max_bars:
+        name, count = ("M1", min(_DEFAULT_MINUTES, max_bars)) if timeframe is None else (timeframe, lookback)
+        frame, warnings = load_bars(symbol, name, count, end=end)
+        first, until = float(frame["time"].iloc[0]), bar_close_epoch(float(frame["time"].iloc[-1]), name)
+        if name == "M1" and len(frame) <= max_bars:
             return frame, first, until, warnings
         window = {"start": format_epoch_utc(first), "end": format_epoch_utc(until)}
     else:
+        until = now if end is None else _utc_epoch(_parse_end_datetime(end))
         first, warnings, window = _utc_epoch(_parse_start_datetime(start)), [], {"start": start, "end": end}
     minutes = math.ceil((until - first) / 60) + 2
     try:
@@ -160,15 +156,15 @@ def _load_minutes(
 
 
 def _empty_window(symbol: str, window: Dict[str, Any], exc: NoHistory) -> NoHistory:
-    """Name the last bar before a window in which the symbol did not trade."""
+    """Name the last bar before a window that has none."""
     try:
         bars, _ = load_bars(symbol, "M1", 1, end=window["start"])
     except Exception:
         return exc
     closed = _format_time_minimal(bar_close_epoch(float(bars["time"].iloc[-1]), "M1"))
     return NoHistory(
-        f"{symbol} did not trade between {window['start']} and {window['end'] or 'now'}. "
-        f"The last bar before that closed at {closed}."
+        f"{symbol} has no complete one-minute bar between {window['start']} and {window['end'] or 'now'}. "
+        f"The last one before that closed at {closed}."
     )
 
 
@@ -188,9 +184,14 @@ def _load_ticks(
         })
     window = (datetime.fromtimestamp(epoch, timezone.utc) for epoch in (first, until))
     ticks, _ = fetch_tick_frame(symbol, *window, max_ticks, retry=retry)
+    if ticks.empty:
+        raise WrongSetting("source", f"The terminal has no ticks of {symbol} in this window.", "Use source=m1_bars.")
     usable = usable_ticks(ticks, price_source)
     if usable.empty:
-        raise NoHistory(f"The ticks of {symbol} in this window have no {price_source} price.")
+        raise WrongSetting(
+            "price_source", f"The ticks of {symbol} in this window have no {price_source} price.",
+            f"Use price_source={'last' if price_source == 'bid' else 'bid'}.",
+        )
     if len(usable) < min(expected, max_ticks) / 2:
         warnings.append({
             "code": "ticks_incomplete",
@@ -224,7 +225,7 @@ def _choose_ticks(
         ticks, gaps = _load_ticks(
             symbol, bars, first, until, price_source=price_source, max_ticks=limits["max_ticks"], retry=False,
         )
-    except (NoHistory, RuntimeError):
+    except (WrongSetting, RuntimeError):
         ticks, gaps = None, []
     if ticks is None or gaps:
         return None, "the terminal lacks usable ticks for this window", []
@@ -241,7 +242,7 @@ def _build_profile(
     symbol, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
     with _symbol_ready_guard(symbol) as (symbol_error, info):
         if symbol_error:
-            raise RuntimeError(symbol_error)
+            return {"error": symbol_error}
         point, digits = symbol_price_point(info), symbol_price_digits_optional(info)
         if buckets["bucket_points"] is not None and point is None:
             raise WrongSetting("bucket_points", f"{symbol} has no known point size.", "Use bucket_size instead.")
@@ -274,7 +275,11 @@ def _build_profile(
         raise WrongSetting(
             "volume_source", f"{symbol} has no {volume_source} in this window.", "Use volume_source=auto.",
         )
-    profile = compute_volume_profile(prices, volumes, point=point, **buckets)
+    try:
+        profile = compute_volume_profile(prices, volumes, point=point, **buckets)
+    except ValueError as exc:
+        name = "bucket_size" if buckets["bucket_points"] is None else "bucket_points"
+        raise WrongSetting(name, str(exc), "Use wider buckets.") from exc
     if profile["bucket_size"] != profile["wanted_bucket_size"]:
         warnings.append({
             "code": "buckets_widened",
@@ -379,6 +384,7 @@ def compute_volume_profile_payload(
 ) -> Dict[str, Any]:
     """Volume profile of a window, or an error payload. ``show_price`` adds where the current price stands."""
     try:
+        timeframe = None if timeframe is None else known_timeframe("timeframe", timeframe)
         limits, buckets = _check_settings(
             start=start, timeframe=timeframe, lookback=lookback, max_tick_window_days=max_tick_window_days,
             max_ticks=max_ticks, max_m1_bars=max_m1_bars, bucket_size=bucket_size, bucket_points=bucket_points,
@@ -394,6 +400,8 @@ def compute_volume_profile_payload(
             volume_source=volume_source, limits=limits, buckets=buckets, round_prices=round_prices,
             show_price=show_price,
         )
+        if "error" in answer:
+            return answer
         return _shape_profile(answer, detail if detail in {"standard", "full"} else "compact")
     except Exception as exc:
         return level_error("volume_profile_levels", exc)

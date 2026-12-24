@@ -95,18 +95,30 @@ class TestWhatIsLoaded:
         assert [item["code"] for item in result["warnings"]] == ["max_m1_bars_reached"]
         assert pd.Timestamp(result["window"]["end"]) >= pd.Timestamp.now("UTC") - pd.Timedelta(minutes=2)
 
-    @pytest.mark.parametrize("ticks", [None, "few"])
+    @pytest.mark.parametrize("ticks", [None, 0, 300])
     def test_missing_ticks_fall_back_to_bars(self, market, mt5_module, monkeypatch, ticks):
         monkeypatch.setattr("time.sleep", lambda _seconds: None)  # the pauses between further attempts
         terminal = market()
         serve = terminal.copy_ticks_range
-        mt5_module.copy_ticks_range.side_effect = lambda *args: None if ticks is None else serve(*args)[:300]
+        mt5_module.copy_ticks_range.side_effect = lambda *args: None if ticks is None else serve(*args)[:ticks]
         assert "lacks usable ticks" in _profile()["note"]
         wanted = _profile(source="ticks")
         if ticks is None:
             assert wanted["error_code"] == "history_unavailable"
+        elif ticks == 0:
+            assert wanted["details"]["parameter"] == "source" and "m1_bars" in wanted["remediation"]
         else:
             assert [item["code"] for item in wanted["warnings"]] == ["ticks_incomplete"]
+
+    @pytest.mark.parametrize(("spread", "price_source"), [(0.0, "mid"), (0.02, "last")])
+    def test_ticks_without_the_wanted_price_name_one_that_works(self, market, spread, price_source):
+        """Without a spread there is no middle of bid and ask, and currencies have no last trade."""
+        market(spread=spread)
+        assert _profile(price_source=price_source)["profile_source"] == "m1_bars"
+        wanted = _profile(source="ticks", price_source=price_source)
+        assert wanted["details"]["parameter"] == "price_source"
+        assert "price_source=bid" in wanted["remediation"]
+        assert _profile(source="ticks", price_source="bid")["profile_source"] == "ticks"
 
 
 class TestDefaultWindow:
@@ -119,6 +131,14 @@ class TestDefaultWindow:
         assert closed < pd.Timestamp.now("UTC") - pd.Timedelta(hours=19)
         assert result["current_price_source"] == "last_completed_bar_close"
         assert [item["code"] for item in result["warnings"]] == ["reference_price_fallback_last_close"]
+
+    @pytest.mark.parametrize("past", [False, True])
+    def test_hours_without_trading_are_no_part_of_the_window(self, market, past):
+        """On weekends the four hours counted as more than a day, so the profile was only an estimate."""
+        terminal = market(ended=44 * HOUR)
+        result = _profile(end=_ago(terminal, -40 * HOUR) if past else None)
+        assert result["profile_source"] == "ticks" and "note" not in result
+        assert {minutes for minutes, _count in _ticks(terminal)} == {240}
 
     def test_given_window_without_bars_names_the_last_one_before(self, market):
         terminal = market(ended=20 * HOUR)
@@ -169,11 +189,23 @@ class TestAnswer:
         assert standard["buckets"][0]["price_low"] < standard["poc"] < standard["buckets"][-1]["price_high"]
         assert sum(row["volume"] for row in full["buckets"]) == pytest.approx(full["total_volume"])
 
-    def test_symbol_can_be_written_differently(self, market):
+    def test_symbol_and_timeframe_can_be_written_differently(self, market):
         terminal = market()
         terminal.info.name = "BTC/USD.x"
-        result = _profile("btc/usd.x")
+        result = _profile("btc/usd.x", timeframe="h1", lookback=2)
         assert (result["symbol"], result["symbol_input"]) == ("BTC/USD.x", "btc/usd.x")
+
+    def test_unknown_symbol_is_named_as_such(self, market, mt5_module):
+        market()
+        mt5_module.symbol_select.return_value = False
+        answer = volume_profile_levels("NOSUCH", json=True)
+        assert answer["error_code"] == "symbol_not_found" and "symbols_list" in answer["remediation"]
+
+    @pytest.mark.parametrize("name", ["bucket_size", "bucket_points"])
+    def test_buckets_too_narrow_for_the_price_are_refused(self, market, name):
+        market()
+        result = _profile(**{name: 1e-300})
+        assert (result["error_code"], result["details"]["parameter"]) == ("invalid_parameter", name)
 
     def test_volume_that_does_not_exist_is_named(self, market):
         market()

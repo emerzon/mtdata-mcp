@@ -82,13 +82,11 @@ def _bucket_numbers(prices: np.ndarray, width: Decimal, point: Optional[float]) 
     Quotes lie on whole points, and the middle of bid and ask on half points. Counting these is
     exact, while dividing binary fractions is not: 0.3 // 0.1 is 2.
     """
-    if point:
+    per_bucket = float(width) * 2 / point if point else 0.0
+    if 0.5 < per_bucket < 2**53 and abs(per_bucket - round(per_bucket)) < 1e-6:
         half_points = prices * 2 / point
-        per_bucket = float(width) * 2 / point
         whole = np.rint(half_points)
-        if round(per_bucket) >= 1 and abs(per_bucket - round(per_bucket)) < 1e-6 and np.allclose(
-            half_points, whole, rtol=0, atol=1e-3,
-        ):
+        if np.allclose(half_points, whole, rtol=0, atol=1e-3):
             return whole.astype(np.int64) // round(per_bucket)
     distinct, at = np.unique(prices, return_inverse=True)
     return np.array([int(Decimal(str(price)) // width) for price in distinct.tolist()], dtype=np.int64)[at]

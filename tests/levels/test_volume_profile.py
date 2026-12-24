@@ -88,6 +88,11 @@ def test_buckets_are_widened_until_they_fit():
     assert len(_profile(np.arange(100.0), bucket_count=500, max_buckets=20)["buckets"]) <= 20
 
 
+def test_bucket_wider_than_all_prices_holds_them_all():
+    (bucket,) = _profile([1.0, 2.0], point=0.01, bucket_size=1e300)["buckets"]
+    assert (bucket["price_low"], bucket["price_high"], bucket["volume"]) == (0, 1e300, 2)
+
+
 def test_bucket_that_no_price_can_show_is_refused():
     with pytest.raises(ValueError, match="too narrow"):
         _profile([1.0, 2.0], bucket_size=5e-324)
