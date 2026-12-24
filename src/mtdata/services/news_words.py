@@ -60,14 +60,17 @@ def _found(terms: Iterable[str], text: str) -> List[str]:
 
 
 # Data, rates and bonds that move many markets. Without a country in the headline they are American.
+_MAIN_DATA = (
+    "inflation", "CPI", "PPI", "consumer price", "producer price", "unemployment", "jobs report", "jobs data", "GDP",
+    "recession", "rate cut", "rate hike", "rate decision",
+)  # fmt: skip
 _DATA = (
-    "inflation", "CPI", "PPI", "consumer price", "producer price", "consumer confidence", "consumer sentiment",
-    "unemployment", "jobs report", "jobs data", "job openings", "GDP", "recession", "retail sales", "home sales",
-    "housing starts", "durable goods", "factory orders", "trade deficit", "PMI", "ISM", "rate cut", "rate hike",
-    "rate decision",
+    *_MAIN_DATA, "consumer confidence", "consumer sentiment", "job openings", "retail sales", "home sales",
+    "housing starts", "durable goods", "factory orders", "trade deficit", "PMI", "ISM",
 )  # fmt: skip
 _US_DATA = ("Treasury", "Treasuries", "payroll", "nonfarm", "jobless claims", "JOLTS", "PCE", "US economy")
-_BONDS = ("yield", "bond market", "gilt", "bund", "interest rate", "central bank", "central banker", "global economy")
+_BONDS = ("yield", "bond market", "gilt", "bund", "interest rate", "global economy")
+_BANKS = ("central bank", "central banker", *(word for words in CURRENCIES.values() for word in words.bank))
 _OTHER_PLACES = (
     "Europe", "European", "EU", "NATO", "Russia", "Russian", "Moscow", "Kremlin", "Putin", "Ukraine", "Iran", "Iranian",
     "Tehran", "Israel", "Israeli", "Gaza", "Lebanon", "Middle East", "Hormuz", "Red Sea", "Saudi", "Taiwan", "Korea",
@@ -76,7 +79,7 @@ _OTHER_PLACES = (
 _STOCKS = ("Wall Street", "stock futures", "stock market", "stocks", "Hang Seng")
 _FOREIGN = (*_OTHER_PLACES, *(w for code, words in CURRENCIES.items() if code != "USD" for part in words for w in part))
 _PLACES = (*_OTHER_PLACES, *(word for words in CURRENCIES.values() for word in words.places))
-_ECONOMY = (*_DATA, *_US_DATA, *_BONDS, *(word for words in CURRENCIES.values() for word in words.bank))
+_ECONOMY = (*_DATA, *_US_DATA, *_BONDS, *_BANKS)
 _MARKETS = (
     *_STOCKS, *COINS["BTC"], *(word for words in CURRENCIES.values() for word in words.money),
     *(name for asset in (INDICES | COMMODITIES).values() for name in asset.names),
@@ -95,8 +98,7 @@ def related_words(title: str, context: InstrumentContext) -> Tuple[List[str], Li
     return _found(context.names, text), list(dict.fromkeys(market))
 
 
-# War, trade and politics matter with any country, large moves only with a market or the economy: "American Airlines
-# shares plunge" is news about one company.
+# What happens in politics matters with any country.
 _POLITICS = re.compile(
     r"\b(?:wars?|invasion|invad\w+|missiles?|air ?strikes?|launch\w* strikes|attacks?|troops|military"
     r"|strikes on|strikes(?= (?:Iran|Israel|Russia|Ukrain|Leban|Gaza))"
@@ -107,15 +109,20 @@ _POLITICS = re.compile(
     r"|debt (?:ceiling|limit|crisis))\b",
     re.IGNORECASE,
 )
-_RATE_DECISION = (
-    r"(?:rais(?:es?|ed|ing)|cut(?:s|ting)?|hik(?:es?|ed|ing)|lift(?:s|ed|ing)?|lower(?:s|ed|ing)|slash(?:es|ed|ing)?"
-    r"|holds?|holding|held|keeps?|keeping|kept|leaves?|left)\b.{0,30}\brates?"
+# What central banks do.
+_DECISIONS = re.compile(
+    r"\b(?:emergency|surpris\w+|interven\w+"
+    r"|(?:rais(?:es?|ed|ing)|cut(?:s|ting)?|hik(?:es?|ed|ing)|lift(?:s|ed|ing)?|lower(?:s|ed|ing)|slash(?:es|ed|ing)?"
+    r"|holds?|holding|held|keeps?|keeping|kept|leaves?|left)\b.{0,30}\brates?)\b",
+    re.IGNORECASE,
 )
+# A large move matters for a market or a main figure: "American Airlines shares plunge" is news about one company, and
+# "Margin costs to tumble on Fed bets" about none.
 _LARGE_MOVES = re.compile(
     r"\b(?:crash\w*|plung\w+|plummet\w*|tumbl\w+|slump\w*|sell-?off|rout|meltdown|turmoil|panic|crisis|soar\w*|surg\w+"
-    r"|spik\w+|contagion|emergency|surpris\w+|interven\w+|circuit breakers?|(?:highest|lowest|weakest|strongest) since"
+    r"|spik\w+|contagion|circuit breakers?|(?:highest|lowest|weakest|strongest) since"
     r"|(?:worst|biggest|largest|steepest)\b.{0,20}\b(?:day|week|drop|fall|loss|decline|jump|gain|rally|rise)"
-    rf"|(?:cut|slash|rais|hik|boost)\w*\b.{{0,20}}\b(?:output|production)|{_RATE_DECISION})\b",
+    r"|(?:cut|slash|rais|hik|boost)\w*\b.{0,20}\b(?:output|production))\b",
     re.IGNORECASE,
 )
 _SYSTEMIC = re.compile(
@@ -132,7 +139,11 @@ def headline_importance(title: str) -> int:
     if _SYSTEMIC.search(text):
         return SHOCK
     # A shock takes two hints: what happened, and which market, economy or country it happened to.
-    for happened, places in ((_POLITICS, _ECONOMY + _MARKETS + _PLACES), (_LARGE_MOVES, _ECONOMY + _MARKETS)):
+    for happened, places in (
+        (_POLITICS, _ECONOMY + _MARKETS + _PLACES),
+        (_DECISIONS, _ECONOMY + _MARKETS),
+        (_LARGE_MOVES, _MAIN_DATA + _US_DATA + _BONDS + _MARKETS),
+    ):
         rest = happened.sub(" ", text)
         if rest != text and _found(places, rest):
             return SHOCK

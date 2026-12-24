@@ -145,6 +145,10 @@ def test_events_that_move_many_markets_rank_above_all_others():
         ("Moody's downgrades France", SHOCK),
         ("OPEC slashes output", SHOCK),
         ("Oil steady with vessel attacks and Hormuz flows in focus", SHOCK),
+        ("Mexico inflation soars to two-year high", SHOCK),
+        # A large move of something else, however near to the economy.
+        ("Margin costs to tumble on Fed-rate bets in US clearing revamp", ECONOMY),
+        ("US new-home sales slump to slowest pace in four years", ECONOMY),
     ],
 )
 def test_a_shock_takes_two_hints(title, importance):
