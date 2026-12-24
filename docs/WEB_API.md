@@ -158,7 +158,7 @@ Basic health check. Returns JSON, not the SPA.
 Same liveness payload as `/`.
 
 #### `GET /ready`
-Readiness probe. Returns HTTP 200 when the API can establish an MT5 connection and HTTP 503 when MT5 is unavailable. Also available at `GET /api/ready` and `GET /api/v1/ready`.
+Readiness probe. Returns HTTP 200 when the terminal runs and is connected to the broker, and HTTP 503 otherwise. Also available at `GET /api/ready` and `GET /api/v1/ready`.
 
 #### `GET /app` · `GET /app/`
 Serves the production chart workspace when `webui/dist/index.html` exists (or `WEBUI_DIST_DIR`). Asset URLs use the `/app/` base. If the dist is missing, responds with HTTP 503 and a professional enablement page (HTML by default; JSON when `Accept: application/json`) describing `npm run build` and restart.

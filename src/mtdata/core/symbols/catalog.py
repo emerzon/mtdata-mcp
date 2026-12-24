@@ -20,7 +20,10 @@ from mtdata.shared.output_contract import (
     normalize_output_detail,
     resolve_output_contract,
 )
-from mtdata.shared.runtime_metadata import build_mt5_source_provenance
+from mtdata.shared.runtime_metadata import (
+    attach_mt5_source,
+    build_mt5_source_provenance,
+)
 from mtdata.shared.symbol_catalog import (
     _SYMBOL_SEARCH_MODES,
     _add_symbol_currency_diagnostics,
@@ -1335,7 +1338,6 @@ def symbols_describe(  # noqa: C901
                 "symbol": symbol_name or _nonempty_symbol_string(symbol) or symbol,
                 "timezone": timezone_label(client_tz, default="UTC"),
                 "details": symbol_data,
-                "source": build_mt5_source_provenance(mt5_gateway),
             }
             if resolved_symbol != str(symbol or "").strip():
                 payload["symbol_input"] = str(symbol)
@@ -1343,7 +1345,7 @@ def symbols_describe(  # noqa: C901
             if warning not in (None, ""):
                 payload["warnings"] = [warning]
                 payload["trust"] = "verify_broker_metadata"
-            return payload
+            return attach_mt5_source(payload, gateway=mt5_gateway)
         except MT5ConnectionError as exc:
             return build_error_payload(
                 str(exc),

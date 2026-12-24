@@ -98,6 +98,8 @@ def build_tick_freshness_context(
     stale_after_seconds: Any = QUOTE_STALE_SECONDS,
     symbol_info: Any = None,
 ) -> Dict[str, Any]:
+    from .mt5 import broker_connection_warning  # utils.mt5 needs this module
+
     try:
         current_epoch = float(now_epoch)
         latest_tick_epoch = float(tick_epoch)
@@ -161,9 +163,12 @@ def build_tick_freshness_context(
         out.update(closed_session)
     out["freshness_basis"] = f"absolute_{stale_after}s"
     execution_fresh = age_seconds <= float(QUOTE_ORDER_MAX_AGE_SECONDS) and not data_stale
-    out["usable_for_live_trading"] = execution_fresh and closed_session is None
+    broker_lost = broker_connection_warning() is not None
+    out["usable_for_live_trading"] = execution_fresh and closed_session is None and not broker_lost
     out["usable_for_live_trading_basis"] = "quote_age_and_market_session"
-    if timestamp_in_future:
+    if broker_lost:
+        out["freshness_reason"] = "no_broker_connection"
+    elif timestamp_in_future:
         out["freshness_reason"] = "future_timestamp"
     elif timestamp_ahead_of_wall_clock:
         out["freshness_reason"] = "clock_skew_within_tolerance"

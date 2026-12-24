@@ -39,7 +39,6 @@ from ..utils.mt5 import (
     MT5ConnectionError,
     _ensure_symbol_ready,
     account_currency_from_gateway,
-    attach_clock_warning,
     broker_now_epoch,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
@@ -955,7 +954,6 @@ def market_ticker(  # noqa: C901
                             )
             time_normalization = describe_mt5_time_normalization()
             out.update(time_normalization)
-            attach_clock_warning(out)
             if contract_size is not None:
                 out["contract_size"] = _round_market_ticker_value(contract_size, digits=6)
                 out["lot_definition"] = "1 broker lot equals contract_size contract units."

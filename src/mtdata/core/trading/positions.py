@@ -14,7 +14,6 @@ from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.journal_costs import deal_net_pnl
 from ...utils.mt5 import (
     account_currency_from_gateway,
-    attach_clock_warning,
     describe_mt5_time_normalization,
 )
 from ...utils.mt5_enums import trade_direction
@@ -1661,7 +1660,6 @@ def trade_get_open(
                 value = time_metadata.get(key)
                 if value not in (None, "", [], {}):
                     out[key] = value
-            attach_clock_warning(out)
         if symbol_input is not None:
             out["symbol"] = resolved_request.symbol
             out["symbol_input"] = symbol_input
@@ -1716,7 +1714,6 @@ def trade_get_pending(
                 value = time_metadata.get(key)
                 if value not in (None, "", [], {}):
                     out[key] = value
-            attach_clock_warning(out)
         if symbol_input is not None:
             out["symbol"] = resolved_request.symbol
             out["symbol_input"] = symbol_input

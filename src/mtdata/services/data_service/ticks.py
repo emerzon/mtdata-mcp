@@ -26,7 +26,6 @@ from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     _mt5_copy_ticks_range,
     _symbol_info_from_source,
-    attach_clock_warning,
     broker_now_epoch,
     describe_mt5_time_normalization,
     get_symbol_info_cached,
@@ -1540,7 +1539,6 @@ def fetch_ticks(  # noqa: C901
                 if spread_pct is not None:
                     last_quote["spread_pct"] = spread_pct
             payload.update(time_normalization)
-            attach_clock_warning(payload)
             doubtful = sum(
                 bool(tick["time_ambiguous"])
                 for tick in ticks

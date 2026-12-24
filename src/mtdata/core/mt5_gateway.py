@@ -14,7 +14,12 @@ from mtdata.shared.execution_logging import (
     log_operation_start,
 )
 
-from ..utils.mt5 import MT5ConnectionError, ensure_mt5_connection_or_raise, mt5_adapter
+from ..utils.mt5 import (
+    MT5ConnectionError,
+    broker_connection_warning,
+    ensure_mt5_connection_or_raise,
+    mt5_adapter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +205,13 @@ def mt5_connection_error(
     gateway: Optional[Any] = None,
     *,
     operation: str = "mt5_ensure_connection",
+    needs_broker: bool = False,
 ) -> Optional[Dict[str, Any]]:
+    """Connect to the terminal and return an error payload if that fails.
+
+    A terminal without its broker goes on to serve stored data. Set ``needs_broker`` for work that it cannot do
+    then, such as sending orders.
+    """
     try:
         mt5_gateway = gateway if gateway is not None else create_mt5_gateway()
         mt5_gateway.ensure_connection()
@@ -209,5 +220,12 @@ def mt5_connection_error(
             str(exc),
             code="mt5_connection_error",
             operation=operation,
+        )
+    if needs_broker and (problem := broker_connection_warning()) is not None:
+        return build_error_payload(
+            problem,
+            code="mt5_broker_connection_error",
+            operation=operation,
+            remediation="Wait until the terminal has reconnected, or check its login and the internet connection.",
         )
     return None

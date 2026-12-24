@@ -24,7 +24,7 @@ from .mt5_gateway import mt5_connection_error
 
 def _mcp_readiness_payload() -> tuple[dict[str, Any], int]:
     """Return MCP readiness without invoking a user-facing tool."""
-    connection_error = mt5_connection_error()
+    connection_error = mt5_connection_error(needs_broker=True)
     if connection_error is None:
         return (
             {
@@ -43,7 +43,7 @@ def _mcp_readiness_payload() -> tuple[dict[str, Any], int]:
             "components": {
                 "mt5_connection": {
                     "status": "error",
-                    "error_code": "mt5_connection_error",
+                    "error_code": connection_error["error_code"],
                 }
             },
         },

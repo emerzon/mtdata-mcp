@@ -27,7 +27,7 @@ curl http://127.0.0.1:8000/api/v1/ready
 ```
 
 `/health` confirms that the Web API process responds; `/ready` also checks the
-MT5 connection. For `mtdata-sse` or `mtdata-streamable-http`, use `/live` for
+terminal and its connection to the broker. For `mtdata-sse` or `mtdata-streamable-http`, use `/live` for
 process liveness and `/ready` for MT5 readiness.
 
 Keep the first troubleshooting pass read-only. Do not use `trade_place`, `trade_modify`, or `trade_close` while diagnosing setup issues unless you are intentionally testing on a demo account.
@@ -42,7 +42,7 @@ User tour: [WEBUI.md](WEBUI.md).
 |--------------|-------------|
 | Enablement page / “build the UI” instead of a chart | In `webui/`: `npm ci && npm run build`, then restart `mtdata-webapi`. |
 | Chart opens but stays empty | Pick a symbol that exists in MetaTrader 5 Market Watch, then reload. |
-| Connection chip is not ready | MetaTrader 5 must be running and logged in. Check `http://127.0.0.1:8000/api/v1/ready`. |
+| Connection chip is not ready | MetaTrader 5 must be running, logged in and connected to the broker (its status bar shows that). Check `http://127.0.0.1:8000/api/v1/ready`. |
 | Overlay or forecast banner error | The rest of the chart can still work. Retry after `/ready` is healthy. |
 | Auth control / 401 | Enter the same token as `WEBAPI_AUTH_TOKEN`. It lives only in this tab. |
 | 403 with `web_api_foreign_site` | Without a token, the API answers only this computer. Open the page as `http://127.0.0.1:8000/app/`, or [set a token](WEB_API.md#authentication) to use another name. |
@@ -69,20 +69,17 @@ If this works but candles fail:
 - Check symbol spelling (case-sensitive for some brokers)
 - Ensure symbol is added to Market Watch in MT5
 
-### Terminal Keeps Disconnecting
+### "The MT5 terminal has no connection to the broker"
 
-**Possible causes:**
-- MT5 requires periodic reconnection
-- Internet stability issues
+The terminal runs, but it has lost its broker: the internet connection is
+down, the login failed, or the broker is in maintenance. mtdata goes on to
+answer with what the terminal has stored, and adds this warning to every
+answer. Quotes then count as unusable (`freshness_reason:
+no_broker_connection`), orders are refused before they are sent, and `/ready`
+returns `503`.
 
-**Solution:** The library auto-reconnects. For a long-running **Operator** script, catch the error and retry:
-
-```python
-try:
-    result = tool_function(...)
-except Exception as e:
-    # Retry logic here
-```
+The terminal reconnects by itself. If it does not, look at its status bar and
+log in again (**File > Login to Trade Account**).
 
 ---
 

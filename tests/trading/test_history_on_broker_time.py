@@ -30,7 +30,7 @@ def terminal(monkeypatch):
 
 
 def _history(**request):
-    return account._run_trade_history_request(TradeHistoryRequest(**request))
+    return unwrap(account.trade_history)(TradeHistoryRequest(**request))
 
 
 def test_an_empty_hour_does_not_bring_back_deals_from_one_broker_offset_earlier(terminal):

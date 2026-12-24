@@ -444,7 +444,7 @@ def test_fetch_candles_exposes_time_normalization_metadata() -> None:
     assert result["time_normalization"] == "server_clock_to_utc"
     assert result["clock_basis"] == "assumed"
     assert result["broker_server_tz"] == "Europe/Nicosia"
-    assert result["timezone_note"] in result["warnings"]
+    assert "assume broker time (Europe/Nicosia)" in result["timezone_note"]
     assert (
         result["meta"]["diagnostics"]["time_normalization"]["broker_server_tz"]
         == "Europe/Nicosia"

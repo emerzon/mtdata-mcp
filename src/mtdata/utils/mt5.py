@@ -49,6 +49,7 @@ _CLOCK_TOLERANCE_SECONDS = 15 * 60.0
 _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
+_BROKER_RETRY_SECONDS = 10.0  # Each attempt can take up to MT5_TIMEOUT if a login is configured.
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
 _symbol_visibility_thread_lock = threading.RLock()
 _symbol_visibility_lock_state = threading.local()
@@ -736,11 +737,9 @@ def terminal_clock_warning() -> Optional[str]:
     )
 
 
-def attach_clock_warning(payload: Dict[str, Any]) -> None:
-    """Add a warning to an answer if its times rest on an assumed clock."""
-    warning = terminal_clock_warning()
-    if warning is not None:
-        payload["warnings"] = [*(payload.get("warnings") or []), warning]
+def terminal_warnings() -> list[str]:
+    """Say what is wrong with the terminal at present: no broker, or an assumed clock."""
+    return [warning for warning in (broker_connection_warning(), terminal_clock_warning()) if warning]
 
 
 def describe_mt5_time_normalization() -> Dict[str, Any]:
@@ -1087,6 +1086,8 @@ class MT5Connection:
         self.connected = False
         self._connection_identity: Optional[tuple[Optional[int], Optional[str]]] = None
         self.last_error: Optional[str] = None
+        self.broker_lost_at: Optional[float] = None
+        self._next_attempt = 0.0
 
     @staticmethod
     def _same_server(configured: Optional[str], connected: Optional[str]) -> bool:
@@ -1174,7 +1175,7 @@ class MT5Connection:
                     "Incomplete MT5 credentials: configure MT5_LOGIN, MT5_PASSWORD, "
                     "and MT5_SERVER together, or unset all three."
                 )
-            if self.is_connected():
+            if self.is_connected() or self.broker_lost_at is not None and time.monotonic() < self._next_attempt:
                 self._refresh_connection_identity()
                 configured_login = mt5_config.get_login()
                 configured_server = mt5_config.get_server()
@@ -1251,6 +1252,8 @@ class MT5Connection:
                     else:
                         logger.debug("Connected to MT5 using terminal's current login")
                 self.connected = True
+                if not self.is_connected():
+                    self._next_attempt = time.monotonic() + _BROKER_RETRY_SECONDS
                 self._refresh_connection_identity()
                 self.last_error = None
                 return True
@@ -1273,14 +1276,33 @@ class MT5Connection:
                 logger.debug("Disconnected from MetaTrader5")
 
     def is_connected(self) -> bool:
+        """Tell whether the terminal answers and is connected to its broker."""
         with self._lock:
-            if not self.connected:
-                return False
-            terminal_info = mt5.terminal_info()
-            return terminal_info is not None and terminal_info.connected
+            info = mt5.terminal_info() if self.connected else None
+            if info is None or info.connected:
+                self.broker_lost_at = None
+            elif self.broker_lost_at is None:
+                self.broker_lost_at = time.time()
+                logger.warning("The MT5 terminal has no connection to the broker.")
+            return info is not None and bool(info.connected)
 
 
 mt5_connection = MT5Connection()
+
+
+def broker_connection_warning() -> Optional[str]:
+    """Say so if the terminal had no connection to its broker when a tool last checked it.
+
+    Such a terminal goes on to answer, but with the prices, bars and positions that it has stored.
+    """
+    lost_at = mt5_connection.broker_lost_at
+    if lost_at is None:
+        return None
+    return (
+        "The MT5 terminal has no connection to the broker (first noticed at "
+        f"{datetime.fromtimestamp(lost_at, timezone.utc):%Y-%m-%d %H:%M} UTC). "
+        "Prices, bars and positions may be outdated, and orders cannot be sent."
+    )
 
 
 class MT5Service:

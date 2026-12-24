@@ -25,7 +25,7 @@ from mtdata.shared.output_contract import (
     build_pagination_meta,
     normalize_output_verbosity_detail,
 )
-from mtdata.shared.runtime_metadata import build_mt5_source_provenance
+from mtdata.shared.runtime_metadata import attach_mt5_source, run_mt5_logged_operation
 from mtdata.shared.symbol_catalog import (
     _case_insensitive_sort_key,
     _clean_broker_text,
@@ -930,9 +930,7 @@ def _market_scan_error(
 
 def _attach_market_scan_source(payload: Dict[str, Any], gateway: Any = None) -> Dict[str, Any]:
     """Attach broker identity to MT5-backed scan outcomes, including failures."""
-    out = dict(payload)
-    out["source"] = build_mt5_source_provenance(gateway)
-    return out
+    return attach_mt5_source(payload, gateway=gateway, include_errors=True)
 
 def _scan_time_key(stamp: str) -> str:
     # Whole seconds precede fractional successors, but "Z" sorts after ".".
@@ -2135,7 +2133,6 @@ def symbols_top_markets(  # noqa: C901
                 ensure_connection_impl=ensure_mt5_connection_or_raise,
             )
             mt5_gateway.ensure_connection()
-            source = build_mt5_source_provenance(mt5_gateway)
             spread_cost_currency = (
                 account_currency_from_gateway(mt5_gateway)
                 if rank_kind != "volume"
@@ -2414,7 +2411,6 @@ def symbols_top_markets(  # noqa: C901
 
             scan_meta = {
                 "success": True,
-                "source": source,
                 "universe": universe_value,
                 "broker_symbol_count": len(all_symbols),
                 "tradable_symbol_count": len(tradable_symbols),
@@ -2792,7 +2788,7 @@ def symbols_top_markets(  # noqa: C901
         except Exception as exc:
             return {"error": f"Error scanning top markets: {str(exc)}"}
 
-    return run_logged_operation(
+    return run_mt5_logged_operation(
         logger,
         operation="symbols_top_markets",
         rank_by=rank_by,

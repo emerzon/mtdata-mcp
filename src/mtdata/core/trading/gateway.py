@@ -116,6 +116,7 @@ def trading_connection_error(
     return mt5_connection_error(
         create_trading_gateway(gateway),
         operation="trading",
+        needs_broker=True,
     )
 
 

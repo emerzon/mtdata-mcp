@@ -47,7 +47,7 @@ export function resolveConnectionStatus(input: ConnectionStatusInput): Connectio
       label: 'MT5 not ready',
       hint:
         input.readyMessage?.trim() ||
-        'API is up but MT5 readiness failed. Terminal may be closed or credentials missing.',
+        'API is up, but MT5 is not ready. The terminal may be closed, logged out or without a connection to the broker.',
     }
   }
 

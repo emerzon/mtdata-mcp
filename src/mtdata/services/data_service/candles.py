@@ -88,7 +88,6 @@ from ...utils.mt5 import (
     _mt5_copy_rates_range,
     _rates_to_df,
     _symbol_info_from_source,
-    attach_clock_warning,
     broker_now,
     broker_now_epoch,
     describe_mt5_time_normalization,
@@ -3293,7 +3292,6 @@ def fetch_candles(  # noqa: C901
                 },
             },
         })
-        attach_clock_warning(payload)
         if spacing_quality is not None:
             payload["bar_spacing"] = spacing_quality
             simplified_rows_reduced = simplify_meta is not None and len(df) < original_rows
