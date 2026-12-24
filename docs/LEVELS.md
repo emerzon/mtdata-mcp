@@ -102,8 +102,7 @@ its distance from the price. `period` is the bar that they come from.
 
 - `timeframe` defaults to `D1` because daily pivots are the common floor-trader convention.
 - `end` / `as_of` asks for the pivots of an earlier moment. They come from the last
-  bar that had closed by then, and distances start from its close. A plain date
-  means the broker's day, so it needs `MT5_SERVER_TZ`.
+  bar that had closed by then, and distances start from its close.
 - `method` selects one of `classic`, `fibonacci`, `camarilla`, `woodie`, `demark`.
   Omit it to compare all methods in a table with `--detail standard`/`full`;
   `--detail compact` returns the classic pivots only.
@@ -230,6 +229,9 @@ tells more about whether a target can be reached than the levels on the way.
   `current_price_as_of` says from when it is.
 - An `end` in the past answers as if it were that moment: no later bar and no live
   quote is used.
+- Daily and longer bars follow the broker's day. Pivots, confluence, and
+  `timeframe=auto` use them, so there a plain date such as `2026-07-03` needs
+  `MT5_SERVER_TZ`. A time such as `2026-07-03T20:00:00Z` always works.
 - If MetaTrader is still loading recent bars, the tools wait for a second. If bars
   are still missing then, a warning says so. Try again a few seconds later.
 
