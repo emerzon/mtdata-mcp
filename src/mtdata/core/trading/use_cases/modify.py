@@ -205,9 +205,8 @@ def _modify(
         take_profit=resolved_tp,
         dry_run=bool(request.dry_run),
     )
-    if position_result.get("success"):
-        return _finish(position_result, pending=False)
-    if validation.is_ticket_not_found(position_result):
+    unreadable = position_result.get("error_code") == "positions_snapshot_unavailable"
+    if unreadable or validation.is_ticket_not_found(position_result):
         pending_result = modify_pending_order(
             ticket=request.ticket,
             price=None,
@@ -217,6 +216,8 @@ def _modify(
             expiration=None,
             dry_run=bool(request.dry_run),
         )
+        if unreadable and validation.is_ticket_not_found(pending_result):
+            return _finish(position_result)  # Nobody knows whether the position exists.
         if validation.is_ticket_not_found(pending_result):
             return _finish(
                 validation.ticket_not_found_error(

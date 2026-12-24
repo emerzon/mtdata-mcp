@@ -290,7 +290,6 @@ def test_run_trade_modify_no_change_is_not_reported_as_submitted():
             mt5,
             resolved_ticket=42,
             requested_ticket=42,
-            ticket_resolution={"matched_by": "ticket"},
             desired_sl=1.08,
             desired_tp=1.12,
             dry_run=False,

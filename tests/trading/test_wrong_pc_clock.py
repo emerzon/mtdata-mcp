@@ -15,7 +15,7 @@ from mtdata.core.data.requests import (
     WaitEventRequest,
 )
 from mtdata.core.mt5_gateway import create_mt5_gateway
-from mtdata.core.trading import account, execution, validation
+from mtdata.core.trading import account, validation
 from mtdata.core.trading import time as trading_time
 from mtdata.core.trading.requests import (
     TradeHistoryRequest,
@@ -41,14 +41,11 @@ def _names_the_error(answer, pc_error) -> bool:
     return ("PC clock is" in str(answer)) is (pc_error != 0)
 
 
-def test_a_fresh_quote_may_be_used_for_an_order_and_a_close(terminal, pc_error):
-    adapter = MT5Adapter()
+def test_the_age_of_the_newest_quote_is_right(terminal, pc_error):
+    quote = MT5Adapter().symbol_info_tick("EURUSD")
 
-    quote, error = execution._close_quote(adapter, "EURUSD", require_live_quote=True)
-
-    assert error is None
     assert quote.time == pytest.approx(terminal.now, abs=1.5)
-    assert validation._validate_tick_freshness(quote, symbol="EURUSD") is None
+    assert validation._tick_age_seconds(quote) == pytest.approx(0, abs=1.5)
 
 
 def test_quote_tools_show_the_newest_price_as_live(terminal, pc_error):

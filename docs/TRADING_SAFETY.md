@@ -321,6 +321,11 @@ mtdata-cli trade_get_open --json
 mtdata-cli trade_modify --ticket 123456789 --stop-loss 1.0860 --take-profit 1.0980 --dry-run true
 ```
 
+If MetaTrader does not hand out its positions or orders, mtdata reads them two more
+times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.
+That says nothing about your trade: it may well be open. `ticket_not_found` means that
+both lists were read and neither has the ticket.
+
 Guardrails apply to `trade_modify` only for pending-order changes and SL changes that **increase** risk; risk-reducing changes stay allowed. Risk-increasing modifications still apply symbol allowlist, blocklist, and volume-map rules. Pending orders with no stop-loss still apply the kill switch and symbol rules on price or expiration changes.
 
 ---

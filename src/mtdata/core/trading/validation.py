@@ -729,8 +729,9 @@ def snapshot_unavailable_error(
     snapshot: str,
     context: str,
     guardrail_blocked: bool = False,
+    reason: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build an actionable error for a failed MT5 collection snapshot."""
+    """Build an actionable error for a failed MT5 collection snapshot. ``reason`` is the text of an exception."""
     normalized_snapshot = str(snapshot or "positions").strip().lower()
     labels = {
         "positions": "open positions",
@@ -743,7 +744,7 @@ def snapshot_unavailable_error(
         "success": False,
         "error": (
             f"Unable to read the current {label} snapshot from MT5; "
-            f"cannot safely {context}."
+            f"cannot safely {context}.{f' {reason}' if reason else ''}"
         ),
         "error_code": f"{normalized_snapshot}_snapshot_unavailable",
         "snapshot": normalized_snapshot,

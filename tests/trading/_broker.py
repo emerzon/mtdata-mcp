@@ -215,7 +215,7 @@ class Broker(Terminal):
         self._number += 1
         return self._number
 
-    def _change(self, ticket: int, **changes: Any) -> None:
+    def _change(self, ticket: int, /, **changes: Any) -> None:
         self.positions = [row._replace(**changes) if row.ticket == ticket else row for row in self.positions]
 
     def _refusal(self, request: dict) -> int:

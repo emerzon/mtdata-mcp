@@ -12,12 +12,9 @@ from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.quote import positive_quote_value, quote_age_warning, tick_value
 from ...utils.utils import _utc_epoch_seconds
 from . import comments, prepare, time, validation
+from .book import BookUnavailable, find_open, read_open
 from .gateway import MT5TradingGateway, create_trading_gateway, trading_connection_error
-from .positions import (
-    _canonical_trade_history_order_type,
-    _resolve_open_position,
-    _resolve_pending_order,
-)
+from .positions import _canonical_trade_history_order_type
 from .safety import (
     _build_guardrail_block,
     _guardrail_snapshot,
@@ -266,7 +263,6 @@ def _position_no_change_result(
     *,
     resolved_ticket: Optional[int],
     requested_ticket: int,
-    ticket_resolution: Dict[str, Any],
     desired_sl: Optional[float],
     desired_tp: Optional[float],
     dry_run: bool,
@@ -279,7 +275,6 @@ def _position_no_change_result(
         "comment": "No changes",
         "position_ticket": resolved_ticket,
         "ticket_requested": requested_ticket,
-        "ticket_resolution": ticket_resolution,
         "applied_sl": desired_sl,
         "applied_tp": desired_tp,
         "no_change": True,
@@ -467,20 +462,12 @@ def _modify_position(  # noqa: C901
             ticket_id = validation._safe_int_ticket(ticket)
             if ticket_id is None:
                 return {"error": f"Invalid ticket {ticket!r}"}
-            position, resolved_ticket, ticket_resolution = _resolve_open_position(
-                mt5,
-                ticket_candidates=[ticket_id],
-                require_exact_ticket_match=True,
-                allow_alternate_ticket_match=True,
+            position = find_open(
+                mt5, "positions", ticket_id, purpose=f"change position {ticket_id}", by_identifier=True,
             )
-            if position is None or resolved_ticket is None:
-                out = validation.ticket_not_found_error(
-                    ticket,
-                    checked_scopes=["positions"],
-                )
-                if isinstance(ticket_resolution, dict):
-                    out["ticket_resolution"] = ticket_resolution
-                return out
+            if position is None:
+                return validation.ticket_not_found_error(ticket, checked_scopes=["positions"])
+            resolved_ticket = validation._safe_int_ticket(position.ticket)
 
             symbol_info = mt5.symbol_info(position.symbol)
             if symbol_info is None:
@@ -541,7 +528,6 @@ def _modify_position(  # noqa: C901
                     mt5,
                     resolved_ticket=resolved_ticket,
                     requested_ticket=ticket_id,
-                    ticket_resolution=ticket_resolution,
                     desired_sl=desired_sl,
                     desired_tp=desired_tp,
                     dry_run=dry_run,
@@ -570,7 +556,6 @@ def _modify_position(  # noqa: C901
                 candidate_stop_loss=desired_sl,
             )
             if guardrail_block is not None:
-                guardrail_block["ticket_resolution"] = ticket_resolution
                 return guardrail_block
 
             request = _build_position_modify_request(
@@ -592,7 +577,6 @@ def _modify_position(  # noqa: C901
                     "ticket": ticket_id,
                     "position_ticket": resolved_ticket,
                     "ticket_requested": ticket_id,
-                    "ticket_resolution": ticket_resolution,
                     "symbol": position.symbol,
                     "would_send_order": False,
                     "preview_ok": True,
@@ -672,7 +656,6 @@ def _modify_position(  # noqa: C901
                         "mt5_request_id": result.request_id,
                         "position_ticket": resolved_ticket,
                         "ticket_requested": ticket_id,
-                        "ticket_resolution": ticket_resolution,
                         "applied_sl": final_sl,
                         "applied_tp": final_tp,
                         "no_change": True,
@@ -690,7 +673,6 @@ def _modify_position(  # noqa: C901
                     "mt5_request_id": result.request_id,
                     "position_ticket": resolved_ticket,
                     "ticket_requested": ticket_id,
-                    "ticket_resolution": ticket_resolution,
                     "desired_sl": desired_sl,
                     "desired_tp": desired_tp,
                     "actual_sl": final_sl,
@@ -732,7 +714,6 @@ def _modify_position(  # noqa: C901
                 "mt5_request_id": result.request_id,
                 "position_ticket": resolved_ticket,
                 "ticket_requested": ticket_id,
-                "ticket_resolution": ticket_resolution,
                 "requested_sl": desired_sl,
                 "requested_tp": desired_tp,
             }
@@ -769,6 +750,8 @@ def _modify_position(  # noqa: C901
                 out["comment_fallback"] = comment_fallback
             return out
 
+        except BookUnavailable as exc:
+            return exc.answer
         except Exception as e:
             return _unexpected_operation_error(
                 "modifying position",
@@ -805,19 +788,10 @@ def _modify_pending_order(  # noqa: C901
             ticket_id = validation._safe_int_ticket(ticket)
             if ticket_id is None:
                 return {"error": f"Invalid ticket {ticket!r}"}
-            order, resolved_ticket, ticket_resolution = _resolve_pending_order(
-                mt5,
-                ticket_candidates=[ticket_id],
-                require_exact_ticket_match=True,
-            )
+            order = find_open(mt5, "orders", ticket_id, purpose=f"change pending order {ticket_id}")
             if order is None:
-                out = validation.ticket_not_found_error(
-                    ticket,
-                    checked_scopes=["pending_orders"],
-                )
-                if isinstance(ticket_resolution, dict):
-                    out["ticket_resolution"] = ticket_resolution
-                return out
+                return validation.ticket_not_found_error(ticket, checked_scopes=["pending_orders"])
+            resolved_ticket = ticket_id
             normalized_expiration, expiration_specified = time._normalize_pending_expiration(expiration)
             symbol_info = mt5.symbol_info(order.symbol)
             if symbol_info is None:
@@ -985,7 +959,6 @@ def _modify_pending_order(  # noqa: C901
                     if snapshot_error is not None:
                         snapshot_error["pending_order_ticket"] = resolved_ticket
                         snapshot_error["ticket_requested"] = ticket_id
-                        snapshot_error["ticket_resolution"] = ticket_resolution
                         return snapshot_error
                     guardrail_block = evaluate_trade_guardrails(
                         guardrail_config,
@@ -1025,7 +998,6 @@ def _modify_pending_order(  # noqa: C901
                 if guardrail_block is not None:
                     guardrail_block["pending_order_ticket"] = resolved_ticket
                     guardrail_block["ticket_requested"] = ticket_id
-                    guardrail_block["ticket_resolution"] = ticket_resolution
                     return guardrail_block
 
             request = {
@@ -1070,7 +1042,6 @@ def _modify_pending_order(  # noqa: C901
                     "ticket": ticket_id,
                     "pending_order_ticket": resolved_ticket,
                     "ticket_requested": ticket_id,
-                    "ticket_resolution": ticket_resolution,
                     "symbol": order.symbol,
                     "would_send_order": False,
                     "preview_scope_summary": (
@@ -1187,7 +1158,6 @@ def _modify_pending_order(  # noqa: C901
                         "retcode_name": mt5.retcode_name(result_retcode),
                         "pending_order_ticket": resolved_ticket,
                         "ticket_requested": ticket_id,
-                        "ticket_resolution": ticket_resolution,
                         "requested": pending_requested,
                         "actual": pending_readback,
                         "adjustment": pending_adjustments,
@@ -1202,7 +1172,6 @@ def _modify_pending_order(  # noqa: C901
                     "mt5_request_id": getattr(result, "request_id", None),
                     "pending_order_ticket": resolved_ticket,
                     "ticket_requested": ticket_id,
-                    "ticket_resolution": ticket_resolution,
                 }
                 if pending_readback is None:
                     out.update(
@@ -1249,7 +1218,6 @@ def _modify_pending_order(  # noqa: C901
                 "mt5_request_id": result.request_id,
                 "pending_order_ticket": resolved_ticket,
                 "ticket_requested": ticket_id,
-                "ticket_resolution": ticket_resolution,
             }
             if pending_readback is None:
                 out.update(
@@ -1289,6 +1257,8 @@ def _modify_pending_order(  # noqa: C901
                 "error_code": e.error_code,
                 "expiration_context": dict(e.context),
             }
+        except BookUnavailable as exc:
+            return exc.answer
         except Exception as e:
             return _unexpected_operation_error(
                 "modifying pending order",
@@ -1795,36 +1765,13 @@ def _close_positions(  # noqa: C901
                 return symbol_error
 
             # 1. Fetch positions based on criteria
-            requested_ticket = None
-            resolved_ticket = None
-            ticket_resolution = None
             if ticket is not None:
                 t_int = validation._safe_int_ticket(ticket)
                 if t_int is None:
                     return {"error": f"Invalid ticket {ticket!r}"}
-                requested_ticket = t_int
-                position, resolved_ticket, ticket_resolution = _resolve_open_position(
-                    mt5,
-                    ticket_candidates=[t_int],
-                    require_exact_ticket_match=True,
-                )
+                position = find_open(mt5, "positions", t_int, purpose=f"close position {ticket}")
                 if position is None:
-                    if (
-                        isinstance(ticket_resolution, dict)
-                        and ticket_resolution.get("snapshot_unavailable")
-                    ):
-                        return validation.snapshot_unavailable_error(
-                            mt5,
-                            snapshot="positions",
-                            context=f"close position {ticket}",
-                        )
-                    out = validation.ticket_not_found_error(
-                        ticket,
-                        checked_scopes=["positions"],
-                    )
-                    if isinstance(ticket_resolution, dict):
-                        out["ticket_resolution"] = ticket_resolution
-                    return out
+                    return validation.ticket_not_found_error(ticket, checked_scopes=["positions"])
                 if (
                     symbol is not None
                     and str(getattr(position, "symbol", "") or "").upper()
@@ -1856,21 +1803,9 @@ def _close_positions(  # noqa: C901
                     }
                 positions = [position]
             elif symbol is not None:
-                positions = mt5.positions_get(symbol=symbol)
-                if positions is None:
-                    return validation.snapshot_unavailable_error(
-                        mt5,
-                        snapshot="positions",
-                        context=f"close positions for {symbol}",
-                    )
+                positions = read_open(mt5, "positions", purpose=f"close positions for {symbol}", symbol=symbol)
                 if len(positions) == 0:
-                    all_positions = mt5.positions_get()
-                    if all_positions is None:
-                        return validation.snapshot_unavailable_error(
-                            mt5,
-                            snapshot="positions",
-                            context=f"close positions for {symbol}",
-                        )
+                    all_positions = read_open(mt5, "positions", purpose=f"close positions for {symbol}")
                     wanted = str(symbol).upper()
                     positions = [
                         position
@@ -1880,13 +1815,7 @@ def _close_positions(  # noqa: C901
                 if len(positions) == 0:
                     return {"message": f"No open positions for {symbol}"}
             else:
-                positions = mt5.positions_get()
-                if positions is None:
-                    return validation.snapshot_unavailable_error(
-                        mt5,
-                        snapshot="positions",
-                        context="close positions",
-                    )
+                positions = read_open(mt5, "positions", purpose="close positions")
                 if len(positions) == 0:
                     return {"message": "No open positions"}
 
@@ -2069,12 +1998,6 @@ def _close_positions(  # noqa: C901
                     fill_modes=fill_modes,
                     symbol_info=symbol_info,
                 )
-                if requested_ticket is not None and isinstance(close_result, dict):
-                    close_result.setdefault("ticket_requested", requested_ticket)
-                    if resolved_ticket is not None:
-                        close_result.setdefault("ticket_resolved", resolved_ticket)
-                    if isinstance(ticket_resolution, dict):
-                        close_result.setdefault("ticket_resolution", ticket_resolution)
                 results.append(close_result)
 
             # If only one position was targeted by ticket, return single result
@@ -2108,6 +2031,8 @@ def _close_positions(  # noqa: C901
                 bulk_result["filters_applied"] = filters_applied
             return bulk_result
 
+        except BookUnavailable as exc:
+            return exc.answer
         except Exception as e:
             error_result: Dict[str, Any] = {"error": str(e)}
             current_ticket = validation._safe_int_ticket(getattr(position, "ticket", None))
@@ -2186,16 +2111,18 @@ def _resolve_close_dry_run_target(  # noqa: C901
     if side_error is not None:
         return {"error": side_error}
 
+    def in_symbol(row: Any) -> Any:
+        return row if row is None or symbol is None or str(row.symbol).upper() == symbol.upper() else None
+
     position = None
-    resolved_ticket = None
-    position_resolution = None
-    if target_value == "positions":
-        position, resolved_ticket, position_resolution = _resolve_open_position(
-            mt5,
-            ticket_candidates=[requested_ticket],
-            symbol=symbol,
-            require_exact_ticket_match=True,
-        )
+    purpose = f"preview the close of {ticket}"
+    try:
+        if target_value == "positions":
+            position = in_symbol(find_open(mt5, "positions", requested_ticket, purpose=purpose))
+        else:
+            pending_order = in_symbol(find_open(mt5, "orders", requested_ticket, purpose=purpose))
+    except BookUnavailable as exc:
+        return exc.answer
     if position is not None:
         if (
             magic_filter is not None
@@ -2254,25 +2181,14 @@ def _resolve_close_dry_run_target(  # noqa: C901
         preview.update({
             "target_scope": "positions",
             "target_kind": "open_position",
-            "resolved_ticket": resolved_ticket,
+            "resolved_ticket": requested_ticket,
             "target_symbol": getattr(position, "symbol", None),
             "target_volume": position_volume,
-            "ticket_resolution": position_resolution,
         })
         if volume is not None:
             preview["requested_close_volume"] = float(requested_volume)
             preview["would_send_orders"] = 1
         return preview
-
-    if (
-        isinstance(position_resolution, dict)
-        and position_resolution.get("snapshot_unavailable")
-    ):
-        return validation.snapshot_unavailable_error(
-            mt5,
-            snapshot="positions",
-            context=f"preview close target {ticket}",
-        )
 
     if volume is not None:
         return validation.ticket_not_found_error(
@@ -2287,12 +2203,6 @@ def _resolve_close_dry_run_target(  # noqa: C901
             checked_scopes=["positions"],
         )
 
-    pending_order, resolved_ticket, pending_resolution = _resolve_pending_order(
-        mt5,
-        ticket_candidates=[requested_ticket],
-        symbol=symbol,
-        require_exact_ticket_match=True,
-    )
     if pending_order is not None:
         if (
             magic_filter is not None
@@ -2311,21 +2221,10 @@ def _resolve_close_dry_run_target(  # noqa: C901
             "success": True,
             "target_scope": "pending_orders",
             "target_kind": "pending_order",
-            "resolved_ticket": resolved_ticket,
+            "resolved_ticket": requested_ticket,
             "target_symbol": getattr(pending_order, "symbol", None),
             "target_volume": getattr(pending_order, "volume_current", None),
-            "ticket_resolution": pending_resolution,
         }
-
-    if (
-        isinstance(pending_resolution, dict)
-        and pending_resolution.get("snapshot_unavailable")
-    ):
-        return validation.snapshot_unavailable_error(
-            mt5,
-            snapshot="orders",
-            context=f"preview pending cancellation {ticket}",
-        )
 
     return validation.ticket_not_found_error(
         requested_ticket,
@@ -2370,29 +2269,9 @@ def _cancel_pending(  # noqa: C901
                 t_int = validation._safe_int_ticket(ticket)
                 if t_int is None:
                     return {"error": f"Invalid ticket {ticket!r}"}
-                requested_ticket = t_int
-                order, resolved_ticket, ticket_resolution = _resolve_pending_order(
-                    mt5,
-                    ticket_candidates=[t_int],
-                    require_exact_ticket_match=True,
-                )
+                order = find_open(mt5, "orders", t_int, purpose=f"cancel pending order {ticket}")
                 if order is None:
-                    if (
-                        isinstance(ticket_resolution, dict)
-                        and ticket_resolution.get("snapshot_unavailable")
-                    ):
-                        return validation.snapshot_unavailable_error(
-                            mt5,
-                            snapshot="orders",
-                            context=f"cancel pending order {ticket}",
-                        )
-                    out = validation.ticket_not_found_error(
-                        ticket,
-                        checked_scopes=["pending_orders"],
-                    )
-                    if isinstance(ticket_resolution, dict):
-                        out["ticket_resolution"] = ticket_resolution
-                    return out
+                    return validation.ticket_not_found_error(ticket, checked_scopes=["pending_orders"])
                 if (
                     symbol is not None
                     and str(getattr(order, "symbol", "") or "").upper()
@@ -2416,13 +2295,7 @@ def _cancel_pending(  # noqa: C901
                     }
                 orders = [order]
             elif symbol is not None:
-                orders = mt5.orders_get(symbol=symbol)
-                if orders is None:
-                    return validation.snapshot_unavailable_error(
-                        mt5,
-                        snapshot="orders",
-                        context=f"cancel pending orders for {symbol}",
-                    )
+                orders = read_open(mt5, "orders", purpose=f"cancel pending orders for {symbol}", symbol=symbol)
                 orders = [
                     row for row in orders
                     if str(getattr(row, "symbol", "")).upper() == symbol.upper()
@@ -2437,13 +2310,7 @@ def _cancel_pending(  # noqa: C901
                         )
                     return {"message": f"No pending orders for {symbol}"}
             else:
-                orders = mt5.orders_get()
-                if orders is None:
-                    return validation.snapshot_unavailable_error(
-                        mt5,
-                        snapshot="orders",
-                        context="cancel pending orders",
-                    )
+                orders = read_open(mt5, "orders", purpose="cancel pending orders")
                 if len(orders) == 0:
                     if dry_run:
                         return _cancel_pending_dry_run_preview(
@@ -2532,12 +2399,6 @@ def _cancel_pending(  # noqa: C901
                         )
                     if isinstance(comment_fallback, dict):
                         result_entry["comment_fallback"] = comment_fallback
-                    if ticket is not None:
-                        result_entry.setdefault("ticket_requested", requested_ticket)
-                        if resolved_ticket is not None:
-                            result_entry.setdefault("ticket_resolved", resolved_ticket)
-                        if isinstance(ticket_resolution, dict):
-                            result_entry.setdefault("ticket_resolution", ticket_resolution)
                     results.append(result_entry)
 
             # If only one order was targeted by ticket, return single result
@@ -2559,6 +2420,8 @@ def _cancel_pending(  # noqa: C901
                 )
             return bulk_result
 
+        except BookUnavailable as exc:
+            return exc.answer
         except Exception as e:
             return {"error": str(e)}
 
