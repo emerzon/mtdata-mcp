@@ -92,9 +92,11 @@ mtdata-cli report_generate EURUSD --template basic --max-runtime 10 --progress t
 mtdata-cli report_generate EURUSD --template basic --methods theta,arima --denoise kalman --json
 ```
 
-For an after-hours review, explicitly allow completed context from the latest
-closed session. The result keeps the candle timestamp, age, stale status, and
-warning so it cannot be mistaken for a live mark:
+A report on a closed market uses the last session. It keeps the timestamp and
+the age of the last candle and a warning, so nobody can mistake it for a live
+price. If MT5 has not loaded the latest candles, or has lost its broker, the
+report has no candles. Try again in a few seconds, or use the ones that are
+there:
 
 ```bash
 mtdata-cli report_generate AAPL.NAS --template minimal --allow-stale true

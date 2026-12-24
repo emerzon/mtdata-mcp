@@ -193,10 +193,10 @@ Fetch OHLCV candles for a symbol.
   - `ohlcv` (string): Column selector (default "ohlc").
   - `include_spread` (bool): Append the historical candle `spread` field without changing the default row shape.
   - `include_incomplete` (bool): Include the latest forming candle.
-  - `allow_stale` (bool): Return fetched history even when freshness validation
-    fails (default `false`). This is an explicit research override; it does not
-    make stale data suitable for live decisions. A forming bar is still included
-    only when `include_incomplete=true`.
+  - `allow_stale` (bool): Return the newest bars that MT5 has, even if quotes show
+    that later bars are missing or the terminal has lost its broker (default
+    `false`: such a request is refused with `data_fetch_candles_stale_data`).
+    Old bars do not suit live decisions.
   - `timestamp_format` (`epoch` | `iso` | `iso_utc`): Requested timestamp encoding for
     returned rows. Default `iso_utc` (UTC `Z` strings). `iso` renders rows in
     `CLIENT_TZ`.

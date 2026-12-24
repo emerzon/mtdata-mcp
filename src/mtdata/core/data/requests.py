@@ -484,10 +484,10 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
     allow_stale: bool = Field(
         False,
         description=(
-            "Allow unrecognized stale closed bars for unbounded latest-N queries. "
-            "Recognized weekend/session closures still return the last session bar "
-            "and set freshness_policy_relaxed. Bounded start/end ranges are historical "
-            "and do not run the live-feed freshness check."
+            "Return the newest bars that MT5 has, even if quotes show that later "
+            "bars are missing or the terminal has lost its broker. By default such "
+            "a request without start and end is refused. Bars from before a closed "
+            "or paused market are always returned."
         ),
     )
     explain_indicators: bool = Field(

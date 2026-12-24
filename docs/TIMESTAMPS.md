@@ -182,10 +182,19 @@ discontinuity in `session_gaps` and `gap_after_last_bar`. In that case,
 remain true because it describes the dominant interval, while
 `spacing_complete=false` describes the missing session interval.
 
-Latest-N freshness is anchored to the completed bar expected on the current
-broker/timeframe grid, not to the last bar returned by the feed. A missing
-completed bar is therefore stale unless a scheduled closure explains the gap.
-[MARKET.md](MARKET.md) lists the trading hours that mtdata knows.
+If you ask for the newest bars, mtdata compares the last complete one with the
+one that should be there by now:
+
+- The trading hours explain the difference, for example after a weekend: the
+  bars are fine. [MARKET.md](MARKET.md) lists the hours that mtdata knows.
+- They do not, but no quote is newer than the bars: MT5 builds bars from
+  quotes, so none is missing. You get the bars with `data_stale`, their age,
+  and the reason. This happens on holidays and in pauses that mtdata does not
+  know.
+- Quotes are newer than the last bar by more than a few bars, or the terminal
+  has lost its broker: bars are missing. mtdata waits up to a second for MT5 to
+  load them and then refuses with `data_fetch_candles_stale_data`. Try again in
+  a few seconds, or pass `--allow-stale true` to get the bars that are there.
 
 For completed-bar analytics, `data_as_of` is the latest completed-bar close.
 MT5 row timestamps stay bar-open and are exposed as `last_bar_open` (forecast

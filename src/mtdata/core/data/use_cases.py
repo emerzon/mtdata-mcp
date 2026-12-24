@@ -47,7 +47,6 @@ from ...utils.quote import (
     tick_epoch,
 )
 from ...utils.symbol import (
-    find_live_extended_session_symbols,
     symbol_suggestions_from_gateway,
 )
 from ...utils.time import bar_close_epoch, format_datetime_utc
@@ -724,16 +723,8 @@ def _attach_latest_candle_quote_freshness(
     )
     if freshness_label:
         payload["freshness"] = freshness_label
-    if payload.get("history_policy_ok") is False:
-        payload["stale_warning"] = (
-            "The latest quote is stale, so the last candle must not be treated as a "
-            "live mark. Completed-bar history is also outside the freshness policy window."
-        )
-    else:
-        payload["stale_warning"] = (
-            "The latest quote is stale, so the last candle must not be treated as a "
-            "live mark even though completed-bar history is within policy."
-        )
+    quote_warning = f"The last quote is {_format_age_seconds(quote_age)} old, so the last candle is not the present price."
+    payload["stale_warning"] = " ".join(filter(None, [quote_warning, payload.get("stale_warning")]))
 
 
 def _normalize_candle_query_error(  # noqa: C901
@@ -836,10 +827,7 @@ def _normalize_candle_query_error(  # noqa: C901
         )
     elif "data appears stale" in normalized:
         error_code = "data_fetch_candles_stale_data"
-        remediation = (
-            "Confirm the market session and broker feed, or set allow_stale=true "
-            "when historical data is intentionally acceptable."
-        )
+        remediation = "Try again in a few seconds, or set allow_stale=true if old bars will do."
     elif (
         "data_shape_invalid" in normalized
         or ("keyerror" in normalized and "'time'" in normalized)
@@ -885,20 +873,6 @@ def _normalize_candle_query_error(  # noqa: C901
             gateway,
             request.symbol,
         )
-    elif error_code == "data_fetch_candles_stale_data":
-        related_live_symbols = find_live_extended_session_symbols(
-            gateway,
-            request.symbol,
-        )
-        if related_live_symbols:
-            details["related_live_symbols"] = related_live_symbols
-            live_symbol = related_live_symbols[0]["symbol"]
-            remediation = (
-                f"A live extended-session contract is available: call market_ticker "
-                f"for {live_symbol}, then use that exact symbol for current data. "
-                "Set allow_stale=true only when the regular-session history is "
-                "intentionally acceptable."
-            )
     if request.start is not None:
         details["start"] = str(request.start)
     if request.end is not None:
@@ -1623,6 +1597,7 @@ def _compact_candles_payload(
         "timestamp_skew_tolerance_seconds",
         "timestamp_skew_basis",
         "timestamp_warning",
+        "stale_warning",
         "note",
         "query_end_gap_seconds",
         "query_end_gap",
@@ -1964,6 +1939,7 @@ def _attach_candle_machine_freshness(payload: Dict[str, Any]) -> None:
         "timestamp_warning",
         "query_end_gap_seconds",
         "query_end_gap",
+        "stale_warning",
     ):
         if key in public_diagnostics:
             payload.setdefault(key, public_diagnostics[key])
@@ -2278,10 +2254,9 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
                     )
                 if freshness_label:
                     public["freshness"] = freshness_label
-                if stale:
-                    public["stale_warning"] = (
-                        "Latest completed candle is outside the freshness policy window; "
-                        "market may be closed or broker data may be stale."
+                if stale and not relaxed_policy:
+                    public["stale_warning"] = freshness.get("stale_reason") or (
+                        "The latest complete candle is older than it should be in an open market."
                     )
     mt5_time_alignment = diagnostics.get("mt5_time_alignment")
     if isinstance(mt5_time_alignment, dict):

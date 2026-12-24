@@ -18,8 +18,6 @@ from ...bootstrap.settings import mt5_config
 from ...shared.constants import (
     CALENDAR_TIMEFRAMES,
     DEFAULT_ROW_LIMIT,
-    FETCH_RETRY_ATTEMPTS,
-    FETCH_RETRY_DELAY,
     HISTORY_SYNC_POLL,
     HISTORY_SYNC_TIMEOUT,
     MAX_HISTORY_BARS,
@@ -30,7 +28,6 @@ from ...shared.constants import (
     TIMEFRAME_SECONDS,
 )
 from ...shared.schema import DenoiseSpec, IndicatorSpec, SimplifySpec, TimeframeLiteral
-from ...shared.symbols import is_probably_crypto_symbol
 from ...shared.validators import invalid_timeframe_error
 from ...utils.bar_completion import (
     _drop_incomplete_tail,
@@ -61,6 +58,8 @@ from ...utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 from ...utils.denoise.filters.moving_average import ema_alpha
 from ...utils.denoise.parameters import require_filter_inputs
 from ...utils.freshness import (
+    QUOTE_LIVE_SECONDS,
+    QUOTE_STALE_SECONDS,
     closed_session_context,
     freshness_hole_explained_by_session,
     round_age_seconds,
@@ -88,6 +87,7 @@ from ...utils.mt5 import (
     _mt5_copy_rates_range,
     _rates_to_df,
     _symbol_info_from_source,
+    broker_connection_warning,
     broker_now,
     broker_now_epoch,
     describe_mt5_time_normalization,
@@ -523,135 +523,35 @@ def _attach_candle_timestamp_skew(
         )
 
 
-def _latest_candle_freshness_cutoff(
-    *,
-    reference_epoch: float,
-    timeframe: TimeframeLiteral,
-    seconds_per_bar: int,
-) -> float:
-    """Return the close expected for the latest completed broker-grid bar."""
-    del seconds_per_bar
-    return timeframe_bar_open_epoch(float(reference_epoch), timeframe)
-
-
-def _relax_live_completed_bar_freshness(
-    *,
-    symbol: str,
-    rates: Any,
-    timeframe: TimeframeLiteral,
-    expected_end_ts: float,
-    start_datetime: Optional[str],
-    end_datetime: Optional[str],
-    freshness_meta: Dict[str, Any],
-    symbol_info: Any = None,
-) -> bool:
-    if start_datetime or end_datetime:
-        return False
-    if _is_last_bar_forming(
-        rates,
-        timeframe,
-        current_time_epoch=float(expected_end_ts),
-    ):
-        return False
-    if freshness_meta.get("timestamp_in_future") is True:
-        return False
-    closed_session = closed_session_context(
-        symbol,
-        now_epoch=expected_end_ts,
-        item="bar",
-        data_age_seconds=freshness_meta.get("data_freshness_seconds"),
-        symbol_info=symbol_info,
-    )
-    if not closed_session or not bool(
-        closed_session.get("freshness_policy_relaxed")
-    ):
-        return False
+def _note_closed_market(freshness_meta: Dict[str, Any], closure: Dict[str, Any]) -> None:
     freshness_meta["freshness_policy_relaxed"] = True
-    freshness_meta["market_session_status"] = closed_session.get(
-        "market_status"
-    )
-    freshness_meta["market_session_reason"] = closed_session.get(
-        "market_status_reason"
-    )
-    freshness_meta["market_session_source"] = closed_session.get(
-        "market_status_source"
-    )
-    freshness_meta["freshness_note"] = closed_session.get("note")
     for source_key, target_key in (
+        ("market_status", "market_session_status"),
+        ("market_status_reason", "market_session_reason"),
+        ("market_status_source", "market_session_source"),
+        ("note", "freshness_note"),
         ("market_venue", "market_venue"),
         ("session_calendar", "session_calendar"),
         ("holiday", "market_session_holiday"),
         ("assumed_closure_start", "assumed_closure_start"),
         ("assumed_closure_end", "assumed_closure_end"),
     ):
-        if closed_session.get(source_key) is not None:
-            freshness_meta[target_key] = closed_session[source_key]
-    return True
+        if closure.get(source_key) is not None:
+            freshness_meta[target_key] = closure[source_key]
 
 
-def _session_break_explains_latest_n_freshness(
-    *,
-    symbol: str,
-    timeframe: TimeframeLiteral,
-    last_completed_epoch: Optional[float],
-    last_completed_open: Optional[float],
-    freshness_cutoff: Optional[float],
-    next_bar_open_epoch: Optional[float],
-    start_datetime: Optional[str],
-    end_datetime: Optional[str],
-    freshness_meta: Dict[str, Any],
-    symbol_info: Any = None,
-) -> bool:
-    """True when an unbounded latest-N hole is a weekend/session break, not a feed gap."""
-    if start_datetime or end_datetime:
-        return False
-    if (
-        is_probably_crypto_symbol(symbol)
-        or freshness_meta.get("timestamp_in_future") is True
-    ):
-        return False
-    if last_completed_epoch is None or freshness_cutoff is None:
-        return False
-    try:
-        last_epoch = float(last_completed_epoch)
-        cutoff_epoch = float(freshness_cutoff)
-    except (TypeError, ValueError):
-        return False
-    if last_epoch >= cutoff_epoch:
-        return False
-    bar_seconds = float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0)
-    if bar_seconds <= 0:
-        return False
-    if not freshness_hole_explained_by_session(
-        symbol,
-        last_completed_epoch=last_epoch,
-        cutoff_epoch=cutoff_epoch,
-        bar_seconds=bar_seconds,
-        symbol_info=symbol_info,
-    ):
-        return False
-    previous_open = (
-        float(last_completed_open)
-        if last_completed_open is not None
-        else last_epoch
+def _many_bars_are_missing(newer_quote: Optional[float], last_open: float, timeframe: str) -> bool:
+    """A few missing bars are normal for a symbol that is quoted but rarely changes, a missing day is not."""
+    seconds = TIMEFRAME_SECONDS[timeframe]
+    tolerated = SANITY_BARS_TOLERANCE if seconds < 86_400 else 1
+    return newer_quote is not None and newer_quote - last_open > (tolerated + 1) * seconds
+
+
+def _late_bars_text(symbol: str, timeframe: str, newer_quote: float, last_open: float) -> str:
+    return (
+        f"MT5 has quotes for {symbol} up to {format_epoch_utc(newer_quote)}, but its latest {timeframe} bar opened "
+        f"at {format_epoch_utc(last_open)}. Recent bars may still be loading. Try again in a few seconds."
     )
-    next_open = (
-        float(next_bar_open_epoch)
-        if next_bar_open_epoch is not None
-        else cutoff_epoch
-    )
-    gap = _describe_session_gap(
-        previous_open,
-        next_open,
-        expected_bar_seconds=bar_seconds,
-        use_client_tz=False,
-    )
-    if gap is None:
-        return False
-    freshness_meta["session_gap_explains_freshness"] = True
-    if gap.get("context"):
-        freshness_meta["session_gap_context"] = gap.get("context")
-    return True
 
 
 def _quote_after_last_bar(
@@ -1011,31 +911,82 @@ def _fetch_rates_with_warmup(  # noqa: C901
     )
     freshness_reference_ts = wall_clock_ts if live_range else expected_end_ts
 
-    def _fetch_synchronized() -> Any:
-        deadline = time.monotonic() + HISTORY_SYNC_TIMEOUT
-        while True:
-            rows = _fetch()
-            newer_quote = None
-            # The first N bars after a start date are complete without the newest ones.
-            wants_newest = not page_filled and (live_range or not range_query)
-            if retry and wants_newest and rows is not None and len(rows) > 0:
-                newer_quote = _quote_after_last_bar(
-                    symbol, timeframe, rows[-1]["time"], symbol_info=symbol_info, gateway=gateway,
-                )
-            if diagnostics is not None:
-                diagnostics["newer_quote_epoch"] = newer_quote
-            if newer_quote is None or time.monotonic() >= deadline:
-                return rows
-            time.sleep(HISTORY_SYNC_POLL)
+    def _describe_newest_bar(rates: Any, newer_quote: Optional[float]) -> Dict[str, Any]:
+        """Rate the age of the newest complete bar. ``stale_reason`` is set if it is older than trading hours explain."""
+        last_open = float(rates[-1]["time"])
+        if range_query:
+            cutoff = freshness_reference_ts - seconds_per_bar * (SANITY_BARS_TOLERANCE + int(not include_incomplete))
+        else:
+            # The newest bar that can be complete ended here.
+            cutoff = timeframe_bar_open_epoch(freshness_reference_ts, timeframe)
+        forming = _is_last_bar_forming(rates, timeframe, current_time_epoch=wall_clock_ts)
+        complete_open = complete_at = None
+        if forming and include_incomplete:
+            complete_open = complete_at = last_open  # The forming bar itself shows that quotes arrive.
+        elif not forming or len(rates) >= 2:
+            complete_open = float(rates[-2 if forming else -1]["time"])
+            complete_at = bar_close_epoch(complete_open, timeframe)
+        meta = _build_candle_freshness_diagnostics(
+            last_bar_epoch=complete_at,
+            expected_end_epoch=expected_end_ts,
+            freshness_cutoff_epoch=cutoff,
+            data_freshness_reference_epoch=freshness_reference_ts,
+            timestamp_reference_epoch=wall_clock_ts,
+        )
+        meta["last_bar_open_epoch"] = complete_open
+        _attach_candle_timestamp_skew(
+            meta, observed_epoch=last_open, reference_epoch=wall_clock_ts, basis="latest_bar_open",
+        )
+        if live_range:
+            if complete_at is not None:
+                meta["query_end_gap_seconds"] = round(max(0.0, expected_end_ts - complete_at), 3)
+            meta["query_end_gap_anchor"] = FRESHNESS_ANCHOR_QUERY_EXPECTED_END
+            meta["query_end_gap_metric"] = FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
+        if range_query and not live_range:
+            meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_QUERY_EXPECTED_END
+            meta["data_freshness_metric"] = FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
+        else:
+            meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_WALL_CLOCK
+            meta["data_freshness_metric"] = FRESHNESS_METRIC_LAST_COMPLETED_BAR_AGE
+        if not sanity_check or range_query or meta["last_bar_within_policy_window"]:
+            return meta
+        closure = closed_session_context(
+            symbol,
+            now_epoch=expected_end_ts,
+            item="bar",
+            data_age_seconds=meta["data_freshness_seconds"],
+            symbol_info=symbol_info,
+        )
+        # A quote or bar from inside a closure shows that the calendar does not fit this symbol.
+        calendar_is_wrong = closure is not None and (
+            newer_quote is not None and expected_end_ts - newer_quote <= QUOTE_LIVE_SECONDS
+            or last_open > datetime.fromisoformat(closure["assumed_closure_start"]).timestamp() + QUOTE_STALE_SECONDS
+        )
+        if not calendar_is_wrong and meta.get("timestamp_in_future") is not True:
+            if closure is not None and not forming and closure.get("freshness_policy_relaxed"):
+                _note_closed_market(meta, closure)
+                return meta
+            if complete_at is not None and freshness_hole_explained_by_session(
+                symbol, last_completed_epoch=complete_at, cutoff_epoch=cutoff, bar_seconds=seconds_per_bar,
+                symbol_info=symbol_info,
+            ):
+                meta["last_bar_within_policy_window"] = True
+                return meta
+        meta["stale_reason"] = (
+            f"There is no bar between {format_epoch_utc(complete_at)} and {format_epoch_utc(last_open)}. "
+            "The market was probably closed or paused then."
+            if forming and complete_at is not None
+            else "Nothing newer than the last bar has arrived. The market is probably closed or paused."
+        )
+        return meta
 
-    attempts = FETCH_RETRY_ATTEMPTS if retry else 1
-    rates = None
-    stale_last_t: Optional[float] = None
-    stale_forming_t: Optional[float] = None
-    freshness_cutoff: Optional[float] = None
-    for idx in range(attempts):
+    # The terminal answers from its own files first and then downloads what is missing, so look again for a moment.
+    deadline = time.monotonic() + (HISTORY_SYNC_TIMEOUT if retry else 0.0)
+    freshness: Dict[str, Any] = {}
+    newer_quote = None
+    while True:
         try:
-            rates = _fetch_synchronized()
+            rates = _fetch()
         except _RateDataShapeError as exc:
             return None, exc.payload
         except OSError as exc:
@@ -1043,164 +994,38 @@ def _fetch_rates_with_warmup(  # noqa: C901
                 return None, _MT5_INVALID_DATE_RANGE_ERROR
             raise
         if rates is None:
-            break
+            return None, None
         if len(rates) > 0:
-            last_t = rates[-1]["time"]
-            freshness_policy_bars = (
-                SANITY_BARS_TOLERANCE + int(not include_incomplete) if range_query else 1
-            )
-            if range_query:
-                freshness_cutoff = (
-                    freshness_reference_ts
-                    - seconds_per_bar * freshness_policy_bars
+            # The first N bars after a start date are complete without the newest ones.
+            if not page_filled and (live_range or not range_query):
+                newer_quote = _quote_after_last_bar(
+                    symbol, timeframe, rates[-1]["time"], symbol_info=symbol_info, gateway=gateway,
                 )
-            else:
-                freshness_cutoff = _latest_candle_freshness_cutoff(
-                    reference_epoch=freshness_reference_ts,
-                    timeframe=timeframe,
-                    seconds_per_bar=seconds_per_bar,
-                )
-            tail_is_forming = _is_last_bar_forming(
-                rates, timeframe, current_time_epoch=wall_clock_ts
-            )
-            if tail_is_forming and include_incomplete:
-                # The forming bar itself proves the feed reached its open
-                # time; completed-bar freshness is attached after it is
-                # excluded, while live output gets last-tick freshness.
-                last_completed_epoch = float(last_t)
-                last_completed_open = float(last_t)
-            elif tail_is_forming and len(rates) >= 2:
-                last_completed_epoch = bar_close_epoch(
-                    rates[-2]["time"], timeframe
-                )
-                last_completed_open = float(rates[-2]["time"])
-            elif tail_is_forming:
-                last_completed_epoch = None
-                last_completed_open = None
-            else:
-                last_completed_epoch = bar_close_epoch(last_t, timeframe)
-                last_completed_open = float(last_t)
-            freshness_meta = _build_candle_freshness_diagnostics(
-                last_bar_epoch=last_completed_epoch,
-                expected_end_epoch=expected_end_ts,
-                freshness_cutoff_epoch=freshness_cutoff,
-                data_freshness_reference_epoch=freshness_reference_ts,
-                timestamp_reference_epoch=wall_clock_ts,
-            )
-            freshness_meta["last_bar_open_epoch"] = last_completed_open
-            _attach_candle_timestamp_skew(
-                freshness_meta,
-                observed_epoch=last_t,
-                reference_epoch=wall_clock_ts,
-                basis="latest_bar_open",
-            )
-            if live_range:
-                if last_completed_epoch is not None:
-                    freshness_meta["query_end_gap_seconds"] = round(
-                        max(0.0, expected_end_ts - last_completed_epoch),
-                        3,
-                    )
-                freshness_meta["query_end_gap_anchor"] = (
-                    FRESHNESS_ANCHOR_QUERY_EXPECTED_END
-                )
-                freshness_meta["query_end_gap_metric"] = (
-                    FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
-                )
-            if live_range:
-                freshness_meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_WALL_CLOCK
-                freshness_meta["data_freshness_metric"] = (
-                    FRESHNESS_METRIC_LAST_COMPLETED_BAR_AGE
-                )
-            elif range_query:
-                freshness_meta["data_freshness_anchor"] = (
-                    FRESHNESS_ANCHOR_QUERY_EXPECTED_END
-                )
-                freshness_meta["data_freshness_metric"] = (
-                    FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
-                )
-            else:
-                freshness_meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_WALL_CLOCK
-                freshness_meta["data_freshness_metric"] = (
-                    FRESHNESS_METRIC_LAST_COMPLETED_BAR_AGE
-                )
+            freshness = _describe_newest_bar(rates, newer_quote)
             if diagnostics is not None:
-                diagnostics["freshness"] = freshness_meta
-            if not sanity_check:
-                break
-            if bool(freshness_meta.get("last_bar_within_policy_window")):
-                stale_last_t = None
-                stale_forming_t = None
-                break
-            if _relax_live_completed_bar_freshness(
-                symbol=symbol,
-                rates=rates,
-                timeframe=timeframe,
-                expected_end_ts=expected_end_ts,
-                start_datetime=start_datetime,
-                end_datetime=end_datetime,
-                freshness_meta=freshness_meta,
-                symbol_info=symbol_info,
-            ):
-                stale_last_t = None
-                stale_forming_t = None
-                break
-            if _session_break_explains_latest_n_freshness(
-                symbol=symbol,
-                timeframe=timeframe,
-                last_completed_epoch=last_completed_epoch,
-                last_completed_open=last_completed_open,
-                freshness_cutoff=freshness_cutoff,
-                next_bar_open_epoch=float(last_t) if tail_is_forming else None,
-                start_datetime=start_datetime,
-                end_datetime=end_datetime,
-                freshness_meta=freshness_meta,
-                symbol_info=symbol_info,
-            ):
-                stale_last_t = None
-                stale_forming_t = None
-                break
-            stale_last_t = (
-                last_completed_open
-                if last_completed_open is not None
-                else float(last_t)
-            )
-            stale_forming_t = float(last_t) if tail_is_forming else None
-        if retry and idx < (attempts - 1):
-            time.sleep(FETCH_RETRY_DELAY)
-    if (
-        sanity_check
-        and stale_last_t is not None
-        and freshness_cutoff is not None
-        and rates is not None
-        and len(rates) > 0
-    ):
-        message = (
-            f"Data appears stale for {symbol} {timeframe}: latest completed bar is "
-            f"from {_format_time_minimal(stale_last_t)}. Market may be closed; "
-            "set allow_stale=true to retrieve the latest "
-            "available completed historical bars."
+                diagnostics.update(freshness=freshness, newer_quote_epoch=newer_quote)
+            if newer_quote is None and "stale_reason" not in freshness:
+                return rates, None
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(HISTORY_SYNC_POLL)
+
+    if "stale_reason" not in freshness:
+        return rates, None
+    if freshness.get("timestamp_in_future") is True:
+        return None, (
+            f"Data appears stale for {symbol} {timeframe}: the latest candle "
+            f"timestamp is {freshness.get('timestamp_skew_seconds')}s ahead "
+            "of the wall clock. Correct MT5 time alignment before using the feed; "
+            "set allow_stale=true only to inspect the anomalous history."
         )
-        freshness_meta = (
-            diagnostics.get("freshness")
-            if isinstance(diagnostics, dict)
-            else None
-        )
-        if (
-            isinstance(freshness_meta, dict)
-            and freshness_meta.get("timestamp_in_future") is True
-        ):
-            message = (
-                f"Data appears stale for {symbol} {timeframe}: the latest candle "
-                f"timestamp is {freshness_meta.get('timestamp_skew_seconds')}s ahead "
-                "of the wall clock. Correct MT5 time alignment before using the feed; "
-                "set allow_stale=true only to inspect the anomalous history."
-            )
-        if stale_forming_t is not None:
-            message += (
-                f" A forming bar at {_format_time_minimal(stale_forming_t)} was "
-                "observed and skipped; pass include_incomplete=true to include it."
-            )
-        return None, message
+    problem = broker_connection_warning()
+    if newer_quote is not None:
+        freshness["stale_reason"] = _late_bars_text(symbol, timeframe, newer_quote, rates[-1]["time"])
+        if _many_bars_are_missing(newer_quote, rates[-1]["time"], timeframe):
+            problem = freshness["stale_reason"]
+    if problem is not None:
+        return None, f"Data appears stale: {problem} Set allow_stale=true to get the bars that MT5 has."
     return rates, None
 
 
@@ -2515,16 +2340,8 @@ def fetch_history_frame(  # noqa: C901
     if (clock_warning := terminal_clock_warning()) is not None:
         history_warnings.append(clock_warning)
     newer_quote, last_open = diagnostics.get("newer_quote_epoch"), float(rates[-1]["time"])
-    # A few missing bars are normal for a symbol that is quoted but rarely changes, a missing day is not.
-    tolerated_bars = SANITY_BARS_TOLERANCE if TIMEFRAME_SECONDS[timeframe] < 86_400 else 1
-    if newer_quote is not None and newer_quote - last_open > (
-        (tolerated_bars + 1) * TIMEFRAME_SECONDS[timeframe]
-    ):
-        history_warnings.append(
-            f"MT5 has quotes for {resolved_symbol} up to {format_epoch_utc(newer_quote)}, but its latest "
-            f"{timeframe} bar opened at {format_epoch_utc(last_open)}. Recent bars may still be loading. "
-            "Try again in a few seconds."
-        )
+    if _many_bars_are_missing(newer_quote, last_open, timeframe):
+        history_warnings.append(_late_bars_text(resolved_symbol, timeframe, newer_quote, last_open))
 
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]

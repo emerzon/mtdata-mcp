@@ -179,8 +179,8 @@ class ReportGenerateRequest(BaseModel):
     allow_stale: bool = Field(
         False,
         description=(
-            "Allow completed candle context from a closed or inactive session. "
-            "The report still preserves stale-data age and warning metadata."
+            "Use the candles that MT5 has, even if later ones are missing or the "
+            "terminal has lost its broker. The report still shows their age and a warning."
         ),
     )
     progress: bool = Field(

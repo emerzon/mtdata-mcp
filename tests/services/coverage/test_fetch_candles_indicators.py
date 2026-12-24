@@ -533,8 +533,7 @@ class TestFetchCandlesIndicators(unittest.TestCase):
 
     @patch(_MT5_CONFIG)
     @patch(_APPLY_TI)
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
+    @patch(f'{_DS}.HISTORY_SYNC_TIMEOUT', 0)
     @patch(_RATES_FROM)
     @patch(_CACHED_INFO, return_value=MagicMock())
     @patch(_RESOLVE_CTZ, return_value=None)
@@ -572,8 +571,7 @@ class TestFetchCandlesIndicators(unittest.TestCase):
 
     @patch(_MT5_CONFIG)
     @patch(_APPLY_TI)
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
+    @patch(f'{_DS}.HISTORY_SYNC_TIMEOUT', 0)
     @patch(_RATES_FROM)
     @patch(_CACHED_INFO, return_value=MagicMock())
     @patch(_RESOLVE_CTZ, return_value=None)
@@ -609,8 +607,6 @@ class TestFetchCandlesIndicators(unittest.TestCase):
 
     @patch(_MT5_CONFIG)
     @patch(_APPLY_TI)
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2)
     @patch(_RATES_FROM)
     @patch(_CACHED_INFO, return_value=MagicMock())
     @patch(_RESOLVE_CTZ, return_value=None)
@@ -688,8 +684,7 @@ class TestFetchCandlesIndicators(unittest.TestCase):
 
     @patch(_MT5_CONFIG)
     @patch(_PARSE_START)
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
+    @patch(f'{_DS}.HISTORY_SYNC_TIMEOUT', 0)
     @patch(_APPLY_TI)
     @patch(_RATES_FROM)
     @patch(_CACHED_INFO, return_value=MagicMock())

@@ -227,9 +227,8 @@ PARAM_HINTS = {
     ),
     "include_incomplete": "Include the latest forming candle; defaults to false. Compact candle responses expose forming_candle_status=skipped and an inclusion hint when a forming bar is omitted; full detail also includes forming-candle counts and booleans.",
     "allow_stale": (
-        "Allow unrecognized stale closed bars for unbounded latest-N queries; "
-        "defaults to false. Recognized weekend/session closures still return the "
-        "last session bar and set freshness_policy_relaxed."
+        "Return the newest bars that MT5 has, even if quotes show that later bars "
+        "are missing or the terminal has lost its broker; defaults to false."
     ),
     "explain_indicators": "Add compact latest-value interpretation notes for requested indicators; defaults to false.",
     "method": "Method/algorithm for this tool.",

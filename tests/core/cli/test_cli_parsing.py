@@ -937,8 +937,7 @@ class TestAddDynamicArguments:
         assert "--include-spread [{true,false}]" in help_text
         assert "defaults to false" in help_text
         assert "--allow-stale [{true,false}]" in help_text
-        assert "freshness" in help_text
-        assert "freshness_policy_relaxed" in help_text
+        assert "later bars are missing" in " ".join(help_text.split())
 
     def test_include_incomplete_bool_param_uses_canonical_hyphen_flag(self):
         parser = argparse.ArgumentParser()

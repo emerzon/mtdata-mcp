@@ -310,154 +310,6 @@ def test_data_fetch_symbol_errors_use_canonical_structured_suggestions() -> None
     assert "market_ticker" not in candles["remediation"]
 
 
-def test_stale_candle_error_names_live_extended_session_sibling(monkeypatch) -> None:
-    now_epoch = datetime(2026, 8, 19, 15, tzinfo=timezone.utc).timestamp()
-    monkeypatch.setattr(data_use_cases.time, "time", lambda: now_epoch)
-    candidates = [
-        SimpleNamespace(
-            name="AAPL.NAS",
-            description="Apple Inc CFD",
-            path="Stocks\\NASDAQ",
-            visible=True,
-        ),
-        SimpleNamespace(
-            name="AAPL.NAS-24",
-            description="Apple Inc 24/5 CFD",
-            path="Stocks\\NASDAQ\\24HR",
-            visible=True,
-        ),
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        symbols_get=lambda: candidates,
-    )
-    monkeypatch.setattr(
-        symbol_utils,
-        "resolve_quote_tick",
-        lambda *_args, **_kwargs: (
-            SimpleNamespace(
-                bid=303.41,
-                ask=303.46,
-                time=now_epoch,
-                time_msc=int(now_epoch * 1000),
-            ),
-            {},
-        ),
-    )
-
-    result = run_data_fetch_candles(
-        DataFetchCandlesRequest(symbol="AAPL.NAS", timeframe="H1"),
-        gateway=gateway,
-        fetch_candles_impl=lambda **_kwargs: {
-            "error": (
-                "Data appears stale for AAPL.NAS H1: latest completed bar is "
-                "from 2026-08-12T22:00:00Z."
-            )
-        },
-    )
-
-    assert result["error_code"] == "data_fetch_candles_stale_data"
-    assert result["details"]["related_live_symbols"] == [
-        {
-            "symbol": "AAPL.NAS-24",
-            "session_type": "extended_24h",
-            "quote_tool": "market_ticker",
-        }
-    ]
-    assert "market_ticker for AAPL.NAS-24" in result["remediation"]
-    assert "allow_stale=true" in result["remediation"]
-
-
-def test_stale_candle_error_omits_stale_extended_session_sibling(monkeypatch) -> None:
-    old_epoch = data_use_cases.time.time() - 3600
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        symbols_get=lambda: [
-            SimpleNamespace(
-                name="AAPL.NAS-24",
-                description="Apple Inc 24/5 CFD",
-                path="Stocks\\NASDAQ\\24HR",
-                visible=True,
-            )
-        ],
-    )
-    monkeypatch.setattr(
-        symbol_utils,
-        "resolve_quote_tick",
-        lambda *_args, **_kwargs: (
-            SimpleNamespace(
-                bid=301.35,
-                ask=301.40,
-                time=old_epoch,
-                time_msc=int(old_epoch * 1000),
-            ),
-            {},
-        ),
-    )
-
-    result = run_data_fetch_candles(
-        DataFetchCandlesRequest(symbol="AAPL.NAS", timeframe="H1"),
-        gateway=gateway,
-        fetch_candles_impl=lambda **_kwargs: {
-            "error": "Data appears stale for AAPL.NAS H1."
-        },
-    )
-
-    assert "related_live_symbols" not in result["details"]
-    assert result["remediation"].startswith("Confirm the market session")
-
-
-def test_stale_candle_error_includes_hidden_live_extended_session_sibling(
-    monkeypatch,
-) -> None:
-    now_epoch = datetime(2026, 8, 19, 15, tzinfo=timezone.utc).timestamp()
-    monkeypatch.setattr(data_use_cases.time, "time", lambda: now_epoch)
-    selected: list[tuple[str, bool]] = []
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        symbols_get=lambda: [
-            SimpleNamespace(
-                name="AAPL.NAS-24",
-                description="Apple Inc 24/5 CFD",
-                path="Stocks\\NASDAQ\\24HR",
-                visible=False,
-            )
-        ],
-        symbol_select=lambda name, visible: selected.append((name, visible)) or True,
-    )
-    monkeypatch.setattr(
-        symbol_utils,
-        "resolve_quote_tick",
-        lambda *_args, **_kwargs: (
-            SimpleNamespace(
-                bid=303.41,
-                ask=303.46,
-                time=now_epoch,
-                time_msc=int(now_epoch * 1000),
-            ),
-            {},
-        ),
-    )
-
-    result = run_data_fetch_candles(
-        DataFetchCandlesRequest(symbol="AAPL.NAS", timeframe="H1"),
-        gateway=gateway,
-        fetch_candles_impl=lambda **_kwargs: {
-            "error": "Data appears stale for AAPL.NAS H1."
-        },
-    )
-
-    assert result["details"]["related_live_symbols"] == [
-        {
-            "symbol": "AAPL.NAS-24",
-            "session_type": "extended_24h",
-            "quote_tool": "market_ticker",
-        }
-    ]
-    assert selected == [("AAPL.NAS-24", True), ("AAPL.NAS-24", False)]
-    assert "market_ticker for AAPL.NAS-24" in result["remediation"]
-
-
 def test_run_data_fetch_candles_passes_include_spread_to_service():
     captured = {}
     request = DataFetchCandlesRequest(
@@ -831,7 +683,7 @@ def test_run_data_fetch_candles_compact_flags_stale_latest_data():
     assert "freshness_basis" not in result
     assert result["data_age_seconds"] == 3661.0
     assert "data_age" not in result
-    assert "stale_warning" not in result
+    assert result["stale_warning"] == "The latest complete candle is older than it should be in an open market."
 
 
 def test_latest_candles_inherit_stale_quote_readiness(monkeypatch):
@@ -3921,36 +3773,6 @@ def test_data_fetch_ticks_request_rejects_excessive_limit():
 def test_data_fetch_ticks_request_rejects_legacy_detail_values(raw_detail: str):
     with pytest.raises(ValidationError):
         DataFetchTicksRequest(symbol="EURUSD", detail=raw_detail)
-
-
-def test_stale_quote_warning_does_not_claim_history_within_policy(monkeypatch):
-    payload = {
-        "symbol": "EURUSD",
-        "history_policy_ok": False,
-        "data": [{"close": 1.17}],
-        "data_age_seconds": 20_000,
-    }
-    request = DataFetchCandlesRequest(symbol="EURUSD")
-    monkeypatch.setattr(
-        data_use_cases,
-        "resolve_quote_tick",
-        lambda *_args, **_kwargs: (SimpleNamespace(), None),
-    )
-    monkeypatch.setattr(data_use_cases, "tick_epoch", lambda _tick: 1.0)
-    monkeypatch.setattr(
-        data_use_cases,
-        "build_tick_freshness_context",
-        lambda *_args, **_kwargs: {
-            "data_age_seconds": 20_000,
-            "data_stale": True,
-            "freshness_reason": "latest_quote_stale",
-        },
-    )
-
-    _attach_latest_candle_quote_freshness(payload, request=request, gateway=object())
-
-    assert "within policy" not in payload["stale_warning"]
-    assert "outside the freshness policy window" in payload["stale_warning"]
 
 
 def test_full_tick_profile_retains_event_basis():

@@ -20,7 +20,6 @@ from mtdata.services.data_service.candles import (
     _build_rates_df,
     _candle_query_applied,
     _fetch_rates_with_warmup,
-    _latest_candle_freshness_cutoff,
     _trim_df_to_target,
 )
 from mtdata.services.data_service.errors import _build_no_data_error_with_context
@@ -86,51 +85,6 @@ def test_candle_freshness_diagnostics_discloses_tolerated_skew() -> None:
     assert diagnostics["timestamp_ahead_of_wall_clock"] is True
     assert diagnostics.get("timestamp_in_future") is not True
     assert diagnostics["timestamp_skew_seconds"] == 8.0
-
-
-def test_latest_freshness_cutoff_uses_current_broker_grid(monkeypatch) -> None:
-    reference = datetime(2026, 1, 5, 12, 30, tzinfo=timezone.utc).timestamp()
-    last_open = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc).timestamp()
-    monkeypatch.setattr(
-        "mtdata.utils.time._broker_calendar_timezone",
-        lambda _at_time: timezone.utc,
-    )
-
-    cutoff = _latest_candle_freshness_cutoff(
-        reference_epoch=reference,
-        timeframe="H1",
-        seconds_per_bar=3600,
-    )
-    diagnostics = _build_candle_freshness_diagnostics(
-        last_bar_epoch=bar_close_epoch(last_open, "H1"),
-        expected_end_epoch=reference,
-        freshness_cutoff_epoch=cutoff,
-    )
-
-    assert cutoff == datetime(
-        2026, 1, 5, 12, 0, tzinfo=timezone.utc
-    ).timestamp()
-    assert diagnostics["last_bar_within_policy_window"] is False
-
-
-def test_latest_h4_freshness_cutoff_uses_non_utc_broker_grid(
-    monkeypatch,
-) -> None:
-    reference = datetime(2026, 1, 5, 22, 30, tzinfo=timezone.utc).timestamp()
-    monkeypatch.setattr(
-        "mtdata.utils.time._broker_calendar_timezone",
-        lambda _at_time: timezone(timedelta(hours=3)),
-    )
-
-    cutoff = _latest_candle_freshness_cutoff(
-        reference_epoch=reference,
-        timeframe="H4",
-        seconds_per_bar=4 * 60 * 60,
-    )
-
-    assert cutoff == datetime(
-        2026, 1, 5, 21, 0, tzinfo=timezone.utc
-    ).timestamp()
 
 
 def test_recent_tick_chunks_overlap_without_duplicate_boundary_ticks(monkeypatch) -> None:
@@ -827,11 +781,10 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
     def test_retry_logic(self, mock_from):
         """An empty answer can be the first one, before the terminal has loaded the history."""
         mock_from.side_effect = [[], _make_rates(5)]
-        with patch(f'{_DS}.FETCH_RETRY_DELAY', 0):
-            result, err = _fetch_rates_with_warmup(
-                'EURUSD', 16385, 'H1', 5, 0, None, None,
-                retry=True, sanity_check=False,
-            )
+        result, err = _fetch_rates_with_warmup(
+            'EURUSD', 16385, 'H1', 5, 0, None, None,
+            retry=True, sanity_check=False,
+        )
         self.assertIsNone(err)
         self.assertIsNotNone(result)
         self.assertEqual(mock_from.call_count, 2)
@@ -858,187 +811,6 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIsNotNone(result)
 
     @patch(_RATES_FROM)
-    def test_stale_error_names_completed_bar_not_forming_tail(self, mock_from):
-        forming_open = 13 * 3600
-        completed_open = forming_open - 18 * 3600
-        now_ts = forming_open + 30 * 60
-        rates = [
-            {
-                "time": completed_open,
-                "open": 1.0,
-                "high": 1.1,
-                "low": 0.9,
-                "close": 1.05,
-                "tick_volume": 100,
-                "real_volume": 0,
-                "spread": 1,
-            },
-            {
-                "time": forming_open,
-                "open": 1.05,
-                "high": 1.15,
-                "low": 1.0,
-                "close": 1.1,
-                "tick_volume": 10,
-                "real_volume": 0,
-                "spread": 1,
-            },
-        ]
-        mock_from.return_value = rates
-        from mtdata.utils.time import _format_time_minimal
-
-        with (
-            patch(f"{_DS}.FETCH_RETRY_ATTEMPTS", 1),
-            patch(f"{_DS}._utc_epoch_seconds", return_value=now_ts),
-        ):
-            result, err = _fetch_rates_with_warmup(
-                "AAPL.NAS",
-                16385,
-                "H1",
-                2,
-                0,
-                None,
-                None,
-                retry=False,
-                sanity_check=True,
-            )
-
-        self.assertIsNone(result)
-        self.assertIn("latest completed bar is", err)
-        self.assertIn(_format_time_minimal(completed_open), err)
-        self.assertIn("forming bar", err)
-        self.assertIn(_format_time_minimal(forming_open), err)
-        self.assertIn("include_incomplete=true", err)
-        prefix, _sep, _rest = err.partition("forming bar")
-        self.assertNotIn(_format_time_minimal(forming_open), prefix)
-
-    @patch(_RATES_FROM)
-    def test_include_incomplete_does_not_relax_unverified_stale_policy(self, mock_from):
-        tuesday = 5 * 86400  # 1970-01-06
-        stale_rates = _make_rates(5, base_ts=tuesday + 60 * 60 * 5, step=60 * 60)
-        mock_from.return_value = stale_rates
-        diagnostics = {}
-        with (
-            patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2),
-            patch(f'{_DS}.FETCH_RETRY_DELAY', 0),
-            patch(f'{_DS}._utc_epoch_seconds', return_value=tuesday + 12 * 60 * 60),
-        ):
-            result, err = _fetch_rates_with_warmup(
-                'EURUSD', 16385, 'H1', 5, 0, None, None,
-                include_incomplete=True,
-                retry=True, sanity_check=True, diagnostics=diagnostics,
-            )
-        self.assertIsNone(result)
-        self.assertIn('allow_stale=true', err)
-        self.assertEqual(mock_from.call_count, 2)
-        self.assertNotIn('freshness_policy_relaxed', diagnostics['freshness'])
-
-    @patch(_RATES_FROM)
-    def test_live_completed_bars_require_verified_closed_session(self, mock_from):
-        tuesday = 5 * 86400  # 1970-01-06
-        stale_rates = _make_rates(5, base_ts=tuesday + 60 * 60 * 5, step=60 * 60)
-        mock_from.return_value = stale_rates
-        diagnostics = {}
-        with (
-            patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2),
-            patch(f'{_DS}.FETCH_RETRY_DELAY', 0),
-            patch(f'{_DS}._utc_epoch_seconds', return_value=tuesday + 12 * 60 * 60),
-        ):
-            result, err = _fetch_rates_with_warmup(
-                'EURUSD', 16385, 'H1', 5, 0, None, None,
-                retry=True, sanity_check=True, diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(result)
-        self.assertIn('allow_stale=true', err)
-        self.assertEqual(mock_from.call_count, 2)
-        self.assertNotIn('freshness_policy_relaxed', diagnostics['freshness'])
-
-    @patch(_RATES_FROM)
-    def test_latest_h1_rejects_tail_missing_completed_bars(self, mock_from):
-        tuesday = 5 * 86400  # 1970-01-06
-        stale_rates = _make_rates(
-            5,
-            base_ts=tuesday + 9 * 60 * 60,
-            step=60 * 60,
-        )
-        mock_from.return_value = stale_rates
-        diagnostics = {}
-
-        with (
-            patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2),
-            patch(f'{_DS}.FETCH_RETRY_DELAY', 0),
-            patch(f'{_DS}._utc_epoch_seconds', return_value=tuesday + 12 * 60 * 60),
-        ):
-            result, err = _fetch_rates_with_warmup(
-                'EURUSD',
-                16385,
-                'H1',
-                5,
-                0,
-                None,
-                None,
-                retry=True,
-                sanity_check=True,
-                diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(result)
-        self.assertIn('allow_stale=true', err)
-        self.assertEqual(mock_from.call_count, 2)
-        self.assertEqual(
-            diagnostics['freshness']['freshness_cutoff_epoch'],
-            tuesday + 12 * 60 * 60,
-        )
-
-    @patch(_RATES_FROM)
-    def test_latest_h1_rejects_exactly_one_missing_completed_bar(self, mock_from):
-        now = datetime(2026, 1, 5, 12, 30, tzinfo=_UTC)
-        latest_open = datetime(2026, 1, 5, 10, 0, tzinfo=_UTC)
-        stale_rates = _make_rates(
-            5,
-            base_ts=latest_open.timestamp(),
-            step=60 * 60,
-        )
-        mock_from.return_value = stale_rates
-        diagnostics = {}
-
-        with (
-            patch(f"{_DS}.FETCH_RETRY_ATTEMPTS", 1),
-            patch(f"{_DS}._utc_epoch_seconds", return_value=now.timestamp()),
-            patch(
-                "mtdata.utils.time._broker_calendar_timezone",
-                return_value=_UTC,
-            ),
-        ):
-            result, err = _fetch_rates_with_warmup(
-                "EURUSD",
-                16385,
-                "H1",
-                5,
-                0,
-                None,
-                None,
-                retry=False,
-                sanity_check=True,
-                diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(result)
-        self.assertIn("allow_stale=true", err)
-        self.assertEqual(
-            diagnostics["freshness"]["freshness_cutoff_epoch"],
-            datetime(2026, 1, 5, 12, 0, tzinfo=_UTC).timestamp(),
-        )
-        self.assertEqual(
-            diagnostics["freshness"]["last_bar_epoch"],
-            datetime(2026, 1, 5, 11, 0, tzinfo=_UTC).timestamp(),
-        )
-        self.assertFalse(
-            diagnostics["freshness"]["last_bar_within_policy_window"]
-        )
-
-    @patch(_RATES_FROM)
     def test_future_forming_bar_open_cannot_pass_freshness(self, mock_from):
         now = datetime(2026, 1, 5, 12, 0, tzinfo=_UTC)
         future_open = now + timedelta(minutes=10)
@@ -1056,7 +828,6 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         diagnostics = {}
 
         with (
-            patch(f"{_DS}.FETCH_RETRY_ATTEMPTS", 1),
             patch(f"{_DS}._utc_epoch_seconds", return_value=now.timestamp()),
             patch(
                 "mtdata.utils.time._broker_calendar_timezone",
@@ -1107,184 +878,6 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertTrue(freshness['freshness_policy_relaxed'])
         self.assertEqual(freshness['market_session_status'], 'closed')
         self.assertEqual(freshness['market_session_reason'], 'weekend')
-
-    @patch(_RATES_FROM)
-    def test_monday_d1_weekend_gap_returns_bars_instead_of_hard_fail(self, mock_from):
-        now = datetime(2026, 8, 31, 17, 44, tzinfo=_UTC)
-        monday_open = datetime(2026, 8, 30, 21, tzinfo=_UTC)
-        friday_open = datetime(2026, 8, 27, 21, tzinfo=_UTC)
-        rates = []
-        for index, opened in enumerate(
-            (
-                friday_open - timedelta(days=2),
-                friday_open - timedelta(days=1),
-                friday_open,
-                monday_open,
-            )
-        ):
-            rates.append(
-                {
-                    "time": opened.timestamp(),
-                    "open": 1.1 + index * 0.001,
-                    "high": 1.2 + index * 0.001,
-                    "low": 1.0 + index * 0.001,
-                    "close": 1.15 + index * 0.001,
-                    "tick_volume": 100,
-                    "real_volume": 0,
-                    "spread": 1,
-                }
-            )
-        mock_from.return_value = rates
-        diagnostics = {}
-
-        with (
-            patch(f"{_DS}._utc_epoch_seconds", return_value=now.timestamp()),
-            patch(
-                "mtdata.utils.time._broker_calendar_timezone",
-                return_value=timezone(timedelta(hours=3)),
-            ),
-        ):
-            result, err = _fetch_rates_with_warmup(
-                "EURUSD",
-                16408,
-                "D1",
-                4,
-                0,
-                None,
-                None,
-                retry=False,
-                sanity_check=True,
-                diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(err)
-        self.assertEqual(result, rates)
-        freshness = diagnostics["freshness"]
-        self.assertFalse(freshness["last_bar_within_policy_window"])
-        self.assertTrue(freshness["session_gap_explains_freshness"])
-        self.assertNotIn("freshness_policy_relaxed", freshness)
-
-    @patch(_RATES_FROM)
-    def test_monday_d1_weekend_gap_still_fails_for_crypto(self, mock_from):
-        now = datetime(2026, 8, 31, 17, 44, tzinfo=_UTC)
-        monday_open = datetime(2026, 8, 30, 21, tzinfo=_UTC)
-        friday_open = datetime(2026, 8, 27, 21, tzinfo=_UTC)
-        rates = _make_rates(3, base_ts=friday_open.timestamp(), step=86400)
-        rates.append(
-            {
-                "time": monday_open.timestamp(),
-                "open": 1.13,
-                "high": 1.23,
-                "low": 1.03,
-                "close": 1.18,
-                "tick_volume": 100,
-                "real_volume": 0,
-                "spread": 1,
-            }
-        )
-        mock_from.return_value = rates
-        diagnostics = {}
-
-        with patch(f"{_DS}._utc_epoch_seconds", return_value=now.timestamp()):
-            result, err = _fetch_rates_with_warmup(
-                "BTCUSD",
-                16408,
-                "D1",
-                4,
-                0,
-                None,
-                None,
-                retry=False,
-                sanity_check=True,
-                diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(result)
-        self.assertIn("allow_stale=true", err)
-        self.assertNotIn("session_gap_explains_freshness", diagnostics["freshness"])
-
-    @patch(_RATES_FROM)
-    def test_latest_d1_unexplained_weekday_hole_still_fails(self, mock_from):
-        now = datetime(2026, 8, 27, 17, 0, tzinfo=_UTC)
-        forming_open = datetime(2026, 8, 26, 21, tzinfo=_UTC)
-        last_completed_open = datetime(2026, 8, 23, 21, tzinfo=_UTC)
-        rates = [
-            {
-                "time": last_completed_open.timestamp(),
-                "open": 1.1,
-                "high": 1.2,
-                "low": 1.0,
-                "close": 1.15,
-                "tick_volume": 100,
-                "real_volume": 0,
-                "spread": 1,
-            },
-            {
-                "time": forming_open.timestamp(),
-                "open": 1.12,
-                "high": 1.22,
-                "low": 1.02,
-                "close": 1.16,
-                "tick_volume": 100,
-                "real_volume": 0,
-                "spread": 1,
-            },
-        ]
-        mock_from.return_value = rates
-        diagnostics = {}
-
-        with patch(f"{_DS}._utc_epoch_seconds", return_value=now.timestamp()):
-            result, err = _fetch_rates_with_warmup(
-                "EURUSD",
-                16408,
-                "D1",
-                2,
-                0,
-                None,
-                None,
-                retry=False,
-                sanity_check=True,
-                diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(result)
-        self.assertIn("allow_stale=true", err)
-        self.assertNotIn("session_gap_explains_freshness", diagnostics["freshness"])
-
-    @patch(_RATES_FROM)
-    @patch(_PARSE_START)
-    def test_sanity_check_accepts_fresh_retry_after_initial_stale_result(self, mock_parse, mock_from):
-        """A fresh retry should clear stale state instead of tripping the post-loop guard."""
-        to_date = datetime(2025, 1, 2, tzinfo=_UTC)
-        mock_parse.return_value = to_date
-        stale_rates = _make_rates(5, base_ts=to_date.timestamp() - (10 * 60 * 60), step=60 * 60)
-        end_of_day = to_date.timestamp() + (24 * 60 * 60) - 1e-6
-        fresh_rates = _make_rates(5, base_ts=end_of_day, step=60 * 60)
-        mock_from.side_effect = [stale_rates, fresh_rates]
-        diagnostics = {}
-
-        with patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2), patch(f'{_DS}.FETCH_RETRY_DELAY', 0):
-            result, err = _fetch_rates_with_warmup(
-                'EURUSD', 16385, 'H1', 5, 0, None, '2025-01-02',
-                retry=True, sanity_check=True, diagnostics=diagnostics,
-            )
-
-        self.assertIsNone(err)
-        self.assertEqual(result, fresh_rates)
-        self.assertEqual(mock_from.call_count, 2)
-        freshness = diagnostics['freshness']
-        self.assertEqual(
-            freshness['last_bar_epoch'],
-            bar_close_epoch(fresh_rates[-1]['time'], 'H1'),
-        )
-        self.assertEqual(
-            freshness['last_bar_open_epoch'],
-            float(fresh_rates[-1]['time']),
-        )
-        self.assertAlmostEqual(freshness['expected_end_epoch'], end_of_day, places=3)
-        self.assertEqual(freshness['data_freshness_seconds'], 0.0)
-        self.assertTrue(freshness['last_bar_within_policy_window'])
-        self.assertEqual(freshness['data_freshness_anchor'], 'query_expected_end')
 
     @patch(_RATES_FROM)
     def test_bounded_last_n_accepts_numpy_structured_array(self, mock_from):

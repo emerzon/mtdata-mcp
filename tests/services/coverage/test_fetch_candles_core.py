@@ -1043,8 +1043,7 @@ class TestFetchCandlesCore(unittest.TestCase):
         mock_parse.return_value = to_date
         mock_cfg.get_time_offset_seconds.return_value = 0
         mock_from.return_value = _make_rates(5, base_ts=to_date.timestamp() - (10 * 60 * 60), step=60 * 60)
-        with patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 2), patch(f'{_DS}.FETCH_RETRY_DELAY', 0):
-            result = fetch_candles('EURUSD', limit=5, end='2025-01-02')
+        result = fetch_candles('EURUSD', limit=5, end='2025-01-02')
         self.assertTrue(result.get('success'))
         self.assertNotIn('error', result)
         freshness = result['meta']['diagnostics']['freshness']

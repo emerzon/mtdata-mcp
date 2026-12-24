@@ -93,7 +93,7 @@ def report_generate(
       estimates are advisory and do not omit work; new sub-tools stop after the
       deadline, and an already-running native/MT5 call is allowed to finish.
     - allow_partial: defaults true so usable sections survive nested failures; set false for strict runs.
-    - allow_stale: permit closed-session completed candle context while retaining stale warnings.
+    - allow_stale: use the candles that MT5 has, even if later ones are missing; their age and a warning stay.
     - progress: emit sub-tool start/finish lines to stderr.
     - start/end: start requires end; end alone creates an as-of historical report.
     """

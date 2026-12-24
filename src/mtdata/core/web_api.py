@@ -466,7 +466,7 @@ def get_history(
     ] = False,
     allow_stale: Annotated[
         bool,
-        Query(description="Return data even when freshness checks fail."),
+        Query(description="Return the newest bars that MT5 has, even if later ones are missing."),
     ] = False,
     indicators: Annotated[
         Optional[str],
