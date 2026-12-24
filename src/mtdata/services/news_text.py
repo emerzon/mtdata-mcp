@@ -85,7 +85,7 @@ _NO_NAME_ALONE = frozenset(
 )
 # Names that are ordinary words or surnames as well. They count only in a headline about a business.
 _ORDINARY_NAMES = frozenset(
-    """ally arm ball bill block box carnival citizens crown delta eagle ford fox gap grab guess hunt key liberty lucid marathon
+    """ally arm ball bill block box carnival chewy citizens crown delta eagle ford fox gap grab guess hunt key liberty lucid marathon
     match monster mosaic oracle paramount pool post progressive regions root ross sea shell snap square stanley strategy sun
     target toast travelers unity visa zoom""".split()
 )
@@ -106,10 +106,12 @@ _BRANDS = {
     "MSFT": ("Azure", "Xbox"),
     "TSM": ("TSMC",),
 }
+
+
 def _company_names(company: str) -> tuple[set[str], str]:
     """Return how headlines call "Goldman Sachs Group Inc": the names of several words, and the single word "Goldman"."""
+    names = {company.rstrip(".")}  # "Dow Inc" is the company, "Dow" is the index
     words = [re.sub(r"\.com$", "", word.rstrip(",")) for word in company.split()]
-    names = set()
     for endings in (LEGAL_SUFFIXES | {"", "the", "adr", "and"}, _LONG_FORMS):
         while len(words) > 1 and words[-1].strip(".,&()").lower() in endings:
             words.pop()
@@ -150,8 +152,8 @@ def headline_evidence(title: str, *, ticker: str, company: str) -> Optional[str]
     phrases, alone = _company_names(company)
 
     def written(name: str) -> str:
-        # Headlines write Nvidia, Finviz writes NVIDIA.
-        return rf"(?<!\w)[{re.escape(name[0] + name[0].upper())}](?i:{re.escape(name[1:])})(?!\w)"
+        # Headlines write Nvidia, Finviz writes NVIDIA. "$3M" is a sum, not the company.
+        return rf"(?<![\w$€£])[{re.escape(name[0] + name[0].upper())}](?i:{re.escape(name[1:])})(?!\w)"
 
     if any(re.search(written(phrase), title) for phrase in phrases):
         return "company_name"

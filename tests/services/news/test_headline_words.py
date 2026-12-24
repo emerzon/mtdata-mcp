@@ -16,6 +16,7 @@ from mtdata.services.news_words import (
 from tests.services.news._labelled import (
     ACCEPTED,
     BIG,
+    LATER_SYMBOLS_OF,
     MARKETS_OF,
     SMALL,
     SYMBOLS_OF,
@@ -38,20 +39,23 @@ FIRST_SET = [
     for symbol, accepted in ACCEPTED.items()
     for title, markets in MARKETS_OF
 ]
-SECOND_SET = [
-    (related(symbol, title), symbol in symbols.split())
-    for symbol in "US500 US30 NAS100 GER40 EURUSD GBPUSD USDJPY USDSEK USDCNH XAUUSD USOIL BTCUSD LTCUSD".split()
-    for title, symbols in SYMBOLS_OF
-]
+SECOND_SET, THIRD_SET = (
+    [(related(symbol, title), symbol in symbols.split()) for symbol in of.split() for title, symbols in labelled]
+    for of, labelled in (
+        ("US500 US30 NAS100 GER40 EURUSD GBPUSD USDJPY USDSEK USDCNH XAUUSD USOIL BTCUSD LTCUSD", SYMBOLS_OF),
+        ("EURUSD GBPUSD USDJPY AUDUSD NZDUSD USDCAD USDCHF USDCNH USDSEK US500 NAS100 US30 GER40 XAUUSD XAGUSD USOIL NATGAS "
+         "BTCUSD ETHUSD LTCUSD", LATER_SYMBOLS_OF),
+    )
+)  # fmt: skip
 
 
-@pytest.mark.parametrize("labelled", [FIRST_SET, SECOND_SET])
-def test_few_related_headlines_are_lost(labelled):
-    # The labels are strict: a Fed headline counts as unrelated to USDSEK. With the rules before, 41 of 63 were lost in the
-    # second set.
+@pytest.mark.parametrize(("labelled", "most_wrong"), [(FIRST_SET, 0.25), (SECOND_SET, 0.25), (THIRD_SET, 0.05)])
+def test_few_related_headlines_are_lost(labelled, most_wrong):
+    # The labels of the first two sets are strict: a Fed headline counts as unrelated to USDSEK. With the rules before, 41
+    # of 63 were lost in the second set.
     wrong, lost = shares(labelled)
     assert lost <= 0.05
-    assert wrong <= 0.25
+    assert wrong <= most_wrong
 
 
 @pytest.mark.parametrize(
@@ -70,6 +74,13 @@ def test_few_related_headlines_are_lost(labelled):
         ("SOLUSDT", "SOL rallies on network activity"),
         ("BTCUSD", "Crypto market cap climbs as digital asset momentum returns"),
         ("USDX", "Dollar softens before payrolls"),
+        ("EURUSD", "US job openings fall to four-year low"),
+        ("US500", "US consumer confidence slumps in December"),
+        ("XAUUSD", "US producer prices rise more than expected"),
+        ("NAS100", "Magnificent Seven lose $1 trillion"),
+        ("GER40", "Euro-area PMI slips below 50"),
+        ("GBPUSD", "Gilts rally after budget"),
+        ("USOIL", "Brent slips as Iraq restores exports"),
     ],
 )
 def test_other_forms_of_a_name_count(symbol, title):
@@ -91,6 +102,8 @@ def test_other_forms_of_a_name_count(symbol, title):
         ("EURUSD", "Dollar General lifts forecast"),
         ("USOIL", "Olive oil prices tumble"),
         ("GBPUSD", "The 300-pound pumpkin that won"),
+        ("XAGUSD", "Silver Lake to buy software maker"),
+        ("US30", "Dow Chemical plant fire contained"),
         ("NAS100", "Biotech firm to list on Nasdaq"),
         ("EURUSD", "Canadian dollar slips as crude falls"),
         # Data of another country.

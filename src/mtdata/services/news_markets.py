@@ -38,10 +38,10 @@ class Currency(NamedTuple):
 CURRENCIES = {
     code: Currency(_terms(f"{code}, {money}"), _terms(bank), _terms(places))
     for code, money, bank, places in (
-        ("USD", "dollar, greenback", "Fed, FOMC, Federal Reserve", "US, United States, America, American, White House, Trump"),
+        ("USD", "dollar, greenback", "Fed, FOMC, Federal Reserve, Warsh", "US, United States, America, American, White House, Trump"),
         ("EUR", "euro", "ECB, European Central Bank, Lagarde",
-         "euro zone, eurozone, euro area, Germany, German, France, French, Italy, Italian, Spain, Spanish"),
-        ("GBP", "pound, sterling", "BoE, Bank of England", "UK, Britain, British"),
+         "euro zone, eurozone, euro area, Germany, German, Bund, France, French, Italy, Italian, Spain, Spanish"),
+        ("GBP", "pound, sterling", "BoE, Bank of England", "UK, Britain, British, gilt"),
         ("JPY", "yen", "BoJ, Bank of Japan, Ueda", "Japan, Japanese, Tokyo"),
         ("AUD", "Aussie", "RBA", "Australia, Australian"),
         ("NZD", "kiwi", "RBNZ", "New Zealand"),
@@ -75,7 +75,7 @@ def _assets(*rows: tuple[str, str, str, str, str, str]) -> Dict[str, Asset]:
 
 INDICES = _assets(
     ("SPX", "S&P 500, S&P, SPX, Nasdaq, Dow", "US500, SPX500, SP500, SPX", "USD", "ES", ".SPX"),
-    ("NAS", "Nasdaq, NDX, tech stocks, tech shares, technology stocks, chip stocks", "NAS100, US100, USTEC, NDX, NASDAQ",
+    ("NAS", "Nasdaq, NDX, tech stocks, tech shares, technology stocks, chip stocks, Big Tech, Magnificent Seven", "NAS100, US100, USTEC, NDX, NASDAQ",
      "USD", "NQ", ".NDX"),
     ("DJI", "Dow, DJIA", "US30, DJ30, DJI, WS30", "USD", "YM", ".DJI"),
     ("RUT", "Russell 2000, small-cap stocks", "US2000, RUSSELL", "USD", "ER2", ".RUT"),
@@ -91,8 +91,8 @@ COMMODITIES = _assets(
     ("XPT", "platinum", "XPT, PLATINUM", "USD", "PL", "@PL.1"),
     ("XPD", "palladium", "XPD, PALLADIUM", "USD", "PA", "@PA.1"),
     ("XCU", "copper", "XCU, COPPER", "USD", "HG", "@HG.1"),
-    ("BRENT", "oil, crude, OPEC, Brent", "BRENT, UKOIL, XBR", "USD", "QA", "@LCO.1"),
-    ("WTI", "oil, crude, OPEC, WTI", "WTI, USOIL, XTI", "USD", "CL", "@CL.1"),
+    ("BRENT", "oil, crude, OPEC, Brent, WTI", "BRENT, UKOIL, XBR", "USD", "QA", "@LCO.1"),
+    ("WTI", "oil, crude, OPEC, WTI, Brent", "WTI, USOIL, XTI", "USD", "CL", "@CL.1"),
     ("NG", "natural gas, natgas, LNG", "NATGAS, NGAS, XNG, NATURAL GAS", "USD", "NG", "@NG.1"),
 )
 # The other coins have ordinary words as names, such as Stellar or Avalanche. Headlines about them need the code.

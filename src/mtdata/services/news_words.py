@@ -24,7 +24,7 @@ _OTHER_MEANINGS = re.compile(
     r"(?:dollar|euro) (?:general|tree|stores?|value|terms|hedges?|stablecoins?|20\d\d)|\w+illion-dollar"
     r"|\d[\d,.]*[- ]pounds?|pounds? (?:of|the)|fed up"
     r"|(?:olive|palm|soybean|cooking|vegetable|fish|snake|motor|essential) oils?|oil (?:paint\w*|changes?)"
-    r"|gold(?:en)? (?:medal\w*|rush|cards?|standard|cup)|silver (?:medal\w*|lining|screen|spoon)"
+    r"|gold(?:en)? (?:medal\w*|rush|cards?|standard|cup|coast)|silver (?:medal\w*|lining|screen|spoon|lake)|dow (?:inc|chemical)"
     r"|(?:price|bidding|turf|culture|talent|streaming|star) wars?|tug of war|civil war(?:-era)?|war (?:chest|room|of words)"
     r"|(?:heart|panic|shark) attacks?|(?:car|plane|train|bus) crash\w*|crash (?:course|test|diet)s?"
     r"|(?:on|to) (?:the )?nasdaq|nasdaq(?=-listed|:)|(?:bitcoin|crypto) treasury|by default"
@@ -48,7 +48,8 @@ def _pattern(terms: Tuple[str, ...]) -> re.Pattern[str]:
         text = re.escape(word)
         return f"(?i:{text})" if word.islower() else f"(?:{text}|{text.upper()})"
 
-    alternatives = (r"\s+".join(map(spelled, term.split())) for term in sorted(set(terms), key=len, reverse=True))
+    # "rate cut" is also found in "rate-cut bets".
+    alternatives = (r"[\s-]+".join(map(spelled, term.split())) for term in sorted(set(terms), key=len, reverse=True))
     return re.compile(rf"(?<![\w&])(?:{'|'.join(alternatives)})(?i:'s|s|es)?(?![\w&])")
 
 
@@ -59,10 +60,12 @@ def _found(terms: Iterable[str], text: str) -> List[str]:
 
 # Data, rates and bonds that move many markets. Without a country in the headline they are American.
 _DATA = (
-    "inflation", "CPI", "PPI", "consumer price", "unemployment", "jobs report", "jobs data", "GDP", "recession",
-    "retail sales", "home sales", "PMI", "ISM", "rate cut", "rate hike", "rate decision",
+    "inflation", "CPI", "PPI", "consumer price", "producer price", "consumer confidence", "consumer sentiment",
+    "unemployment", "jobs report", "jobs data", "job openings", "GDP", "recession", "retail sales", "home sales",
+    "housing starts", "durable goods", "factory orders", "trade deficit", "PMI", "ISM", "rate cut", "rate hike",
+    "rate decision",
 )  # fmt: skip
-_US_DATA = ("Treasury", "Treasuries", "payroll", "nonfarm", "jobless claims", "PCE", "US economy")
+_US_DATA = ("Treasury", "Treasuries", "payroll", "nonfarm", "jobless claims", "JOLTS", "PCE", "US economy")
 _BONDS = ("yield", "bond market", "gilt", "bund", "interest rate", "central bank", "central banker", "global economy")
 _OTHER_PLACES = (
     "Europe", "European", "EU", "NATO", "Russia", "Russian", "Moscow", "Kremlin", "Putin", "Ukraine", "Iran", "Iranian",
