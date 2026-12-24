@@ -201,8 +201,8 @@ token-lean machine parsing:
 
 ```bash
 mtdata-cli symbols_describe EURUSD --output-fields symbol,details.digits,details.point --json
-mtdata-cli data_fetch_candles BTCUSD --output-fields symbol,indicator_engine.effective_backend --json
-mtdata-cli data_fetch_candles BTCUSD --output-fields symbol,meta.processing.indicators.engine --json
+mtdata-cli data_fetch_candles BTCUSD --indicators "rsi(14)" --output-fields symbol,indicator_engine.effective_backend --json
+mtdata-cli data_fetch_candles BTCUSD --indicators "rsi(14)" --output-fields symbol,meta.processing.indicators.engine --json
 ```
 
 A bare name selects a top-level key, or else the column of that name in the rows
