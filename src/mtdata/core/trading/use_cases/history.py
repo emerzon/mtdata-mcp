@@ -12,6 +12,7 @@ from mtdata.core.trading import validation
 from mtdata.core.trading.requests import TradeHistoryRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
+    _text_column,
     _trade_cursor_key,
     _trade_event_seconds,
     _trade_page_identity_error,
@@ -610,9 +611,7 @@ def run_trade_history(  # noqa: C901
                 numeric = pd.Series([mt5_enum_code(value) for value in raw], index=raw.index, dtype="Int64")
                 if numeric.notna().any():
                     df[f"{col}_code"] = numeric
-                labels = raw.apply(
-                    lambda v: decode_mt5_enum_label(gateway, v, prefix=prefix)
-                )
+                labels = _text_column((decode_mt5_enum_label(gateway, v, prefix=prefix) for v in raw), raw.index, pd)
                 if labels.notna().any():
                     df[f"{col}_label"] = labels
                 df[col] = labels.where(labels.notna(), raw)

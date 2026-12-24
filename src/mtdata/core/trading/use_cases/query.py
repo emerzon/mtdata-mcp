@@ -13,6 +13,7 @@ from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingReq
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
     _sort_close_positions,
+    _text_column,
     _trade_cursor_key,
     _trade_event_seconds,
     _trade_page_identity_error,
@@ -103,7 +104,7 @@ def run_trade_get_pending(
     return result
 
 
-def _query_trade_types(values: Any, gateway: Any, *, pending: bool) -> Any:
+def _query_trade_types(values: Any, gateway: Any, pd_module: Any, *, pending: bool) -> Any:
     names = ("BUY", "SELL")
     if pending:
         names += ("BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP", "BUY_STOP_LIMIT", "SELL_STOP_LIMIT")
@@ -120,7 +121,7 @@ def _query_trade_types(values: Any, gateway: Any, *, pending: bool) -> Any:
                 return label
         return None
 
-    return values.map(decode)
+    return _text_column(map(decode, values), values.index, pd_module)
 
 
 def _trade_query_cursor_scope(request: Any, *, snapshot: str) -> Dict[str, Any]:
@@ -471,7 +472,7 @@ def _build_trade_get_open_output(
         ]
     ).copy()
     open_df["side"] = _query_trade_types(
-        _pick_trade_series(open_df, pd_module, "type", "side"), gateway, pending=False,
+        _pick_trade_series(open_df, pd_module, "type", "side"), gateway, pd_module, pending=False,
     )
     identity = {}
     if "identifier" in open_df or "position_id" in open_df:
@@ -560,16 +561,18 @@ def _build_trade_get_pending_output(
         ]
     ).copy()
     pending_df["order_type"] = _query_trade_types(
-        _pick_trade_series(pending_df, pd_module, "type", "order_type"), gateway, pending=True,
+        _pick_trade_series(pending_df, pd_module, "type", "order_type"), gateway, pd_module, pending=True,
     )
-    pending_df["side"] = pending_df["order_type"].map(lambda value: trade_direction(value, orders=True))
+    pending_df["side"] = _text_column(
+        (trade_direction(value, orders=True) for value in pending_df["order_type"]), pending_df.index, pd_module,
+    )
     return pd_module.DataFrame(
         {
             "symbol": _pick_trade_series(pending_df, pd_module, "symbol"),
             "ticket": _pick_trade_series(pending_df, pd_module, "ticket"),
             "time": time_txt,
             **_doubtful_times(df),
-            "expiration": expiration,
+            "expiration": _text_column(expiration, pending_df.index, pd_module),
             "side": _pick_trade_series(pending_df, pd_module, "side"),
             "order_type": _pick_trade_series(pending_df, pd_module, "order_type"),
             "volume": _pick_trade_series(

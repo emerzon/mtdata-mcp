@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
@@ -152,6 +152,11 @@ def _trade_row_to_dict(row: Any) -> Dict[str, Any]:
         raise TypeError(f"Unsupported trade row type: {type(row).__name__}") from exc
 
 
+def _text_column(values: Iterable[Optional[str]], index: Any, pd_module: Any) -> Any:
+    """Keep None in a column of texts. By itself, pandas 3 turns it into NaN, which is not None and counts as true."""
+    return pd_module.Series(list(values), index=index, dtype=object)
+
+
 def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any, deals: bool = False) -> Any:
     row_dicts = [_trade_row_to_dict(row) for row in list(rows)]
     if not row_dicts:
@@ -163,8 +168,10 @@ def _trade_rows_to_dataframe(rows: Any, *, pd_module: Any, deals: bool = False) 
     # A missing identifier makes pandas infer float64, merging distinct uint64
     # tickets above 2**53. Build identifier columns directly from broker values.
     # Keep absent order validity distinct from an explicitly invalid mode.
-    for key in ("ticket", "identifier", "position_id", "position_by_id", "order", "magic", "type_time"):
-        if key in frame.columns:
+    # Texts keep their None as well.
+    exact = {"ticket", "identifier", "position_id", "position_by_id", "order", "magic", "type_time"}
+    for key, dtype in frame.dtypes.items():
+        if key in exact or isinstance(dtype, pd_module.StringDtype):
             frame[key] = pd_module.Series([row.get(key) for row in row_dicts], dtype=object)
     return frame
 
@@ -454,5 +461,5 @@ def _epoch_series_to_utc_and_text(
         text_values.append(fmt_time(utc_value))
     return (
         pd_module.Series(utc_values, index=numeric.index),
-        pd_module.Series(text_values, index=numeric.index),
+        _text_column(text_values, numeric.index, pd_module),
     )
