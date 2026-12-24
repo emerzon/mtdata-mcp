@@ -85,7 +85,7 @@ session, trading day, or calendar boundary needs broker context.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `MT5_SERVER_TZ` | — | Broker IANA timezone, such as `Europe/Athens`; required to recognize and normalize server-clock epochs with DST-aware offsets, and used for session/calendar calculations. |
+| `MT5_SERVER_TZ` | — | The clock of the broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone. Used to convert broker times to UTC, summer time included, and for trading days and sessions. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC. A non-zero value overrides `MT5_SERVER_TZ`, including server-clock recognition and conversion. |
 | `CLIENT_TZ` / `MT5_CLIENT_TZ` | auto-detect | Display timezone; `CLIENT_TZ` wins if both are set. |
 | `MTDATA_BROKER_TIME_CHECK` | `false` | Optionally perform additional live tick/bar freshness verification. |
@@ -102,7 +102,7 @@ uses the upstream native-UTC contract rather than guessing an offset from a
 possibly stale tick:
 
 ```ini
-MT5_SERVER_TZ=Europe/Athens
+MT5_SERVER_TZ=America/New_York+7
 ```
 
 Intraday candle grids use this broker clock too. For example, an H4 grid at

@@ -548,8 +548,8 @@ def _clock_contradiction(lead_seconds: float, offset_seconds: int) -> str:
     return (
         f"The newest MT5 quote is {round(lead_seconds / 60)} minutes ahead of the PC clock, but the "
         f"configured broker offset is {offset_seconds / 3600:+g} hours. Either MT5_SERVER_TZ (or "
-        "MT5_TIME_OFFSET_MINUTES) is missing or wrong, or the PC clock is. Set the broker's timezone in "
-        ".env and restart mtdata, or correct the PC clock."
+        "MT5_TIME_OFFSET_MINUTES) is missing or wrong, or the PC clock is. Set the broker's clock in .env "
+        "(MT5_SERVER_TZ=America/New_York+7 for most forex brokers) and restart mtdata, or correct the PC clock."
     )
 
 

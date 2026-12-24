@@ -21,7 +21,7 @@ import {
   forecastResultFeedback,
   mapCompactForecastToSeries,
 } from '../../lib/compactForecast'
-import { formatDateTime } from '../../lib/time'
+import { epochFormatter, formatDateTime } from '../../lib/time'
 import { chartWorkspaceLivePollMs } from '../../lib/timeframes'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
 import { chartQueryActivity, mergeHistoryBars } from '../../lib/historyBars'
@@ -198,7 +198,7 @@ export function useChartWorkspace() {
       ?? histDataResponse?.meta?.runtime?.timezone?.server?.tz
     if (!candidate) return undefined
     try {
-      new Intl.DateTimeFormat('en-US', { timeZone: candidate }).format(0)
+      epochFormatter(candidate, {})(0)
       return candidate
     } catch {
       return undefined
@@ -533,7 +533,7 @@ export function useChartWorkspace() {
       volumeProfileState.error ? `Volume profile: ${volumeProfileState.error}` : null,
       exposureState.error ? `Exposure: ${exposureState.error}` : null,
       timezoneMode === 'server' && !serverTimeZone
-        ? 'Exchange timezone unavailable; configure an IANA MT5_SERVER_TZ value.'
+        ? 'Exchange timezone unavailable; set MT5_SERVER_TZ, for example to America/New_York+7.'
         : null,
       ...missingIndicatorMessages(
         chartIndicators,

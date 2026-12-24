@@ -108,7 +108,7 @@ def _missing_broker_session_timezone_error(
     return (
         f"{timeframe} date-only and calendar bounds need MT5_SERVER_TZ or a "
         "non-zero MT5_TIME_OFFSET_MINUTES so they resolve broker-local session "
-        "days. Set MT5_SERVER_TZ (for example Europe/Nicosia) or pass an "
+        "days. Set MT5_SERVER_TZ (America/New_York+7 for most forex brokers) or pass an "
         "explicit UTC timestamp."
     )
 

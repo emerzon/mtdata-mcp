@@ -46,7 +46,7 @@ Put configuration in the project `.env` (loaded on startup) or set real environm
 MT5_LOGIN=12345678
 MT5_PASSWORD=your_password
 MT5_SERVER=YourBroker-Demo
-MT5_SERVER_TZ=Europe/Athens        # optional broker session/calendar timezone
+MT5_SERVER_TZ=America/New_York+7   # clock of the broker's server; fits most forex brokers
 
 # MCP server (SSE / streamable-HTTP)
 MCP_TRANSPORT=sse

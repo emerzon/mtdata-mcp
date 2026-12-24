@@ -3,9 +3,12 @@
 import logging
 import math
 import os
+import struct
 import threading
 import warnings
 from datetime import datetime, timezone
+from functools import lru_cache
+from io import BytesIO
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -28,15 +31,34 @@ _ENV_LOAD_LOCK = threading.Lock()
 _LOGGER = logging.getLogger(__name__)
 
 
+# The clock of most forex brokers. Their day ends at 17:00 in New York, so it is UTC+2, and UTC+3 while
+# New York has summer time. No IANA zone does that: Athens changes its clocks on other days.
+NEW_YORK_PLUS_7 = "America/New_York+7"
+
+
 class InvalidTimezoneConfiguration(ValueError):
-    """Raised when an explicitly configured IANA timezone is invalid."""
+    """Raised when an explicitly configured timezone is invalid."""
+
+
+@lru_cache(maxsize=1)
+def _new_york_plus_7() -> ZoneInfo:
+    """Build the zone from its POSIX rule, so that datetime and pandas use it like any other."""
+    name = b"EET\0"
+    header = struct.pack(">4sc15x6l", b"TZif", b"2", 0, 0, 0, 0, 1, len(name))
+    block = header + struct.pack(">lBB", 7200, 0, 0) + name
+    return ZoneInfo.from_file(BytesIO(block + block + b"\nEET-2EEST,M3.2.0/9,M11.1.0/9\n"), key=NEW_YORK_PLUS_7)
+
+
+def load_timezone(name: str) -> ZoneInfo:
+    """Return an IANA zone or America/New_York+7. Raises what ZoneInfo raises for unknown names."""
+    return _new_york_plus_7() if name.casefold() == NEW_YORK_PLUS_7.casefold() else ZoneInfo(name)
 
 
 def _zoneinfo_from_name(name: Optional[str]):
     if not name:
         return None
     try:
-        return ZoneInfo(str(name))
+        return load_timezone(str(name))
     except (ZoneInfoNotFoundError, Exception):
         return None
 
@@ -46,13 +68,13 @@ def _validated_timezone_name(name: str, raw: Optional[str]) -> Optional[str]:
     if not text:
         return None
     try:
-        ZoneInfo(text)
+        return load_timezone(text).key
     except (ZoneInfoNotFoundError, ValueError) as exc:
+        expected = f"{NEW_YORK_PLUS_7!r}, the clock of most forex brokers, or " if name == "MT5_SERVER_TZ" else ""
         raise InvalidTimezoneConfiguration(
-            f"Invalid {name}={raw!r}; expected an installed IANA timezone "
+            f"Invalid {name}={raw!r}; expected {expected}an installed IANA timezone "
             "such as 'America/Chicago' or 'Europe/Athens'."
         ) from exc
-    return text
 
 
 def _detect_local_client_tz():

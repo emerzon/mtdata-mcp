@@ -10,6 +10,7 @@ import {
   Time,
 } from 'lightweight-charts'
 import { useEffect, useRef } from 'react'
+import { epochFormatter } from '../lib/time'
 import type { HistoryBar, ChartOverlay, PriceLineSpec } from '../types'
 
 export type OHLCChartProps = {
@@ -22,7 +23,7 @@ export type OHLCChartProps = {
   timeZone?: string
 }
 
-const chartTimeFormatters = new Map<string, Intl.DateTimeFormat>()
+const chartTimeFormatters = new Map<string, (epochSeconds: number) => string>()
 
 function formatChartTime(time: Time, timeZone: string, detailed: boolean): string {
   const epoch = Number(time)
@@ -30,8 +31,7 @@ function formatChartTime(time: Time, timeZone: string, detailed: boolean): strin
   const key = `${timeZone}:${detailed ? 'detailed' : 'tick'}`
   let formatter = chartTimeFormatters.get(key)
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(undefined, {
-      timeZone,
+    formatter = epochFormatter(timeZone, {
       month: 'short',
       day: '2-digit',
       hour: '2-digit',
@@ -41,7 +41,7 @@ function formatChartTime(time: Time, timeZone: string, detailed: boolean): strin
     })
     chartTimeFormatters.set(key, formatter)
   }
-  return formatter.format(new Date(epoch * 1000))
+  return formatter(epoch)
 }
 
 export function OHLCChart({

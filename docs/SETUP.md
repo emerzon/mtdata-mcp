@@ -232,8 +232,8 @@ MT5_SERVER=your_broker_server
 # Deterministic timestamp presentation
 CLIENT_TZ=UTC
 
-# Optional broker session/calendar timezone
-MT5_SERVER_TZ=Europe/Athens
+# The clock of your broker's server (this one fits most forex brokers)
+MT5_SERVER_TZ=America/New_York+7
 
 # Optional trade guardrails
 MTDATA_TRADE_GUARDRAILS_ENABLED=1
@@ -269,8 +269,8 @@ MT5_TIME_OFFSET_MINUTES=-240 # Server is UTC-4 (e.g., Eastern US)
 
 **Option 2: Timezone name**
 ```ini
-MT5_SERVER_TZ=Europe/Athens
-MT5_SERVER_TZ=America/New_York
+MT5_SERVER_TZ=America/New_York+7  # Most forex brokers: the day ends at 17:00 in New York
+MT5_SERVER_TZ=Europe/London       # Any IANA timezone
 ```
 
 An incorrect setting can misclassify broker-local boundaries. On a terminal

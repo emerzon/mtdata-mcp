@@ -19,6 +19,7 @@ from mtdata.shared.runtime_metadata import (
     build_runtime_timezone_meta,
 )
 
+from ..bootstrap.settings import load_timezone
 from ..shared.market_sessions import (
     MARKET_SESSIONS,
     exchange_holidays,
@@ -239,7 +240,7 @@ def _runtime_meta_tzinfo(
     tz_name = meta.get("tz")
     if isinstance(tz_name, str) and tz_name.strip():
         try:
-            return ZoneInfo(tz_name.strip()), tz_name.strip()
+            return load_timezone(tz_name.strip()), tz_name.strip()
         except Exception:
             pass
     if allow_offset:

@@ -44,7 +44,7 @@ bounds and results. Public payload timestamps remain UTC after normalization.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MT5_SERVER_TZ` | — | IANA timezone used for broker session/calendar boundaries and server-clock recognition/conversion (e.g. `Europe/Athens`). Handles DST automatically. |
+| `MT5_SERVER_TZ` | — | The clock of your broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone such as `Europe/London`. Handles summer time automatically. |
 | `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC in minutes. A non-zero value overrides `MT5_SERVER_TZ`. |
 | `MT5_CLIENT_TZ` / `CLIENT_TZ` | auto-detect | IANA timezone of the local machine. `CLIENT_TZ` takes precedence if both are set. |
 
@@ -56,15 +56,21 @@ Configure these when broker-local boundaries matter or when the terminal uses
 broker server-clock epochs. Detection verifies a configured offset; without
 one, mtdata follows MT5's native-UTC contract rather than inferring a clock
 offset from a potentially stale tick.
-Prefer `MT5_SERVER_TZ` because it adjusts for DST. Use
+Prefer `MT5_SERVER_TZ` because it adjusts for summer time. Use
 `MT5_TIME_OFFSET_MINUTES` only when you know a fixed session offset, and avoid
 setting both unless you intentionally want the fixed offset to win.
 
+**Which value fits?** Most forex brokers end their trading day at 17:00 in New
+York. Their clock shows New York time plus 7 hours: UTC+2 in winter, UTC+3 in
+summer, changed on the American dates. That is `America/New_York+7`.
+`Europe/Athens` looks the same for most of the year but changes on other days,
+so it is an hour off for about four weeks.
+
 ```ini
 # Option A — timezone name (recommended)
-MT5_SERVER_TZ=Europe/Athens
+MT5_SERVER_TZ=America/New_York+7
 
-# Option B — fixed offset
+# Option B — fixed offset, for a broker without summer time
 MT5_TIME_OFFSET_MINUTES=120
 ```
 
