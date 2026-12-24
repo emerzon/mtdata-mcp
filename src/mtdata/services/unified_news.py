@@ -339,7 +339,7 @@ def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float,
     if context.asset_class == "equity":
         if "match_reason" in item.metadata:  # Finviz knows the company's name, the broker only describes it
             return 3.0, item.metadata["match_reason"]
-        ticker = (context.tickers or [context.symbol])[0]
+        ticker = (context.tickers or [context.symbol])[-1]
         evidence = headline_evidence(item.title, ticker=ticker, company=context.description or "")
         if evidence:
             return 3.0, {"basis": evidence}

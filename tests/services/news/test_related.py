@@ -48,6 +48,13 @@ def test_the_market_feed_counts_for_a_share_only_if_it_names_the_company(feed):
     assert titles(feed.news("AAPL.NAS"), "related_news") == ["Apple, Nvidia lead rally"]
 
 
+def test_an_unknown_suffix_does_not_hide_the_ticker_in_other_feeds(feed):
+    feed.broker["AAPL.OQ"] = feed.broker["AAPL.NAS"]
+    feed.companies["AAPL"] = []
+    feed.general = [headline("iPhone sales slow in China", 1), headline("Analyst names MSFT and AAPL", 2)]
+    assert titles(feed.news("AAPL.OQ"), "related_news") == ["iPhone sales slow in China", "Analyst names MSFT and AAPL"]
+
+
 @pytest.mark.parametrize("ticker", ["ON", "IT", "NOW", "ALL", "ARE", "KEY", "SO", "HAS"])
 def test_tickers_that_are_words_do_not_match_every_headline(feed, ticker):
     feed.companies[ticker] = []
