@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, List, Literal, Optional, Tuple
+from typing import Any, Iterator, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -41,6 +41,82 @@ def compute_atr_sma(
         )
     except (TypeError, ValueError):
         return tr.astype(float)
+
+
+# Smallest swing, in median ATR(14) of the bars. 3 ATR give 6.0 to 6.9 swings per 100 bars and legs of 5 ATR on every
+# timeframe from M5 to D1 (second half of 13 markets, chosen on the first half); 1.5 ATR give 22 to 23 wiggles.
+DEFAULT_SWING_ATR = 3.0
+# In shorter legs the wave rules and Fibonacci ratios would compare single bars.
+MIN_LEG_BARS = 5
+
+
+@dataclass(frozen=True)
+class Swing:
+    """A turning point of the price."""
+
+    index: int
+    kind: Literal["high", "low"]
+    price: float
+    confirmed_at: Optional[int] = None  # bar that proved the turn; None while the point can still move
+
+
+def ohlc_arrays(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Open, high, low and close of the bars."""
+    prices = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    if not np.isfinite(prices).all():
+        raise ValueError("Every bar needs an open, high, low and close.")
+    open_, high, low, close = prices.T
+    return open_, high, low, close
+
+
+def median_atr(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> float:
+    """Median ATR(14) of the bars: the unit for swing sizes and distances. 0 with too few bars."""
+    atr = compute_atr_sma(high, low, close, 14)
+    atr = atr[np.isfinite(atr)]
+    return float(np.median(atr)) if atr.size else 0.0
+
+
+def find_swings(
+    open_: np.ndarray, high: np.ndarray, low: np.ndarray, close: np.ndarray, min_move: float
+) -> List[Swing]:
+    """Turning points with a move of at least ``min_move`` on both sides, highs and lows in turn.
+
+    A bar counts as two prices, its low first if it closed up, else its high first. The last swing is the
+    extreme of the leg that is still running, so nothing has confirmed it yet.
+    """
+    if not min_move > 0:
+        return []
+    rising = close >= open_
+    path = np.empty(2 * close.size)
+    path[0::2] = np.where(rising, low, high)
+    path[1::2] = np.where(rising, high, low)
+    found = sorted(
+        [(int(at), "high") for at in find_peaks(path, prominence=min_move)[0]]
+        + [(int(at), "low") for at in find_peaks(-path, prominence=min_move)[0]]
+    )
+    # Two highs or two lows in a row are the same price twice: keep the first.
+    turns = [turn for before, turn in zip([(0, "")] + found, found) if turn[1] != before[1]]
+    if not turns:
+        return []
+
+    swings: List[Swing] = []
+    for (at, kind), (until, _) in zip(turns, turns[1:] + [(path.size - 1, "")]):
+        away = np.abs(path[at : until + 1] - path[at])
+        confirmed = at + int(np.argmax(away >= min_move))
+        swings.append(Swing(at // 2, kind, float(path[at]), confirmed // 2))
+    at, kind = turns[-1]
+    rest = path[at:]
+    at += int(np.argmin(rest) if kind == "high" else np.argmax(rest))
+    swings.append(Swing(at // 2, "low" if kind == "high" else "high", float(path[at])))
+    return swings
+
+
+def swing_runs(swings: Sequence[Swing], count: int) -> Iterator[Tuple[Swing, ...]]:
+    """Every ``count`` swings in a row whose legs last at least ``MIN_LEG_BARS`` bars."""
+    for first in range(len(swings) - count + 1):
+        run = tuple(swings[first : first + count])
+        if all(b.index - a.index >= MIN_LEG_BARS for a, b in zip(run, run[1:])):
+            yield run
 
 
 def fallback_local_extrema(
