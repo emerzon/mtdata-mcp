@@ -1,13 +1,13 @@
-"""Estimate the drift of every barrier simulator and the volatility of the GBM ones.
+"""Estimate the trend of every barrier simulator and the volatility of the GBM ones.
 
 The defaults were chosen by scoring first-touch forecasts against what the market
-did next on forex, index, crypto and stock history from M5 to D1:
+did next on forex, index, crypto and stock history from M1 to D1:
 
 * Volatility follows recent bars and the time of day. A flat average over the
   whole history overstated how often barriers are touched in every setting.
-* Drift keeps a quarter of the historical trend. The rest is almost entirely
+* Only a quarter of the past trend is kept. The rest is almost entirely
   estimation noise, and trading on it makes random walks look profitable. The
-  other simulators learn their drift from the same history, so they get it too.
+  other simulators learn their trend from the same history, so they get it too.
 
 The trend is that of the average price, not of the log price. A log price without
 drift still lifts the average price by half the variance, which would show up as a
@@ -15,84 +15,172 @@ profit on every long trade in a volatile symbol.
 """
 
 import math
-from typing import Any, Optional
+from dataclasses import dataclass, replace
+from functools import cached_property
+from typing import Any, NamedTuple, Optional
 
 import numpy as np
+import pandas as pd
 
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.time_of_day import hour_slots, slot_profile, slots_ahead
 from .barrier_constants import GBM_VOLATILITY_KEYS
-from .common import (
-    annualization_context,
-    next_times_from_last,
-    uses_standard_weekend_projection,
-)
+from .common import annualization_context
 from .monte_carlo import fit_garch_model
+from .volatility_models import decay_weights
 
 GBM_METHODS = frozenset({"mc_gbm", "mc_gbm_bb"})
 DEFAULT_DRIFT_SHRINKAGE = 0.75
+DEFAULT_EWMA_LAMBDA = 0.97
 # Weight of the previous estimate after each bar: an average age of 100 bars.
 ADAPTIVE_DECAY = 0.99
+MODEL_BARS = 2_000
 
 
-def _time_of_day_slots(
-    times: Any, count: int, horizon: int, symbol: Optional[str], timeframe: str,
-) -> tuple[np.ndarray, np.ndarray] | None:
-    """Clock slot of each past return and of each upcoming bar, if they can vary."""
-    seconds = TIMEFRAME_SECONDS.get(timeframe)
-    if times is None or not seconds or seconds >= 86_400:
-        return None
-    epochs = np.asarray(times, dtype=float)
-    if epochs.size != count + 1 or not np.isfinite(epochs).all():
-        return None
-
-    past = hour_slots(epochs[1:], seconds)
-    future = slots_ahead(past, epochs[1:], horizon)
-    if future is None:
-        future = hour_slots(next_times_from_last(
-            epochs[-1], seconds, horizon, timeframe=timeframe, symbol=symbol, observed_times=epochs,
-            skip_weekends=uses_standard_weekend_projection(symbol, seconds),
-        ), seconds)
-    return past, future
+def bars_to_load(timeframe: str) -> int:
+    """Bars that every estimate learns from."""
+    return MODEL_BARS
 
 
-def adaptive_sigma(
-    prices: np.ndarray, times: Any, horizon: int, *, symbol: Optional[str], timeframe: str,
-    decay: float = ADAPTIVE_DECAY,
-) -> float:
-    """Volatility per bar expected over the next ``horizon`` bars.
+class PastTrend(NamedTuple):
+    """Growth of the average price per bar, as a log ratio, and how it compares with chance."""
 
-    Uses absolute rather than squared returns so that a few extreme bars do not
-    dominate; the constant makes both agree for normal returns. Each return is
-    divided by the typical size for its time of day before recent bars are
-    weighted, and the result is scaled to the hours that lie ahead.
+    per_bar: float
+    t_value: float
+    bars: int
+
+
+@dataclass(frozen=True)
+class BarHistory:
+    """Closed bars that a forecast may learn from.
+
+    The trend and the simulators only see the last ``sample`` of them.
     """
-    returns = np.diff(np.log(np.asarray(prices, dtype=float)))
-    size = np.abs(returns - returns.mean()) * math.sqrt(math.pi / 2)
-    average = float(size.mean())
-    if not average > 0:
-        return 0.0
-    ahead = 1.0
-    slots = _time_of_day_slots(times, len(size), horizon, symbol, timeframe)
-    if slots is not None:
-        past, future = slots
-        profile = slot_profile(size, past)
-        size = size / profile[past]
-        ahead = float(np.sqrt(np.mean(profile[future] ** 2)))
-    weights = decay ** np.arange(len(size) - 1, -1, -1)
-    return float(weights @ size / weights.sum()) * ahead
+
+    closes: np.ndarray
+    times: Optional[np.ndarray]
+    symbol: str
+    timeframe: str
+    sample: int = MODEL_BARS
+
+    @classmethod
+    def from_frame(cls, frame: pd.DataFrame, symbol: str, timeframe: str) -> "BarHistory":
+        closes = frame["close"].to_numpy(dtype=float)
+        usable = np.isfinite(closes) & (closes > 0)
+        times = frame["time"].to_numpy(dtype=float)[usable] if "time" in frame else None
+        return cls(closes[usable], times, symbol, timeframe)
+
+    def part(self, start: int, end: int) -> "BarHistory":
+        """What a forecast could learn from the bars before ``end`` that begins with bar ``start``."""
+        times = None if self.times is None else self.times[start:end]
+        return replace(self, closes=self.closes[start:end], times=times)
+
+    def last(self, count: int) -> "BarHistory":
+        """Only the last ``count`` bars, all of which the trend and the simulators see as well."""
+        return replace(self.part(len(self.closes) - count, len(self.closes)), sample=count)
+
+    @cached_property
+    def returns(self) -> np.ndarray:
+        if len(self.closes) < 3:
+            raise ValueError("Calibration needs at least three prices.")
+        return np.diff(np.log(self.closes))
+
+    @property
+    def model_closes(self) -> np.ndarray:
+        return self.closes[-self.sample:]
+
+    @property
+    def model_returns(self) -> np.ndarray:
+        return self.returns[-(self.sample - 1):]
+
+    @cached_property
+    def trend(self) -> PastTrend:
+        changes = np.expm1(self.model_returns)
+        mean, error = float(changes.mean()), float(changes.std(ddof=1)) / math.sqrt(len(changes))
+        t_value = mean / error if error else math.copysign(math.inf, mean) if mean else 0.0
+        return PastTrend(math.log1p(mean), t_value, len(changes) + 1)
+
+    @cached_property
+    def _sizes(self) -> np.ndarray:
+        """Volatility that each return alone suggests.
+
+        Absolute rather than squared returns, so that a few extreme bars do not
+        dominate; the constant makes both agree for normal returns.
+        """
+        return np.abs(self.returns - self.returns.mean()) * math.sqrt(math.pi / 2)
+
+    def usual_sizes(self, horizon: int) -> tuple[np.ndarray, np.ndarray]:
+        """Usual size of each past return and each coming bar at its time of day.
+
+        Relative to the average bar. All ones for bars of a day or longer, and with less
+        than a week of bars.
+        """
+        seconds = TIMEFRAME_SECONDS[self.timeframe]
+        if self.times is not None and seconds < 86_400:
+            past = hour_slots(self.times[1:], seconds)
+            coming = slots_ahead(past, self.times[1:], horizon)
+            if coming is not None:
+                profile = slot_profile(self._sizes, past)
+                return profile[past], profile[coming]
+        return np.ones(len(self.returns)), np.ones(horizon)
+
+    def volatility(self, horizon: int, decay: Optional[float] = None) -> float:
+        """Volatility per bar expected over the next ``horizon`` bars.
+
+        Each return is divided by the typical size for its time of day before recent
+        bars are weighted, and the result is scaled to the hours that lie ahead.
+        """
+        past, coming = self.usual_sizes(horizon)
+        weights = decay_weights(len(self.returns), ADAPTIVE_DECAY if decay is None else decay)
+        return float(weights @ (self._sizes / past)) * float(np.sqrt(np.mean(coming**2)))
 
 
-def _price_drift_estimate(mode: str, returns: np.ndarray, params: dict[str, Any]) -> float:
-    """Growth of the average price per bar, as a log ratio, that is worth keeping."""
-    trend = float(np.log1p(np.expm1(returns).mean()))
+@dataclass(frozen=True)
+class PathInputs:
+    """What one method assumes about the bars ahead, for an average bar.
+
+    ``price_drift`` is the growth of the average price and ``mu`` the mean log return.
+    GBM gets both and its volatility ``sigma``. Other simulators model volatility
+    themselves, so they get only the one that the drift mode defines.
+    """
+
+    price_drift: Optional[float]
+    mu: Optional[float]
+    sigma: Optional[float]
+    # Where the trend comes from: past prices, the user, or nowhere.
+    trend_basis: str
+    # Usual size of the past returns that a simulator learns from, and of the coming bars.
+    past_sizes: np.ndarray
+    coming_sizes: np.ndarray
+
+    @property
+    def shares(self) -> np.ndarray:
+        """Variance of each coming bar relative to the average one."""
+        return np.ones_like(self.coming_sizes)
+
+    def with_trend(self, price_drift: float) -> "PathInputs":
+        mu = None if self.sigma is None else price_drift - self.sigma**2 / 2
+        return replace(self, price_drift=price_drift, mu=mu)
+
+    def with_volatility(self, factor: float) -> "PathInputs":
+        """The same trend of the average price, with larger or smaller moves."""
+        return self if self.sigma is None else replace(self, sigma=self.sigma * factor).with_trend(self.price_drift)
+
+    def per_bar(self) -> dict[str, float]:
+        values = {"price_drift": self.price_drift, "mu": self.mu, "sigma": self.sigma}
+        return {name: value for name, value in values.items() if value is not None}
+
+
+def _kept_trend(mode: str, history: BarHistory, params: dict[str, Any]) -> float:
+    """Growth of the average price per bar that is worth keeping."""
+    trend = history.trend.per_bar
     if mode == "zero":
         return 0.0
     if mode == "adaptive":
-        noise = float(returns.var(ddof=1)) / len(returns)
+        noise = float(history.model_returns.var(ddof=1)) / len(history.model_returns)
         return trend * trend**2 / (trend**2 + noise) if trend else 0.0
     if mode != "shrunk":
-        raise ValueError(f"Unknown drift_mode: {mode}")
+        raise ValueError(f"Unknown drift_mode: {mode}. Use shrunk, adaptive, zero, historical or manual.")
     shrinkage = float(params.get("drift_shrinkage", DEFAULT_DRIFT_SHRINKAGE))
     if not 0 <= shrinkage <= 1:
         raise ValueError("drift_shrinkage must be in [0, 1].")
@@ -101,17 +189,16 @@ def _price_drift_estimate(mode: str, returns: np.ndarray, params: dict[str, Any]
 
 def _volatility_estimate(mode: str, returns: np.ndarray, decay: float) -> float:
     if mode == "historical":
-        return float(returns.std(ddof=1)) + 1e-12
+        return float(returns.std(ddof=1))
     if mode == "robust":
         return float(np.median(abs(returns - np.median(returns)))) * 1.4826022185
     if mode == "garch":
         fitted, scale = fit_garch_model(returns)
         return math.sqrt(float(fitted.forecast(horizon=1, reindex=False).variance.iloc[-1, 0])) / scale
     if mode == "ewma":
-        weights = decay ** np.arange(len(returns) - 1, -1, -1)
-        center = np.average(returns, weights=weights)
-        return math.sqrt(float(np.average((returns - center) ** 2, weights=weights)))
-    raise ValueError(f"Unknown volatility_mode: {mode}")
+        weights = decay_weights(len(returns), decay)
+        return math.sqrt(float(weights @ (returns - weights @ returns) ** 2))
+    raise ValueError(f"Unknown volatility_mode: {mode}. Use adaptive, historical, ewma, robust, garch or manual.")
 
 
 def with_drift(prices: Any, drift: float) -> np.ndarray:
@@ -121,63 +208,58 @@ def with_drift(prices: Any, drift: float) -> np.ndarray:
     return values * np.exp((np.diff(np.log(values)).mean() - drift) * bars_ago)
 
 
-def path_inputs(
-    method: str, params: dict[str, Any], prices: np.ndarray, symbol: str, timeframe: str,
-    times: Any = None, *, horizon: int = 1,
-) -> dict[str, float]:
-    """Drift and volatility per bar for one simulator.
+def _given_per_bar(params: dict[str, Any], history: BarHistory) -> dict[str, float]:
+    """The user's annual ``mu`` and ``sigma``, per bar."""
+    given = {}
+    for name in ("mu", "sigma"):
+        if params.get(name) is None:
+            continue
+        value = float(params[name])
+        if not math.isfinite(value) or (name == "sigma" and value <= 0):
+            raise ValueError("Annual drift must be finite and volatility must be finite and positive.")
+        bars, _ = annualization_context(
+            history.timeframe, history.symbol, observed_times=history.times, observed_timeframe=history.timeframe,
+        )
+        given[name] = value / (bars if name == "mu" else math.sqrt(bars))
+    return given
 
-    ``mu`` is the mean log return and ``price_drift`` the growth of the average price.
-    GBM gets both plus its volatility ``sigma``. Other simulators model volatility
-    themselves, so they get only the one that the drift mode defines.
-    """
+
+def path_inputs(method: str, params: dict[str, Any], history: BarHistory, *, horizon: int) -> PathInputs:
+    """Trend and volatility per bar for one simulator."""
     gbm = method in GBM_METHODS
     if not gbm and GBM_VOLATILITY_KEYS.intersection(params):
         raise ValueError("Volatility settings require method=mc_gbm or mc_gbm_bb.")
-    inputs = {}
-    for name in ("mu", "sigma"):
-        if name in params:
-            value = float(params[name])
-            if not math.isfinite(value) or (name == "sigma" and value <= 0):
-                raise ValueError("Annual drift must be finite and volatility must be finite and positive.")
-            bars, _ = annualization_context(
-                timeframe, symbol, observed_times=times, observed_timeframe=timeframe,
-            )
-            inputs[name] = value / (bars if name == "mu" else math.sqrt(bars))
-    drift = params.get("drift_mode", "manual" if "mu" in inputs else "shrunk")
-    vol = params.get("volatility_mode", "manual" if "sigma" in inputs else "adaptive")
-    if (drift == "manual") != ("mu" in inputs) or (vol == "manual") != ("sigma" in inputs):
+    given = _given_per_bar(params, history)
+    drift = params.get("drift_mode", "manual" if "mu" in given else "shrunk")
+    volatility = params.get("volatility_mode", "manual" if "sigma" in given else "adaptive")
+    if (drift == "manual") != ("mu" in given) or (volatility == "manual") != ("sigma" in given):
         raise ValueError("Use mu only with manual drift and sigma only with manual volatility.")
     if "drift_shrinkage" in params and drift != "shrunk":
         raise ValueError("drift_shrinkage requires drift_mode=shrunk.")
-    if "ewma_lambda" in params and drift != "ewma" and vol not in ("ewma", "adaptive"):
-        raise ValueError("ewma_lambda requires EWMA drift, or EWMA or adaptive volatility.")
-    if len(prices) < 3 or np.any(prices <= 0) or not np.isfinite(prices).all():
-        raise ValueError("Calibration needs at least three finite positive prices.")
-    decay = float(params.get("ewma_lambda", 0.97))
+    if "ewma_lambda" in params and (not gbm or volatility not in ("ewma", "adaptive")):
+        raise ValueError("ewma_lambda requires EWMA or adaptive volatility.")
+    decay = float(params.get("ewma_lambda", DEFAULT_EWMA_LAMBDA))
     if not 0 < decay < 1:
         raise ValueError("ewma_lambda must be between 0 and 1.")
-    returns = np.diff(np.log(prices))
+
+    price_drift = None
+    mu = given.get("mu")
     if drift == "historical":
-        inputs["mu"] = float(returns.mean())
-    elif drift == "ewma":
-        inputs["mu"] = float(np.average(returns, weights=decay ** np.arange(len(returns) - 1, -1, -1)))
+        mu = float(history.model_returns.mean())
     elif drift != "manual":
-        inputs["price_drift"] = _price_drift_estimate(drift, returns, params)
-    if not gbm:
-        return inputs
-    if vol == "adaptive":
-        inputs["sigma"] = adaptive_sigma(
-            prices, times, horizon, symbol=symbol, timeframe=timeframe,
-            decay=decay if "ewma_lambda" in params else ADAPTIVE_DECAY,
-        ) + 1e-12
-    elif vol != "manual":
-        inputs["sigma"] = _volatility_estimate(vol, returns, decay)
-    if not math.isfinite(inputs["sigma"]) or inputs["sigma"] <= 0:
-        raise ValueError("Estimated volatility must be finite and positive.")
-    half_variance = inputs["sigma"] ** 2 / 2
-    if "mu" in inputs:
-        inputs["price_drift"] = inputs["mu"] + half_variance
-    else:
-        inputs["mu"] = inputs["price_drift"] - half_variance
-    return inputs
+        price_drift = _kept_trend(drift, history, params)
+    sigma = given.get("sigma")
+    if gbm and volatility == "adaptive":
+        sigma = history.volatility(horizon, decay if "ewma_lambda" in params else None)
+    elif gbm and volatility != "manual":
+        sigma = _volatility_estimate(volatility, history.model_returns, decay)
+    if gbm:
+        sigma += 1e-12  # prices that never moved
+        if not math.isfinite(sigma):
+            raise ValueError("Estimated volatility must be finite.")
+        if price_drift is None:
+            price_drift = mu + sigma**2 / 2
+        mu = price_drift - sigma**2 / 2
+    past, coming = history.usual_sizes(horizon)
+    basis = {"manual": "given", "zero": "none"}.get(drift, "past")
+    return PathInputs(price_drift, mu, sigma, basis, past[-(history.sample - 1):], coming)

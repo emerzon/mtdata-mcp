@@ -51,15 +51,15 @@ BARRIER_PROB_METHODS: tuple[BarrierProbMethodLiteral, ...] = (
 BARRIER_COMMON_SIM_PARAM_KEYS = frozenset({
     "n_sims", "seed", "sims", "enable_stability_analysis", "calibration_windows", "stability_thresholds",
 })
-# Every simulator accepts a drift assumption. The others model volatility
-# themselves, so only GBM takes it from outside.
-BARRIER_DRIFT_KEYS = frozenset({"mu", "drift_mode", "drift_shrinkage", "ewma_lambda"})
-GBM_VOLATILITY_KEYS = frozenset({"sigma", "volatility_mode"})
+# Every method accepts a trend. Simulators other than GBM model volatility themselves,
+# so only GBM takes it from outside.
+BARRIER_DRIFT_KEYS = frozenset({"mu", "drift_mode", "drift_shrinkage"})
+GBM_VOLATILITY_KEYS = frozenset({"sigma", "volatility_mode", "ewma_lambda"})
 BARRIER_METHOD_SIM_PARAM_KEYS = {
     method: BARRIER_DRIFT_KEYS | keys
     for method, keys in {
         "mc_gbm": GBM_VOLATILITY_KEYS,
-        "mc_gbm_bb": GBM_VOLATILITY_KEYS | {"bridge_mode"},
+        "mc_gbm_bb": GBM_VOLATILITY_KEYS,
         "hmm_mc": {"n_states"},
         "garch": {"p", "q"},
         "bootstrap": {"block_size"},
@@ -67,29 +67,18 @@ BARRIER_METHOD_SIM_PARAM_KEYS = {
         "jump_diffusion": {"jump_lambda", "jump_mu", "jump_sigma", "jump_threshold", "lambda"},
     }.items()
 }
-# Scored on forex, index, crypto and stock history from M5 to D1, the bridged GBM
-# was the most accurate simulator or level with the best one at every timeframe.
-AUTO_BARRIER_METHOD = "mc_gbm_bb"
-AUTO_BARRIER_REASON = "auto: most accurate simulator in historical tests"
+# This model has an exact solution. Paths are only needed for orders that wait for a fill
+# and for stops that fill at closes.
+EXACT_METHOD = "mc_gbm_bb"
+# Scored on forex, index, crypto and stock history from M5 to D1, constant volatility with
+# touches inside bars was the most accurate model or level with the best one at every timeframe.
+AUTO_BARRIER_METHOD = EXACT_METHOD
+AUTO_BARRIER_REASON = "auto: most accurate method in historical tests"
 # In the same tests, averaging it with a changing-volatility model was as accurate.
 # Every larger combination was worse.
 DEFAULT_ENSEMBLE_METHODS = ("mc_gbm_bb", "heston")
 # Models compared when selection_mode=walk_forward or ensemble_agg=performance.
 AUTO_BARRIER_CANDIDATES = ("mc_gbm_bb", "bootstrap", "mc_gbm")
-
-BARRIER_SAMPLING_CI_METHODS = frozenset(
-    {
-        "auto",
-        "bootstrap",
-        "garch",
-        "heston",
-        "hmm_mc",
-        "jump_diffusion",
-        "mc_gbm",
-        "mc_gbm_bb",
-    }
-)
-BARRIER_SAMPLING_CI_METHOD = "simulation_sampling_interval"
 
 
 def _method_param_keys(method: str) -> set[str]:
@@ -99,12 +88,15 @@ def _method_param_keys(method: str) -> set[str]:
         return {"selection_mode"}.union(*candidates) - GBM_VOLATILITY_KEYS
     if method == "ensemble":
         return set().union(*BARRIER_METHOD_SIM_PARAM_KEYS.values()) - GBM_VOLATILITY_KEYS
+    if method == "closed_form":
+        return set(BARRIER_DRIFT_KEYS | GBM_VOLATILITY_KEYS)
     return set(BARRIER_METHOD_SIM_PARAM_KEYS.get(method, ()))
 
 
 def barrier_simulation_param_keys(method: str) -> set[str]:
-    """Return simulator parameter names accepted by one barrier method."""
-    return set(BARRIER_COMMON_SIM_PARAM_KEYS) | _method_param_keys(method)
+    """Names that one barrier method accepts in ``params``."""
+    shared = frozenset() if method == "closed_form" else BARRIER_COMMON_SIM_PARAM_KEYS
+    return shared | _method_param_keys(method)
 
 
 def _barrier_param_rows(method: str) -> list[dict[str, str]]:
@@ -120,42 +112,35 @@ def barrier_method_catalog_rows() -> list[dict[str, Any]]:
             "selection_mode=walk_forward compares models on recent history first."
         ),
         "closed_form": (
-            "Analytic GBM single-barrier hit probability. Requires "
-            "barrier.kind='single_price'."
+            "Odds of reaching one price level, calculated exactly with the model of "
+            "mc_gbm_bb. Requires barrier.kind='single_price'."
         ),
-        "mc_gbm": "Geometric Brownian motion Monte Carlo barrier probabilities.",
+        "mc_gbm": "Constant volatility, simulated and checked at bar closes only.",
         "mc_gbm_bb": (
-            "GBM Monte Carlo with Brownian-bridge intra-bar hit detection."
+            "Constant volatility, calculated exactly with touches inside bars (default)."
         ),
-        "hmm_mc": "Hidden Markov regime-switching Monte Carlo barrier probabilities.",
-        "garch": "GARCH Monte Carlo barrier probabilities.",
-        "bootstrap": "Block-bootstrap Monte Carlo barrier probabilities.",
-        "heston": "Heston stochastic-volatility Monte Carlo barrier probabilities.",
-        "jump_diffusion": "Jump-diffusion Monte Carlo barrier probabilities.",
+        "hmm_mc": "Simulated hidden Markov regimes with volatilities of their own.",
+        "garch": "Simulated GARCH volatility.",
+        "bootstrap": "Paths made from blocks of past returns.",
+        "heston": "Simulated Heston stochastic volatility.",
+        "jump_diffusion": "Simulated constant volatility with sudden jumps.",
     }
     for name in BARRIER_PROB_METHODS:
-        supports_sampling_ci = name in BARRIER_SAMPLING_CI_METHODS
         if name == "closed_form":
             barrier_kinds = ["single_price"]
         elif name == "auto":
             barrier_kinds = ["single_price", "tp_sl"]
         else:
             barrier_kinds = ["tp_sl"]
-        row: dict[str, Any] = {
+        rows.append({
             "method": name,
             "available": True,
-            "description": descriptions.get(
-                name, f"Barrier probability method '{name}'."
-            ),
+            "description": descriptions[name],
             "params": _barrier_param_rows(name),
             "tool": "forecast_barrier_prob",
             "namespace": "barrier",
             "category": "barrier",
             "barrier_kinds": barrier_kinds,
-            "supports_ci": supports_sampling_ci,
-        }
-        if supports_sampling_ci:
-            row["ci_method"] = BARRIER_SAMPLING_CI_METHOD
-            row["ci_kind"] = "simulation_sampling"
-        rows.append(row)
+            "supports_ci": False,
+        })
     return rows

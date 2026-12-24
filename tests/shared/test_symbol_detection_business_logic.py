@@ -17,6 +17,10 @@ def test_shared_crypto_symbol_hints_include_extended_tokens() -> None:
 
 def test_crypto_symbol_detection_stays_consistent_across_modules() -> None:
     for symbol in (
+        "BTCUSD",
+        "ETHUSD",
+        "solusd",
+        "XRPUSD",
         "BNBUSDT",
         "TRXUSD",
         "NEARUSD",
@@ -30,6 +34,7 @@ def test_crypto_symbol_detection_stays_consistent_across_modules() -> None:
 
     for symbol in (
         "EURUSD",
+        "AAPL",
         "SOLV",
         "ATOM",
         "UNIT",

@@ -88,7 +88,7 @@ def report_generate(
               barrier_method/search_profile/grid_style/TP-SL grid keys, patterns_mode/patterns_limit,
               extra_timeframes/pivot_timeframes, and advanced regime keys
               (regime_limit, regime_lookback, cp_threshold, hmm_states).
-    - denoise: pass-through to candles, forecast, backtest, volatility, and barriers.
+    - denoise: pass-through to candles, forecast, backtest, and volatility.
     - max_runtime: cooperative wall-clock budget in seconds. Static section
       estimates are advisory and do not omit work; new sub-tools stop after the
       deadline, and an already-running native/MT5 call is allowed to finish.

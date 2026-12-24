@@ -1,3 +1,5 @@
+"""Odds compared with what happened after past closes."""
+
 import inspect
 import math
 
@@ -9,11 +11,48 @@ from mtdata.forecast import barrier_backtest as engine
 from mtdata.forecast.barrier_metrics import probability_scores
 from mtdata.forecast.requests import ForecastBarrierBacktestRequest
 
+from ._helpers import walk
+
+
+def _row(outcome, *odds, result=0.0):
+    return {
+        "probabilities": dict(zip(("tp", "sl", "timeout"), odds)), "outcome": outcome, "net_return_pct": result,
+        "ambiguous": outcome == "tie",
+    }
+
+
+def _experiment(**options):
+    options = {
+        "lookback": 20, "horizon": 2, "steps": 2, "n_sims": 200, "detail": "full",
+        "barrier": {"unit": "pct", "take_profit": 1, "stop_loss": 1}, **options,
+    }
+    return ForecastBarrierBacktestRequest(symbol="EURUSD", **options)
+
+
+@pytest.fixture
+def replay(monkeypatch):
+    """Run the backtest on given bars. ``loads`` holds how many were asked for."""
+    loads = []
+
+    def run(frame, **options):
+        monkeypatch.setattr(engine, "fetch_history", lambda *args, **period: loads.append(args[2]) or frame)
+        return engine.run_barrier_backtest(_experiment(**options))
+
+    monkeypatch.setattr(engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
+    monkeypatch.setattr(engine, "get_tick_size", lambda symbol: 0.01)
+    run.loads = loads
+    return run
+
+
+@pytest.fixture
+def flat():
+    frame = pd.DataFrame(np.full((24, 4), 100.0), columns=["open", "high", "low", "close"])
+    frame["time"] = 3600.0 * np.arange(24)
+    return frame
+
 
 def test_brier_log_loss_and_sequential_reference():
-    rows = [{"probabilities": {"tp": 0.5, "sl": 0.5, "timeout": 0}, "outcome": actual,
-             "net_return_pct": pnl, "ambiguous": False} for actual, pnl in [("tp", 1), ("sl", -2)]]
-    scores = probability_scores(rows)
+    scores = probability_scores([_row("tp", 0.5, 0.5, 0, result=1), _row("sl", 0.5, 0.5, 0, result=-2)])
     assert scores["brier_score"] == 0.5
     assert scores["base_rate_brier_score"] == pytest.approx((2 / 3 + 0.875) / 2)
     assert scores["log_loss"] == pytest.approx(math.log(2))
@@ -22,42 +61,59 @@ def test_brier_log_loss_and_sequential_reference():
     assert scores["sample_status"] == "limited"
 
 
-def experiment(**options):
-    return ForecastBarrierBacktestRequest(
-        symbol="EURUSD", lookback=20, horizon=2, steps=2, n_sims=200, detail="full",
-        barrier={"unit": "pct", "take_profit": 1, "stop_loss": 1}, **options,
-    )
-
-
-def test_anchor_never_uses_future_and_ohlc_labels_include_ties(monkeypatch):
-    frame = pd.DataFrame(np.full((24, 4), 100.0), columns=["open", "high", "low", "close"])
-    frame["time"] = np.arange(24)
-    frame.loc[20, "high"] = 102
-    frame.loc[22, ["high", "low"]] = [102, 98]
-    monkeypatch.setattr(engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
-    monkeypatch.setattr(engine, "get_tick_size", lambda symbol: 0.01)
-    monkeypatch.setattr(engine, "fetch_history", lambda *args, **kwargs: frame)
-    request = experiment(same_bar_policy="neutral", cost_bps=5)
-    result = engine.run_barrier_backtest(request)
-    first, second = result["forecasts"]
-    assert [first["anchor_time"], second["anchor_time"]] == ["1970-01-01T00:00:19Z", "1970-01-01T00:00:21Z"]
+def test_anchor_never_uses_future_and_labels_follow_the_candles(replay, flat):
+    flat.loc[20, "high"] = 102
+    flat.loc[22, ["high", "low"]] = [102, 98]
+    first, second = replay(flat, same_bar_policy="neutral")["forecasts"]
+    assert [first["anchor_time"], second["anchor_time"]] == ["1970-01-01T19:00:00Z", "1970-01-01T21:00:00Z"]
     assert [first["outcome"], second["outcome"]] == ["tp", "tie"]
-    assert result["metrics"]["realized_ev_pct"] == pytest.approx(0.45)
-    frame.loc[20, ["close", "low"]] = [97, 96]
-    assert engine.walk_forward(request, frame)[0]["probabilities"] == first["probabilities"]
+    flat.loc[20, ["close", "low"]] = [97, 96]
+    assert engine.walk_forward(_experiment(), flat)[0]["probabilities"] == first["probabilities"]
     with pytest.raises(ValueError, match="increasing"):
-        engine.walk_forward(request, frame.iloc[::-1])
+        engine.walk_forward(_experiment(), flat.iloc[::-1])
     with pytest.raises(ValueError, match="spacing"):
-        experiment(spacing=1)
+        _experiment(spacing=1)
 
 
-def test_percentage_levels_are_snapped_before_observing_high(monkeypatch):
-    frame = pd.DataFrame(np.full((24, 4), 100.0), columns=["open", "high", "low", "close"])
-    frame.loc[20, "high"] = 101
+def test_trades_with_an_unknown_order_are_left_out_and_counted(replay, flat):
+    """No forecast names a tie, so scoring them as one charged every model with the same error."""
+    flat.loc[20, "high"] = 102
+    flat.loc[22, ["high", "low"]] = [102, 98]
+    neutral = replay(flat, same_bar_policy="neutral")["metrics"]
+    assert (neutral["samples"], neutral["left_out_unknown_order"]) == (1, 1)
+    assert neutral["frequencies"] == {"tp": 1, "sl": 0, "timeout": 0}
+    assert neutral["realized_ev_pct"] == pytest.approx(1)
+    careful = replay(flat)["metrics"]
+    assert careful["samples"] == 2 and "left_out_unknown_order" not in careful
+    flat.loc[20, "low"] = 98
+    with pytest.raises(ValueError, match="Every trade reached both levels"):
+        replay(flat, same_bar_policy="neutral")
+
+
+def test_exact_odds_are_scored_as_they_are_and_rare_simulated_ones_never_as_impossible(replay):
+    frame = walk(400, candles=True)
+    barrier = {"unit": "pct", "take_profit": 8, "stop_loss": 8}
+    exact = replay(frame, barrier=barrier)["forecasts"][0]["probabilities"]
+    assert exact["tp"] < 1e-6 and exact == replay(frame, barrier=barrier, seed=5)["forecasts"][0]["probabilities"]
+    simulated = replay(frame, barrier=barrier, method="mc_gbm")["forecasts"][0]["probabilities"]
+    assert simulated["tp"] == pytest.approx(0.5 / 201.5)
+    assert sum(simulated.values()) == pytest.approx(1)
+
+
+def test_the_limit_on_paths_only_counts_simulated_ones(replay, flat):
+    big = {"horizon": 500, "steps": 100, "n_sims": 3000}
+    assert _experiment(**big).horizon == 500
+    with pytest.raises(ValueError, match="simulation budget"):
+        _experiment(method="mc_gbm", **big)
+    # Settings without an effect are not repeated in the answer.
+    assert not {"n_sims", "seed"} & replay(flat).keys()
+    assert replay(flat, method="mc_gbm")["n_sims"] == 200
+
+
+def test_percentage_levels_are_snapped_before_observing_high(monkeypatch, flat):
+    flat.loc[20, "high"] = 101
     monkeypatch.setattr(engine, "get_tick_size", lambda symbol: 0.25)
-    request = experiment()
-    request.barrier.take_profit = 1.1
-    row = engine.walk_forward(request, frame)[0]
+    row = engine.walk_forward(_experiment(barrier={"unit": "pct", "take_profit": 1.1, "stop_loss": 1}), flat)[0]
     assert row["tp_price"] == 101 and row["outcome"] == "tp"
 
 
@@ -74,6 +130,6 @@ def test_backtest_tool_reports_history_error(monkeypatch):
     monkeypatch.setattr(forecast, "_should_isolate_forecast_operation", lambda *args: False)
     monkeypatch.setattr(engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
     monkeypatch.setattr(engine, "fetch_history", lambda *args, **kwargs: pd.DataFrame())
-    out = inspect.unwrap(forecast.forecast_barrier_backtest)(experiment())
+    out = inspect.unwrap(forecast.forecast_barrier_backtest)(_experiment())
     assert out["success"] is False
     assert "24 completed bars" in out["error"]

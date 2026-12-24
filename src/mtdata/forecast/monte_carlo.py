@@ -140,16 +140,24 @@ def _prepare_simulation_history(prices: np.ndarray, method: str) -> tuple[np.nda
     )
 
 
+def path_groups(count: int) -> int:
+    """Number of groups of paths that are rescaled, and can be compared, on their own."""
+    return max(1, min(10, count // 100))
+
+
 def _growth_correction(price_paths: np.ndarray, start: float, price_drift: float) -> np.ndarray:
     """Log factor per bar that makes the average price grow by ``price_drift`` per bar.
 
     Applying it is known as empirical martingale simulation (Duan and Simonato, 1998).
     Paths keep their volatility and tails, but lose any trend that the simulator, or a
-    limited number of draws, created by itself. Standard errors that treat paths as
-    independent are then slightly too large, never too small.
+    limited number of draws, created by itself. Every group of paths is corrected alone,
+    so that the scatter between the groups shows how exact a result really is.
     """
     bars = np.arange(1, price_paths.shape[1] + 1)
-    return price_drift * bars - np.log(price_paths.mean(axis=0) / start)
+    groups = np.array_split(price_paths, path_groups(len(price_paths)))
+    return np.vstack([
+        np.broadcast_to(price_drift * bars - np.log(group.mean(axis=0) / start), group.shape) for group in groups
+    ])
 
 
 def with_price_drift(price_paths: np.ndarray, start: float, price_drift: float) -> np.ndarray:
@@ -165,7 +173,7 @@ def _simulated_paths(
     if price_drift is not None:
         correction = _growth_correction(price_paths, last_price, price_drift)
         price_paths = price_paths * np.exp(correction)
-        return_paths = return_paths + np.diff(correction, prepend=0.0)
+        return_paths = return_paths + np.diff(correction, prepend=0.0, axis=1)
     return {'price_paths': price_paths, 'return_paths': return_paths}
 
 
@@ -534,7 +542,6 @@ def simulate_gbm_mc(
     horizon: int,
     n_sims: int = 500,
     seed: Optional[int] = 42,
-    antithetic: bool = True,
     mu: Optional[float] = None,
     sigma: Optional[float] = None,
     price_drift: Optional[float] = None,
@@ -545,36 +552,11 @@ def simulate_gbm_mc(
     ``price_drift`` sets the growth of the average price per bar exactly, which removes
     the sampling noise that otherwise shifts every path-based profit estimate.
     """
-    rng = np.random.RandomState(seed)
     _, rets, last_price = _prepare_simulation_history(prices, "gbm")
-    calibrated_mu = float(np.mean(rets))
-    calibrated_sigma = float(np.std(rets, ddof=1) + 1e-12)
-    mu = float(mu) if mu is not None else calibrated_mu
-    sigma = float(sigma) if sigma is not None else calibrated_sigma
-    sims_i = int(n_sims)
-    horizon_i = int(horizon)
-
-    antithetic_group: Optional[np.ndarray] = None
-    if bool(antithetic) and sims_i > 1 and horizon_i > 0:
-        half = (sims_i + 1) // 2
-        z = rng.normal(size=(half, horizon_i))
-        z = np.vstack([z, -z])[:sims_i]
-        ret_paths = mu + sigma * z
-        # Paired paths are not independent draws. Callers computing sampling
-        # error must aggregate within a pair before treating rows as i.i.d.
-        antithetic_group = np.concatenate(
-            [np.arange(half, dtype=int), np.arange(half, dtype=int)]
-        )[:sims_i]
-    else:
-        ret_paths = rng.normal(loc=mu, scale=sigma, size=(sims_i, horizon_i))
-    out: Dict[str, np.ndarray] = {
-        **_simulated_paths(last_price, ret_paths, price_drift),
-        'mu': float(mu),
-        'sigma': float(sigma),
-    }
-    if antithetic_group is not None:
-        out['antithetic_group'] = antithetic_group
-    return out
+    mu = float(np.mean(rets)) if mu is None else float(mu)
+    sigma = float(np.std(rets, ddof=1) + 1e-12) if sigma is None else float(sigma)
+    returns = np.random.RandomState(seed).normal(mu, sigma, (int(n_sims), int(horizon)))
+    return {**_simulated_paths(last_price, returns, price_drift), 'mu': mu, 'sigma': sigma}
 
 
 def _finite_positive(value: Any) -> Optional[float]:

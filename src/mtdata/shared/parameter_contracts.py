@@ -40,12 +40,6 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "overbought": "RSI overbought threshold.",
     "max_hold_bars": "Maximum bars to hold each simulated trade.",
     "proxy": "Volatility proxy source or model.",
-    "vol_sl_multiplier": "Widest volatility-grid stop as a multiple of its narrowest stop.",
-    "vol_floor_ticks": "Minimum volatility-derived barrier distance in ticks.",
-    "min_prob_win": "Minimum acceptable probability of hitting the profit barrier first.",
-    "max_prob_no_hit": "Maximum acceptable probability that neither barrier is hit.",
-    "max_median_time": "Maximum median time-to-barrier estimate in bars.",
-    "output_mode": "Barrier optimization output shape.",
     "json": "Return structured JSON instead of default TOON text.",
     "output_fields": (
         "Comma-separated output fields or dotted paths to keep. Full-detail "

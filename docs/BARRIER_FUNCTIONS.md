@@ -1485,16 +1485,7 @@ mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --params "n_states=2
 
 ---
 
-### 3. Denoising for Cleaner Signals
-
-```bash
-# Apply denoising before simulation
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --mode pct --grid-style preset --preset swing --denoise lowpass_fft --denoise-params "cutoff_ratio=0.1,causality=zero_phase"
-```
-
----
-
-### 4. Parameter Sensitivity
+### 3. Parameter Sensitivity
 
 Test stability of results:
 
@@ -1507,7 +1498,7 @@ done
 
 ---
 
-### 5. Cross-Validation
+### 4. Cross-Validation
 
 Compare methods on same data:
 

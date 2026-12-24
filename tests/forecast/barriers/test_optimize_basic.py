@@ -1,414 +1,162 @@
-"""Tests for basic forecast_barrier_optimize behaviour: signature, grid search,
-optuna backend, fast_defaults, and bool-flag parsing from params.
-"""
+"""What a search for TP/SL levels returns."""
 
-import importlib.util
 import inspect
-import unittest
-import warnings
-from unittest.mock import patch
+import time
 
 import numpy as np
-import pandas as pd
+import pytest
 
+from mtdata.forecast.barrier_settings import OBJECTIVES, ROBUST_OBJECTIVES
 from mtdata.forecast.barriers_optimization import forecast_barrier_optimize
 
-from ._helpers import _BARRIER_OPT_ROOT, _BARRIER_PROB_ROOT, _BarrierTestBase
+from ._helpers import FREE, RESEARCH, SHARED, bars, pair_table, walk
+
+RISING = {"seed": 1, "growth": 4e-4}
 
 
-class TestBarrierOptimizeBasic(_BarrierTestBase):
-    """Basic optimize signature, grid search, Optuna, fast_defaults, bool flags."""
-
-    def test_forecast_barrier_optimize_signature_uses_output_mode(self):
-        parameters = inspect.signature(forecast_barrier_optimize).parameters
-
-        self.assertEqual(parameters["output_mode"].default, "summary")
-        self.assertNotIn("format", parameters)
-        self.assertTrue(parameters["viable_only"].default)
-
-    def test_unknown_optimizer_param_fails_before_history_fetch(self):
-        self.mock_fetch_history_opt.reset_mock()
-
-        result = forecast_barrier_optimize(
-            symbol="EURUSD",
-            timeframe="H1",
-            horizon=2,
-            method="mc_gbm",
-            params={"n_simz": 500, "seed": 42},
-        )
-
-        self.assertFalse(result["success"])
-        self.assertEqual(result["error_code"], "unknown_parameter")
-        self.assertEqual(result["unknown_keys"], ["n_simz"])
-        self.assertIn("n_sims", result["valid_keys"])
-        self.mock_fetch_history_opt.assert_not_called()
-
-    def test_top_level_optimizer_options_are_rejected_inside_params(self):
-        result = forecast_barrier_optimize(
-            symbol="EURUSD",
-            method="mc_gbm",
-            params={"return_grid": False},
-        )
-
-        self.assertEqual(result["unknown_keys"], ["return_grid"])
-        self.assertIn("detail", result["remediation"])
-        self.assertNotIn("top-level return_grid", result["remediation"])
-
-    def test_min_barrier_pips_is_accepted_as_optimizer_param(self):
-        result = forecast_barrier_optimize(
-            symbol="EURUSD",
-            timeframe="H1",
-            horizon=2,
-            method="mc_gbm_bb",
-            direction="long",
-            mode="pips",
-            tp_min=5.0,
-            tp_max=5.0,
-            tp_steps=1,
-            sl_min=5.0,
-            sl_max=5.0,
-            sl_steps=1,
-            params={"min_barrier_pips": 2.0, "n_sims": 20},
-            viable_only=False,
-        )
-
-        self.assertTrue(result["success"])
-        self.assertNotIn("unknown_keys", result)
-
-    def test_forecast_barrier_optimize(self):
-        result = forecast_barrier_optimize(
-            symbol="EURUSD",
-            timeframe="H1",
-            horizon=10,
-            method="mc_gbm",
-            direction="long",
-            mode="pct",
-            tp_min=0.1, tp_max=0.5, tp_steps=3,
-            sl_min=0.1, sl_max=0.5, sl_steps=3,
-            objective="edge"
-        )
-        self.assertIn("success", result)
-        self.assertTrue(result["success"])
-        self.assertIn("best", result)
-        self.assertIn("grid", result)
-        self.assertEqual(result["distance_unit"], "pct")
-
-    def test_forecast_barrier_optimize_accepts_ticks_mode_alias(self):
-        result = forecast_barrier_optimize(
-            symbol="EURUSD",
-            timeframe="H1",
-            horizon=10,
-            method="mc_gbm",
-            direction="long",
-            mode="ticks",
-            tp_min=5.0,
-            tp_max=10.0,
-            tp_steps=2,
-            sl_min=5.0,
-            sl_max=10.0,
-            sl_steps=2,
-            objective="edge",
-        )
-        self.assertTrue(result["success"])
-        self.assertEqual(result["distance_unit"], "ticks")
-
-    def test_hmm_state_collapse_is_visible_in_summary_output(self):
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_hmm_mc') as mock_sim:
-            mock_sim.return_value = {
-                "price_paths": paths,
-                "requested_n_states": 2,
-                "fitted_n_states": 1,
-            }
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=3,
-                method="hmm_mc",
-                direction="long",
-                mode="pct",
-                tp_min=0.2,
-                tp_max=0.4,
-                tp_steps=2,
-                sl_min=0.2,
-                sl_max=0.4,
-                sl_steps=2,
-                params={"sims": 3, "n_states": 2},
-            )
-
-        self.assertTrue(result["success"])
-        self.assertEqual(result["sim_meta"]["requested_n_states"], 2)
-        self.assertEqual(result["sim_meta"]["fitted_n_states"], 1)
-        self.assertEqual(result["sim_meta"]["collapsed_batches"], 1)
-        self.assertEqual(result["effective_method"], "single_regime_gaussian_mc")
-        self.assertTrue(any("state collapse" in item for item in result["warnings"]))
-
-    def test_forecast_barrier_optimize_accepts_pips_mode(self):
-        result = forecast_barrier_optimize(
-            symbol="EURUSD",
-            timeframe="H1",
-            horizon=10,
-            method="mc_gbm",
-            direction="long",
-            mode="pips",
-            tp_min=5.0,
-            tp_max=10.0,
-            tp_steps=2,
-            sl_min=5.0,
-            sl_max=10.0,
-            sl_steps=2,
-            objective="edge",
-        )
-        self.assertTrue(result["success"])
-        self.assertEqual(result["distance_unit"], "pips")
-
-    def test_forecast_barrier_optimize_optuna_backend(self):
-        if importlib.util.find_spec("optuna") is None:
-            self.skipTest("optuna package not installed")
-        self._set_flat_history(1.0)
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim:
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                tp_min=0.2, tp_max=1.0, tp_steps=3,
-                sl_min=0.2, sl_max=1.0, sl_steps=3,
-                objective="ev",
-                params={
-                    "optimizer": "optuna",
-                    "n_trials": 12,
-                    "n_jobs": 1,
-                    "sampler": "random",
-                    "pruner": "none",
-                    "seed": 9,
-                },
-                return_grid=True,
-            )
-        self.assertTrue(result.get("success"))
-        self.assertEqual(result.get("optimizer"), "optuna")
-        self.assertIn("optuna", result)
-        self.assertGreaterEqual(result["optuna"].get("completed_trials", 0), 1)
-        self.assertGreater(result.get("candidates_returned", 0), 0)
-        self.assertTrue(result.get("grid"))
-        self.assertIsInstance(result.get("best"), dict)
-
-    def test_forecast_barrier_optimize_optuna_backend_without_explicit_seed(self):
-        if importlib.util.find_spec("optuna") is None:
-            self.skipTest("optuna package not installed")
-        self._set_flat_history(1.0)
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim:
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                tp_min=0.2, tp_max=1.0, tp_steps=3,
-                sl_min=0.2, sl_max=1.0, sl_steps=3,
-                objective="ev",
-                params={
-                    "optimizer": "optuna",
-                    "n_trials": 12,
-                    "n_jobs": 1,
-                    "sampler": "random",
-                    "pruner": "none",
-                },
-                return_grid=True,
-            )
-        self.assertTrue(result.get("success"))
-        self.assertEqual(result.get("optimizer"), "optuna")
-        self.assertIn("optuna", result)
-        self.assertGreaterEqual(result["optuna"].get("completed_trials", 0), 1)
-        self.assertGreater(result.get("candidates_returned", 0), 0)
-        self.assertTrue(result.get("grid"))
-        self.assertIsInstance(result.get("best"), dict)
-
-    def test_forecast_barrier_optimize_optuna_profit_factor_handles_no_losses(self):
-        if importlib.util.find_spec("optuna") is None:
-            self.skipTest("optuna package not installed")
-        self._set_flat_history(1.0)
-        paths = np.array([
-            [1.002, 1.004, 1.006, 1.010],
-            [1.003, 1.005, 1.008, 1.012],
-        ])
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim:
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                tp_min=0.1, tp_max=0.15, tp_steps=2,
-                sl_min=0.2, sl_max=0.3, sl_steps=2,
-                objective="profit_factor",
-                viable_only=False,
-                params={
-                    "optimizer": "optuna",
-                    "n_trials": 3,
-                    "sampler": "random",
-                    "pruner": "none",
-                    "seed": 1,
-                    "use_live_price": False,
-                },
-            )
-
-        self.assertTrue(result.get("success"))
-        self.assertIsNone(result["best"]["profit_factor"])
-        self.assertIn("no simulated losses", result["best"]["profit_factor_note"])
-
-    def test_forecast_barrier_optimize_optuna_pareto_front(self):
-        if importlib.util.find_spec("optuna") is None:
-            self.skipTest("optuna package not installed")
-        self._set_flat_history(1.0)
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim:
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                tp_min=0.2, tp_max=1.0, tp_steps=3,
-                sl_min=0.2, sl_max=1.0, sl_steps=3,
-                objective="ev",
-                params={
-                    "optimizer": "optuna",
-                    "optuna_pareto": True,
-                    "n_trials": 12,
-                    "n_jobs": 1,
-                    "sampler": "random",
-                    "pruner": "none",
-                    "seed": 13,
-                    "pareto_limit": 5,
-                },
-                return_grid=True,
-                viable_only=False,
-            )
-        self.assertTrue(result.get("success"))
-        self.assertEqual(result.get("optimizer"), "optuna")
-        self.assertIn("optuna", result)
-        self.assertTrue(result["optuna"].get("pareto"))
-        self.assertNotIn("entry", result)
-        self.assertIn("pareto_front", result)
-        self.assertLessEqual(result.get("pareto_count", 0), 5)
-        self.assertGreaterEqual(result.get("pareto_count", 0), 1)
-        row = result["pareto_front"][0]
-        self.assertIn("objective_values", row)
-        self.assertIn("ev", row["objective_values"])
-        self.assertIn("prob_loss", row["objective_values"])
-        self.assertIn("t_hit_resolve_median", row["objective_values"])
-        front_pairs = {(entry["tp"], entry["sl"]) for entry in result["pareto_front"]}
-        self.assertIn((result["best"]["tp"], result["best"]["sl"]), front_pairs)
-
-    def test_forecast_barrier_optimize_optuna_tpe_suppresses_multivariate_warning(self):
-        if importlib.util.find_spec("optuna") is None:
-            self.skipTest("optuna package not installed")
-        self._set_flat_history(1.0)
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim, warnings.catch_warnings(record=True) as rec:
-            warnings.simplefilter("always")
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                tp_min=0.2, tp_max=1.0, tp_steps=3,
-                sl_min=0.2, sl_max=1.0, sl_steps=3,
-                objective="ev",
-                params={
-                    "optimizer": "optuna",
-                    "n_trials": 12,
-                    "n_jobs": 1,
-                    "sampler": "tpe",
-                    "pruner": "none",
-                    "seed": 7,
-                },
-                return_grid=True,
-            )
-        self.assertTrue(result.get("success"))
-        multivariate_warnings = [
-            w for w in rec
-            if issubclass(w.category, UserWarning)
-            and "multivariate" in str(w.message).lower()
-        ]
-        self.assertEqual(len(multivariate_warnings), 0)
-
-    def test_forecast_barrier_optimize_fast_defaults_switch(self):
-        self._set_flat_history(1.0)
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim:
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                fast_defaults=True,
-                grid_style="fixed",
-                return_grid=True,
-                viable_only=False,
-            )
-        self.assertTrue(result.get("success"))
-        self.assertTrue(result.get("fast_defaults"))
-        profile = result.get("compute_profile", {})
-        self.assertEqual(profile.get("n_sims"), 5000)
-        self.assertEqual(profile.get("tp_steps"), 4)
-        self.assertEqual(profile.get("sl_steps"), 4)
-        self.assertEqual(profile.get("ratio_steps"), 4)
-        self.assertEqual(profile.get("vol_steps"), 4)
-        self.assertFalse(profile.get("refine"))
-        self.assertEqual(result.get("candidates_returned"), 16)
-
-    def test_forecast_barrier_optimize_parses_bool_flags_from_params(self):
-        self._set_flat_history(1.0)
-        paths = self._sample_paths()
-        with patch(f'{_BARRIER_OPT_ROOT}._simulate_gbm_mc') as mock_sim:
-            mock_sim.return_value = {"price_paths": paths}
-            result = forecast_barrier_optimize(
-                symbol="EURUSD",
-                timeframe="H1",
-                horizon=4,
-                method="mc_gbm",
-                direction="long",
-                mode="pct",
-                fast_defaults=False,
-                params='{"fast_defaults":"yes","viable_only":"1","concise":"true"}',
-                return_grid=True,
-            )
-        self.assertTrue(result.get("success"))
-        self.assertTrue(result.get("fast_defaults"))
-        self.assertTrue(result.get("viable_only"))
-        self.assertTrue(result.get("concise"))
-        self.assertEqual(result.get("output_mode"), "concise")
-        self.assertNotIn("compute_profile", result)
-        self.assertNotIn("diagnostics", result)
-        self.assertNotIn("results", result)
-        best = result.get("best")
-        self.assertIsInstance(best, dict)
-        self.assertIn("tp_price", best)
-        self.assertIn("ev", best)
-        self.assertNotIn("prob_win_ci95", best)
-        self.assertNotIn("prob_win_se", best)
-        self.assertNotIn("ev_gross", best)
-        self.assertNotIn("t_hit_resolve_mean_all", best)
+def _search(**request):
+    params = {**FREE, **request.pop("params", {})}
+    return forecast_barrier_optimize("BTCUSD", params=params, **{**RESEARCH, **request})
 
 
-if __name__ == '__main__':
-    unittest.main()
+def test_public_parameters():
+    parameters = inspect.signature(forecast_barrier_optimize).parameters
+    assert {"symbol", "method", "mode", "objective", "params", "top_k", "entry"} <= parameters.keys()
+    assert not {"denoise", "return_grid", "output_mode", "concise"} & parameters.keys()
+
+
+def test_the_seed_has_no_say_in_the_default_search(market):
+    """One seed in three used to sell a losing pair as viable, and each chose another pair."""
+    market(walk(1500))
+    results = [_search(params={"seed": seed, "n_sims": count}) for seed, count in ((1, 100), (2, 10_000))]
+    assert results[0]["best"] == results[1]["best"]
+    assert results[0]["ranked_candidates"] == results[1]["ranked_candidates"]
+    assert results[0]["calculation"] == "exact" and "seed" not in results[0]
+    note = [text for text in results[0]["warnings"] if "had no effect" in text]
+    assert note == ["n_sims and seed had no effect, because mc_gbm_bb is calculated exactly."]
+    assert "warnings" not in _search()
+
+
+def test_the_default_search_is_fast(market):
+    market(walk(2000))
+    started = time.perf_counter()
+    _search(horizon=60, params={"search_profile": "long"})
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize("objective", [name for name in OBJECTIVES if name not in ROBUST_OBJECTIVES])
+def test_pairs_are_ranked_by_the_objective(market, objective):
+    market(walk(1500, **RISING))
+    result = _search(objective=objective, params={"viable_only": False})
+    table = pair_table(result)
+    metric = -table.prob_sl_first if objective == "min_loss_prob" else table[objective]
+    assert (np.diff(metric) <= 1e-12).all()
+    assert result["objective"] == objective
+
+
+def test_equal_pairs_keep_the_order_of_their_distances(market):
+    market(bars(np.full(200, 100.0)))
+    table = pair_table(_search(objective="prob_resolve", params={"viable_only": False, "tp_min": 1, "tp_max": 2, "sl_min": 1, "sl_max": 2}))
+    assert table[["tp", "sl"]].round(6).apply(tuple, axis=1).is_monotonic_increasing
+
+
+def test_only_viable_pairs_are_listed_unless_all_are_asked_for(market):
+    frame = walk(1500, **RISING)
+    last = float(frame.close.iloc[-1])
+    market(frame, bid=last, ask=last)
+    some, every = (
+        _search(as_of=None, params={"viable_only": only, "spread_bps": 8, "min_barrier_multiplier": 0}) for only in (True, False)
+    )
+    assert 0 < some["candidates_viable"] < some["candidates_evaluated"] == 63
+    assert len(some["ranked_candidates"]) == some["candidates_viable"]
+    assert len(every["ranked_candidates"]) == 63
+    assert some["best"] == every["best"] and some["best"]["viable"]
+    assert some["status"] == "ok" and some["recommendation"] == "review"
+    assert len(_search(top_k=2, params={"viable_only": False})["ranked_candidates"]) == 2
+
+
+def test_the_best_viable_pair_wins_over_a_higher_ranked_one_that_loses(market):
+    """By the chance to win, narrow targets rank first, although most of them do not pay the costs."""
+    frame = walk(1500, **RISING)
+    last = float(frame.close.iloc[-1])
+    market(frame, bid=last, ask=last)
+    result = _search(as_of=None, objective="prob_tp_first", params={"spread_bps": 8, "min_barrier_multiplier": 0, "viable_only": False})
+    assert result["best"]["viable"] and result["best"]["ev"] > 0
+    assert result["ranked_candidates"][0]["ev"] < 0
+
+
+def test_a_market_without_a_viable_pair_shows_the_least_bad_one(market):
+    market(walk(1500))
+    result = _search(params={"spread_bps": 5})
+    assert (result["status"], result["recommendation"]) == ("non_viable", "avoid")
+    best = result["best"]
+    assert best["viable"] is False and best["tp_price"] > result["reference_price"] > best["sl_price"]
+    assert best["ev"] == max(row["ev"] for row in _search(params={"spread_bps": 5, "viable_only": False})["ranked_candidates"])
+    assert result["ranked_candidates"] == [] and result["candidates_viable"] == 0
+    # The reason is that of this pair, not of the market as a whole.
+    assert f"{abs(best['ev']):.2g}"[:4] in result["status_reason"]
+
+
+def test_levels_and_results_start_from_the_side_of_the_quote_that_trades(market):
+    frame = walk(400, last=1.2)
+    market(frame, bid=1.2343, ask=1.2345)
+    levels = {"tp_min": 0.5, "tp_max": 0.5, "sl_min": 0.5, "sl_max": 0.5, "spread_bps": None}
+    long = _search(as_of=None, params=levels)
+    assert (long["reference_price"], long["simulation_reference_price"]) == (1.2345, 1.2343)
+    assert (long["best"]["tp_price"], long["best"]["sl_price"]) == pytest.approx((1.2407, 1.2283))
+    assert long["reference_price_source"] == "live_tick_ask" and long["usable_for_live_trading"]
+    short = _search(as_of=None, direction="short", params=levels)
+    assert (short["reference_price"], short["simulation_reference_price"]) == (1.2343, 1.2345)
+    assert (short["best"]["tp_price"], short["best"]["sl_price"]) == pytest.approx((1.2281, 1.2405))
+
+
+def test_an_old_quote_blocks_the_recommendation(market):
+    frame = walk(1500, **RISING)
+    last = float(frame.close.iloc[-1])
+    market(frame, bid=last, ask=last, reference_usable_for_live=False, reference_price_stale=True)
+    result = _search(as_of=None)
+    assert result["status"] == "ok" and result["recommendation"] == "avoid"
+    assert result["execution_blockers"] == ["reference_quote_not_live"]
+    assert result["reference_price_source"] == "last_tick_ask"
+    assert any("not live" in text for text in result["warnings"])
+
+
+def test_past_analysis_does_not_look_at_the_quote(market, monkeypatch):
+    market(walk())
+    monkeypatch.setattr(f"{SHARED}._live_reference_time_context", lambda symbol: pytest.fail("asked for a quote"))
+    for request in (RESEARCH, {"as_of": None, "end": "2025-01-01"}, {"as_of": None, "params": {"live_price": False}}):
+        result = _search(**request)
+        assert result["reference_price_source"] == "close"
+        assert result["execution_blockers"] == ["live_reference_quote_not_used"]
+
+
+def test_a_simulated_method_reports_paths_seed_and_errors(market):
+    market(walk(1500))
+    result = _search(method="mc_gbm", params={"n_sims": 400, "seed": 2**32 + 9})
+    assert (result["calculation"], result["n_sims"], result["seed"]) == ("simulated", 400, 9)
+    assert result["best"]["ev_se"] > 0 and result["best"]["prob_se"] > 0
+    assert any("only checks simulated closes" in text for text in result["warnings"])
+    # Without a seed, the same request repeats its paths even while the quote moves.
+    seeds = []
+    for quote in (100.0, 100.01):
+        market(walk(1500), bid=quote, ask=quote)
+        seeds.append(_search(as_of=None, method="mc_gbm", params={"n_sims": 50})["seed"])
+    assert seeds[0] == seeds[1]
+
+
+def test_finer_steps_never_make_the_best_pair_worse(market):
+    market(walk(1500, **RISING))
+    coarse, fine = (_search(params={"refine": refine, "viable_only": False}) for refine in (False, True))
+    assert fine["candidates_evaluated"] > coarse["candidates_evaluated"]
+    assert fine["best"]["ev"] >= coarse["best"]["ev"]
+    config = coarse["search_config"]
+    assert pair_table(fine).sl.between(config["sl_range"][0] * 0.99, config["sl_range"][1] * 1.01).all()
+
+
+def test_the_history_is_loaded_once_and_long_enough(market):
+    state = market(walk(3000))
+    _search()
+    _search(method="ensemble", params={"n_sims": 50})
+    _search(timeframe="M1")
+    assert [count for count, _ in state.loads] == [2000, 2000, 2000]
+    assert state.loads[0][1] == {"as_of": "2025-01-01", "start": None, "end": None}

@@ -159,16 +159,6 @@ def test_unverified_display_precision_cannot_erase_fractional_forecasts(digits):
     assert not tiny.get("path_flat")
 
 
-def test_zero_precision_is_not_the_default_for_barrier_price_projection():
-    from mtdata.forecast.use_cases.compact import (
-        _round_barrier_optimize_payload,
-        _round_barrier_prob_payload,
-    )
-
-    for project in (_round_barrier_optimize_payload, _round_barrier_prob_payload):
-        assert project({"digits": 0, "tp_price": 100.9})["tp_price"] == 101
-
-
 @pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 def test_display_precision_does_not_erase_positive_prices_or_their_intervals(detail):
     from mtdata.forecast.observations import (

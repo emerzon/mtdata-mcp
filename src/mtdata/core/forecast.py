@@ -31,12 +31,6 @@ from ..forecast.requests import (
     StrategyBacktestRequest,
 )
 from ..shared.schema import DetailLiteral
-from ..utils.barriers import (
-    build_barrier_kwargs_from as _build_barrier_kwargs_from,
-)
-from ..utils.barriers import (
-    normalize_trade_direction,
-)
 from ..utils.coercion import exact_integer
 from ..utils.coercion import is_explicit_false as _is_explicit_false
 from ..utils.mt5 import ensure_mt5_connection_or_raise
@@ -435,8 +429,6 @@ def _run_forecast_payload_direct(operation: str, payload: Dict[str, Any]) -> Dic
         request = ForecastBarrierProbRequest(**payload)
         return run_forecast_barrier_prob(
             request,
-            build_barrier_kwargs=_build_barrier_kwargs_from,
-            normalize_trade_direction=normalize_trade_direction,
             barrier_hit_probabilities_impl=_barrier_hit_probabilities_impl,
             barrier_closed_form_impl=_barrier_closed_form_impl,
         )
@@ -1042,10 +1034,10 @@ def forecast_optimize_hints(request: ForecastOptimizeHintsRequest) -> Dict[str, 
 
 @mcp.tool()
 def forecast_barrier_backtest(request: ForecastBarrierBacktestRequest) -> Dict[str, Any]:
-    """Validate TP/SL probabilities against non-overlapping historical OHLC windows.
+    """Compare the odds of a TP/SL pair with what happened after past closes.
 
-    Refits at each close. Reports Brier skill, log loss, calibration bins and net
-    returns by volatility regime. Use detail=full to inspect individual forecasts.
+    Learns again before each test point. Reports Brier skill, log loss, calibration bins and the
+    results after the broker's real costs, also by volatility regime. detail=full lists every forecast.
     """
     def _execute():
         from ..forecast.barrier_backtest import run_barrier_backtest
@@ -1063,106 +1055,19 @@ def forecast_barrier_backtest(request: ForecastBarrierBacktestRequest) -> Dict[s
 def forecast_barrier_prob(
     request: ForecastBarrierProbRequest,
 ) -> Dict[str, Any]:
-    """Calculate probability of price hitting TP/SL barriers using Monte Carlo or Closed Form methods.
-    
-    **REQUIRED**: symbol parameter must be provided
-    
-    Use Cases:
-    ----------
-    - Validate TP/SL levels before entering a trade
-    - Assess probability of hitting profit target vs stop loss
-    - Optimize barrier levels based on probability analysis
-    
-    Parameters:
-    -----------
-    symbol : str (REQUIRED)
-        Trading symbol to analyze (e.g., "EURUSD", "BTCUSD")
-    
-    timeframe : str, optional (default="H1")
-        Analysis timeframe: "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"
-    
-    horizon : int, optional (default=12)
-        Number of bars to forecast ahead
-    
-    method : str, optional (default="mc_gbm_bb")
-        Calculation method:
-        - "hmm_mc": Hidden Markov Model Monte Carlo
-        - "mc_gbm": Geometric Brownian Motion Monte Carlo
-        - "mc_gbm_bb": GBM Monte Carlo with Brownian-bridge correction
-        - "garch": GARCH(1,1) Monte Carlo
-        - "bootstrap": Historical bootstrap Monte Carlo
-        - "heston": Heston stochastic-volatility Monte Carlo
-        - "jump_diffusion": Merton jump-diffusion Monte Carlo
-        - "closed_form": Analytical solution (faster, simpler assumptions)
-        - "auto": mc_gbm_bb, or the best model on recent outcomes with
-          params.selection_mode=walk_forward
+    """Odds of reaching take-profit or stop-loss first, and what the trade earns on average.
 
-    direction : str, optional (default="long")
-        Trade direction: "long" / "short"
-    
-    barrier : object (REQUIRED)
-        For simulation methods, pass a TP/SL object such as
-        {"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.25}.
-        A complete TP/SL object may omit kind. ticks uses the broker trade
-        tick/point, not FX pips; use unit=pips for conventional forex pips.
-        For closed_form, pass {"kind":"single_price","level":1.2700}.
-    
-    Annual overrides (closed_form, mc_gbm and mc_gbm_bb):
-    ----------------------------------------------
-    mu : float, optional
-        Annual log-return drift as a decimal fraction on the shared
-        symbol/timeframe annualization basis (calculated if omitted).
-    
-    sigma : float, optional
-        Annual return volatility as a decimal fraction on the same basis
-        (calculated if omitted).
+    The answer starts with a verdict on the average result (ev_pct), next to the result
+    without any trend, which is always a loss of the costs. trend shows the past trend with
+    its t-value and the one that would just pay the costs.
 
-    params : dict, optional
-        Monte Carlo controls such as seed and n_sims. If seed is omitted, a
-        deterministic seed is derived from the request inputs and returned.
-        By default 10,000 paths keep a quarter of the historical drift; change
-        that with drift_mode. Compare trailing calibration_windows to see how
-        much the history length matters.
+    barrier is a TP/SL pair such as {"unit":"pct","take_profit":0.5,"stop_loss":0.25}, with
+    unit price, pct, ticks (the broker's trade tick, not a pip) or pips. A single price such as
+    {"kind":"single_price","level":1.27} returns the odds of reaching that price.
 
-    entry : object, optional
-        Research a hypothetical fill or a pending limit/stop. For a pending
-        entry, expiry_bars limits the wait; horizon starts after a fill.
-    
-    Returns:
-    --------
-    dict
-        Probability analysis including:
-        - success: bool
-        - symbol: str
-        - prob_tp_first, prob_sl_first, prob_no_hit for TP/SL pairs
-        - quality, assessment: diagnostic evidence and flags
-        - method_used: str
-    
-    Examples:
-    ---------
-    # Check probability of hitting TP vs SL (Monte Carlo)
-    forecast_barrier_prob(
-        symbol="EURUSD",
-        method="mc_gbm_bb",
-        direction="long",
-        barrier={"kind":"tp_sl","unit":"price",
-                 "take_profit":1.1100,"stop_loss":1.0950}
-    )
-    
-    # Use percentage-based barriers
-    forecast_barrier_prob(
-        symbol="EURUSD",
-        direction="long",
-        barrier={"unit":"pct","take_profit":2.0,"stop_loss":1.0}
-    )
-    
-    # Closed form calculation (faster)
-    forecast_barrier_prob(
-        symbol="GBPUSD",
-        method="closed_form",
-        direction="long",
-        barrier={"kind":"single_price","level":1.2700}
-    )
+    The default method mc_gbm_bb is calculated exactly, for constant volatility with a quarter of
+    the past trend. The others are simulated: mc_gbm, hmm_mc, garch, bootstrap, heston and
+    jump_diffusion. entry assumes a fill or a pending order; horizon then starts at the fill.
     """
     def _execute() -> Dict[str, Any]:
         from ..forecast.barriers_probabilities import (
@@ -1174,8 +1079,6 @@ def forecast_barrier_prob(
 
         return run_forecast_barrier_prob(
             request,
-            build_barrier_kwargs=_build_barrier_kwargs_from,
-            normalize_trade_direction=normalize_trade_direction,
             barrier_hit_probabilities_impl=_barrier_hit_probabilities_impl,
             barrier_closed_form_impl=_barrier_closed_form_impl,
         )
@@ -1196,7 +1099,12 @@ def forecast_barrier_prob(
 def forecast_barrier_optimize(
     request: ForecastBarrierOptimizeRequest,
 ) -> Dict[str, Any]:
-    """Optimize TP/SL barriers with support for presets, volatility scaling, ratios, and two-stage refinement."""
+    """Search TP/SL distances for the pair with the best average result, and judge it.
+
+    recommendation is avoid if the pair loses on average or chance explains its trend, review if
+    a clear past trend carries it, and trade only if you gave the trend yourself (params.mu) and
+    all costs are known. If no pair is viable, best is the least bad one and status_reason says why.
+    """
     def _execute() -> Dict[str, Any]:
         from ..forecast.barriers_optimization import (
             forecast_barrier_optimize as _barrier_optimize_impl,
@@ -1604,8 +1512,6 @@ def _forecast_ci_method(item: Dict[str, Any]) -> Optional[str]:
     if method_name in {"arima", "sarima"}:
         return "statsmodels_prediction_interval"
     if category == "barrier":
-        if bool(item.get("supports_ci")):
-            return str(item.get("ci_method") or "simulation_sampling_interval")
         return None
     if method_name in {"mc_gbm", "hmm_mc"} or category == "monte_carlo":
         return "simulation_quantile"

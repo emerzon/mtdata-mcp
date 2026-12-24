@@ -79,23 +79,6 @@ def test_freshness_observation_live_unusable_is_execution_not_ready() -> None:
     assert warning.code != "quote_not_live"
 
 
-def test_freshness_observation_maps_optimizer_non_viable_separately() -> None:
-    observation = FreshnessObservation.from_payload(
-        {
-            "data_stale": False,
-            "freshness_state": "live",
-            "usable_for_live_trading": False,
-            "execution_blockers": ["optimizer_non_viable"],
-        },
-        scope="forecast_barrier_optimize",
-    )
-
-    assert observation is not None
-    warning = observation.to_warning()
-    assert warning is not None
-    assert warning.code == "optimizer_non_viable"
-
-
 def test_freshness_observation_omits_nominal_warning() -> None:
     observation = FreshnessObservation.from_payload(
         {

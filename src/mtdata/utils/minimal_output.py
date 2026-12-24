@@ -1448,192 +1448,6 @@ def _normalize_wait_event_payload(
     return _format_price_fields_with_digits(payload, digits=digits_i)
 
 
-_BARRIER_EVIDENCE_KEYS = (
-    "quality", "assessment", "stability", "calibration", "analytic_reference",
-    "model_selection", "bridge_mode", "bridge_dual_barrier_model", "bridge_joint_first_passage",
-    "entry", "analysis_mode", "entry_detection", "entry_quote", "entry_quote_side",
-    "paths_requested", "paths_filled", "prob_fill", "prob_cancelled", "prob_expired",
-    "median_fill_bars", "conditional_on_fill", "unconditional",
-)
-
-
-def _normalize_barrier_optimize_payload(
-    payload: Dict[str, Any],
-    *,
-    verbose: bool,
-    tool_name: str,
-) -> Optional[Dict[str, Any]]:
-    if tool_name != "forecast_barrier_optimize" or verbose:
-        return None
-    if payload.get("error") or payload.get("success") is False:
-        return _compact_error_envelope(payload)
-
-    out: Dict[str, Any] = {}
-    for key in (
-        "success",
-        "symbol",
-        "timeframe",
-        "horizon",
-        "method",
-        "mode",
-        "barrier_unit",
-        "barrier_mode",
-        "probability_unit",
-        "edge_definition",
-        "ev_definition",
-        "metric_interpretation",
-        "units",
-        "trading_costs",
-        "n_sims",
-        "direction",
-        "reference_price",
-        "viable",
-        "no_action",
-        "status",
-        "status_reason",
-        "tradable",
-        "usable_for_live_trading",
-        "execution_blockers",
-        "recommendation",
-        "remediation",
-        "search_config",
-        "boundary_analysis",
-        "ev_per_order",
-        "objective",
-        *_BARRIER_EVIDENCE_KEYS,
-        "warnings",
-    ):
-        value = payload.get(key)
-        if not _is_empty_value(value):
-            out[key] = value
-    best = payload.get("best")
-    if isinstance(best, dict):
-        best_keys = [
-            "robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev", "robust_viable",
-            "tp",
-            "sl",
-            "rr",
-            "tp_price",
-            "sl_price",
-            "prob_win",
-            "prob_loss",
-            "prob_tp_first",
-            "prob_sl_first",
-            "prob_same_bar",
-            "prob_no_hit",
-            "prob_resolve",
-            "prob_unresolved",
-            "same_bar_policy",
-            "n_sims",
-            "prob_win_ci95",
-            "prob_loss_ci95",
-            "prob_same_bar_ci95",
-            "prob_no_hit_ci95",
-            "ev",
-            "ev_ci95",
-            "ev_gross",
-            "ev_net",
-            "edge",
-            "profit_factor",
-            "edge_vs_breakeven",
-            "phantom_profit_risk",
-            "ev_timeout_dominated",
-            "warning",
-        ]
-        out["best"] = {
-            key: best.get(key)
-            for key in best_keys
-            if key in best and not _is_empty_value(best.get(key))
-        }
-
-    for key in ("actionability", "actionability_reason", "warning", "warnings", "error"):
-        value = payload.get(key)
-        if not _is_empty_value(value):
-            out[key] = value
-
-    return out
-
-
-def _normalize_barrier_prob_payload(
-    payload: Dict[str, Any],
-    *,
-    verbose: bool,
-    tool_name: str,
-) -> Optional[Dict[str, Any]]:
-    if tool_name != "forecast_barrier_prob" or verbose:
-        return None
-    if payload.get("error"):
-        return _compact_error_envelope(payload)
-
-    out: Dict[str, Any] = {}
-    for key in (
-        *_BARRIER_EVIDENCE_KEYS,
-        "status",
-        "success",
-        "symbol",
-        "timeframe",
-        "horizon",
-        "direction",
-        "barrier",
-        "barrier_unit",
-        "barrier_mode",
-        "reference_price",
-        "reference_price_source",
-        "tp_pct",
-        "sl_pct",
-        "tp_abs",
-        "sl_abs",
-        "tp_ticks",
-        "sl_ticks",
-        "tp_price",
-        "sl_price",
-        "probability_unit",
-        "prob_hit",
-        "prob_tp_first",
-        "prob_sl_first",
-        "prob_no_hit",
-        "prob_tp_first_se",
-        "prob_sl_first_se",
-        "prob_no_hit_se",
-        "prob_tp_first_ci95",
-        "prob_sl_first_ci95",
-        "prob_no_hit_ci95",
-        "n_sims",
-        "history_bars_used",
-        "history_window",
-        "probability_edge",
-        "probability_edge_definition",
-        "edge_score",
-        "expected_value",
-        "units",
-        "seed",
-        "seed_source",
-        "verdict",
-        "method",
-        "warning",
-        "warnings",
-        "same_bar_policy",
-        "same_bar_policy_applied",
-        "same_bar_policy_reason",
-        "data_as_of",
-        "last_bar_open",
-        "timezone",
-        "source",
-        "usable_for_live_trading",
-        "execution_blockers",
-        "status_reason",
-        "remediation",
-        "already_hit",
-        "denoise_status",
-        "denoise_error",
-        "error",
-    ):
-        value = payload.get(key)
-        if not _is_empty_value(value):
-            out[key] = value
-    return out or None
-
-
 def _normalize_trade_idea_payload(
     payload: Dict[str, Any],
     *,
@@ -2872,14 +2686,6 @@ def format_result_minimal(  # noqa: C901
                 )
                 if patterns_norm is not None:
                     normalized = patterns_norm
-                else:
-                    barrier_prob_norm = _normalize_barrier_prob_payload(
-                        result,
-                        verbose=verbose,
-                        tool_name=resolved_tool_name,
-                    )
-                    if barrier_prob_norm is not None:
-                        normalized = barrier_prob_norm
             trade_norm = _normalize_trade_payload(
                 result,
                 verbose=verbose,
@@ -2896,28 +2702,20 @@ def format_result_minimal(  # noqa: C901
                 if market_ticker_norm is not None:
                     normalized = market_ticker_norm
                 else:
-                    barrier_optimize_norm = _normalize_barrier_optimize_payload(
+                    triple_barrier_norm = _normalize_triple_barrier_payload(
                         result,
                         verbose=verbose,
-                        tool_name=resolved_tool_name,
                     )
-                    if barrier_optimize_norm is not None:
-                        normalized = barrier_optimize_norm
+                    if triple_barrier_norm is not None:
+                        normalized = triple_barrier_norm
                     else:
-                        triple_barrier_norm = _normalize_triple_barrier_payload(
+                        forecast_norm = _normalize_forecast_payload(
                             result,
                             verbose=verbose,
+                            format_digits=True,
                         )
-                        if triple_barrier_norm is not None:
-                            normalized = triple_barrier_norm
-                        else:
-                            forecast_norm = _normalize_forecast_payload(
-                                result,
-                                verbose=verbose,
-                                format_digits=True,
-                            )
-                            if forecast_norm is not None:
-                                normalized = forecast_norm
+                        if forecast_norm is not None:
+                            normalized = forecast_norm
         if isinstance(normalized, dict):
             if not verbose:
                 normalized = _suppress_duplicate_collection_data(normalized)

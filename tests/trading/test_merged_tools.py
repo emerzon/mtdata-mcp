@@ -310,20 +310,11 @@ class TestMergedTools(unittest.TestCase):
                 __cli_raw=True,
             )
             self.assertTrue(res.get("success"))
-            self.assertEqual(res.get("detail"), "compact")
-            self.assertEqual(res.get("symbol"), "EURUSD")
-            self.assertEqual(res.get("timeframe"), "H1")
-            self.assertEqual(res.get("direction"), "long")
-            self.assertEqual(res.get("horizon"), 12)
             self.assertEqual(res.get("tp_pct"), 0.5)
             self.assertEqual(res.get("sl_pct"), 0.3)
-            self.assertEqual(res.get("barrier_unit"), "percent")
-            self.assertEqual(res.get("probability_unit"), "fraction")
-            # Product uses probability_edge_definition (edge_definition is legacy).
-            self.assertEqual(
-                res.get("probability_edge_definition"),
-                "prob_tp_first - prob_sl_first",
-            )
+            self.assertEqual(res.get("barrier_unit"), "pct")
+            for name, value in (("symbol", "EURUSD"), ("timeframe", "H1"), ("direction", "long"), ("horizon", 12)):
+                self.assertEqual(mock_mc.call_args.kwargs.get(name), value)
             self.assertEqual(mock_mc.call_args.kwargs.get("tp_pct"), 0.5)
             self.assertEqual(mock_mc.call_args.kwargs.get("sl_pct"), 0.3)
             
@@ -336,12 +327,7 @@ class TestMergedTools(unittest.TestCase):
                 __cli_raw=True,
             )
             self.assertTrue(res.get("success"))
-            self.assertEqual(res.get("detail"), "compact")
-            self.assertEqual(res.get("probability_unit"), "fraction")
-            self.assertEqual(
-                res.get("probability_edge_definition"),
-                "prob_tp_first - prob_sl_first",
-            )
+            self.assertEqual(mock_cf.call_args.kwargs.get("barrier"), 1.2)
 
     def test_forecast_barrier_prob_direction_normalization(self):
         with patch('mtdata.forecast.barriers_probabilities.forecast_barrier_hit_probabilities') as mock_mc:

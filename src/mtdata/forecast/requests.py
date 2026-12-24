@@ -40,7 +40,11 @@ from ..utils.barriers import (
 )
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.utils import validate_historical_range
-from .barrier_constants import BARRIER_METHOD_SIM_PARAM_KEYS, BarrierProbMethodLiteral
+from .barrier_constants import (
+    BARRIER_METHOD_SIM_PARAM_KEYS,
+    EXACT_METHOD,
+    BarrierProbMethodLiteral,
+)
 
 VOLATILITY_PROXY_VALUES = ("squared_return", "abs_return", "log_r2")
 VolatilityProxyLiteral = Literal["squared_return", "abs_return", "log_r2"]
@@ -678,7 +682,11 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
     barrier: BarrierPairSpec = Field(description="TP/SL levels or distances replayed at each historical close.")
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field(
-        "sl_first", description="Resolve both levels touched in one bar; neutral scores a separate tie."
+        "sl_first",
+        description=(
+            "What counts if one past bar reached both levels. neutral leaves such trades out of the scores and "
+            "reports their number."
+        ),
     )
     method: Literal["mc_gbm", "mc_gbm_bb", "bootstrap", "garch", "hmm_mc", "heston", "jump_diffusion"] = "mc_gbm_bb"
     params: Dict[str, Any] = Field(default_factory=dict, description="Method-specific parameters only.")
@@ -686,7 +694,7 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
     lookback: int = Field(250, ge=10, le=100_000)
     steps: int = Field(50, ge=1, le=MAX_BACKTEST_STEPS)
     spacing: Optional[int] = Field(None, ge=1, le=MAX_BACKTEST_SPACING, description="Defaults to horizon.")
-    n_sims: int = Field(1000, ge=1, le=100_000, description="Simulated paths at each forecast origin.")
+    n_sims: int = Field(1000, ge=1, le=100_000, description="Paths at each test point; mc_gbm_bb needs none.")
     seed: int = Field(42, ge=0, le=4_294_967_295)
     bins: int = Field(10, ge=2, le=50, description="Equal-width probability bins per outcome.")
     cost_bps: FiniteFloat = Field(0, ge=0, description="Total assumed round-trip costs in basis points.")
@@ -701,7 +709,8 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
         unknown = self.params.keys() - BARRIER_METHOD_SIM_PARAM_KEYS[self.method]
         if unknown:
             raise ValueError(f"Unknown params for {self.method}: {sorted(unknown)}")
-        if self.n_sims * self.horizon > 2_000_000 or self.steps * self.n_sims * self.horizon > 100_000_000:
+        paths = 0 if self.method == EXACT_METHOD else self.n_sims
+        if paths * self.horizon > 2_000_000 or self.steps * paths * self.horizon > 100_000_000:
             raise ValueError("Reduce n_sims, horizon or steps to fit the backtest simulation budget.")
         return self
 
@@ -724,6 +733,14 @@ class BarrierEntry(BaseModel):
         return self
 
 
+# Said about the denoise setting that the barrier tools once had.
+_REAL_PRICES = "real prices. Smoothed ones move less, so TP and SL would look harder to reach than they are"
+_SAME_BAR_POLICY = (
+    "What counts if one past bar reached both levels. Only matters where past bars are replayed, to compare models "
+    "or to check a search; neutral leaves such trades out there."
+)
+
+
 class ForecastBarrierProbRequest(_PublicForecastRequest):
     model_config = {"populate_by_name": True, "extra": "forbid"}
 
@@ -735,35 +752,26 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     end: Optional[str] = None
     method: Optional[BarrierProbMethodLiteral] = None
     direction: Literal["long", "short"] = "long"
-    same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
+    same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field("sl_first", description=_SAME_BAR_POLICY)
     barrier: ForecastBarrierSpec
     entry: Optional[BarrierEntry] = Field(None, description="Assumed fill or pending order with price, spread and expiry_bars.")
     params: Optional[Dict[str, Any]] = Field(None, description=(
-        "Simulation settings, e.g. seed, n_sims, calibration_windows, drift_mode (default shrunk), "
-        "volatility_mode (default adaptive), bridge_mode (default adaptive, or independent, joint) or "
-        "selection_mode=walk_forward for auto."
+        "Settings of the model, e.g. drift_mode (default shrunk, or zero for no trend), volatility_mode, "
+        "calibration_windows, n_sims for simulated methods, or selection_mode=walk_forward for auto."
     ))
-    denoise: DenoiseSpecInput = None
     mu: Optional[FiniteFloat] = Field(
-        None,
-        description=(
-            "Annual log-return drift as a decimal fraction on the shared "
-            "symbol/timeframe annualization basis."
-        ),
+        None, description="Your own trend: annual log return as a fraction, 0.05 for 5%. Default: a quarter of the past trend.",
     )
     sigma: Optional[FiniteFloat] = Field(
-        None,
-        gt=0.0,
-        description=(
-            "Annual return volatility as a decimal fraction on the shared "
-            "symbol/timeframe annualization basis."
-        ),
+        None, gt=0.0,
+        description="Your own annual volatility as a fraction, 0.1 for 10%. Default: recent volatility at the coming hours.",
     )
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_removed_mc_method(cls, values: Any) -> Any:
+    def _reject_removed_fields(cls, values: Any) -> Any:
+        values = reject_removed_field(values, field_name="denoise", replacement=_REAL_PRICES)
         return reject_removed_field(values, field_name="mc_method", replacement="method")
 
     @model_validator(mode="after")
@@ -776,7 +784,7 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
         if requested == "closed_form" and not isinstance(self.barrier, SinglePriceBarrierSpec):
             raise ValueError("closed_form requires barrier.kind='single_price'")
         if requested != "closed_form" and not isinstance(self.barrier, BarrierPairSpec):
-            raise ValueError("Monte Carlo methods require barrier.kind='tp_sl'")
+            raise ValueError(f"{requested} requires barrier.kind='tp_sl'")
         return self
 
     def barrier_kwargs(self) -> Dict[str, float]:
@@ -862,21 +870,17 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
         "mc_gbm", "mc_gbm_bb", "ensemble"
     ] = "mc_gbm_bb"
     direction: Literal["long", "short"] = "long"
-    same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
+    same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field("sl_first", description=_SAME_BAR_POLICY)
     mode: Literal["pct", "ticks", "pips"] = "pct"
     params: Optional[Dict[str, Any]] = Field(
         None,
         description=(
-            "Optimizer extras as JSON or k=v. Grid bounds: tp_min, tp_max, sl_min, "
-            "sl_max (percent points when mode=pct, ticks when mode=ticks, pips "
-            "when mode=pips), plus tp_steps and sl_steps. Without bounds, the "
-            "default grid scales to the symbol's volatility over the horizon. "
-            "Fixed/ratio grids default to 0.25/1.5/0.25/2.5 percent, converted "
-            "in tick/pips mode. ticks is the broker trade tick/point, not FX pips. "
-            "Example: tp_min=20 tp_max=80 sl_min=20 sl_max=80."
+            "Search settings as JSON or k=v, such as tp_min=20 tp_max=80 sl_min=20 sl_max=80 in the unit of mode "
+            "(percent, ticks or pips). Without limits, distances follow the symbol's volatility over the horizon. "
+            "Also tp_steps and sl_steps, limits for a pair such as rr_min or max_prob_no_hit, optimizer=optuna, and "
+            "settings of the method."
         ),
     )
-    denoise: DenoiseSpecInput = None
     objective: Literal[
         "robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev",
         "edge", "prob_tp_first", "prob_resolve", "kelly", "kelly_cond", "ev",
@@ -898,32 +902,14 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     search_profile: Literal["fast", "medium", "long", "robust"] = Field(
         "medium", description="Search intensity: fast, medium, long, or robust for scenario ranking and holdouts."
     )
-    spread_bps: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Round-trip spread in basis points deducted from every simulated "
-            "barrier trade. Prefer this over params.spread_bps. Omit to leave "
-            "spread unmodeled unless a live bid/ask quote is available."
-        ),
+    spread_bps: Optional[FiniteFloat] = Field(
+        None, ge=0.0, description="Round-trip spread in basis points (1 bp = 0.01%). Default: the current spread.",
     )
-    slippage_bps: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Execution slippage in basis points per side, deducted from every "
-            "simulated barrier trade. Prefer this over params.slippage_bps. "
-            "Pass 0 to model zero slippage."
-        ),
+    slippage_bps: Optional[FiniteFloat] = Field(
+        None, ge=0.0, description="Slippage in basis points per fill, charged on entry and exit. Default: not included.",
     )
-    commission_bps_per_side: Optional[float] = Field(
-        None,
-        ge=0.0,
-        description=(
-            "Commission in basis points per side, deducted twice per simulated "
-            "round-trip. Prefer this over params.commission_bps. Pass 0 to "
-            "model zero commission."
-        ),
+    commission_bps_per_side: Optional[FiniteFloat] = Field(
+        None, ge=0.0, description="Commission in basis points per fill, charged on entry and exit. Default: not included.",
     )
     detail: DetailLiteral = "compact"
 
@@ -933,7 +919,8 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_removed_output(cls, values: Any) -> Any:
+    def _reject_removed_fields(cls, values: Any) -> Any:
+        values = reject_removed_field(values, field_name="denoise", replacement=_REAL_PRICES)
         values = reject_removed_field(values, field_name="output", replacement="detail")
         values = reject_removed_field(values, field_name="output_mode", replacement="detail")
         values = reject_removed_field(values, field_name="format", replacement="json")

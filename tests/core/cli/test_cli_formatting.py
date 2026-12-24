@@ -572,41 +572,6 @@ class TestFormatResultForCli:
         assert "warmup_bars" in result
         assert "requested_bars" in result
 
-    def test_toon_format_hides_barrier_probability_curves_in_default_view(self):
-        result = _format_result_for_cli(
-            {
-                "success": True,
-                "horizon": 12,
-                "tp_pct": 0.5,
-                "sl_pct": 0.3,
-                "barrier_unit": "percent",
-                "barrier_mode": "pct",
-                "probability_unit": "fraction",
-                "prob_tp_first": 0.52,
-                "prob_sl_first": 0.48,
-                "units": {
-                    "horizon": "bars",
-                    "tp_pct": "percent",
-                    "sl_pct": "percent",
-                    "prob_tp_first": "probability_fraction",
-                    "prob_sl_first": "probability_fraction",
-                },
-                "tp_hit_prob_by_t": [0.1, 0.2],
-                "sl_hit_prob_by_t": [0.3, 0.4],
-            },
-            fmt="toon",
-            verbose=False,
-            cmd_name="forecast_barrier_prob",
-        )
-        assert "tp_pct" in result
-        assert "sl_pct" in result
-        assert "barrier_unit" in result
-        assert "units" in result
-        assert "prob_tp_first" in result
-        assert "prob_sl_first" in result
-        assert "tp_hit_prob_by_t" not in result
-        assert "sl_hit_prob_by_t" not in result
-
     def test_toon_format_preserves_barrier_probability_error_envelope(self):
         result = _format_result_for_cli(
             {
@@ -628,68 +593,6 @@ class TestFormatResultForCli:
         assert "operation: forecast_barrier_prob" in result
         assert "remediation:" in result
         assert "forecast_barrier_optimize" in result
-
-    def test_toon_format_hides_barrier_grid_and_param_help_in_shared_output(self):
-        result = _format_result_for_cli(
-            {
-                "success": True,
-                "best": {
-                    "tp": 0.5,
-                    "sl": 0.25,
-                    "ev": 0.1,
-                    "ev_gross": None,
-                    "ev_net": None,
-                    "prob_win": 0.4,
-                    "prob_loss": 0.5,
-                },
-                "results": [
-                    {
-                        "tp": 0.5,
-                        "sl": 0.25,
-                        "rr": 2.0,
-                        "prob_win": 0.4,
-                        "prob_loss": 0.5,
-                        "prob_resolve": 0.9,
-                        "ev": 0.1,
-                        "ev_gross": None,
-                        "ev_net": None,
-                        "profit_factor": 1.4,
-                    }
-                ],
-                "grid": [
-                    {
-                        "tp": 0.5,
-                        "sl": 0.25,
-                        "ev": 0.1,
-                        "ev_gross": None,
-                        "ev_net": None,
-                    },
-                    {
-                        "tp": 0.75,
-                        "sl": 0.25,
-                        "ev": 0.08,
-                        "ev_gross": None,
-                        "ev_net": None,
-                    },
-                ],
-            },
-            fmt="toon",
-            verbose=False,
-            cmd_name="forecast_barrier_optimize",
-        )
-        assert "best" in result
-        assert "results" not in result
-        assert "grid" not in result
-        assert "ev_gross" not in result
-        assert "ev_net" not in result
-
-        vol_result = _format_result_for_cli(
-            {"success": True, "params_explained": {"lambda_": "EWMA decay factor"}},
-            fmt="toon",
-            verbose=False,
-            cmd_name="forecast_volatility_estimate",
-        )
-        assert "params_explained" in vol_result
 
     def test_toon_format_preserves_shared_time_and_tick_fields(self):
         ticker = _format_result_for_cli(

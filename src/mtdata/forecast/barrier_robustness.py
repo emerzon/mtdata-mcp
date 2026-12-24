@@ -1,52 +1,33 @@
-"""Diagnostics for finite barrier searches."""
+"""How a finite search of TP/SL pairs depends on its assumptions and its limits."""
 
 import math
 from typing import Any
 
 import numpy as np
-
-ROBUST_OBJECTIVES = frozenset({"robust_ev", "worst_case_ev", "ev_lower_bound", "stability_adjusted_ev"})
-
-
-def score_scenarios(
-    rows: list[dict[str, Any]], scenarios: dict[str, list[dict[str, Any]]], *,
-    penalty: float, extra_cost: float, objective: str,
-) -> None:
-    """Compare identical geometries; never drop a losing scenario from a mean."""
-    if not np.isfinite(penalty) or penalty < 0:
-        raise ValueError("robust_penalty must be finite and nonnegative.")
-    lookup = {
-        name: {(r["tp"], r["sl"]): r["ev"] for r in sample}
-        for name, sample in scenarios.items()
-    }
-    for row in rows:
-        key = row["tp"], row["sl"]
-        estimates = {"base": row["ev"], "double_cost": row["ev"] - extra_cost}
-        estimates.update({name: values[key] for name, values in lookup.items()})
-        values = np.array(list(estimates.values()))
-        row.update(
-            scenario_ev=estimates, robust_ev=float(values.mean() - penalty * values.std()),
-            worst_case_ev=float(values.min()), ev_lower_bound=row["ev"] - 1.96 * row["ev_se"],
-        )
-    if objective == "stability_adjusted_ev":
-        score_neighborhood(rows, penalty)
-    for row in rows:
-        row["robust_viable"] = row[objective] > 0
+import pandas as pd
+from scipy.spatial import KDTree
 
 
-def score_neighborhood(rows: list[dict[str, Any]], penalty: float) -> None:
-    """Use a common neighborhood across the original and refined grids."""
-    if len(rows) > 4096:
-        raise ValueError("Use at most 4096 candidates for neighborhood ranking.")
+def add_scenario_scores(scored: pd.DataFrame, scenarios: pd.DataFrame, *, penalty: float) -> pd.DataFrame:
+    """Compare identical pairs in several scenarios; never drop a losing scenario from a mean.
+
+    Without a trend every pair loses exactly its costs. That scenario counts in the average,
+    but a minimum over it could only be positive by mistake.
+    """
+    average, scatter = scenarios.mean(axis=1), scenarios.std(axis=1, ddof=0)
+    out = scored.assign(
+        robust_ev=average - penalty * scatter,
+        worst_case_ev=scenarios.drop(columns="zero_drift", errors="ignore").min(axis=1),
+        ev_lower_bound=scored["ev"] - 1.96 * scored["ev_se"],
+        scenario_ev=scenarios.to_dict("records"),
+    )
     # Relative distance keeps the neighborhood invariant to tick/percent units.
-    rows = sorted(rows, key=lambda row: (row["tp"], row["sl"]))
-    coords = np.log([[r["tp"], r["sl"]] for r in rows])
-    scores = np.array([r["robust_ev"] for r in rows])
-    for point, row in zip(coords, rows):
-        distance = np.sum((coords - point) ** 2, axis=1)
-        local = scores[np.argsort(distance, kind="stable")[:5]]
-        row["stability_adjusted_ev"] = float(min(row["robust_ev"], local.mean()) - penalty * local.std())
-        row["robust_viable"] = row["stability_adjusted_ev"] > 0
+    points = np.log(out[["tp", "sl"]].to_numpy())
+    _, nearest = KDTree(points).query(points, k=min(5, len(points)))
+    local = out["robust_ev"].to_numpy()[np.reshape(nearest, (len(points), -1))]
+    return out.assign(
+        stability_adjusted_ev=np.minimum(out["robust_ev"], local.mean(axis=1)) - penalty * local.std(axis=1),
+    )
 
 
 def boundary_check(
@@ -60,7 +41,7 @@ def boundary_check(
         value = float(best[key])
         axis = [value]
         for label, edge, sign in (("lower", low, -1), ("upper", high, 1)):
-            hit = low < high and math.isclose(value, edge, abs_tol=1e-8)
+            hit = low < high and math.isclose(value, edge, rel_tol=1e-3)
             flags[f"{key}_at_{label}_bound"] = hit
             if hit and expansion:
                 axis.append(value * (1 + sign * expansion))

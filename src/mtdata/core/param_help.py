@@ -242,16 +242,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Include earnings already released in the selected period. Defaults to "
         "false; after the US cash close this can empty this-week results."
     ),
-    ("forecast_barrier_optimize", "method"): "Barrier simulation method: mc_gbm, mc_gbm_bb, hmm_mc, garch, bootstrap, heston, jump_diffusion, auto, or ensemble. Default mc_gbm_bb, same as forecast_barrier_prob.",
-    ("forecast_barrier_optimize", "params"): (
-        "Optimizer extras as JSON or k=v. Grid bounds: tp_min, tp_max, sl_min, "
-        "sl_max (percent points when --mode pct, ticks when --mode ticks, pips "
-        "when --mode pips), plus tp_steps and sl_steps. Without bounds, the "
-        "default grid scales to the symbol's volatility over the horizon. "
-        "Fixed/ratio grids default to 0.25/1.5/0.25/2.5 percent, converted in "
-        "tick/pips mode. ticks is the broker trade tick/point, not FX pips. "
-        'Example: --params "tp_min=20 tp_max=80 sl_min=20 sl_max=80".'
-    ),
+    ("forecast_barrier_optimize", "method"): "Model of the prices: mc_gbm_bb (default, exact), mc_gbm, hmm_mc, garch, bootstrap, heston, jump_diffusion, auto, or ensemble.",
     ("forecast_barrier_prob", "barrier"): (
         "Barrier object. Prefer the shell-safe form "
         "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5 or "
@@ -260,14 +251,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "The kind may be omitted from a complete TP/SL or single-price object. "
         "ticks uses broker trade tick/point (0.1 pip on typical 5-digit FX), "
         "not FX pips; use unit=pips for conventional forex pips."
-    ),
-    ("forecast_barrier_prob", "mu"): (
-        "Annual log-return drift override (decimal fraction) on the shared "
-        "symbol/timeframe annualization basis."
-    ),
-    ("forecast_barrier_prob", "sigma"): (
-        "Annual return-volatility override (decimal fraction) on the shared "
-        "symbol/timeframe annualization basis."
     ),
     ("forecast_volatility_estimate", "method"): (
         "Volatility method. The default, adaptive, suits most uses; others "
@@ -961,14 +944,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("equity_profile", "fields"): (
         "Comma-separated fundamental fields to return; this selects domain "
         "data and is distinct from output_fields projection."
-    ),
-    ("forecast_barrier_optimize", "same_bar_policy"): (
-        "Resolve a candle that touches TP and SL: sl_first counts a loss, tp_first "
-        "counts a win, and neutral leaves the outcome unresolved."
-    ),
-    ("forecast_barrier_prob", "same_bar_policy"): (
-        "Resolve simulated TP/SL ties: sl_first assigns tie probability to SL, "
-        "tp_first assigns it to TP, and neutral reports it as unresolved."
     ),
     ("forecast_generate", "async_mode"): (
         "Queue supported trainable forecasts in the in-process worker and return a "

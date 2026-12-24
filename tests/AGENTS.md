@@ -51,7 +51,7 @@ Large modules use subdirectories for organization:
 | `tests/trading/coverage/` | 7 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
 | `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
-| `tests/forecast/barriers/` | 8 focused barrier test files | `test_forecast_barriers.py` (2,723 lines) |
+| `tests/forecast/barriers/` | Focused barrier test files on made-up prices. The `market` fixture sets the bars and the quote that every barrier tool sees | `test_forecast_barriers.py` (2,723 lines) |
 | `tests/forecast/volatility/` | 10 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
 | `tests/forecast/backtests/` | 9 focused forecast backtest files on made-up markets (`_market.py`) | `test_backtest_extended.py` and seven more |
 | `tests/forecast/tuning/` | 3 focused files on the search for better settings, with a method whose best setting is known (`_growth.py`) | `test_tune_business_logic.py` and two more |

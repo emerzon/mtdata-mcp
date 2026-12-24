@@ -526,7 +526,7 @@ def test_compact_barrier_optimize_does_not_warn_quote_not_live_when_quote_is_liv
             "data_stale": False,
             "freshness_state": "live",
             "data_age_seconds": 2.2,
-            "execution_blockers": ["optimizer_non_viable"],
+            "execution_blockers": ["model_history_outside_policy"],
         },
         tool_name="forecast_barrier_optimize",
         detail="compact",
@@ -534,7 +534,7 @@ def test_compact_barrier_optimize_does_not_warn_quote_not_live_when_quote_is_liv
 
     codes = [warning.get("code") for warning in result.get("warnings") or []]
     assert "quote_not_live" not in codes
-    assert "optimizer_non_viable" in codes
+    assert "execution_not_ready" in codes
 
 
 def test_compact_trade_stress_test_omits_freshness_when_not_applicable() -> None:

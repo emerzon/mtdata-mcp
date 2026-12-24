@@ -25,51 +25,19 @@ def _public_text(payload, *, tool_name, detail):
 
 
 @pytest.mark.parametrize("detail", ["summary", "compact", "full"])
-@pytest.mark.parametrize(("mode", "unit", "tp", "sl"), [
-    ("pct", "percent", 0.5, 0.25),
-    ("ticks", "ticks", 50, 25),
-])
-def test_barrier_optimizer_text_retains_units_costs_and_probability_context(
-    detail, mode, unit, tp, sl,
-):
+@pytest.mark.parametrize("unit", ["pct", "ticks"])
+def test_barrier_optimizer_text_keeps_unit_costs_and_reason(detail, unit):
     payload = {
         "success": True,
         "symbol": "EURUSD",
-        "timeframe": "H1",
         "horizon": 12,
+        "status": "non_viable",
+        "status_reason": "Loses 0.01% per trade on average.",
+        "best": {"viable": False, "tp": 50, "sl": 25, "prob_tp_first": 0.2512, "ev": -0.0234567890123456},
+        "distance_unit": unit,
+        "trend": {"used_pct_per_bar": 0.0012, "past_t_value": 1.234},
+        "trading_costs": {"cost_per_trade": 0.0123456789012345, "missing_assumptions": ["commission"]},
         "method": "bootstrap",
-        "mode": mode,
-        "barrier_mode": mode,
-        "barrier_unit": unit,
-        "probability_unit": "fraction",
-        "edge_definition": "prob_win - prob_loss (probability fraction).",
-        "ev_definition": "Expected value in candidate barrier units after supplied costs.",
-        "metric_interpretation": "Neutral same-bar ties contribute zero gross payoff.",
-        "units": {"tp": unit, "sl": unit, "ev": unit},
-        "trading_costs": {
-            "known_costs_applied": True,
-            "cost_per_trade": 0.0123456789012345,
-            "unit": unit,
-        },
-        "n_sims": 2000,
-        "best": {
-            "tp": tp,
-            "sl": sl,
-            "prob_win": 0.4,
-            "prob_loss": 0.35,
-            "prob_same_bar": 0.05,
-            "prob_no_hit": 0.2,
-            "prob_resolve": 0.75,
-            "prob_unresolved": 0.25,
-            "same_bar_policy": "neutral",
-            "n_sims": 2000,
-            "prob_win_ci95": {"low": 0.38, "high": 0.42},
-            "ev": 0.0234567890123456,
-            "ev_gross": 0.0358024679135801,
-            "ev_net": 0.0234567890123456,
-            "ev_ci95": {"low": 0.01, "high": 0.04},
-            "edge": 0.05,
-        },
     }
     original = deepcopy(payload)
 
@@ -77,27 +45,16 @@ def test_barrier_optimizer_text_retains_units_costs_and_probability_context(
 
     for fragment in (
         "horizon: 12",
-        "method: bootstrap",
-        f"mode: {mode}",
-        f"barrier_mode: {mode}",
-        f"barrier_unit: {unit}",
-        "probability_unit: fraction",
-        payload["edge_definition"],
-        payload["ev_definition"],
-        payload["metric_interpretation"],
-        "trading_costs:",
-        "known_costs_applied: true",
+        "status: non_viable",
+        payload["status_reason"],
+        "viable: false",
+        "prob_tp_first: 0.2512",
+        "ev: -0.0234567890123456",
+        f"distance_unit: {unit}",
+        "past_t_value: 1.234",
         "cost_per_trade: 0.0123456789012345",
-        "n_sims: 2000",
-        "prob_same_bar: 0.05",
-        "prob_no_hit: 0.2",
-        "prob_unresolved: 0.25",
-        "same_bar_policy: neutral",
-        "prob_win_ci95:",
-        "ev: 0.0234567890123456",
-        "ev_gross: 0.0358024679135801",
-        "ev_net: 0.0234567890123456",
-        "ev_ci95:",
+        "commission",
+        "method: bootstrap",
     ):
         assert fragment in text
     assert payload == original

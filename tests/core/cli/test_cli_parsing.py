@@ -2967,23 +2967,17 @@ class TestResolveParamKwargs:
             "mc_gbm_bb",
             "ensemble",
         ]
-        assert "Barrier simulation method" in kwargs["help"]
+        assert "mc_gbm_bb (default, exact)" in kwargs["help"]
 
     def test_forecast_barrier_optimize_params_help_names_grid_keys(self):
-        param = {
-            "name": "params",
-            "type": Optional[Dict[str, Any]],
-            "required": False,
-            "default": None,
-        }
+        field = ForecastBarrierOptimizeRequest.model_fields["params"]
+        param = {"name": "params", "type": field.annotation, "required": False, "default": None}
         kwargs, _ = _resolve_param_kwargs(
-            param, None, cmd_name="forecast_barrier_optimize"
+            param, {"params": field.description}, cmd_name="forecast_barrier_optimize"
         )
-        help_text = kwargs["help"]
-        assert "tp_min" in help_text
-        assert "sl_min" in help_text
-        assert "ticks" in help_text
-        assert "--params" in help_text
+        for part in ("tp_min=20", "sl_max=80", "percent, ticks or pips"):
+            # Command help and tool schemas show the start of a description only.
+            assert 0 < kwargs["help"].index(part) < 150
 
 
 # ========================================================================

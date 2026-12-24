@@ -1,45 +1,124 @@
+"""Trend and volatility must fit the symbol, timeframe and hours without manual settings."""
+
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from mtdata.forecast.barrier_calibration import path_inputs
-from mtdata.forecast.barriers_probabilities import forecast_barrier_hit_probabilities
+from mtdata.forecast.barrier_calibration import (
+    MODEL_BARS,
+    BarHistory,
+    bars_to_load,
+    path_inputs,
+    with_drift,
+)
+from mtdata.forecast.barrier_model import learn
 
-from ._helpers import _BarrierTestBase
+from ._helpers import START
+
+SIMULATORS = ("mc_gbm", "hmm_mc", "garch", "heston", "jump_diffusion", "bootstrap")
 
 
-class TestAnnualOverrides(_BarrierTestBase):
-    def test_overrides_scale_and_move_bridge_probability(self):
-        self._set_flat_history()
-        def odds(sigma):
-            return forecast_barrier_hit_probabilities(
-                "BTCUSD", horizon=1, tp_pct=0.5, sl_pct=0.5,
-                params={"mu": 0, "sigma": sigma, "n_sims": 5000, "seed": 9},
-            )
+def _history(returns, times=None, timeframe="H1", symbol="BTCUSD"):
+    closes = 100 * np.exp(np.cumsum(np.r_[0.0, returns]))
+    return BarHistory(closes, times, symbol, timeframe)
 
-        self.assertGreater(odds(0.05)["prob_no_hit"], 0.99)
-        result = odds(0.5)
-        self.assertAlmostEqual(result["sim_meta"]["sigma"][0], 0.5 / math.sqrt(8760))
-        # Continuous monitoring crosses more frequently than close-only sampling.
-        self.assertLess(result["prob_no_hit"], 0.4)
+
+def _calibrate(returns, times=None, horizon=12, timeframe="H1", **params):
+    return path_inputs("mc_gbm_bb", params, _history(returns, times, timeframe), horizon=horizon)
+
+
+def _average_sigma(scale, times=None, **params):
+    """Average over independent histories, so no single draw decides the test."""
+    draws = (np.random.default_rng(seed).normal(0, scale) for seed in range(20))
+    return np.mean([_calibrate(returns, times, **params).sigma for returns in draws])
+
+
+def test_default_volatility_follows_recent_bars():
+    scale = np.r_[np.full(1500, 0.001), np.full(400, 0.003)]
+    assert _average_sigma(scale) == pytest.approx(0.003, rel=0.1)
+    assert _average_sigma(scale, volatility_mode="historical") < 0.002
+
+
+@pytest.mark.parametrize("last_hour, expected", [(11, 0.004), (23, 0.001)])
+def test_default_volatility_anticipates_the_time_of_day(last_hour, expected):
+    times = START + 3600 * np.arange(24 * 60 + last_hour + 1)
+    scale = np.where((times[1:] % 86_400) // 3600 >= 12, 0.004, 0.001)
+    assert _average_sigma(scale, times) == pytest.approx(expected, rel=0.25)
+    # Without times it can only average over the whole day.
+    assert abs(_average_sigma(scale) / expected - 1) > 0.35
+
+
+@pytest.mark.parametrize("method", SIMULATORS)
+def test_every_simulator_keeps_a_quarter_of_the_trend(method):
+    if method == "garch":
+        pytest.importorskip("arch")
+    returns = np.random.default_rng(1).normal(0.001, 0.002, 500)
+    history = _history(returns)
+    trend = math.log(np.exp(returns).mean())
+    for params, growth in (({}, trend / 4), ({"drift_mode": "zero"}, 0.0)):
+        model = learn(method, params, history, 12, n_sims=2000, seed=3)
+        assert model.inputs.price_drift == pytest.approx(growth)
+        np.testing.assert_allclose(model.sample.closes.mean(axis=0), np.exp(growth * np.arange(1, 13)))
+    model = learn(method, {"drift_mode": "historical"}, history, 12, n_sims=2000, seed=3)
+    assert model.inputs.mu == pytest.approx(returns.mean())
+    assert np.log(model.sample.closes[:, -1]).mean() / 12 == pytest.approx(returns.mean(), rel=0.1)
 
 
 def test_estimators_distinguish_recent_shock_from_normal_noise():
     returns = np.array([-0.001, 0, 0.001] * 60 + [0.09])
-    prices = np.exp(np.cumsum(np.r_[0, returns]))
-
-    def estimate(**params):
-        return path_inputs("mc_gbm", params, prices, "BTCUSD", "M5")
-
-    robust = estimate(volatility_mode="robust", drift_mode="shrunk")
-    recent = estimate(volatility_mode="ewma", drift_mode="ewma")
-    assert robust["sigma"] < returns.std() < recent["sigma"]
+    robust = _calibrate(returns, timeframe="M5", volatility_mode="robust")
+    recent = _calibrate(returns, timeframe="M5", volatility_mode="ewma")
+    assert robust.sigma < returns.std() < recent.sigma
     trend = math.log(np.exp(returns).mean())
-    assert robust["price_drift"] == pytest.approx(trend / 4)
-    assert 0 < estimate(drift_mode="adaptive")["price_drift"] < trend < recent["price_drift"]
-    fair = estimate(drift_mode="zero")
-    assert fair["price_drift"] == 0
-    assert fair["mu"] == pytest.approx(-fair["sigma"] ** 2 / 2)
+    assert robust.price_drift == pytest.approx(trend / 4)
+    assert 0 < _calibrate(returns, drift_mode="adaptive").price_drift < trend
+    fair = _calibrate(returns, drift_mode="zero")
+    assert (fair.price_drift, fair.trend_basis) == (0, "none")
+    assert fair.mu == pytest.approx(-fair.sigma**2 / 2)
     with pytest.raises(ValueError, match="manual"):
-        estimate(drift_mode="zero", mu=0.5)
+        _calibrate(returns, drift_mode="zero", mu=0.5)
+
+
+def test_a_trend_of_the_last_bars_only_is_no_longer_offered():
+    """drift_mode=ewma turned the last 30 bars into a trend, far more noise than any other mode."""
+    with pytest.raises(ValueError, match="shrunk, adaptive, zero, historical or manual"):
+        _calibrate(np.random.default_rng(1).normal(0, 0.001, 200), drift_mode="ewma")
+
+
+def test_the_past_trend_comes_with_its_t_value():
+    returns = np.random.default_rng(5).normal(0, 0.001, 1000)
+    flat, rising = _history(returns - returns.mean()), _history(returns - returns.mean() + 1e-4)
+    assert abs(flat.trend.t_value) < 0.1
+    assert rising.trend.t_value == pytest.approx(1e-4 / (returns.std(ddof=1) / math.sqrt(1000)), rel=0.05)
+    assert _history(np.full(50, 0.001)).trend.t_value > 1e6
+    assert _history(np.zeros(50)).trend.t_value == 0
+
+
+def test_only_gbm_takes_its_volatility_from_outside():
+    with pytest.raises(ValueError, match="mc_gbm"):
+        path_inputs("heston", {"volatility_mode": "ewma"}, _history(np.full(50, 0.001)), horizon=12)
+
+
+def test_tilting_a_history_changes_only_its_drift():
+    prices = _history(np.random.default_rng(5).normal(0.001, 0.002, 300)).closes
+    before, after = np.diff(np.log(prices)), np.diff(np.log(with_drift(prices, -0.0004)))
+    assert with_drift(prices, -0.0004)[-1] == prices[-1]
+    assert after.mean() == pytest.approx(-0.0004)
+    np.testing.assert_allclose(after - after.mean(), before - before.mean(), atol=1e-12)
+
+
+def test_one_extreme_bar_moves_the_default_less_than_ewma():
+    calm = np.random.default_rng(4).normal(0, 0.001, 1000)
+    shocked = calm.copy()
+    shocked[-5] = 0.05
+    change = {
+        mode: _calibrate(shocked, volatility_mode=mode).sigma / _calibrate(calm, volatility_mode=mode).sigma
+        for mode in ("adaptive", "ewma")
+    }
+    assert 1 < change["adaptive"] < 0.5 * change["ewma"]
+
+
+def test_flat_history_stays_flat():
+    assert _calibrate(np.zeros(100)).sigma == pytest.approx(1e-12)

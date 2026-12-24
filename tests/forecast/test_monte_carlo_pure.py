@@ -209,7 +209,7 @@ class TestSimulateGbmMc:
 
     def test_price_paths_follow_cumulative_returns(self):
         prices = self._prices()
-        result = simulate_gbm_mc(prices, horizon=6, n_sims=8, seed=3, antithetic=False)
+        result = simulate_gbm_mc(prices, horizon=6, n_sims=8, seed=3)
         expected = float(prices[-1]) * np.exp(np.cumsum(result["return_paths"], axis=1))
         np.testing.assert_allclose(result["price_paths"], expected)
 
@@ -221,7 +221,7 @@ class TestSimulateGbmMc:
 
     def test_overrides_replace_calibrated_mu_and_sigma(self):
         prices = self._prices()
-        result = simulate_gbm_mc(prices, horizon=3, n_sims=6, seed=2, antithetic=False, mu=0.03, sigma=0.07)
+        result = simulate_gbm_mc(prices, horizon=3, n_sims=6, seed=2, mu=0.03, sigma=0.07)
         assert result["mu"] == pytest.approx(0.03)
         assert result["sigma"] == pytest.approx(0.07)
 
@@ -602,11 +602,14 @@ def test_price_drift_sets_only_how_fast_the_average_price_grows(simulate):
     prices = 100 * np.exp(np.cumsum(np.random.RandomState(3).standard_t(4, 400) * 0.01))
     free = simulate(prices, horizon=8, n_sims=300, seed=2)
     fixed = simulate(prices, horizon=8, n_sims=300, seed=2, price_drift=0.001)
-    paths = fixed["price_paths"]
-    np.testing.assert_allclose(paths.mean(axis=0), prices[-1] * np.exp(0.001 * np.arange(1, 9)))
-    np.testing.assert_allclose(prices[-1] * np.exp(np.cumsum(fixed["return_paths"], axis=1)), paths)
-    factor = paths / free["price_paths"]
-    np.testing.assert_allclose(factor, np.broadcast_to(factor[0], factor.shape))
+    np.testing.assert_allclose(
+        prices[-1] * np.exp(np.cumsum(fixed["return_paths"], axis=1)), fixed["price_paths"],
+    )
+    # Every hundred paths is corrected alone, so that their scatter still shows the error of a result.
+    for paths, before in zip(np.split(fixed["price_paths"], 3), np.split(free["price_paths"], 3)):
+        np.testing.assert_allclose(paths.mean(axis=0), prices[-1] * np.exp(0.001 * np.arange(1, 9)))
+        factor = paths / before
+        np.testing.assert_allclose(factor, np.broadcast_to(factor[0], factor.shape))
 
 
 @pytest.mark.parametrize("sigma", [0.00005, 0.002, 0.03])

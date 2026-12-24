@@ -1,11 +1,12 @@
 """Compare barrier models on a common, chronological calibration experiment."""
 
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 
 from .barrier_backtest import volatility_regime, walk_forward
+from .barrier_calibration import bars_to_load
 from .barrier_constants import (
     AUTO_BARRIER_CANDIDATES,
     AUTO_BARRIER_METHOD,
@@ -15,10 +16,25 @@ from .barrier_constants import (
 from .barrier_metrics import probability_scores
 from .requests import ForecastBarrierBacktestRequest
 
+_OUTCOMES = 60
+_FEWEST_OUTCOMES = 50
+_LOOKBACK = 250
+_FALLBACKS = {
+    "insufficient_completed_ohlc": "there are too few bars for it",
+    "need_two_or_more_explicit_models": "it needs at least two named models",
+    "incomplete_comparison": "a model failed on past bars",
+    "no_skill_over_base_rate": "no model was better than the usual frequencies",
+}
 
-def model_scores(rows: list[dict[str, Any]], regime: str, *, neutral: bool) -> dict[str, Any]:
+
+def bars_to_compare(timeframe: str, horizon: int) -> int:
+    """Bars that a comparison needs besides those of a live request."""
+    return max(bars_to_load(timeframe), _LOOKBACK + _OUTCOMES * horizon)
+
+
+def model_scores(rows: list[dict[str, Any]], regime: str) -> dict[str, Any]:
     """Penalize miscalibration and variation between chronological halves."""
-    scores = probability_scores(rows, neutral=neutral)
+    scores = probability_scores(rows)
     classes = tuple(scores["frequencies"])
     losses = np.array([
         sum((row["probabilities"][key] - int(row["outcome"] == key)) ** 2 for key in classes)
@@ -42,13 +58,13 @@ def compare_models(
     barrier: dict[str, Any], same_bar_policy: str, params: dict[str, Any], methods: list[str],
 ) -> dict[str, Any]:
     """Compute evidence locally; never accept user-supplied accuracy claims."""
-    lookback = 250
-    steps = min(60, max(0, (len(frame) - lookback) // horizon))
+    lookback = _LOOKBACK
+    steps = min(_OUTCOMES, max(0, (len(frame) - lookback) // horizon))
     report: dict[str, Any] = {
         "basis": "non_overlapping_walk_forward", "lookback": lookback, "steps": steps,
         "horizon": horizon, "barrier": barrier, "status": "fallback", "scores": {},
     }
-    if steps < 50 or not {"open", "high", "low", "close"}.issubset(frame):
+    if steps < _FEWEST_OUTCOMES or not {"open", "high", "low", "close"}.issubset(frame):
         return {**report, "reason": "insufficient_completed_ohlc"}
     if len(methods) < 2 or any(m not in BARRIER_METHOD_SIM_PARAM_KEYS for m in methods):
         return {**report, "reason": "need_two_or_more_explicit_models"}
@@ -63,9 +79,9 @@ def compare_models(
                 same_bar_policy=same_bar_policy, barrier=barrier,
                 params={k: params[k] for k in BARRIER_METHOD_SIM_PARAM_KEYS[method] if k in params},
             )
-            rows = walk_forward(request, frame)
-            scores[method] = model_scores(rows, regime, neutral=same_bar_policy == "neutral")
-        except (ValueError, RuntimeError, ImportError, np.linalg.LinAlgError) as exc:
+            rows = [row for row in walk_forward(request, frame) if row["outcome"] != "tie"]
+            scores[method] = model_scores(rows, regime)
+        except (ValueError, RuntimeError, ImportError) as exc:
             report.setdefault("errors", {})[method] = str(exc)
     if len(scores) != len(methods):
         return {**report, "reason": "incomplete_comparison"}
@@ -73,6 +89,13 @@ def compare_models(
     if scores[winner]["brier_skill"] <= 0:
         return {**report, "reason": "no_skill_over_base_rate"}
     return {**report, "status": "validated", "selected": winner}
+
+
+def fallback_warning(evidence: Optional[dict[str, Any]], used: str) -> list[str]:
+    """Say that a requested comparison did not decide anything."""
+    if not evidence or evidence["status"] == "validated":
+        return []
+    return [f"The comparison on past bars decided nothing, because {_FALLBACKS[evidence['reason']]}. Used {used}."]
 
 
 def select_auto(

@@ -1570,7 +1570,8 @@ class TestTemplateBasic:
         barrier_call = next(kwargs for name, kwargs in called if "barrier" in name)
         assert forecast_call["denoise"] == denoise
         assert vol_call["denoise"] == denoise
-        assert barrier_call["denoise"] == denoise
+        # Odds of reaching a level need the real size of price moves.
+        assert "denoise" not in barrier_call
         pattern_call = next(kwargs for name, kwargs in called if name == "patterns_detect")
         assert pattern_call["last_n_bars"] == 5
 

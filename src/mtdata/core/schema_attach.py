@@ -358,7 +358,7 @@ def _patch_forecast_barrier_prob_schema(schema: Dict[str, Any]) -> None:
         "type": "string",
         "enum": list(_BARRIER_PROB_METHODS),
         "default": "mc_gbm_bb",
-        "description": "Barrier probability algorithm.",
+        "description": "Model of the prices. The default mc_gbm_bb and closed_form are calculated exactly, the others are simulated.",
     }
     monte_carlo_methods = [
         method
@@ -395,7 +395,7 @@ def _patch_forecast_barrier_optimize_schema(schema: Dict[str, Any]) -> None:
         "type": "string",
         "enum": list(_BARRIER_OPTIMIZE_METHODS),
         "default": "mc_gbm_bb",
-        "description": "Barrier simulation method. Default mc_gbm_bb, same as forecast_barrier_prob.",
+        "description": "Model of the prices. The default mc_gbm_bb is calculated exactly, the others are simulated.",
     }
     _append_schema_rules(
         schema,

@@ -1,6 +1,6 @@
 """Walk forward through completed bars with disjoint outcome windows."""
 
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
@@ -11,9 +11,12 @@ from ..utils.barriers import (
     observed_exit,
     resolve_barrier_prices,
 )
+from ..utils.coercion import round_significant
 from ..utils.time import format_epoch_utc
+from .barrier_calibration import BarHistory
+from .barrier_constants import EXACT_METHOD
 from .barrier_metrics import probability_scores
-from .barrier_sample import score_sample
+from .barrier_model import learn
 from .common import fetch_history, resolve_forecast_symbol
 from .requests import ForecastBarrierBacktestRequest
 
@@ -28,11 +31,13 @@ def required_bars(request: ForecastBarrierBacktestRequest) -> int:
     return request.lookback + request.horizon + (request.steps - 1) * (request.spacing or request.horizon)
 
 
-def walk_forward(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) -> list[dict[str, Any]]:
+def _checked_bars(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) -> pd.DataFrame:
     need = required_bars(request)
     if len(frame) < need:
-        raise ValueError(f"Backtest needs {need} completed bars; received {len(frame)}.")
-    data = frame.iloc[-need:]
+        raise ValueError(
+            f"Backtest needs {need} completed bars; received {len(frame)}. Use fewer steps or a shorter lookback."
+        )
+    data = frame.iloc[-need:].reset_index(drop=True)
     times = data.get("time")
     if times is not None and (not times.is_monotonic_increasing or not times.is_unique or times.isna().any()):
         raise ValueError("History times must be strictly increasing.")
@@ -44,45 +49,82 @@ def walk_forward(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) -
     if (not np.isfinite(ohlc).all() or (low <= 0).any() or (low > np.minimum(opening, close)).any()
             or (high < np.maximum(opening, close)).any()):
         raise ValueError("Invalid historical OHLC prices.")
-    unit = request.barrier.unit
+    return data
+
+
+def _entry_bars(request: ForecastBarrierBacktestRequest) -> list[int]:
+    """First bar after every test point."""
+    spacing = request.spacing or request.horizon
+    return [request.lookback + step * spacing for step in range(request.steps)]
+
+
+def walk_forward(
+    request: ForecastBarrierBacktestRequest, frame: pd.DataFrame, *, spreads: Optional[np.ndarray] = None,
+    fees: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Forecast one TP/SL pair at past closes and compare with the bars that followed.
+
+    Bars hold bid prices. A long trade buys at the ask, one of the ``spreads`` above the
+    close, and is closed at the bid. A short trade sells at the bid and is closed at the
+    ask. ``spreads`` and ``fees`` for the round trip are fractions of the price.
+    """
+    data = _checked_bars(request, frame)
+    ohlc = data[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    history = BarHistory.from_frame(data, request.symbol, request.timeframe)
+    long = request.direction == "long"
     # The live TP/SL tools snap even percentage and absolute levels to the
     # executable price increment. Use those same levels for forecasts and labels.
     tick = get_tick_size(request.symbol)
-    pip = get_pip_size(request.symbol) if unit == "pips" else None
+    pip = get_pip_size(request.symbol) if request.barrier.unit == "pips" else None
     rows = []
-    for i in range(request.steps):
-        end = request.lookback + i * (request.spacing or request.horizon)
-        start = end - request.lookback
-        train = close[start:end]
-        anchor = float(train[-1])
+    for i, end in enumerate(_entry_bars(request)):
+        spread = 0.0 if spreads is None else float(spreads[i])
+        bid = float(history.closes[end - 1])
+        entry, closing = (bid * (1 + spread), bid) if long else (bid, bid * (1 + spread))
         tp, sl = resolve_barrier_prices(
-            price=anchor, direction=request.direction, tick_size=tick, pip_size=pip,
+            price=entry, direction=request.direction, tick_size=tick, pip_size=pip,
             **request.barrier.as_legacy_kwargs(),
         )
-        if tp is None or sl is None:
-            raise ValueError(f"Invalid levels at anchor {i + 1}; use distances valid across all anchors.")
-        values = score_sample(
-            train, times=times.iloc[start:end] if times is not None else None, method=request.method,
-            params=request.params, symbol=request.symbol, timeframe=request.timeframe, anchor=anchor,
-            tp=tp, sl=sl, horizon=request.horizon, seed=request.seed + i,
-            n_sims=request.n_sims, same_bar_policy=request.same_bar_policy,
-        )
-        probs = {"tp": values["prob_tp_first"], "sl": values["prob_sl_first"], "timeout": values["prob_no_hit"]}
-        if request.same_bar_policy == "neutral":
-            probs["tie"] = values["prob_same_bar"]
+        if tp is None or not min(tp, sl) < closing < max(tp, sl):
+            raise ValueError(f"Invalid levels at test point {i + 1}; use distances valid at every point.")
+        seen = history.part(end - request.lookback, end)
+        model = learn(request.method, request.params, seen, request.horizon, n_sims=request.n_sims, seed=request.seed + i)
+        outcome = model.score(tp, sl, anchor=closing, entry=entry, cost=fees)
+        odds = {"tp": outcome.prob_tp[0], "sl": outcome.prob_sl[0], "timeout": outcome.prob_open[0]}
+        if not model.exact:
+            # An outcome that no path reached is rare, not impossible. Count half a path for it.
+            odds = {name: (share * request.n_sims + 0.5) / (request.n_sims + 1.5) for name, share in odds.items()}
+        future = ohlc[end:end + request.horizon] * (1 if long else 1 + spread)
         label, exit_price, ambiguous, held = observed_exit(
-            ohlc[end:end + request.horizon], anchor=anchor, tp=tp, sl=sl, policy=request.same_bar_policy,
+            future, anchor=closing, tp=tp, sl=sl, policy=request.same_bar_policy,
         )
-        signed_pct = (100 if request.direction == "long" else -100) * (exit_price / anchor - 1)
         rows.append({
-            "step": i + 1, "anchor_time": format_epoch_utc(times.iloc[end - 1]) if times is not None else None,
-            "anchor": anchor, "tp_price": tp, "sl_price": sl, "bars_held": held,
-            "probabilities": probs, "regime": volatility_regime(train),
-            "outcome": label, "ambiguous": ambiguous,
-            "net_return_pct": float(signed_pct - request.cost_bps / 100),
-            "predicted_ev_pct": values["gross_ev_pct"] - request.cost_bps / 100,
+            "step": i + 1,
+            "anchor_time": format_epoch_utc(data["time"].iloc[end - 1]) if "time" in data else None,
+            "entry_price": entry, "tp_price": tp, "sl_price": sl, "bars_held": held,
+            "probabilities": {name: float(share) for name, share in odds.items()},
+            "regime": volatility_regime(seen.model_closes),
+            "outcome": label, "ambiguous": ambiguous, "spread_bps": 10_000 * spread,
+            "net_return_pct": float(100 * ((1 if long else -1) * (exit_price / entry - 1) - fees)),
+            "predicted_ev_pct": 100 * float(outcome.ev[0]),
         })
     return rows
+
+
+def _known_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Test points whose bars show which level came first."""
+    known = [row for row in rows if row["outcome"] != "tie"]
+    if not known:
+        raise ValueError("Every trade reached both levels in one bar. Use wider levels or shorter bars.")
+    return known
+
+
+def _rounded(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _rounded(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_rounded(item) for item in value]
+    return round_significant(value, 4) if isinstance(value, float) else value
 
 
 def run_barrier_backtest(request: ForecastBarrierBacktestRequest) -> dict[str, Any]:
@@ -90,20 +132,24 @@ def run_barrier_backtest(request: ForecastBarrierBacktestRequest) -> dict[str, A
     request = request.model_copy(update={"symbol": symbol})
     frame = fetch_history(symbol, request.timeframe, required_bars(request), as_of=request.as_of,
                           start=request.start, end=request.end)
-    rows = walk_forward(request, frame)
-    neutral = request.same_bar_policy == "neutral"
-    metrics = probability_scores(rows, bins=request.bins, neutral=neutral)
-    metrics["predicted_ev_pct"] = float(np.mean([r["predicted_ev_pct"] for r in rows]))
+    rows = walk_forward(request, frame, fees=request.cost_bps / 10_000)
+    scored = _known_order(rows)
+    metrics = probability_scores(scored, bins=request.bins)
+    metrics["predicted_ev_pct"] = float(np.mean([r["predicted_ev_pct"] for r in scored]))
     metrics["ev_bias_pct"] = metrics["predicted_ev_pct"] - metrics["realized_ev_pct"]
+    if len(scored) < len(rows):
+        metrics["left_out_unknown_order"] = len(rows) - len(scored)
     regimes = {}
-    for name in sorted({r["regime"] for r in rows}):
-        scores = probability_scores([r for r in rows if r["regime"] == name], bins=request.bins, neutral=neutral)
+    for name in sorted({r["regime"] for r in scored}):
+        scores = probability_scores([r for r in scored if r["regime"] == name], bins=request.bins)
         regimes[name] = {k: scores[k] for k in ("samples", "brier_score", "ece", "realized_ev_pct", "sample_status")}
+    unused = {"n_sims", "seed"} if request.method == EXACT_METHOD else set()
+    settings = request.model_dump(exclude_none=True, exclude=unused)
     result = {
-        "success": True, **request.model_dump(exclude_none=True), "spacing": request.spacing or request.horizon,
+        "success": True, **settings, "spacing": request.spacing or request.horizon,
         "first_anchor": rows[0]["anchor_time"], "last_anchor": rows[-1]["anchor_time"],
         "validation": "non_overlapping_walk_forward", "outcome_basis": "historical_ohlc",
-        "metrics": metrics, "regimes": regimes, "tradable": False,
+        "metrics": _rounded(metrics), "regimes": _rounded(regimes),
     }
     if frame.attrs.get("warnings"):
         result["warnings"] = list(frame.attrs["warnings"])
