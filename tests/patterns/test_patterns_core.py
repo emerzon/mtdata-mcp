@@ -250,7 +250,7 @@ def test_data_quality_suppresses_expected_session_weekend_gap(symbol):
 
     warnings = data_quality_warnings(df, symbol=symbol, timeframe_seconds=3600)
 
-    assert not any("time gap" in warning for warning in warnings)
+    assert not any("bars are missing" in warning for warning in warnings)
 
 
 def test_data_quality_keeps_crypto_weekend_and_metal_in_session_gaps():
@@ -265,7 +265,7 @@ def test_data_quality_keeps_crypto_weekend_and_metal_in_session_gaps():
     )
     in_session_frame = pd.DataFrame(
         {
-            "time": [friday, friday + 3600, friday + 3 * 3600, friday + 4 * 3600],
+            "time": [friday - 9 * 3600, friday - 8 * 3600, friday - 3 * 3600, friday - 2 * 3600],
             "close": [1.0, 1.1, 1.2, 1.3],
             "tick_volume": [100, 100, 100, 100],
         }
@@ -282,8 +282,8 @@ def test_data_quality_keeps_crypto_weekend_and_metal_in_session_gaps():
         timeframe_seconds=3600,
     )
 
-    assert any("unexpected time gap" in warning for warning in crypto_warnings)
-    assert any("unexpected time gap" in warning for warning in metal_warnings)
+    assert any("bars are missing" in warning for warning in crypto_warnings)
+    assert any("bars are missing" in warning for warning in metal_warnings)
 
 
 def test_patterns_detect_returns_connection_error_payload(monkeypatch):
@@ -1190,7 +1190,7 @@ def test_build_pattern_response_compact_promotes_data_gap_warning():
         {"time": list(range(12)), "close": [100.0 + i for i in range(12)]}
     )
     df.attrs["warnings"] = [
-        "Data quality warning: detected time gaps larger than 1.5 bar intervals."
+        "Data quality warning: about 9 bars are missing, 9 of them from 2026-05-19T11:00Z on."
     ]
     patterns = [
         {

@@ -381,7 +381,7 @@ def _pattern_data_quality_summary(warnings_in: Any) -> Optional[Dict[str, Any]]:
         text = str(warning).strip().lower()
         if not text:
             continue
-        if "time gaps" in text or "bar intervals" in text:
+        if "bars are missing" in text:
             issues.append("time_gaps")
         elif "stale" in text:
             issues.append("stale_data")

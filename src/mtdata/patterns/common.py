@@ -9,7 +9,8 @@ from scipy.signal import find_peaks
 
 from ..shared.symbols import is_probably_crypto_symbol
 from ..utils.bar_completion import _is_last_bar_forming
-from ..utils.time import bar_close_epoch, coerce_time_epoch_seconds
+from ..utils.freshness import freshness_hole_explained_by_session
+from ..utils.time import bar_close_epoch, coerce_time_epoch_seconds, format_epoch_utc
 from ..utils.utils import _utc_epoch_seconds, to_float_np
 
 
@@ -475,6 +476,42 @@ def _crosses_weekend(start_epoch: float, end_epoch: float) -> bool:
     return end_dt.weekday() >= 5
 
 
+def _holes(times: np.ndarray, seconds: float, symbol: Optional[str]) -> List[Tuple[int, float]]:
+    """Pauses in which the market was probably open, as missing bars and start time.
+
+    No hole are: a weekend; a closing time that the session calendar knows; the daily break of up to 2.5 hours
+    around 22:00 UTC; a pause that starts at the same time of day at least three times and is not much longer
+    than usual; on daily bars up to two missing days (holidays). Crypto trades on weekends and holidays.
+    """
+    gaps = np.diff(times)
+    pauses = np.flatnonzero(gaps > 1.5 * seconds)
+    time_of_day = times[pauses] % 86400
+    crypto = is_probably_crypto_symbol(symbol)
+    holes = []
+    for pause, start_of_day in zip(pauses, time_of_day):
+        gap, start, end = float(gaps[pause]), float(times[pause]), float(times[pause + 1])
+        missing = round(gap / seconds) - 1
+        if seconds < 86400:
+            around_rollover = (start + seconds) % 86400 >= 20 * 3600 or end % 86400 <= 2 * 3600
+            alike = gaps[pauses[time_of_day == start_of_day]]
+            usual = (gap <= 2.5 * 3600 and around_rollover) or (
+                alike.size >= 3 and gap <= 1.5 * float(np.median(alike))
+            )
+        else:
+            usual = seconds == 86400 and not crypto and missing <= 2
+        weekend = not crypto and gap <= (3.2 if seconds < 86400 else 4.2) * 86400 and _crosses_weekend(start, end)
+        if not (
+            usual
+            or weekend
+            # Of an hour the helper forgives 15 minutes, for brokers that open a little later than the exchange
+            or freshness_hole_explained_by_session(
+                symbol, last_completed_epoch=start + seconds, cutoff_epoch=end, bar_seconds=max(seconds, 3600.0)
+            )
+        ):
+            holes.append((missing, start + seconds))
+    return holes
+
+
 def data_quality_warnings(  # noqa: C901
     df: Any,
     *,
@@ -543,37 +580,15 @@ def data_quality_warnings(  # noqa: C901
                 times = pd.to_numeric(df[time_col], errors="coerce").to_numpy(dtype=float, copy=False)
             except Exception:
                 times = np.asarray([], dtype=float)
-            times = times[np.isfinite(times)]
-            if times.size >= 3:
-                gaps = np.diff(times)
-                threshold = 1.5 * float(timeframe_seconds)
-                if gaps.size > 0 and float(np.nanmax(gaps)) > threshold:
-                    expected_weekend_gaps = 0
-                    unexpected_gaps = 0
-                    is_crypto = is_probably_crypto_symbol(symbol)
-                    for idx, gap in enumerate(gaps):
-                        if not np.isfinite(gap) or float(gap) <= threshold:
-                            continue
-                        start_epoch = float(times[idx])
-                        end_epoch = float(times[idx + 1])
-                        if not is_crypto and _crosses_weekend(
-                            start_epoch, end_epoch
-                        ):
-                            expected_weekend_gaps += 1
-                        else:
-                            unexpected_gaps += 1
-                    if unexpected_gaps > 0:
-                        suffix = ""
-                        if expected_weekend_gaps:
-                            suffix = (
-                                f" ({expected_weekend_gaps} expected weekend/session "
-                                "gap(s) suppressed)."
-                            )
-                        warnings.append(
-                            "Data quality warning: detected "
-                            f"{unexpected_gaps} unexpected time gap(s) larger than "
-                            f"1.5 bar intervals.{suffix}"
-                        )
+            holes = _holes(times[np.isfinite(times)], float(timeframe_seconds), symbol)
+            missing = sum(bars for bars, _ in holes)
+            # A single missing bar in a hundred changes no pattern
+            if missing > 0.01 * len(df):
+                largest, since = max(holes)
+                warnings.append(
+                    f"Data quality warning: about {missing} bars are missing, {largest} of them from "
+                    f"{format_epoch_utc(since, timespec='minutes')} on. Patterns across a hole are unreliable."
+                )
 
     volume_col = None
     volume_series: Optional[np.ndarray] = None
