@@ -41,9 +41,9 @@ mtdata-cli forecast_tune_optuna EURUSD --methods "ets arima"
 **`recommendation` comes first, because it is the answer.** It names the method with the
 smallest errors in the check, and the settings to use. A typical `explanation`:
 
-> Keep the default settings of fourier_ols, because the best of 18 others (seasonality=38)
-> made only 2.12% smaller errors at 50 later test points, and luck can explain that (p-value 0.89).
-> With them, fourier_ols was not reliably better than assuming that the price stays where it is,
+> Keep the default settings of theta, because the best of 6 others (seasonality=12)
+> made only 0.33% smaller errors at 50 later test points, and luck can explain that (p-value 1).
+> With them, theta was not reliably better than assuming that the price stays where it is,
 > so it gives no direction worth trading.
 
 | Field | Meaning |
@@ -53,12 +53,8 @@ smallest errors in the check, and the settings to use. A typical `explanation`:
 | `beats_benchmark` | Whether the method was then reliably better than the simplest forecast: that the price stays where it is. If not, don't trade its direction, however well it is tuned. |
 | `params_per_method` | The settings to use for each method, if you tuned several |
 
-If other settings are recommended, pass them on to a live forecast, with everything else as in the
-search:
-
-```bash
-mtdata-cli forecast_generate EURUSD --method fourier_ols --timeframe M15 --lookback 300 --params "seasonality=16"
-```
+If other settings are recommended, pass them on to a live forecast with `--params`, and keep
+everything else as in the search: timeframe, horizon and lookback.
 
 **`ranked_settings` shows what the choice is based on**: the default settings of each method and
 the best others, with the smallest error in the check first.
@@ -79,8 +75,7 @@ Because we tried it the easy way first. We ran this search on 15 markets, with b
 15 minutes to one day, and followed the chosen settings over the next 100 forecasts.
 
 When any lead of 1% was enough, one method in five got other settings. These had made 2.6%
-smaller errors in the check, and then made 0.5% **larger** ones than the default settings. With
-the strict rule, the default settings stayed in 156 of 158 searches.
+smaller errors in the check, and then made 0.5% **larger** ones than the default settings.
 
 So most settings that look better are not. The default settings come from tests on all of these
 markets, and the prices of a single one rarely tell more.
@@ -89,28 +84,17 @@ markets, and the prices of a single one rarely tell more.
 
 ## When a search pays off
 
-When the default settings don't fit your case. They were chosen for forecasts of about 12 bars
-that learn from 1,000 bars, on currencies, crypto, indexes and shares.
+For prices, so far never. We ran 145 searches on 15 markets, with bars from 5 minutes to one day,
+and all of them ended with the default settings. That did not change when the methods learned
+from only 300 bars instead of 1,000. And no method was reliably better than repeating the last
+price, with any settings.
 
-An example is a short history on 15-minute bars. `fourier_ols` looks for a daily pattern there,
-which is 96 bars long, and 300 bars show it only three times:
+So use the default settings, and spend your time elsewhere. A search is still useful to
 
-```bash
-mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols --timeframe M15 --lookback 300
-```
-
-> At 50 later test points, the errors of fourier_ols were 7.68% smaller with these settings than
-> with the default ones. Chance rarely explains that (p-value 0.0318). But fourier_ols was still not
-> reliably better than assuming that the price stays where it is, so it gives no direction worth
-> trading.
-
-In our tests of this case, one search in four proved other settings to be better, and they stayed
-better in 95% of them. Expect less than the check shows, though: the proven settings made 13%
-smaller errors in the check, and 4% smaller ones afterwards. The best result of many always has
-some luck in it.
-
-Whatever the search finds, `beats_benchmark` tells you whether the forecast is worth anything. A
-method that is a little less wrong than before can still be worse than no forecast at all.
+- **check an idea of your own**, such as a pattern of 8 hours, before you rely on it
+  (`--search-space`, see [below](#try-your-own-settings)),
+- **find out that a tip is worthless**: name the method and the settings that somebody
+  recommended, and look at the `verdict`.
 
 ---
 
@@ -166,18 +150,18 @@ tuned method was reliably better than `adaptive`.
 | `ses` | `alpha` from 0.05 to 1 |
 | `holt` | `damped=false` |
 | `holt_winters_add`, `holt_winters_mul` | `seasonality` of 5, 6, 8, 12, 24 or 48 bars, and `damped` |
-| `ets`, most `sf_*` methods | a season of 5, 6, 8, 12 or 24 bars, or none |
+| `theta`, `ets`, most `sf_*` methods | a season of 5, 6, 8, 12 or 24 bars, or none |
 | `arima` | `p` and `q` up to 2, `d` up to 1 |
 | `sarima` | the same, `P` and `Q` up to 1, `seasonality` of 4, 6 or 12 bars |
 | `analog` | `window_size` from 16 to 64, `top_k` from 50 to 400 |
-| `mlf_lightgbm` | `n_estimators` from 50 to 500, `learning_rate` from 0.01 to 0.2, `num_leaves` from 7 to 63 |
-| `mlf_rf` | `n_estimators` from 100 to 500, `max_depth` |
+| `mlf_lightgbm` | `n_estimators` from 25 to 400, `num_leaves` from 3 to 31, `min_child_samples` from 20 to 200 |
+| `mlf_rf` | `min_samples_leaf` from 0.01 to 0.2 |
 | neural networks | length of the input, epochs, batch size, learning rate |
 | `ewma` (volatility) | `lambda_` from 0.9 to 0.995 |
 | `yang_zhang` and other window methods (volatility) | `window` from 10 to 500 bars |
 | `garch` and its relatives (volatility) | `p` and `q` of 1 or 2, `fit_bars` of 500, 1,000 or 2,000 |
 
-`theta`, `naive` and `drift` have no settings. The ranges are narrow on purpose: in our tests, a
+`naive` and `drift` have no settings. The ranges are narrow on purpose: in our tests, a
 search over the one setting that matters found better values than a search over everything.
 
 ### Try your own settings

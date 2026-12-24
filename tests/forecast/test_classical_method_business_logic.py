@@ -44,6 +44,16 @@ def test_naive_and_drift_forecasts_return_expected_values():
         cl.DriftMethod().forecast(pd.Series([5.0, np.nan, 9.0]), horizon=2, seasonality=0, params={})
 
 
+def test_an_unchanged_price_has_no_return_and_a_steady_one_the_average_return():
+    prices = pd.Series([100.0, 101.0, 99.0, 104.0])
+    returns = np.log(prices).diff().dropna()
+    assert cl.NaiveMethod().forecast(returns, 3, 0, {}, quantity="return").forecast.tolist() == [0.0, 0.0, 0.0]
+    drift = cl.DriftMethod().forecast(returns, 3, 0, {}, quantity="return").forecast
+    np.testing.assert_allclose(drift, np.log(104 / 100) / 3)
+    # Other values, such as volume, keep the last one.
+    assert cl.NaiveMethod().forecast(returns, 2, 0, {}, quantity="price").forecast.tolist() == [returns.iloc[-1]] * 2
+
+
 def test_seasonal_naive_validation_and_repeating_pattern():
     method = cl.SeasonalNaiveMethod()
     with pytest.raises(ValueError, match="Insufficient data"):

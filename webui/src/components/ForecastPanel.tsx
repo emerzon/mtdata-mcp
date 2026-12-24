@@ -512,7 +512,7 @@ function BacktestTab({
 }) {
   const { methods, error: methodsError } = useForecastMethods()
 
-  const [selectedMethods, setSelectedMethods] = useState<string[]>(['drift', 'theta', 'ses'])
+  const [selectedMethods, setSelectedMethods] = useState<string[]>(['ensemble', 'theta', 'ses'])
   const [horizon, setHorizon] = useState(12)
   // Blank leaves the choice to the backtest.
   const [steps, setSteps] = useState<number | ''>('')

@@ -31,6 +31,8 @@ class ClassicalMethod(ForecastMethod):
 
 @ForecastRegistry.register("naive")
 class NaiveMethod(ClassicalMethod):
+    """The value stays where it is. For returns that means none, and not the last return again."""
+
     PARAMS: List[Dict[str, Any]] = []
 
     @property
@@ -44,16 +46,20 @@ class NaiveMethod(ClassicalMethod):
         seasonality: int, 
         params: Dict[str, Any], 
         exog_future: Optional[pd.DataFrame] = None,
+        *,
+        quantity: str = "price",
         **kwargs
     ) -> ForecastResult:
         if len(series) == 0:
             raise ValueError("Naive forecast requires at least 1 data point")
-        last_val = float(series.iloc[-1])
+        last_val = 0.0 if quantity == "return" else float(series.iloc[-1])
         f_vals = np.full(int(horizon), last_val, dtype=float)
         return ForecastResult(forecast=f_vals, params_used={})
 
 @ForecastRegistry.register("drift")
 class DriftMethod(ClassicalMethod):
+    """The average change of the history goes on. For returns, that is the average return."""
+
     MIN_POINTS = 2
     PARAMS: List[Dict[str, Any]] = []
 
@@ -68,6 +74,8 @@ class DriftMethod(ClassicalMethod):
         seasonality: int, 
         params: Dict[str, Any], 
         exog_future: Optional[pd.DataFrame] = None,
+        *,
+        quantity: str = "price",
         **kwargs
     ) -> ForecastResult:
         vals = np.asarray(series.values, dtype=float)
@@ -78,6 +86,9 @@ class DriftMethod(ClassicalMethod):
             )
         if not np.all(np.isfinite(vals)):
             raise ValueError("DriftMethod requires all series values to be finite")
+        if quantity == "return":
+            average = float(np.mean(vals))
+            return ForecastResult(forecast=np.full(int(horizon), average), params_used={"slope": average})
         slope = (float(vals[-1]) - float(vals[0])) / float(n - 1)
         f_vals = float(vals[-1]) + slope * np.arange(1, int(horizon) + 1, dtype=float)
         return ForecastResult(forecast=f_vals, params_used={"slope": slope})

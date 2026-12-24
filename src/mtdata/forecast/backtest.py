@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional
 
 from ..analytics.trade_performance import reported_units
-from ..shared.constants import DEFAULT_SLIPPAGE_BPS
+from ..shared.constants import DEFAULT_FORECAST_METHOD, DEFAULT_SLIPPAGE_BPS
 from ..shared.output_contract import normalize_output_verbosity_detail
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
 from ..utils.coercion import finite_real, round_significant
@@ -42,8 +42,8 @@ from .requests import ForecastBacktestRequest
 Quantity = Literal["price", "return", "volatility"]
 
 DEFAULT_METHODS: Dict[str, List[str]] = {
-    "price": ["drift", "theta", "ses"],
-    "return": ["theta", "ses"],
+    "price": [DEFAULT_FORECAST_METHOD, "theta", "ses"],
+    "return": [DEFAULT_FORECAST_METHOD, "theta"],
     "volatility": ["adaptive", "ewma"],
 }
 

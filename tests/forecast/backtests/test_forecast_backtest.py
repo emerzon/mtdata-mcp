@@ -36,7 +36,7 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
         "chosen_automatically": ["methods", "lookback", "steps", "spacing"],
     }
     rows = _rows(answer)
-    assert set(rows) == {"drift", "theta", "ses"}
+    assert set(rows) == {"ensemble", "theta", "ses"}
     assert all(row["successful_tests"] == row["trades_observed"] == 50 for row in rows.values())
     assert {row["verdict"] for row in rows.values()} <= {"no_clear_difference", "worse"}
     assert answer["cost_quality"] == "observed"
@@ -46,7 +46,7 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
 
 
 def test_a_steady_trend_is_found(monkeypatch):
-    answer = rising(monkeypatch).test()
+    answer = rising(monkeypatch).test(methods=["drift", "ses"])
     assert answer["recommendation"]["method"] == "drift"
     assert answer["recommendation"]["beats_benchmark"] is True
     drift = _rows(answer)["drift"]
@@ -209,8 +209,8 @@ def test_parameters_of_one_method_replace_the_common_ones(monkeypatch):
 
 def test_returns_are_compared_with_an_unchanged_price(monkeypatch):
     answer = hourly(monkeypatch).test(quantity="return", steps=5, detail="full")
-    assert set(answer["results"]) == {"theta", "ses"}
-    assert answer["benchmark"]["method"] is None
+    assert set(answer["results"]) == {"ensemble", "theta"}
+    assert answer["benchmark"]["method"] == "naive"
     assert answer["units"]["avg_rmse"] == "log_return"
     row = answer["results"]["theta"]["details"][0]
     assert row["actual"] == pytest.approx(np.diff(np.log(random_walk(1_500)))[1_500 - 60 - 1:1_500 - 48 - 1])

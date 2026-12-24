@@ -130,7 +130,7 @@ def test_the_best_method_that_beats_the_benchmark_is_recommended():
     assert "p-value below 0.0001" in recommend("price", [_row("theta", "better", p_value=0.0)], 50)["explanation"]
 
 
-@pytest.mark.parametrize("quantity, method", [("price", "naive"), ("return", None), ("volatility", "adaptive")])
+@pytest.mark.parametrize("quantity, method", [("price", "naive"), ("return", "naive"), ("volatility", "adaptive")])
 def test_without_a_better_method_the_simplest_forecast_is_recommended(quantity, method):
     chosen = recommend(quantity, [_row("theta")], 50)
     assert chosen["method"] == method == BENCHMARKS[quantity]["method"]

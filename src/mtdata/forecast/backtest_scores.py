@@ -23,7 +23,7 @@ SIGNIFICANCE = 0.05
 
 BENCHMARKS: Dict[str, Dict[str, Optional[str]]] = {
     "price": {"method": "naive", "meaning": "The price stays at the last close."},
-    "return": {"method": None, "meaning": "The price stays at the last close, so every return is zero."},
+    "return": {"method": "naive", "meaning": "The price stays at the last close, so every return is zero."},
     "volatility": {"method": "adaptive", "meaning": "The default method for volatility."},
 }
 

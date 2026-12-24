@@ -454,7 +454,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     methods: Optional[List[str]] = Field(
         None,
         description=(
-            "Methods to compare. Omit it for drift, theta and ses (price), theta and ses (return), or "
+            "Methods to compare. Omit it for ensemble, theta and ses (price), ensemble and theta (return), or "
             "adaptive and ewma (volatility). The simplest forecast is always tested as benchmark."
         ),
     )

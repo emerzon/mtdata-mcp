@@ -127,8 +127,8 @@ Fast, dependency-free references and solid intraday baselines.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `naive` | — | Last value carried forward |
-| `drift` | — | Last value plus average drift |
+| `naive` | — | Repeats the last value. For returns that means no change |
+| `drift` | — | The average change of the history goes on |
 | `seasonal_naive` | requires `seasonality` | Repeats the last seasonal cycle |
 | `theta` | `seasonality=auto` | Smoothed level plus half of the trend. Good for volume, but on prices the trend made errors 0.4% larger at 12 bars and 1% at 48 |
 | `fourier_ols` | `terms=1`, `trend=false`, `seasonality=auto` | Repeating waves, continued from the last value. Without a season in the history, it repeats the last value |

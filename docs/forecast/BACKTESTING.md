@@ -47,9 +47,12 @@ answer for EURUSD on H1 (one-hour) bars, with the most important columns:
 
 | `method` | `error_vs_benchmark_pct` | `verdict` | `avg_directional_accuracy` | `avg_return_per_trade_pct` |
 |----------|------|------|------|------|
-| ses | +0.47 | no_clear_difference | 0.52 (0.39 to 0.65) | −0.040 |
-| theta | +3.47 | no_clear_difference | 0.54 (0.40 to 0.67) | −0.019 |
-| drift | +4.19 | no_clear_difference | 0.50 (0.37 to 0.63) | −0.019 |
+| theta | −1.06 | no_clear_difference | 0.64 (0.50 to 0.76) | +0.048 |
+| ensemble | −0.41 | no_clear_difference | 0.64 (0.50 to 0.76) | +0.048 |
+| ses | +0.01 | no_clear_difference | 0.44 (0.31 to 0.58) | −0.029 |
+
+Theta looks good here: smaller errors, 64% right directions and a profit. But its `p_value` was
+0.29, so luck gives such a lead more than once in four tests. The verdict tells you that.
 
 | Column | Meaning |
 |--------|---------|
@@ -129,7 +132,7 @@ test points are spread over the whole period.
 
 | Setting | Automatic choice |
 |---------|------------------|
-| `--methods` | `drift`, `theta` and `ses` for prices, `theta` and `ses` for returns, `adaptive` and `ewma` for volatility |
+| `--methods` | `ensemble`, `theta` and `ses` for prices, `ensemble` and `theta` for returns, `adaptive` and `ewma` for volatility |
 | `--steps` | 50 test points. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
 | `--spacing` | As many bars as the horizon, so that no bar is forecast twice |
 | `--lookback` | The history that a live forecast with the method would use |
