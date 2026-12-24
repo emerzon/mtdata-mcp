@@ -51,8 +51,8 @@ def screener(
         str,
         Field(
             description=(
-                "Sort key. Default -marketcap (largest first). Use price for "
-                "ascending price. Pagination follows this provider order."
+                "Sort key: a column of the answer such as pe_ratio, or a name of "
+                "Finviz. A leading minus puts the largest first."
             )
         ),
     ] = "-marketcap",
@@ -70,7 +70,12 @@ def screener(
     ] = None,
     filter_name: Annotated[
         Optional[str],
-        Field(description="Exact filter name to describe when list_filters is true."),
+        Field(
+            description=(
+                "Exact filter name to describe when list_filters is true; order "
+                "lists all sort keys."
+            )
+        ),
     ] = None,
     value_limit: Annotated[
         Optional[int],

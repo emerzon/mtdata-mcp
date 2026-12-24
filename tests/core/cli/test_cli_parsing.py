@@ -2636,13 +2636,9 @@ class TestResolveParamKwargs:
             "default": None,
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="screener")
-        assert (
-            kwargs["help"]
-            == (
-                "Sort key. Default -marketcap (largest first). Use --order=price for "
-                "ascending price. Pagination follows this provider order."
-            )
-        )
+        # Only the form with "=" lets the parser take a leading minus.
+        assert "--order=-dividend_yield" in kwargs["help"]
+        assert "--filter-name order" in kwargs["help"]
 
     def test_screener_descending_order_uses_parser_safe_equals_form(self):
         parser = argparse.ArgumentParser(allow_abbrev=False)

@@ -41,6 +41,47 @@ _SCREEN_UNITS = {
 }
 
 
+# Our columns whose name is neither a label nor a code of Finviz, with its code for the order.
+_ORDER_CODES = {
+    "symbol": "ticker",
+    "pe_ratio": "pe",
+    "price_to_sales": "ps",
+    "price_to_book": "pb",
+    "price_to_cash": "pc",
+    "price_to_free_cash_flow": "pfcf",
+    "payout": "payoutratio",
+    "eps_this_year_growth_pct": "epsyoy",
+    "eps_next_year_growth_pct": "epsyoy1",
+    "eps_past_5y_cagr_pct": "eps5years",
+    "eps_next_5y_growth_pct": "estltgrowth",
+    "sales_past_5y_cagr_pct": "sales5years",
+    "eps_qoq_growth_pct": "epsqoq",
+    "sales_qoq_growth_pct": "salesqoq",
+    "short_float": "shortinterestshare",
+    "short_ratio": "shortinterestratio",
+    "earnings": "earningsdate",
+    "return_on_invested_capital": "roi",
+    "long_term_debt_to_equity": "ltdebteq",
+    "debt_to_equity": "debteq",
+    "profit_margin": "netmargin",
+    "performance_ytd": "perfytd",
+    "atr_14": "averagetruerange",
+    "volatility_w_pct": "volatility1w",
+    "volatility_m_pct": "volatility4w",
+    "sma20_distance_pct": "sma20",
+    "sma50_distance_pct": "sma50",
+    "sma200_distance_pct": "sma200",
+    "high_52w_distance_pct": "high52w",
+    "low_52w_distance_pct": "low52w",
+    "rsi_14": "rsi",
+    "avg_volume": "averagevolume",
+    "rel_volume": "relativevolume",
+    "change_pct": "change",
+    "change_from_open_pct": "changeopen",
+    "gap_pct": "gap",
+}
+
+
 def _invalid_finviz_screen_filters_error(
     filters: Any,
     *,
@@ -144,6 +185,34 @@ def _compact_finviz_filter_token(value: Any, *, keep_sign: bool = False) -> str:
     text = str(value if value is not None else "").strip().lower()
     return "".join(
         ch for ch in text if ch.isalnum() or (keep_sign and ch in {"+", "-", ".", "<", ">"})
+    )
+
+
+def _find_finviz_label(name: str, codes: Dict[str, str], ours: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """Return the label that Finviz has for a name: a label, its code or our word for it, however it is written."""
+    labels = {code: label for label, code in codes.items()}
+    known = {_compact_finviz_filter_token(ours_): labels[code] for ours_, code in (ours or {}).items()}
+    known |= {_compact_finviz_filter_token(text): label for label, code in codes.items() for text in (code, label)}
+    return known.get(_compact_finviz_filter_token(name))
+
+
+def _resolve_finviz_screen_order(order: str) -> tuple[str, bool, Optional[Dict[str, Any]]]:
+    """Return the label to sort by and whether the smallest comes first, or an error with all labels."""
+    from finvizfinance.constants import order_dict
+
+    label = _find_finviz_label(order, order_dict, _ORDER_CODES)
+    if label is not None:
+        return label, not order.strip().startswith("-"), None
+    return "", True, _finviz_error_payload(
+        f"The screener cannot sort by {order!r}.",
+        code="finviz_invalid_parameter",
+        operation="finviz_screen",
+        details={"order": order},
+        valid_values={"order": list(order_dict)},
+        remediation=(
+            "Choose a name from valid_values.order or a column of the answer, with a leading minus for the largest "
+            "first, for example --order=-dividend_yield."
+        ),
     )
 
 
@@ -342,6 +411,13 @@ def _finviz_filter_search_rank(
     return None, []
 
 
+def _screener_catalogue() -> Dict[str, Dict[str, Any]]:
+    """The filters of the screener, and in the same form the values of its parameter order."""
+    from finvizfinance.constants import order_dict
+
+    return {"order": {"option": order_dict}, **_finviz_filter_dict()}
+
+
 def finviz_filters_list(
     search: Optional[str] = None,
     filter_name: Optional[str] = None,
@@ -352,7 +428,7 @@ def finviz_filters_list(
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
     """List valid Finviz screener filters and accepted values."""
-    filter_dict = _finviz_filter_dict()
+    filter_dict = _screener_catalogue()
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
     query = str(search or "").strip().lower()
     filter_query = str(filter_name or "").strip().lower()
@@ -388,7 +464,7 @@ def finviz_filters_list(
     for original_index, (display_name, spec) in enumerate(filter_dict.items()):
         prefix = str(spec.get("prefix") or "").strip()
         options = [
-            {"value": str(option_name), "token": f"{prefix}_{option_code}"}
+            {"value": str(option_name), "token": f"{prefix}_{option_code}" if prefix else option_code}
             for option_name, option_code in (spec.get("option") or {}).items()
             if str(option_name).strip()
         ]
@@ -408,11 +484,8 @@ def finviz_filters_list(
             )
             if rank is None:
                 continue
-        row: Dict[str, Any] = {
-            "filter": str(display_name),
-            "prefix": prefix,
-            "value_count": len(options),
-        }
+        kind = {"filter": display_name, "prefix": prefix} if prefix else {"parameter": display_name}
+        row: Dict[str, Any] = {**kind, "value_count": len(options)}
         if detail_mode == "full" or filter_query:
             effective_value_limit = (
                 value_limit
@@ -506,92 +579,33 @@ def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[
 
 def finviz_screen(
     filters: Optional[Union[str, Dict[str, Any]]] = None,
-    order: Optional[str] = None,
+    order: str = "-marketcap",
     limit: Annotated[int, Field(ge=1)] = 20,
     page: Annotated[int, Field(ge=1)] = 1,
     view: Literal["overview", "valuation", "financial", "ownership", "performance", "technical"] = "overview",
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """
-    Screen stocks using Finviz screener with filters.
-    
-    Parameters
-    ----------
-    filters : str or dict, optional
-        Filter criteria as a JSON string, dict, or Finviz URL shorthand string.
-        Dict filter names should be keys with filter values as values. Use the
-        exact filter names and values shown on finviz.com screener.
-        
-        Can be provided as:
-        - Finviz shorthand: "cap_largeover,exch_nyse"
-        - JSON string: '{"Exchange": "NASDAQ", "Sector": "Technology"}'
-        - Dict object: {"Exchange": "NASDAQ", "Sector": "Technology"}
-        
-        Common filter names: Exchange, Index, Sector, Industry, Country, Market Cap.,
-        P/E, Forward P/E, PEG, P/S, P/B, Price/Cash, Price/Free Cash Flow,
-        EPS growth this year, EPS growth next year, Sales growth past 5 years,
-        EPS growth past 5 years, Dividend Yield, Return on Assets, Return on Equity,
-        Return on Investment, Current Ratio, Quick Ratio, LT Debt/Equity, Debt/Equity,
-        Gross Margin, Operating Margin, Net Profit Margin, Payout Ratio,
-        Insider Ownership, Insider Transactions, Institutional Ownership,
-        Institutional Transactions, Float Short, Analyst Recom., Option/Short,
-        Earnings Date, Performance, Performance 2, Volatility, RSI (14),
-        Gap, 20-Day Simple Moving Average, 50-Day Simple Moving Average,
-        200-Day Simple Moving Average, Change, Change from Open, 20-Day High/Low,
-        50-Day High/Low, 52-Week High/Low, Pattern, Candlestick, Beta,
-        Average True Range, Average Volume, Relative Volume, Current Volume,
-        Price, Target Price, IPO Date, Shares Outstanding, Float
-        
-    order : str
-        Sort order. Default "-marketcap" (largest first). Use "price" for
-        ascending price. Pagination follows this provider order.
-    limit : int
-        Max results per page (default 20)
-    page : int
-        Page number for pagination (default 1)
-    view : str
-        Data view: overview, valuation, financial, ownership, performance, technical
-    detail : str
-        Output detail: compact (default) or full. Full includes request/meta.
-    
-    Returns
-    -------
-    dict
-        Matching stock rows under `items` with compact market-tool metadata.
-    
-    Examples
-    --------
-    Screen for tech stocks on NASDAQ (using dict):
-    >>> finviz_screen(filters={"Exchange": "NASDAQ", "Sector": "Technology"})
-    
-    Screen for large NYSE stocks (using Finviz shorthand):
-    >>> finviz_screen(filters="cap_largeover,exch_nyse")
+    """Screen US stocks. Internal adapter of the tool ``screener``.
 
-    Screen for tech stocks on NASDAQ (using JSON string):
-    >>> finviz_screen(filters='{"Exchange": "NASDAQ", "Sector": "Technology"}')
-    
-    Screen for undervalued large caps:
-    >>> finviz_screen(filters={"Market Cap.": "Large ($10bln to $200bln)", "P/E": "Under 15"})
-    
-    Screen for high dividend stocks with specific view:
-    >>> finviz_screen(filters={"Dividend Yield": "Over 5%"}, view="valuation")
-    
-    Notes
-    -----
-    - Filter names must exactly match those used on the Finviz screener website
-    - Filter values must match the available options for each filter
-    - Visit finviz.com/screener.ashx to see available filters and their values
+    ``filters`` are a dictionary such as {"Exchange": "NASDAQ"}, the same as JSON, pairs such as "country=USA,pe_under=15",
+    or Finviz's own tokens such as "cap_largeover,exch_nyse". ``order`` is a label or code of Finviz or a column of the
+    answer, with a leading minus for the largest first.
     """
-    fields = {"limit": limit, "page": page, "view": view, "order": order, "detail": detail}
 
     def _run() -> Dict[str, Any]:
         filters_dict, filter_error = _resolve_finviz_screen_filters(filters)
         if filter_error is not None:
             return filter_error
-
-        result = screen_stocks(filters=filters_dict, order=order, limit=limit, page=page, view=view)
+        order_label, ascend, order_error = _resolve_finviz_screen_order(order)
+        if order_error is not None:
+            return order_error
+        result = screen_stocks(
+            filters=filters_dict, order=order_label, ascend=ascend, limit=limit, page=page, view=view
+        )
         if not result.get("success"):
             return result
-        return _screen_payload(result, limit=limit, detail=detail)
+        return _screen_payload({**result, "order": order}, limit=limit, detail=detail)
 
-    return _run_logged_tool("finviz_screen", fields, _run)
+    return _run_logged_tool(
+        "finviz_screen", {"limit": limit, "page": page, "view": view, "order": order, "detail": detail}, _run
+    )

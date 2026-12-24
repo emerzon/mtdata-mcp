@@ -187,8 +187,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("screener", "filters"): "Filter key=value pairs, operator aliases like beta_under=1, Finviz shorthand, or JSON object. Examples: 'country=USA,marketcap=mega', 'pe_under=15,beta_under=1', 'cap_largeover,exch_nyse', '{\"Exchange\":\"NASDAQ\",\"Sector\":\"Technology\"}'. Common keys include Exchange, Index, Sector, Industry, Country, Market Cap., P/E, Dividend Yield, RSI (14), Average Volume, and Price.",
     ("screener", "limit"): "Max screener results to return on this page.",
     ("screener", "order"): (
-        "Sort key. Default -marketcap (largest first). Use --order=price for "
-        "ascending price. Pagination follows this provider order."
+        "Sort key: a column of the answer or a name of Finviz, with a leading "
+        "minus for the largest first (default -marketcap), e.g. "
+        "--order=-dividend_yield. --list-filters true --filter-name order "
+        "lists all names."
     ),
     ("asset_performance", "universe"): (
         "Context table: forex, crypto, futures, or market-wide insider."

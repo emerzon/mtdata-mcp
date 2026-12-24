@@ -105,33 +105,6 @@ def _strip_string_fields_in_rows(rows: List[Dict[str, Any]], *keys: str) -> List
     return out
 
 
-_FINVIZ_SCREEN_ORDER_ALIASES = {
-    "ticker": "Ticker",
-    "symbol": "Ticker",
-    "company": "Company",
-    "marketcap": "Market Cap.",
-    "market_cap": "Market Cap.",
-    "market_capitalization": "Market Cap.",
-    "price": "Price",
-    "volume": "Volume",
-    "change": "Change",
-}
-
-
-def _resolve_finviz_screen_order(order: Any) -> tuple[str, bool, str]:
-    text = str(order or "").strip()
-    if not text:
-        return "Market Cap.", False, "-marketcap"
-    ascend = True
-    if text.startswith("-"):
-        ascend = False
-        text = text[1:].strip()
-    elif text.startswith("+"):
-        text = text[1:].strip()
-    key = text.strip().lower().replace(" ", "_").replace(".", "")
-    return _FINVIZ_SCREEN_ORDER_ALIASES.get(key, text), ascend, str(order)
-
-
 def _drop_duplicate_day_week_performance(rows: List[Dict[str, Any]]) -> bool:
     if not crypto_day_week_identical(rows):
         return False
@@ -219,26 +192,25 @@ def get_stock_peers(symbol: str) -> Dict[str, Any]:
 @_answer("screener")
 def screen_stocks(
     filters: Optional[Dict[str, str]] = None,
-    order: Optional[str] = None,
+    order: str = "Market Cap.",
+    ascend: bool = False,
     limit: int = 20,
     page: int = 1,
     view: str = "overview",
 ) -> Dict[str, Any]:
     """Screen US stocks. All cells stay as Finviz prints them, for example "9.47%" and "5.07T".
 
-    ``filters`` maps Finviz's filter names to their options, for example ``{"Exchange": "NASDAQ"}``. ``order`` is a sort
-    key, with a leading minus for the largest first. ``view`` picks the columns.
+    ``filters`` maps Finviz's filter names to their options, for example ``{"Exchange": "NASDAQ"}``. ``order`` is
+    Finviz's name of the column to sort by. ``view`` picks the columns.
     """
     limit, page = sanitize_pagination(limit, page)
-    order_name, ascend, order_applied = _resolve_finviz_screen_order(order)
-    request = (view, tuple((filters or {}).items()), order_name, ascend)
+    request = (view, tuple((filters or {}).items()), order, ascend)
     stocks, total = _read_rows(
         lambda number: screen_page(*request, number), SCREEN_PAGE_ROWS, start=(page - 1) * limit, count=limit
     )
     out = {
         "view": view,
         "filters": filters or {},
-        "order": order_applied,
         "count": len(stocks),
         "total": total,
         "limit": limit,

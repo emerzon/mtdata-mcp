@@ -168,12 +168,15 @@ mtdata-cli screener --filters '{"Dividend Yield": "Over 5%"}' --view valuation -
 mtdata-cli screener --list-filters true --json
 mtdata-cli screener --list-filters true --search dividend --json
 mtdata-cli screener --list-filters true --filter-name "Market Cap." --json
+
+# All names that --order takes
+mtdata-cli screener --list-filters true --filter-name order --value-limit 100 --json
 ```
 
 | Flag | Default | What it does |
 |------|---------|----------------|
 | `--filters` | (none) | JSON object, `key=value` pairs, or Finviz shorthand. Names are provider-defined. |
-| `--order` | `-marketcap` | Sort. Default is largest market cap first so paging is stable. Use `--order=price` for ascending price. |
+| `--order` | `-marketcap` | What to sort by: a column of the answer, such as `pe_ratio`, or a name of Finviz. A leading minus puts the largest first: `--order=-dividend_yield`. |
 | `--view` | `overview` | Column set: `overview`, `valuation`, `financial`, `ownership`, `performance`, `technical`. |
 | `--list-filters` | `false` | List valid filter names instead of screening. |
 | `--search` | (none) | Filter-catalog search when `--list-filters true`. Name matches rank ahead of option-value hits. Compact search returns `value_count` plus a small `matched_values` sample. |
