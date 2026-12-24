@@ -145,6 +145,9 @@ Requires `symbol`, `volume`, and `order_type`.
 If required SL/TP protection cannot be attached after a market fill, mtdata
 always attempts to close the unprotected position. This fail-safe is not optional.
 
+Over HTTP, the header `Idempotency-Key` does the same as `--idempotency-key`
+([how to use it](WEB_API.md#post-apitoolstool_nameinvoke)).
+
 Idempotency outcomes are stored in `MTDATA_TRADE_IDEMPOTENCY_DB`. If a process
 stops after reserving a key but before recording the broker outcome, retries for
 that key fail closed. Reconcile the order or modification in MT5 before removing

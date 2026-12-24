@@ -514,8 +514,9 @@ for an order that nothing was sent.
 **Give each live order a key of its own.** If the connection breaks before you
 have the answer, the order goes out all the same, and you cannot know. Send the
 header `Idempotency-Key` with any text that you use for this order only, and
-repeat the request with the same key: you then get the first result instead of a
-second order. The same key with other `arguments` is refused. The argument
+repeat the request with the same key: you then get the first result, in
+`original_outcome`, instead of a second order. The same key with other
+`arguments` is refused. The argument
 `idempotency_key` does the same and counts if you send both. Keys work for
 `trade_place`, `trade_modify`, and `trade_close`, and are kept for
 [24 hours](ENV_VARS.md).

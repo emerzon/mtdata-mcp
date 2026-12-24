@@ -76,6 +76,8 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `cli/` | Dynamic CLI — discovers tools, builds argparse subparsers |
 | `web_api.py` | Web API entry point |
 | `web_api_runtime.py` | FastAPI app creation, CORS, uvicorn |
+| `web_api_errors.py` | The one mapping from failures and exceptions to HTTP answers, for all routes |
+| `web_api_tools.py` | Tool catalog and invoke route: argument checks, confirm gate, what a live order answers |
 | `web_api_handlers.py` | REST route handlers |
 | `web_api_geometry.py` | Chart routes: price levels as their tools list them, positions and orders |
 | `radar.py` | Watchlist radar compose |
