@@ -215,9 +215,7 @@ def _yahoo_chain(symbol: str, wanted: Optional[str], min_days: int) -> Dict[str,
         answer = _fetch_yahoo_options_payload(symbol, days[expiration])
         chain = _yahoo_slice(answer, expiration, was_requested=True)
     if chain is None:
-        raise OptionsError(
-            "yahoo", "chain_expiration_mismatch", f"Yahoo sent another expiration than {expiration}.", final=True,
-        )
+        raise OptionsError("yahoo", "chain_expiration_mismatch", f"Yahoo sent another expiration than {expiration}.")
     contracts = (
         _contract(row, _YAHOO_NAMES, side=side, volatilities=[row.get("impliedVolatility")])
         for side in ("call", "put") for row in _dicts(chain.get(f"{side}s"))
