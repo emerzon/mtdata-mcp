@@ -1,0 +1,116 @@
+"""The texts that MCP clients read: complete, and without forms that only the command line understands."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any, Iterator
+
+import jsonschema
+import pytest
+
+from mtdata.bootstrap.tools import bootstrap_tools
+from mtdata.core import schema_evaluation, tool_texts
+from mtdata.core.schema_attach import get_public_tool_schemas
+from tests.core._terminal import Terminal, connect
+from tests.core.mcp_server._client import call, session, text_of
+
+_mt5_stub = Terminal()
+
+bootstrap_tools()
+SCHEMAS = get_public_tool_schemas()
+
+
+@pytest.fixture(scope="module")
+def offered():
+    async def ask():
+        async with session() as client:
+            return {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    return asyncio.run(ask())
+
+
+@pytest.mark.parametrize("tool, parameter, words", [
+    ("forecast_barrier_prob", "barrier", ["pips", "A tick is the trade tick of the broker, 0.1 pip"]),
+    ("labels_triple_barrier", "barrier", ["pips", "A tick is the trade tick of the broker, 0.1 pip"]),
+    ("forecast_barrier_optimize", "params", ["tp_min=20", "sl_steps", "rr_min", "optimizer=optuna"]),
+    ("report_generate", "params", ["context_limit", "backtest_steps", "hmm_states"]),
+    ("data_fetch_ticks", "limit", ["History reaches back 30 days", "otherwise the latest"]),
+])
+def test_long_texts_reach_the_client(offered, tool, parameter, words):
+    """Everything after 180 characters was cut, among it units and the names of the settings."""
+    text = offered[tool].inputSchema["properties"][parameter]["description"]
+    assert all(word in text for word in words)
+
+
+def test_descriptions_say_that_trade_tools_preview_by_default(offered):
+    """Clients got the first line of a docstring: 'Place a market or pending order.'"""
+    for name in ("trade_place", "trade_modify", "trade_close"):
+        text = offered[name].description
+        assert "preview" in text and "which is the default" in text and "`dry_run=false` sends" in text
+        assert "repeat it with the same idempotency_key" in text
+    assert "The call blocks until then" in offered["wait_event"].description
+    assert all("\n" not in tool.description and tool.description[-1] in ".!?)" for tool in offered.values())
+
+
+def _examples(text: str) -> Iterator[Any]:
+    """Yield the JSON objects in a text, and lists of them."""
+    position = 0
+    while (position := min((text.find(sign, position) for sign in "[{" if sign in text[position:]), default=-1)) >= 0:
+        try:
+            value, position = json.JSONDecoder().raw_decode(text, position)
+        except ValueError:
+            position += 1
+            continue
+        if isinstance(value, dict) or isinstance(value[0], dict):
+            yield value
+
+
+def test_tools_accept_the_examples_in_their_texts():
+    """The text of trade_risk_analyze named a key that the tool refused."""
+    count = 0
+    for tool, schema in SCHEMAS.items():
+        for name, parameter in schema["properties"].items():
+            for example in _examples(parameter["description"]):
+                jsonschema.validate(example, {**parameter, "$defs": schema.get("$defs", {})})
+                count += 1
+    assert count > 40
+
+
+@pytest.mark.parametrize("tool, parameter", [("confluence_levels", "side"), ("temporal_analyze", "group_by")])
+def test_texts_name_all_values_and_no_others(tool, parameter):
+    node = SCHEMAS[tool]["properties"][parameter]
+    assert all(value in node["description"] for value in node["enum"] if value not in ("both", "all"))
+    assert tool_texts.words_of_other_tools(parameter, node, {}) == []
+
+
+@pytest.mark.parametrize("text, code", [
+    ("Set --as-of to look back.", "shell_form_in_text"),
+    ("Settings as JSON or k=v pairs.", "shell_form_in_text"),
+    ("x" * 401, "long_description"),
+    ("Filter by buy or sell.", "value_of_another_tool"),
+])
+def test_the_schema_check_finds_texts_that_do_not_fit(text, code):
+    schemas = {"confluence_levels": {"properties": {"side": {"enum": ["above", "below"], "description": text}}}}
+    findings = []
+    schema_evaluation._evaluate_texts("confluence_levels", schemas, "Show levels.", findings)
+    assert {finding.code for finding in findings} == {code}
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Use --detail full, or --as-of.", "Use detail=full, or as_of."),
+    ("Pass --close-all true or --ticket <ticket>.", "Pass close_all=true or ticket=<ticket>."),
+    ("Run mtdata-cli symbols_list --search-term EUR --limit 5", "Run symbols_list search_term EUR limit=5"),
+    ("Omit --order to keep it, or --order=-volume.", "Omit order to keep it, or order=-volume."),
+    ("Rates--unknown rose --", "Rates--unknown rose --"),
+    ("pip install --upgrade x", "pip install --upgrade x"),
+])
+def test_flags_become_arguments(text, expected):
+    assert tool_texts.as_arguments(text) == expected
+
+
+def test_hints_name_arguments_and_not_flags(monkeypatch):
+    connect(monkeypatch, _mt5_stub)
+    refused = text_of(call("trade_close", dry_run=False))
+    assert "pass close_all=true for an account-wide operation, or specify ticket, symbol" in refused
+    assert "--" not in refused

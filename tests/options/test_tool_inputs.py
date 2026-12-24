@@ -96,11 +96,3 @@ def test_help_texts_name_the_defaults_and_conventions():
     assert "risk-free rate r" in HELP["options_barrier_price", "risk_free_rate"]
     assert "foreign/base" in HELP["options_barrier_price", "dividend_yield"]
     assert "Tradier" in HELP["options_chain", "quote_usable_only"]
-
-
-def test_help_texts_reach_assistants_whole():
-    from mtdata.core.param_help import COMMAND_PARAM_HELP_OVERRIDES as HELP
-    from mtdata.core.schema_attach import _concise_schema_description as shorten
-
-    # The public schema leaves out the sentences at the end of a long text.
-    assert [key for key, text in HELP.items() if key[0].startswith("options_") and shorten(text) != text] == []

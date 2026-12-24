@@ -928,9 +928,7 @@ def patterns_detect(
     """Detect chart patterns (candlestick, classic, harmonic, fractal, or Elliott Wave).
 
     They describe past prices. In our tests none of them told the next move better than a coin.
-    
-    **REQUIRED**: symbol parameter must be provided (e.g., "EURUSD", "BTCUSD")
-    
+
     By default (mode="candlestick"), scans recent H1 candlestick patterns.
     Use `mode="all"` to run all pattern types across the default multi-timeframe
     set (`M30`, `H1`, `H4`, `D1`, `W1`).

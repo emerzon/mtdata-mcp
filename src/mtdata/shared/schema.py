@@ -192,7 +192,7 @@ def reject_removed_field(values: Any, *, field_name: str, replacement: str) -> A
 PARAM_HINTS = {
     **PARAMETER_HELP,
     "direction": "Trade direction (long/short).",
-    "limit": "Maximum count; see command help for what is counted.",
+    "limit": "Most rows of one page.",
     "offset": "Rows to skip before returning paginated results.",
     "start": (
         "Inclusive start time. A date-only value starts at 00:00 UTC, except "
@@ -205,7 +205,6 @@ PARAM_HINTS = {
     "search": "Case-insensitive search text used to filter returned rows.",
     "search_term": "Case-insensitive search text used to filter returned rows.",
     "category": "Category filter for catalog/listing tools.",
-    "group_by": "Temporal grouping: dow/day_of_week, hour, month, or all.",
     "day_of_week": "Weekday filter (0-6 or Mon..Sun).",
     "month": "Month filter (1-12 or Jan..Dec).",
     "time_range": "Time-of-day filter 'HH:MM-HH:MM' (start inclusive, end exclusive; wraps midnight).",
@@ -220,8 +219,13 @@ PARAM_HINTS = {
         "runs after denoise and indicators, which receive full source OHLCV."
     ),
     "indicators": "Indicators as compact specs like 'rsi_14', 'rsi(length=14)', 'macd(12,26,9)', or 'macd(fast=12,slow=26,signal=9)', or JSON like '[{\"name\":\"rsi\",\"params\":{\"length\":14}}]'. Bare names such as 'rsi' are also accepted.",
-    "denoise": "Denoise preset name or JSON spec. Examples: --denoise kalman or --denoise '{\"method\":\"kalman\",\"params\":{\"lookback\":100}}'.",
-    "simplify": "Simplify preset name or JSON spec. Examples: --simplify select, --simplify '{\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}', or --simplify select --simplify-params \"ratio=0.2\".",
+    "denoise": (
+        "Smooth the prices first: a method of denoise_list_methods such as kalman, or "
+        "{\"method\":\"kalman\",\"params\":{\"lookback\":100}}."
+    ),
+    "simplify": (
+        "Return fewer rows: a mode such as select, or {\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}."
+    ),
     "include_spread": (
         "Request MT5 historical per-bar spread values; when unavailable, the result "
         "reports a single non-historical reference or spread_mode=unavailable."
@@ -254,24 +258,22 @@ PARAM_HINTS = {
     ),
     "steps": "Number of past points in time to test.",
     "spacing": "Bars from one test point to the next.",
-    "methods": "One or more method names (comma-separated or space-separated).",
+    "methods": "Names of methods, as a list or separated by commas.",
     "timeframes": "One or more MT5 timeframes to evaluate.",
     "alpha": "Alpha parameter for the selected method.",
-    "params": "Method parameters as JSON or k=v pairs. Examples: --params alpha=0.3,beta=0.1 or --params '{\"alpha\":0.3,\"beta\":0.1}'.",
+    "params": (
+        "Settings of the method by name, such as {\"alpha\":0.3,\"beta\":0.1} for holt. "
+        "forecast_list_methods with detail=full lists them."
+    ),
     "params_per_method": "Per-method params map (e.g. {method: {k: v}}).",
     "as_of": "Inclusive reference cutoff; a date-only value includes that full trading day.",
     "ci_alpha": "Chance of ending outside the range: 0.1 gives a 90% range.",
     "features": (
-        "Feature spec as JSON or k=v pairs. Examples: "
-        "--features future_covariates=hour or --features "
-        "'{\"indicators\":\"rsi(14),roc(12)\","
-        "\"future_covariates\":[\"hour\",\"dow\"],"
-        "\"observed_future_policy\":\"carry_forward\"}'."
+        "Further inputs of the method, such as {\"future_covariates\":[\"hour\",\"dow\"]} or "
+        "{\"indicators\":\"rsi(14),roc(12)\",\"observed_future_policy\":\"carry_forward\"}."
     ),
     "dimred": "Dimensionality-reduction method and its method-specific parameters.",
-    "target_spec": "Target spec (JSON or k=v).",
     "quantity": "Quantity to model (price/return/volatility).",
-    "target": "Target series (price/return).",
     "points": "Target point count.",
     "ratio": "Target compression ratio.",
     "epsilon": "Tolerance value (e.g. RDP).",
@@ -380,7 +382,10 @@ PARAM_HINTS = {
         "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),
     "include_series": "Include raw series in output.",
-    "config": "Pattern-specific config overrides (JSON or k=v).",
+    "config": (
+        "Settings of the detector by name, such as {\"swing_atr\":3} for elliott and harmonic, {\"left_bars\":2} for "
+        "fractal or {\"native_multiscale\":true} for classic."
+    ),
     "top_k": "Return top-K results.",
     "top_n": "Return the top N rows or candidates.",
     "tp_abs": "Take-profit absolute price level.",

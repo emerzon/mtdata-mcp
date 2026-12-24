@@ -1379,7 +1379,7 @@ def _forecast_list_library_models_impl(
                 "mtdata-cli forecast_generate SYMBOL --library sktime --method ThetaForecaster",
                 "mtdata-cli forecast_generate SYMBOL --library sktime --method sktime.forecasting.theta.ThetaForecaster --params \"sp=24\"",
             ],
-            "note": "The --method value is matched to the closest available forecaster name; you can also pass a dotted class path. Constructor kwargs go in --params (or use --set method.<k>=<v>).",
+            "note": "The --method value is matched to the closest available forecaster name; you can also pass a dotted class path. Constructor kwargs go in --params.",
         })
 
     if lib == "pretrained":
@@ -1398,7 +1398,7 @@ def _forecast_list_library_models_impl(
             "library": lib,
             "models": model_rows,
             **availability_meta,
-            "note": "Use `--method <dotted sklearn/lightgbm regressor class>` plus optional constructor kwargs in --params (or use --set method.<k>=<v>).",
+            "note": "Use `--method <dotted sklearn/lightgbm regressor class>` plus optional constructor kwargs in --params.",
             "usage": [
                 "mtdata-cli forecast_generate SYMBOL --library mlforecast --method sklearn.ensemble.RandomForestRegressor --params \"n_estimators=200\"",
                 "mtdata-cli forecast_generate SYMBOL --library native --method mlf_rf",

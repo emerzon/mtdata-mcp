@@ -1390,7 +1390,7 @@ def test_trade_history_surfaces_mt5_history_exception_with_actionable_hint() -> 
 
     assert out["error"] == (
         "Failed to fetch deal history from MT5. "
-        "Try narrowing the range with --minutes-back, --days, --start, or --end."
+        "Try narrowing the range with --minutes-back, --start, or --end."
     )
 
 

@@ -18,6 +18,7 @@ from mtdata.core import news as news_tool
 from mtdata.core._mcp_instance import mcp
 from mtdata.core.cli.api import _render_cli_result
 from mtdata.core.output_serialization import sanitize_json
+from mtdata.core.tool_texts import as_arguments
 from mtdata.services.unified_news import NewsItem
 from tests.core._terminal import (
     TICK_TYPE,
@@ -169,7 +170,8 @@ def forms(monkeypatch, capsys, name, raw, detail="compact"):
 
     def of_cli(as_json):
         _render_cli_result(deepcopy(raw), args=argparse.Namespace(detail=detail, json=as_json), cmd_name=name)
-        return capsys.readouterr().out.strip()
+        # The one difference that is wanted: the CLI speaks of --detail full where MCP clients read detail=full.
+        return as_arguments(capsys.readouterr().out.strip())
 
     return Forms(strict_json(of_mcp(True)), strict_json(of_cli(True)), of_mcp(False), of_cli(False))
 

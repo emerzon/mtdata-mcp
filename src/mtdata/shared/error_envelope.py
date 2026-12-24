@@ -230,9 +230,7 @@ def _default_error_guidance(
         return dict(_ERROR_GUIDANCE["mt5_connection_error"])
     if code_text in _METHOD_ERROR_CODES:
         return {
-            "remediation": (
-                "Use this operation's --help and choose one of the listed method values."
-            )
+            "remediation": "Choose one of the method values that this operation documents."
         }
     if code_text == "cli_missing_required" and operation_text in {
         "forecast_task_cancel",
@@ -264,10 +262,7 @@ def _default_error_guidance(
             else ["forecast_barrier_optimize"]
         )
         return {
-            "remediation": (
-                f"Use {operation_text} --help and choose values documented for "
-                "that barrier workflow."
-            ),
+            "remediation": f"Choose values that {operation_text} documents.",
             "related_tools": related,
         }
     if operation_text == "forecast_train":
@@ -294,8 +289,7 @@ def _default_error_guidance(
         if operation_text == "options_barrier_price":
             return {
                 "remediation": (
-                    "Use options_barrier_price --help and provide positive "
-                    "numeric inputs for this local QuantLib calculator."
+                    "Provide positive numeric inputs for this local QuantLib calculator."
                 ),
             }
         if operation_text.startswith("options_"):

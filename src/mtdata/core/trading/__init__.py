@@ -38,12 +38,13 @@ logger = logging.getLogger(__name__)
 
 @mcp.tool()
 def trade_place(request: TradePlaceRequest) -> dict:
-    """Place a market or pending order.
+    """Place a market or pending order, or preview it, which is the default.
 
-    Defaults to preview mode. Set `dry_run=false` explicitly to send an order.
-    If a live call was cancelled or timed out, look at trade_get_open and
+    A preview checks levels, margin, risk and account limits, and `preview_ok` says whether the
+    order could go out. `dry_run=false` sends it, and the answer says whether it was filled and
+    is protected. If a live call ends without an answer, look at trade_get_open and
     trade_get_pending, or repeat it with the same idempotency_key.
-    Required inputs: symbol, volume, order_type.
+
     - BUY/SELL: market orders; omit `price`.
     - BUY_LIMIT/BUY_STOP/SELL_LIMIT/SELL_STOP: pending (requires `price`).
     - BUY_STOP_LIMIT/SELL_STOP_LIMIT: pending; `price` is the trigger and
@@ -104,14 +105,14 @@ def trade_place(request: TradePlaceRequest) -> dict:
 
 @mcp.tool()
 def trade_modify(request: TradeModifyRequest) -> dict:
-    """Modify an open position or pending order by ticket.
+    """Change the levels, price or expiration of a position or pending order, or preview that, which is the default.
 
-    Supply at least one of price, stop_limit_price, stop_loss, take_profit,
-    expiration, clear_stop_loss, or clear_take_profit. MT5 cannot retag an
-    existing ticket; set the comment when placing or closing instead.
-    Defaults to preview mode. Set `dry_run=false` explicitly to send a live
-    modify request. If a live call was cancelled or timed out, look at
-    trade_get_open, or repeat it with the same idempotency_key.
+    What you leave out stays; clear_stop_loss and clear_take_profit remove a level.
+    `dry_run=false` sends the change, and the answer compares requested and applied levels.
+    If a live call ends without an answer, look at trade_get_open, or repeat it with the same
+    idempotency_key.
+
+    MT5 cannot retag an existing ticket; set the comment when placing or closing instead.
     Risk-increasing pending-order and position-protection changes can be
     blocked by configured trade guardrails, while close/reduce flows remain
     allowed.
@@ -138,10 +139,13 @@ def trade_modify(request: TradeModifyRequest) -> dict:
 
 @mcp.tool()
 def trade_close(request: TradeCloseRequest) -> dict:
-    """Close positions, cancel pending orders, or flatten both object classes.
+    """Close positions or cancel pending orders, or preview that, which is the default.
 
-    `target=positions` (default) never cancels pending orders.
-    `target=pending` only cancels pending orders.
+    `dry_run=false` sends the requests. If a live call ends without an answer, look at
+    trade_get_open, or repeat it with the same idempotency_key. Select by `ticket`, `symbol`,
+    `side` or `magic`, or everything with `close_all=true`. `target=positions` (default) never
+    cancels pending orders, and `target=pending` only cancels those.
+
     `target=all_exposure` closes positions and cancels pending orders as separate
     legs; it is valid only for a bulk symbol, magic, or account scope.
     `magic` and position `side` are standalone bulk selectors. Use
@@ -149,9 +153,6 @@ def trade_close(request: TradeCloseRequest) -> dict:
     side, and magic are omitted.
     Set `volume` only to partially close a specific open position by ticket.
     `volume` is invalid without `ticket`.
-    Defaults to preview mode. Set `dry_run=false` explicitly to send a live
-    close/cancel request. If a live call was cancelled or timed out, look at
-    trade_get_open, or repeat it with the same idempotency_key.
     Optional `idempotency_key` values durably suppress duplicate retries for
     the same close/cancel payload, including ambiguous broker responses.
     Responses include a correlation_id shared with execution logs.

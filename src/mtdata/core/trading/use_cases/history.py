@@ -56,7 +56,7 @@ _TRADE_HISTORY_CURSOR_SCOPE_KEYS = {
 
 
 _TRADE_HISTORY_RANGE_HINT = (
-    "Try narrowing the range with --minutes-back, --days, --start, or --end."
+    "Try narrowing the range with --minutes-back, --start, or --end."
 )
 
 

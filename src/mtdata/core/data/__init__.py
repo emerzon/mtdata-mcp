@@ -388,9 +388,7 @@ def data_fetch_candles(
     request: DataFetchCandlesRequest,
 ) -> Dict[str, Any]:
     """Fetch historical candle data with optional technical indicators and denoising.
-    
-    **REQUIRED**: symbol parameter must be provided (e.g., "EURUSD", "BTCUSD")
-    
+
     Features:
     ---------
     - OHLCV data as tabular rows
@@ -563,12 +561,11 @@ def wait_event(
     end_on: Optional[List[Dict[str, Any]]] = None,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """BLOCKING: Wait for a timeframe boundary or a duration deadline.
+    """Wait until the current bar of `timeframe` closes, or for `max_wait_seconds`. Give one of the two.
 
-    Choose exactly one wait horizon. Set `timeframe` to stop at the next candle
-    boundary, or set `max_wait_seconds` to stop after a fixed duration.
-    Combining both horizons, or omitting both, is invalid. There is no implicit
-    public horizon.
+    Events in `watch_for`, such as a filled order or a price level, end the wait earlier. If none of
+    them happens in time, the wait has failed. The call blocks until then, so stay below the time
+    limit of your client, often 60 seconds, and repeat the call. The answer says what ended the wait.
 
     In timeframe mode, omitting `watch_for` waits only for the candle boundary.
     Pass explicit order/position/market watchers when those events should end

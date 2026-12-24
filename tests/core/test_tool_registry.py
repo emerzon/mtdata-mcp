@@ -517,7 +517,7 @@ def test_tools_catalog_documents_consequential_parameter_units_and_policies():
 
     assert "round-trip" in description("strategy_backtest", "spread_bps")
     assert "basis points" in description("strategy_backtest", "spread_bps")
-    assert "after denoise and indicators" in description(
+    assert "after denoise and indicator calculation" in description(
         "data_fetch_candles", "ohlcv"
     )
     assert "full source OHLCV" in description("data_fetch_candles", "ohlcv")

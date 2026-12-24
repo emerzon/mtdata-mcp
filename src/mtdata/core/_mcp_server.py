@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..utils.coercion import parse_bool_like
 from ._mcp_tools import answer_text, refusal, request_model_of
+from .tool_texts import as_arguments
 
 # What other trading programs call an argument, and former names. A search for similar names finds none of these.
 _KNOWN_AS = {
@@ -58,7 +59,8 @@ class ToolServer(FastMCP):
                 given = _checked_values(tool.fn_metadata.arg_model, given)
         except ValueError as exc:
             as_json = parse_bool_like(arguments.get("json")) is True
-            raise ToolError(answer_text({**refusal(exc, operation=name), **details}, as_json=as_json)) from None
+            text = answer_text({**refusal(exc, operation=name), **details}, as_json=as_json)
+            raise ToolError(as_arguments(text)) from None
         return await tool.fn(**given)
 
 

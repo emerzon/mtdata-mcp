@@ -473,7 +473,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     quantity: Literal["price", "return", "volatility"] = "price"
     denoise: DenoiseSpecInput = None
     params: Optional[Dict[str, Any]] = Field(
-        None, description="Settings that every tested method knows, as JSON or k=v pairs."
+        None, description="Settings that every tested method knows, by name."
     )
     features: Optional[Dict[str, Any]] = None
     dimred: Optional[DimensionalityReductionSpec] = None
@@ -896,7 +896,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     params: Optional[Dict[str, Any]] = Field(
         None,
         description=(
-            "Search settings as JSON or k=v, such as tp_min=20 tp_max=80 sl_min=20 sl_max=80 in the unit of mode "
+            "Search settings such as tp_min=20, tp_max=80, sl_min=20, sl_max=80 in the unit of mode "
             "(percent, ticks or pips). Without limits, distances follow the symbol's volatility over the horizon. "
             "Also tp_steps and sl_steps, limits for a pair such as rr_min or max_prob_no_hit, optimizer=optuna, and "
             "settings of the method."

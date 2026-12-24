@@ -99,6 +99,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/constants.py` | SERVICE_NAME, TIMEFRAME_MAP, TIMEFRAME_SECONDS |
 | `../shared/schema.py` | Shared Pydantic schemas |
 | `schema_attach.py` | Schema attachment helpers |
+| `param_help.py` | What parameters mean, for all transports, and the forms that only the command line has |
+| `tool_texts.py` | Published texts: `--as-of` becomes `as_of`, summaries of docstrings, at most 400 characters |
 | `../shared/error_envelope.py` | Standardized error response format |
 | `../shared/execution_logging.py` | Execution/query logging |
 | `../shared/output_contract.py` | Transport-independent output detail and pagination |
@@ -123,6 +125,10 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 - **Domain pattern**: `{domain}.py` or `{domain}/` (tools) → `{domain}/requests.py` or `{domain}_requests.py` (input models) → `{domain}/use_cases.py` or `{domain}_use_cases.py` (orchestration).
 - **`__init__.py` is intentionally minimal** — import modules directly to avoid circular deps.
 - **`_` prefix** on `_mcp_instance.py` and `_mcp_tools.py` signals internal infrastructure.
+- **Texts are read by assistants**: the first sentences of a docstring, up to 400 characters, describe a tool to MCP
+  clients. Say what it does, what it returns, and whether it only previews. Texts of parameters come from the request
+  model or `param_help.py`, are published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
+  refuses longer ones, shell forms, and values that the tool does not accept.
 
 ## ANTI-PATTERNS
 

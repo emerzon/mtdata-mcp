@@ -26,6 +26,7 @@ from ....shared.schema import (
 )
 from ....shared.schema import get_function_info as schema_get_function_info
 from ....utils.coercion import UNPARSED_BOOL, parse_bool_like, parse_strict_bool
+from ...param_help import COMMAND_LINE_FORMS
 from ...param_help import COMMAND_PARAM_HELP_OVERRIDES as _COMMAND_PARAM_HELP_OVERRIDES
 from ..catalog import MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
 
@@ -617,6 +618,12 @@ def resolve_param_kwargs(  # noqa: C901
     override_help = _COMMAND_PARAM_HELP_OVERRIDES.get((str(cmd_name or ""), str(param["name"])))
     if override_help:
         hint = override_help
+    is_common_text = hint == effective_param_hints.get(param["name"])
+    command_line_form = COMMAND_LINE_FORMS.get((str(cmd_name or ""), str(param["name"]))) or (
+        COMMAND_LINE_FORMS.get(("", str(param["name"]))) if is_common_text else None
+    )
+    if command_line_form:
+        hint = f"{hint} {command_line_form}"
     fallback_help = (
         f"Input parameter --{str(param['name']).replace('_', '-')} for this command."
     )
@@ -645,6 +652,8 @@ def resolve_param_kwargs(  # noqa: C901
             is_mapping_type = _annotation_is_mapping_type(ptype)
 
             kwargs["type"] = str
+            if is_mapping_type:
+                kwargs["metavar"] = "JSON|k=v"
 
             if base_type in (int, float, str):
                 kwargs["type"] = base_type

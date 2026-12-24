@@ -41,11 +41,7 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "max_hold_bars": "Maximum bars to hold each simulated trade.",
     "proxy": "Volatility proxy source or model.",
     "json": "Return structured JSON instead of default TOON text.",
-    "output_fields": (
-        "Comma-separated output fields or dotted paths to keep. Full-detail "
-        "paths may be selected directly without returning the complete full "
-        "payload; compact warnings and trading safety gates are preserved."
-    ),
+    "output_fields": "Output fields to keep, as names or dotted paths, in a list or separated by commas.",
     "page": "One-based page number for tools that expose page-based pagination.",
     "calendar": "Calendar dataset: economic, earnings, or dividends.",
     "country": "Country filter or code, such as US, UK, DE, or JP.",

@@ -7,12 +7,10 @@ from __future__ import annotations
 
 import copy
 import logging
-import re
 from typing import Any, Callable, Dict, Iterable
 
 from ..forecast.barrier_constants import BARRIER_MONTE_CARLO_METHODS
 from ..forecast.requests import VOLATILITY_METHODS
-from ..shared.schema import PARAM_HINTS
 from ..shared.schema import (
     apply_param_hints as _apply_param_hints,
 )
@@ -31,23 +29,10 @@ from ..shared.schema import (
 from ..utils.time import MAX_TRADING_MINUTES_BACK
 from ._mcp_tools import _is_public_tool_name, get_mcp_registry
 from .param_help import COMMAND_PARAM_HELP_OVERRIDES
+from .tool_texts import as_arguments, learn_parameters, summary
 
 logger = logging.getLogger(__name__)
 _PUBLIC_TOOL_SCHEMAS: Dict[str, Dict[str, Any]] = {}
-
-_PUBLIC_CONCISE_DESCRIPTION_OVERRIDES: Dict[tuple[str, str], str] = {
-    ("data_fetch_candles", "ohlcv"): PARAM_HINTS["ohlcv"],
-    ("market_relative_strength", "symbols"): (
-        "MT5 symbols to rank, comma- or space-separated (e.g. EURUSD,GBPUSD). "
-        "Provide at least two, use group for an MT5 group, or omit both for the "
-        "visible Market Watch universe."
-    ),
-    ("wait_event", "symbol"): (
-        "One symbol (e.g. EURUSD); cannot be combined with symbols. Omit for a "
-        "clock-only boundary or duration timer. A duration wait with a symbol "
-        "requires watch_for."
-    ),
-}
 
 _BARRIER_PROB_METHODS = (
     *BARRIER_MONTE_CARLO_METHODS[:-1],
@@ -1497,14 +1482,6 @@ def _merge_shared_defs(schema: Dict[str, Any], shared_defs: Dict[str, Any]) -> N
     schema["$defs"].update({k: v for k, v in _complex_defs().items() if k not in schema["$defs"]})
 
 
-def _summarize_description(text: str) -> str:
-    for line in str(text or "").splitlines():
-        compact = " ".join(line.split())
-        if compact:
-            return compact
-    return ""
-
-
 def _dedupe_union_options(options: list[Any]) -> list[Any]:
     seen: set[str] = set()
     deduped: list[Any] = []
@@ -1588,11 +1565,6 @@ def _apply_command_parameter_help(schema: Dict[str, Any], command_name: str) -> 
         )
         if description:
             property_schema["description"] = description
-        concise_description = _PUBLIC_CONCISE_DESCRIPTION_OVERRIDES.get(
-            (str(command_name), str(name))
-        )
-        if concise_description:
-            property_schema["description"] = concise_description
 
 
 def _compact_schema_shape(schema: Dict[str, Any], *, command_name: str) -> Dict[str, Any]:
@@ -1614,43 +1586,12 @@ def _compact_schema_shape(schema: Dict[str, Any], *, command_name: str) -> Dict[
     return compact
 
 
-def _concise_schema_description(value: Any) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) <= 180:
-        return text
-    protected = text
-    replacements = {
-        "e.g.": "e§g§",
-        "i.e.": "i§e§",
-        "E.g.": "E§g§",
-        "I.e.": "I§e§",
-    }
-    for abbreviation, placeholder in replacements.items():
-        protected = protected.replace(abbreviation, placeholder)
-    sentences = re.split(r"(?<=[.!?])\s+", protected)
-    restored = []
-    for sentence in sentences:
-        for abbreviation, placeholder in replacements.items():
-            sentence = sentence.replace(placeholder, abbreviation)
-        restored.append(sentence)
-    selected: list[str] = []
-    for sentence in restored:
-        candidate = " ".join([*selected, sentence])
-        if len(candidate) > 180:
-            break
-        selected.append(sentence)
-    if selected:
-        return " ".join(selected)
-    shortened = text[:177].rsplit(" ", 1)[0].rstrip(" ,;:")
-    return f"{shortened}..."
-
-
 def _ensure_schema_descriptions(value: Any, *, property_name: str = "") -> None:
     if isinstance(value, dict):
         if property_name:
             description = value.get("description")
             if description:
-                normalized = _concise_schema_description(description)
+                normalized = as_arguments(" ".join(str(description).split()))
                 if normalized.startswith("Value for "):
                     value.pop("description", None)
                 else:
@@ -1810,9 +1751,7 @@ def _attach_schema_to_tool(
     _validate_local_def_refs(public_schema)
     _PUBLIC_TOOL_SCHEMAS[name] = copy.deepcopy(public_schema)
     internal_schema = _build_internal_schema(public_schema)
-    concise_description = _summarize_description(
-        str(getattr(manager_tool, "description", None) or info.get("doc") or "")
-    )
+    concise_description = as_arguments(summary(str(info.get("doc") or getattr(manager_tool, "description", None) or "")))
 
     if manager_tool is not None:
         manager_tool.parameters = copy.deepcopy(public_schema)
@@ -1834,6 +1773,8 @@ def attach_schemas_to_tools(mcp: Any, shared_enums: Dict[str, Any]) -> None:
         registry = get_mcp_registry(mcp) or {}
         manager_tools = dict(_iter_manager_tools(mcp))
         shared_defs = server_shared_defs(shared_enums)
+        for tool in manager_tools.values():
+            learn_parameters(tool.parameters)
     except Exception as exc:
         logger.exception("schema attachment initialization failed")
         raise RuntimeError("schema attachment initialization failed") from exc

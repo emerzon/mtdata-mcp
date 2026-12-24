@@ -1121,7 +1121,7 @@ class TestAddDynamicArguments:
         add_dynamic_arguments(parser, func_info, cmd_name="forecast_barrier_prob")
 
         help_text = _strip_ansi(parser.format_help())
-        assert "--barrier BARRIER" in help_text
+        assert "--barrier JSON|k=v" in help_text
         with pytest.raises(SystemExit):
             parser.parse_args(["EURUSD", "--barrier"])
         parsed = parser.parse_args(["EURUSD", "--barrier", "kind=tp_sl"])
@@ -1422,7 +1422,7 @@ class TestAddDynamicArguments:
             ("strategy_validate", "candidates", "builtin_strategy"),
             ("strategy_validate", "candidates", "forecast_threshold"),
             ("strategy_validate", "candidates", "0.005"),
-            ("strategy_validate", "barrier", "next-open execution"),
+            ("strategy_validate", "barrier", "enter at the open of the next bar"),
         ],
     )
     def test_specialized_barrier_help_is_domain_specific(
@@ -1812,7 +1812,6 @@ class TestResolveParamKwargs:
             cmd_name="strategy_validate",
         )
 
-        assert "percent values" in kwargs["help"]
         assert "0.5 means 0.5" in kwargs["help"]
         assert "percentage points" not in kwargs["help"]
 
@@ -2374,7 +2373,8 @@ class TestResolveParamKwargs:
             cmd_name=cmd_name,
         )
 
-        assert "Comma- or space-separated MT5 symbols" in kwargs["help"]
+        assert "MT5 symbols, separated by commas" in kwargs["help"]
+        assert "Spaces work like commas" in kwargs["help"]
         assert "Optional with --group" in kwargs["help"]
 
     @pytest.mark.parametrize(
@@ -2467,8 +2467,8 @@ class TestResolveParamKwargs:
         )
 
         assert '"unit":"pct"' in barriers_kwargs["help"]
-        assert "price values are absolute levels" in barriers_kwargs["help"]
-        assert "broker trade tick/point" in barriers_kwargs["help"]
+        assert "price means absolute levels" in barriers_kwargs["help"]
+        assert "A tick is the trade tick of the broker" in barriers_kwargs["help"]
 
     def test_patterns_engine_help_names_mode_scope(self):
         kwargs, _ = _resolve_param_kwargs(
@@ -2633,7 +2633,7 @@ class TestResolveParamKwargs:
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="screener")
         # Only the form with "=" lets the parser take a leading minus.
         assert "--order=-dividend_yield" in kwargs["help"]
-        assert "--filter-name order" in kwargs["help"]
+        assert "--filter-name=order" in kwargs["help"]
 
     @pytest.mark.parametrize(
         ("cmd_name", "name", "words"),

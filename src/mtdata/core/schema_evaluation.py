@@ -11,12 +11,13 @@ import inspect
 import os
 import re
 from dataclasses import asdict, dataclass
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from pydantic import BaseModel
 
 from ..shared.annotations import get_runtime_signature
 from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
+from .tool_texts import MOST_CHARACTERS, words_of_other_tools
 
 
 @dataclass(frozen=True, order=True)
@@ -70,6 +71,8 @@ _EXPECTED_DEFAULT_TOOL_COUNT = 84
 _EXPECTED_GATED_TOOL_COUNT = 84
 _OUTPUT_CONTROLS = frozenset({"json", "output_fields"})
 _FINVIZ_DOMAIN_FIELDS = frozenset({"equity_profile"})
+# Forms that only the command line understands. Its own texts are in param_help.COMMAND_LINE_FORMS.
+_SHELL_FORM = re.compile(r"(?<![\w-])--[a-z][\w-]*|command help|\bk=v\b|\bKV\b|shell-safe|space-separated")
 _PYDANTIC_CONSTRAINT_KEYWORDS = frozenset(
     {"allow_inf_nan", "ge", "gt", "le", "lt", "max_length", "min_length"}
 )
@@ -287,6 +290,41 @@ def _schema_pattern_paths(
     return findings
 
 
+def _schema_texts(value: Any, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], dict[str, Any]]]:
+    """Yield the parts of a schema that have a text, with the path to each."""
+    if isinstance(value, dict):
+        if isinstance(value.get("description"), str):
+            yield path, value
+        for key, item in value.items():
+            yield from _schema_texts(item, (*path, str(key)))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _schema_texts(item, (*path, str(index)))
+
+
+def _evaluate_texts(name: str, schemas: Mapping[str, Any], description: str, findings: list[SchemaFinding]) -> None:
+    schema = schemas[name]
+    for path, part in [((), {"description": description}), *_schema_texts(schema)]:
+        text, parameter = part["description"], _parameter_from_schema_path(path)
+        location = "/" + "/".join(path)
+        if len(text) > MOST_CHARACTERS:
+            _finding(
+                findings, "error", "long_description", name, parameter,
+                f"The text at {location} has {len(text)} characters; maximum is {MOST_CHARACTERS}.",
+            )
+        if shell_form := _SHELL_FORM.search(text):
+            _finding(
+                findings, "error", "shell_form_in_text", name, parameter,
+                f"The text at {location} has {shell_form.group()!r}, which MCP clients cannot use.",
+            )
+        if len(path) == 2 and path[0] == "properties" and not any(other in text for other in schemas):
+            for word in words_of_other_tools(parameter, part, schema.get("$defs", {})):
+                _finding(
+                    findings, "error", "value_of_another_tool", name, parameter,
+                    f"The text names {word!r}, which this tool does not accept.",
+                )
+
+
 def _parameter_from_schema_path(path: tuple[str, ...]) -> str:
     if "properties" in path:
         index = path.index("properties")
@@ -431,15 +469,6 @@ def _evaluate_tool(  # noqa: C901
                 name,
                 parameter,
                 "Public parameters require semantic help, not generated placeholder text.",
-            )
-        elif len(description) > 180:
-            _finding(
-                findings,
-                "error",
-                "long_description",
-                name,
-                parameter,
-                f"Description is {len(description)} characters; maximum is 180.",
             )
         if parameter in required and _schema_allows_null(property_schema, defs):
             _finding(
@@ -678,6 +707,7 @@ def evaluate_public_tool_schemas(*, include_gated: bool = False) -> SchemaEvalua
         )
     for name in sorted(schemas.keys() & functions.keys()):
         _evaluate_tool(name, schemas[name], functions[name], findings)
+        _evaluate_texts(name, schemas, functions[name].description, findings)
 
     return SchemaEvaluationReport(
         tool_count=len(schemas),

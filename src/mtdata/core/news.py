@@ -619,7 +619,7 @@ def news(
     This is the preferred trader-facing news tool. It merges Finviz, MT5, and CNBC where available, and ranks headlines by
     what their words say and by their age. Use ``view="ticker"`` or ``view="market"`` for a raw provider page.
 
-    With a symbol, the answer has these buckets. Without one, it has the last three.
+    With a symbol, the answer has these buckets, and without one the last three:
     - `related_news`: headlines that name the instrument or company, its currencies, or their central banks or economies.
     - `impact_news`: up to three shocks that can move many markets, such as a rate decision, a war, or a bank failure.
     - `upcoming_events`: US releases of the next seven days that matter for the instrument.

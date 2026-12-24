@@ -1,4 +1,8 @@
-"""Transport-neutral per-(command, parameter) help overrides."""
+"""What the parameters of a tool mean, for the command line, MCP and the Web API alike.
+
+A flag such as --as-of or --detail=full is published to MCP clients as as_of or detail=full. Forms that only the
+command line understands belong into COMMAND_LINE_FORMS.
+"""
 
 from typing import Dict
 
@@ -11,11 +15,19 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Train a price-level or return target. Volatility uses the dedicated "
         "forecast_volatility_estimate tool and is not separately trainable."
     ),
+    ("forecast_train", "params"): (
+        "Settings of the method by name, such as {\"n_estimators\":200} for mlf_rf. "
+        "forecast_list_methods with detail=full lists them."
+    ),
+    ("forecast_volatility_estimate", "params"): (
+        "Settings of the method by name, such as {\"halflife\":24} for ewma or {\"days\":60} for har_rv."
+    ),
+    ("regime_detect", "params"): (
+        "Settings of the method by name, such as {\"n_states\":3} for hmm or {\"window_bars\":100} for rule_based."
+    ),
     ("forecast_train", "wait"): (
-        "Wait for training to finish. One-shot CLI and stdin shell batches "
-        "always wait so the in-process worker stays alive (CLI default: true); "
-        "--wait false is rejected there. The flag only applies in interactive "
-        "shell, MCP, and Web API sessions (those default: false)."
+        "Wait until the training has ended. By default the answer comes at once, and forecast_task_wait "
+        "waits for the model later."
     ),
     ("data_fetch_candles", "timestamp_format"): (
         "Format each candle's `time` value: iso for ISO in CLIENT_TZ "
@@ -40,8 +52,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("data_fetch_ticks", "start"): (
         "Inclusive range start (dateparser). Date-only and calendar phrases "
-        "are UTC midnight, not the broker D1 session open. Example: "
-        "--start 2026-08-14 begins at 2026-08-14T00:00:00Z."
+        "are UTC midnight, not the broker D1 session open: 2026-08-14 begins "
+        "at 2026-08-14T00:00:00Z."
     ),
     ("data_fetch_ticks", "end"): (
         "Inclusive range end (dateparser). Date-only and calendar phrases are "
@@ -104,8 +116,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Price transform: log_return, pct, diff, level, or log_level."
     ),
     ("stationarity_test", "tests"): (
-        "Comma-separated stationarity tests: adf, kpss, pp. "
-        "Example: --tests adf,kpss."
+        "Comma-separated stationarity tests: adf, kpss, pp."
+    ),
+    ("stationarity_test", "target"): (
+        "Series to test: close, log_price, return, log_return or diff (change from bar to bar)."
     ),
     ("stationarity_test", "trend"): (
         "ADF/KPSS/PP deterministic term: c for constant, ct for constant+trend."
@@ -122,7 +136,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Optional scope: calculate VaR/CVaR for currently open positions in this "
         "symbol. Omit it for the full open portfolio."
     ),
-    ("data_fetch_candles", "indicators"): "Technical indicators. Catalog names come from indicators_list / indicators_describe (rsi, not rsi_14). On PowerShell, quote parenthesized specs such as --indicators \"rsi(14)\", or use shell-safe fetch specs rsi_14 / sma=20. JSON arrays like '[{\"name\":\"rsi\",\"params\":[14]}]' and named params like rsi(length=14) also work. Use params syntax, not sma,20. Output columns such as rsi_14 are backend-derived.",
+    ("data_fetch_candles", "indicators"): (
+        "Technical indicators such as rsi(14),macd(12,26,9), with names from indicators_list. rsi_14, sma=20, "
+        "rsi(length=14) and a list like [{\"name\":\"rsi\",\"params\":[14]}] also work, but not sma,20. The columns "
+        "of the answer have names like rsi_14."
+    ),
     ("data_fetch_candles", "limit"): (
         "Maximum returned bars. Latest queries default to 20 most-recent bars. "
         "Explicit --start/--end ranges also default to a 20-bar page and return a "
@@ -148,13 +166,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "bar is omitted; full detail also includes counts and booleans."
     ),
     ("data_fetch_ticks", "limit"): (
-        "Maximum ticks returned (maximum 50000). Latest queries default to 20. "
-        "A fully bounded --start/--end range also returns the latest matching "
-        "ticks (default 20), whether --limit is omitted or set explicitly. "
-        "Start-bounded queries keep the earliest ticks when the cap binds. "
-        "Historical retrieval is limited to the 30 days ending at --end (or now); "
-        "truncated responses set history_window_truncated and effective_start. "
-        "Date-only start/end values are UTC midnight, not the broker session day."
+        "Ticks to return (default 20, maximum 50000). With --start alone these are the earliest "
+        "ticks, otherwise the latest, also for a range with --start and --end. History reaches back 30 days "
+        "from --end or now. If it was cut there, the answer has history_window_truncated and effective_start."
     ),
     ("market_status", "symbol"): (
         "Broker symbol for MT5 session/tradability status. If omitted, the "
@@ -186,12 +200,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("screener", "signal"): (
         "Ready-made screen of Finviz, e.g. 'Top Gainers', 'Unusual Volume', or "
         "Oversold; goes together with --filters. --list-filters true "
-        "--filter-name signal lists all names."
+        "--filter-name=signal lists all names."
     ),
     ("screener", "order"): (
         "Sort key: a column of the answer or a name of Finviz, with a leading "
         "minus for the largest first (default -marketcap), e.g. "
-        "--order=-dividend_yield. --list-filters true --filter-name order "
+        "--order=-dividend_yield. --list-filters true --filter-name=order "
         "lists all names."
     ),
     ("asset_performance", "universe"): (
@@ -261,18 +275,14 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("forecast_barrier_optimize", "method"): "Model of the prices: mc_gbm_bb (default, exact), mc_gbm, hmm_mc, garch, bootstrap, heston, jump_diffusion, auto, or ensemble.",
     ("forecast_barrier_prob", "barrier"): (
-        "Barrier object. Prefer the shell-safe form "
-        "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5 or "
-        "kind=single_price,level=1.1000. JSON objects and "
-        "--set barrier.kind=tp_sl --set barrier.unit=pct ... also work. "
-        "The kind may be omitted from a complete TP/SL or single-price object. "
-        "ticks uses broker trade tick/point (0.1 pip on typical 5-digit FX), "
-        "not FX pips; use unit=pips for conventional forex pips."
+        "TP/SL pair such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.25}, or one price such as "
+        "{\"kind\":\"single_price\",\"level\":1.1}. pct, pips and ticks are distances from the entry, price "
+        "means absolute levels. A tick is the trade tick of the broker, 0.1 pip on typical 5-digit FX."
     ),
     ("forecast_volatility_estimate", "method"): (
         "Volatility method. The default, adaptive, suits most uses; others "
         "include har_rv, garch, ewma, yang_zhang, arima and ensemble. Run "
-        "forecast_list_methods --detail full --search-term NAME to inspect "
+        "forecast_list_methods --detail full --search-term=NAME to inspect "
         "parameters for volatility and barrier methods as well as general "
         "forecast methods."
     ),
@@ -280,11 +290,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Comma-separated realized-volatility horizons in bars, for example 1,5,20."
     ),
     ("market_relative_strength", "horizons"): (
-        "Comma-separated ranking horizons in bars; values align one-to-one with --weights."
+        "Horizons in bars to rank by, one for each of the --weights."
     ),
     ("market_relative_strength", "weights"): (
-        "Comma-separated non-negative ranking weights matching --horizons; normalized "
-        "to sum to 1."
+        "Non-negative ranking weights matching --horizons, normalized to sum to 1."
     ),
     ("market_relative_strength", "limit"): (
         "Maximum distinct ranked symbols returned across strongest and weakest "
@@ -321,11 +330,25 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Series used for detection. Default auto resolves to price for "
         "rule_based and return for other methods."
     ),
+    ("seasonality_detect", "target"): (
+        "Series to search: close, log_price, return, log_return or diff (change from bar to bar)."
+    ),
     ("seasonality_detect", "lookback"): (
         "Historical bars used to detect seasonal periods; must be at least 31."
     ),
     ("outliers_detect", "lookback"): (
         "Historical bars scored for anomalous return, volume, and range."
+    ),
+    ("forecast_generate", "method"): (
+        "Forecast method, such as theta. The default, ensemble, combines several. forecast_list_methods names all, "
+        "and forecast_backtest_run shows which one did better than the last price."
+    ),
+    ("forecast_conformal_intervals", "method"): (
+        "Forecast method whose range is checked. forecast_list_methods names all."
+    ),
+    ("forecast_generate", "target_spec"): (
+        "Series to forecast instead of the close, such as {\"column\":\"tick_volume\"} or "
+        "{\"column\":\"close\",\"transform\":\"log\"}."
     ),
     ("forecast_generate", "horizon"): (
         "Bars to forecast. Counts from the open of the current forming bar "
@@ -360,6 +383,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "dimension_pagination is the per-dimension cursor; groups_analyzed "
         "is the unpaged total. Pagination only, not the analysis window."
     ),
+    ("temporal_analyze", "group_by"): (
+        "What to compare: dow (days of the week), hour, session, month, or all of them."
+    ),
     ("temporal_analyze", "session_calendar"): (
         "Session calendar: auto, fx, equity, or continuous_24_7. auto selects "
         "fx, equity, or continuous_24_7 from the symbol."
@@ -381,9 +407,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "--min-cycles."
     ),
     ("causal_discover_signals", "symbols"): (
-        "Comma- or space-separated MT5 symbols (e.g. EURUSD,GBPUSD or "
-        "EURUSD GBPUSD); one symbol auto-expands to its MT5 group. Optional "
-        "with --group."
+        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD); one symbol "
+        "auto-expands to its MT5 group. Optional with --group."
     ),
     ("trade_execution_quality", "side"): "Execution fill side filter: buy or sell.",
     ("trade_history", "side"): (
@@ -468,24 +493,16 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "volume_real, volume or tick_count of ticks. tick_count needs source=ticks."
     ),
     ("strategy_validate", "candidates"): (
-        "JSON strategy candidate list. Built-in example: "
-        "'[{\"id\":\"cross\",\"type\":\"builtin_strategy\","
-        "\"strategy\":\"ema_cross\"}]'. Forecast-threshold example: "
-        "'[{\"id\":\"drift-half\",\"type\":\"forecast_threshold\","
-        "\"method\":\"drift\",\"params\":{\"lookback\":300},"
-        "\"long_above\":0.005,\"short_below\":-0.005}]'. long_above and "
-        "short_below are simple-return fractions (0.005 = 0.5%), not "
-        "percentage points. Forecasts look as far ahead as the barrier horizon "
-        "unless a candidate sets its own. Candidate types are builtin_strategy "
-        "and forecast_threshold."
+        "Strategies to check, each with an id: [{\"id\":\"cross\",\"type\":\"builtin_strategy\","
+        "\"strategy\":\"ema_cross\"}] or [{\"id\":\"drift\",\"type\":\"forecast_threshold\",\"method\":\"drift\","
+        "\"long_above\":0.005,\"short_below\":-0.005}]. The thresholds are fractions, 0.005 is 0.5%. Forecasts "
+        "look as far ahead as the barrier horizon unless the candidate has a horizon of its own."
     ),
     ("strategy_validate", "barrier"): (
-        "JSON next-open execution barrier for strategy P&L (not labels_triple_barrier). "
-        "Uses horizon, tp_pct, sl_pct, and same_bar_policy; tp_pct/sl_pct are "
-        "percent values (0.5 means 0.5%) and default to one typical move over the "
-        "horizon. Entry is the next bar's open; timeout is mark-to-market return, "
-        "not a 0 label. sma_cross/ema_cross are position-reversal strategies and "
-        "reject tp_pct/sl_pct; use sma_cross_event/ema_cross_event for barrier outcomes."
+        "How trades end: {\"horizon\":24,\"tp_pct\":0.5,\"sl_pct\":0.5}, with same_bar_policy if one bar reaches "
+        "both. 0.5 means 0.5%, by default one typical move over the horizon. Trades enter at the open of the next "
+        "bar and leave after horizon bars at the market price. sma_cross and ema_cross turn with their signal "
+        "and refuse tp_pct and sl_pct; use sma_cross_event or ema_cross_event."
     ),
     ("options_chain", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
     ("options_expirations", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
@@ -516,14 +533,14 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("market_snapshot", "detail"): (
         "Field verbosity inside selected sections; full does not add sections. "
-        "Use --sections all for every snapshot module."
+        "Use --sections=all for every snapshot module."
     ),
     ("causal_discover_signals", "limit"): "Max causal link rows to return.",
     ("causal_discover_signals", "window_bars"): (
         "Historical bars per symbol used for causal tests."
     ),
     ("cointegration_test", "symbols"): (
-        "Comma- or space-separated MT5 symbols (e.g. EURUSD,GBPUSD or EURUSD GBPUSD); one symbol auto-expands "
+        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
         "to its MT5 group. Optional with --group. Pair order is ignored: each unordered pair uses the "
         "alphabetically first symbol as the Engle-Granger dependent (orientation_policy=canonical_symbol_order)."
     ),
@@ -539,18 +556,18 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Historical bars per symbol used for the correlation window."
     ),
     ("correlation_matrix", "symbols"): (
-        "Comma- or space-separated MT5 symbols (e.g. EURUSD,GBPUSD or EURUSD GBPUSD); one symbol auto-expands "
+        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
         "to its MT5 group. Optional with --group."
     ),
     ("cross_correlation", "symbols"): (
-        "Comma- or space-separated MT5 symbols (e.g. EURUSD,GBPUSD or EURUSD GBPUSD)."
+        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD)."
     ),
     ("market_scan", "symbols"): (
         "Comma-separated MT5 symbols to scan. Optional with --group."
     ),
     ("market_relative_strength", "symbols"): (
-        "Comma- or space-separated MT5 symbols to rank (e.g. EURUSD,GBPUSD "
-        "or EURUSD GBPUSD). Provide at least two symbols, use --group to rank "
+        "MT5 symbols to rank, separated by commas (e.g. EURUSD,GBPUSD). "
+        "Provide at least two symbols, use --group to rank "
         "an MT5 group, or omit both to rank the visible Market Watch universe. "
         "Use a homogeneous group when comparable peers are required."
     ),
@@ -595,13 +612,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "explicit date range is analyzed in full unless lookback is also set."
     ),
     ("labels_triple_barrier", "barrier"): (
-        "Barrier pair as KV or JSON. Prefer the shell-safe form "
-        "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5. JSON objects also work: "
-        "'{\"kind\":\"tp_sl\",\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}'. "
-        "Spaces or commas may separate key=value pairs. kind='tp_sl' is optional, so "
-        "forecast_barrier_prob TP/SL objects can be reused. pct/ticks/pips are "
-        "distances from entry; price values are absolute levels. ticks uses the "
-        "broker trade tick/point, not FX pips; use unit=pips for forex pips."
+        "TP/SL pair such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}. pct, pips and ticks are "
+        "distances from the entry, price means absolute levels. A tick is the trade tick of the broker, 0.1 pip "
+        "on typical 5-digit FX."
+    ),
+    ("labels_triple_barrier", "horizon"): (
+        "Bars after the entry in which the price must reach a level. If it reaches none, the label is 0."
     ),
     ("labels_triple_barrier", "allow_noncausal_denoise"): (
         "Allow explicitly requested zero-phase denoising. This uses future bars, "
@@ -647,12 +663,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "deducts twice this amount for entry plus exit."
     ),
     ("report_generate", "template"): (
-        "Report template: minimal fast context+forecast (default), basic research with confluence, "
-        "advanced regimes and HAR-RV volatility, scalping M5, intraday H1, swing H4/D1, "
-        "or position D1/W1. Typical warm runtimes: minimal 3-10s, scalping "
-        "15-60s, basic/style templates 30-120s, advanced 60-180s; broker "
-        "history and enabled methods can increase them. Use --max-runtime, "
-        "--include-sections, or --max-sections to bound work."
+        "Report template: minimal (context and forecast, default), basic (adds pivots, confluence, barriers and "
+        "patterns), advanced (adds regimes and HAR-RV volatility), scalping M5, intraday H1, swing H4/D1 or "
+        "position D1/W1. Typical warm runtimes: minimal 3-10s, scalping 15-60s, advanced 60-180s, others 30-120s. "
+        "--max-runtime, --include-sections and --max-sections limit the work."
     ),
     ("report_generate", "max_runtime"): (
         "Cooperative wall-clock budget in seconds (1-3600). Static section "
@@ -732,9 +746,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "--clear-take-profit to remove it."
     ),
     ("trade_risk_analyze", "sizing"): (
-        "Sizing spec as JSON or key=value pairs. method: fixed_fraction|kelly. "
-        "Keys: risk_pct (percent of equity), kelly_fraction. Example: "
-        "method=fixed_fraction,risk_pct=1"
+        "{\"method\":\"fixed_fraction\",\"risk_pct\":1} risks 1% of equity. {\"method\":\"kelly\",\"win_rate\":0.55,"
+        "\"avg_win\":1.5,\"avg_loss\":1} derives the risk from past results, in multiples of the risk per trade and "
+        "not in money; fraction_multiplier (0.5) and max_risk_pct (2) limit it."
     ),
     ("trade_risk_analyze", "sizing_params"): (
         "Extra sizing keys as key=value pairs. Prefer putting method and "
@@ -799,8 +813,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("trade_place", "order_type"): (
         "Order type: BUY/SELL for market orders, or pending types such as "
-        "BUY_LIMIT and SELL_STOP. --side buy/sell is accepted as a market-order "
-        "alias for --order-type."
+        "BUY_LIMIT and SELL_STOP."
     ),
     ("trade_place", "dry_run"): (
         "Preview the order without sending it to the broker."
@@ -812,14 +825,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Limit price activated by a BUY_STOP_LIMIT or SELL_STOP_LIMIT trigger."
     ),
     ("trade_stress_test", "shocks"): (
-        "Symbol-to-percent mapping, as JSON or KV. Examples: '{\"*\":-2}', "
-        "'EURUSD=-2%', or '*=-2'. Prefer --shock-pct for a uniform shock. "
-        "-100 is rejected because it would imply a zero or negative price; "
-        "use a near-total shock such as -99.99 to model almost complete loss."
+        "Percent change of each symbol, such as {\"EURUSD\":-2,\"*\":-1}, where * stands for all others. "
+        "--shock-pct applies one change to all. -100 is refused, because no price falls to zero; "
+        "-99.99 models an almost complete loss."
     ),
     ("trade_stress_test", "shock_pct"): (
-        "Uniform percentage shock for every open position, for example -2. "
-        "Equivalent to --shocks '*=-2'."
+        "Uniform percentage shock for every open position, for example -2."
     ),
     ("trade_place", "require_sl_tp"): (
         "Require both stop_loss and take_profit for market and pending orders."
@@ -873,29 +884,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "duration waits require at least one watcher."
     ),
     ("wait_event", "watch_for"): (
-        "Event names or JSON event objects. Supported types (required fields): "
-        "order_created/order_filled/order_cancelled (optional symbol, order_ticket, "
-        "magic, side=buy|sell); position_opened/position_closed/tp_hit/sl_hit "
-        "(optional symbol, position_ticket, magic, side); pending_near_fill/"
-        "stop_threat (distance in price units, optional symbol/ticket/magic/"
-        "price_source=auto|bid|ask|mid|last); price_change (threshold_value; "
-        "threshold_mode=fixed_pct|ratio_to_baseline|zscore; direction=up|down|either; "
-        "window.kind=minutes|ticks and window.value); volume_spike/"
-        "tick_count_spike/spread_spike/tick_count_drought/range_expansion "
-        "(threshold_value; threshold_mode=ratio_to_baseline|zscore; window in "
-        "minutes or ticks); price_touch_level/price_break_level (level in price "
-        "units; optional direction, tolerance, confirm_ticks for breaks); "
-        "price_enter_zone (lower and upper in price units). Put candle_close "
-        "boundaries in end_on. Omit for a boundary-only wait or duration timer. "
-        "Explicit watchers make an unmatched timeout or boundary a failed wait. "
-        "Examples: order_filled; "
-        "'{\"type\":\"order_filled\",\"symbol\":\"EURUSD\"}'; "
-        "'{\"type\":\"price_change\",\"direction\":\"up\",\"threshold_mode\":"
-        "\"fixed_pct\",\"threshold_value\":0.1}'; "
-        "'{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.0850,"
-        "\"tolerance\":0.0002}'; "
-        "'{\"type\":\"volume_spike\",\"window\":{\"kind\":\"minutes\",\"value\":5},"
-        "\"threshold_mode\":\"ratio_to_baseline\",\"threshold_value\":2}'."
+        "Events that end the wait, such as [{\"type\":\"order_filled\"}], [{\"type\":\"sl_hit\"}], "
+        "[{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.085}] or "
+        "[{\"type\":\"price_change\",\"threshold_value\":0.1}]. If none of them happens in time, the wait has failed. "
+        "Omit it to wait for the close of the bar or for a time. Boundaries belong into end_on."
     ),
     ("wait_event", "end_on"): (
         "Optional timeframe-mode boundaries. Do not use in duration mode. "
@@ -1060,3 +1052,65 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
 }
 
+# What the help of the command line says after these texts. An empty command stands for all with the common text.
+COMMAND_LINE_FORMS: Dict[tuple[str, str], str] = {
+    ("", "denoise"): (
+        "Examples: --denoise kalman or --denoise '{\"method\":\"kalman\",\"params\":{\"lookback\":100}}'."
+    ),
+    ("", "params"): "Examples: --params alpha=0.3,beta=0.1 or --params '{\"alpha\":0.3,\"beta\":0.1}'.",
+    ("", "features"): (
+        "Examples: --features future_covariates=hour or --features '{\"future_covariates\":[\"hour\",\"dow\"]}'."
+    ),
+    ("", "simplify"): (
+        "Examples: --simplify select, --simplify '{\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}', or "
+        "--simplify select --simplify-params \"ratio=0.2\"."
+    ),
+    ("data_fetch_candles", "indicators"): (
+        "Catalog names come from indicators_list / indicators_describe (rsi, not rsi_14). On PowerShell, quote "
+        "parenthesized specs such as --indicators \"rsi(14)\", or use shell-safe fetch specs rsi_14 / sma=20."
+    ),
+    **{
+        (command, "barrier"): (
+            "Also as kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5, or with --set barrier.unit=pct and so on."
+        )
+        for command in ("forecast_barrier_prob", "labels_triple_barrier")
+    },
+    ("trade_risk_analyze", "sizing"): "Also as method=fixed_fraction,risk_pct=1.",
+    ("trade_stress_test", "shocks"): "JSON as above, or EURUSD=-2% and *=-2.",
+    **{
+        (command, "symbols"): "Spaces work like commas: EURUSD GBPUSD."
+        for command in (
+            "causal_discover_signals", "cointegration_test", "correlation_matrix", "cross_correlation",
+            "market_relative_strength",
+        )
+    },
+    ("forecast_train", "wait"): (
+        "One-shot CLI and stdin shell batches always wait (CLI default: true), because the training ends with "
+        "them; --wait false is rejected there. It only applies in interactive shell, MCP, and Web API sessions."
+    ),
+    ("wait_event", "watch_for"): (
+        "Give event names or JSON objects. Supported types (required fields): "
+        "order_created/order_filled/order_cancelled (optional symbol, order_ticket, "
+        "magic, side=buy|sell); position_opened/position_closed/tp_hit/sl_hit "
+        "(optional symbol, position_ticket, magic, side); pending_near_fill/"
+        "stop_threat (distance in price units, optional symbol/ticket/magic/"
+        "price_source=auto|bid|ask|mid|last); price_change (threshold_value; "
+        "threshold_mode=fixed_pct|ratio_to_baseline|zscore; direction=up|down|either; "
+        "window.kind=minutes|ticks and window.value); volume_spike/"
+        "tick_count_spike/spread_spike/tick_count_drought/range_expansion "
+        "(threshold_value; threshold_mode=ratio_to_baseline|zscore; window in "
+        "minutes or ticks); price_touch_level/price_break_level (level in price "
+        "units; optional direction, tolerance, confirm_ticks for breaks); "
+        "price_enter_zone (lower and upper in price units). Put candle_close "
+        "boundaries in end_on. Omit for a boundary-only wait or duration timer. "
+        "Explicit watchers make an unmatched timeout or boundary a failed wait. "
+        "Examples: order_filled; "
+        "'{\"type\":\"order_filled\",\"symbol\":\"EURUSD\"}'; "
+        "'{\"type\":\"price_change\",\"direction\":\"up\",\"threshold_mode\":"
+        "\"fixed_pct\",\"threshold_value\":0.1}'; "
+        "'{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.0850,"
+        "\"tolerance\":0.0002}'; "
+        "'{\"type\":\"volume_spike\",\"window\":{\"kind\":\"minutes\",\"value\":5},"
+        "\"threshold_mode\":\"ratio_to_baseline\",\"threshold_value\":2}'."
+    ),
+}

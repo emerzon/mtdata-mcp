@@ -122,27 +122,25 @@ def test_missing_forecast_model_id_points_to_model_store_discovery():
     assert out["related_tools"] == ["forecast_models_list"]
 
 
-def test_barrier_usage_errors_point_to_barrier_help():
+def test_barrier_usage_errors_point_to_the_barrier_tool():
     out = build_error_payload(
         "Invalid method: closed_form",
         code="cli_invalid_arguments",
         operation="forecast_barrier_optimize",
     )
 
-    assert "forecast_barrier_optimize --help" in out["remediation"]
+    assert out["remediation"] == "Choose values that forecast_barrier_optimize documents."
     assert out["related_tools"] == ["forecast_barrier_prob"]
 
 
-def test_generic_method_errors_use_the_failing_operation_help():
+def test_generic_method_errors_point_to_the_failing_operation():
     out = build_error_payload(
         "Invalid method. Valid options: pearson, spearman",
         code="invalid_method",
         operation="correlation_matrix",
     )
 
-    assert out["remediation"] == (
-        "Use this operation's --help and choose one of the listed method values."
-    )
+    assert out["remediation"] == "Choose one of the method values that this operation documents."
     assert "related_tools" not in out
 
 

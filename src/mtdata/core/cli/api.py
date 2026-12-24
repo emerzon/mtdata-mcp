@@ -9,6 +9,7 @@ import json
 import logging
 import shlex
 import sys
+import textwrap
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from typing import (
@@ -1410,7 +1411,7 @@ def _build_epilog(functions: Dict[str, ToolInfo]) -> str:
                 if rendered:
                     arg_strs.append(rendered)
             meta = tool.get("meta") or {}
-            desc = meta.get("description") or _first_line(func_info.get("doc"))
+            desc = _first_line(func_info.get("doc")) or meta.get("description")
             lines.append(f"- {cmd_name}: {' '.join(arg_strs) if arg_strs else '(no args)'}")
             if desc:
                 lines.append(f"  {desc}")
@@ -2007,7 +2008,7 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
     print("")
     for name, tool, func_info in matches:
         meta = tool.get("meta") or {}
-        summary = meta.get("description") or _first_line(func_info.get("doc"))
+        summary = _first_line(func_info.get("doc")) or meta.get("description")
         required = [p["name"] for p in func_info["params"] if p["required"]]
         optional = [
             _format_optional_param(p, cmd_name=name)
@@ -2263,18 +2264,16 @@ def _main():  # noqa: C901
         cmd_parser = subparsers.add_parser(
             cmd_name,
             help=summary,
-            description=summary,
+            description=textwrap.fill(summary, 100),
             formatter_class=_CLIHelpFormatter,
             allow_abbrev=False,
             suggest_on_error=True,
             color=_argparse_color_enabled(),
         )
         if cmd_name == "wait_event":
-            cmd_parser.description = _wait_event_help_description(summary)
+            cmd_parser.description = _wait_event_help_description(cmd_parser.description)
         elif cmd_name in LIVE_TRADE_MUTATION_TOOLS:
-            cmd_parser.description = (
-                f"{summary}\n\n{LIVE_TRADE_MUTATION_WARNING}"
-            )
+            cmd_parser.description += f"\n\n{LIVE_TRADE_MUTATION_WARNING}"
 
         _add_tool_command_arguments(
             cmd_parser,
@@ -2301,7 +2300,7 @@ def _main():  # noqa: C901
         cmd_parser = subparsers.add_parser(
             cmd_name,
             help=summary,
-            description=summary,
+            description=textwrap.fill(summary, 100),
             formatter_class=_CLIHelpFormatter,
             allow_abbrev=False,
             suggest_on_error=True,
