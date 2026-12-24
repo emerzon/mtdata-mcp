@@ -123,6 +123,21 @@ def test_no_warning_remains_after_windows_has_corrected_the_clock(monkeypatch, q
     assert pc_clock_warning() is None
 
 
+def test_a_night_asleep_is_not_taken_for_a_corrected_clock(monkeypatch):
+    """Some computers stop their steady clock while they sleep. The error of the PC clock is then unknown again."""
+    terminal = Terminal("2026-12-11 21:30", pc_error=-20).add("EURUSD", last_quote="2026-12-11 21:59:59")
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    asleep = 0.0
+    monkeypatch.setattr("time.monotonic", lambda: terminal.now - asleep)
+    assert broker_now_epoch() == pytest.approx(terminal.now, abs=0.5)
+
+    asleep = 12 * HOUR
+    terminal.wait(asleep)  # to Saturday, when no quote shows the time
+
+    assert broker_now_epoch() == terminal.now + terminal.pc_error
+    assert pc_clock_warning() is None
+
+
 def test_a_fixed_offset_that_summer_time_makes_wrong_is_noticed_while_running(monkeypatch):
     terminal = _terminal(monkeypatch, "2026-03-06 14:00", offset_minutes=120)
     adapter = mt5.MT5Adapter()

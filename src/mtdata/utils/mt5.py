@@ -255,6 +255,7 @@ class MT5Adapter:
         attempt = 0
         while True:
             attempt += 1
+            _known_clock(self._module(), symbol)  # This can take seconds, in which others may use the terminal.
             with _mt5_lock:
                 _enforce_read_spacing()
                 rows = self._copy(method_name, symbol, arguments)
@@ -502,6 +503,7 @@ class _TerminalClock:
     without_quotes: bool = False
     checked_at: float = 0.0
     pc_minus_monotonic: float = 0.0
+    pc_error: float = 0.0
 
     def for_now(self) -> "_TerminalClock":
         """Return the clock for quotes and orders. They need no right setting while quotes arrive."""
@@ -528,6 +530,18 @@ def _configured_server_offset_seconds(at_epoch: float) -> int:
         return int(mt5_config.get_time_offset_seconds(at_time))
     except Exception:
         return 0
+
+
+def _possible_clocks(at_epoch: float) -> Dict[str, int]:
+    """Return how many seconds the terminal can be ahead of UTC: as the setting says, or not at all.
+
+    While that is the same, as with London in winter, the setting counts, because times from the summer need it.
+    """
+    offset, in_half_a_year = (_configured_server_offset_seconds(at_epoch + days * 86_400.0) for days in (0, 182))
+    clocks = {_MT5_TIMESTAMP_MODE_SERVER: offset} if offset or in_half_a_year else {}
+    if offset or not clocks:
+        clocks[_MT5_TIMESTAMP_MODE_NATIVE] = 0
+    return clocks
 
 
 def _raw_quote_time(module: Any, symbol: str) -> Optional[float]:
@@ -639,11 +653,11 @@ def _clock_shown_by(
         last = max((quoted for name, quoted in quotes.items() if is_probably_forex_symbol(name)), default=0.0)
         mode = _clock_at(last - closure[0].timestamp(), clocks)
         if mode is not None:
-            return _TerminalClock(mode, "last_forex_quote", settled=len(clocks) > 1)
+            return _TerminalClock(mode, "last_forex_quote", settled=True)
         late = last - closure[0].timestamp()
         if len(clocks) == 1 and late > 0 and _clock_at(lead, clocks) is None:
             evidence = f"The last forex quote seems to come {round(late / 60)} minutes after the close"
-            return _TerminalClock(_MT5_TIMESTAMP_MODE_NATIVE, "assumed", _clock_contradiction(evidence, None))
+            return _TerminalClock(next(iter(clocks)), "assumed", _clock_contradiction(evidence, None))
     return None
 
 
@@ -668,9 +682,7 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
             known = _TerminalClock(_MT5_TIMESTAMP_MODE_SERVER, "bars", settled=True)
 
     now = time.time()
-    offset = _configured_server_offset_seconds(now)
-    clocks = {_MT5_TIMESTAMP_MODE_SERVER: offset} if offset else {}
-    clocks[_MT5_TIMESTAMP_MODE_NATIVE] = 0
+    clocks = _possible_clocks(now)
     clock = known or _TerminalClock(next(iter(clocks)), "assumed", without_quotes=not quotes)
     if not quotes:
         return clock
@@ -679,16 +691,17 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
     closure = forex_closure_window(datetime.fromtimestamp(now, tz=timezone.utc))
     if not clock.settled:
         clock = _clock_shown_by(quotes, lead, clocks, closure) or clock
-    # What the two clocks leave of the lead is an error of the PC clock or the age of the newest quote.
-    early = lead - clocks[clock.mode] - pc_clock_error()
+    # What the terminal's clock leaves of the lead is an error of the PC clock or the age of the newest quote.
+    error = lead - clocks.get(clock.mode, 0)
+    early = error - pc_clock_error()
     due = _quotes_are_due(quotes, closure is None)
     if early > QUOTE_LIVE_SECONDS or due and (early < -QUOTE_LIVE_SECONDS or clock.basis == "assumed"):
         arrived = _wait_for_quote(module, quotes)
         if arrived is not None:
-            mode = _clock_at(arrived, clocks)
+            mode = _clock_at(arrived, {clock.mode: clocks.get(clock.mode, 0), **clocks})
             if mode is not None:
-                set_pc_clock_error(arrived - clocks[mode])
-                return _TerminalClock(mode, "quotes", settled=clock.settled or len(clocks) > 1)
+                set_pc_clock_error(arrived - clocks.get(mode, 0))
+                return _TerminalClock(mode, "quotes", settled=True)
             lead = arrived
         if arrived is not None or early > PC_CLOCK_TOLERANCE_SECONDS:
             evidence = f"The newest MT5 quote is {round(abs(lead) / 60)} minutes {'ahead of' if lead > 0 else 'behind'}"
@@ -697,8 +710,7 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
                 _clock_contradiction(f"{evidence} the PC clock", _zone_in_bars(module, quotes)), ahead=arrived,
             )
     elif early > 0:
-        # A quote from the future proves at least its own lead.
-        set_pc_clock_error(pc_clock_error() + early)
+        set_pc_clock_error(error)  # A quote from the future proves at least its own lead.
     return clock
 
 
@@ -712,14 +724,15 @@ def _known_clock(module: Any, symbol: str = "") -> _TerminalClock:
         or time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS
         or abs(pc_minus_monotonic - clock.pc_minus_monotonic) > 1.0  # somebody has set the PC clock
     ):
-        if clock is not None and pc_clock_error():
-            # Whoever set the PC clock since then has changed its error by as much.
-            set_pc_clock_error(pc_clock_error() - (pc_minus_monotonic - clock.pc_minus_monotonic))
-            clock = _terminal_clock = replace(clock, pc_minus_monotonic=pc_minus_monotonic)  # for other threads
+        if clock is not None and clock.pc_error:
+            # Whoever set the PC clock since then has changed its error by as much. If the PC was asleep, nobody knows.
+            error = clock.pc_error - (pc_minus_monotonic - clock.pc_minus_monotonic)
+            set_pc_clock_error(error if abs(error) <= PC_CLOCK_TOLERANCE_SECONDS else 0.0)
         clock = replace(
             _look_at_quotes(module, symbol, clock),
             checked_at=time.monotonic(),
             pc_minus_monotonic=time.time() - time.monotonic(),
+            pc_error=pc_clock_error(),
         )
         _terminal_clock = clock
     return clock

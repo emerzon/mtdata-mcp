@@ -1,6 +1,7 @@
 """Which clock the terminal keeps: broker time or UTC, on every day of the year."""
 
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
@@ -128,6 +129,40 @@ def test_the_quotes_are_looked_at_once_a_minute_at_most(monkeypatch):
         terminal.wait(2)
 
     assert terminal.calls.count("symbols_get") == 2
+
+
+@pytest.mark.parametrize("server_tz", [None, "UTC", "America/New_York+7"])
+def test_a_running_server_waits_only_once_for_a_quote_that_settles_the_clock(monkeypatch, server_tz):
+    terminal = Terminal("2026-12-08 14:00", offset=lambda _: 0).add("EURUSD").add("GBPUSD")
+    terminal.install(monkeypatch, server_tz=server_tz)
+    started = terminal.now
+
+    for _ in range(10):
+        mt5.MT5Adapter().symbol_info_tick("EURUSD")
+        terminal.wait(61)
+
+    assert terminal.now - started - 610 < 2
+
+
+def _london(epoch: float) -> float:
+    return datetime.fromtimestamp(epoch, ZoneInfo("Europe/London")).utcoffset().total_seconds()
+
+
+def test_a_broker_in_london_is_right_in_winter_and_across_the_change(monkeypatch):
+    """London has the same time as UTC in winter, but its bars from the summer are an hour ahead."""
+    terminal = Terminal("2026-10-23 14:00", offset=_london).add("EURUSD").add("GBPUSD")
+    terminal.install(monkeypatch, server_tz="Europe/London")
+    summer = _hourly("2026-07-08 12:00", days=2)
+    terminal.add_bars("EURUSD", H1, summer)
+    adapter = mt5.MT5Adapter()
+
+    for _ in range(2):
+        assert adapter.symbol_info_tick("EURUSD").time == pytest.approx(terminal.now, abs=1)
+        assert list(adapter.copy_rates_from_pos("EURUSD", H1, 0, 100)["time"]) == summer
+        terminal.wait(4 * DAY)  # The clock of a running server goes back on 25 October.
+
+    mt5.clear_mt5_timestamp_mode_cache()  # A server that starts in winter.
+    assert list(adapter.copy_rates_from_pos("EURUSD", H1, 0, 100)["time"]) == summer
 
 
 def test_without_any_evidence_the_setting_is_used_and_called_assumed(monkeypatch):
