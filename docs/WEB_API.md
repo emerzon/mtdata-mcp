@@ -585,8 +585,13 @@ mtdata-webapi
 
 Or directly via Uvicorn (if installed):
 ```bash
-uvicorn mtdata.core.web_api:app --host 127.0.0.1 --port 8000
+uvicorn mtdata.core.web_api:app --host 127.0.0.1 --port 8000 --loop asyncio:SelectorEventLoop
 ```
+
+Do not leave out `--loop` with Python before 3.14.11, or with 3.15.0 to 3.15.2.
+On Windows, such a server stops taking connections for good after a client has
+dropped one at the wrong moment, although it still seems to run.
+`mtdata-webapi` chooses the right loop by itself.
 
 ## Configuration
 

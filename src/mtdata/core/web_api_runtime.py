@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import inspect
 import logging
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import wraps
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, AsyncIterator, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -37,6 +39,8 @@ from ..bootstrap.runtime import (
     _validate_cors_origins,
     is_loopback_host,
     load_web_api_runtime_settings,
+    server_loop,
+    server_loop_warning,
 )
 from ..shared.version import package_version
 from .output_serialization import dumps_json
@@ -157,6 +161,13 @@ def _error_response(
     )
 
 
+@asynccontextmanager
+async def _check_loop(_app: FastAPI) -> AsyncIterator[None]:
+    if warning := server_loop_warning(asyncio.get_running_loop()):
+        logger.warning(warning)
+    yield
+
+
 def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI:
     """Create the FastAPI app with request IDs, error answers and CORS."""
     runtime = settings or load_web_api_runtime_settings()
@@ -164,6 +175,7 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
         title="mtdata-webui",
         version=package_version(),
         default_response_class=SafeJSONResponse,
+        lifespan=_check_loop,
     )
 
     @app.exception_handler(StarletteHTTPException)
@@ -493,4 +505,4 @@ def run_webapi(app: FastAPI, settings: WebApiRuntimeSettings | None = None) -> N
     import uvicorn
 
     runtime = settings or load_web_api_runtime_settings()
-    uvicorn.run(app, host=runtime.host, port=runtime.port)
+    uvicorn.run(app, host=runtime.host, port=runtime.port, loop=server_loop())

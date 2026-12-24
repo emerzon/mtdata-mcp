@@ -8,7 +8,7 @@ import logging
 import pytest
 from starlette.testclient import TestClient
 
-from mtdata.bootstrap.runtime import load_mcp_runtime_settings
+from mtdata.bootstrap.runtime import load_mcp_runtime_settings, server_loop
 from mtdata.core import _mcp_http, server
 from mtdata.core._mcp_http import http_app
 from mtdata.core._mcp_instance import mcp
@@ -140,6 +140,7 @@ def test_the_log_names_an_address_that_works_on_this_computer(monkeypatch, start
     log = capsys.readouterr().err
     assert "Address for clients: http://127.0.0.1:8000/mcp\n" in log and "mt5.example.com" in log
     assert started[-1]["host"] == host
+    assert started[-1]["loop"] == server_loop()
 
 
 @pytest.mark.parametrize("start, path", [(server.main_streamable_http, "/mcp"), (server.main_sse, "/sse")])
@@ -152,7 +153,7 @@ def test_the_log_says_where_to_connect(monkeypatch, started, capsys, start, path
     assert "MCP_AUTH_TOKEN is missing or easy to guess" in log
     assert started == [
         "joblib is prepared", "tools are loaded", "tools are chosen",
-        {"host": "127.0.0.1", "port": 8765, "log_level": "info"},
+        {"host": "127.0.0.1", "port": 8765, "log_level": "info", "loop": server_loop()},
     ]
 
 

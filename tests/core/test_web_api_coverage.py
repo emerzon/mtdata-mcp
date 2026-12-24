@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from mtdata.bootstrap.runtime import WebApiRuntimeSettings
+from mtdata.bootstrap.runtime import WebApiRuntimeSettings, server_loop
 from mtdata.core import web_api
 from mtdata.core.web_api import (
     _call_tool_raw,
@@ -1489,7 +1489,7 @@ class TestMainWebapi:
         mock_uvicorn = MagicMock()
         with patch.dict(sys.modules, {"uvicorn": mock_uvicorn}):
             web_api.main_webapi()
-        mock_uvicorn.run.assert_called_once_with(app, host="127.0.0.1", port=8000)
+        mock_uvicorn.run.assert_called_once_with(app, host="127.0.0.1", port=8000, loop=server_loop())
 
 
 # ===========================================================================

@@ -15,6 +15,7 @@ from ..bootstrap.runtime import (
     TransportLiteral,
     easy_to_guess,
     load_mcp_runtime_settings,
+    server_loop,
 )
 from ..bootstrap.settings import load_environment
 from ..bootstrap.tools import bootstrap_tools
@@ -120,7 +121,10 @@ def _serve_http(runtime: McpRuntimeSettings) -> None:
             "lets in, can use all tools, also for live orders."
         )
     try:
-        uvicorn.run(http_app(mcp, runtime), host=runtime.host, port=runtime.port, log_level=runtime.log_level.lower())
+        uvicorn.run(
+            http_app(mcp, runtime), host=runtime.host, port=runtime.port, log_level=runtime.log_level.lower(),
+            loop=server_loop(),
+        )
     except SystemExit:
         logger.error(
             "The server could not start. If port %s is in use, for example by mtdata-webapi, set FASTMCP_PORT to "

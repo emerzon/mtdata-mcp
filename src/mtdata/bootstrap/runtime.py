@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
+import platform
+import sys
 from dataclasses import dataclass
 from ipaddress import ip_address
 from typing import Literal, Optional
@@ -11,6 +14,34 @@ from .env import get_bool_env, get_csv_env, get_int_env
 TransportLiteral = Literal["stdio", "sse", "streamable-http"]
 
 _LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
+def _python_that_keeps_listening() -> Optional[str]:
+    """Name the version to which this Python must be updated because of CPython issue 93821.
+
+    Without the update, the usual event loop on Windows closes its listening socket when a client drops a connection that
+    the server has not accepted yet. The process goes on, but refuses every new connection.
+    """
+    version = sys.version_info[:3]
+    corrected = (3, 14, 11) if version < (3, 15) else (3, 15, 3)
+    return ".".join(map(str, corrected)) if sys.platform == "win32" and version < corrected else None
+
+
+def server_loop() -> str:
+    """Name an event loop for uvicorn that keeps listening."""
+    return "asyncio:SelectorEventLoop" if _python_that_keeps_listening() else "auto"
+
+
+def server_loop_warning(loop: asyncio.AbstractEventLoop) -> Optional[str]:
+    """Say so if a server uses the loop with the fault, because somebody has started it with the uvicorn command."""
+    update = _python_that_keeps_listening()
+    if update is None or isinstance(loop, asyncio.SelectorEventLoop):
+        return None
+    return (
+        f"With Python {platform.python_version()} on Windows, this server can stop taking connections for good after a client "
+        "has dropped one. Start it with mtdata-webapi, add --loop asyncio:SelectorEventLoop to the uvicorn command, or "
+        f"update Python to {update}."
+    )
 
 
 def is_loopback_host(value: Optional[str]) -> bool:

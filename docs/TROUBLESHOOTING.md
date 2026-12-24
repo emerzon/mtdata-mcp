@@ -41,6 +41,7 @@ User tour: [WEBUI.md](WEBUI.md).
 | What you see | What to try |
 |--------------|-------------|
 | Enablement page / “build the UI” instead of a chart | In `webui/`: `npm ci && npm run build`, then restart `mtdata-webapi`. |
+| The page does not load any more, although the server still runs | Restart the server. If you start it with the `uvicorn` command, add `--loop asyncio:SelectorEventLoop` or use `mtdata-webapi`: see [Running the server](WEB_API.md#running-the-server). |
 | Chart opens but stays empty | Pick a symbol that exists in MetaTrader 5 Market Watch, then reload. |
 | Connection chip is not ready | MetaTrader 5 must be running, logged in and connected to the broker (its status bar shows that). Check `http://127.0.0.1:8000/api/v1/ready`. |
 | Overlay or forecast banner error | The rest of the chart can still work. Retry after `/ready` is healthy. |
