@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -206,6 +207,16 @@ def test_many_threads_save_and_read_without_an_error(store):
     assert time.monotonic() - started < 30
     data = store.load_bytes("m/S_H1/p").decode()
     assert store.get("m/S_H1/p").metadata == {"number": int(data.split()[1])}
+
+
+def test_reading_waits_until_another_program_has_saved(store):
+    store.save("m", "S_H1", "p", b"data")
+    with ThreadPoolExecutor(2) as pool:
+        with ModelStore(root=str(store.root))._lock:
+            reads = [pool.submit(read, "m/S_H1/p") for read in (store.get, store.load_bytes)]
+            time.sleep(0.1)
+            assert not any(read.done() for read in reads)
+        assert [read.result(10) is not None for read in reads] == [True, True]
 
 
 OTHER_PROGRAM = """

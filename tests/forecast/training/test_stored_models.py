@@ -97,6 +97,17 @@ def test_model_for_one_bar_says_so_after_the_next(forecast, market, by_id):
     assert forecast()["model_info"]["source"] == "synchronous_training"
 
 
+@pytest.mark.parametrize("method, window, policy", [
+    ("made_up", {}, "exact_training_anchor"),
+    ("made_up_live", {}, "live_latest_artifact"),
+    ("made_up_live", {"as_of": "2024-01-10T00:00:00Z"}, "exact_training_anchor"),
+])
+def test_reuse_policy_is_right_from_the_training_on(forecast, method, window, policy):
+    answers = [forecast(method, **window)["model_info"] for _ in range(2)]
+    assert [model["source"] for model in answers] == ["synchronous_training", "model_store"]
+    assert [model["reuse_policy"] for model in answers] == [policy, policy]
+
+
 def test_age_of_a_model_counts_bars_and_not_the_weekend(forecast, market):
     forecast("made_up_live")
     market.bars.loc[market.closed:, "time"] += 49 * HOUR

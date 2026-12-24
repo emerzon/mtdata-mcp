@@ -48,13 +48,14 @@ def test_fitting_model_answers_at_once(tools):
     assert "task_id" not in answer
 
 
-def test_second_request_for_the_same_model_is_told_to_ask_again(tools, manager, hold):
+def test_second_request_for_the_same_model_is_told_to_ask_again(tools, manager):
+    manager._slots["light"] = threading.Semaphore(0)  # all workers are busy
     first = tools.generate(method="made_up", async_mode=True)
     second = tools.generate(method="made_up", async_mode=True, ci_alpha=0.5)
     assert second["task_id"] == first["task_id"]
-    assert second["status"] == manager.get_status(first["task_id"]).status
+    assert second["status"] == first["status"] == "pending"
     assert "Call forecast_generate again" in second["next_step"]
-    hold()
+    manager._slots["light"].release()
     assert tools.wait(task_id=first["task_id"])["forecast_answer"]["ci_alpha"] == 0.1
 
 

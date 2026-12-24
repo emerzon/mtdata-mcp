@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from mtdata.core import forecast_tasks
 from mtdata.forecast.task_manager import (
     TaskManager,
     _format_worker_exit,
@@ -186,7 +187,7 @@ def test_answers_name_the_stage_and_the_time_instead_of_inventing_a_rest(manager
     _wait_until(lambda: manager.get_status(task).stage == "fitting")
     manager._jobs.change(task, started_at=time.time() - 90)
     answer = tools.status(task_id=task, detail="full")
-    assert (answer["status"], answer["stage"]) == ("running", "fitting")
+    assert (answer["status"], answer["stage"], answer["training_category"]) == ("running", "fitting", "fast")
     assert 90 <= answer["elapsed_seconds"] < 100
     assert not {"progress_fraction", "eta_seconds", "progress", "worker_pool", "worker_type"} & set(answer)
     row = tools.tasks()[0]
@@ -209,6 +210,21 @@ def test_cancel_all_waits_once_for_all_jobs(manager, held, tools):
     answer = tools.cancel_all(dry_run=False)
     assert (answer["cancelled"], answer["active_remaining"]) == (4, 0)
     assert {task["status"] for task in answer["tasks"]} == {"cancelled"}
+
+
+def test_cancelling_does_not_wait_long_for_jobs_that_are_slow_to_stop(manager, tools, monkeypatch):
+    released = threading.Event()
+    monkeypatch.setattr(manager, "_watch_worker", lambda *_: released.wait(30) and {"status": "cancelled"})
+    monkeypatch.setattr(forecast_tasks, "_CANCEL_WAIT_SECONDS", 0.5)
+    task, *_ = (manager.submit(training(seconds=seconds))[0] for seconds in range(3))
+    _wait_until(lambda: _statuses(manager) == ["running"] * 3)
+    started = time.monotonic()
+    answer = tools.cancel_all(dry_run=False)
+    assert time.monotonic() - started < 1.3  # and not half a second for each of them
+    assert (answer["cancelled"], answer["active_remaining"]) == (0, 3)
+    assert tools.cancel(task_id=task)["status"] == "cancelling"
+    released.set()
+    assert tools.wait(task_id=task)["status"] == "cancelled"
 
 
 def test_cancelling_an_ended_or_unknown_job_says_so(manager, held, tools):

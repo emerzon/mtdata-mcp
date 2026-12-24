@@ -73,11 +73,11 @@ def test_other_programs_leave_jobs_alone_but_can_cancel_them(program, manager, t
 
 def test_job_of_a_killed_program_is_lost_and_makes_room(program, manager, tools):
     process, (task,) = program(60)
-    worker = manager.get_status(task).pid
+    worker = psutil.Process(manager.get_status(task).pid)
     process.kill()
     process.wait()
+    worker.wait(timeout=20)  # its training would have gone on for much longer
     answer = tools.wait(task_id=task)
     assert (answer["status"], answer["error_code"]) == ("failed", "forecast_task_orphaned")
     assert answer["error"] == "The program that ran this training has ended."
     assert "stays open" in answer["remediation"]
-    assert _wait_until(lambda: not psutil.pid_exists(worker))
