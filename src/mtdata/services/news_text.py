@@ -76,25 +76,90 @@ def normalize_news_text(value: Any) -> Any:
     return _WHITESPACE_RE.sub(" ", text).strip()
 
 
-def _name_without_legal_form(company: str) -> str:
-    """Return "Apple" for "Apple Inc", as headlines call the company."""
-    words = company.split()
-    while len(words) > 1 and words[-1].strip(".,&()").lower() in LEGAL_SUFFIXES | {"", "the", "adr"}:
-        words.pop()
-    return " ".join(words).rstrip(",")
+# Words that begin many names, or that mean something else in headlines. Alone they are no evidence: "Bank of America", but
+# not "Bank".
+_NO_NAME_ALONE = frozenset(
+    """advanced air allied american applied bank best capital charles dollar dow eli energy first general global home
+    international nasdaq national new news north northern old palo public royal s&p south southern southwest standard taiwan
+    texas the union united us walt western world""".split()
+)
+# Names that are ordinary words or surnames as well. They count only in a headline about a business.
+_ORDINARY_NAMES = frozenset(
+    """ally arm ball bill block box carnival citizens crown delta eagle ford fox gap grab guess hunt key liberty lucid marathon
+    match monster mosaic oracle paramount pool post progressive regions root ross sea shell snap square stanley strategy sun
+    target toast travelers unity visa zoom""".split()
+)
+_LONG_FORMS = frozenset(
+    "companies enterprises global group holding holdings industries manufacturing platforms systems technologies technology".split()
+)
+_BUSINESS = r"shares?|stock|CEO|earnings|profits?|revenue|sales|forecast|outlook|guidance|dividend|buyback|recalls?|inc|corp"
+_BRANDS = {
+    "AAPL": ("iPhone", "iPad"),
+    "AMD": ("AMD",),
+    "AMZN": ("AWS",),
+    "DIS": ("Disney",),
+    "GOOG": ("Google", "YouTube"),
+    "GOOGL": ("Google", "YouTube"),
+    "IBM": ("IBM",),
+    "LLY": ("Lilly",),
+    "META": ("Facebook", "Instagram", "WhatsApp"),
+    "MSFT": ("Azure", "Xbox"),
+    "TSM": ("TSMC",),
+}
+def _company_names(company: str) -> tuple[set[str], str]:
+    """Return how headlines call "Goldman Sachs Group Inc": the names of several words, and the single word "Goldman"."""
+    words = [re.sub(r"\.com$", "", word.rstrip(",")) for word in company.split()]
+    names = set()
+    for endings in (LEGAL_SUFFIXES | {"", "the", "adr", "and"}, _LONG_FORMS):
+        while len(words) > 1 and words[-1].strip(".,&()").lower() in endings:
+            words.pop()
+        names.add(" ".join(words))
+    alone = words[0] if words else ""
+    if alone.lower() in _NO_NAME_ALONE or len(words) > 1 and len(alone) < 3:
+        alone = ""
+    return {name for name in names if " " in name}, alone
+
+
+def _is_the_company(title: str, name: re.Match[str]) -> bool:
+    """Tell whether a word that is written like a company's name means the company, judging by the words around it."""
+    after = title[name.end() :]
+    if re.match(rf"'s\b|\s+(?:{_BUSINESS})\b", after, re.IGNORECASE):
+        return True
+    ordinary = name[0].lower() in _ORDINARY_NAMES
+    if ordinary and not re.search(rf"\b(?:{_BUSINESS}|chief executive)\b", title, re.IGNORECASE):
+        return False
+    clause = re.split(r"[^\w' ]", title[: name.start()])[-1].split()
+    if not clause or len(clause) == 1 and not ordinary:
+        return True  # "Apple rises", "Nvidia, Apple rise", "Why Apple rises"
+    long_words = re.findall(r"[A-Za-z]{4,}", title)
+    if sum(word[0].isupper() for word in long_words) > 0.7 * len(long_words):  # Every Word Has a Capital Letter
+        return not ordinary
+    # In "names Kelly Apple" the capital letter in front belongs to the same name.
+    return not clause[-1][0].isupper()
 
 
 def headline_evidence(title: str, *, ticker: str, company: str) -> Optional[str]:
-    """Say what in a headline names a company: "company_name", "symbol_token", or None.
+    """Say what in a headline names a company: "company_name", "brand_name", "symbol_token", or None.
 
-    Many tickers are ordinary words, such as NOW, IT or ALL. So a ticker counts only in capitals. One of up to three
-    letters, or one in a headline that is all in capitals, needs a form such as $NOW, (NOW) or NYSE: NOW. Of the name only
-    the first letter must be a capital: headlines write Nvidia, Finviz writes NVIDIA.
+    Many names and tickers are ordinary words, such as Target, NOW or ALL. So a name needs its capital letter, and one that
+    is a common word a sign that the company is meant: "Target's stock", but not "Raises Price Target". A ticker counts only
+    in capitals. One of up to three letters, or one in a headline that is all in capitals, needs a form such as $NOW, (NOW)
+    or NYSE: NOW.
     """
-    name = _name_without_legal_form(company)
-    first, rest = re.escape(name[:1] + name[:1].upper()), re.escape(name[1:])
-    if name and re.search(rf"(?<!\w)[{first}](?i:{rest})(?!\w)", title):
+    title = title.replace("\u2019", "'")
+    phrases, alone = _company_names(company)
+
+    def written(name: str) -> str:
+        # Headlines write Nvidia, Finviz writes NVIDIA.
+        return rf"(?<!\w)[{re.escape(name[0] + name[0].upper())}](?i:{re.escape(name[1:])})(?!\w)"
+
+    if any(re.search(written(phrase), title) for phrase in phrases):
         return "company_name"
+    if alone and any(_is_the_company(title, match) for match in re.finditer(written(alone), title)):
+        return "company_name"
+    brands = _BRANDS.get(ticker)
+    if brands and re.search(rf"(?<!\w)(?:{'|'.join(brands)})s?(?!\w)", title):
+        return "brand_name"
     symbol = re.escape(ticker).replace(r"\-", "[-.]")
     marked = rf"(?:\$|\(|\b[A-Z]{{2,}}:\s?){symbol}(?!\w)"
     bare = rf"(?<!\w){symbol}(?!\w)"
