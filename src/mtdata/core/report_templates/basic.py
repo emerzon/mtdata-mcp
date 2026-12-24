@@ -861,7 +861,7 @@ def template_basic(  # noqa: C901
             if isinstance(sec_bar.get(direction), dict)
         ]
         if direction_results and all(
-            str(result.get('status') or '').strip().lower() == 'non_viable'
+            str(result.get('status') or '').strip().lower() in ('non_viable', 'no_candidates')
             or result.get('mathematically_viable') is False
             for result in direction_results
         ):

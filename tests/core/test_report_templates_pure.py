@@ -1157,21 +1157,19 @@ class TestTemplateBasic:
         barriers = report["sections"].get("barriers", {})
         assert "error" in barriers
 
+    @pytest.mark.parametrize("status", ["non_viable", "no_candidates"])
     @patch(f"{_BASIC_MODULE}._get_raw_result")
     @patch(f"{_BASIC_MODULE}.now_utc_iso", return_value="2024-01-15T00:00:00Z")
     @patch(f"{_BASIC_MODULE}.summarize_barrier_grid")
     def test_basic_barriers_preserves_all_non_viable_decision(
-        self, mock_sum_bar, mock_now, mock_raw,
+        self, mock_sum_bar, mock_now, mock_raw, status,
     ):
         decision = {
-            "status": "non_viable",
-            "status_reason": "No candidate passed the viability filter.",
+            "status": status,
+            "status_reason": "No pair meets the limits min_prob_win=0.9.",
             "recommendation": "avoid",
-            "mathematically_viable": False,
-            "candidates_evaluated": 0,
+            "candidates_evaluated": 63,
             "candidates_viable": 0,
-            "candidates_returned": 0,
-            "execution_blockers": ["optimizer_non_viable"],
         }
         mock_raw.return_value = dict(decision)
         mock_sum_bar.side_effect = [dict(decision), dict(decision)]

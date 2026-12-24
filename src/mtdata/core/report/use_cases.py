@@ -484,7 +484,7 @@ def _barrier_section_all_non_viable(payload: Any) -> bool:
     if not directions:
         return False
     return all(
-        str(direction.get("status") or "").strip().lower() == "non_viable"
+        str(direction.get("status") or "").strip().lower() in ("non_viable", "no_candidates")
         or direction.get("mathematically_viable") is False
         for direction in directions
     )

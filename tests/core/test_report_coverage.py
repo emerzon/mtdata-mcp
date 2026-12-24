@@ -150,21 +150,15 @@ def test_sections_status_keeps_real_data_with_nested_error_partial():
     assert status["summary"]["partial"] == 1
 
 
-def test_sections_status_marks_all_non_viable_barriers_partial():
+@pytest.mark.parametrize("short", ["non_viable", "no_candidates"])
+def test_sections_status_marks_all_non_viable_barriers_partial(short):
     from mtdata.core.report.use_cases import _build_sections_status
 
-    non_viable = {
-        "status": "non_viable",
-        "recommendation": "avoid",
-        "mathematically_viable": False,
-        "candidates_evaluated": 0,
-        "candidates_viable": 0,
-        "candidates_returned": 0,
-        "execution_blockers": ["optimizer_non_viable"],
-    }
+    def direction(status):
+        return {"status": status, "recommendation": "avoid", "candidates_evaluated": 63, "candidates_viable": 0}
 
     status = _build_sections_status(
-        {"barriers": {"long": dict(non_viable), "short": dict(non_viable)}}
+        {"barriers": {"long": direction("non_viable"), "short": direction(short)}}
     )
 
     assert status["sections"]["barriers"] == "partial"
