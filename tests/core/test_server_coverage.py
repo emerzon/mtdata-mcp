@@ -875,7 +875,7 @@ class TestRecordingToolDecorator:
         finally:
             tools._ORIG_TOOL_DECORATOR = original
 
-    def test_wrapped_function_uses_compact_default_text_view(self):
+    def test_text_answer_names_every_field_as_the_tool_does(self):
         import mtdata.core._mcp_tools as tools
 
         original = tools._ORIG_TOOL_DECORATOR
@@ -887,31 +887,21 @@ class TestRecordingToolDecorator:
                 return {
                     "success": True,
                     "retcode_name": "TRADE_RETCODE_DONE",
+                    "order_status": "working",
                     "order": 4384151941,
                     "requested_price": 0.8634,
                     "comment_sanitization": {"requested": "x", "applied": "x"},
-                    "fill_mode_attempts": [
-                        {
-                            "type_filling": 1,
-                            "retcode_name": "TRADE_RETCODE_DONE",
-                        }
-                    ],
-                    "warnings": [
-                        "Comment sanitized for broker compatibility: 'x'",
-                        "Broker rejected the comment field; pending order was retried with a minimal MT5-safe comment.",
-                    ],
+                    "warnings": ["Comment sanitized for broker compatibility: 'x'"],
                 }
 
             dec(trade_place)
-            wrapped = tools._TOOL_REGISTRY["trade_place"]
-            result = wrapped()
+            result = tools._TOOL_REGISTRY["trade_place"]().splitlines()
 
-            assert "retcode_name: TRADE_RETCODE_DONE" in result
+            assert "order_status: working" in result
             assert "order: 4384151941" in result
-            assert "price: 0.8634" in result
-            assert "comment_sanitization" not in result
-            assert "fill_mode_attempts" not in result
-            assert "warnings" not in result
+            assert "requested_price: 0.8634" in result
+            assert "comment_sanitization:" in result
+            assert any("Comment sanitized for broker compatibility" in line for line in result)
         finally:
             tools._ORIG_TOOL_DECORATOR = original
 

@@ -16,7 +16,6 @@ from typing import (
     List,
     Optional,
     Union,
-    cast,
     get_args,
     get_origin,
 )
@@ -1998,9 +1997,6 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
 
     def _wrap(func):  # noqa: C901
         from ..utils.minimal_output import format_result_minimal as _fmt_min
-        from ..utils.minimal_output import (
-            to_methods_availability_toon as _fmt_methods,
-        )
 
         def _invoke_wrapped(*a, **kw):
             raw_output = kw.pop("__cli_raw", False)
@@ -2097,55 +2093,13 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             if contract_state.json:
                 return public_out
 
-            try:
-                if (
-                    fname in ("forecast_list_methods", "denoise_list_methods")
-                    and isinstance(public_out, dict)
-                    and not contract_state.verbose
-                    and not _normalize_output_fields(output_fields)
-                ):
-                    methods_list = public_out.get("methods") or []
-                    if _fmt_methods and isinstance(methods_list, list):
-                        s = _fmt_methods(cast(List[Dict[str, Any]], methods_list))
-                        if not s:
-                            return _fmt_min(
-                                public_out,
-                                verbose=False,
-                                precision=precision,
-                                tool_name="",
-                                preserve_payload_shape=True,
-                            )
-                        if s:
-                            # The table renders rows only. Keep the already-shaped
-                            # catalog context so clients can discover later pages
-                            # and distinguish filtered or unavailable methods.
-                            catalog_context = {
-                                key: value
-                                for key, value in public_out.items()
-                                if key != "methods"
-                            }
-                            if catalog_context:
-                                context_text = _fmt_min(
-                                    catalog_context,
-                                    verbose=False,
-                                    precision=precision,
-                                    tool_name="",
-                                    preserve_payload_shape=True,
-                                )
-                                if context_text:
-                                    s = f"{s}\n{context_text}"
-                            return s
-                return _fmt_min(
-                    public_out,
-                    verbose=contract_state.verbose,
-                    precision=precision,
-                    tool_name=fname,
-                    preserve_payload_shape=bool(
-                        _normalize_output_fields(output_fields)
-                    ),
-                )
-            except Exception:
-                return str(out) if out is not None else ""
+            return _fmt_min(
+                public_out,
+                verbose=contract_state.verbose,
+                precision=precision,
+                tool_name=fname,
+                preserve_payload_shape=True,
+            )
 
         @_wraps(func)
         def _wrapped(*a, **kw):
