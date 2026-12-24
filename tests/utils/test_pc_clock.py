@@ -101,6 +101,23 @@ def test_the_clock_is_checked_again_after_a_minute_and_after_every_correction(mo
     assert broker_now_epoch() == pytest.approx(terminal.now, abs=0.5)
 
 
+@pytest.mark.parametrize("quotes_until", [None, "2026-12-08 14:00:05"])
+@pytest.mark.parametrize("seconds_per_minute", [8, 2])
+def test_no_warning_remains_after_windows_has_corrected_the_clock(monkeypatch, quotes_until, seconds_per_minute):
+    """Small errors are corrected at once or little by little. Both are seen without another quote."""
+    terminal = Terminal(TUESDAY, pc_error=-8).add("EURUSD", last_quote=quotes_until)
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    broker_now_epoch()
+    assert "8 s slow" in pc_clock_warning()
+
+    while terminal.pc_error < 0:
+        terminal.pc_error += seconds_per_minute
+        terminal.wait(61)
+        assert broker_now_epoch() == pytest.approx(terminal.now, abs=0.5)
+
+    assert pc_clock_warning() is None
+
+
 def test_a_fixed_offset_that_summer_time_makes_wrong_is_noticed_while_running(monkeypatch):
     terminal = _terminal(monkeypatch, "2026-03-06 14:00", offset_minutes=120)
     adapter = mt5.MT5Adapter()

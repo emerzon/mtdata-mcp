@@ -709,6 +709,10 @@ def _terminal_mode(module: Any, symbol: str = "", *, strict: bool = True) -> str
         or time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS
         or abs(pc_minus_monotonic - clock.pc_minus_monotonic) > 1.0  # somebody has set the PC clock
     ):
+        if clock is not None and pc_clock_error():
+            # Whoever set the PC clock since then has changed its error by as much.
+            set_pc_clock_error(pc_clock_error() - (pc_minus_monotonic - clock.pc_minus_monotonic))
+            clock = _terminal_clock = replace(clock, pc_minus_monotonic=pc_minus_monotonic)  # for other threads
         clock = replace(
             _look_at_quotes(module, symbol, clock),
             checked_at=time.monotonic(),
