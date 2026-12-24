@@ -13,7 +13,12 @@ from typing import (
 
 from ..utils.coercion import coerce_optional_bool
 from .error_envelope import build_error_payload
-from .symbols import CRYPTO_QUOTE_CODES, CRYPTO_SYMBOL_HINTS, is_probably_forex_symbol
+from .symbols import (
+    CRYPTO_QUOTE_CODES,
+    CRYPTO_SYMBOL_HINTS,
+    is_probably_crypto_symbol,
+    is_probably_forex_symbol,
+)
 from .symbols import FOREX_CURRENCY_CODES as _FOREX_CURRENCY_CODES
 
 
@@ -323,68 +328,47 @@ def _symbol_forex_pair(symbol: Any) -> Optional[str]:
         return pair
     return None
 
-def _symbol_crypto_match(symbol: Any, text: str) -> bool:
-    tokens = set(re.findall(r"[a-z0-9]+", text.casefold()))
-    if tokens.intersection(base.casefold() for base in CRYPTO_SYMBOL_HINTS):
-        return True
-    if tokens.intersection({"crypto", "cryptos", "cryptocurrency", "cryptocurrencies"}):
-        return True
+# What words in the broker's group and description say about an instrument. The first line that fits counts, because
+# groups are called "Stock Indices", "Stocks\\Energy" or "Forex\\Metals".
+_CATEGORY_WORDS = {
+    "etfs": {"etf", "etfs", "etn", "etns"},
+    "indices": {"index", "indices", "indexes"},
+    "stocks": {
+        "stock", "stocks", "share", "shares", "equity", "equities", "adr",
+        "inc", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
+    },
+    "bonds": {"bond", "bonds", "treasury", "treasuries", "bund", "gilt"},
+    "crypto": {"crypto", "cryptos", "cryptocurrency", "cryptocurrencies", "bitcoin", "ethereum"},
+    "commodities": {
+        "commodity", "commodities", "metal", "metals", "energy", "energies", "oil", "crude", "brent", "wti", "gas",
+        "gold", "silver", "copper", "platinum", "palladium",
+    },
+    "forex": {"forex", "fx"},
+}  # fmt: skip
+_STOCK_EXCHANGES = {"nyse", "nasdaq", "amex", "arca", "bats", "lse", "xetra", "euronext"}
+_INDEX_NAMES = {"nasdaq", "dow", "dax", "ftse", "nikkei", "stoxx"}
 
-    letters = _symbol_name_letters(symbol)
-    quote_tokens = set(_FOREX_CURRENCY_CODES).union({"USDT", "USDC"})
-    for base in CRYPTO_SYMBOL_HINTS:
-        base_text = str(base or "").upper()
-        if not base_text or not letters.startswith(base_text):
-            continue
-        suffix = letters[len(base_text):]
-        if suffix in quote_tokens:
-            return True
-    return False
+
+def _category_of_words(words: set[str]) -> Optional[str]:
+    return next((category for category, known in _CATEGORY_WORDS.items() if words & known), None)
+
 
 def _symbol_category(symbol: Any) -> str:
+    """Tell the kind of an instrument from the broker's group, else from its name, else from its description."""
     name = str(getattr(symbol, "name", "") or "")
-    path = str(_extract_group_path(symbol) or "")
-    description = str(getattr(symbol, "description", "") or "")
-    text = f"{name} {path} {description}".casefold()
-    pair_prefix = _symbol_forex_pair(symbol)
-
-    if pair_prefix or "forex" in path.casefold():
-        return "forex"
-    if any(token in text for token in ("bond", "treasury", "bund", "gilt")):
-        return "bonds"
-    if "etf" in text:
+    texts = _extract_group_path(symbol), f"{name} {getattr(symbol, 'description', '') or ''}"
+    group, about = (set(re.findall(r"[a-z0-9]+", text.casefold())) for text in texts)
+    category = _category_of_words(group) or ("stocks" if group & _STOCK_EXCHANGES else None)
+    if category == "stocks" and about & _CATEGORY_WORDS["etfs"]:
         return "etfs"
-    if any(token in text for token in ("stock", "stocks", "share", "shares", "equity")):
-        return "stocks"
-    if _symbol_crypto_match(symbol, text):
+    if category is not None:
+        return category
+    if _symbol_forex_pair(symbol):
+        return "forex"
+    if is_probably_crypto_symbol(name):
         return "crypto"
-    if any(token in text for token in ("index", "indices", "nasdaq", "dow", "dax")):
-        return "indices"
-    if any(
-        token in text
-        for token in (
-            "commodity",
-            "commodities",
-            "metal",
-            "metals",
-            "energy",
-            "energies",
-            "gold",
-            "silver",
-            "oil",
-            "brent",
-            "copper",
-            "platinum",
-            "palladium",
-            "xau",
-            "xag",
-            "xpt",
-            "xpd",
-            "xcu",
-        )
-    ):
-        return "commodities"
-    return "other"
+    return _category_of_words(about) or ("indices" if about & _INDEX_NAMES else "other")
+
 
 def _symbol_group_matches(symbol: Any, group_filter: Optional[str]) -> bool:
     if not group_filter:
