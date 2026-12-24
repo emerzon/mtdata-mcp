@@ -9,7 +9,7 @@ from collections import Counter
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 from time import monotonic
 from typing import (
@@ -66,6 +66,12 @@ _DEFAULT_IMPACT_BUCKET_SIZE = 3
 _DEFAULT_UPCOMING_BUCKET_SIZE = 20
 _DEFAULT_RECENT_EVENTS_SIZE = 5
 _CANDIDATE_MULTIPLIER = 5
+_PUBLISHERS_ADD = re.compile(
+    r"^(?:UPDATE|WRAPUP) \d+-|^(?:EXCLUSIVE|BREAKING)\b[:-]?"
+    r"|\s[-|]\s(?:Reuters|Bloomberg|CNBC|WSJ|MarketWatch|AP|AFP|Yahoo Finance|Barron's|Dow Jones|FT|Investing\.com)$"
+)
+_SMALL_WORDS = frozenset("a an and as at by for from in is of on or the to with".split())
+_NEGATIONS = frozenset("no not never without deny denie fail unlikely cannot t".split())  # t is from won't and didn't
 # How old a headline without a date counts as.
 _UNDATED_HOURS = 24.0
 _YCNBC_GENERAL_CACHE_TTL_SECONDS = 180.0
@@ -473,93 +479,77 @@ def _apply_embedding_rerank(items: List[NewsItem], context: InstrumentContext) -
     return used
 
 
-def _dedupe_items(items: Iterable[NewsItem]) -> List[NewsItem]:
-    deduped: List[NewsItem] = []
-    event_indices: Dict[str, int] = {}
+def _story_words(title: str) -> frozenset[str]:
+    """Return the words of a headline without small ones, plural endings and what publishers add to it."""
+    text = _PUBLISHERS_ADD.sub("", title.replace("U.S.", "US").replace("U.K.", "UK")).casefold()
+    words = {word for word in re.findall(r"\w+(?:[.,]\d+)*", text) if word not in _SMALL_WORDS}
+    return frozenset(word[:-1] if len(word) > 3 and re.search(r"[^s]s$", word) else word for word in words)
 
-    def _title_fingerprint(item: NewsItem) -> str:
-        title = str(item.title or "").casefold().translate(
-            str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
-        )
-        title = re.sub(r"[\W_]+", " ", title).strip()
-        return title
 
-    def _same_story(left: NewsItem, right: NewsItem) -> bool:
-        if left.kind == "economic_event":
-            return False
-        if left.dedupe_key() == right.dedupe_key():
-            return True
-        title = _title_fingerprint(left)
-        if not title or title != _title_fingerprint(right):
-            return False
-        if left.published_at is None or right.published_at is None:
-            return left.publication_date == right.publication_date
-        return abs((left.published_at - right.published_at).total_seconds()) <= 15 * 60
+def _day_of(item: NewsItem) -> Optional[str]:
+    if item.published_at is None:
+        return item.publication_date
+    return item.published_at.astimezone(ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)).date().isoformat()
 
+
+def _is_same_story(short: NewsItem, words: frozenset[str], other: NewsItem, other_words: frozenset[str]) -> bool:
+    """Tell whether a headline only adds words to a shorter one of the same day.
+
+    A missed double costs a row, a wrong one hides news. So "Fed cuts rates" and "Fed raises rates" are two stories.
+    """
+    vague = len(words) < 4  # "Market update" can come every hour
+    if not words <= other_words or (other_words - words) & _NEGATIONS or vague and words != other_words:
+        return False
+    if short.published_at is None or other.published_at is None:
+        return _day_of(short) == _day_of(other)
+    return abs(short.published_at - other.published_at) <= timedelta(minutes=15 if vague else 24 * 60)
+
+
+def _merge_stories(items: List[NewsItem]) -> List[NewsItem]:
+    """List each story once, as the first report of it, and keep the other titles, addresses and publishers with it."""
+    stories: List[tuple[frozenset[str], List[NewsItem]]] = []
+    by_url: Dict[str, int] = {}
+    by_word: Dict[str, List[int]] = {}
+    # A shorter title comes first, so that it finds all the longer ones. Its longest word leads to it.
+    for words, item in sorted(((_story_words(item.title), item) for item in items), key=lambda pair: len(pair[0])):
+        found = by_url.get(item.url or "")
+        if found is None:
+            near = (number for word in words for number in by_word.get(word, ()))
+            found = next(
+                (n for n in near if _is_same_story(stories[n][1][0], stories[n][0], item, words)), len(stories)
+            )
+        if found == len(stories):
+            stories.append((words, []))
+            by_word.setdefault(max(words, key=len, default=""), []).append(found)
+        stories[found][1].append(item)
+        if item.url:
+            by_url.setdefault(item.url, found)
+    place = {id(item): number for number, item in enumerate(items)}
+    return sorted((_first_report(reports) for _words, reports in stories), key=lambda item: place[id(item)])
+
+
+def _first_report(reports: List[NewsItem]) -> NewsItem:
+    latest = datetime.max.replace(tzinfo=timezone.utc)
+    first = min(reports, key=lambda item: (-item.relevance_score, item.published_at or latest))
+    others = {
+        "merged_titles": {item.title for item in reports} - {first.title},
+        "alternate_urls": {item.url for item in reports if item.url} - {first.url},
+    }
+    first.metadata |= {key: sorted(values) for key, values in others.items() if values}
+    reporters = sorted({(item.provider, item.source) for item in reports})
+    if len(reporters) > 1:
+        first.metadata["also_reported_by"] = [{"provider": provider, "source": source} for provider, source in reporters]
+    return first
+
+
+def _rate_and_merge(items: List[NewsItem], context: Optional[InstrumentContext] = None) -> List[NewsItem]:
     for item in items:
-        if item.kind == "economic_event":
-            key = item.dedupe_key()
-            duplicate_index = event_indices.get(key)
-            if duplicate_index is None:
-                event_indices[key] = len(deduped)
-        else:
-            duplicate_index = next(
-                (index for index, existing in enumerate(deduped) if _same_story(existing, item)),
-                None,
-            )
-        if duplicate_index is None:
-            deduped.append(item)
-            continue
-        existing = deduped[duplicate_index]
-        alternate_urls = {
-            str(url)
-            for url in (
-                existing.url,
-                item.url,
-                *(existing.metadata.get("alternate_urls") or []),
-                *(item.metadata.get("alternate_urls") or []),
-            )
-            if str(url or "").strip()
-        }
-        preferred = item if (item.importance_score, item.relevance_score) > (
-            existing.importance_score,
-            existing.relevance_score,
-        ) else existing
-        if preferred.url:
-            alternate_urls.discard(preferred.url)
-        if alternate_urls:
-            preferred.metadata["alternate_urls"] = sorted(alternate_urls)
-        reporters = {
-            (str(candidate.provider or "").strip(), str(candidate.source or "").strip())
-            for candidate in (existing, item)
-            if str(candidate.provider or "").strip() or str(candidate.source or "").strip()
-        }
-        for candidate in (existing, item):
-            for report in candidate.metadata.get("also_reported_by") or []:
-                if isinstance(report, dict):
-                    reporters.add((_safe_text(report.get("provider")), _safe_text(report.get("source"))))
-        reporters.discard(("", ""))
-        if len(reporters) > 1:
-            preferred.metadata["also_reported_by"] = [
-                {"provider": provider, "source": source}
-                for provider, source in sorted(reporters)
-            ]
-        deduped[duplicate_index] = preferred
-    return deduped
-
-
-def _score_then_dedupe_items(
-    items: Iterable[NewsItem],
-    context: Optional[InstrumentContext] = None,
-) -> List[NewsItem]:
-    scored = list(items)
-    for item in scored:
         item.importance_score = headline_importance(item.title)
         if context is not None:
             item.relevance_score, reason = _score_relevance(item, context)
             if reason:
                 item.metadata["match_reason"] = reason
-    return _dedupe_items(scored)
+    return _merge_stories(items)
 
 
 def _provider_failure_is_retryable(error_code: Any, error: Any) -> bool:
@@ -1395,7 +1385,7 @@ class NewsAggregator:
             market_context_candidates = list(filter(candidate_filter, market_context_candidates))
         now = datetime.now(timezone.utc)
         # Each story goes into one bucket: news about the instrument, else shocks, else the rest.
-        headlines = _score_then_dedupe_items(
+        headlines = _rate_and_merge(
             [item for item in related_candidates if item.kind != "economic_event"] + general_candidates, context
         )
         headlines.sort(key=lambda item: _points(item, now), reverse=True)
@@ -1409,7 +1399,8 @@ class NewsAggregator:
         impact_news = shocks[:_DEFAULT_IMPACT_BUCKET_SIZE]
         general_news = [item for item in others if item not in impact_news][:general_bucket_size]
         events = [item for item in related_candidates if item.kind == "economic_event"] + calendar_candidates
-        upcoming_events, recent_events = _split_calendar_events(_dedupe_items(events), context)
+        events = list({item.dedupe_key(): item for item in events}.values())
+        upcoming_events, recent_events = _split_calendar_events(events, context)
 
         related_news = related[:bucket_size]
         market_context = market_context_candidates

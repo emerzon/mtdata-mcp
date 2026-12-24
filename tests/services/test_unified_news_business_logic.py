@@ -53,53 +53,6 @@ def _disable_embeddings(monkeypatch) -> None:
     monkeypatch.setattr(svc, "get_news_embedding_service", lambda: FakeEmbeddingService())
 
 
-def test_dedupe_collapses_alternate_urls_with_typographic_title_variants() -> None:
-    older = svc.NewsItem(
-        title="Treasury's bond-buyback plans lift stocks",
-        provider="finviz",
-        source="MarketWatch",
-        url="https://www.marketwatch.com/bulletins/redirect/example",
-        published_at=datetime(2026, 8, 19, 13, 30, tzinfo=timezone.utc),
-    )
-    newer = svc.NewsItem(
-        title="Treasury’s bond-buyback plans lift stocks",
-        provider="finviz",
-        source="MarketWatch",
-        url="https://www.marketwatch.com/livecoverage/example",
-        published_at=datetime(2026, 8, 19, 13, 35, tzinfo=timezone.utc),
-    )
-    newer.importance_score = 2.0
-
-    result = svc._dedupe_items([older, newer])
-
-    assert result == [newer]
-    assert newer.metadata["alternate_urls"] == [older.url]
-
-
-def test_dedupe_collapses_identical_titles_across_providers() -> None:
-    published = datetime(2026, 8, 19, 13, 30, tzinfo=timezone.utc)
-    finviz = svc.NewsItem(
-        title="Fed cuts rates by 25 bps",
-        provider="finviz",
-        source="Reuters",
-        url="https://example.test/finviz",
-        published_at=published,
-    )
-    cnbc = svc.NewsItem(
-        title="Fed cuts rates by 25 bps",
-        provider="ycnbc",
-        source="CNBC",
-        url="https://example.test/cnbc",
-        published_at=published,
-    )
-
-    result = svc._dedupe_items([finviz, cnbc])
-
-    assert len(result) == 1
-    assert result[0].metadata["alternate_urls"] == [cnbc.url]
-    assert len(result[0].metadata["also_reported_by"]) == 2
-
-
 def test_news_item_resolves_known_provider_relative_url() -> None:
     item = svc.NewsItem(
         title="Magnificent Seven earnings remain robust",
@@ -1672,25 +1625,3 @@ def test_fetch_unified_news_returns_failure_when_all_sources_error(monkeypatch) 
         "retryable": False,
         "endpoints": ["collection"],
     }
-
-
-def test_compact_news_diversifies_near_duplicate_event_headlines() -> None:
-    from mtdata.core.news import normalize_news_output
-
-    result = normalize_news_output(
-        {
-            "success": True,
-            "related_news": [
-                {"title": "Apple launches new AI Mac Mini", "source": "Wire A"},
-                {"title": "Apple unveils new Mac Mini with AI", "source": "Wire B"},
-                {"title": "Apple supplier warns about component costs", "source": "Wire C"},
-            ],
-        },
-        detail="compact",
-    )
-
-    assert [item["title"] for item in result["related_news"]] == [
-        "Apple launches new AI Mac Mini",
-        "Apple supplier warns about component costs",
-    ]
-    assert result["related_news"][0]["duplicate_coverage_count"] == 2
