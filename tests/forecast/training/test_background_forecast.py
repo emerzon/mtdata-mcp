@@ -44,8 +44,11 @@ def test_job_answers_like_the_request_would_have_without_waiting(tools, market, 
 
 
 def _public(tools, *, detail, detail_of_job):
-    """The same forecast as a direct answer and as that of a job. Its bars are few, and years old."""
-    settings = {"method": "made_up", "detail": detail, "lookback": 380}
+    """The same forecast as a direct answer and as that of a job. Its bars are few, and years old.
+
+    BTCUSD trades at all hours. TEST passes for a share, whose old bars are no fault while New York is closed.
+    """
+    settings = {"symbol": "BTCUSD", "method": "made_up", "detail": detail, "lookback": 380}
     direct = shape_public_tool_output(tools.generate(**settings), tool_name="forecast_generate", detail=detail)
     job = tools.wait(task_id=tools.generate(async_mode=True, **settings)["task_id"], detail=detail_of_job)
     return direct, shape_public_tool_output(job, tool_name="forecast_task_wait", detail=detail_of_job)["forecast_answer"]
