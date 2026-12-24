@@ -20,6 +20,11 @@ def get_levels_response(
     return shape_public_tool_output(answer, detail=detail, tool_name=tool_name)
 
 
+def count_rows(answer: Dict[str, Any]) -> int:
+    """The number of all open positions or waiting orders, also of those that are not on this page."""
+    return answer.get("total_count", len(answer["items"]))
+
+
 def _exposure_rows(items: List[Dict[str, Any]], price_field: str) -> List[Dict[str, Any]]:
     """Rows with the price at which a position was opened or an order waits, never with the current price."""
     rows: List[Dict[str, Any]] = []
@@ -53,6 +58,6 @@ def get_exposure_response(
         # Beyond the limit, the tools keep the newest rows.
         result = require_success(call_tool_sync_structured(tool, request=request), operation="get_exposure")
         answer[name] = _exposure_rows(result["items"], price_field)
-        if result.get("truncated"):
-            answer[f"{name}_total"] = result["total_count"]
+        if count_rows(result) > len(result["items"]):
+            answer[f"{name}_total"] = count_rows(result)
     return answer
