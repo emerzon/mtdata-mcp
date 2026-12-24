@@ -63,6 +63,13 @@ def test_freshness_observation_skips_not_applicable_marks() -> None:
     assert observation is None
 
 
+def test_an_open_market_is_no_reason_to_doubt_the_age_of_the_data() -> None:
+    open_market = {"market_status": "probably_open", "market_status_reason": None}
+
+    assert FreshnessObservation.from_payload(open_market) is None
+    assert FreshnessObservation.from_payload({"market_status": "closed"}).to_warning().code == "market_closed"
+
+
 def test_freshness_observation_live_unusable_is_execution_not_ready() -> None:
     observation = FreshnessObservation.from_payload(
         {

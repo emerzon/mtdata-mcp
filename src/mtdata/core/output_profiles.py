@@ -2554,6 +2554,8 @@ def _compact_market_mapping(
             "probably_open",
         }:
             continue
+        if key == "market_status_reason" and not value:
+            continue
         if key == "quote_usable_for_live_trading" and (
             value == payload.get("usable_for_live_trading")
         ):

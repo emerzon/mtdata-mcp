@@ -67,14 +67,14 @@ LEGACY_TIME_FIELDS = frozenset(
     }
 )
 
+# Whether the market is open says nothing about the age of the data, unless it is closed.
+_MARKET_STATUS_FIELDS = frozenset({"market_status", "market_status_reason", "market_status_source"})
+
 # What TimeContext and FreshnessObservation hold in the full answer. It keeps all other fields at its root.
 FIELDS_IN_META = (LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS) - {
     "freshness_applicability",
     "latest_quote_age_seconds",
     "latest_quote_stale",
-    "market_status",
-    "market_status_reason",
-    "market_status_source",
     "stale_warning",
     "timestamp_ahead_of_wall_clock",
     "timestamp_in_future",
@@ -82,6 +82,7 @@ FIELDS_IN_META = (LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS) - {
     "timestamp_skew_tolerance_seconds",
     "timestamp_timezone",
     "timestamp_warning",
+    *_MARKET_STATUS_FIELDS,
 }
 
 
@@ -263,7 +264,8 @@ class FreshnessObservation:
     ) -> Optional[FreshnessObservation]:
         if payload.get("mark_freshness_status") == "not_applicable":
             return None
-        if not any(key in payload for key in LEGACY_FRESHNESS_FIELDS):
+        found = LEGACY_FRESHNESS_FIELDS & payload.keys()
+        if not found or (found <= _MARKET_STATUS_FIELDS and payload.get("market_status") != "closed"):
             return None
 
         reason = _clean_text(payload.get("freshness_reason"))
