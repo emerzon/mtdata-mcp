@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -183,5 +184,6 @@ def test_programs_name_a_wrong_setting_in_one_line(monkeypatch, capsys, name, va
 
     with pytest.raises(SystemExit, match=f"Server cannot start. {problem}"):
         server.main_stdio()
-    assert cli.main(arguments) == 2
-    assert capsys.readouterr().err.startswith(f"mtdata-cli: {problem}")
+    assert cli.main([*arguments, "--json"]) == 2
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["error"].startswith(problem) and answer["error_code"] == "invalid_configuration"

@@ -1,5 +1,4 @@
 import argparse
-import inspect
 import json
 import logging
 import types
@@ -449,139 +448,15 @@ def apply_schema_overrides(
     return schema
 
 
-def extract_function_from_tool_obj(tool_obj: Any) -> Any:
-    """Best-effort extraction of the underlying function from an MCP tool object."""
-    for attr in ("func", "function", "callable", "handler", "wrapped", "_func"):
-        if hasattr(tool_obj, attr) and callable(getattr(tool_obj, attr)):
-            return getattr(tool_obj, attr)
-    if callable(tool_obj):
-        return tool_obj
-    return None
-
-
-def extract_metadata_from_tool_obj(tool_obj: Any) -> Dict[str, Any]:
-    """Extract tool descriptions and per-parameter docs from registry objects."""
-    meta: Dict[str, Any] = {"description": None, "param_docs": {}, "schema": None}
-
-    for attr in ("description", "doc", "docs"):
-        val = getattr(tool_obj, attr, None)
-        if isinstance(val, str) and val.strip():
-            meta["description"] = val.strip()
-            break
-
-    schema = None
-    for attr in ("schema", "input_schema", "parameters", "spec"):
-        val = getattr(tool_obj, attr, None)
-        if isinstance(val, dict) and val:
-            schema = val
-            break
-
-    if schema:
-        meta["schema"] = schema
-        if not meta["description"] and isinstance(schema.get("description"), str):
-            meta["description"] = schema.get("description")
-        params_obj = schema.get("parameters") if isinstance(schema.get("parameters"), dict) else schema
-        props = params_obj.get("properties") if isinstance(params_obj, dict) else None
-        if isinstance(props, dict):
-            for pname, pdef in props.items():
-                desc = pdef.get("description") if isinstance(pdef, dict) else None
-                if isinstance(desc, str) and desc.strip():
-                    meta["param_docs"][pname] = desc.strip()
-
-    return meta
-
-
-def discover_tools(
-    *,
-    bootstrap_tools: Callable[[], Tuple[Any, ...]],
-    get_registered_tools: Callable[[], Any],
-    mcp: Any,
-    get_mcp_registry: Callable[[Any], Any],
-    debug: Callable[[str], None],
-    extract_function_from_tool_obj: Callable[[Any], Any],
-    extract_metadata_from_tool_obj: Callable[[Any], Dict[str, Any]],
-    errors: Optional[list[str]] = None,
-) -> Dict[str, ToolInfo]:
-    """Discover CLI-visible tools from the bootstrap and MCP registries."""
-    tools: Dict[str, ToolInfo] = {}
-
-    def _module_is_visible(module_name: Any, allowed_modules: set[str], allowed_prefixes: tuple[str, ...]) -> bool:
-        if not isinstance(module_name, str):
-            return False
-        if module_name in allowed_modules:
-            return True
-        return any(module_name.startswith(prefix) for prefix in allowed_prefixes)
-
-    registry = None
-    bootstrapped_modules: Tuple[Any, ...] = ()
-    try:
-        bootstrapped_modules = tuple(bootstrap_tools())
-    except Exception as exc:
-        message = f"bootstrap_tools failed: {exc}"
-        debug(message)
-        if errors is not None:
-            errors.append(message)
-    try:
-        reg = get_registered_tools()
-        if reg and hasattr(reg, "items"):
-            registry = reg
-    except Exception as exc:
-        message = f"get_registered_tools failed: {exc}"
-        debug(message)
-        if errors is not None:
-            errors.append(message)
-    if mcp is not None:
-        try:
-            registry = get_mcp_registry(mcp) or registry
-        except Exception as exc:
-            message = f"get_mcp_registry failed: {exc}"
-            debug(message)
-            if errors is not None:
-                errors.append(message)
-
-    module_names = {
-        str(getattr(module, "__name__", "")).strip()
-        for module in bootstrapped_modules
-        if getattr(module, "__name__", None)
+def published_texts(func: Any) -> Dict[str, Any]:
+    """The description, the input schema and the texts of the parameters that clients get to see."""
+    schema = getattr(func, "schema", None) or {}
+    properties = (schema.get("parameters") or schema).get("properties") or {}
+    return {
+        "description": getattr(func, "description", None),
+        "schema": schema,
+        "param_docs": {name: spec["description"] for name, spec in properties.items() if spec.get("description")},
     }
-    module_prefixes = tuple(
-        f"{module_name.rsplit('.', 1)[0]}."
-        for module_name in module_names
-        if "." in module_name
-    )
-    if registry and hasattr(registry, "items"):
-        for name, obj in registry.items():
-            if not str(name or "").strip():
-                continue
-            func = extract_function_from_tool_obj(obj)
-            mod = getattr(func, "__module__", None) if func else None
-            if func and (not module_names or _module_is_visible(mod, module_names, module_prefixes)):
-                meta = extract_metadata_from_tool_obj(obj)
-                tools[name] = {"func": func, "meta": meta}
-
-    if tools:
-        return tools
-
-    for module in bootstrapped_modules:
-        module_name = getattr(module, "__name__", None)
-        if not isinstance(module_name, str):
-            continue
-        for name in dir(module):
-            if name.startswith("_"):
-                continue
-            obj = getattr(module, name)
-            if callable(obj) and getattr(obj, "__module__", None) == module_name:
-                try:
-                    inspect.signature(obj)
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(obj, type):
-                    continue
-                if name.endswith(("_wrapper",)):
-                    continue
-                tools[name] = {"func": obj, "meta": {"description": None, "param_docs": {}}}
-
-    return tools
 
 
 def resolve_param_kwargs(  # noqa: C901

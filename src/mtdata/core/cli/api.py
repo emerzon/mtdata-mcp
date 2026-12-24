@@ -9,6 +9,7 @@ import logging
 import shlex
 import sys
 import textwrap
+import traceback
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from itertools import takewhile
@@ -36,12 +37,10 @@ from ...shared.feature_flags import (
 from ...shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
 from ...utils.coercion import parse_bool_like
 from ...utils.security import redact_url_credentials
-from .._mcp_instance import mcp
-from .._mcp_tools import get_tool_registry as get_registered_tools
-from .._mcp_tools import shape_public_tool_output
+from .._mcp_tools import get_tool_functions, shape_public_tool_output
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
-from . import quick_answer, report_unknown_command
+from . import quick_answer, report
 from .catalog import (
     HELP_WORDS,
     SESSION_TIMEFRAME_COMMANDS,
@@ -154,7 +153,6 @@ def _invoke_cli_tool_function(
 
 from ...shared.constants import TIMEFRAME_MAP
 from ...shared.schema import PARAM_HINTS as _PARAM_HINTS
-from .._mcp_tools import get_mcp_registry
 from ..unified_params import add_global_args_to_parser
 
 # Types for discovered metadata
@@ -292,19 +290,6 @@ def _result_exit_status(result: Any) -> int:
 def _render_cli_result_status(result: Any, *, args: Any, cmd_name: str) -> int:
     rendered_result = _render_cli_result(result, args=args, cmd_name=cmd_name)
     return _result_exit_status(rendered_result)
-
-
-def _parse_error_output_format() -> str:
-    if "--json" in sys.argv[1:]:
-        return CLI_FORMAT_JSON
-    try:
-        return resolve_cli_output_format_env()
-    except ValueError:
-        return CLI_FORMAT_JSON
-
-
-def _json_parse_errors_requested() -> bool:
-    return _parse_error_output_format() == CLI_FORMAT_JSON
 
 
 _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
@@ -541,7 +526,7 @@ class _CLIArgumentParser(argparse.ArgumentParser):
                 "enable_env": MARKET_DEPTH_FETCH_ENV,
                 "broker_prerequisite": "Level 2/DOM market data",
             }
-        cli_io.write_cli_text(_format_result_for_cli(payload, fmt=_parse_error_output_format()))
+        report(payload, sys.argv[1:])
         self.exit(2)
 
 
@@ -552,28 +537,14 @@ def _resolve_cli_output_contract_or_error(parser: argparse.ArgumentParser, args:
         parser.error(str(exc))
 
 
-_DISCOVERY_ERRORS: List[str] = []
-
-
-def discover_tools(module_names: Optional[Tuple[str, ...]] = None):
-    """Discover MCP tools from the shared bootstrap registry.
-
-    Priority:
-    1) Use the shared tool registry after bootstrap
-    2) Use the MCP registry if available
-    3) Fallback to scanning bootstrapped tool modules
-    """
-    _DISCOVERY_ERRORS.clear()
-    return cli_discovery.discover_tools(
-        bootstrap_tools=lambda: bootstrap_tools(module_names),
-        get_registered_tools=get_registered_tools,
-        mcp=mcp,
-        get_mcp_registry=get_mcp_registry,
-        debug=_debug,
-        extract_function_from_tool_obj=cli_discovery.extract_function_from_tool_obj,
-        extract_metadata_from_tool_obj=cli_discovery.extract_metadata_from_tool_obj,
-        errors=_DISCOVERY_ERRORS,
-    )
+def discover_tools(module_names: Optional[Tuple[str, ...]] = None) -> Dict[str, ToolInfo]:
+    """Load these tool modules, or all. Return the tools with what is published of each."""
+    bootstrap_tools(module_names)
+    return {
+        name: {"func": func, "meta": cli_discovery.published_texts(func)}
+        for name, func in get_tool_functions().items()
+        if func.__module__.startswith("mtdata.")
+    }
 
 
 def _create_command_handler(func_info: Dict[str, Any], *, cmd_name: str):
@@ -1140,14 +1111,22 @@ def main() -> int:
         raise
 
 
-def settings_status() -> Optional[int]:
-    """Read the settings. Return the exit status if one of them is wrong."""
-    try:
-        load_environment()
-    except ValueError as exc:
-        print(f"{CLI_PROGRAM}: {exc}", file=sys.stderr)
-        return 2
-    return None
+def _report_unavailable(command: str, problem: Exception) -> int:
+    """Say that the tools of a command could not be loaded, which is no mistake in the command."""
+    if _debug_enabled():
+        traceback.print_exc()
+    report(
+        build_error_payload(
+            f"{command} could not be loaded. {type(problem).__name__}: {problem}",
+            code="tool_unavailable",
+            operation=command,
+            remediation=(
+                "Install or repair the library that the error names. MTDATA_CLI_DEBUG=1 shows the whole traceback."
+            ),
+        ),
+        sys.argv[1:],
+    )
+    return 1
 
 
 _TIMEFRAMES = tuple(TIMEFRAME_MAP)
@@ -1220,15 +1199,31 @@ def _main() -> int:
     """Run one command line. Only the tools and the parser of its command are loaded."""
     argv = sys.argv[1:]
     program = display_program_name(sys.argv[0])
-    if (status := settings_status()) is not None:
-        return status
+    try:
+        load_environment()
+    except ValueError as exc:
+        report(
+            build_error_payload(
+                exc,
+                code="invalid_configuration",
+                operation="cli",
+                remediation="Correct the setting, in the environment or in the .env file, and run the command again.",
+                documentation="docs/ENV_VARS.md",
+            ),
+            argv,
+        )
+        return 2
     if (status := quick_answer(argv, program)) is not None:
         return status
 
     options, words = split_global_options(argv)
     if words[0] in HELP_WORDS:
         query = " ".join(takewhile(lambda word: not word.startswith("-"), split_global_options(words[1:])[1]))
-        _print_extended_help(discover_tools(cli_tool_module_names(query)), query)
+        try:
+            functions = discover_tools(cli_tool_module_names(query))
+        except Exception as exc:
+            return _report_unavailable("help", exc)
+        _print_extended_help(functions, query)
         return 0
     parser = _global_parser(program)
     if words[0].startswith("-"):
@@ -1243,15 +1238,13 @@ def _main() -> int:
             timeframe=getattr(args, "_global_timeframe", None),
         )
 
-    tool = discover_tools(cli_tool_module_names(command)).get(command)
-    if tool is None and command not in known_command_names():
-        return report_unknown_command(words[0], argv, program)
+    try:
+        tool = discover_tools(cli_tool_module_names(command)).get(command)
+    except Exception as exc:
+        return _report_unavailable(command, exc)
     if tool is None:
-        print("No tools discovered from server module.", file=sys.stderr)
-        if _DISCOVERY_ERRORS:
-            print(f"Discovery error: {_DISCOVERY_ERRORS[0]}", file=sys.stderr)
-            print("Set MTDATA_CLI_DEBUG=1 and rerun for full diagnostics.", file=sys.stderr)
-        return 1
+        report(unknown_command_error(words[0], program), argv)
+        return 2
     parser, func_info = _command_parser(program, command, tool)
     if {"--help", "-h"} & set(words[1:]):
         parser.print_help()
@@ -1265,26 +1258,18 @@ def _main() -> int:
         return _create_command_handler(func_info, cmd_name=command)(args)
     except Exception as e:
         if _debug_enabled():
-            import traceback
-
             traceback.print_exc()
-        if _json_parse_errors_requested():
-            cli_io.write_cli_text(
-                dumps_json(
-                    build_error_payload(
-                        f"Unexpected {type(e).__name__}: {e}",
-                        code="unexpected_error",
-                        operation=command,
-                        remediation=(
-                            "Retry with MTDATA_CLI_DEBUG=1 for a traceback; if the "
-                            "problem persists, report the request ID."
-                        ),
-                    ),
-                    indent=2,
-                )
-            )
-        else:
-            print(f"Error: {e}", file=sys.stderr)
+        report(
+            build_error_payload(
+                f"Unexpected {type(e).__name__}: {e}",
+                code="unexpected_error",
+                operation=command,
+                remediation=(
+                    "Retry with MTDATA_CLI_DEBUG=1 for a traceback; if the problem persists, report the request ID."
+                ),
+            ),
+            argv,
+        )
         return 1
 
 

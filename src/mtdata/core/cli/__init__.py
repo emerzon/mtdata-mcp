@@ -3,12 +3,11 @@
 import sys
 from contextlib import redirect_stdout
 from io import StringIO
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from mtdata.shared.error_envelope import build_error_payload
 
 from ...shared.version import package_version as cli_version
-from ...utils.minimal_output import format_result_minimal
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
 from .catalog import (
@@ -26,8 +25,10 @@ from .catalog_cache import (
     load_catalog_output,
     store_catalog_output,
 )
+from .formatting import _format_result_for_cli
 from .output_format import (
     CLI_FORMAT_JSON,
+    CLI_FORMAT_TOON,
     resolve_cli_output_format_env,
 )
 
@@ -80,13 +81,16 @@ def quick_answer(argv: Sequence[str], program: str) -> Optional[int]:
 
 
 def json_requested(argv: Sequence[str]) -> bool:
-    return "--json" in argv or resolve_cli_output_format_env() == CLI_FORMAT_JSON
+    try:
+        return "--json" in argv or resolve_cli_output_format_env() == CLI_FORMAT_JSON
+    except ValueError:  # The setting names another format, and the answer says so.
+        return True
 
 
-def report_unknown_command(name: str, argv: Sequence[str], program: str) -> int:
-    error = unknown_command_error(name, program)
-    cli_io.write_cli_text(dumps_json(error, indent=2) if json_requested(argv) else format_result_minimal(error))
-    return 2
+def report(error: dict[str, Any], argv: Sequence[str]) -> None:
+    """Write an error of the program itself as a tool would answer it."""
+    fmt = CLI_FORMAT_JSON if json_requested(argv) else CLI_FORMAT_TOON
+    cli_io.write_cli_text(_format_result_for_cli(error, fmt=fmt))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -114,7 +118,8 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     name = split_global_options(words)[1][0]
     command = name.replace("-", "_")
     if not name.startswith("-") and command not in {*known_command_names(), "shell", *HELP_WORDS}:
-        return report_unknown_command(name, words, program)
+        report(unknown_command_error(name, program), words)
+        return 2
     entry = None
     if is_cacheable_catalog_invocation(command, words):
         # Settings of the .env file are read later. The next process looks here before it has them, too.

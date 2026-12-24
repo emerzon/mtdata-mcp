@@ -249,8 +249,8 @@ metadata envelope. TOON may also apply numeric display precision.
 | Code | Meaning |
 |------|---------|
 | `0` | Command completed without a tool error |
-| `1` | Tool/provider failure, unresolved output projection, blocked trading preview, invalid tool payload, interrupted command, internal CLI error, or no command selected |
-| `2` | Command-line usage or request-validation error, including a missing required symbol, malformed date or mapping, invalid preset, or unsupported one-shot invocation |
+| `1` | Tool/provider failure, a library that cannot be loaded (`tool_unavailable`), unresolved output projection, blocked trading preview, invalid tool payload, interrupted command, internal CLI error, or no command selected |
+| `2` | Command-line usage or request-validation error, including a missing required symbol, malformed date or mapping, invalid preset, or unsupported one-shot invocation; or a setting that cannot be read (`invalid_configuration`) |
 
 Calling `mtdata-cli` without a command intentionally remains exit `1`. Scripts
 should parse the JSON `error_code` field when they need to

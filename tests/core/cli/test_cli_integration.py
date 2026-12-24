@@ -251,31 +251,6 @@ class TestMain:
         mock_discover.assert_not_called()
         assert capsys.readouterr().out.strip() == "mtdata-cli 9.8.7"
 
-    @patch("mtdata.core.cli.api.discover_tools", return_value={})
-    @patch("sys.argv", ["cli.py", "market_ticker", "EURUSD"])
-    def test_no_tools(self, mock_discover, capsys):
-        result = main()
-        assert result == 1
-        assert "No tools discovered" in capsys.readouterr().err
-
-    @patch("sys.argv", ["cli.py", "market_ticker", "EURUSD"])
-    def test_no_tools_reports_discovery_cause(self, capsys):
-        from mtdata.core.cli import api as cli_api
-
-        def fail_discovery(*_modules):
-            cli_api._DISCOVERY_ERRORS.append(
-                "bootstrap_tools failed: missing optional package"
-            )
-            return {}
-
-        with patch("mtdata.core.cli.api.discover_tools", side_effect=fail_discovery):
-            result = main()
-
-        error_output = capsys.readouterr().err
-        assert result == 1
-        assert "Discovery error: bootstrap_tools failed: missing optional package" in error_output
-        assert "MTDATA_CLI_DEBUG=1" in error_output
-
     @patch("mtdata.core.cli.api.sys")
     @patch("mtdata.core.cli.api.discover_tools")
     def test_help_query_mode(self, mock_discover, mock_sys, capsys):
@@ -1697,7 +1672,7 @@ class TestMain:
         with patch("sys.argv", ["cli.py", "bad_tool", "X"]):
             result = main()
         assert result == 1
-        assert "Error" in capsys.readouterr().err
+        assert "Unexpected RuntimeError: fail!" in capsys.readouterr().out
 
     @patch("mtdata.core.cli.api.discover_tools")
     def test_command_exception_is_structured_in_json_mode(self, mock_discover, capsys):

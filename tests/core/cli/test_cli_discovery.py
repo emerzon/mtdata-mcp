@@ -45,9 +45,6 @@ def _isolate_env(monkeypatch):
 # We import lazily inside tests where heavy server machinery is needed,
 # but the pure-logic helpers can be imported directly.
 from mtdata.core.cli import api as cli_api
-from mtdata.core.cli.api import (
-    discover_tools,
-)
 from mtdata.core.cli.parsing.discovery import (
     _is_literal_origin,
     _is_union_origin,
@@ -56,12 +53,6 @@ from mtdata.core.cli.parsing.discovery import (
 )
 from mtdata.core.cli.parsing.discovery import (
     apply_schema_overrides as _apply_schema_overrides,
-)
-from mtdata.core.cli.parsing.discovery import (
-    extract_function_from_tool_obj as _extract_function_from_tool_obj,
-)
-from mtdata.core.cli.parsing.discovery import (
-    extract_metadata_from_tool_obj as _extract_metadata_from_tool_obj,
 )
 from mtdata.core.cli.runtime.commands import (
     create_command_function as _create_command_function,
@@ -230,80 +221,6 @@ class TestApplySchemaOverrides:
         }
         _apply_schema_overrides(tool, func_info)
         assert func_info["params"][0]["default"] == "abc"
-
-
-# ========================================================================
-# _extract_function_from_tool_obj
-# ========================================================================
-
-
-class TestExtractFunctionFromToolObj:
-    def test_func_attr(self):
-        obj = MagicMock()
-        fn = lambda: None
-        obj.func = fn
-        assert _extract_function_from_tool_obj(obj) is fn
-
-    def test_callable_object(self):
-        fn = lambda: None
-        assert _extract_function_from_tool_obj(fn) is fn
-
-    def test_non_callable(self):
-        assert _extract_function_from_tool_obj("not callable") is None
-
-    def test_handler_attr(self):
-        class ToolObj:
-            def handler(self):
-                pass
-
-        obj = ToolObj()
-        assert _extract_function_from_tool_obj(obj) is not None
-
-
-# ========================================================================
-# _extract_metadata_from_tool_obj
-# ========================================================================
-
-
-class TestExtractMetadataFromToolObj:
-    def test_description_attr(self):
-        obj = MagicMock()
-        obj.description = "My tool"
-        obj.schema = None
-        obj.input_schema = None
-        obj.parameters = None
-        obj.spec = None
-        meta = _extract_metadata_from_tool_obj(obj)
-        assert meta["description"] == "My tool"
-
-    def test_schema_with_properties(self):
-        obj = MagicMock(spec=[])
-        obj.description = None
-        obj.doc = None
-        obj.docs = None
-        obj.schema = {
-            "description": "Schema desc",
-            "properties": {"sym": {"description": "Symbol name"}},
-        }
-        obj.input_schema = None
-        obj.parameters = None
-        obj.spec = None
-        meta = _extract_metadata_from_tool_obj(obj)
-        assert meta["description"] == "Schema desc"
-        assert meta["param_docs"]["sym"] == "Symbol name"
-
-    def test_no_metadata(self):
-        obj = MagicMock(spec=[])
-        obj.description = None
-        obj.doc = None
-        obj.docs = None
-        obj.schema = None
-        obj.input_schema = None
-        obj.parameters = None
-        obj.spec = None
-        meta = _extract_metadata_from_tool_obj(obj)
-        assert meta["description"] is None
-        assert meta["param_docs"] == {}
 
 
 # ========================================================================
@@ -1874,114 +1791,6 @@ class TestCreateCommandFunction:
         cmd_fn(args)
         # Should still produce output (even if empty dict formatted)
         # Just verifying no crash
-
-
-# ========================================================================
-# discover_tools
-# ========================================================================
-
-
-class TestDiscoverTools:
-    @patch("mtdata.core.cli.api.get_mcp_registry")
-    @patch("mtdata.core.cli.api.bootstrap_tools", return_value=())
-    @patch("mtdata.core.cli.api.mcp", new_callable=MagicMock)
-    def test_discover_from_registry(self, mock_mcp, mock_bootstrap, mock_get_reg):
-
-        def fake_tool(symbol: str):
-            """Fake tool."""
-            pass
-
-        fake_tool.__module__ = "mtdata.core.forecast"
-
-        tool_obj = MagicMock()
-        tool_obj.func = fake_tool
-        tool_obj.description = "Fake tool"
-        tool_obj.schema = None
-        tool_obj.input_schema = None
-        tool_obj.parameters = None
-        tool_obj.spec = None
-        tool_obj.doc = None
-        tool_obj.docs = None
-
-        mock_get_reg.return_value = {"fake_tool": tool_obj}
-
-        tools = discover_tools()
-        assert "fake_tool" in tools
-
-    @patch("mtdata.core.cli.api.get_mcp_registry")
-    @patch("mtdata.core.cli.api.bootstrap_tools")
-    @patch("mtdata.core.cli.api.mcp", new_callable=MagicMock)
-    def test_discover_from_registry_includes_submodule_tools(
-        self, mock_mcp, mock_bootstrap, mock_get_reg
-    ):
-        def fake_tool(symbol: str):
-            """Fake tool."""
-            pass
-
-        fake_tool.__module__ = "mtdata.core.trading.positions"
-
-        class FakeModule:
-            __name__ = "mtdata.core.trading"
-
-        tool_obj = MagicMock()
-        tool_obj.func = fake_tool
-        tool_obj.description = "Fake trading tool"
-        tool_obj.schema = None
-        tool_obj.input_schema = None
-        tool_obj.parameters = None
-        tool_obj.spec = None
-        tool_obj.doc = None
-        tool_obj.docs = None
-
-        mock_bootstrap.return_value = (FakeModule(),)
-        mock_get_reg.return_value = {"trade_get_open": tool_obj}
-
-        tools = discover_tools()
-        assert "trade_get_open" in tools
-
-    @patch("mtdata.core.cli.api.get_registered_tools", return_value={})
-    @patch("mtdata.core.cli.api.get_mcp_registry", return_value=None)
-    @patch("mtdata.core.cli.api.mcp", None)
-    def test_discover_fallback_scan(self, mock_get_reg, mock_get_registered):
-        def public_tool(x: int):
-            """A public tool."""
-            pass
-
-        public_tool.__module__ = "fake.tools"
-
-        class FakeModule:
-            __name__ = "fake.tools"
-
-        fake_module = FakeModule()
-        fake_module.public_tool = public_tool
-
-        with patch("mtdata.core.cli.api.bootstrap_tools", return_value=(fake_module,)):
-            tools = discover_tools()
-        assert "public_tool" in tools
-
-    @patch("mtdata.core.cli.api.get_registered_tools", return_value={})
-    @patch("mtdata.core.cli.api.get_mcp_registry", return_value=None)
-    @patch("mtdata.core.cli.api.bootstrap_tools", return_value=())
-    @patch("mtdata.core.cli.api.mcp", None)
-    def test_discover_empty(self, mock_bootstrap, mock_get_reg, mock_get_registered):
-        tools = discover_tools()
-        assert tools == {}
-
-    @patch("mtdata.core.cli.api.get_registered_tools", return_value={})
-    @patch("mtdata.core.cli.api.get_mcp_registry", return_value=None)
-    @patch("mtdata.core.cli.api.bootstrap_tools", side_effect=RuntimeError("missing optional package"))
-    @patch("mtdata.core.cli.api.mcp", None)
-    def test_discover_records_bootstrap_failure(
-        self, mock_bootstrap, mock_get_reg, mock_get_registered
-    ):
-        from mtdata.core.cli import api as cli_api
-
-        tools = discover_tools()
-
-        assert tools == {}
-        assert cli_api._DISCOVERY_ERRORS == [
-            "bootstrap_tools failed: missing optional package"
-        ]
 
 
 def test_required_companions_and_optional_boolean_parsing():
