@@ -42,3 +42,15 @@ def test_large_tickets_arrive_exactly(broker, client):
     ticket = 2**53 + 1
     broker.open(ticket, "BUY", 1_020.0)
     assert _exposure(client)["positions"][0]["ticket_exact"] == str(ticket)
+
+
+def test_no_position_or_order_disappears_without_a_word(broker, client):
+    """Only the 20 oldest of each were drawn, so the ones just opened were missing."""
+    for number in range(1, 503):
+        broker.open(number, "BUY", 1_020.0)
+    for number in range(30):
+        broker.place(1_000 + number, "BUY_LIMIT", 1_010.0)
+    answer = _exposure(client)
+    assert (len(answer["positions"]), answer["positions_total"]) == (500, 502)
+    assert {row["ticket"] for row in answer["positions"]} == set(range(3, 503))
+    assert len(answer["pending"]) == 30 and "pending_total" not in answer

@@ -539,7 +539,7 @@ class TestGetModels:
             "count": 1,
             "models": data["models"],
         }
-        mock_models.assert_called_once_with(method="nhits", detail="full")
+        mock_models.assert_called_once_with(method="nhits", limit=100, offset=0, detail="full")
 
     def test_invalid_models_result_fails_closed(self):
         with patch("mtdata.core.web_api._get_models_impl", return_value=None):

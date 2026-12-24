@@ -311,8 +311,8 @@ def _call_tool_raw(func: Any) -> Any:
     return unwrap_tool_callable(func)
 
 
-def _get_models_impl(*, method: Optional[str] = None, detail: str = "compact") -> Any:
-    return _call_tool_raw(_forecast_models_list_tool)(method=method, detail=detail)
+def _get_models_impl(**query: Any) -> Any:
+    return _call_tool_raw(_forecast_models_list_tool)(**query)
 
 
 def _run_forecast_generate_impl(request: Any) -> Dict[str, Any]:
@@ -395,11 +395,15 @@ def get_methods(
 @api_router.get("/models")
 def get_models(
     method: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
     return _get_models_response(
         get_models_impl=_get_models_impl,
         method=method,
+        limit=limit,
+        offset=offset,
         detail=detail,
     )
 

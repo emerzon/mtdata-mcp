@@ -237,7 +237,8 @@ Your open positions and waiting orders of one symbol, to draw them on a chart. I
 - **Query:** `symbol` (required).
 - **Response:** `positions` and `pending`, each with `ticket`, `type`, `volume`, `price`, and `sl` and `tp` if they
   are set. `price` is where you entered or where the order waits, never the current price. A stop-limit order also has
-  `stop_limit_price`, the price of the limit order that it places once `price` is reached.
+  `stop_limit_price`, the price of the limit order that it places once `price` is reached. If there are more than 500,
+  you get the newest 500, and `positions_total` or `pending_total` says how many there are.
 
 #### `GET /api/radar`
 
@@ -315,10 +316,12 @@ List available forecasting models and their requirements.
 #### `GET /api/models`
 List trained model artifacts currently available in the model store.
 
-- **Query Params:** `method` (optional method-name filter), `detail` (response
-  detail level; default `compact`)
-- **Default response:** compact model rows plus `count`, `detail_level`, and
-  `success`; request `detail=full` for storage paths, timestamps, TTL, and
+- **Query Params:** `method` (optional method-name filter), `limit` (default
+  100, at most 500), `offset` (default 0), and `detail` (response detail level;
+  default `compact`)
+- **Default response:** compact model rows plus `count` (the rows in this
+  answer), `pagination` (`pagination.total` counts all models), `detail_level`,
+  and `success`; request `detail=full` for storage paths, timestamps, TTL, and
   artifact-size diagnostics.
 
 #### `GET /api/volatility/methods`

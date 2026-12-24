@@ -239,10 +239,10 @@ def get_methods_response(
 def get_models_response(
     *,
     get_models_impl: Callable[..., Any],
-    method: Optional[str],
     detail: str = "compact",
+    **query: Any,
 ) -> Dict[str, Any]:
-    data = get_models_impl(method=method, detail=detail)
+    data = get_models_impl(detail=detail, **query)
     models = _require_internal_collection(
         data,
         key="models",

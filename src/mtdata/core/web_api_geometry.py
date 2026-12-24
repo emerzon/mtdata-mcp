@@ -83,10 +83,10 @@ def compact_volume_profile_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _exposure_rows(payload: Dict[str, Any], price_field: str) -> List[Dict[str, Any]]:
+def _exposure_rows(items: List[Dict[str, Any]], price_field: str) -> List[Dict[str, Any]]:
     """Rows with the price at which a position was opened or an order waits, never with the current price."""
     rows: List[Dict[str, Any]] = []
-    for item in payload["items"][:20]:
+    for item in items:
         row = {
             "ticket": item["ticket"],
             "type": item.get("order_type") or item.get("side"),
@@ -98,20 +98,6 @@ def _exposure_rows(payload: Dict[str, Any], price_field: str) -> List[Dict[str, 
         }
         rows.append({name: value for name, value in row.items() if value is not None})
     return rows
-
-
-def compact_exposure_payload(
-    *,
-    symbol: str,
-    positions: Any,
-    pending: Any,
-) -> Dict[str, Any]:
-    return {
-        "success": True,
-        "symbol": symbol,
-        "positions": _exposure_rows(positions, "entry_price"),
-        "pending": _exposure_rows(pending, "trigger_price"),
-    }
 
 
 def get_confluence_response(
@@ -205,19 +191,14 @@ def get_exposure_response(
 ) -> Dict[str, Any]:
     from .trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 
-    positions = call_tool_sync_structured(
-        open_tool,
-        request=TradeGetOpenRequest(symbol=symbol, detail="compact"),
-    )
-    pending = call_tool_sync_structured(
-        pending_tool,
-        request=TradeGetPendingRequest(symbol=symbol, detail="compact"),
-    )
-    for answer in (positions, pending):
-        require_success(answer, operation="get_exposure")
-    payload = compact_exposure_payload(symbol=symbol, positions=positions, pending=pending)
-    return shape_public_tool_output(
-        payload,
-        detail="compact",
-        tool_name="trade_get_open",
-    )
+    answer: Dict[str, Any] = {"success": True, "symbol": symbol}
+    for name, tool, request, price_field in (
+        ("positions", open_tool, TradeGetOpenRequest(symbol=symbol, limit=500), "entry_price"),
+        ("pending", pending_tool, TradeGetPendingRequest(symbol=symbol, limit=500), "trigger_price"),
+    ):
+        # Beyond the limit, the tools keep the newest rows.
+        result = require_success(call_tool_sync_structured(tool, request=request), operation="get_exposure")
+        answer[name] = _exposure_rows(result["items"], price_field)
+        if result.get("truncated"):
+            answer[f"{name}_total"] = result["total_count"]
+    return answer

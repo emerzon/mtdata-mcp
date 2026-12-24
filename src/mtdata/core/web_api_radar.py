@@ -85,8 +85,8 @@ def compact_session_strip(
 
     count = None
     if isinstance(exposure, dict) and not exposure.get("error"):
-        if isinstance(exposure.get("count"), int):
-            count = exposure["count"]
+        if isinstance(exposure.get("total_count", exposure.get("count")), int):
+            count = exposure.get("total_count", exposure.get("count"))
         elif isinstance(exposure.get("items"), list):
             count = len(exposure["items"])
     if count is not None:
