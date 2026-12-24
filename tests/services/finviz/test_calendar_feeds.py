@@ -41,7 +41,20 @@ def test_two_versions_of_one_release_become_one_with_their_differences(site):
     assert (first["calendarId"], first["isHigherPositive"]) == (7, None)
     assert first["providerConflicts"] == {"isHigherPositive": [0, 1]}
     assert second["calendarId"] == 8
-    assert "lists 1 release(s) in versions that differ" in result["warnings"][0]
+
+
+def test_a_day_is_that_of_new_york_and_the_order_that_of_the_moments(site):
+    site.pages["/api/calendar/economic"] = [
+        release(1, "2026-01-05T01:30:00Z", "Evening before"),
+        release(2, "2026-01-06T01:30:00Z", "Evening"),
+        release(3, "2026-01-05 21:00", "Later"),
+        release(4, "2026-01-05T00:00:00Z", "All day"),
+        release(5, "2026-01-05 12:00", "At noon, or later?"),
+        release(5, "2026-01-05 13:00", "At noon, or later?"),
+    ]
+    result = get_economic_calendar(date_from="2026-01-05", date_to="2026-01-05")
+    assert [row["event"] for row in result["items"]] == ["All day", "Evening", "Later", "At noon, or later?"]
+    assert result["items"][-1]["date"] is None
 
 
 @pytest.mark.parametrize(("limit", "page", "loaded", "rows"), [(3, 2, [1], range(3, 6)), (20, 3, [1, 2], range(40, 60)), (50, 3, [3], range(100, 120))])

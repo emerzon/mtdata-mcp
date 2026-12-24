@@ -411,10 +411,8 @@ def _calendar_value_is_empty(value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
 
 
-def _merge_calendar_event_variants(
-    retained: Dict[str, Any],
-    variant: Dict[str, Any],
-) -> tuple[Dict[str, Any], bool]:
+def _merge_calendar_event_variants(retained: Dict[str, Any], variant: Dict[str, Any]) -> Dict[str, Any]:
+    """Join two versions of a release. Where they differ, the field is None and providerConflicts has the values."""
     merged = dict(retained)
     conflicts = dict(merged.get("providerConflicts") or {})
     for field, value in variant.items():
@@ -442,30 +440,16 @@ def _merge_calendar_event_variants(
         merged[field] = None
     if conflicts:
         merged["providerConflicts"] = conflicts
-    return merged, bool(conflicts)
+    return merged
 
 
-def _deduplicate_calendar_events(
-    events: List[Dict[str, Any]],
-) -> tuple[List[Dict[str, Any]], int, int]:
+def _events_by_identity(events: List[Dict[str, Any]]) -> Dict[tuple[Any, ...], Dict[str, Any]]:
     by_identity: Dict[tuple[Any, ...], Dict[str, Any]] = {}
-    duplicate_variants = 0
     for event in events:
         identity = _calendar_event_identity(event)
         retained = by_identity.get(identity)
-        if retained is None:
-            by_identity[identity] = dict(event)
-            continue
-        duplicate_variants += 1
-        by_identity[identity], _has_conflict = _merge_calendar_event_variants(
-            retained,
-            event,
-        )
-    deduplicated = list(by_identity.values())
-    conflict_events = sum(
-        1 for event in deduplicated if event.get("providerConflicts")
-    )
-    return deduplicated, duplicate_variants, conflict_events
+        by_identity[identity] = event if retained is None else _merge_calendar_event_variants(retained, event)
+    return by_identity
 
 
 def _weeks_of_range(first: datetime.date, last: datetime.date) -> Iterator[datetime.date]:
@@ -498,15 +482,11 @@ def get_economic_calendar(
     date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to)
     weeks = list(_weeks_of_range(datetime.date.fromisoformat(date_from), datetime.date.fromisoformat(date_to)))
     releases: Dict[tuple[Any, ...], Dict[str, Any]] = {}
-    differing = 0
     complete = True
     for monday in weeks:
         week = economic_page(monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat())
         week = _filter_calendar_events_by_date(week, date_from=date_from, date_to=date_to)
-        week, _merged, conflicts = _deduplicate_calendar_events(week)
-        differing += conflicts
-        new = {_calendar_event_identity(row): row for row in week}
-        new = {key: row for key, row in new.items() if key not in releases}
+        new = {key: row for key, row in _events_by_identity(week).items() if key not in releases}
         if levels:
             new = {key: row for key, row in new.items() if finviz_calendar_impact(row.get("importance")) in levels}
         releases |= new
@@ -522,7 +502,7 @@ def get_economic_calendar(
             str(row.get("event", "")),
         ),
     )
-    out: Dict[str, Any] = {
+    return {
         "dateFrom": date_from,
         "dateTo": date_to,
         "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
@@ -531,12 +511,6 @@ def get_economic_calendar(
         "complete": complete,
         "items": rows,
     }
-    if differing:
-        out["warnings"] = [
-            f"Finviz lists {differing} release(s) in versions that differ. The fields in question are null, and "
-            "provider_conflicts has their values."
-        ]
-    return out
 
 
 def _company_calendar(

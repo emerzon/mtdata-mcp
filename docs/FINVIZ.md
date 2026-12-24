@@ -360,8 +360,9 @@ expose `actual_value`, `previous_value`, `forecast_value`, plus shared
 K/M/B/T multiplier and no currency symbol). Events are
 unique by `calendar_id` before pagination. Rows without an ID use a composite
 of scheduled time, event, symbol, category, reference, country, and currency.
-If duplicate variants disagree on a non-empty field, the merged field is
-`null` and `provider_conflicts` keeps the alternatives.
+If Finviz lists a release twice with different values, the field in question is
+`null` (compact leaves it out), `provider_conflicts` has both values, and a
+warning points to it.
 
 Economic `event_time_precision` follows the provider token, not the converted
 UTC clock. A real New York timestamp such as `19:00` in winter remains

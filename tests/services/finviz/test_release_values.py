@@ -76,6 +76,17 @@ def test_a_number_that_cannot_be_read_stays_as_text(show):
     assert "actual_value" not in row
 
 
+def test_two_versions_of_a_release_show_both_values(show):
+    rows = [{"event": "Oil Rig Count", "importance": 1, "previous": value} for value in ("455", "456")]
+    rows = [{**row, "calendarId": 7} for row in rows]
+    result = show(*rows, {"actual": "3%"})
+    twice = next(row for row in result["items"] if row["event"] == "Oil Rig Count")
+    assert twice["provider_conflicts"] == {"previous": ["455", "456"]}
+    assert result["warnings"] == ["Finviz lists 1 of these releases twice with different values: see provider_conflicts."]
+    # An answer without this release does not speak of it.
+    assert "warnings" not in show(*rows, {"actual": "3%"}, impact="high")
+
+
 @pytest.mark.parametrize(
     ("rows", "label"),
     [

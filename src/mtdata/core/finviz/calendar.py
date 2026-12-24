@@ -131,6 +131,7 @@ _FINVIZ_CALENDAR_TRADER_COMPACT_FIELDS = (
     "special_amount",
     "yield_pct",
     "impact",
+    "provider_conflicts",
 )
 _FINVIZ_CALENDAR_STANDARD_FIELDS = (
     "calendar_id",
@@ -1037,6 +1038,11 @@ def _economic_calendar(
     )
     if impact:
         out["impact"] = impact
+    differing = sum("provider_conflicts" in row for row in out["items"])
+    if differing:
+        _append_finviz_warning(
+            out, f"Finviz lists {differing} of these releases twice with different values: see provider_conflicts."
+        )
     if regions is not None:
         out["country_filter"] = ",".join(sorted(regions))
         if not rows and "US" not in regions:
