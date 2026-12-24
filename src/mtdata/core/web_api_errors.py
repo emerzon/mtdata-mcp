@@ -77,12 +77,17 @@ def invalid_request(
 ) -> HTTPException:
     """The answer for input that does not fit its declaration. ``errors`` comes from pydantic."""
     issues = [
-        {"location": [str(part) for part in error["loc"]], "type": error["type"], "message": error["msg"]}
+        {
+            # Where a parameter takes several kinds of values, pydantic adds the kind: "literal['M1','M5']".
+            "location": [str(part) for part in error["loc"] if "[" not in str(part)],
+            "type": error["type"],
+            "message": error["msg"].removeprefix("Value error, "),
+        }
         for error in errors
     ]
+    places = (".".join(part for part in issue["location"] if part not in ("query", "body")) for issue in issues)
     problems = "; ".join(
-        f"{'.'.join(part for part in issue['location'] if part not in ('query', 'body'))}: {issue['message']}"
-        for issue in issues
+        f"{place}: {issue['message']}" if place else issue["message"] for place, issue in zip(places, issues)
     )
     return http_error(f"Invalid request. {problems}", code=code, operation=operation, details={"issues": issues})
 
