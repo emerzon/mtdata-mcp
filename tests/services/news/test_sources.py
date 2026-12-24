@@ -268,6 +268,9 @@ def test_the_price_table_is_only_loaded_for_full_detail(feed):
     feed.news("EURUSD")
     assert "forex" not in [what[0] for what in feed.asked]
     assert titles(feed.news("EURUSD", detail="full"), "market_context") == ["EURUSD market snapshot"]
+    feed.asked.clear()
+    past = feed.news("EURUSD", detail="full", end="2026-11-30")
+    assert "forex" not in [what[0] for what in feed.asked] and past["recency"]["excluded_after_end_count"] == 0
 
 
 @pytest.mark.parametrize("error", [RATE_LIMIT, TimeoutError("timed out")])

@@ -606,7 +606,8 @@ class FinvizNewsSource:
         if context is not None and context.tickers:
             yield "related_news", lambda: self._company_news(context, request)
         yield "upcoming_events", lambda: self._releases(request)
-        if request.with_prices and context is not None and context.finviz_row:
+        # The prices are those of now, so they do not belong to a window that is over.
+        if request.with_prices and context is not None and context.finviz_row and request.last_moment == request.now:
             yield "market_context", lambda: self._market_row(context, request.now)
 
     def _headlines(self, rows: List[Dict[str, Any]], category: str) -> List[NewsItem]:
@@ -846,10 +847,10 @@ class NewsAggregator:
                 ),
                 "related_tools": ["symbols_list", "screener", "news"],
             }
-        failures = {
         if context is not None and not context.description:
             # The broker does not list the share. With its name, the headlines of the other pages about it are found, too.
             context = replace(context, description=request.notes.get("finviz", {}).get("company") or None)
+        failures = {
             name: details["endpoint_errors"] for name, details in source_details.items() if "endpoint_errors" in details
         }
         about = {
