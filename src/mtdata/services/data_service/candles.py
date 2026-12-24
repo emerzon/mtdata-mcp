@@ -444,14 +444,16 @@ def _quote_after_last_bar(
 
     MT5 answers from its local history and only then downloads missing bars, so its first
     answer can end hours ago. Every quote belongs to a bar, so a later quote means that
-    bars are missing. In a closed market, quotes and bars stop together.
+    bars are missing. In a closed market, quotes and bars stop together. If the period ended
+    a while ago, the market may have opened again since, and its quotes show nothing.
     """
     if _symbol_candle_price_basis(symbol_info) == "last_trade":
         return None  # These bars come from trades, which can pause while quotes go on.
     try:
         quoted = tick_epoch((mt5 if gateway is None else gateway).symbol_info_tick(symbol))
-        shows = quoted is not None and min(quoted, until) >= bar_close_epoch(last_bar_open, timeframe)
-        return quoted if shows else None
+        if quoted is None or quoted > until + QUOTE_STALE_SECONDS:
+            return None
+        return quoted if min(quoted, until) >= bar_close_epoch(last_bar_open, timeframe) else None
     except Exception:
         return None
 
@@ -633,7 +635,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
             return _read_backwards()
         return _read_forwards()
 
-    wall_clock_ts = _utc_epoch_seconds(broker_now())
+    # The first page of a period decides when it ends. Later pages are rated by that time, too.
+    wall_clock_ts = _utc_epoch_seconds(now)
     range_query = bool(start_datetime or end_datetime)
     # A request that ends "now" is live, although that moment is over by the time of this line.
     live = expected_end_ts >= (wall_clock_ts - 60 if snapshot is None else _utc_epoch_seconds(snapshot))
@@ -1880,11 +1883,14 @@ def fetch_candles(  # noqa: C901
         rates = _build_rates_df(rates)
         raw_bars_fetched = int(len(rates))
         last_opens = rates["time"].tail(2).astype(float).tolist()
-        include_forming = include_incomplete and bool(rate_fetch_diagnostics.get("live"))
+        ends_now = bool(rate_fetch_diagnostics.get("live"))
+        include_forming = include_incomplete and ends_now
         ends = _parse_fetch_datetime_arg(end_datetime, end_bound=True, timeframe=timeframe)[0] if end_datetime else None
         ends_at = math.inf if ends is None else _utc_epoch_seconds(ends)
+        # An exact moment in the past leaves out the bar that was forming then. No option can bring it back.
+        ends_at_past_moment = not ends_now and not names_a_period(end_datetime)
         past_partial_bar = (
-            include_incomplete and not include_forming and not names_a_period(end_datetime)
+            include_incomplete and ends_at_past_moment
             and last_opens[-1] < ends_at < bar_close_epoch(last_opens[-1], timeframe)
         )
         live_bar_reference_epoch = broker_now_epoch()
@@ -1912,8 +1918,8 @@ def fetch_candles(  # noqa: C901
             )
         except ValueError as exc:
             return {"error": str(exc)}
-        if last_opens[-1] >= ends_at:
-            incomplete_candles_skipped = 0  # The forming bar opened when the period was over.
+        if ends_at_past_moment or last_opens[-1] >= ends_at:
+            incomplete_candles_skipped = 0  # The bar that is forming now does not belong to the period.
         if df.empty and quality_rows_removed < raw_bars_fetched:
             return _build_no_data_error_with_context(
                 symbol, timeframe, mt5_timeframe, start_datetime, end_datetime,

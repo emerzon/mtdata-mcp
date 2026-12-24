@@ -978,10 +978,8 @@ class TestFetchCandlesCore(unittest.TestCase):
             step=3600,
         )
 
-        with patch(
-            f'{_DS}.broker_now_epoch',
-            return_value=live_now,
-        ):
+        with patch(f'{_DS}.broker_now_epoch', return_value=live_now), \
+             patch(f'{_DS}.broker_now', return_value=datetime.fromtimestamp(live_now, _UTC)):
             result = fetch_candles(
                 'EURUSD',
                 timeframe='H1',

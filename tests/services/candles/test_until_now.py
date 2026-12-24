@@ -98,6 +98,48 @@ def test_an_end_in_the_past_has_no_forming_bar(market):
     assert "hint" not in market.ask(end="2026-12-22T14:30Z", limit=3)
 
 
+@pytest.mark.parametrize(("timeframe", "end", "last"), [
+    ("H1", "2026-12-22T15:20Z", "2026-12-22T14:00Z"), ("D1", "2026-12-22T10:00Z", "2026-12-20T22:00Z"),
+])
+def test_the_bar_that_was_forming_at_a_past_end_is_no_missing_bar(market, timeframe, end, last):
+    """It still is forming. The answer advised to include it, and then said that this has no effect."""
+    market = market()
+    market.load("EURUSD", timeframe, 30)
+
+    answer = market.ask(timeframe=timeframe, start="2026-12-15", end=end, limit=500)
+
+    assert times(answer)[-1] == last
+    assert (answer["range_complete"], answer["forming_candle_status"]) == (True, "none")
+    assert "hint" not in answer
+    assert market.ask(timeframe=timeframe, start="2026-12-15", end=end, limit=500, include_incomplete=True)["data"] == answer["data"]
+
+
+@pytest.mark.parametrize(("now", "later", "last"), [
+    ("2026-12-22 15:30:20", 200, "2026-12-22T15:29Z"), ("2026-12-22 15:30:20", 3600, "2026-12-22T15:29Z"),
+    ("2026-12-19 12:00", 2 * 86_400, "2026-12-18T21:59Z"),  # On Monday, the market is open again.
+])
+def test_later_pages_are_rated_by_the_time_of_the_first_one(market, now, later, last):
+    """The last page said that nothing newer had arrived and that the market was probably closed."""
+    market = market(now)
+    market.load("EURUSD", "M1", 4)
+    closed = market.symbols["EURUSD"].last_quote is not None
+    period = {"timeframe": "M1", "start": last.replace("T21:59", "T21:00").replace("T15:29", "T15:00"), "limit": 20}
+    first = market.ask(**period)
+    market.symbols["EURUSD"].last_quote = None
+    market.wait(later)
+    asked_at = market.now
+
+    second = market.ask(**period, cursor=first["pagination"]["next_cursor"])
+    third = second if "next_cursor" not in second["pagination"] else market.ask(
+        **period, cursor=second["pagination"]["next_cursor"],
+    )
+
+    assert times(third)[-1] == last
+    assert codes(third) == ["market_closed"] * closed
+    assert third.get("range_incomplete_reason") in (None, "forming_bar_excluded")
+    assert market.now - asked_at < 0.5
+
+
 def test_a_page_that_ends_before_the_forming_bar_does_not_advise_to_include_it(market):
     market = market()
     market.load("EURUSD", "H1", 10)
