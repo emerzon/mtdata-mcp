@@ -130,7 +130,7 @@ A row reads like this. Open patterns come first, then the finished ones, each ne
 
 ```
 name,direction,status,start_date,end_date,completion_price,target_price,invalidation_price,age_bars,target_distance_atr,invalidation_distance_atr
-ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.67980,0.68314,0.67931,6,2.3,1.6
+ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.67980,0.68314,0.67935,6,2.6,1.7
 ```
 
 | Field | Meaning |
@@ -191,7 +191,7 @@ like this:
 
 ```
 name,direction,status,start_date,start_price,end_date,end_price,bars_since_confirmation
-Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,69
+Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,75
 ```
 
 | Word | Meaning |
