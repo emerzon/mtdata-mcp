@@ -427,6 +427,10 @@ suggestions when the tool defines them. `output_fields` accepts comma-separated
 names or dotted paths and keeps the standard envelope fields alongside each
 match.
 
+Arguments are checked against the `input_schema` of the tool before it runs. A
+misspelt name or choice, or a number outside its limits, is a 422 whose text
+says what is allowed.
+
 `forecast_tune_genetic`, `forecast_tune_optuna`, and `wait_event` are cataloged
 as `intentional_omit`: they can run longer than an HTTP request and the generic
 runner has no progress or cancellation contract. Run those tools through CLI or

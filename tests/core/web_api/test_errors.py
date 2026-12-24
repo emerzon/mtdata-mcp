@@ -75,7 +75,8 @@ def test_an_exception_is_answered_by_its_kind_and_not_by_the_route(client, monke
 
 @pytest.mark.parametrize(("failure", "status", "code"), [
     (MT5ConnectionError("terminal went away"), 503, "mt5_connection_error"),
-    (ForecastError("too few bars"), 400, "forecast_error"), (KeyError("bug"), 500, "internal_error"),
+    (ForecastError("too few bars"), 400, "forecast_error"), (ValueError("bad interval"), 422, "invalid_input"),
+    (TypeError("bug"), 500, "internal_error"),
 ])
 def test_the_tools_route_uses_the_same_mapping(client, monkeypatch, failure, status, code):
     def fails():

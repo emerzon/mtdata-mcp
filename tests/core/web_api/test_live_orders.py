@@ -7,6 +7,7 @@ import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api, web_api_tools
+from mtdata.core.trading.requests import TradePlaceRequest
 from mtdata.core.trading.use_cases.common import _idempotency_duplicate_response
 from mtdata.utils.mt5 import MT5ConnectionError
 
@@ -102,8 +103,11 @@ def test_nothing_was_sent_while_the_terminal_is_closed(broker, trade):
 
 def test_a_repeated_key_gets_the_first_answer_again(client, trade, monkeypatch):
     first = {"success": False, "error_code": "protection_not_verified", "execution_status": "complete"}
-    replay = _idempotency_duplicate_response(key="k1", original_outcome=first)
-    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"trade_place": lambda **_: replay})
+
+    def trade_place(request: TradePlaceRequest):
+        return _idempotency_duplicate_response(key="k1", original_outcome=first)
+
+    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"trade_place": trade_place})
     response = trade(DONE)
     assert response.status_code == 200
     assert response.json()["success"] is False

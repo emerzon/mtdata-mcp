@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -84,6 +84,16 @@ def invalid_request(
         for issue in issues
     )
     return http_error(f"Invalid request. {problems}", code=code, operation=operation, details={"issues": issues})
+
+
+def refuse_unknown(names: Iterable[str], known: Iterable[str], *, operation: str, code: str) -> None:
+    """Refuse names that nobody reads. A misspelt one would leave its default in force without a word."""
+    if unknown := sorted(set(names) - set(known)):
+        raise http_error(
+            f"Unknown parameter: {', '.join(unknown)}. Valid names are: {', '.join(sorted(known))}.",
+            code=code,
+            operation=operation,
+        )
 
 
 def error_for_exception(exc: Exception, *, operation: str) -> HTTPException:

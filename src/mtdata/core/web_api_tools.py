@@ -15,10 +15,14 @@ from typing import (
     Optional,
     Sequence,
     get_args,
+    get_origin,
+    get_type_hints,
 )
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from mcp.server.fastmcp.utilities.func_metadata import func_metadata
+from pydantic import BaseModel, ValidationError
+from typing_extensions import is_typeddict
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import infer_result_success
@@ -30,7 +34,9 @@ from ..shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
 from ._mcp_tools import (
     TOOL_CATALOG_DETAIL_MODES,
+    _coerce_kwargs_for_callable,
     _prepare_public_tool_call,
+    _request_model_signature_fields,
     get_tool_functions,
     query_tool_catalog,
     registered_tool_catalog,
@@ -40,7 +46,13 @@ from ._mcp_tools import (
 from .schema_attach import get_public_tool_schema
 from .tool_calling import resolve_sync_tool_result, unwrap_tool_callable
 from .trading.gateway import watch_sent_requests
-from .web_api_errors import error_for_exception, http_error, require_success
+from .web_api_errors import (
+    error_for_exception,
+    http_error,
+    invalid_request,
+    refuse_unknown,
+    require_success,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -446,34 +458,28 @@ def invoke_tool_for_webapi(
     args.pop("json", None)
     output_fields = args.pop("output_fields", None)
 
+    target = unwrap_tool_callable(fn)
     try:
-        target = unwrap_tool_callable(fn)
-        contract_state = _prepare_public_tool_call(
-            target,
-            args,
-            json_output=True,
-        )
-        if _invocation_requires_confirmation(name, args, target=target) and not confirm:
-            raise http_error(
-                f"Tool {name} requires explicit confirmation.",
-                code="confirmation_required",
-                operation=name,
-                details={
-                    "requires_confirmation": True,
-                    "safety": tool_safety_meta(name),
-                    "hint": (
-                        "Re-submit with confirm=true after reviewing parameters. "
-                        "Preview calls with dry_run=true do not need confirm."
-                    ),
-                },
-            )
-        inspect.signature(target).bind(**args)
-    except (TypeError, ValueError) as exc:
+        args = _checked_arguments(name, target, args)
+        contract_state = _prepare_public_tool_call(target, args, json_output=True)
+    except ValidationError as exc:
+        raise invalid_request(exc.errors(), operation=name, code="tool_param_error") from None
+    except ValueError as exc:
+        raise http_error(exc, operation=name, code="tool_param_error") from None
+    if _invocation_requires_confirmation(name, args, target=target) and not confirm:
         raise http_error(
-            f"Invalid parameters for {name}: {exc}",
-            code="tool_param_error",
+            f"Tool {name} requires explicit confirmation.",
+            code="confirmation_required",
             operation=name,
-        ) from exc
+            details={
+                "requires_confirmation": True,
+                "safety": tool_safety_meta(name),
+                "hint": (
+                    "Re-submit with confirm=true after reviewing parameters. "
+                    "Preview calls with dry_run=true do not need confirm."
+                ),
+            },
+        )
     result = _run_tool(name, lambda: shape_public_tool_output(
         resolve_sync_tool_result(target(**args)),
         tool_name=name,
@@ -486,6 +492,40 @@ def invoke_tool_for_webapi(
         "surface": classify_tool_surface(name),
         "result": result,
     }
+
+
+def _checked_arguments(name: str, target: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Check arguments against the declaration of the tool, as the MCP server does, and convert them.
+
+    Tools with a request model check the values themselves.
+    """
+    fields = _request_model_signature_fields(target)
+    known = [field.name for field in fields] if fields else inspect.signature(target).parameters
+    refuse_unknown(args, known, operation=name, code="tool_param_error")
+    if fields:
+        return args
+    declared = func_metadata(target)
+    annotations = {field.alias or key: field.annotation for key, field in declared.arg_model.model_fields.items()}
+    args = _coerce_kwargs_for_callable(target, declared.pre_parse_json(args))
+    args = {key: _respelled(value, annotations[key]) for key, value in args.items()}
+    checked = declared.arg_model.model_validate(args).model_dump_one_level()
+    # Of an object, pydantic drops the keys that it does not know. The tool reads or refuses them.
+    return {key: value if isinstance(value, dict) else checked[key] for key, value in args.items()}
+
+
+def _respelled(value: Any, annotation: Any) -> Any:
+    """Spell a text like the choice that it means, so that 'h1' or 'FULL' is no mistake."""
+    if isinstance(value, list):
+        return [_respelled(item, annotation) for item in value]
+    if isinstance(value, dict) and is_typeddict(annotation):
+        hints = get_type_hints(annotation)
+        return {key: _respelled(item, hints.get(key)) for key, item in value.items()}
+    if isinstance(value, str) and get_origin(annotation) is Literal:
+        meant = value.strip().casefold()
+        return next((choice for choice in get_args(annotation) if str(choice).casefold() == meant), value)
+    for part in get_args(annotation):
+        value = _respelled(value, part)
+    return value
 
 
 def _run_tool(name: str, call: Callable[[], Any]) -> Dict[str, Any]:
