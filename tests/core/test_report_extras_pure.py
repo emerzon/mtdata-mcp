@@ -1,3 +1,5 @@
+import pytest
+
 from mtdata.core.report.extras import (
     attach_optional_report_sections,
     compact_report_pattern_row,
@@ -20,13 +22,12 @@ def test_compact_report_pattern_row_says_where_a_wave_ended() -> None:
     assert compact_report_pattern_row({**wave, "bars_since_confirmation": 69, "distance_atr": None}) == wave
 
 
-def test_compact_report_pattern_row_says_what_completes_a_chart_pattern() -> None:
-    top = {
-        "name": "Double Top", "direction": "bearish", "status": "forming", "end_date": "2026-12-22T12:00Z",
-        "trigger_price": 1.07,
-    }
+@pytest.mark.parametrize("prices", [{"trigger_price": 1.07}, {"support": 1.05, "resistance": 1.09}])
+def test_compact_report_pattern_row_says_where_a_chart_pattern_breaks(prices) -> None:
+    """Lines and channels, the most common shapes, had no price at all."""
+    row = {"name": "Rectangle", "direction": "neutral", "status": "forming", "end_date": "2026-12-22T12:00Z", **prices}
 
-    assert compact_report_pattern_row({**top, "target_price": 1.06, "distance_atr": 0.4}) == top
+    assert compact_report_pattern_row({**row, "target_price": 1.06, "distance_atr": 0.4}) == row
 
 
 def test_summarize_confluence_payload_keeps_nearest_levels() -> None:
