@@ -114,7 +114,12 @@ def test_an_index_or_currency_outside_the_tables_takes_its_words_from_the_broker
 
 @pytest.mark.parametrize(
     ("symbol", "description", "profit"),
-    [("BA.L", "BAE Systems plc", "GBP"), ("MC.PA", "LVMH", "EUR"), ("ALV.DE", "Allianz SE", "EUR"), ("BAE", "BAE Systems", "GBX")],
+    [
+        ("BA.L", "BAE Systems plc", "GBP"),
+        ("MC.PA", "LVMH", "EUR"),
+        ("ALV.DE", "Allianz SE", "EUR"),
+        ("BAE", "BAE Systems", "GBX"),
+    ],
 )
 def test_foreign_shares_have_no_ticker_at_us_sites(symbol, description, profit):
     # BA is Boeing in the US.

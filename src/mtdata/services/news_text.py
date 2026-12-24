@@ -76,23 +76,26 @@ def normalize_news_text(value: Any) -> Any:
     return _WHITESPACE_RE.sub(" ", text).strip()
 
 
-# Words that begin many names, or that mean something else in headlines. Alone they are no evidence: "Bank of America", but
-# not "Bank".
+# Words that begin many names, or that mean something else in headlines. Alone they are no evidence: "Bank of America",
+# but not "Bank".
 _NO_NAME_ALONE = frozenset(
     """advanced air allied american applied bank best capital charles dollar dow eli energy first general global home
-    international nasdaq national new news north northern old palo public royal s&p south southern southwest standard taiwan
-    texas the union united us walt western world""".split()
+    international nasdaq national new news north northern old palo public royal s&p south southern southwest standard
+    taiwan texas the union united us walt western world""".split()
 )
 # Names that are ordinary words or surnames as well. They count only in a headline about a business.
 _ORDINARY_NAMES = frozenset(
-    """ally arm ball bill block box carnival chewy citizens crown delta eagle ford fox gap grab guess hunt key liberty lucid marathon
-    match monster mosaic oracle paramount pool post progressive regions root ross sea shell snap square stanley strategy sun
-    target toast travelers unity visa zoom""".split()
+    """ally arm ball bill block box carnival chewy citizens crown delta eagle ford fox gap grab guess hunt key liberty
+    lucid marathon match monster mosaic oracle paramount pool post progressive regions root ross sea shell snap square
+    stanley strategy sun target toast travelers unity visa zoom""".split()
 )
 _LONG_FORMS = frozenset(
-    "companies enterprises global group holding holdings industries manufacturing platforms systems technologies technology".split()
+    """companies enterprises global group holding holdings industries manufacturing platforms systems technologies
+    technology""".split()
 )
-_BUSINESS = r"shares?|stock|CEO|earnings|profits?|revenue|sales|forecast|outlook|guidance|dividend|buyback|recalls?|inc|corp"
+_BUSINESS = (
+    r"shares?|stock|CEO|earnings|profits?|revenue|sales|forecast|outlook|guidance|dividend|buyback|recalls?|inc|corp"
+)
 _BRANDS = {
     "AAPL": ("iPhone", "iPad"),
     "AMD": ("AMD",),
@@ -143,10 +146,10 @@ def _is_the_company(title: str, name: re.Match[str]) -> bool:
 def headline_evidence(title: str, *, ticker: str, company: str) -> Optional[str]:
     """Say what in a headline names a company: "company_name", "brand_name", "symbol_token", or None.
 
-    Many names and tickers are ordinary words, such as Target, NOW or ALL. So a name needs its capital letter, and one that
-    is a common word a sign that the company is meant: "Target's stock", but not "Raises Price Target". A ticker counts only
-    in capitals. One of up to three letters, or one in a headline that is all in capitals, needs a form such as $NOW, (NOW)
-    or NYSE: NOW.
+    Many names and tickers are ordinary words, such as Target, NOW or ALL. So a name needs its capital letter, and one
+    that is a common word a sign that the company is meant: "Target's stock", but not "Raises Price Target". A ticker
+    counts only in capitals. One of up to three letters, or one in a headline that is all in capitals, needs a form such as
+    $NOW, (NOW) or NYSE: NOW.
     """
     title = title.replace("\u2019", "'")
     phrases, alone = _company_names(company)

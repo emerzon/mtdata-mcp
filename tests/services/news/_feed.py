@@ -29,7 +29,9 @@ def ago(minutes: float = 0, **more: float) -> datetime:
     return NOW - timedelta(minutes=minutes, **more)
 
 
-def headline(title: str, minutes: float = 5, *, source: str = "Reuters", link: str = "", date: Any = None) -> Dict[str, Any]:
+def headline(
+    title: str, minutes: float = 5, *, source: str = "Reuters", link: str = "", date: Any = None
+) -> Dict[str, Any]:
     """A row of Finviz. ``date`` replaces the time by a text such as "Dec-01"."""
     link = link or f"https://example.test/{source}/{title}".replace(" ", "-")
     return {"Title": title, "Source": source, "Date": date or ago(minutes).isoformat(), "Link": link}

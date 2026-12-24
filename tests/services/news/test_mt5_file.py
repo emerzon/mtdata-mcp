@@ -60,7 +60,8 @@ def test_unreadable_headlines_are_counted_and_do_not_hide_the_others(path):
     headlines, about = reader.read_news_file(str(path))
     assert [item.subject for item in headlines] == ["First", "Second"]
     assert about["parse_health"] == {
-        "status": "degraded", "candidates_scanned": 4, "records_parsed": 2, "duplicates_skipped": 0, "validation_failures": 2,
+        "status": "degraded", "candidates_scanned": 4, "records_parsed": 2, "duplicates_skipped": 0,
+        "validation_failures": 2,
     }  # fmt: skip
 
 
@@ -124,11 +125,11 @@ def test_broker_time_is_read_as_such_except_in_the_hour_that_comes_twice(path, m
 
 @pytest.mark.parametrize("symbol", [None, "EURUSD"])
 def test_the_clock_of_the_terminal_is_looked_up_before_its_news_are_read(feed, monkeypatch, symbol):
-    seen = []
+    seen, ahead = [], {"server_clock": 7200, "native_utc": 0}
     monkeypatch.setattr(service, "ensure_mt5_connection_or_raise", lambda: seen.append("connected"))
     monkeypatch.setattr(service, "broker_now", lambda: seen.append("clock"))
-    monkeypatch.setattr(reader, "get_mt5_timestamp_mode", lambda: "server_clock" if seen == ["connected", "clock"] else "native_utc")
-    monkeypatch.setattr(reader, "_mt5_epoch_to_utc", lambda epoch, *, mode: epoch - (7200 if mode == "server_clock" else 0))
+    monkeypatch.setattr(reader, "get_mt5_timestamp_mode", lambda: [*ahead][seen != ["connected", "clock"]])
+    monkeypatch.setattr(reader, "_mt5_epoch_to_utc", lambda epoch, *, mode: epoch - ahead[mode])
     feed.mt5 = [mt5_headline("Euro jumps", -110)]  # broker time, two hours ahead of UTC
     answer = feed.news(symbol, detail="full")
     (row,) = answer["related_news" if symbol else "general_news"]
@@ -140,7 +141,9 @@ def test_the_clock_of_the_terminal_is_looked_up_before_its_news_are_read(feed, m
 def test_a_look_at_the_quotes_shows_the_clock_of_the_terminal(monkeypatch):
     ahead = int(time.time()) + 7200
     quote = SimpleNamespace(name="EURUSD", visible=True, time=ahead, time_msc=ahead * 1000, bid=1.1, ask=1.1, last=0.0)
-    module = SimpleNamespace(positions_get=lambda: (), symbols_get=lambda *_, **__: (quote,), symbol_info_tick=lambda _name: quote)
+    module = SimpleNamespace(
+        positions_get=lambda: (), symbols_get=lambda *_, **__: (quote,), symbol_info_tick=lambda _name: quote
+    )
     monkeypatch.setitem(sys.modules, "MetaTrader5", module)
     monkeypatch.setattr(terminal.mt5_config, "time_offset_minutes", 120)
     terminal.clear_mt5_timestamp_mode_cache()

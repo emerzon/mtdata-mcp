@@ -21,5 +21,6 @@ def test_relevance_describes_retained_news(monkeypatch, keep_related, keep_gener
 
 
 def test_pagination_cannot_leave_symbol_match_without_related_rows():
-    result = _attach_news_row_keys({"symbol": "EURUSD", "relevance_status": "symbol_matched", "general_news": [{"title": "Market context"}]})
+    rest = {"symbol": "EURUSD", "relevance_status": "symbol_matched", "general_news": [{"title": "Market context"}]}
+    result = _attach_news_row_keys(rest)
     assert result["relevance_status"] == "no_symbol_specific_news"

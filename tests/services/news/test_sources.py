@@ -10,8 +10,8 @@ from mtdata.services import unified_news as service
 from tests.services.news._feed import headline, mt5_headline, release, titles
 
 RATE_LIMIT = {
-    "success": False, "error": "Finviz wants a pause of 60 seconds before the next request.", "error_code": "finviz_rate_limited",
-    "retryable": True, "retry_after_seconds": 60,
+    "success": False, "error": "Finviz wants a pause of 60 seconds before the next request.",
+    "error_code": "finviz_rate_limited", "retryable": True, "retry_after_seconds": 60,
 }  # fmt: skip
 CHANGED_PAGE = {"success": False, "error": "The page has changed.", "error_code": "finviz_parse_error", "retryable": False}
 
@@ -67,9 +67,8 @@ def test_dates_of_finviz_keep_their_precision(feed):
 
 
 def test_relative_links_belong_to_the_page_they_stand_on(feed):
-    feed.companies["AAPL"] = [
-        headline(f"Apple story {source}", source=source, link="/news/381524/story") for source in ("Zacks", "Motley Fool", "Reuters")
-    ]
+    publishers = ("Zacks", "Motley Fool", "Reuters")
+    feed.companies["AAPL"] = [headline(f"Apple story {n}", source=n, link="/news/381524/story") for n in publishers]
     links = {row["url"] for row in feed.news("AAPL.NAS")["related_news"]}
     assert links == {"https://finviz.com/news/381524/story"}
     assert service.NewsItem("x", "finviz", "x").url is None
@@ -89,7 +88,9 @@ def test_a_headline_from_the_future_is_marked_the_same_way_in_all_views(feed, mo
     assert row | ahead | {"published_at": "2026-12-02T15:20:00+00:00", "relative_time": "in 20 minutes"} == row
 
 
-@pytest.mark.parametrize(("minutes", "age"), [(1, "1 minute ago"), (100, "1 hour ago"), (30 * 60, "1 day ago"), (9 * 24 * 60, "1 week ago")])
+@pytest.mark.parametrize(
+    ("minutes", "age"), [(1, "1 minute ago"), (100, "1 hour ago"), (30 * 60, "1 day ago"), (9 * 24 * 60, "1 week ago")]
+)
 def test_all_views_write_the_age_of_a_headline_in_the_same_way(feed, monkeypatch, minutes, age):
     feed.general = [headline("Fed holds rates", minutes)]
     page = {"success": True, "items": feed.general}
@@ -106,7 +107,9 @@ def test_only_the_page_of_the_ticker_is_read_and_the_answer_names_it(feed):
 
 
 def test_a_share_listed_abroad_does_not_get_the_page_of_a_us_company(feed):
-    feed.broker["BA.L"] = SimpleNamespace(name="BA.L", path="Shares\\UK\\BA.L", description="BAE Systems PLC", currency_profit="GBP")
+    feed.broker["BA.L"] = SimpleNamespace(
+        name="BA.L", path="Shares\\UK\\BA.L", description="BAE Systems PLC", currency_profit="GBP"
+    )
     feed.companies["BA"] = [headline("Boeing (BA) wins tanker order")]
     feed.general = [headline("BAE Systems wins frigate order"), headline("Shop opens")]
     answer = feed.news("BA.L")
@@ -164,20 +167,20 @@ def test_the_answer_says_which_part_is_missing(feed):
     assert (full["success"], full["partial"], full["status"]) == (True, True, "partial")
     assert titles(full, "general_news") == ["Fed holds rates steady"]
     assert full["provider_failures"]["finviz"]["upcoming_events"] == {
-        "provider": "finviz", "endpoint": "upcoming_events", "error": RATE_LIMIT["error"], "error_code": "finviz_rate_limited",
-        "retryable": True, "retry_after_seconds": 60,
+        "provider": "finviz", "endpoint": "upcoming_events", "error": RATE_LIMIT["error"],
+        "error_code": "finviz_rate_limited", "retryable": True, "retry_after_seconds": 60,
     }  # fmt: skip
     assert full["warnings"] == ["finviz failed upcoming_events. Retry after 60 seconds."]
     compact = feed.news()
     assert (compact["partial"], compact["status"], compact["warnings"]) == (True, "partial", full["warnings"])
     assert compact["provider_failures"]["finviz"] == {
-        "error": RATE_LIMIT["error"], "error_code": "finviz_rate_limited", "retryable": True, "endpoints": ["upcoming_events"],
-        "retry_after_seconds": 60,
+        "error": RATE_LIMIT["error"], "error_code": "finviz_rate_limited", "retryable": True,
+        "endpoints": ["upcoming_events"], "retry_after_seconds": 60,
     }  # fmt: skip
 
 
 def test_a_company_page_without_headlines_is_no_failure(feed):
-    feed.companies["AAPL"] = {"success": False, "error": "No news found for AAPL", "error_code": "finviz_no_data", "retryable": False}
+    feed.companies["AAPL"] = {"success": False, "error": "Finviz lists no news.", "error_code": "finviz_no_data"}
     answer = feed.news("AAPL.NAS")
     assert answer["partial"] is False and "warnings" not in answer
 
@@ -254,7 +257,10 @@ def test_a_page_that_has_changed_costs_only_that_page(feed):
 
 @pytest.mark.parametrize(
     ("error", "code", "retryable"),
-    [(TimeoutError("timed out"), "provider_request_failed", True), (RuntimeError("boom"), "provider_request_failed", False)],
+    [
+        (TimeoutError("timed out"), "provider_request_failed", True),
+        (RuntimeError("boom"), "provider_request_failed", False),
+    ],
 )
 def test_if_nothing_comes_the_answer_is_an_error(feed, monkeypatch, error, code, retryable):
     for name in ("get_general_news", "get_economic_calendar", "read_news_file"):
@@ -273,7 +279,8 @@ def test_if_nothing_comes_the_answer_is_an_error(feed, monkeypatch, error, code,
 
 def test_a_provider_that_is_not_there_is_named(feed):
     unknown = service.fetch_unified_news(source="yahoo")
-    assert (unknown["error_code"], unknown["valid_values"]["source"]) == ("research_source_unavailable", ["auto", "finviz", "mt5"])
+    assert unknown["error_code"] == "research_source_unavailable"
+    assert unknown["valid_values"]["source"] == ["auto", "finviz", "mt5"]
     cnbc = feed.news(source="ycnbc")
     assert (cnbc["success"], cnbc["error_code"]) == (False, "research_source_unavailable")
     assert "ycnbc package is not installed" in cnbc["error"]
@@ -302,9 +309,11 @@ def test_requests_that_run_at_once_do_not_share_their_failures(feed, monkeypatch
     monkeypatch.setattr(service, "get_general_news", headlines)
     monkeypatch.setattr(service, "get_economic_calendar", calendar)
     answers = {}
-    threads = [
-        threading.Thread(name=name, target=lambda name=name: answers.update({name: feed.news("EURUSD")})) for name in ("first", "second")
-    ]
+
+    def ask():
+        answers[threading.current_thread().name] = feed.news("EURUSD")
+
+    threads = [threading.Thread(name=name, target=ask) for name in ("first", "second")]
     for thread in threads:
         thread.start()
     for thread in threads:

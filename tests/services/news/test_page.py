@@ -7,8 +7,9 @@ from tests.services.news._feed import headline, release, titles
 
 BUCKETS = ("related_news", "impact_news", "upcoming_events", "recent_events", "general_news")
 EURO = (
-    "Euro firms in quiet trade", "Lagarde defends digital currency plan", "German factory orders climb", "Euro zone lending slows",
-    "French budget vote delayed", "Italian bonds gain", "Spanish unemployment falls", "ECB survey: wages cool",
+    "Euro firms in quiet trade", "Lagarde defends digital currency plan", "German factory orders climb",
+    "Euro zone lending slows", "French budget vote delayed", "Italian bonds gain", "Spanish unemployment falls",
+    "ECB survey: wages cool",
     "Euro options point to calm", "Germany plans new grid fund", "ECB hires economist", "France sells state assets",
 )  # fmt: skip
 
@@ -18,7 +19,8 @@ def busy(feed):
     """A day with more news about the euro than fit on a page."""
     feed.general = [headline(title, 5 + n) for n, title in enumerate(EURO)]
     feed.general += [headline("ECB cuts rates by 50 basis points", 150)]
-    feed.general += [headline(title, 90) for title in ("Iran hit by missile strikes", "China halts oil imports", "Russia: war ends")]
+    shocks = ("Iran hit by missile strikes", "China halts oil imports", "Russia: war ends")
+    feed.general += [headline(title, 90) for title in shocks]
     feed.general += [headline(f"Shop number {n} opens", n) for n in range(9)]
     feed.calendar = [
         release("Bill Auction", "2026-12-02T10:15:00", importance=1),
@@ -71,7 +73,8 @@ def test_a_row_with_only_a_date_stands_behind_those_of_the_next_day(feed):
 
 def test_without_a_symbol_general_news_takes_the_places_of_the_related(busy):
     answer = busy.news()
-    assert {key: len(answer[key]) for key in answer["row_keys"]} == {"general_news": 6, "upcoming_events": 3, "recent_events": 1}
+    shown = {key: len(answer[key]) for key in answer["row_keys"]}
+    assert shown == {"general_news": 6, "upcoming_events": 3, "recent_events": 1}
     assert "ECB cuts rates by 50 basis points" in titles(answer, "general_news")
 
 
@@ -92,7 +95,9 @@ def test_the_answer_says_how_many_rows_each_bucket_has_left(busy):
     }  # fmt: skip
 
 
-@pytest.mark.parametrize(("symbol", "options"), [("EURUSD", {}), (None, {}), ("EURUSD", {"limit": 7}), ("EURUSD", {"limit": 1})])
+@pytest.mark.parametrize(
+    ("symbol", "options"), [("EURUSD", {}), (None, {}), ("EURUSD", {"limit": 7}), ("EURUSD", {"limit": 1})]
+)
 def test_following_next_offset_shows_every_row_once(busy, symbol, options):
     seen, offset = [], 0
     while offset is not None:

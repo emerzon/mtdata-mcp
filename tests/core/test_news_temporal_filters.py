@@ -188,7 +188,8 @@ def test_max_age_preserves_explicit_end(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "age", [0, 0.1, "0.1s", "1.5s", "-1h", False, float("inf"), float("nan"), "NaT", "1" * 400, "999999d", "soon", "1 parsec"]
+    "age",
+    [0, 0.1, "0.1s", "1.5s", "-1h", False, float("inf"), float("nan"), "NaT", "1" * 400, "999999d", "soon", "1 parsec"],
 )
 def test_invalid_age_cannot_open_a_zero_or_unbounded_window(monkeypatch, age):
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: pytest.fail("invalid window"))
@@ -199,8 +200,8 @@ def test_invalid_age_cannot_open_a_zero_or_unbounded_window(monkeypatch, age):
 @pytest.mark.parametrize(
     ("age", "seconds"),
     [
-        (3600, 3600), ("3600", 3600), (90.0, 90), ("60m", 3600), ("1.5h", 5400), ("1.15m", 69), ("5 secs", 5), ("10mins", 600),
-        ("2 hrs", 7200), ("1 Day", 86400), ("2w", 1209600), ("1d12h", 129600),
+        (3600, 3600), ("3600", 3600), (90.0, 90), ("60m", 3600), ("1.5h", 5400), ("1.15m", 69), ("5 secs", 5),
+        ("10mins", 600), ("2 hrs", 7200), ("1 Day", 86400), ("2w", 1209600), ("1d12h", 129600),
     ],
 )  # fmt: skip
 def test_max_age_takes_seconds_and_durations(monkeypatch, age, seconds):

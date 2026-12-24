@@ -278,7 +278,9 @@ def _terminal_roots_from_origin(roaming_path: Path) -> List[Path]:
 
 
 @lru_cache(maxsize=2)
-def _parse_news_file(path: str, timestamp_mode: str, _size: int, _changed: int) -> tuple[List[MT5NewsRecord], Dict[str, Any]]:
+def _parse_news_file(
+    path: str, timestamp_mode: str, _size: int, _changed: int
+) -> tuple[List[MT5NewsRecord], Dict[str, Any]]:
     """Read a file once for each state of it."""
     parser = MT5NewsParser(path, timestamp_mode)
     records = sorted(parser.parse(), key=lambda record: record.timestamp, reverse=True)
@@ -296,7 +298,7 @@ def read_news_file(path: str) -> tuple[List[MT5NewsRecord], Dict[str, Any]]:
     if health["status"] == "failed":
         found = health["candidates_scanned"]
         raise ValueError(f"None of the {found} headlines in the news file of MetaTrader 5 could be read.")
-    return records, {"database_path": path, "timestamp_mode": timestamp_mode, "parse_health": health}
+    return records, {"database_path": path, "timestamp_mode": timestamp_mode, "parse_health": dict(health)}
 
 
 def find_news_file() -> Optional[str]:

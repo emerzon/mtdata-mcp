@@ -27,7 +27,8 @@ class Model:
 
     def encode_document(self, texts, **options):
         self.batches.append(texts)
-        return self._vectors([next((n for word, n in self.likes.items() if word in text), 0.0) for text in texts], **options)
+        liked = [next((n for word, n in self.likes.items() if word in text), 0.0) for text in texts]
+        return self._vectors(liked, **options)
 
     @staticmethod
     def _vectors(cosines, *, normalize_embeddings, show_progress_bar):
@@ -35,12 +36,17 @@ class Model:
         return np.array([[cosine, np.sqrt(1 - cosine**2)] for cosine in cosines], dtype=np.float32)
 
 
+def library(load):
+    """A stand-in for the package sentence_transformers."""
+    return SimpleNamespace(SentenceTransformer=lambda *_, **__: load())
+
+
 @pytest.fixture
 def model(monkeypatch):
     """The model is on, and its library loads the stand-in."""
     stand_in = Model()
     monkeypatch.setattr(news_embeddings_config, "enabled", True)
-    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=lambda *_, **__: stand_in))
+    monkeypatch.setitem(sys.modules, "sentence_transformers", library(lambda: stand_in))
     shared = NewsEmbeddingService()
     monkeypatch.setattr(service, "get_news_embedding_service", lambda: shared)
     return stand_in
@@ -96,15 +102,15 @@ def test_a_failure_of_the_model_costs_only_its_scores(feed, model, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("library", "error"),
+    ("package", "error"),
     [
         (None, 'sentence-transformers is not installed. Use pip install "mtdata-mcp[news-embeddings]".'),
         # An installed library can miss a part of another one.
-        (SimpleNamespace(SentenceTransformer=lambda *_, **__: importlib.import_module("no_such_part")), "No module named 'no_such_part'"),
+        (library(lambda: importlib.import_module("no_such_part")), "No module named 'no_such_part'"),
     ],
 )
-def test_a_model_that_cannot_be_loaded_is_tried_once_and_explained(model, monkeypatch, caplog, library, error):
-    monkeypatch.setitem(sys.modules, "sentence_transformers", library)
+def test_a_model_that_cannot_be_loaded_is_tried_once_and_explained(model, monkeypatch, caplog, package, error):
+    monkeypatch.setitem(sys.modules, "sentence_transformers", package)
     embeddings = NewsEmbeddingService()
     with caplog.at_level(logging.WARNING):
         for _ in range(2):
@@ -118,7 +124,7 @@ def test_the_model_is_off_unless_it_is_wanted(feed, monkeypatch):
         monkeypatch.delenv(f"MTDATA_NEWS_EMBEDDINGS_{name}", raising=False)
     config = NewsEmbeddingsConfig()
     assert (config.enabled, config.top_n) == (False, 50)
-    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=lambda *_, **__: pytest.fail("loaded")))
+    monkeypatch.setitem(sys.modules, "sentence_transformers", library(lambda: pytest.fail("loaded")))
     feed.general = [headline("Nasdaq futures edge lower", 10), headline("Nasdaq rallies on chip results", 60)]
     assert "matching" not in feed.news("NAS100", detail="full")
 

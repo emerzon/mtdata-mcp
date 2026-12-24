@@ -15,7 +15,8 @@ def record(stamp: float, subject: str, source: str = "Wire", *, zeros_before: in
     struct.pack_into("<H", index, 6, 0x118)
     struct.pack_into("<I", index, 20, int(stamp))
     index[0x118 - zeros_before :] = b"\0" * zeros_before
-    texts = (struct.pack("<IH", len(text) * 2, kind) + text.encode("utf-16-le") for kind, text in ((3, subject), (4, source)))
+    fields = ((3, subject), (4, source))
+    texts = (struct.pack("<IH", len(text) * 2, kind) + text.encode("utf-16-le") for kind, text in fields)
     return bytes(index) + b"\0" * 12 + b"".join(texts) + struct.pack("<IHI", 4, 5, 1)
 
 

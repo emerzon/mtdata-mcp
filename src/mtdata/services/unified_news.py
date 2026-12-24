@@ -555,8 +555,10 @@ class YCNBCNewsSource:
             title = _safe_text(row.get("headline") or row.get("title"))
             if title:
                 when = _cnbc_publication_fields(_safe_text(row.get("time") or row.get("posttime")), now)
-                link = _safe_text(row.get("link")) or None
-                items.append(NewsItem(title=title, provider=self.name, source="CNBC", url=link, **when, **deepcopy(fields)))
+                link = _safe_text(row.get("link"))
+                items.append(
+                    NewsItem(title=title, provider=self.name, source="CNBC", url=link, **when, **deepcopy(fields))
+                )
         return items
 
 
@@ -855,12 +857,14 @@ class NewsAggregator:
                 "error_code": "news_symbol_unavailable",
                 "symbol": context.symbol if context is not None else symbol_norm,
                 "remediation": (
-                    "Use symbols_list to verify a broker FX or crypto symbol, or verify the standard US equity ticker used "
-                    "by the news provider. Use screener to discover supported equities."
+                    "Use symbols_list to verify a broker FX or crypto symbol, or verify the standard US equity ticker "
+                    "used by the news provider. Use screener to discover supported equities."
                 ),
                 "related_tools": ["symbols_list", "screener", "news"],
             }
-        failures = {name: details["endpoint_errors"] for name, details in source_details.items() if "endpoint_errors" in details}
+        failures = {
+            name: details["endpoint_errors"] for name, details in source_details.items() if "endpoint_errors" in details
+        }
         about = {
             "symbol": context.symbol if context is not None else None,
             "instrument": context.to_dict() if context is not None else None,

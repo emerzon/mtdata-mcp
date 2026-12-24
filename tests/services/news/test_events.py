@@ -16,7 +16,10 @@ def test_without_a_symbol_the_releases_of_all_countries_are_listed(feed):
 
 
 def test_releases_have_utc_times_and_no_place_among_the_headlines(feed):
-    feed.calendar = [release("PPI", "2026-12-03T08:30:00"), release("House Price Index", "2026-12-02T08:30:00", importance=2)]
+    feed.calendar = [
+        release("PPI", "2026-12-03T08:30:00"),
+        release("House Price Index", "2026-12-02T08:30:00", importance=2),
+    ]
     feed.general = [headline("Israel launches strikes on Iran")]
     for symbol in ("US500", "AAPL"):
         feed.companies["AAPL"] = []
@@ -46,14 +49,15 @@ def test_a_release_without_a_time_belongs_to_its_day_in_new_york(feed):
 
 
 def test_the_period_of_a_release_has_a_date_of_its_own(feed):
-    feed.calendar = [release("CPI", "2026-12-03T08:30:00", reference="12/19", actual="3.2%", forecast="3.1%", previous="3.0%")]
+    feed.calendar = [release("CPI", "2026-12-03T08:30:00", reference="12/19", actual="3.2%", forecast="3.1%")]
     (event,) = feed.news("USDJPY")["upcoming_events"]
     assert event["reference_date"] == "2026-12-19"
     assert "Reference:" not in event["summary"] and "Actual: 3.2%" in event["summary"]
 
 
 def test_recurring_releases_stay_apart_and_doubles_do_not(feed):
-    october, november = release("CPI", "2026-12-03T08:30:00", reference="Oct"), release("CPI", "2026-12-04T08:30:00", reference="Nov")
+    october = release("CPI", "2026-12-03T08:30:00", reference="Oct")
+    november = release("CPI", "2026-12-04T08:30:00", reference="Nov")
     feed.calendar = [october, november, november]
     feed.general = [headline("CPI", 5)]
     answer = feed.news(detail="full")

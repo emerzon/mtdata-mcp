@@ -24,8 +24,9 @@ _OTHER_MEANINGS = re.compile(
     r"(?:dollar|euro) (?:general|tree|stores?|value|terms|hedges?|stablecoins?|20\d\d)|\w+illion-dollar"
     r"|\d[\d,.]*[- ]pounds?|pounds? (?:of|the)|fed up"
     r"|(?:olive|palm|soybean|cooking|vegetable|fish|snake|motor|essential) oils?|oil (?:paint\w*|changes?)"
-    r"|gold(?:en)? (?:medal\w*|rush|cards?|standard|cup|coast)|silver (?:medal\w*|lining|screen|spoon|lake)|dow (?:inc|chemical)"
-    r"|(?:price|bidding|turf|culture|talent|streaming|star) wars?|tug of war|civil war(?:-era)?|war (?:chest|room|of words)"
+    r"|gold(?:en)? (?:medal\w*|rush|cards?|standard|cup|coast)|silver (?:medal\w*|lining|screen|spoon|lake)"
+    r"|dow (?:inc|chemical)|(?:price|bidding|turf|culture|talent|streaming|star) wars?|tug of war|civil war(?:-era)?"
+    r"|war (?:chest|room|of words)"
     r"|(?:heart|panic|shark) attacks?|(?:car|plane|train|bus) crash\w*|crash (?:course|test|diet)s?"
     r"|(?:on|to) (?:the )?nasdaq|nasdaq(?=-listed|:)|(?:bitcoin|crypto) treasury|by default"
     r")\b|(?:(?<=canadian)|(?<=australian)|(?<=zealand)|(?<=singapore)|(?<=hong kong)) dollars?",
@@ -97,12 +98,13 @@ def related_words(title: str, context: InstrumentContext) -> Tuple[List[str], Li
 # War, trade and politics matter with any country, large moves only with a market or the economy: "American Airlines
 # shares plunge" is news about one company.
 _POLITICS = re.compile(
-    r"\b(?:wars?|invasion|invad\w+|missiles?|air ?strikes?|strikes on|strikes(?= (?:Iran|Israel|Russia|Ukrain|Leban|Gaza))"
-    r"|launch\w* strikes|attacks?|troops|military"
+    r"\b(?:wars?|invasion|invad\w+|missiles?|air ?strikes?|launch\w* strikes|attacks?|troops|military"
+    r"|strikes on|strikes(?= (?:Iran|Israel|Russia|Ukrain|Leban|Gaza))"
     r"|cease-?fire|truce|peace (?:deal|talks|plan)|sanctions?|embargo|blockade|coup|martial law|impeach\w*"
     r"|tariffs?|trade (?:deal|war|truce|talks)|export (?:ban|curb|control)s?"
     r"|(?:halt|suspend|ban)\w*\b.{0,20}\b(?:gas|oil|grain|exports?|imports?)"
-    r"|(?:credit|sovereign|top|AAA) rating|(?:moody's|fitch)\b.{0,20}\bdowngrad\w+|default\w*|debt (?:ceiling|limit|crisis))\b",
+    r"|(?:credit|sovereign|top|AAA) rating|(?:moody's|fitch)\b.{0,20}\bdowngrad\w+|default\w*"
+    r"|debt (?:ceiling|limit|crisis))\b",
     re.IGNORECASE,
 )
 _RATE_DECISION = (

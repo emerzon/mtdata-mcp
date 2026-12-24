@@ -149,8 +149,8 @@ SYMBOLS_OF = [
     ("Fed up with fees? Try these accounts", ""),
     ("Pound the pavement: how one realtor sells", ""),
 ]
-# Third set, written after the lists, so it showed what to expect of new headlines: 1% were lost and 5% of those found were
-# wrong, before the lists learned "Silver Lake", "Gold Coast" and "Dow Chemical".
+# Third set, written after the lists, so it showed what to expect of new headlines: 1% were lost and 5% of those found
+# were wrong, before the lists learned "Silver Lake", "Gold Coast" and "Dow Chemical".
 _FX = "EURUSD GBPUSD USDJPY AUDUSD NZDUSD USDCAD USDCHF USDCNH USDSEK"
 _FED = _FX + " US500 NAS100 US30 XAUUSD XAGUSD"
 LATER_SYMBOLS_OF = [

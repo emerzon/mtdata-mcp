@@ -76,8 +76,8 @@ COMPANIES = [
 ]  # fmt: skip
 
 
-# Written after the rule, so it showed what to expect of new headlines: 53 of 59 were found and 2 of 60 wrongly taken, before
-# the rule learned "Dow Inc", "$3M" and "Chewy".
+# Written after the rule, so it showed what to expect of new headlines: 53 of 59 were found and 2 of 60 wrongly taken,
+# before the rule learned "Dow Inc", "$3M" and "Chewy".
 LATER_COMPANIES = [
     ("ABNB", "Airbnb Inc",
      ["Airbnb sees slower bookings into spring", "Airbnb Tops Revenue Estimates"],
@@ -178,7 +178,8 @@ def names(ticker, company, title):
 @pytest.mark.parametrize(
     ("companies", "least_found", "most_wrong"),
     [
-        (COMPANIES, 0.95, 0.08),  # 54 of 56 and 4 of 56, one of which does name the company. The rule before took 35 and 6.
+        # 54 of 56 and 4 of 56, one of which does name the company. The rule before took 35 and 6.
+        (COMPANIES, 0.95, 0.08),
         (LATER_COMPANIES, 0.92, 0.0),  # 55 of 59 and none of 60
     ],
 )

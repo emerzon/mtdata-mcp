@@ -9,14 +9,16 @@ from tests.services.news._feed import ago, headline, mt5_headline, titles
 
 # Written and labelled by two people. In the first pairs both titles tell the same event.
 SAME = [
-    ("ECB cuts rates by 25 basis points as inflation eases", "ECB cuts rates by 25 basis points as inflation eases - Reuters"),
+    ("ECB cuts rates by 25 basis points as inflation eases",
+     "ECB cuts rates by 25 basis points as inflation eases - Reuters"),
     ("Nvidia Shares Hit Record High After Earnings Beat", "Nvidia shares hit record high after earnings beat"),
     ("Gold hits record high above $4,500", "Gold prices hit record high above $4,500 on safe-haven demand"),
     ("UK inflation slows to 2.9% in November", "UK Inflation Slows to 2.9% in November, Boosting Rate-Cut Bets"),
-    ("Dow tumbles 800 points as tariffs spook investors", "WRAPUP 3-Dow tumbles 800 points as tariffs spook investors, oil slides"),
+    ("Dow tumbles 800 points as tariffs spook investors",
+     "WRAPUP 3-Dow tumbles 800 points as tariffs spook investors, oil slides"),
     ("Treasury's bond-buyback plans lift stocks", "Treasury\u2019s bond-buyback plans lift stocks - MarketWatch"),
     ("UPDATE 1-Fed cuts rates by a quarter point", "UPDATE 2-Fed cuts rates by a quarter point - Reuters"),
-]
+]  # fmt: skip
 DIFFERENT = [
     ("Fed raises rates by 25 basis points", "Fed cuts rates by 25 basis points"),
     ("Euro rises to three-week high against dollar", "Euro falls to three-week low against dollar"),
@@ -72,7 +74,8 @@ def test_one_story_takes_one_row_with_the_first_report_and_names_the_others(feed
 
 
 def test_the_same_address_is_the_same_story():
-    items = [service.NewsItem(title, "p", "s", url="https://example.test/live", published_at=ago(n)) for n, title in enumerate("AB")]
+    link = "https://example.test/live"
+    items = [service.NewsItem(title, "p", "s", url=link, published_at=ago(n)) for n, title in enumerate("AB")]
     (story,) = service._merge_stories(items)
     assert (story.title, story.metadata["merged_titles"]) == ("B", ["A"])
 
@@ -80,7 +83,8 @@ def test_the_same_address_is_the_same_story():
 def test_bulletins_with_a_short_title_are_separate_unless_minutes_apart():
     start = datetime(2026, 8, 5, 15, tzinfo=timezone.utc)
     rows = [service.NewsItem("Market update", "mt5", "wire", published_at=start + timedelta(minutes=n)) for n in (0, 5, 60)]
-    rows += [service.NewsItem("Market update", "finviz", "wire", publication_date=day) for day in ("2026-08-01", "2026-08-02")]
+    days = ("2026-08-01", "2026-08-02")
+    rows += [service.NewsItem("Market update", "finviz", "wire", publication_date=day) for day in days]
     assert service._merge_stories(rows) == [rows[0], *rows[2:]]
 
 
@@ -99,16 +103,15 @@ def test_a_row_with_only_a_date_is_the_same_story_as_one_of_that_day(feed):
 
 
 def test_headlines_in_other_scripts_are_not_all_the_same():
-    items = [service.NewsItem(title, "mt5", "wire", published_at=ago(1)) for title in ("ЕЦБ снизил ставку", "Нефть дорожает", "欧元上涨", "美元下跌")]
+    others = ("ЕЦБ снизил ставку", "Нефть дорожает", "欧元上涨", "美元下跌")
+    items = [service.NewsItem(title, "mt5", "wire", published_at=ago(1)) for title in others]
     assert len(service._merge_stories(items)) == 4
 
 
 def test_the_headlines_of_two_months_are_merged_in_a_moment():
     words = "euro yen gold oil stocks bonds banks rates jobs trade china japan france".split()
-    items = [
-        service.NewsItem(f"{words[n % 13]} {words[n % 7]} report {n} says {words[n % 11]} moves", "mt5", "wire", published_at=ago(n * 5))
-        for n in range(16000)
-    ]
+    reports = (f"{words[n % 13]} {words[n % 7]} report {n} says {words[n % 11]} moves" for n in range(16000))
+    items = [service.NewsItem(title, "mt5", "wire", published_at=ago(n * 5)) for n, title in enumerate(reports)]
     begin = datetime.now()
     assert len(service._merge_stories(items)) == 16000
     assert (datetime.now() - begin).total_seconds() < 8  # 1 s; a look at the stories of all days took 20 s

@@ -38,7 +38,8 @@ class Currency(NamedTuple):
 CURRENCIES = {
     code: Currency(_terms(f"{code}, {money}"), _terms(bank), _terms(places))
     for code, money, bank, places in (
-        ("USD", "dollar, greenback", "Fed, FOMC, Federal Reserve, Warsh", "US, United States, America, American, White House, Trump"),
+        ("USD", "dollar, greenback", "Fed, FOMC, Federal Reserve, Warsh",
+         "US, United States, America, American, White House, Trump"),
         ("EUR", "euro", "ECB, European Central Bank, Lagarde",
          "euro zone, eurozone, euro area, Germany, German, Bund, France, French, Italy, Italian, Spain, Spanish"),
         ("GBP", "pound, sterling", "BoE, Bank of England", "UK, Britain, British, gilt"),
@@ -75,8 +76,8 @@ def _assets(*rows: tuple[str, str, str, str, str, str]) -> Dict[str, Asset]:
 
 INDICES = _assets(
     ("SPX", "S&P 500, S&P, SPX, Nasdaq, Dow", "US500, SPX500, SP500, SPX", "USD", "ES", ".SPX"),
-    ("NAS", "Nasdaq, NDX, tech stocks, tech shares, technology stocks, chip stocks, Big Tech, Magnificent Seven", "NAS100, US100, USTEC, NDX, NASDAQ",
-     "USD", "NQ", ".NDX"),
+    ("NAS", "Nasdaq, NDX, tech stocks, tech shares, technology stocks, chip stocks, Big Tech, Magnificent Seven",
+     "NAS100, US100, USTEC, NDX, NASDAQ", "USD", "NQ", ".NDX"),
     ("DJI", "Dow, DJIA", "US30, DJ30, DJI, WS30", "USD", "YM", ".DJI"),
     ("RUT", "Russell 2000, small-cap stocks", "US2000, RUSSELL", "USD", "ER2", ".RUT"),
     ("DAX", "DAX, European stocks, European shares", "GER40, GER30, DE40, DE30, DAX", "EUR", "DY", ".GDAXI"),

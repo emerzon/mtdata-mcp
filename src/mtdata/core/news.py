@@ -541,8 +541,8 @@ def news(
         Field(
             ge=1,
             description=(
-                f"Most rows of one page, over all buckets. Default {_NEWS_COMPACT_BROAD_LIMIT}. With detail=full there is no "
-                "limit, or 20 for view=ticker and view=market."
+                f"Most rows of one page, over all buckets. Default {_NEWS_COMPACT_BROAD_LIMIT}. "
+                "With detail=full there is no limit, or 20 for view=ticker and view=market."
             ),
         ),
     ] = None,
@@ -615,7 +615,7 @@ def news(
     what their words say and by their age. Use ``view="ticker"`` or ``view="market"`` for a raw provider page.
 
     With a symbol, the answer has these buckets. Without one, it has the last three.
-    - `related_news`: headlines that name the instrument, its currencies, their central banks or economies, or the company.
+    - `related_news`: headlines that name the instrument or company, its currencies, or their central banks or economies.
     - `impact_news`: up to three shocks that can move many markets, such as a rate decision, a war, or a bank failure.
     - `upcoming_events`: US releases of the next seven days that matter for the instrument.
     - `recent_events`: US releases that are out, today's first, then those of the last business day.
@@ -637,7 +637,8 @@ def news(
     limit_per_bucket : int, optional
         Most rows of each bucket.
     offset : int, optional
-        Rows to skip. Pass pagination.next_offset for the next page. With only ``limit_per_bucket`` it counts in each bucket.
+        Rows to skip. Pass pagination.next_offset for the next page. With only ``limit_per_bucket`` it counts in each
+        bucket.
     source : {"auto", "finviz", "mt5", "ycnbc"}, optional
         ``auto`` (default) merges every available source, the others ask one. ``ycnbc`` needs the ``news-ycnbc`` extra.
     view : {"unified", "ticker", "market"}, optional

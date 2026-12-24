@@ -95,9 +95,9 @@ class TestTimesOfFinviz:
         assert finviz_dates.parse_finviz_datetime(text).isoformat(timespec="minutes") == f"{utc}+00:00"
         assert finviz_dates.parse_finviz_date_only_token(text) is None
 
-    @pytest.mark.parametrize("text", ["2026-01-15", "2026-01-15T00:00:00", "2026-01-15T00:00:00Z", "2026-01-15T00:00:00+00:00"])
-    def test_midnight_means_a_day_without_a_time(self, text):
-        assert finviz_dates.parse_finviz_date_only_token(text) == datetime.date(2026, 1, 15)
+    @pytest.mark.parametrize("time", ["", "T00:00:00", "T00:00:00Z", "T00:00:00+00:00"])
+    def test_midnight_means_a_day_without_a_time(self, time):
+        assert finviz_dates.parse_finviz_date_only_token(f"2026-01-15{time}") == datetime.date(2026, 1, 15)
 
     @pytest.mark.parametrize("year", [2026, 2028])
     def test_a_leap_day_without_a_year_is_the_last_one(self, year):

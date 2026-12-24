@@ -63,7 +63,8 @@ def test_a_headline_about_the_symbol_is_searched_in_the_last_four_days(feed, min
     ],
 )
 def test_a_window_finds_its_releases(feed, window, days):
-    feed.calendar = [release(f"CPI {day}", (at(1, "08:30") + timedelta(days=day - 1)).strftime("%Y-%m-%dT%H:%M:%S")) for day in (-7, 14, 18, 28)]
+    first = at(1, "08:30").replace(tzinfo=None)
+    feed.calendar = [release(f"CPI {day}", (first + timedelta(day - 1)).isoformat()) for day in (-7, 14, 18, 28)]
     if "start" not in window:
         feed.set_time(at(10))
     answer = feed.news(**window, detail="full")
@@ -71,7 +72,9 @@ def test_a_window_finds_its_releases(feed, window, days):
     assert [row["title"] for row in found] == [f"CPI {day} (USD)" for day in days]
 
 
-@pytest.mark.parametrize("window", [{"start": "2025-01-01"}, {"start": "2025-01-01", "end": "2027-12-31"}, {"max_age": "365d"}])
+@pytest.mark.parametrize(
+    "window", [{"start": "2025-01-01"}, {"start": "2025-01-01", "end": "2027-12-31"}, {"max_age": "365d"}]
+)
 def test_a_long_window_reads_the_weeks_around_today_only(feed, window):
     feed.news(**window)
     weeks = [asked for asked in feed.asked if asked[0] == "calendar"]

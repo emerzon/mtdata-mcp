@@ -15,7 +15,8 @@ def test_a_companys_page_counts_as_a_whole_with_the_rows_that_name_it_first(feed
     related = feed.news("AAPL.NAS", detail="full")["related_news"]
     kinds = {row["title"][:7]: row["kind"] for row in related}
     assert kinds == {
-        "Netflix": "provider_associated", "Apple s": "direct_symbol", "Kestra ": "provider_associated", "iPhone ": "direct_symbol",
+        "Netflix": "provider_associated", "Apple s": "direct_symbol", "Kestra ": "provider_associated",
+        "iPhone ": "direct_symbol",
     }  # fmt: skip
     scores = {row["title"][:7]: row["relevance_score"] for row in related}
     assert min(scores["Apple s"], scores["iPhone "]) > max(scores["Netflix"], scores["Kestra "]) > 0
@@ -98,8 +99,9 @@ def test_big_events_lead_the_general_news_for_hours(feed):
 
 # Tickers as Finviz sends them.
 US_RELEASES = {
-    "Non Farm Payrolls": "NFP TCH", "Inflation Rate YoY": "CPI YOY", "Unemployment Rate": "USURTOT", "GDP Growth Rate": "GDP CQOQ",
-    "ISM Manufacturing PMI": "NAPMPMI", "Retail Sales": "RSTAMOM", "Fed Decision": "FDTR", "Hourly Earnings": "UNITEDSTANONFAR",
+    "Non Farm Payrolls": "NFP TCH", "Inflation Rate YoY": "CPI YOY", "Unemployment Rate": "USURTOT",
+    "GDP Growth Rate": "GDP CQOQ", "ISM Manufacturing PMI": "NAPMPMI", "Retail Sales": "RSTAMOM", "Fed Decision": "FDTR",
+    "Hourly Earnings": "UNITEDSTANONFAR",
 }  # fmt: skip
 
 
