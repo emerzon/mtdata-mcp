@@ -1,17 +1,6 @@
-from datetime import datetime, timezone
 from unittest.mock import patch
 
-import pytest
-
-from mtdata.core.finviz import (
-    finviz_earnings,
-    finviz_filters_list,
-    finviz_forex,
-    finviz_insider,
-    finviz_insider_activity,
-    finviz_peers,
-    finviz_ratings,
-)
+from mtdata.core.finviz import finviz_forex
 from mtdata.core.finviz.common import _normalize_finviz_market_payload
 
 

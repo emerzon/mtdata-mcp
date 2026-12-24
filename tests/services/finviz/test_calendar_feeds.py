@@ -72,5 +72,3 @@ def test_a_feed_with_another_page_size_is_not_read_wrongly(site):
     site.pages["/api/calendar/earnings"] = {"items": [], "pageSize": 20, "totalItemsCount": 0}
     result = get_earnings_calendar_api(date_from="2026-01-05", date_to="2026-01-12")
     assert result["error_code"] == "finviz_parse_error"
-
-

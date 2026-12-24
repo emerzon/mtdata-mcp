@@ -3,10 +3,8 @@ Tests for finviz service and tools.
 """
 
 import datetime
-import re
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import pandas as pd
 import pytest
 
 from mtdata.services.finviz.symbols import looks_like_non_equity_symbol
@@ -576,4 +574,3 @@ class TestFinvizTools:
         assert "compact, standard, summary, full" in result["error"]
         assert result["error_code"] == "finviz_insider_activity_invalid_detail"
         mock_get_activity.assert_not_called()
-

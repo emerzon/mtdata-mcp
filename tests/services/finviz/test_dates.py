@@ -78,6 +78,7 @@ class TestDatesModuleIsoParsing:
     def test_normalize_finviz_date_string_accepts_iso_datetime(self):
         assert finviz_dates.normalize_finviz_date_string("2024-06-09T12:34:56Z") == "2024-06-09"
 
+
 class TestFilterCalendarEventsByDate:
     def test_filters_by_date_range(self):
         events = [

@@ -415,6 +415,7 @@ and its `error_code` tells you why:
 | `finviz_rate_limited` | Too many requests in a short time. | Wait for `retry_after_seconds`. |
 | `finviz_connection_error`, `finviz_timeout` | finviz.com cannot be reached. | Check the internet connection and the firewall. |
 | `finviz_symbol_not_found`, `finviz_unsupported_symbol` | The symbol is not a share listed in the US. | Pass the US ticker, such as `AAPL`. |
+| `finviz_no_data` | The page was read, but Finviz lists nothing of this kind, for example no insider trades. | Nothing is wrong. |
 
 Right after Finviz has changed its pages, there may be no update yet. The data
 from your broker do not depend on Finviz, so all other tools keep working.

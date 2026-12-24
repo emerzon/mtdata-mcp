@@ -143,8 +143,9 @@ def calendar(
     period : str, optional
         Earnings period view: this-week, next-week, previous-week, this-month.
     start, end : str, optional
-        Range of days. Without them the next 7 days (economic) or 30 days. With
-        only a past ``end``, the 7 days before it.
+        Range of days. Without them the next 7 days (economic) or 30 days.
+        ``start`` alone covers the 7 days after it, a past ``end`` alone the 7
+        days before it.
     impact, country, currency, upcoming
         Economic filters.
     source : {"auto", "finviz", "mt5"}

@@ -280,5 +280,3 @@ def test_economic_calendar_trade_balance_uses_currency_unit_when_unparseable() -
     assert row["raw_previous"] == "n.a."
     assert row["raw_forecast"] == "n.a."
     assert "previous_value" not in row
-
-

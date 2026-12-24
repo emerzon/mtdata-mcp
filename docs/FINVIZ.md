@@ -222,7 +222,7 @@ mtdata-cli calendar --kind earnings --view period --period this-week --include-e
 | `--period` | `this-week` | With `--view period`: `this-week`, `next-week`, `previous-week`, `this-month`. |
 | `--impact` | (all) | Economic only: `low`, `medium`, `high`, or comma-separated such as `high,medium`. |
 | `--country` / `--currency` | (none) | Economic only, for example `US` / `USD`. Finviz currently covers US releases; a non-US filter can return an empty table even when that region has events. |
-| `--start` / `--end` | next 7 days (economic) or 30 days | Inclusive `YYYY-MM-DD`, ISO timestamp, or relative date such as `yesterday`. Dates are days in New York. A timestamp selects economic releases by their time; for earnings and dividends only its day counts, because Finviz gives no more. Only a past `--end` covers the 7 days before it. |
+| `--start` / `--end` | next 7 days (economic) or 30 days | Inclusive `YYYY-MM-DD`, ISO timestamp, or relative date such as `yesterday`. Dates are days in New York. A timestamp selects economic releases by their time; for earnings and dividends only its day counts, because Finviz gives no more. `--start` alone covers the 7 days after it, a past `--end` alone the 7 days before it. |
 | `--upcoming` | live default | Economic only: keep unreleased events. Defaults on when no date range is passed, off for an explicit range. |
 | `--include-elapsed` | `false` | Period view: include reports that are out already. `previous-week` is always an archive. |
 | `--limit` / `--page` | `20` / `1` | Page size. |
@@ -315,11 +315,12 @@ that of the last regular close, whose time is `latest_completed_session`, and a
 warning says so.
 
 Finviz limits how often it can be asked. mtdata therefore loads a page only
-once for all sections of a company, and keeps what it has read for a minute:
-the same question costs nothing, and `data_fetched_at` still says when the page
-was downloaded. If Finviz wants a pause, the answer is
-`error_code=finviz_rate_limited` with `retry_after_seconds`, and no tool asks
-Finviz again before that time is over.
+once for all sections of a company. A running server or `mtdata-cli shell` also
+keeps what it has read for a minute: the same question costs nothing, and
+`data_fetched_at` still says when the page was downloaded. If Finviz wants a
+pause, the answer is `error_code=finviz_rate_limited` with
+`retry_after_seconds`, and the server does not ask Finviz again before that time
+is over. A single CLI command remembers nothing, so please wait yourself.
 
 ### Company percentages and fields
 

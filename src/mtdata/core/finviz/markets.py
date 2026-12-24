@@ -166,8 +166,7 @@ def finviz_crypto(
     """
     Get cryptocurrency performance from Finviz.
     
-    Returns performance data for major cryptocurrencies including
-    price, daily change, volume, and market cap.
+    Returns the price and the percent moves of major cryptocurrencies.
 
     Use offset with limit to retrieve consecutive non-overlapping rows.
     
