@@ -1178,6 +1178,7 @@ def fetch_history(
     start: Optional[str] = None,
     end: Optional[str] = None,
     drop_last_live: bool = True,
+    range_selection: Optional[str] = None,
 ) -> pd.DataFrame:
     """Fetch analysis history through the canonical market-data gateway."""
     return fetch_history_frame(
@@ -1188,6 +1189,7 @@ def fetch_history(
         start=start,
         end=end,
         include_incomplete=not drop_last_live,
+        range_selection=range_selection,
     )
 
 

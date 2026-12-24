@@ -397,6 +397,7 @@ class TestFetchHistory:
             start=None,
             end=None,
             include_incomplete=True,
+            range_selection=None,
         )
 
     def test_propagates_gateway_error(self):

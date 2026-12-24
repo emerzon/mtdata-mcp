@@ -463,7 +463,7 @@ def compute_support_resistance_payload(
                 "need": int(limit),
             }
             if start or end:
-                history_kwargs.update({"start": start, "end": end})
+                history_kwargs.update({"start": start, "end": end, "range_selection": "last_n"})
             frame = fetch_history_impl(**history_kwargs)
             if frame is None:
                 raise RuntimeError("No history available")
@@ -997,7 +997,7 @@ def confluence_levels(  # noqa: C901
             historical_cutoff = _pivot_cutoff(end)
             if end and historical_cutoff is None:
                 return {"error": "Invalid end time."}
-            historical_window = bool(start or end)
+            historical_window = bool(end)
 
             gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
             gateway.ensure_connection()
@@ -1383,7 +1383,7 @@ def support_resistance_levels(  # noqa: C901
             reference_price_source = None
             reference_quote_as_of = None
             reference_quote_context: Dict[str, Any] = {}
-            if not start and not end:
+            if not end:
                 tick, tick_price, reference_quote_context = _resolve_reference_quote(
                     gateway,
                     resolved_symbol,

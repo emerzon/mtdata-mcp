@@ -61,8 +61,8 @@ mtdata-cli support_resistance_levels EURUSD --timeframe auto --detail standard -
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `timeframe` | `H1` | Bar timeframe, or `auto` to merge levels from M15, H1, H4, and D1. |
-| `lookback` | `200` | Maximum bars used to detect levels (after any `start`/`end` window). |
-| `start` / `end` | — | Optional time window (e.g. `"1 month ago"`, `"now"`). |
+| `lookback` | `200` | Bars to search: the newest ones inside the window. |
+| `start` / `end` | — | Optional time window. `start` (e.g. `"1 month ago"`) leaves out older bars. Without an `end` the window runs until now and distances use the live price; with one they use the last close before it. |
 | `tolerance_pct` | `0.15` | Price-cluster tolerance in percentage points (`0.15` = 0.15%) when grouping touches into one level. |
 | `min_touches` | `2` | Minimum tests before a price qualifies as a level. |
 | `max_levels` | `4` | Maximum levels to return. |

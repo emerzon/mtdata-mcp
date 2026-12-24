@@ -293,6 +293,7 @@ def test_fetch_history_delegates_to_canonical_gateway(monkeypatch):
         start=None,
         end=None,
         include_incomplete=True,
+        range_selection=None,
     )
 
 
@@ -318,6 +319,7 @@ def test_fetch_history_delegates_ranges_and_closed_bar_policy(monkeypatch):
         start="2026-08-01",
         end="2026-08-10",
         include_incomplete=False,
+        range_selection=None,
     )
 
 

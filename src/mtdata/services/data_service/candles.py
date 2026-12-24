@@ -2385,8 +2385,12 @@ def fetch_history_frame(  # noqa: C901
     include_incomplete: bool = False,
     retry: bool = True,
     gateway: Any = None,
+    range_selection: Optional[str] = None,
 ) -> pd.DataFrame:
     """Return analysis-ready MT5 candles with native UTC epoch timestamps.
+
+    ``range_selection="last_n"`` loads and returns only the newest ``count`` bars
+    of the window that starts at ``start``.
 
     History-quality diagnostics and any cleanup warnings are attached to the
     returned frame's ``attrs`` without changing the DataFrame return contract.
@@ -2432,7 +2436,8 @@ def fetch_history_frame(  # noqa: C901
             parsed_start = parsed
             start = parsed.isoformat().replace("+00:00", "Z")
     fetch_count = requested_count
-    if parsed_start is not None and parsed_end is not None:
+    newest_only = range_selection == "last_n"
+    if parsed_start is not None and parsed_end is not None and not newest_only:
         span_seconds = max(0.0, (parsed_end - parsed_start).total_seconds())
         seconds_per_bar = int(TIMEFRAME_SECONDS[timeframe])
         fetch_count = max(
@@ -2458,6 +2463,7 @@ def fetch_history_frame(  # noqa: C901
             "sanity_check": False,
             "diagnostics": diagnostics,
             "symbol_info": info or info_before,
+            "range_selection": range_selection,
         }
         if gateway is not None:
             fetch_kwargs["gateway"] = gateway
@@ -2520,9 +2526,9 @@ def fetch_history_frame(  # noqa: C901
     if not include_incomplete and not resolved_end:
         df, _trimmed = _drop_incomplete_tail_df(df, timeframe)
 
-    if start and not resolved_end and len(df) > requested_count:
+    if start and not resolved_end and not newest_only and len(df) > requested_count:
         df = df.iloc[:requested_count]
-    elif not start and len(df) > requested_count:
+    elif (newest_only or not start) and len(df) > requested_count:
         df = df.iloc[-requested_count:]
     df = df.reset_index(drop=True)
 
@@ -2531,7 +2537,7 @@ def fetch_history_frame(  # noqa: C901
     if df.attrs.get("invalid_candle_epochs") and len(df):
         lower = float(df["time"].iloc[0])
         upper = min(parsed_end.timestamp(), time.time()) if parsed_end else time.time()
-        if start and not resolved_end and len(df) == requested_count:
+        if start and not resolved_end and not newest_only and len(df) == requested_count:
             upper = float(df["time"].iloc[-1]) if include_incomplete else bar_close_epoch(df["time"].iloc[-1], timeframe)
         df.attrs["invalid_candle_epochs"] = tuple(
             epoch for epoch in df.attrs["invalid_candle_epochs"]
