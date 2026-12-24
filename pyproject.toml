@@ -86,7 +86,6 @@ forecast-classical = [
     "sktime>=1.1.0",
     "mlforecast>=1.1.0",
     "lightgbm>=4.7.0",
-    "coreforecast>=0.0.18",
 ]
 forecast-foundation = [
     # Raise the lower limit only if you must. pip then replaces a torch that uses the GPU by the one from PyPI, which only
@@ -127,7 +126,6 @@ all = [
     "sktime>=1.1.0",
     "mlforecast>=1.1.0",
     "lightgbm>=4.7.0",
-    "coreforecast>=0.0.18",
     "torch>=2.13.0,<3",
     "pillow>=12.3.0",
     "accelerate>=1.14.0",
