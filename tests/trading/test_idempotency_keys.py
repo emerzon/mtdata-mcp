@@ -1,6 +1,7 @@
 """A repeated key must never trade twice, whatever went wrong the first time, and must not hide an order either."""
 
 import sqlite3
+from functools import lru_cache
 
 import pytest
 
@@ -52,7 +53,7 @@ def test_a_store_of_its_own_is_used_even_while_it_is_empty(tmp_path):
     own, request = SQLiteIdempotencyStore(tmp_path / "own.sqlite3"), TradeModifyRequest(ticket=1, dry_run=False, idempotency_key="k")
     for _ in range(2):
         answer = keys.run_once_per_key(request, lambda: {"success": True}, operation="trade_modify", store=own)
-    assert answer["duplicate"] is True and len(own) == 1 and keys.DEFAULT_STORE.check("k") is None
+    assert answer["duplicate"] is True and len(own) == 1 and keys.shared_store().check("k") is None
 
 
 def test_a_repeated_request_with_an_unknown_outcome_keeps_the_warning(broker):
@@ -96,7 +97,7 @@ def test_a_store_that_cannot_be_written_hides_no_trade(broker, trade, monkeypatc
         raise sqlite3.OperationalError("database or disk is full")
 
     with monkeypatch.context() as broken:
-        broken.setattr(keys.DEFAULT_STORE, "record", full)
+        broken.setattr(keys.shared_store(), "record", full)
         first = trade()
     assert first["success"] is True
     assert "idempotency_key_not_stored" in [warning["code"] for warning in first["warnings"] if isinstance(warning, dict)]
@@ -179,7 +180,7 @@ def test_a_keyed_order_needs_to_know_its_account(broker, monkeypatch):
 
 
 def test_a_key_of_an_earlier_version_still_counts(broker):
-    keys.DEFAULT_STORE.record("k", {"success": True, "order": 7}, request_signature=None)
+    keys.shared_store().record("k", {"success": True, "order": 7}, request_signature=None)
     assert place(**ORDER)["duplicate"] is True and not broker.sent
 
 
@@ -215,10 +216,23 @@ def test_a_preview_leaves_the_key_alone(broker):
     assert place(**ORDER)["success"] is True and len(broker.sent) == 1
 
 
-def test_a_store_that_somebody_removes_is_made_again(broker, monkeypatch, tmp_path):
-    """The answer said 'no such table', and to remove the file, until the server was started again."""
+@pytest.fixture
+def path(monkeypatch, tmp_path):
+    """The settings name this file as the store, and the first request is still to come."""
     path = tmp_path / "keys.sqlite3"
-    monkeypatch.setattr(keys, "DEFAULT_STORE", SQLiteIdempotencyStore(path))
+    monkeypatch.setenv("MTDATA_TRADE_IDEMPOTENCY_DB", str(path))
+    monkeypatch.setattr(keys, "shared_store", lru_cache(keys.shared_store.__wrapped__))
+    return path
+
+
+def test_a_store_that_is_named_after_the_tools_were_loaded_is_used(broker, path):
+    """The Web API reads the settings file last. Its keys went to another store than those of MCP and the CLI."""
+    place(**ORDER)
+    assert len(SQLiteIdempotencyStore(path)) == 1 and place(**ORDER)["duplicate"] is True
+
+
+def test_a_store_that_somebody_removes_is_made_again(broker, path, tmp_path):
+    """The answer said 'no such table', and to remove the file, until the server was started again."""
     place(**ORDER)
     for file in tmp_path.iterdir():
         file.unlink()
@@ -227,11 +241,9 @@ def test_a_store_that_somebody_removes_is_made_again(broker, monkeypatch, tmp_pa
 
 
 @pytest.mark.parametrize("damage", ["no database", "folder"])
-def test_a_damaged_store_stops_only_live_orders_with_a_key(broker, monkeypatch, tmp_path, damage):
+def test_a_damaged_store_stops_only_live_orders_with_a_key(broker, path, damage):
     """The file was opened while the tools were loaded, so that not even a price could be read."""
-    path = tmp_path / "keys.sqlite3"
     path.write_text("no database at all, but long enough to be one" * 20) if damage == "no database" else path.mkdir()
-    monkeypatch.setattr(keys, "DEFAULT_STORE", SQLiteIdempotencyStore(path))
     assert preview(**ORDER)["success"] is True
     refused = place(**ORDER)
     assert refused["error_code"] == "idempotency_store_unavailable" and str(path) in refused["store"]

@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import sqlite3
+from functools import lru_cache
 from typing import Any, Callable, Dict, Optional
 
 from mtdata.bootstrap.settings import mt5_config
@@ -28,7 +29,6 @@ from mtdata.utils.time import format_epoch_utc
 
 logger = logging.getLogger("mtdata.core.trading.use_cases")
 
-DEFAULT_STORE = create_default_idempotency_store()
 WHERE_TO_LOOK = "Look at trade_get_open, trade_get_pending and trade_history before you send it again."
 _STORE_ERRORS = (sqlite3.Error, OSError)
 # What a repeated request says first about the answer to the first one. The whole answer is in original_outcome.
@@ -37,6 +37,13 @@ _DECISIVE_FIELDS = (
     "filled_volume", "remaining_volume", "price", "ticket", "position_ticket", "order", "deal", "protection_status",
     "order_sent",
 )
+
+
+@lru_cache(maxsize=1)
+def shared_store() -> TradeIdempotencyStoreProtocol:
+    """The store that all programs share. It is made with the first request, not before: the Web API loads the tools
+    first, and then the settings file, which can name another store."""
+    return create_default_idempotency_store()
 
 
 def run_once_per_key(
@@ -53,7 +60,7 @@ def run_once_per_key(
     The key is reserved before anything is sent. It keeps the answer if the broker accepted the request, or may have,
     and is free again after a clear refusal. Whatever goes wrong after the send, a retry is not sent.
     """
-    key = _Key(request, DEFAULT_STORE if store is None else store, gateway)
+    key = _Key(request, shared_store() if store is None else store, gateway)
     with watch_sent_requests() as sent:
         answer = key.reserve()
         if answer is None:
