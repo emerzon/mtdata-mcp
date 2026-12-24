@@ -1055,6 +1055,8 @@ def _default_call_section(name: str, kwargs: Dict[str, Any]) -> Any:
                     timeframe=kwargs["timeframe"],
                     horizon=horizon,
                     method="theta",
+                    # The side is given, so the size of the forecast move decides, not its range.
+                    ci_alpha=0.0,
                     as_of=kwargs.get("as_of"),
                     detail="compact",
                 ),
