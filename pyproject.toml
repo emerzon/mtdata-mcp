@@ -21,10 +21,10 @@ dependencies = [
     # Before 1.5, it does not know quarters such as "Q3 2026", and keeps the settings of every text that it reads.
     "dateparser>=1.5.1",
     "tzlocal>=5.4.4",
-    # StatsForecast, sktime, and MLForecast still require pandas<3.
+    # Our code and tests work with pandas 3.1, but StatsForecast 2.1.1 and MLForecast 1.1.0 still require pandas<3.
     "pandas>=2.3.3,<3",
-    # numpy 2.5+ still blocked by sktime 1.1.x (numba 0.67 allows numpy<2.6).
-    "numpy>=2.4.6,<2.5",
+    # numba 0.68 and sktime 1.3 do not accept numpy 2.6 yet.
+    "numpy>=2.4.6,<2.6",
     # Its minor versions change numbers and names of columns, so raise the limit only after a test. In 0.6, natr, kst,
     # stc, trima, sarext, ebsw and vfi do not follow their definitions.
     "pandas-ta-classic>=0.9.0,<0.10",
@@ -36,8 +36,8 @@ dependencies = [
     # notices, though for other kinds of locks.
     "filelock>=4.3.0",
     "scipy>=1.18.1",
-    # sktime 1.1.x still requires scikit-learn<1.8.
-    "scikit-learn>=1.7.2,<1.8",
+    # sktime 1.3.0 imports a function that scikit-learn 1.10 has removed.
+    "scikit-learn>=1.7.2,<1.10",
     "hmmlearn>=0.3.3",
     "scikit-image>=0.26.0",
     "PyWavelets>=1.9.0",

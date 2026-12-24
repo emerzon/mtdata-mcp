@@ -29,6 +29,8 @@ unresolvable or where a dependent framework has not migrated yet.
 | Patch floors | dotenv 1.2.2, holidays 0.102, SciPy 1.18.0, Uvicorn 0.52.1, Transformers 5.15.0, Hub 1.27, numba 0.66 | 1.2.3 / 0.103 / 1.18.1 / 0.52.4 / 5.15.1 / 1.28 / 0.67 | PyPI latest within existing upper bounds; numba 0.67 has a Windows cp314 wheel |
 | StatsForecast | 1.7.6 | 2.1.1 | Windows cp314 wheel resolution plus a real `Naive` forecast |
 | sktime | 1.0.1 | 1.1.0 | Resolver check plus a real `NaiveForecaster` forecast |
+| NumPy | `<2.5` | `<2.6` | Since 1.2.0, sktime accepts it. Regimes and forecasts for 7 stored markets on 4 timeframes are the same, apart from the last digits of two ARIMA forecasts. The Johansen test needed a fix, because eigenvectors are always complex numbers now |
+| scikit-learn | `<1.8` | `<1.10` | Since 1.2.0, sktime accepts it. Of the 15 regressors for `mlforecast`, only `HistGradientBoostingRegressor` forecasts differently, because 1.9 corrected how it groups values |
 | TimesFM | Git commit / 2.0.0 / PyPI 2.0.2 | PyPI 3.0.1 | Real forecasts with 3.0.1 and 3.0.2; `timesfm` runs TimesFM 2.5, `timesfm3` runs TimesFM 3 (weights for tests and research only) |
 | Chronos | 2.3.1 | 3.0.0 | Real forecasts of `chronos3`, `chronos2` and `chronos_bolt`. Only `chronos3` needs 3.0.0 |
 | ycnbc | Git commit `d5e5029` | PyPI 1.0.12 | Same 1.0.12 release; `[news-ycnbc]` no longer uses a Direct URL (PyPI rejects git extras) |
@@ -45,9 +47,9 @@ ranges.
 
 | Library | Latest checked | Blocker / decision | Revisit when |
 |---------|----------------|--------------------|--------------|
-| pandas | 3.0.5 | StatsForecast 2.1.1, sktime 1.1.0, and MLForecast 1.1.0 require `pandas<3` | All three upstream constraints permit pandas 3 and adapter tests pass |
-| NumPy | 2.5.2 | sktime 1.1.0 still requires `numpy<2.5` (numba 0.67 allows `numpy<2.6`) | sktime raises its ceiling |
-| scikit-learn | 1.9.0 | sktime 1.1.0 requires `scikit-learn<1.8` | sktime raises its ceiling |
+| pandas | 3.1.2 | StatsForecast 2.1.1 and MLForecast 1.1.0 require `pandas<3`. If it is installed anyway, all tests pass and answers from stored bars keep their numbers. Leave out 3.0.3 to 3.0.6: they cannot read times on the clock of most brokers, `America/New_York+7` | Both publish a release that accepts pandas 3. StatsForecast has it on its main branch since October 2026 |
+| NumPy | 2.6.0rc1 | numba 0.68.1 and sktime 1.3.0 require `numpy<2.6` | Both raise their ceilings |
+| scikit-learn | 1.10.0 | sktime 1.3.0 requires `scikit-learn<1.10`. With 1.10, its theta forecaster, pipelines and forecast metrics cannot be loaded, because `stable_cumsum` is gone | sktime publishes a release that accepts 1.10. Its main branch does since December 2026 |
 | statsmodels 0.16 | not released | `adfuller` and `kpss` will return objects, of which `stationarity_test` reads positions that they do not have. 0.15 announces it on every call | 0.16 is out, or 0.15 is the lowest version: then pass `result_object=True` and read the names |
 | ruptures | 1.1.10 | Stable release declares `Requires-Python <3.14` and has no cp314 wheel | A stable release accepts real Python 3.14 patch versions |
 | NeuralForecast | 3.4.1 | Can be installed on Windows since Ray 2.59.1 of November 2026, but refuses what mtdata's adapter passes to it: bars numbered 0, 1, 2 with an hourly frequency. `nhits`, `nbeatsx`, `tft` and `patchtst` are therefore reported as not available | The adapter is repaired or removed |
