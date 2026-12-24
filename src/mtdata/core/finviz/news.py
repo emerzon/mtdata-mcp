@@ -8,10 +8,6 @@ from typing import (
     Literal,
     Optional,
 )
-from urllib.parse import (
-    urljoin,
-    urlparse,
-)
 
 from pydantic import Field
 
@@ -34,7 +30,7 @@ from mtdata.services.finviz.dates import (
     parse_finviz_publication_date,
 )
 from mtdata.services.news_text import headline_evidence, normalize_news_text
-from mtdata.services.unified_news import future_marks
+from mtdata.services.unified_news import article_url, future_marks
 from mtdata.shared.output_contract import normalize_output_detail
 from mtdata.shared.schema import DetailLiteral
 from mtdata.utils.time import format_relative_time
@@ -101,13 +97,11 @@ def _normalize_finviz_news_item(
                 out["source_timezone"] = FINVIZ_CALENDAR_TIMEZONE
                 continue
             value = _normalize_finviz_published_at(value, now=now)
-        if target_key == "url" and isinstance(value, str):
-            resolved = urljoin("https://finviz.com/", value)
-            parsed_url = urlparse(resolved)
-            if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        if target_key == "url":
+            value = article_url(value, "finviz")
+            if value is None:
                 out["url_status"] = "invalid"
                 continue
-            value = resolved
         out[target_key] = value
     reference = now or finviz_dates.finviz_now()
     if reference.tzinfo is None:

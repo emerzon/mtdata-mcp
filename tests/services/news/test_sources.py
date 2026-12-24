@@ -80,7 +80,24 @@ def test_relative_links_belong_to_the_page_they_stand_on(feed):
     assert links == {"https://finviz.com/news/381524/story"}
     assert service.NewsItem("x", "finviz", "x").url is None
     assert service.NewsItem("x", "another", "x", url="/story/1").url is None
-    assert service.NewsItem("x", "finviz", "x", url="javascript:alert(1)").url is None
+
+
+@pytest.mark.parametrize("view", ["unified", "market"])
+@pytest.mark.parametrize("link", ["http://[broken", "javascript:alert(1)", "mailto:a@b.test"])
+def test_a_link_that_leads_nowhere_costs_only_the_link(feed, monkeypatch, view, link):
+    feed.general = [headline("Shop opens"), headline("Shop closes", link=link)]
+    page = {"success": True, "items": feed.general}
+    monkeypatch.setattr("mtdata.core.finviz.news.get_general_news", lambda **_: page)
+    answer = feed.news(view=view)
+    opens, closes = answer["items" if view == "market" else "general_news"]
+    assert opens["url"] and "url" not in closes
+    assert "provider_failures" not in answer
+
+
+def test_a_date_that_no_calendar_has_costs_only_the_date(feed):
+    feed.general = [headline("Shop opens"), headline("Shop closes", date="0001-01-01T00:00:00")]
+    opens, closes = feed.news(detail="full")["general_news"]
+    assert closes["title"] == "Shop closes" and "published_at" in opens and "published_at" not in closes
 
 
 def test_a_headline_from_the_future_is_marked_the_same_way_in_all_views(feed, monkeypatch):

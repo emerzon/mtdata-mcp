@@ -86,12 +86,15 @@ _ORIGINS = {"finviz": "https://finviz.com/", "ycnbc": "https://www.cnbc.com/"}
 _CNBC_PAGES = ("latest", "world_economy", "central_banks", "energy")
 
 
-def _article_url(link: Optional[str], provider: str) -> Optional[str]:
+def article_url(link: Optional[str], provider: str) -> Optional[str]:
     """Complete a link. A relative one belongs to the provider's page that it stands on, not to the publisher."""
     link = str(link or "").strip()
-    url = urljoin(_ORIGINS.get(provider, ""), link)
-    parts = urlparse(url)
-    return url if link and parts.scheme in {"http", "https"} and parts.netloc else None
+    with suppress(ValueError):  # http://[broken
+        url = urljoin(_ORIGINS.get(provider, ""), link)
+        parts = urlparse(url)
+        if link and parts.scheme in {"http", "https"} and parts.netloc:
+            return url
+    return None
 
 
 _UNRATED_KINDS = {"economic_event", "market_snapshot"}
@@ -118,7 +121,7 @@ class NewsItem:
     importance_score: int = 0  # from headline_importance
 
     def __post_init__(self) -> None:
-        self.url = _article_url(self.url, self.provider)
+        self.url = article_url(self.url, self.provider)
 
     def to_dict(self) -> Dict[str, Any]:
         """Return the row as an answer has it, without empty fields. Only headlines are rated."""
@@ -567,7 +570,8 @@ def _cnbc_publication_fields(text: str, now: datetime) -> Dict[str, Any]:
 def _finviz_publication_fields(value: Any) -> Dict[str, Any]:
     day = parse_finviz_publication_date(value)
     if day is None:
-        return {"published_at": parse_finviz_datetime(value, allow_fuzzy=True)}
+        moment = parse_finviz_datetime(value, allow_fuzzy=True)
+        return {"published_at": moment if moment and moment.year > 1970 else None}  # 0001-01-01 is no date
     return {
         "publication_date": day.isoformat(),
         "timestamp_precision": "date",
