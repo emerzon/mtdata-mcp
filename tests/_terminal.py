@@ -94,7 +94,8 @@ class Terminal(ModuleType):
     def add_bars(self, name: str, timeframe: int, quoted: list[float]) -> None:
         """Store the bars that hold these UTC times. The terminal cuts them on its own clock."""
         step = SECONDS[timeframe]
-        opens = np.unique([self.raw(epoch) // step * step for epoch in quoted])
+        first = 3 * DAY if step > DAY else 0  # Weeks start on Sunday. The first one of 1970 was 4 January.
+        opens = np.unique([(self.raw(epoch) - first) // step * step + first for epoch in quoted])
         rows = np.zeros(len(opens), RATES)
         rows["time"] = opens
         price = self.symbols[name].price * (1 + 1e-4 * np.sin(np.arange(len(opens))))

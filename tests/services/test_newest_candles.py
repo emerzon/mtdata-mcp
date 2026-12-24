@@ -10,7 +10,7 @@ from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.services.data_service import candles
 from tests._terminal import Terminal, utc
 
-TIMEFRAMES = {"M5": 5, "H1": 16385, "D1": 16408}
+TIMEFRAMES = {"M5": 5, "H1": 16385, "D1": 16408, "W1": 32769}
 ALL_DAY = [("2026-12-06 22:00", "2026-12-08 22:00")]
 
 
@@ -62,6 +62,26 @@ def test_a_known_pause_makes_no_bar_stale(ask, symbol, path, timeframe, now, quo
     assert (answer["data_stale"], answer["history_policy_ok"]) == (False, True)
     assert "stale_warning" not in answer
     assert terminal.now == utc(now)
+
+
+@pytest.mark.parametrize(("now", "newest"), [
+    ("2026-12-12 12:00", "2026-11-28T22:00Z"),  # Saturday. The week ends at 22:00 UTC, broker midnight.
+    ("2026-12-13 12:00", "2026-12-05T22:00Z"),
+    ("2026-12-14 12:00", "2026-12-05T22:00Z"),
+    ("2026-12-18 12:00", "2026-12-05T22:00Z"),
+])
+def test_weekly_bars_are_complete_on_every_day_of_the_week(ask, now, newest):
+    for symbol, path, weeks in (
+        ("BTCUSD", "Crypto", [("2026-10-31 22:00", "2027-01-01 00:00")]),
+        ("EURUSD", "Forex", [
+            (f"2026-{sunday} 22:00", f"2026-{friday} 21:59") for sunday, friday in (
+                ("11-15", "11-20"), ("11-22", "11-27"), ("11-29", "12-04"), ("12-06", "12-11"), ("12-13", "12-18"),
+            )
+        ]),
+    ):
+        answer, _ = ask(symbol, path, "W1", now, [week for week in weeks if utc(week[0]) < utc(now)])
+        assert answer["data"][-1]["time"] == newest
+        assert answer["history_policy_ok"] is True or answer["market_status"] == "closed"
 
 
 def test_an_unknown_pause_is_named_but_does_not_stop_the_answer(ask):

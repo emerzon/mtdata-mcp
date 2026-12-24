@@ -137,8 +137,9 @@ def timeframe_bar_open_epoch(reference_epoch: Any, timeframe: str) -> float:
         if normalized_timeframe == "D1":
             opened_local = local.replace(hour=0, minute=0, second=0, microsecond=0)
         elif normalized_timeframe == "W1":
+            # MetaTrader's weeks start on Sunday.
             opened_local = (
-                local - timedelta(days=local.weekday())
+                local - timedelta(days=(local.weekday() + 1) % 7)
             ).replace(hour=0, minute=0, second=0, microsecond=0)
         else:
             opened_local = local.replace(

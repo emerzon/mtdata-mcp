@@ -62,12 +62,11 @@ def test_next_h4_close_uses_moscow_broker_grid(monkeypatch) -> None:
     assert payload["sleep_seconds"] == 2.5 * 60 * 60
 
 
-def test_next_candle_close_utc_handles_weekly_boundary(utc_server_clock) -> None:
-    now_utc = datetime(2026, 3, 13, 10, 2, 10, tzinfo=timezone.utc)
+def test_weeks_end_on_saturday_at_midnight(utc_server_clock) -> None:
+    friday, sunday = (datetime(2026, 3, day, 10, 2, 10, tzinfo=timezone.utc) for day in (13, 15))
 
-    result = _next_candle_close_utc("W1", now_utc=now_utc)
-
-    assert result == datetime(2026, 3, 16, 0, 0, 0, tzinfo=timezone.utc)
+    assert _next_candle_close_utc("W1", now_utc=friday) == datetime(2026, 3, 15, tzinfo=timezone.utc)
+    assert _next_candle_close_utc("W1", now_utc=sunday) == datetime(2026, 3, 22, tzinfo=timezone.utc)
 
 
 def test_next_candle_close_utc_uses_shared_unsupported_timeframe_error(
