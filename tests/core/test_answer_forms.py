@@ -293,7 +293,7 @@ def test_an_order_without_protection_says_so_in_codes(monkeypatch):
     answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, dry_run=False)
 
     assert (answer["error_code"], answer["protection_status"]) == ("protection_not_verified", "protection_unverified")
-    assert "trade_get_open" in answer["remediation"] and "--stop-loss 1.065" in answer["remediation"]
+    assert "trade_get_open" in answer["remediation"] and "stop_loss=1.065" in answer["remediation"]
     assert [warning["code"] for warning in answer["warnings"]] == ["guardrails_not_configured"]
 
 

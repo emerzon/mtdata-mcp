@@ -152,8 +152,8 @@ _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"pnl_filter"}),
     ),
     "trade_place": (
-        frozenset({"auto_close", "auto_close_on_sl_tp_fail", "sl", "tp"}),
-        frozenset(),
+        frozenset({"auto_close", "auto_close_on_sl_tp_fail", "require_sl_tp", "sl", "tp"}),
+        frozenset({"require_stop_loss"}),
     ),
     "trade_risk_analyze": (
         frozenset(
