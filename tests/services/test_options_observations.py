@@ -51,7 +51,8 @@ def _yahoo_chain(monkeypatch, slices, spot=100):
 
 def test_provider_slice_and_individual_contracts_must_match_selected_expiration(monkeypatch):
     other = {"expirationDate": 1700100000, "calls": [{"strike": 80}]}
-    assert _yahoo_chain(monkeypatch, [other])["error_code"] == "chain_expiration_mismatch"
+    with pytest.raises(options.OptionsError):
+        _yahoo_chain(monkeypatch, [other])
     wanted = {"expirationDate": 1700000000, "calls": [
         {"strike": 90, "expiration": 1700100000}, {"strike": 100, "expiration": 1700000000},
     ]}

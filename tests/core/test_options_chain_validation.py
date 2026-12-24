@@ -5,6 +5,12 @@ import pytest
 from mtdata.core import options as options_mod
 
 
+def _forbid_requests(monkeypatch):
+    monkeypatch.setattr(
+        "mtdata.services.options_service._ask_providers", lambda *_: pytest.fail("a provider was asked"),
+    )
+
+
 def test_heston_compact_keeps_provider_and_american_limitation():
     payload = {
         "success": True,
@@ -86,17 +92,7 @@ def test_compact_options_chain_keeps_unusable_priced_rows_with_safety_flags() ->
 
 
 def test_options_chain_rejects_quote_usable_only_before_provider_query(monkeypatch):
-    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda _: None)
-    queried = {"called": False}
-
-    def fail_query(**_kwargs):
-        queried["called"] = True
-        raise AssertionError("quote filters must not query the provider")
-
-    monkeypatch.setattr(
-        "mtdata.services.options_service._run_options_provider_query",
-        fail_query,
-    )
+    _forbid_requests(monkeypatch)
     raw = options_mod.options_chain
     while hasattr(raw, "__wrapped__"):
         raw = raw.__wrapped__
@@ -106,7 +102,6 @@ def test_options_chain_rejects_quote_usable_only_before_provider_query(monkeypat
     assert result["success"] is False
     assert result["error_code"] == "capability_unavailable"
     assert result["capability"] == "option_quote_timestamps"
-    assert queried["called"] is False
 
 
 def test_options_chain_rejects_reversed_strike_bounds():
@@ -138,16 +133,6 @@ def test_options_ordered_bounds_allow_equal_values():
     )
 
 
-def test_provider_no_data_error_uses_stable_code():
-    payload = options_mod._options_provider_no_data_error(
-        "NOTAREAL",
-        ValueError("No options data found for NOTAREAL"),
-    )
-    assert payload["error_code"] == "options_data_not_found"
-    assert payload["classification"] == "unknown_symbol_or_no_listed_options"
-    assert payload["retryable"] is False
-
-
 def test_options_venue_error_interpolates_rejected_suffix():
     symbol, error = options_mod._normalize_options_symbol("VOD.L")
 
@@ -155,23 +140,6 @@ def test_options_venue_error_interpolates_rejected_suffix():
     assert error is not None
     assert ".L" in error["error"]
     assert "{suffix}" not in error["error"]
-
-
-def test_options_expirations_maps_provider_no_data_to_stable_error(monkeypatch):
-    monkeypatch.setattr(
-        "mtdata.services.options_service.get_options_expirations",
-        lambda **kwargs: (_ for _ in ()).throw(ValueError("No options data found")),
-    )
-    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda _: None)
-    raw = options_mod.options_expirations
-    while hasattr(raw, "__wrapped__"):
-        raw = raw.__wrapped__
-
-    result = raw("NOTAREAL")
-
-    assert result["success"] is False
-    assert result["error_code"] == "options_data_not_found"
-    assert result["classification"] == "unknown_symbol_or_no_listed_options"
 
 
 def test_options_expirations_compact_paginates_provider_calendar(monkeypatch):
@@ -184,7 +152,6 @@ def test_options_expirations_compact_paginates_provider_calendar(monkeypatch):
             "expiration_count": 12,
         },
     )
-    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda _: None)
     raw = options_mod.options_expirations
     while hasattr(raw, "__wrapped__"):
         raw = raw.__wrapped__
@@ -233,7 +200,7 @@ def test_options_barrier_price_help_discloses_bsm_rate_convention() -> None:
     ("options_heston_calibrate", "max_contracts", 5.2),
 ])
 def test_invalid_options_controls_rejected_before_provider_access(monkeypatch, tool, parameter, value):
-    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda *_: pytest.fail("provider gate"))
+    _forbid_requests(monkeypatch)
     result = unwrap(getattr(options_mod, tool))("AAPL", **{parameter: value})
     assert result["error_code"] == "invalid_input"
     assert result["parameter"] == parameter
@@ -260,7 +227,7 @@ def test_barrier_maturity_cannot_be_truncated():
 @pytest.mark.parametrize("parameter", ["risk_free_rate", "dividend_yield"])
 @pytest.mark.parametrize("value", [float("inf"), float("nan"), True])
 def test_options_rates_must_be_finite_before_pricing_or_calibration(monkeypatch, parameter, value):
-    monkeypatch.setattr(options_mod, "_options_chain_provider_gate", lambda *_: pytest.fail("provider gate"))
+    _forbid_requests(monkeypatch)
     args = {parameter: value}
     price = unwrap(options_mod.options_barrier_price)(
         spot=120, strike=100, barrier=110, maturity_days=10, **args,

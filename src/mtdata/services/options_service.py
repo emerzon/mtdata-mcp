@@ -5,11 +5,13 @@ from __future__ import annotations
 import datetime as _dt
 import email.utils as _email_utils
 import logging
+import math
 import re
 import threading as _threading
 import time as _time
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
@@ -24,7 +26,7 @@ logger = logging.getLogger(__name__)
 _YAHOO_OPTIONS_URL = "https://query2.finance.yahoo.com/v7/finance/options/{symbol}"
 _YAHOO_COOKIE_URL = "https://fc.yahoo.com"
 _YAHOO_CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
-_HTTP_TIMEOUT = 15.0
+_HTTP_TIMEOUT_SECONDS = 15.0
 _YAHOO_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -34,22 +36,14 @@ _YAHOO_HEADERS = {
 _YAHOO_RETRY_STATUS_CODES = {429, 503}
 _YAHOO_MAX_ATTEMPTS = 3
 _YAHOO_BACKOFF_SECONDS = 0.5
+# A request that waits keeps a worker of the server from all other tools.
+_YAHOO_PATIENCE_SECONDS = 5.0
 _YAHOO_MIN_REQUEST_INTERVAL_SECONDS = 1.0
 _OPTIONS_QUOTE_STALE_AFTER_SECONDS = 900.0
 _OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS = 30.0
 _OPTION_CONTRACT_STALE_AFTER_SECONDS = 900.0
 _US_EQUITY_OPTIONS_TZ = ZoneInfo("America/New_York")
 _US_EQUITY_OPTIONS_CLOSE = _dt.time(16, 0)
-_YAHOO_AUTH_REMEDIATION = (
-    "Run options_provider_status for configuration details. Yahoo options is "
-    "anonymous best-effort data and may reject requests; for reliable chains set "
-    "MTDATA_OPTIONS_PROVIDER=tradier and MTDATA_OPTIONS_API_KEY."
-)
-_TRADIER_AUTH_REMEDIATION = (
-    "Run options_provider_status for configuration details. Tradier options "
-    "requires MTDATA_OPTIONS_API_KEY with MTDATA_OPTIONS_PROVIDER=tradier, or "
-    "MTDATA_OPTIONS_PROVIDER=yahoo for the unauthenticated fallback."
-)
 _YAHOO_SESSION: Optional[requests.Session] = None
 _YAHOO_CRUMB: Optional[str] = None
 _YAHOO_SESSION_LOCK = _threading.Lock()
@@ -75,18 +69,24 @@ _CASH_SETTLED_INDEX_ROOTS = frozenset(
     }
 )
 _GREEK_FIELD_NAMES = ("delta", "gamma", "theta", "vega", "rho")
+# What a broker calls an index, and roots of weekly options, by the index whose options are listed.
+_LISTED_INDEX = {
+    "US500": "SPX", "NAS100": "NDX", "USTEC": "NDX", "US2000": "RUT", "US30": "DJX",
+    "SPXW": "SPX", "NDXP": "NDX", "RUTW": "RUT", "VIXW": "VIX",
+}
 
 
-class _OptionsRateLimitError(ValueError):
-    def __init__(self, provider: str, retry_after_seconds: Optional[float]) -> None:
-        self.provider = provider
-        self.retry_after_seconds = retry_after_seconds
-        retry_text = (
-            f" retry_after_seconds={retry_after_seconds:g}"
-            if retry_after_seconds is not None
-            else ""
-        )
-        super().__init__(f"{provider} options provider rate limit exceeded.{retry_text}")
+class OptionsError(ValueError):
+    """Why a provider gave no data, in words for users. It names no address, because Yahoo's contains session data."""
+
+    def __init__(self, provider: str, code: str, message: str, *, final: bool = False, **fields: Any) -> None:
+        super().__init__(message)
+        self.provider, self.code, self.fields = provider, code, fields
+        self.final = final  # Another provider would not help.
+
+
+def _now() -> _dt.datetime:
+    return _dt.datetime.fromtimestamp(_time.time(), tz=_dt.timezone.utc)
 
 
 def _finite_option_quote(value: Any) -> Optional[float]:
@@ -582,22 +582,16 @@ def _option_chain_quality_metadata(rows: List[Dict[str, Any]]) -> Dict[str, Any]
 
 
 def _parse_retry_after_seconds(value: Any) -> Optional[float]:
+    """Read a Retry-After header, which holds a number of seconds or a date."""
     if value in (None, ""):
         return None
-    try:
-        return max(0.0, float(value))
-    except (TypeError, ValueError):
-        pass
-    try:
-        retry_at = _email_utils.parsedate_to_datetime(str(value))
-        if retry_at.tzinfo is None:
-            retry_at = retry_at.replace(tzinfo=_dt.timezone.utc)
-        return max(
-            0.0,
-            (retry_at - _dt.datetime.now(tz=_dt.timezone.utc)).total_seconds(),
-        )
-    except Exception:
-        return None
+    seconds = coerce_finite_float(value)
+    if seconds is None:
+        try:
+            seconds = _email_utils.parsedate_to_datetime(str(value)).timestamp() - _time.time()
+        except (OverflowError, TypeError, ValueError):
+            return None
+    return max(0.0, seconds)
 
 
 def _to_numeric(
@@ -654,6 +648,17 @@ def _matches_expiration(value: Any, selected: str) -> bool:
     return bool(epoch and 0 < epoch < 1e11 and epoch.is_integer() and _epoch_to_ymd(int(epoch)) == selected)
 
 
+def _yahoo_slice(answer: Dict[str, Any], expiration: str, *, was_requested: bool) -> Optional[Dict[str, Any]]:
+    """Return the chain of one expiration. One without a date counts only if that expiration was asked for."""
+    slices = [item for item in answer.get("options") or [] if isinstance(item, dict)]
+    undated_counts = was_requested and len(slices) == 1
+    return next((
+        item for item in slices
+        if (undated_counts or item.get("expirationDate") not in (None, ""))
+        and _matches_expiration(item.get("expirationDate"), expiration)
+    ), None)
+
+
 def _us_equity_option_expiration_is_live(
     expiration: str,
     *,
@@ -664,7 +669,7 @@ def _us_equity_option_expiration_is_live(
         expiry = _dt.date.fromisoformat(str(expiration).strip())
     except ValueError:
         return False
-    reference = now or _dt.datetime.now(_dt.timezone.utc)
+    reference = now or _now()
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=_dt.timezone.utc)
     local = reference.astimezone(_US_EQUITY_OPTIONS_TZ)
@@ -703,80 +708,17 @@ def _select_options_expiration(
     return expirations[0], "expired", True
 
 
-def _expiration_not_listed_payload(
-    *,
-    symbol: str,
-    expiration: str,
-    expiration_status: str,
-    expirations: List[str],
-    provider: str,
-) -> Dict[str, Any]:
-    """Return a typed, actionable response for an unlisted expiration."""
-    return {
-        "success": False,
-        "error": (
-            f"Requested expiration {expiration} is not listed for {symbol} by "
-            f"the {provider.title()} options provider."
-        ),
-        "error_code": "options_expiration_not_listed",
-        "provider": provider,
-        "symbol": symbol,
-        "expiration": expiration,
-        "expiration_status": "unlisted",
-        "expiration_listing_status": "unlisted",
-        "expiration_date_status": (
-            "future"
-            if _us_equity_option_expiration_is_live(expiration)
-            else "expired"
-        ),
-        "expiration_lifecycle": "unlisted",
-        "expirations": list(expirations),
-        "remediation": (
-            "Choose a date from expirations or omit expiration to use the next "
-            "listed expiration."
-        ),
-        "related_tools": ["options_expirations"],
-    }
-
-
-def _options_expirations_unavailable_payload(
-    *,
-    symbol: str,
-    provider: str,
-    quote: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Return a typed failure when a provider resolves no listed expirations."""
-    symbol_norm = str(symbol).upper().strip()
-    quote = quote if isinstance(quote, dict) else {}
-    underlying_price = _underlying_price(provider, quote)
-    remediation = (
-        "Verify the provider-specific underlier symbol and retry, or use a "
-        "different supported options provider."
+def _not_listed(provider: str, expiration: str, expirations: List[str]) -> OptionsError:
+    return OptionsError(
+        provider, "options_expiration_not_listed", f"No options expire on {expiration}.", final=True,
+        expiration=expiration, expirations=expirations,
+        remediation="Choose one of the listed expirations, or leave it out for the next one.",
+        related_tools=["options_expirations"],
     )
-    out: Dict[str, Any] = {
-        "success": False,
-        "error": (
-            f"No listed option expirations were returned for {symbol_norm} by "
-            f"the {provider.title()} options provider."
-        ),
-        "error_code": "options_expirations_unavailable",
-        **_options_underlying_metadata(provider, quote),
-        **_options_catalog_metadata(),
-        "symbol": symbol_norm,
-        "underlying_price": underlying_price,
-        "currency": quote.get("currency"),
-        "expirations": [],
-        "expiration_count": 0,
-        "remediation": remediation,
-        "related_tools": ["options_provider_status"],
-    }
-    if provider == "yahoo" and symbol_norm == "SPX":
-        out["did_you_mean"] = ["^SPX"]
-        out["remediation"] = (
-            "Use ^SPX for the Yahoo S&P 500 index underlier, or pass SPX "
-            "through the public options tools so provider aliasing is applied."
-        )
-    return out
+
+
+def _no_options(provider: str, symbol: str) -> OptionsError:
+    return OptionsError(provider, "options_data_not_found", f"{_provider_label(provider)} has no options for {symbol}.")
 
 
 def _build_yahoo_session() -> requests.Session:
@@ -790,53 +732,6 @@ def _get_yahoo_session() -> requests.Session:
         if _YAHOO_SESSION is None:
             _YAHOO_SESSION = _build_yahoo_session()
         return _YAHOO_SESSION
-
-
-def _provider_remediation(provider: Any) -> str:
-    provider_text = str(provider or "yahoo").strip().lower()
-    if provider_text == "tradier":
-        return _TRADIER_AUTH_REMEDIATION
-    return _YAHOO_AUTH_REMEDIATION
-
-
-def _attach_provider_remediation(out: Dict[str, Any], provider: Any) -> None:
-    out["provider"] = str(provider or "yahoo").strip().lower() or "yahoo"
-    out["next_tool"] = "options_provider_status"
-    out["env_vars"] = ["MTDATA_OPTIONS_PROVIDER", "MTDATA_OPTIONS_API_KEY"]
-    out["remediation"] = _provider_remediation(out["provider"])
-
-
-def _retry_after_from_message(message: str) -> Optional[float]:
-    match = re.search(r"retry_after_seconds=([0-9]+(?:\.[0-9]+)?)", message)
-    if not match:
-        return None
-    try:
-        return max(0.0, float(match.group(1)))
-    except ValueError:
-        return None
-
-
-def _options_error(error: Any, *, prefix: Optional[str] = None) -> Dict[str, Any]:
-    message_text = str(error)
-    if prefix:
-        message_text = f"{prefix}: {message_text}"
-    out: Dict[str, Any] = {"success": False, "error": message_text}
-    if isinstance(error, _OptionsRateLimitError):
-        out["error_code"] = "options_provider_rate_limit"
-        _attach_provider_remediation(out, error.provider)
-        out["retry_after_seconds"] = error.retry_after_seconds
-        return out
-    if "Yahoo Finance options endpoint returned 401" in message_text:
-        out["error_code"] = "options_provider_auth"
-        _attach_provider_remediation(out, "yahoo")
-    elif "Tradier options provider" in message_text or "Tradier options endpoint returned 401" in message_text:
-        out["error_code"] = "options_provider_auth"
-        _attach_provider_remediation(out, "tradier")
-    elif "429" in message_text or "rate limit" in message_text.lower():
-        out["error_code"] = "options_provider_rate_limit"
-        _attach_provider_remediation(out, _configured_options_provider())
-        out["retry_after_seconds"] = _retry_after_from_message(message_text)
-    return out
 
 
 def _requested_options_provider_mode() -> str:
@@ -911,252 +806,110 @@ def _provider_label(provider: str) -> str:
     return "Tradier" if provider == "tradier" else "Yahoo"
 
 
-def _provider_attempt_metadata(
-    provider: str,
-    *,
-    success: bool,
-    error: Optional[BaseException] = None,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {"provider": provider, "success": bool(success)}
-    if error is not None:
-        out["error"] = str(error)
-    return out
+def _provider_symbol(symbol: str, provider: str) -> str:
+    """Write an underlier as the provider does: Yahoo has ^SPX and BRK-B, Tradier has SPX and BRK/B."""
+    share_class = re.fullmatch(r"([A-Z]{1,5})[./-]([A-Z])", symbol)
+    if share_class:
+        return ("/" if provider == "tradier" else "-").join(share_class.groups())
+    if provider == "tradier":
+        return symbol.removeprefix("^")
+    return f"^{symbol}" if symbol in _CASH_SETTLED_INDEX_ROOTS else symbol
 
 
-def _provider_error_from_payload(payload: Any) -> Optional[ValueError]:
-    if not isinstance(payload, dict):
-        return ValueError("Malformed options provider response")
-    if payload.get("success") is True:
-        return None
-    message = payload.get("error")
-    if message:
-        return ValueError(str(message))
-    return None
+def _ask_providers(symbol: str, load: Dict[str, Callable[[str], Dict[str, Any]]]) -> Dict[str, Any]:
+    """Ask the configured provider and, if it fails, Yahoo. Each function in ``load`` gets the symbol as its provider
+    writes it."""
+    symbol = str(symbol).upper().strip()
+    failures: List[OptionsError] = []
+    for provider in _options_provider_attempt_order():
+        spelling = _provider_symbol(symbol, provider)
+        try:
+            answer = load[provider](spelling)
+        except OptionsError as error:
+            failures.append(error)
+        except Exception as error:
+            logger.exception("Could not read the answer of %s about %s", provider, spelling)
+            failures.append(OptionsError(
+                provider, "options_provider_error",
+                f"{_provider_label(provider)} sent an answer that could not be read ({type(error).__name__}).",
+            ))
+        else:
+            return _with_provenance(answer, symbol=symbol, provider_symbol=spelling, failures=failures)
+        logger.warning("Options of %s: %s", spelling, failures[-1])
+        if failures[-1].final:
+            break
+    return _failure_payload(symbol, failures)
 
 
-def _is_options_data_not_found(error: BaseException) -> bool:
-    message = str(error).lower()
-    return "no options data found" in message
-
-
-def _options_data_not_found_payload(
-    *,
-    operation: str,
-    error: BaseException,
-    provider: str,
-    configured_provider: str,
-    provider_attempts: List[Dict[str, Any]],
-) -> Dict[str, Any]:
-    symbol = str(error).rsplit(" for ", 1)[-1].strip()
-    return {
-        "success": False,
-        "error": f"Failed to fetch {operation}: {error}",
-        "error_code": "options_data_not_found",
-        "retryable": False,
-        "classification": "unknown_symbol_or_no_listed_options",
-        "symbol": symbol,
-        "provider": provider,
-        "configured_provider": configured_provider,
-        "provider_attempts": provider_attempts,
-        "remediation": (
-            "Confirm the underlier with options_expirations or use a US-listed "
-            "equity ticker such as AAPL."
-        ),
-        "related_tools": ["options_expirations", "symbols_list"],
-    }
-
-
-def _provider_failure_message(
-    failures: List[tuple[str, BaseException]],
-) -> str:
-    parts: List[str] = []
-    for index, (provider, error) in enumerate(failures):
-        label = _provider_label(provider)
-        prefix = (
-            f"{label} options provider failed"
-            if index == 0
-            else f"{label} fallback also failed"
-        )
-        parts.append(f"{prefix}: {error}")
-    return "; ".join(parts)
-
-
-def _fallback_warning(
-    failures: List[tuple[str, BaseException]],
-    *,
-    effective_provider: str,
-) -> str:
-    return (
-        f"{_provider_label(effective_provider)} fallback returned data after "
-        f"{_provider_failure_message(failures)}"
-    )
-
-
-def _annotate_fallback_payload(
-    payload: Dict[str, Any],
-    *,
-    configured_provider: str,
-    effective_provider: str,
-    failures: List[tuple[str, BaseException]],
-) -> Dict[str, Any]:
-    out = dict(payload)
-    out["configured_provider"] = configured_provider
-    out["provider_effective"] = effective_provider
-    fallback_warning = _fallback_warning(
-        failures,
-        effective_provider=effective_provider,
-    )
-    existing_warnings = [
-        str(warning)
-        for warning in list(out.get("warnings") or [])
-        if str(warning).strip()
+def _attempts(failures: List[OptionsError]) -> List[Dict[str, Any]]:
+    return [
+        {"provider": error.provider, "success": False, "error_code": error.code, "error": str(error)}
+        for error in failures
     ]
-    out["warnings"] = [fallback_warning, *existing_warnings]
-    out["provider_attempts"] = [
-        _provider_attempt_metadata(provider, success=False, error=error)
-        for provider, error in failures
-    ] + [_provider_attempt_metadata(effective_provider, success=True)]
-    return out
 
 
-def _annotate_provider_selection(
-    payload: Dict[str, Any],
-    *,
-    configured_provider: str,
-    effective_provider: str,
+def _with_provenance(
+    answer: Dict[str, Any], *, symbol: str, provider_symbol: str, failures: List[OptionsError],
 ) -> Dict[str, Any]:
-    """Expose provider provenance when selection differs from configuration."""
-    out = dict(payload)
-    out["configured_provider"] = configured_provider
-    out["provider_effective"] = effective_provider
-    if configured_provider not in _OPTIONS_PROVIDER_MODES:
-        warning = (
-            f"Invalid MTDATA_OPTIONS_PROVIDER value {configured_provider!r}; "
-            f"effective provider fallback is {effective_provider}."
-        )
-        warnings = list(out.get("warnings") or [])
-        if warning not in warnings:
-            warnings.insert(0, warning)
+    """Add what the provider calls the symbol, and why it was not the configured one that answered."""
+    out = {**answer, "symbol": symbol}
+    if provider_symbol != symbol:
+        out["provider_symbol"] = provider_symbol
+    warnings = list(out.get("warnings") or [])
+    configured = _requested_options_provider_mode()
+    if configured not in _OPTIONS_PROVIDER_MODES:
+        out["configured_provider"] = configured
+        warnings.insert(0, (
+            f"Invalid MTDATA_OPTIONS_PROVIDER value {configured!r}; effective provider fallback is "
+            f"{answer['provider']}."
+        ))
+    if failures:
+        out["configured_provider"] = configured
+        out["provider_attempts"] = [*_attempts(failures), {"provider": answer["provider"], "success": True}]
+        reasons = " ".join(str(error) for error in failures)
+        warnings.insert(0, f"These data come from {_provider_label(answer['provider'])}. {reasons}")
+    if warnings:
         out["warnings"] = warnings
     return out
 
 
-def _provider_error_payload(
-    error: Any,
-    *,
-    operation: str,
-    provider: str,
-    configured_provider: str,
-    provider_attempts: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
-    payload = _options_error(
-        error,
-        prefix=f"Failed to fetch {operation}",
-    )
-    payload["provider"] = provider
-    payload["configured_provider"] = configured_provider
-    if provider_attempts:
-        payload["provider_attempts"] = provider_attempts
-    return payload
+def _failure_payload(symbol: str, failures: List[OptionsError]) -> Dict[str, Any]:
+    """Tell why no provider answered. The last one decides the error code."""
+    last = failures[-1]
+    out: Dict[str, Any] = {
+        "success": False,
+        "error": " ".join(str(error) for error in failures),
+        "error_code": last.code,
+        "symbol": symbol,
+        "provider": last.provider,
+        **last.fields,
+    }
+    if len(failures) > 1:
+        out["provider_attempts"] = _attempts(failures)
+    if last.code == "options_data_not_found":
+        listed = _LISTED_INDEX.get(symbol)
+        if listed:
+            out["did_you_mean"] = [listed]
+        out.setdefault("remediation", (
+            f"Use {listed}." if listed
+            else "Check the symbol. Options exist for US-listed shares, funds and indices, such as AAPL, SPY or SPX."
+        ))
+    if "remediation" not in out:
+        out["remediation"] = _advice(last)
+        out["related_tools"] = ["options_provider_status"]
+    return out
 
 
-def _run_options_provider_query(
-    *,
-    operation: str,
-    yahoo_func: Callable[[], Dict[str, Any]],
-    tradier_func: Callable[[], Dict[str, Any]],
-) -> Dict[str, Any]:
-    configured_provider = _requested_options_provider_mode()
-    providers = _options_provider_attempt_order()
-    failures: List[tuple[str, BaseException]] = []
-    for index, provider in enumerate(providers):
-        provider_func = tradier_func if provider == "tradier" else yahoo_func
-        fallback_remaining = "yahoo" in providers[index + 1 :]
-        try:
-            payload = provider_func()
-        except Exception as exc:
-            failures.append((provider, exc))
-            if fallback_remaining:
-                logger.warning(
-                    "%s options provider failed for %s; retrying Yahoo fallback: %s",
-                    _provider_label(provider),
-                    operation,
-                    exc,
-                )
-                continue
-            if _is_options_data_not_found(exc):
-                return _options_data_not_found_payload(
-                    operation=operation,
-                    error=exc,
-                    provider=provider,
-                    configured_provider=configured_provider,
-                    provider_attempts=[
-                        _provider_attempt_metadata(
-                            item_provider, success=False, error=error
-                        )
-                        for item_provider, error in failures
-                    ],
-                )
-            return _provider_error_payload(
-                ValueError(_provider_failure_message(failures)),
-                operation=operation,
-                provider=provider,
-                configured_provider=configured_provider,
-                provider_attempts=[
-                    _provider_attempt_metadata(item_provider, success=False, error=error)
-                    for item_provider, error in failures
-                ],
-            )
-
-        if isinstance(payload, dict) and payload.get("error_code") in {
-            "options_expiration_not_listed",
-            "options_data_not_found",
-        }:
-            return payload
-
-        provider_error = _provider_error_from_payload(payload)
-        if provider_error is None:
-            if failures:
-                return _annotate_fallback_payload(
-                    payload,
-                    configured_provider=configured_provider,
-                    effective_provider=provider,
-                    failures=failures,
-                )
-            if configured_provider != provider:
-                return _annotate_provider_selection(
-                    payload,
-                    configured_provider=configured_provider,
-                    effective_provider=provider,
-                )
-            return payload
-        if fallback_remaining:
-            failures.append((provider, provider_error))
-            logger.warning(
-                "%s options provider returned an error for %s; retrying Yahoo fallback: %s",
-                _provider_label(provider),
-                operation,
-                provider_error,
-            )
-            continue
-        if failures:
-            failures.append((provider, provider_error))
-            return _provider_error_payload(
-                ValueError(_provider_failure_message(failures)),
-                operation=operation,
-                provider=provider,
-                configured_provider=configured_provider,
-                provider_attempts=[
-                    _provider_attempt_metadata(item_provider, success=False, error=error)
-                    for item_provider, error in failures
-                ],
-            )
-        return payload
-    return _provider_error_payload(
-        RuntimeError("No supported options providers are available."),
-        operation=operation,
-        provider="yahoo",
-        configured_provider=configured_provider,
+def _advice(error: OptionsError) -> str:
+    if error.provider == "tradier" and error.code == "options_provider_auth":
+        return "Check MTDATA_OPTIONS_API_KEY, or use Yahoo without a key: MTDATA_OPTIONS_PROVIDER=yahoo."
+    wait = error.fields.get("retry_after_seconds")
+    retry = f"Try again in {wait} seconds." if wait else "Try again later."
+    if options_data_config.api_key:
+        return retry
+    return (
+        f"{retry} Yahoo is asked without a login and refuses some requests. For reliable data get a key from Tradier and "
+        "set MTDATA_OPTIONS_API_KEY and MTDATA_OPTIONS_PROVIDER=tradier."
     )
 
 
@@ -1176,154 +929,107 @@ def _refresh_yahoo_auth(session: requests.Session) -> Optional[str]:
     global _YAHOO_CRUMB
     with _YAHOO_AUTH_LOCK:
         _YAHOO_CRUMB = None
-        cookie_response: Optional[requests.Response] = None
-        crumb_response: Optional[requests.Response] = None
         try:
-            cookie_response = session.get(
-                _YAHOO_COOKIE_URL,
-                headers=dict(_YAHOO_HEADERS),
-                timeout=_HTTP_TIMEOUT,
-            )
-            cookie_response.close()
-            cookie_response = None
-            crumb_response = session.get(
-                _YAHOO_CRUMB_URL,
-                headers=dict(_YAHOO_HEADERS),
-                timeout=_HTTP_TIMEOUT,
-            )
-            crumb_response.raise_for_status()
-            crumb = str(crumb_response.text or "").strip()
-            if not crumb or len(crumb) > 256 or crumb.startswith("<"):
-                return None
-            _YAHOO_CRUMB = crumb
-            return crumb
-        except Exception as exc:
-            logger.debug("Yahoo anonymous cookie/crumb negotiation failed: %s", exc)
+            session.get(_YAHOO_COOKIE_URL, headers=_YAHOO_HEADERS, timeout=_HTTP_TIMEOUT_SECONDS).close()
+            with session.get(_YAHOO_CRUMB_URL, headers=_YAHOO_HEADERS, timeout=_HTTP_TIMEOUT_SECONDS) as response:
+                response.raise_for_status()
+                crumb = str(response.text or "").strip()
+        except requests.exceptions.RequestException as exc:
+            logger.debug("Yahoo gave no cookie or crumb: %s", type(exc).__name__)
             return None
-        finally:
-            if cookie_response is not None:
-                cookie_response.close()
-            if crumb_response is not None:
-                crumb_response.close()
+        if not crumb or len(crumb) > 256 or crumb.startswith("<"):
+            return None
+        _YAHOO_CRUMB = crumb
+        return crumb
 
 
-def _yahoo_http_get(url: str, *, params: Dict[str, Any], headers: Dict[str, str]) -> requests.Response:
+def _yahoo_http_get(url: str, params: Dict[str, Any]) -> requests.Response:
+    """Send a request, with a new crumb if Yahoo wants one, and again after a short pause if it is busy."""
     session = _get_yahoo_session()
-    backoff_seconds = _YAHOO_BACKOFF_SECONDS
-    response: Optional[requests.Response] = None
-    request_params = dict(params)
-    if _YAHOO_CRUMB:
-        request_params["crumb"] = _YAHOO_CRUMB
-    auth_attempted = False
-    for attempt in range(_YAHOO_MAX_ATTEMPTS):
+    waited, pause, crumb_renewed = 0.0, _YAHOO_BACKOFF_SECONDS, False
+    for attempt in range(1, _YAHOO_MAX_ATTEMPTS + 1):
         _throttle_yahoo_request()
         response = session.get(
             url,
-            params=request_params,
-            headers=headers,
-            timeout=_HTTP_TIMEOUT,
+            params={**params, **({"crumb": _YAHOO_CRUMB} if _YAHOO_CRUMB else {})},
+            headers=_YAHOO_HEADERS,
+            timeout=_HTTP_TIMEOUT_SECONDS,
         )
-        if (
-            response.status_code == 401
-            and not auth_attempted
-            and attempt + 1 < _YAHOO_MAX_ATTEMPTS
-        ):
-            auth_attempted = True
-            response.close()
-            crumb = _refresh_yahoo_auth(session)
-            if crumb:
-                request_params["crumb"] = crumb
-                continue
-            return response
-        if response.status_code not in _YAHOO_RETRY_STATUS_CODES or attempt + 1 >= _YAHOO_MAX_ATTEMPTS:
-            return response
+        if attempt == _YAHOO_MAX_ATTEMPTS:
+            break
+        if response.status_code == 401 and not crumb_renewed:
+            crumb_renewed = True
+            if _refresh_yahoo_auth(session) is None:
+                break
+        elif response.status_code in _YAHOO_RETRY_STATUS_CODES:
+            wait = max(pause, _parse_retry_after_seconds(response.headers.get("Retry-After")) or 0.0)
+            if waited + wait > _YAHOO_PATIENCE_SECONDS:
+                break
+            _time.sleep(wait)
+            waited, pause = waited + wait, 2 * pause
+        else:
+            break
         response.close()
-        retry_after = _parse_retry_after_seconds(response.headers.get("Retry-After"))
-        if retry_after is None:
-            retry_after = backoff_seconds
-        _time.sleep(max(backoff_seconds, retry_after))
-        backoff_seconds *= 2.0
-    if response is None:
-        raise RuntimeError("Yahoo options request did not return a response")
     return response
 
 
-def _fetch_yahoo_options_payload(symbol: str, expiry_epoch: Optional[int] = None) -> Dict[str, Any]:
-    params: Dict[str, Any] = {}
-    if expiry_epoch is not None:
-        params["date"] = int(expiry_epoch)
-    url = _YAHOO_OPTIONS_URL.format(symbol=str(symbol).upper().strip())
-    response = _yahoo_http_get(url, params=params, headers=dict(_YAHOO_HEADERS))
+def _read_json(provider: str, send: Callable[[], requests.Response]) -> Dict[str, Any]:
+    """Send a request and read the answer, or say in words what went wrong."""
+    label = _provider_label(provider)
+
+    def failure(code: str, message: str, **fields: Any) -> OptionsError:
+        return OptionsError(provider, f"options_{code}", f"{label} {message}.", **fields)
+
     try:
-        try:
-            response.raise_for_status()
-        except requests.exceptions.HTTPError:
-            # Sanitize 401 errors to avoid exposing API URLs to users
-            if response.status_code == 401:
-                raise ValueError(
-                    "Authentication error: Yahoo Finance options endpoint returned "
-                    "401 Unauthorized. No mtdata API-key setting is available for this "
-                    "Yahoo endpoint."
-                )
-            if response.status_code == 429:
-                raise _OptionsRateLimitError(
-                    "yahoo",
-                    _parse_retry_after_seconds(response.headers.get("Retry-After")),
-                )
-            # For other HTTP errors, re-raise as-is
-            raise
-        data = response.json()
-    finally:
-        response.close()
-    chain = data.get("optionChain", {})
-    results = chain.get("result", [])
-    if not isinstance(results, list) or not results:
-        raise ValueError(f"No options data found for {symbol}")
-    item = results[0]
-    if not isinstance(item, dict):
-        raise ValueError(f"Malformed options response for {symbol}")
-    return item
+        with send() as response:
+            status = response.status_code
+            wait = _parse_retry_after_seconds(response.headers.get("Retry-After"))
+            waiting = {} if wait is None else {"retry_after_seconds": math.ceil(wait)}
+            if status in (401, 403):
+                raise failure("provider_auth", f"refused the request (HTTP {status})")
+            if status == 404:
+                raise failure("data_not_found", "does not know this symbol")
+            if status == 429:
+                raise failure("provider_rate_limit", "got too many requests (HTTP 429)", **waiting)
+            if status >= 500:
+                raise failure("provider_unavailable", f"has a problem (HTTP {status})", **waiting)
+            if status >= 400:
+                raise failure("provider_error", f"refused the request (HTTP {status})")
+            data = response.json()
+    except requests.exceptions.JSONDecodeError:
+        raise failure("provider_error", "sent an answer that is not JSON") from None
+    except requests.exceptions.Timeout:
+        raise failure("provider_timeout", f"did not answer within {_HTTP_TIMEOUT_SECONDS:g} seconds") from None
+    except requests.exceptions.RequestException:
+        raise failure("provider_unreachable", "could not be reached") from None
+    if not isinstance(data, dict):
+        raise failure("provider_error", "sent an answer in an unknown form")
+    return data
+
+
+def _fetch_yahoo_options_payload(symbol: str, expiry_epoch: Optional[int] = None) -> Dict[str, Any]:
+    url = _YAHOO_OPTIONS_URL.format(symbol=quote(symbol))
+    params = {} if expiry_epoch is None else {"date": int(expiry_epoch)}
+    data = _read_json("yahoo", lambda: _yahoo_http_get(url, params))
+    results = (data.get("optionChain") or {}).get("result") or []
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        raise _no_options("yahoo", symbol)
+    return results[0]
 
 
 def _tradier_http_get(path: str, *, params: Dict[str, Any]) -> Dict[str, Any]:
     api_key = getattr(options_data_config, "api_key", None)
     if not api_key:
-        raise ValueError(
-            "Authentication error: Tradier options provider requires "
-            "MTDATA_OPTIONS_API_KEY."
+        raise OptionsError(
+            "tradier", "options_provider_auth", "Tradier needs an API key, and MTDATA_OPTIONS_API_KEY is not set.",
         )
     base_url = str(getattr(options_data_config, "base_url", "") or "https://api.tradier.com/v1").rstrip("/")
-    url = f"{base_url}/{str(path).lstrip('/')}"
-    response = requests.get(
-        url,
+    return _read_json("tradier", lambda: requests.get(
+        f"{base_url}/{path.lstrip('/')}",
         params=params,
-        headers={
-            "Accept": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-        timeout=_HTTP_TIMEOUT,
-    )
-    try:
-        try:
-            response.raise_for_status()
-        except requests.exceptions.HTTPError:
-            if response.status_code == 401:
-                raise ValueError(
-                    "Authentication error: Tradier options endpoint returned "
-                    "401 Unauthorized."
-                )
-            if response.status_code == 429:
-                raise _OptionsRateLimitError(
-                    "tradier",
-                    _parse_retry_after_seconds(response.headers.get("Retry-After")),
-                )
-            raise
-        payload = response.json()
-    finally:
-        response.close()
-    if not isinstance(payload, dict):
-        raise ValueError("Malformed Tradier options response")
-    return payload
+        headers={"Accept": "application/json", "Authorization": f"Bearer {api_key}"},
+        timeout=_HTTP_TIMEOUT_SECONDS,
+    ))
 
 
 def _fetch_tradier_expirations_payload(symbol: str) -> Dict[str, Any]:
@@ -1960,9 +1666,11 @@ def _options_chain_payload(
     retrieved_at = _dt.datetime.fromtimestamp(
         float(_time.time()), tz=_dt.timezone.utc
     ).isoformat().replace("+00:00", "Z")
+    underlying, quality = _options_underlying_metadata(provider, quote), _option_chain_quality_metadata(selected)
+    warnings = [*quality.pop("warnings", []), *underlying.pop("warnings", [])]
     payload: Dict[str, Any] = {
         "success": True,
-        **_options_underlying_metadata(provider, quote),
+        **underlying,
         "retrieved_at": retrieved_at,
         "pagination_scope": "independent_live_query",
         "moneyness_formula": _OPTIONS_MONEYNESS_FORMULA,
@@ -1994,7 +1702,7 @@ def _options_chain_payload(
             sort_by=sort_by,
             extra_filters=extra_filters,
         ),
-        **_option_chain_quality_metadata(selected),
+        **quality,
         "options": selected,
     }
     for key, value in (
@@ -2006,10 +1714,6 @@ def _options_chain_payload(
     ):
         if value is not None:
             payload[key] = value
-    warnings = list(payload.get("warnings") or [])
-    clock_warning = payload.get("underlying_timestamp_warning")
-    if clock_warning and clock_warning not in warnings:
-        warnings.append(clock_warning)
     if int(offset) > 0:
         warnings.append(
             "Offset pages are independent live queries, not a cursor over one "
@@ -2036,11 +1740,7 @@ def _get_tradier_options_expirations(symbol: str) -> Dict[str, Any]:
     except Exception:
         quote = {}
     if not expirations:
-        return _options_expirations_unavailable_payload(
-            symbol=symbol_norm,
-            provider="tradier",
-            quote=quote,
-        )
+        raise _no_options("tradier", symbol_norm)
     return {
         "success": True,
         **_options_underlying_metadata("tradier", quote),
@@ -2075,22 +1775,13 @@ def _get_tradier_options_chain(
         _fetch_tradier_expirations_payload(symbol_norm)
     )
     if not expirations:
-        return _options_expirations_unavailable_payload(
-            symbol=symbol_norm,
-            provider="tradier",
-        )
+        raise _no_options("tradier", symbol_norm)
     chosen_expiry, expiration_status, _ = _select_options_expiration(
         expirations,
         expiration,
     )
     if chosen_expiry not in expirations:
-        return _expiration_not_listed_payload(
-            symbol=symbol_norm,
-            expiration=chosen_expiry,
-            expiration_status=expiration_status,
-            expirations=expirations,
-            provider="tradier",
-        )
+        raise _not_listed("tradier", chosen_expiry, expirations)
     quote: Dict[str, Any] = {}
     try:
         quote = _extract_tradier_quote(_fetch_tradier_quote_payload(symbol_norm))
@@ -2156,11 +1847,7 @@ def _get_yahoo_options_expirations(symbol: str) -> Dict[str, Any]:
     expirations = [_epoch_to_ymd(v) for v in expiration_epochs]
     quote = payload.get("quote", {}) if isinstance(payload.get("quote"), dict) else {}
     if not expirations:
-        return _options_expirations_unavailable_payload(
-            symbol=symbol,
-            provider="yahoo",
-            quote=quote,
-        )
+        raise _no_options("yahoo", symbol)
     return {
         "success": True,
         **_options_underlying_metadata("yahoo", quote),
@@ -2194,12 +1881,7 @@ def _get_yahoo_options_chain(
     base = _fetch_yahoo_options_payload(symbol_norm)
     expiration_epochs = _extract_expiration_epochs(base)
     if not expiration_epochs:
-        quote = base.get("quote", {}) if isinstance(base.get("quote"), dict) else {}
-        return _options_expirations_unavailable_payload(
-            symbol=symbol_norm,
-            provider="yahoo",
-            quote=quote,
-        )
+        raise _no_options("yahoo", symbol_norm)
 
     available_map = {_epoch_to_ymd(ep): int(ep) for ep in expiration_epochs}
     chosen_expiry_ymd, expiration_status, _ = _select_options_expiration(
@@ -2208,32 +1890,19 @@ def _get_yahoo_options_chain(
     )
     chosen_expiry_epoch = int(available_map.get(chosen_expiry_ymd, -1))
     if chosen_expiry_epoch < 0:
-        return _expiration_not_listed_payload(
-            symbol=symbol_norm,
-            expiration=chosen_expiry_ymd,
-            expiration_status=expiration_status,
-            expirations=sorted(available_map),
-            provider="yahoo",
-        )
+        raise _not_listed("yahoo", chosen_expiry_ymd, sorted(available_map))
 
-    payload = _fetch_yahoo_options_payload(symbol_norm, chosen_expiry_epoch)
-    quote = payload.get("quote", {}) if isinstance(payload.get("quote"), dict) else {}
-    options_arr = payload.get("options", [])
-    if not isinstance(options_arr, list) or not options_arr:
-        return {"error": f"No options chain returned for {symbol_norm} @ {chosen_expiry_ymd}"}
-    chain = next((
-        item for item in options_arr
-        if isinstance(item, dict)
-        and (len(options_arr) == 1 or item.get("expirationDate") not in (None, ""))
-        and _matches_expiration(item.get("expirationDate"), chosen_expiry_ymd)
-    ), None)
+    # The first answer holds the chain of the nearest expiration.
+    payload = base
+    chain = _yahoo_slice(base, chosen_expiry_ymd, was_requested=False)
     if chain is None:
-        return {
-            "success": False,
-            "error_code": "chain_expiration_mismatch",
-            "error": f"No returned option chain matches {chosen_expiry_ymd}.",
-            "expiration": chosen_expiry_ymd,
-        }
+        payload = _fetch_yahoo_options_payload(symbol_norm, chosen_expiry_epoch)
+        chain = _yahoo_slice(payload, chosen_expiry_ymd, was_requested=True)
+    if chain is None:
+        raise OptionsError(
+            "yahoo", "chain_expiration_mismatch", f"Yahoo sent another expiration than {chosen_expiry_ymd}.", final=True,
+        )
+    quote = payload.get("quote", {}) if isinstance(payload.get("quote"), dict) else {}
     calls_raw = chain.get("calls", []) if isinstance(chain, dict) else []
     puts_raw = chain.get("puts", []) if isinstance(chain, dict) else []
     calls_raw = calls_raw if isinstance(calls_raw, list) else []
@@ -2335,14 +2004,7 @@ def _get_yahoo_options_chain(
 
 def get_options_expirations(symbol: str) -> Dict[str, Any]:
     """Return available option expirations for a symbol."""
-    try:
-        return _run_options_provider_query(
-            operation="options expirations",
-            yahoo_func=lambda: _get_yahoo_options_expirations(symbol),
-            tradier_func=lambda: _get_tradier_options_expirations(symbol),
-        )
-    except Exception as e:
-        return _options_error(e, prefix="Failed to fetch options expirations")
+    return _ask_providers(symbol, {"yahoo": _get_yahoo_options_expirations, "tradier": _get_tradier_options_expirations})
 
 
 def get_options_chain(
@@ -2362,66 +2024,28 @@ def get_options_chain(
     sort_by: str = "nearest_strike",
 ) -> Dict[str, Any]:
     """Fetch options chain (calls/puts) for a symbol and expiration."""
-    try:
-        symbol_norm = str(symbol).upper().strip()
-        option_type_norm = str(option_type or "both").lower().strip()
-        if option_type_norm not in {"call", "put", "both"}:
-            return {"error": f"Invalid option_type: {option_type}. Use call|put|both."}
-        sort_value = str(sort_by or "nearest_strike").strip().lower()
-        if sort_value not in {
-            "nearest_strike",
-            "strike",
-            "open_interest",
-            "volume",
-            "moneyness_pct",
-        }:
-            return {
-                "error": (
-                    f"Invalid sort_by: {sort_by}. Use nearest_strike|strike|"
-                    "open_interest|volume|moneyness_pct."
-                )
-            }
-        min_oi = _to_numeric(
-            min_open_interest, int, 0, field_name="min_open_interest"
-        )
-        min_vol = _to_numeric(min_volume, int, 0, field_name="min_volume")
-        max_rows = _to_numeric(limit, int, 200, field_name="limit")
-        start_index = _to_numeric(offset, int, 0, field_name="offset")
-        if min_oi < 0:
-            raise ValueError("min_open_interest must be greater than or equal to 0.")
-        if min_vol < 0:
-            raise ValueError("min_volume must be greater than or equal to 0.")
-        if max_rows < 1:
-            raise ValueError("limit must be greater than or equal to 1.")
-        if start_index < 0:
-            raise ValueError("offset must be greater than or equal to 0.")
-        capability_error = quote_timestamp_filter_capability_error(
-            quote_usable_only=bool(quote_usable_only),
-            max_quote_age_seconds=max_quote_age_seconds,
-        )
-        if capability_error is not None:
-            return capability_error
-
-        chain_kwargs = {
-            "symbol": symbol_norm,
-            "expiration": expiration,
-            "option_type": option_type_norm,
-            "min_open_interest": min_oi,
-            "min_volume": min_vol,
-            "limit": max_rows,
-            "offset": start_index,
-            "min_strike": min_strike,
-            "max_strike": max_strike,
-            "min_moneyness_pct": min_moneyness_pct,
-            "max_moneyness_pct": max_moneyness_pct,
-            "quote_usable_only": bool(quote_usable_only),
-            "max_quote_age_seconds": max_quote_age_seconds,
-            "sort_by": sort_value,
-        }
-        return _run_options_provider_query(
-            operation="options chain",
-            yahoo_func=lambda: _get_yahoo_options_chain(**chain_kwargs),
-            tradier_func=lambda: _get_tradier_options_chain(**chain_kwargs),
-        )
-    except Exception as e:
-        return _options_error(e, prefix="Failed to fetch options chain")
+    capability_error = quote_timestamp_filter_capability_error(
+        quote_usable_only=bool(quote_usable_only),
+        max_quote_age_seconds=max_quote_age_seconds,
+    )
+    if capability_error is not None:
+        return capability_error
+    chain_kwargs = {
+        "expiration": expiration,
+        "option_type": option_type,
+        "min_open_interest": min_open_interest,
+        "min_volume": min_volume,
+        "limit": limit,
+        "offset": offset,
+        "min_strike": min_strike,
+        "max_strike": max_strike,
+        "min_moneyness_pct": min_moneyness_pct,
+        "max_moneyness_pct": max_moneyness_pct,
+        "quote_usable_only": bool(quote_usable_only),
+        "max_quote_age_seconds": max_quote_age_seconds,
+        "sort_by": sort_by,
+    }
+    return _ask_providers(symbol, {
+        "yahoo": lambda spelling: _get_yahoo_options_chain(symbol=spelling, **chain_kwargs),
+        "tradier": lambda spelling: _get_tradier_options_chain(symbol=spelling, **chain_kwargs),
+    })

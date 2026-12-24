@@ -47,17 +47,33 @@ cannot mistake a typo for a valid Yahoo configuration.
 
 `options_barrier_price` is a local QuantLib calculator and still works without options-chain provider access when you supply spot, strike, barrier, maturity, and volatility.
 
+### If a provider does not answer
+
+The answer names each provider that was asked and what went wrong. If Tradier
+fails and Yahoo steps in, the first warning says so. If both fail,
+`provider_attempts` lists both reasons and the last one gives the `error_code`:
+
+| `error_code` | What happened | What helps |
+|--------------|---------------|------------|
+| `options_provider_rate_limit` | Too many requests | Wait for `retry_after_seconds` if it is given. mtdata itself waits five seconds at most, so that other tools are not held up |
+| `options_provider_auth` | The provider refused the request | Tradier: check `MTDATA_OPTIONS_API_KEY`. Yahoo: try again later |
+| `options_provider_timeout`, `options_provider_unreachable`, `options_provider_unavailable` | No answer, no connection, or a fault at the provider | Try again later |
+| `options_provider_error` | The answer could not be read | Try again. If it stays, the provider has probably changed its format |
+| `options_data_not_found` | The provider has no options for this symbol | Check the symbol |
+
 ### `options_expirations`
 
-List available option expiration dates for a US-listed underlier. Venue-qualified
-non-US symbols such as `VOD.L` and `SHOP.TO` are rejected rather than rewritten
-to a different country's ticker. US share classes such as `BRK.B` still map to
-Yahoo's `BRK-B`. The provider-neutral `SPX` alias still resolves to `^SPX`.
+List available option expiration dates for a US-listed underlier. Write symbols
+the usual way, such as `AAPL`, `SPX` or `BRK.B`: mtdata asks Yahoo for `^SPX` and
+`BRK-B`, and Tradier for `SPX` and `BRK/B`. The answer names the spelling it used
+as `provider_symbol` if it differs. Symbols of other countries, such as `VOD.L`
+and `SHOP.TO`, are refused, because the same letters are often another company in
+the US.
 
 ```bash
 mtdata-cli options_expirations AAPL --json
 
-# Provider-neutral S&P 500 alias (resolved to ^SPX for Yahoo)
+# Options on the S&P 500 index
 mtdata-cli options_expirations SPX --json
 ```
 
@@ -65,10 +81,10 @@ Compact output returns the nearest 12 dates by default. Use `--limit` and
 `--offset` for bounded pages, or `--detail full` for the complete provider
 calendar.
 
-**Returns:** List of expiration dates available for the symbol. When an alias is
-used, the response includes `requested_symbol` and `provider_symbol`. An empty
-provider expiration snapshot fails with `options_expirations_unavailable`
-instead of reporting a successful zero-expiration result.
+**Returns:** List of expiration dates available for the symbol. A symbol without
+options is an error (`options_data_not_found`) and no empty list. For names that
+brokers give to indices, such as `US500` or `USTEC`, `did_you_mean` then suggests
+the index whose options are listed.
 
 ### `options_chain`
 

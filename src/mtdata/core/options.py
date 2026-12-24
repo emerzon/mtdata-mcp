@@ -122,11 +122,6 @@ _OPTIONS_CHAIN_SORT_BY = (
 )
 _OPTIONS_SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^][A-Z0-9.^=_/-]{0,63}$")
 _OPTIONS_EXPIRATION_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_OPTIONS_PROVIDER_SYMBOL_ALIASES = {
-    "yahoo": {
-        "SPX": "^SPX",
-    },
-}
 
 
 def _options_unsupported_venue_error(normalized: str, suffix: str) -> Dict[str, Any]:
@@ -164,8 +159,6 @@ def _normalize_options_underlier(normalized: str) -> tuple[Optional[str], Option
             return None, _options_unsupported_venue_error(normalized, suffix)
         if suffix in US_LISTING_SUFFIXES:
             without_session = root
-    if re.fullmatch(r"[A-Z0-9]{1,6}[./][A-Z]", without_session):
-        without_session = without_session[:-2] + "-" + without_session[-1]
     leftover = re.fullmatch(r"(.+)[._-]([A-Z]{2,})", without_session)
     if leftover is not None:
         return None, _options_unsupported_venue_error(
@@ -213,42 +206,6 @@ def _normalize_options_symbol(
             ],
         }
     return _normalize_options_underlier(normalized)
-
-
-def _resolve_options_provider_symbol(symbol: str) -> str:
-    provider_symbol = str(symbol).upper().strip()
-    if provider_symbol not in {
-        alias
-        for aliases in _OPTIONS_PROVIDER_SYMBOL_ALIASES.values()
-        for alias in aliases
-    }:
-        return provider_symbol
-    effective_provider = str(
-        _options_provider_readiness().get("effective_provider") or "yahoo"
-    ).strip().lower()
-    return _OPTIONS_PROVIDER_SYMBOL_ALIASES.get(
-        effective_provider,
-        {},
-    ).get(provider_symbol, provider_symbol)
-
-
-def _attach_options_symbol_mapping(
-    payload: Dict[str, Any],
-    *,
-    requested_symbol: str,
-    provider_symbol: str,
-) -> Dict[str, Any]:
-    out = dict(payload)
-    requested = str(requested_symbol or "").strip().upper()
-    provider = str(provider_symbol or "").strip().upper()
-    if requested:
-        out["symbol"] = requested
-    if requested and provider and requested != provider:
-        out["requested_symbol"] = requested
-        out["provider_symbol"] = provider
-        if out.get("error") and not out.get("did_you_mean"):
-            out["did_you_mean"] = [provider]
-    return out
 
 
 def _normalize_option_expiration(
@@ -325,27 +282,6 @@ def _validate_options_ordered_bounds(
             "remediation": f"Swap or correct {min_name} and {max_name} so the interval is non-empty.",
         }
     return None
-
-
-def _options_provider_no_data_error(symbol: str, exc: BaseException) -> Dict[str, Any]:
-    message = str(exc)
-    return {
-        "success": False,
-        "error": f"Failed to fetch options chain: {message}",
-        "error_code": "options_data_not_found",
-        "retryable": False,
-        "symbol": symbol,
-        "classification": "unknown_symbol_or_no_listed_options",
-        "remediation": (
-            "Confirm the underlier with options_expirations or use a US-listed "
-            "equity ticker such as AAPL."
-        ),
-        "related_tools": [
-            "options_expirations",
-            "options_provider_status",
-            "symbols_list",
-        ],
-    }
 
 
 def _validate_options_optional_number(
@@ -537,33 +473,6 @@ def _options_provider_readiness() -> Dict[str, Any]:
     return out
 
 
-def _options_chain_provider_gate(tool_name: str) -> Optional[Dict[str, Any]]:
-    readiness = _options_provider_readiness()
-    if readiness.get("chain_request_supported") is True:
-        return None
-    provider = readiness.get("effective_provider")
-    error_code = (
-        "options_provider_auth"
-        if provider == "tradier"
-        else "options_provider_unavailable"
-    )
-    return {
-        "success": False,
-        "error": (
-            f"{tool_name} requires a configured options-chain provider. "
-            "Run options_provider_status for setup details."
-        ),
-        "error_code": error_code,
-        "provider": provider,
-        "configured_provider": readiness.get("configured_provider"),
-        "chain_data_ready": False,
-        "action_required": readiness.get("action_required"),
-        "next_tool": "options_provider_status",
-        "env_vars": ["MTDATA_OPTIONS_PROVIDER", "MTDATA_OPTIONS_API_KEY"],
-        "remediation": readiness.get("remediation"),
-    }
-
-
 def _compact_option_contract(
     row: Any,
     *,
@@ -646,7 +555,6 @@ def _apply_options_detail(
                 "underlying_price_session",
                 "underlying_quote",
                 "symbol",
-                "requested_symbol",
                 "provider_symbol",
                 "expirations",
                 "expiration_count",
@@ -683,7 +591,6 @@ def _apply_options_detail(
                 "option_chain_quality",
                 "option_chain_live_usable",
                 "symbol",
-                "requested_symbol",
                 "provider_symbol",
                 "expiration",
                 "expiration_status",
@@ -768,7 +675,6 @@ def _apply_options_detail(
             for key in (
                 "success",
                 "symbol",
-                "requested_symbol",
                 "provider_symbol",
                 "expiration",
                 "calibration_mode",
@@ -914,28 +820,11 @@ def options_expirations(
         return _run_options_operation(
             "options_expirations", symbol=symbol_value, detail=detail, func=lambda: page_error,
         )
-    gate = _options_chain_provider_gate("options_expirations")
-    if gate is not None:
-        return _run_options_operation(
-            "options_expirations",
-            symbol=symbol_value,
-            detail=detail,
-            func=lambda: gate,
-        )
-    symbol_value = _resolve_options_provider_symbol(symbol_value)
     detail_mode = normalize_output_verbosity_detail(detail)
     effective_limit = int(limit) if limit is not None else (None if detail_mode == "full" else 12)
 
     def _fetch_expirations() -> Dict[str, Any]:
-        try:
-            payload = _impl(symbol=symbol_value)
-        except ValueError as exc:
-            payload = _options_provider_no_data_error(symbol_value, exc)
-        payload = _attach_options_symbol_mapping(
-            payload,
-            requested_symbol=symbol,
-            provider_symbol=symbol_value,
-        )
+        payload = _impl(symbol=symbol_value)
         expirations = payload.get("expirations")
         if payload.get("success") and isinstance(expirations, list):
             available_count = len(expirations)
@@ -1165,52 +1054,26 @@ def options_chain(
             detail=detail,
             func=lambda: range_error,
         )
-    gate = _options_chain_provider_gate("options_chain")
-    if gate is not None:
-        return _run_options_operation(
-            "options_chain",
+
+    def _run_chain() -> Dict[str, Any]:
+        payload = _impl(
             symbol=symbol_value,
             expiration=expiration_value,
             option_type=option_type,
-            limit=effective_limit,
-            offset=offset,
-            detail=detail,
-            func=lambda: gate,
-        )
-    symbol_value = _resolve_options_provider_symbol(symbol_value)
-
-    def _run_chain() -> Dict[str, Any]:
-        try:
-            payload = _impl(
-                symbol=symbol_value,
-                expiration=expiration_value,
-                option_type=option_type,
-                min_open_interest=int(min_open_interest),
-                min_volume=int(min_volume),
-                min_strike=min_strike,
-                max_strike=max_strike,
-                min_moneyness_pct=min_moneyness_pct,
-                max_moneyness_pct=max_moneyness_pct,
-                quote_usable_only=bool(quote_usable_only),
-                max_quote_age_seconds=max_quote_age_seconds,
-                sort_by=sort_value,
-                limit=int(effective_limit),
-                offset=int(offset),
-            )
-        except ValueError as exc:
-            text = str(exc)
-            if "No options data" in text or "no options" in text.lower():
-                return _options_provider_no_data_error(symbol_value, exc)
-            raise
-        normalized = _normalize_options_pagination(
-            _attach_options_symbol_mapping(
-                payload,
-                requested_symbol=symbol,
-                provider_symbol=symbol_value,
-            )
+            min_open_interest=int(min_open_interest),
+            min_volume=int(min_volume),
+            min_strike=min_strike,
+            max_strike=max_strike,
+            min_moneyness_pct=min_moneyness_pct,
+            max_moneyness_pct=max_moneyness_pct,
+            quote_usable_only=bool(quote_usable_only),
+            max_quote_age_seconds=max_quote_age_seconds,
+            sort_by=sort_value,
+            limit=int(effective_limit),
+            offset=int(offset),
         )
         return _apply_options_detail(
-            normalized,
+            _normalize_options_pagination(payload),
             detail=detail,
             kind="chain",
         )
@@ -1391,18 +1254,6 @@ def options_heston_calibrate(
             detail=detail,
             func=lambda: input_error,
         )
-    gate = _options_chain_provider_gate("options_heston_calibrate")
-    if gate is not None:
-        return _run_options_operation(
-            "options_heston_calibrate",
-            symbol=symbol_value,
-            expiration=expiration_value,
-            option_type=option_type,
-            max_contracts=max_contracts,
-            detail=detail,
-            func=lambda: gate,
-        )
-    symbol_value = _resolve_options_provider_symbol(symbol_value)
 
     return _run_options_operation(
         "options_heston_calibrate",
@@ -1413,22 +1264,18 @@ def options_heston_calibrate(
         max_contracts=max_contracts,
         detail=detail,
         func=lambda: _apply_options_detail(
-            _attach_options_symbol_mapping(
-                _impl(
-                    symbol=symbol_value,
-                    expiration=expiration_value,
-                    valuation_date=valuation_date,
-                    option_type=option_type,
-                    risk_free_rate=float(risk_free_rate),
-                    dividend_yield=float(dividend_yield),
-                    min_open_interest=int(min_open_interest),
-                    min_volume=int(min_volume),
-                    max_contracts=int(max_contracts),
-                    calendar=calendar,
-                    maturity_basis=maturity_basis,
-                ),
-                requested_symbol=symbol,
-                provider_symbol=symbol_value,
+            _impl(
+                symbol=symbol_value,
+                expiration=expiration_value,
+                valuation_date=valuation_date,
+                option_type=option_type,
+                risk_free_rate=float(risk_free_rate),
+                dividend_yield=float(dividend_yield),
+                min_open_interest=int(min_open_interest),
+                min_volume=int(min_volume),
+                max_contracts=int(max_contracts),
+                calendar=calendar,
+                maturity_basis=maturity_basis,
             ),
             detail=detail,
             kind="heston_calibrate",
