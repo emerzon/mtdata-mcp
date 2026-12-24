@@ -1,5 +1,6 @@
 import argparse
 import inspect
+import json
 import logging
 import types
 from typing import (
@@ -26,6 +27,7 @@ from ....shared.schema import (
 )
 from ....shared.schema import get_function_info as schema_get_function_info
 from ....utils.coercion import UNPARSED_BOOL, parse_bool_like, parse_strict_bool
+from ...output_serialization import sanitize_json
 from ...param_help import COMMAND_LINE_FORMS
 from ...param_help import COMMAND_PARAM_HELP_OVERRIDES as _COMMAND_PARAM_HELP_OVERRIDES
 from ..catalog import MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
@@ -93,15 +95,6 @@ _COMMAND_REQUIRED_OPTIONS: set[tuple[str, str]] = {
 
 _NAMED_ONLY_REQUIRED_PARAMS: set[tuple[str, str]] = {
     ("trade_modify", "ticket"),
-}
-
-_PRESERVE_OMITTED_DEFAULT_PARAMS: set[tuple[str, str]] = {
-    ("data_fetch_candles", "limit"),
-    ("data_fetch_ticks", "limit"),
-    ("forecast_barrier_optimize", "grid_style"),
-    ("forecast_train", "wait"),
-    ("market_microstructure_analyze", "minutes_back"),
-    ("trade_execution_quality", "minutes_back"),
 }
 
 _VOLATILITY_METHOD_LITERAL_MARKERS = {
@@ -330,6 +323,12 @@ def _parse_cli_strict_bool_value(value: Any) -> str:
     if parsed is UNPARSED_BOOL:
         raise argparse.ArgumentTypeError("expected true or false")
     return "true" if bool(parsed) else "false"
+
+
+def format_cli_literal(value: Any) -> Optional[str]:
+    """Write a value as it is typed in a command."""
+    plain = sanitize_json(value)
+    return plain if plain is None or isinstance(plain, str) else json.dumps(plain)
 
 
 def _case_insensitive_choice_parser(choices: Sequence[str]) -> Callable[[Any], str]:
@@ -723,11 +722,11 @@ def resolve_param_kwargs(  # noqa: C901
             debug_log(f"Type resolution failed for param '{param['name']}': {exc}")
             kwargs["type"] = str
 
-    if not param["required"] and not (param["type"] is bool and param["default"] is None):
-        if (str(cmd_name or ""), str(param["name"])) in _PRESERVE_OMITTED_DEFAULT_PARAMS:
-            kwargs["default"] = argparse.SUPPRESS
-        else:
-            kwargs["default"] = param["default"]
+    if not param["required"]:
+        # Only what was typed reaches the tool, which knows its own defaults and may ask what was given.
+        kwargs["default"] = argparse.SUPPRESS
+        if param["default"] is not None and "default" not in kwargs["help"].lower():
+            kwargs["help"] += _escape_argparse_help(f" (default: {format_cli_literal(param['default'])})")
 
     choice_override_key = (str(cmd_name or ""), str(param["name"]))
     choice_override = _COMMAND_PARAM_CHOICE_OVERRIDES.get(choice_override_key)

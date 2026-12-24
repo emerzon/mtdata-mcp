@@ -1685,7 +1685,7 @@ class TestCreateCommandFunction:
         call_kwargs = mock_fn.call_args[1]
         assert call_kwargs["verbose"] is False
 
-    def test_none_values_excluded(self, capsys):
+    def test_an_omitted_option_is_not_handed_over(self, capsys):
         mock_fn = MagicMock(return_value="ok")
         func_info = {
             "func": mock_fn,
@@ -1695,10 +1695,7 @@ class TestCreateCommandFunction:
             ],
         }
         cmd_fn = create_command_function(func_info, cmd_name="test_cmd")
-        args = argparse.Namespace(
-            symbol="EURUSD", extra=None, json=False, verbose=False
-        )
-        cmd_fn(args)
+        cmd_fn(argparse.Namespace(symbol="EURUSD", json=False, verbose=False))
         call_kwargs = mock_fn.call_args[1]
         assert "extra" not in call_kwargs
 

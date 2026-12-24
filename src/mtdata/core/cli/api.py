@@ -43,7 +43,7 @@ from ...utils.security import redact_url_credentials
 from .._mcp_instance import mcp
 from .._mcp_tools import get_tool_registry as get_registered_tools
 from .._mcp_tools import shape_public_tool_output
-from ..output_serialization import dumps_json, sanitize_json
+from ..output_serialization import dumps_json
 from . import io_safety as cli_io
 from .catalog import (
     COMMAND_SUGGESTION_CUTOFF,
@@ -65,6 +65,7 @@ from .parsing.discovery import (
     _COMMAND_PARAM_CHOICE_OVERRIDES,
     _COMMAND_PARAM_HELP_OVERRIDES,
     _case_insensitive_choice_parser,
+    format_cli_literal,
 )
 from .runtime import (
     _argparse_color_enabled,
@@ -81,30 +82,6 @@ from .runtime.commands import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-class _CLIHelpFormatter(
-    argparse.RawDescriptionHelpFormatter,
-    argparse.ArgumentDefaultsHelpFormatter,
-):
-    """Preserve command descriptions while showing effective defaults."""
-
-    def _format_args(self, action: argparse.Action, default_metavar: str) -> str:
-        if getattr(action, "_cli_logically_required", False):
-            return self._metavar_formatter(action, default_metavar)(1)[0]
-        return super()._format_args(action, default_metavar)
-
-    def _get_help_string(self, action: argparse.Action) -> str:
-        if (
-            getattr(action, "dest", None) == "wait"
-            and isinstance(action.help, str)
-            and "One-shot CLI and stdin shell batches always wait" in action.help
-        ):
-            help_text = action.help
-            if "%(default)" not in help_text:
-                help_text = help_text.rstrip() + " (default: true for one-shot CLI)"
-            return help_text
-        return super()._get_help_string(action)
 
 
 def _invoke_cli_tool_function(
@@ -1721,30 +1698,6 @@ def _add_tool_command_arguments(
     )
 
 
-def _format_cli_literal(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, str):
-        return value
-    try:
-        # This builds request literals; presentation rounding would change inputs.
-        dumped = json.dumps(value, allow_nan=False, default=sanitize_json)
-    except Exception:
-        return str(value)
-    if dumped.startswith('"') and dumped.endswith('"'):
-        try:
-            unquoted = json.loads(dumped)
-        except Exception:
-            return dumped
-        if isinstance(unquoted, str):
-            return unquoted
-    return dumped
-
-
 def _quote_cli_value(text: str) -> str:
     if text == "":
         return '""'
@@ -1757,7 +1710,7 @@ def _quote_cli_value(text: str) -> str:
 
 def _example_value(param: Dict[str, Any], *, prefer_default: bool) -> str:
     name = param["name"]
-    default_text = _format_cli_literal(param.get("default"))
+    default_text = format_cli_literal(param.get("default"))
     if prefer_default and default_text is not None:
         return default_text
     hint = _EXTENDED_HELP_EXAMPLE_HINTS.get(name)
@@ -1814,7 +1767,7 @@ def _build_usage_examples(
                 required_tokens.append(f"--{param['name'].replace('_', '-')} {value}")
         else:
             value = _example_value(param, prefer_default=False)
-            default_text = _format_cli_literal(param.get("default"))
+            default_text = format_cli_literal(param.get("default"))
             if value is None:
                 continue
             if default_text is not None and value == default_text:
@@ -1978,7 +1931,7 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
         name = param["name"]
         if cmd_name == "forecast_train" and name == "wait":
             return "wait=true"
-        default_text = _format_cli_literal(param.get("default"))
+        default_text = format_cli_literal(param.get("default"))
         if default_text is None:
             return name
         return f"{name}={default_text}"
@@ -2172,7 +2125,7 @@ def _main():  # noqa: C901
     parser = _CLIArgumentParser(
         prog=parser_prog,
         description=_CLI_DESCRIPTION,
-        formatter_class=_CLIHelpFormatter,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_build_epilog(functions),
         allow_abbrev=False,
         suggest_on_error=True,
@@ -2216,7 +2169,7 @@ def _main():  # noqa: C901
             "parsed JSON object when the child printed JSON, otherwise the "
             "rendered stdout string."
         ),
-        formatter_class=_CLIHelpFormatter,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
     add_global_args_to_parser(
@@ -2274,7 +2227,7 @@ def _main():  # noqa: C901
             cmd_name,
             help=summary,
             description=textwrap.fill(summary, 100),
-            formatter_class=_CLIHelpFormatter,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
             allow_abbrev=False,
             suggest_on_error=True,
             color=_argparse_color_enabled(),
@@ -2310,7 +2263,7 @@ def _main():  # noqa: C901
             cmd_name,
             help=summary,
             description=textwrap.fill(summary, 100),
-            formatter_class=_CLIHelpFormatter,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
             allow_abbrev=False,
             suggest_on_error=True,
             color=_argparse_color_enabled(),
@@ -2458,7 +2411,7 @@ def _main():  # noqa: C901
                     as_of=args.as_of,
                     start=args.start,
                     end=args.end,
-                    params=params,
+                    params=params or None,
                     ci_alpha=args.ci_alpha,
                     quantity=args.quantity,
                     proxy=args.proxy,

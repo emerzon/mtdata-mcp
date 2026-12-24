@@ -42,7 +42,6 @@ from mtdata.core.cli.api import (
     _build_usage_examples,
     _extract_help_query,
     _first_line,
-    _format_cli_literal,
     _format_result_for_cli,
     _match_commands,
     _print_extended_help,
@@ -52,7 +51,7 @@ from mtdata.core.cli.api import (
     _type_name,
     main,
 )
-from mtdata.core.cli.parsing.discovery import get_function_info
+from mtdata.core.cli.parsing.discovery import format_cli_literal, get_function_info
 from mtdata.core.cli.runtime.commands import (
     coerce_cli_scalar as _coerce_cli_scalar,
 )
@@ -849,7 +848,7 @@ class TestMain:
             result = main()
 
         assert result == 0
-        mock_fn.assert_called_once_with(symbol="EURUSD", region="all", __cli_raw=True)
+        mock_fn.assert_called_once_with(symbol="EURUSD", __cli_raw=True)
 
     @patch("mtdata.core.cli.api.discover_tools")
     def test_global_timeframe_before_command_is_applied(self, mock_discover):
@@ -981,7 +980,6 @@ class TestMain:
         mock_fn.assert_called_once_with(
             symbol="EURUSD",
             pivot_timeframe="H4",
-            sr_timeframe="auto",
             __cli_raw=True,
         )
 
@@ -3059,7 +3057,7 @@ class TestEdgeCases:
                 return "unserializable"
 
         # json.dumps should fail, fallback to str
-        result = _format_cli_literal(Unserializable())
+        result = format_cli_literal(Unserializable())
         assert result == "unserializable"
 
     def test_normalize_cli_list_value_bad_json(self):

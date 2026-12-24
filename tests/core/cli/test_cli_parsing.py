@@ -207,7 +207,6 @@ def test_required_symbol_help_shows_positional_and_flag_forms() -> None:
 
     parser = cli_api._CLIArgumentParser(
         prog="mtdata-cli sample_tool",
-        formatter_class=cli_api._CLIHelpFormatter,
     )
     add_dynamic_arguments(
         parser,
@@ -274,7 +273,6 @@ def test_disabled_market_depth_help_is_available(monkeypatch):
 
     parser = cli_api._CLIArgumentParser(
         prog="mtdata-cli market_depth_fetch",
-        formatter_class=cli_api._CLIHelpFormatter,
     )
     add_dynamic_arguments(
         parser,
@@ -1831,7 +1829,8 @@ class TestResolveParamKwargs:
         param = {"name": "count", "type": int, "required": False, "default": 10}
         kwargs, is_mapping = _resolve_param_kwargs(param, None)
         assert kwargs["type"] is int
-        assert kwargs["default"] == 10
+        assert kwargs["default"] is argparse.SUPPRESS
+        assert kwargs["help"].endswith(" (default: 10)")
 
     def test_float_param(self):
         param = {"name": "alpha", "type": float, "required": False, "default": 0.05}
@@ -2604,7 +2603,7 @@ class TestResolveParamKwargs:
         assert "without a stop-loss" in require_stop_loss_kwargs["help"]
         assert "whole account" in close_all_kwargs["help"]
         assert "never cancels pending orders" in close_target_kwargs["help"]
-        assert close_dry_run_kwargs["default"] is True
+        assert close_dry_run_kwargs["help"].endswith(" (default: true)")
         assert "does not trade twice" in modify_key_kwargs["help"]
 
     def test_screener_filters_help_is_command_specific(self):
@@ -2695,7 +2694,7 @@ class TestResolveParamKwargs:
             "default": 20,
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="market_scan")
-        assert kwargs["help"] == "Max matching symbols to return."
+        assert kwargs["help"] == "Max matching symbols to return. (default: 20)"
 
     def test_market_scan_rank_by_help_lists_actual_options(self):
         param = {
@@ -2717,7 +2716,7 @@ class TestResolveParamKwargs:
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="symbols_top_markets")
         assert kwargs["help"] == (
-            "Max symbols for the selected ranking; per leaderboard when rank_by=all."
+            "Max symbols for the selected ranking; per leaderboard when rank_by=all. (default: 10)"
         )
 
     def test_symbols_top_markets_rank_by_help_lists_actual_options(self):

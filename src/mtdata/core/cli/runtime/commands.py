@@ -803,12 +803,7 @@ def create_command_function(  # noqa: C901
             if param["required"] and arg_value in (None, ""):
                 missing_required.append(param_name)
                 continue
-            if arg_value is not None:
-                kwargs[param_name] = arg_value
-            elif param.get("default") is not None:
-                # Explicit none/null for an optional with a non-None default
-                # (for example --max-distance-pct none) must reach the tool.
-                kwargs[param_name] = None
+            kwargs[param_name] = arg_value
 
         if missing_required:
             missing_text = ", ".join(missing_required)

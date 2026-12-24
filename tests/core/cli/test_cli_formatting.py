@@ -30,13 +30,13 @@ pytestmark = pytest.mark.usefixtures("_isolate_env")
 # but the pure-logic helpers can be imported directly.
 from mtdata.core.cli.api import (
     _first_line,
-    _format_cli_literal,
     _format_result_for_cli,
     _quote_cli_value,
     _render_cli_result,
     _resolve_cli_formatter,
 )
 from mtdata.core.cli.io_safety import write_cli_text
+from mtdata.core.cli.parsing.discovery import format_cli_literal
 from mtdata.utils.minimal_output import format_result_minimal
 
 # ========================================================================
@@ -453,35 +453,35 @@ class TestFirstLine:
 
 
 # ========================================================================
-# _format_cli_literal
+# format_cli_literal
 # ========================================================================
 
 
 class TestFormatCliLiteral:
     def test_none(self):
-        assert _format_cli_literal(None) is None
+        assert format_cli_literal(None) is None
 
     def test_bool_true(self):
-        assert _format_cli_literal(True) == "true"
+        assert format_cli_literal(True) == "true"
 
     def test_bool_false(self):
-        assert _format_cli_literal(False) == "false"
+        assert format_cli_literal(False) == "false"
 
     def test_int(self):
-        assert _format_cli_literal(42) == "42"
+        assert format_cli_literal(42) == "42"
 
     def test_float(self):
-        assert _format_cli_literal(3.14) == "3.14"
+        assert format_cli_literal(3.14) == "3.14"
 
     def test_string(self):
-        assert _format_cli_literal("hello") == "hello"
+        assert format_cli_literal("hello") == "hello"
 
     def test_dict(self):
-        result = _format_cli_literal({"a": 1})
+        result = format_cli_literal({"a": 1})
         assert json.loads(result) == {"a": 1}
 
     def test_list(self):
-        result = _format_cli_literal([1, 2])
+        result = format_cli_literal([1, 2])
         assert json.loads(result) == [1, 2]
 
 
