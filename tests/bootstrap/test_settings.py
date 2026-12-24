@@ -160,6 +160,20 @@ def test_the_settings_of_another_project_do_not_matter(tmp_path):
 
 @pytest.mark.parametrize("name, value, problem", [
     ("MT5_LOGIN", "x", "Invalid MT5_LOGIN; expected the number of the account"),
+    ("WEBAPI_HOST", "0.0.0.0", "WEBAPI_HOST='0.0.0.0' is a non-loopback bind"),
+])
+def test_the_web_api_names_a_wrong_setting_in_one_line(name, value, problem):
+    """It ended with thirty lines about the code."""
+    result = subprocess.run(
+        [sys.executable, "-c", "from mtdata.core.web_api import main_webapi"], env={**os.environ, name: value},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 1
+    assert result.stderr.startswith(f"mtdata-webapi cannot start. {problem}") and result.stderr.count("\n") == 1
+
+
+@pytest.mark.parametrize("name, value, problem", [
+    ("MT5_LOGIN", "x", "Invalid MT5_LOGIN; expected the number of the account"),
     ("MTDATA_ENV_FILE", "missing.env", "MTDATA_ENV_FILE names no file: missing.env"),
 ])
 @pytest.mark.parametrize("arguments", [["symbols_list"], ["symbols_list", "--help"], ["shell"]])

@@ -307,8 +307,11 @@ def _require_bearer_token(
     )
 
 
-load_environment()
-app = create_web_api_app()
+try:
+    load_environment()
+    app = create_web_api_app()
+except ValueError as exc:
+    raise SystemExit(f"mtdata-webapi cannot start. {exc}") from None
 api_router = APIRouter(
     dependencies=[Depends(_require_api_access), Depends(_refuse_unknown_query)], route_class=ApiRoute
 )
