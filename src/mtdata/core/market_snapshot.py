@@ -571,7 +571,7 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         # fields when the final quote snapshot is live-ready.
         execution["status"] = (
             "probably_open"
-            if quote.get("freshness_state") == "live"
+            if quote.get("freshness_state") in {"live", "recent"}
             else "trade_mode_allows_opening"
         )
         execution["can_open_new_positions"] = True

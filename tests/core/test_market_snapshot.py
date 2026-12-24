@@ -220,12 +220,13 @@ def test_snapshot_reconciles_earlier_quote_only_status_block() -> None:
     assert "reason" not in execution
 
 
-def test_snapshot_reconciles_compact_quote_only_status_block() -> None:
+@pytest.mark.parametrize("state", ["live", "recent"])
+def test_snapshot_reconciles_compact_quote_only_status_block(state) -> None:
     result = snapshot_mod._snapshot_summary_payload(
         {
             "quote": {
                 "usable_for_live_trading": True,
-                "freshness_state": "live",
+                "freshness_state": state,
             },
             "status": {
                 "status": "quote_not_live_ready",
