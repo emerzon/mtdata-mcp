@@ -885,12 +885,13 @@ them. In our tests [no such move followed](forecast/PATTERN_SEARCH.md#candlestic
 - **Hammer:** Small body with long lower wick (said to mark a bottom)
 
 ### Chart Patterns
-Larger-scale geometric shapes formed over multiple candles.
+Larger shapes that several swings of the price make together. Textbooks expect the price to run on
+after it breaks out of them. In our tests [it did so in half of the cases](forecast/PATTERN_SEARCH.md#chart-patterns).
 
 **Examples:**
-- **Head and Shoulders:** Three peaks, middle highest (reversal)
-- **Double Top/Bottom:** Two peaks/troughs at similar level
-- **Triangle:** Converging trendlines (breakout imminent)
+- **Head and Shoulders:** Three highs, the middle one highest (said to end a rise)
+- **Double Top/Bottom:** Two highs or lows at the same price (said to end a rise or a fall)
+- **Triangle:** Two trend lines that approach each other (said to come before a larger move)
 
 ---
 

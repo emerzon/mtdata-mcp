@@ -82,43 +82,94 @@ later in 49.8%, as if by a coin. The well-known patterns were no better than the
 inverted hammer stood out with 54%, but that came from the first hour of the trading day, and the
 gain there was no larger than the spread. That is why the rows have no score.
 
-### Classic Chart Patterns
+### Chart Patterns
 
-Larger geometric patterns formed over multiple bars.
+Shapes that several swings of the price make together, such as a triangle or a double top. The
+swings are the larger moves of the chart, of at least three average bar ranges
+([ATR](../GLOSSARY.md#atr-average-true-range)).
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 500
 ```
 
-The default classic detector evaluates patterns at the right edge of the input
-window and excludes pivots that do not yet have the configured right-hand
-confirmation gap. Results report `available_at_index`, `available_at_time`,
-`pivot_confirmation_bars`, and `detection_scope`. Set
-`config.scan_historical=true` to run the slower causal prefix scan when you need
-older patterns labeled at their first detection window.
+You see the patterns that are still forming, the latest one first:
 
-`available_at_time` is the close of the last candle consumed by detection;
-`detection_bar_open` identifies that candle's opening time. Daily, weekly, and
-monthly availability follows broker-calendar boundaries. Direct Python callers
-must supply `timeframe` or `df.attrs["timeframe"]`; without a known timeframe,
-the detector reports the availability index and omits the availability time.
+```
+name,direction,status,start_date,end_date,distance_atr,invalidation_price,resistance,target_price,trigger_price
+Double Top,bearish,forming,"2026-12-21T16:00Z","2026-12-22T12:00Z",0.4,1.07250,null,1.06300,1.06748
+Descending Resistance Line,bearish,forming,"2026-12-15T20:00Z","2026-12-22T12:00Z",2.6,null,1.07071,null,null
+```
 
-**Patterns detected:**
-| Pattern | Description |
-|---------|-------------|
-| **Head and Shoulders** | Three peaks, middle highest (bearish reversal) |
-| **Inverse H&S** | Three troughs, middle lowest (bullish reversal) |
-| **Double Top/Bottom** | Two peaks/troughs at similar level |
-| **Triangle** | Converging trendlines (breakout setup) |
-| **Wedge** | Rising or falling wedge |
-| **Rectangle** | Horizontal consolidation |
+| Field | Meaning |
+|-------|---------|
+| `direction` | What textbooks expect. After a break it is the direction of the break. |
+| `start_date`, `end_date` | Opening times of the bars with the first and the last turning point |
+| `trigger_price` | The price that has to give way. Of a double top it is the low between the two tops. A close more than half an ATR beyond it completes the pattern. |
+| `support`, `resistance` | Channels, rectangles and single lines can break either way, so they have the prices of their lines instead, at the latest bar |
+| `distance_atr` | How far the last close (`current_price`) is from the trigger or from the nearest line, in ATR |
+| `target_price` | As far beyond the trigger as the pattern is high, or as the first move of a flag is long. Chart books call it the measured move. |
+| `invalidation_price` | Here the shape is void. That is half an ATR beyond the tops, the right shoulder, the turn of a rounding or the line on the other side. The handle of a cup may give back half of the cup. |
 
-Rounding tops and bottoms reserve the final consumed candle as a
-post-structure confirmation bar. Their `start_index`, `end_index`, and
-`window_bars` cover the fitted structure plus that confirmation candle.
-`fit_start_index`, `fit_end_index`, and `fit_window_bars` identify only the
-quadratic fit; `confirmation_index` identifies the extra candle. The
-`geometry_*` fields repeat the fitted bounds used by geometry-span filtering.
+| Status | Meaning |
+|--------|---------|
+| `forming` | No close has broken the pattern yet |
+| `completed` | A close has broken it. `breakout_date` is when that bar closed. |
+| `target_reached` | After the break the price has touched the target |
+| `invalidated` | The price came back first: it touched the invalidation price, or closed on the old side of the line that had broken |
+
+Patterns that broke are only counted, in `completed_patterns_hidden`. Add
+`--include-completed true` to see them. Lines and the shapes made of lines stay for 8 bars after
+the break, the others for up to half a year (30 to 400 bars).
+
+| Pattern | What it looks like |
+|---------|--------------------|
+| **Support** and **Resistance Line** | A line through three lows, or three highs, or more. No close in between is more than half an ATR beyond it. |
+| **Channel**, **Rectangle** | A resistance and a support line side by side. If both are flat, it is a rectangle. |
+| **Triangle**, **Wedge** | Two lines that approach each other. In a wedge both point the same way. |
+| **Broadening Formation** | Two lines that open in both directions |
+| **Double** and **Triple Top** or **Bottom** | Two highs, or three and more, at the same price that no bar in between has passed. Bottoms are the same with lows. |
+| **Head and Shoulders** | Three highs of which the middle one stands out. The line through the lows in between is the neckline. The inverse one stands on its head. |
+| **Cup and Handle**, **Rounding Bottom** | A broad turn back to the price where the fall began. A pause at that price is the handle. **Inverted Cup and Handle** and **Rounding Top** are the same upside down. |
+| **Flag**, **Pennant** | A steep move of six ATR or more, then a pause that gives back at most half of it. The lines around the pause are parallel in a flag and approach each other in a pennant. |
+
+**What to expect.** Trigger, target and invalidation price are rules for drawing, not a trading
+plan. We followed 12,002 breaks on 15 markets from M1 to D1. Twenty bars later the price was
+further on in the direction of the break in 50.0% of the cases, as if by a coin. The target came
+before the invalidation price in 49% of the cases. If the price moved like a coin toss, it would
+have been 49% for the same distances, too, before any costs.
+
+| Pattern | Requests that show it | Further on 20 bars after the break | Target came first | The same by chance |
+|---------|-----------------------|------------------------------------|-------------------|--------------------|
+| Single lines | 47% | 51% | — | — |
+| Double tops and bottoms | 14% | 50% | 63% | 63% |
+| Flags and pennants | 5% | 49% | 31% | 30% |
+| Triple tops and bottoms | 2% | 47% | 67% | 61% |
+| Channels and rectangles | 2% | 51% | 59% | 58% |
+| Triangles and wedges | 2% | 51% | 37% | 37% |
+| Cups and roundings | 1% | 46% | 58% | 56% |
+| Heads and shoulders | 1% | 49% | 46% | 45% |
+| Broadening formations | 0.5% | 48% | 57% | 59% |
+
+Three of five requests with the default of 150 bars show a pattern. Chance makes such shapes, too:
+the same bars in random order showed nearly as many, 0.81 per request instead of 0.86.
+
+**Settings** go into `--config`:
+
+- `swing_atr` is the size of the smallest swing (3). A larger number finds larger shapes.
+  `native_multiscale=true` searches with several sizes at once and names in
+  `native_scale_factors` which of them found the pattern.
+- `scan_historical=true` also lists the patterns of the past. Each has the state that it reached in
+  the end, or `expired` if it never broke. Add `--include-completed true`, and expect a few
+  seconds of work.
+
+**For backtests:** a scan of the past looks at every bar with nothing but the bars before it.
+`confirmation_date` (with `--detail full`) is the close of the bar that first showed the pattern. A
+line can gain touches after that, and the row has all of them. All points of a row were known when
+the pattern broke, so `breakout_date` is a safe time to act on.
+
+```bash
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 1000 --config '{"scan_historical":true}' --include-completed true --detail full
+```
 
 ### Harmonic Patterns
 
@@ -285,12 +336,13 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--mode` | `candlestick` | Pattern type: all, candlestick, classic, harmonic, fractal, elliott |
-| `--lookback` | 150 | Historical bars fetched for pattern analysis. `mode=all` requires at least 150 and reads that many bars of every timeframe. The classic detector additionally caps its input window (`max_bars`, 1500); when that binds, the response reports `analyzed_bars` and warns. |
+| `--lookback` | 150 | How many bars are searched. `mode=all` needs at least 150 and reads that many of every timeframe. Chart patterns need at least 100, and only the newest 1,500 are searched for them (`max_bars`). |
 | `--robust-only` | false | Search only well-known candlestick patterns of two bars or more. Candlestick and all modes only. |
 | `--whitelist` | — | Comma-separated list of specific patterns |
 | `--top-k` | `3` | How many rows summary, compact and standard show. `--detail full` returns all of them. In fractal mode it counts the levels on each side of the price. |
 | `--last-n-bars` | — | Candlestick patterns only: search only the last bars |
 | `--start`, `--end` | — | A time window. The newest `--lookback` bars in it are searched. If that leaves out its beginning, candlestick mode warns, and `effective_start` names the first searched bar. |
+| `--include-completed` | false | Also show chart patterns that broke out and fractal levels that are broken |
 | `--config` | — | Settings of the detector, see the section of each mode |
 
 Detector config is strict: a key that a mode does not know is an error. Candlestick mode has no
@@ -312,7 +364,7 @@ mixes smoothed and raw prices. When denoising fails, the response reports
 `denoise_applied: false` with `denoise_error` and
 `preprocessing_causality: "raw_prices"` — it never echoes the requested spec as
 if it had been applied. Zero-phase denoising sets `denoise_lookahead_bias: true`
-and rewrites the `status_basis` of chart patterns, because such results may repaint.
+and adds a warning, because such results may repaint.
 See [DENOISING.md](../DENOISING.md).
 
 `--detail` decides how many rows and fields you see. It never leaves out what tells you not to
@@ -320,14 +372,9 @@ trust a result: `warnings` and the number of searched bars are always there.
 
 ### Filtering Patterns
 
-Classic detector config values `max_pattern_age_bars` and
-`max_pattern_span_bars` bound all detector results, including completed
-patterns. The span limit counts inclusive structure geometry. When a detector
-publishes separate `geometry_start_index` and `geometry_end_index` bounds, a
-later confirmation bar does not consume the geometry budget; for rounding
-patterns this span equals `fit_window_bars`. `--include-completed true` adds
-completed structures that remain inside those detection bounds; it does not
-request an unbounded historical scan.
+**By age and length:** A chart pattern may be 250 bars long at most (`max_pattern_span_bars`), and
+its break or last turning point at most half a year old, but 30 to 400 bars
+(`max_pattern_age_bars`). Both are settings in `--config`.
 
 **By name:**
 ```bash
