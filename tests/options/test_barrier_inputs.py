@@ -56,7 +56,8 @@ def test_an_option_that_can_never_pay_is_pointed_out(contract, words):
     result = _price(**contract)
 
     assert (result["price"] > 0) is bool(contract.get("rebate"))
-    assert any(words in warning for warning in result["warnings"])
+    warning, = result["warnings"]
+    assert words in warning
     assert "warnings" not in _price(strike=150.0, barrier=160.0, barrier_type="up_out")
 
 

@@ -478,7 +478,7 @@ def _price_contract(
                 ) from ex
             except Exception as ex:
                 raise Refused(f"QuantLib pricing failed: {ex}", "pricing_failed") from ex
-            if values["price"] == 0.0:
+            if values["price"] == 0.0 and not _can_never_pay(contract):
                 warnings.append("The option is worth less than the calculation can resolve, so its price is shown as 0.")
 
     rebate = contract.pop("rebate")
@@ -590,14 +590,21 @@ def _contract_warnings(contract: Dict[str, Any], *, state: Optional[str], alread
             return [f"The barrier equals spot, {outcome}."]
         place, other = ("below", "down") if side == "up" else ("above", "up")
         return [f"The barrier {barrier:g} is {place} spot {spot:g}, {outcome}. Did you mean {other}_{effect}?"]
-    never_pays = (side, contract["option_type"]) == ("up", "call") and strike >= barrier
-    never_pays |= (side, contract["option_type"]) == ("down", "put") and strike <= barrier
-    if effect == "out" and not state and never_pays:
+    if not state and _can_never_pay(contract):
         return [
             f"This option can never pay off: price cannot pass the strike {strike:g} without touching the barrier "
             f"{barrier:g}, which ends the option." + (" Its value is that of the rebate." if contract["rebate"] else "")
         ]
     return []
+
+
+def _can_never_pay(contract: Dict[str, Any]) -> bool:
+    """Tell whether the price can only reach the strike through the barrier that ends the option."""
+    kind = (contract["barrier_type"], contract["option_type"])
+    return (
+        kind == ("up_out", "call") and contract["strike"] >= contract["barrier"]
+        or kind == ("down_out", "put") and contract["strike"] <= contract["barrier"]
+    )
 
 
 def _barrier_option_status(
