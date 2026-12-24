@@ -16,6 +16,7 @@ from mtdata.services.news_words import (
 from tests.services.news._labelled import (
     ACCEPTED,
     BIG,
+    BROKER_SYMBOLS_OF,
     LATER_SYMBOLS_OF,
     MARKETS_OF,
     SMALL,
@@ -39,17 +40,23 @@ FIRST_SET = [
     for symbol, accepted in ACCEPTED.items()
     for title, markets in MARKETS_OF
 ]
-SECOND_SET, THIRD_SET = (
+_TWENTY = (
+    "EURUSD GBPUSD USDJPY AUDUSD NZDUSD USDCAD USDCHF USDCNH USDSEK US500 NAS100 US30 GER40 XAUUSD XAGUSD USOIL NATGAS "
+    "BTCUSD ETHUSD LTCUSD"
+)
+SECOND_SET, THIRD_SET, BROKER_SET = (
     [(related(symbol, title), symbol in symbols.split()) for symbol in of.split() for title, symbols in labelled]
     for of, labelled in (
         ("US500 US30 NAS100 GER40 EURUSD GBPUSD USDJPY USDSEK USDCNH XAUUSD USOIL BTCUSD LTCUSD", SYMBOLS_OF),
-        ("EURUSD GBPUSD USDJPY AUDUSD NZDUSD USDCAD USDCHF USDCNH USDSEK US500 NAS100 US30 GER40 XAUUSD XAGUSD USOIL "
-         "NATGAS BTCUSD ETHUSD LTCUSD", LATER_SYMBOLS_OF),
+        (_TWENTY, LATER_SYMBOLS_OF),
+        (_TWENTY, BROKER_SYMBOLS_OF),
     )
-)  # fmt: skip
+)
 
 
-@pytest.mark.parametrize(("labelled", "most_wrong"), [(FIRST_SET, 0.25), (SECOND_SET, 0.25), (THIRD_SET, 0.05)])
+@pytest.mark.parametrize(
+    ("labelled", "most_wrong"), [(FIRST_SET, 0.25), (SECOND_SET, 0.25), (THIRD_SET, 0.05), (BROKER_SET, 0.07)]
+)
 def test_few_related_headlines_are_lost(labelled, most_wrong):
     # The labels of the first two sets are strict: a Fed headline counts as unrelated to USDSEK. With the rules before, 41
     # of 63 were lost in the second set.

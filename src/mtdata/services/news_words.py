@@ -29,6 +29,8 @@ _OTHER_MEANINGS = re.compile(
     r"|war (?:chest|room|of words)"
     r"|(?:heart|panic|shark) attacks?|(?:car|plane|train|bus) crash\w*|crash (?:course|test|diet)s?"
     r"|(?:on|to) (?:the )?nasdaq|nasdaq(?=-listed|:)|(?:bitcoin|crypto) treasury|by default"
+    # GBP/USD is news about the pound, not about the dollar.
+    r"|usd(?=/)|(?<=/)usd"
     r")\b|(?:(?<=canadian)|(?<=australian)|(?<=zealand)|(?<=singapore)|(?<=hong kong)) dollars?",
     re.IGNORECASE,
 )
@@ -66,9 +68,12 @@ _MAIN_DATA = (
 )  # fmt: skip
 _DATA = (
     *_MAIN_DATA, "consumer confidence", "consumer sentiment", "job openings", "retail sales", "home sales",
-    "housing starts", "durable goods", "factory orders", "trade deficit", "PMI", "ISM",
+    "housing starts", "durable goods", "factory orders", "trade deficit", "PMI", "ISM", "bond yield", "10-year yield",
 )  # fmt: skip
-_US_DATA = ("Treasury", "Treasuries", "payroll", "nonfarm", "jobless claims", "JOLTS", "PCE", "US economy")
+_US_DATA = (
+    "Treasury", "Treasuries", "US yield", "payroll", "nonfarm", "NFP", "ADP", "jobless claims", "JOLTS", "PCE",
+    "Beige Book", "US economy",
+)  # fmt: skip
 _BONDS = ("yield", "bond market", "gilt", "bund", "interest rate", "global economy")
 _BANKS = ("central bank", "central banker", *(word for words in CURRENCIES.values() for word in words.bank))
 _OTHER_PLACES = (
