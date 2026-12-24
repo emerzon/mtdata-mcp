@@ -103,6 +103,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `../shared/runtime_metadata.py` | Source provenance and runtime timezone metadata |
 | `../shared/request_context.py` | Request correlation context |
 | `../shared/symbol_catalog.py` | Pure symbol classification, matching, and ranking |
+| `../shared/market_sessions.py` | Hours, holidays, and half days of the stock exchanges, from `exchange_calendars` |
 | `../analytics/requests.py` | Validated analytics inputs |
 | `unified_params.py` | Shared parameter definitions |
 | `features.py` | Internal rolling feature extraction helper used by forecast/regime code |
@@ -113,7 +114,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `data/requests.py` | Data request models |
 | `data/use_cases.py` | Data fetch orchestration |
 | `data/wait_events/` | Wait-event engine (compile, loop, account, market, boundary, ticks) |
-| `mt5_gateway.py` | MT5 connection management |
+| `mt5_gateway.py` | MT5 access for tools: connection check, and every function and constant of the package |
 
 ## CONVENTIONS
 

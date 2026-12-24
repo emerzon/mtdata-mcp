@@ -12,7 +12,11 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
 | `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |
-| `mt5.py` | — | MT5 connection wrapper (`mt5_connection` context manager) |
+| `mt5.py` | — | The only way to the terminal: connection, the broker's clock, the error of the PC clock, reads of bars (repeated in one place, limited in size), hidden symbols |
+| `quote.py` | — | The newest quote of a symbol from MT5's cache and the tick stream, and whether it is good enough to trade on |
+| `freshness.py` | — | Age of quotes and bars; trading hours, holidays and pauses of forex, index CFDs, stocks and crypto |
+| `bar_completion.py` | — | Which bars are finished |
+| `time.py` | — | Reading and writing times, and the grid of bars (weeks start on Sunday) |
 | `mt5_enums.py` | — | MT5 enum definitions |
 | `barriers.py` | — | Barrier calculation helpers |
 | `market_metadata.py` | — | Market metadata helpers |
