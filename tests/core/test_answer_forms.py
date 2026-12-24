@@ -404,6 +404,19 @@ def test_a_selection_is_a_part_of_the_default_answer(name, arguments, fields):
     assert all(default[key] == value for key, value in selected.items())
 
 
+@pytest.mark.parametrize("name, field", [
+    ("market_ticker", "bid"), ("market_snapshot", "snapshot.bid"), ("trade_session_context", "quote.bid"),
+])
+def test_a_selected_price_comes_with_the_warning_about_its_quote(terminal, name, field):
+    terminal.quote_age = 120
+
+    text = text_answer(name, symbol=SYMBOL, output_fields=field)
+
+    assert "bid: 1.06998" in text
+    assert "usable_for_live_trading: false" in text
+    assert "data_delayed" in text
+
+
 def test_a_selection_finds_what_only_the_full_answer_has():
     selected = json_answer("market_ticker", symbol=SYMBOL, output_fields="point,meta.source.server")
 

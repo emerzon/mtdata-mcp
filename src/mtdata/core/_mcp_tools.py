@@ -1331,7 +1331,7 @@ _QUOTE_CONTEXT_KEYS = frozenset({
     "data_stale", "freshness", "freshness_state", "spread_quality", "quote_stale",
     "tick_age_seconds", "tick_time", "quote_time", "quote_freshness", "trade_mode",
     "quote_timestamp_warning", "quote_timestamp_skew_seconds", "quote_timestamp_in_future",
-    "quote_timestamp_ahead_of_wall_clock", "quote_warning", "spread_valid",
+    "quote_timestamp_ahead_of_wall_clock", "quote_warning", "spread_valid", "warnings",
     "quote_usable_for_live_trading_basis", "usable_for_live_trading_basis",
 })
 
