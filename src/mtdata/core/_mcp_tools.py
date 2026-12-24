@@ -73,6 +73,9 @@ _PROGRESS_SECONDS = 10.0
 _MOST_WAITS = 16
 _WAIT_THREADS = ThreadPoolExecutor(_MOST_WAITS, thread_name_prefix="mtdata-wait")
 _running_waits: set[asyncio.Future] = set()
+TOOLS_SETTING = "MTDATA_MCP_TOOLS"
+# Tools that the running MCP server does not offer, each with the setting that adds it.
+TOOLS_LEFT_OUT: Dict[str, str] = {}
 logger = logging.getLogger(__name__)
 
 
@@ -1417,6 +1420,11 @@ def answer_text(answer: Any, *, as_json: bool) -> str:
 
 
 def _mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
+    if TOOLS_LEFT_OUT and isinstance(answer, dict) and isinstance(answer.get("related_tools"), list):
+        answer = {**answer, "related_tools": [
+            f"{name} (not offered here, {TOOLS_LEFT_OUT[name]} adds it)" if name in TOOLS_LEFT_OUT else name
+            for name in answer["related_tools"]
+        ]}
     return CallToolResult(
         content=[TextContent(type="text", text=as_arguments(answer_text(answer, as_json=as_json)))],
         isError=not infer_result_success(answer),

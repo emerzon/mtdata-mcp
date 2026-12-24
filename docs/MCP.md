@@ -94,6 +94,27 @@ Clients on other computers need a token and
 
 ---
 
+## Fewer tools, more room
+
+An assistant reads the descriptions of all tools before your first question,
+about 60,000 tokens. If your model has less room, or you only need some of them,
+name the categories or tools to offer:
+
+```json
+"command": "mtdata-stdio",
+"env": { "MTDATA_MCP_TOOLS": "symbols,market,news,data_fetch_candles,forecast_generate,trade_get_open" }
+```
+
+The categories are `data`, `symbols`, `market`, `news`, `forecast`, `analysis`,
+`methods`, `pattern_regime`, `research`, `report`, `options` and `trading`. The
+tool `tools_list` is always there. It finds tools for a question such as "cancel
+order", also those that you have left out, and says so.
+
+This only shortens the list. To limit trading, use
+[guardrails](TRADING_SAFETY.md#account-guardrails).
+
+---
+
 ## Calls that take long
 
 Waits, searches and trainings can take minutes, and clients stop waiting at some

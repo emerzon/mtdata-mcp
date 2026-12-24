@@ -12,7 +12,7 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel, ValidationError
 
 from ..utils.coercion import parse_bool_like
-from ._mcp_tools import answer_text, refusal, request_model_of
+from ._mcp_tools import TOOLS_LEFT_OUT, answer_text, refusal, request_model_of
 from .tool_texts import as_arguments
 
 # What other trading programs call an argument, and former names. A search for similar names finds none of these.
@@ -45,7 +45,10 @@ class ToolServer(FastMCP):
         """
         tool = self._tool_manager.get_tool(name)
         if tool is None:
-            raise ToolError(f"Unknown tool: {name}")
+            raise ToolError(
+                f"This server does not offer {name}. The setting {TOOLS_LEFT_OUT[name]} adds it."
+                if name in TOOLS_LEFT_OUT else f"Unknown tool: {name}"
+            )
         known = tool.parameters["properties"]
         model = request_model_of(inspect.unwrap(tool.fn))
         given = tool.fn_metadata.pre_parse_json(arguments)

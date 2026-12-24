@@ -1,18 +1,89 @@
-"""How to find a tool among all that the server offers."""
+"""Which tools the server offers, and how to find one among them."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
 
 from mtdata.bootstrap.tools import bootstrap_tools
-from mtdata.core._mcp_tools import get_tool_functions
+from mtdata.core import server
+from mtdata.core._mcp_instance import mcp
+from mtdata.core._mcp_server import ToolServer
+from mtdata.core._mcp_tools import TOOLS_LEFT_OUT, get_tool_functions
 from mtdata.core.tool_search import find_tools
 from mtdata.shared.tool_categories import TOOL_CATEGORIES, tool_catalog_category
+from tests.core._terminal import Terminal, connect
 from tests.core.mcp_server._client import call, text_of
 
+_mt5_stub = Terminal()
+
 bootstrap_tools()
+
+
+@pytest.fixture
+def start(monkeypatch):
+    """Start a server with a choice of tools. The one of the other tests keeps all of them."""
+    def _start(choice: str = "") -> ToolServer:
+        chosen = ToolServer("chosen")
+        chosen._tool_manager._tools = dict(mcp._tool_manager._tools)
+        monkeypatch.setattr(server, "mcp", chosen)
+        monkeypatch.setenv("MTDATA_MCP_TOOLS", choice)
+        server._offer_tools()
+        return chosen
+
+    yield _start
+    TOOLS_LEFT_OUT.clear()
+
+
+def ask(chosen: ToolServer, name: str, **arguments) -> tuple[set[str], str]:
+    """Return the tools that a client sees, and the answer to one call."""
+    async def _ask():
+        async with create_connected_server_and_client_session(chosen) as client:
+            tools = {tool.name for tool in (await client.list_tools()).tools}
+            return tools, text_of(await client.call_tool(name, arguments))
+
+    return asyncio.run(_ask())
+
+
+@pytest.mark.parametrize("choice", ["", "all"])
+def test_all_tools_are_offered_except_those_that_are_switched_off(monkeypatch, start, choice):
+    """A client could load market_depth_fetch, which refused every call."""
+    monkeypatch.delenv("MTDATA_ENABLE_MARKET_DEPTH_FETCH", raising=False)
+    offered, answer = ask(start(choice), "market_depth_fetch", symbol="EURUSD")
+
+    assert offered == set(get_tool_functions()) - {"market_depth_fetch"}
+    assert answer == "This server does not offer market_depth_fetch. The setting MTDATA_ENABLE_MARKET_DEPTH_FETCH adds it."
+
+    TOOLS_LEFT_OUT.clear()
+    monkeypatch.setenv("MTDATA_ENABLE_MARKET_DEPTH_FETCH", "1")
+    assert "market_depth_fetch" in ask(start(choice), "tools_list")[0]
+
+
+def test_a_choice_of_tools_leaves_room_for_the_conversation(start):
+    chosen = start("symbols, news, market_ticker")
+    offered, answer = ask(chosen, "tools_list", search="stop loss", json=True)
+
+    assert offered == {name for name in TOOL_CATEGORIES if TOOL_CATEGORIES[name] in ("symbols", "news")} | {
+        "market_ticker", "tools_list",
+    }
+    catalog = json.loads(answer)
+    assert "MTDATA_MCP_TOOLS adds them" in catalog["note"]
+    assert {row["offered"] for row in catalog["tools"]} == {False}
+    assert "does not offer trade_place. The setting MTDATA_MCP_TOOLS adds it" in ask(chosen, "trade_place")[1]
+
+
+def test_hints_do_not_send_anyone_to_a_tool_that_is_not_offered(monkeypatch, start):
+    connect(monkeypatch, _mt5_stub)
+    answer = ask(start("market_ticker"), "market_ticker", symbol="NOPE")[1]
+    assert "symbols_list (not offered here, MTDATA_MCP_TOOLS adds it)" in answer
+
+
+def test_a_choice_that_names_nothing_stops_the_start(start):
+    with pytest.raises(ValueError, match="MTDATA_MCP_TOOLS names no tool or category: tradin. Categories are: data"):
+        start("market,tradin")
 
 
 def test_every_tool_has_a_category():

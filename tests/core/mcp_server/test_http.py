@@ -126,6 +126,7 @@ def started(monkeypatch):
     calls = []
     monkeypatch.setattr(server, "_warm_windows_joblib_cpu_cache", lambda: calls.append("joblib is prepared"))
     monkeypatch.setattr(server, "bootstrap_tools", lambda: calls.append("tools are loaded"))
+    monkeypatch.setattr(server, "_offer_tools", lambda: calls.append("tools are chosen"))
     monkeypatch.setattr("uvicorn.run", lambda app, **options: calls.append(options))
     return calls
 
@@ -139,7 +140,8 @@ def test_the_log_says_where_to_connect(monkeypatch, started, capsys, start, path
     assert f"http://127.0.0.1:8765{path}\n" in log
     assert "MCP_AUTH_TOKEN is missing or easy to guess" in log
     assert started == [
-        "joblib is prepared", "tools are loaded", {"host": "127.0.0.1", "port": 8765, "log_level": "info"},
+        "joblib is prepared", "tools are loaded", "tools are chosen",
+        {"host": "127.0.0.1", "port": 8765, "log_level": "info"},
     ]
 
 

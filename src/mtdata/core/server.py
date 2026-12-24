@@ -9,7 +9,7 @@ from typing import Any, TextIO
 import anyio
 from mcp.server.stdio import stdio_server
 
-from ..bootstrap.env import find_env_file
+from ..bootstrap.env import find_env_file, get_csv_env
 from ..bootstrap.runtime import (
     McpRuntimeSettings,
     TransportLiteral,
@@ -19,8 +19,15 @@ from ..bootstrap.runtime import (
 from ..bootstrap.settings import load_environment
 from ..bootstrap.tools import bootstrap_tools
 from ..shared.constants import SERVICE_NAME
+from ..shared.feature_flags import (
+    MARKET_DEPTH_FETCH_ENV,
+    MARKET_DEPTH_FETCH_FEATURE,
+    feature_enabled,
+)
+from ..shared.tool_categories import TOOL_CATEGORY_IDS, tool_catalog_category
 from ..utils.mt5 import mt5_connection
 from ._mcp_instance import mcp
+from ._mcp_tools import TOOLS_LEFT_OUT, TOOLS_SETTING
 from .mt5_gateway import mt5_connection_error
 
 logger = logging.getLogger(__name__)
@@ -71,6 +78,30 @@ async def _mcp_ready(_request: Any):
 
     payload, status_code = await run_in_threadpool(_mcp_readiness_payload)
     return JSONResponse(payload, status_code=status_code)
+
+
+def _offer_tools() -> None:
+    """Offer the tools and categories that MTDATA_MCP_TOOLS names, by default all, and none that is switched off.
+
+    A shorter list leaves an assistant more room for the conversation. It is no protection: the registry of mtdata
+    keeps all tools, and tools_list says which ones are left out.
+    """
+    names = {tool.name for tool in mcp._tool_manager.list_tools()}
+    wanted = {word.lower() for word in get_csv_env(TOOLS_SETTING, ("all",))}
+    if unknown := wanted - names - {"all", *TOOL_CATEGORY_IDS}:
+        raise ValueError(
+            f"{TOOLS_SETTING} names no tool or category: {', '.join(sorted(unknown))}. "
+            f"Categories are: {', '.join(TOOL_CATEGORY_IDS)}."
+        )
+    for name in names:
+        if name == "market_depth_fetch" and not feature_enabled(MARKET_DEPTH_FETCH_FEATURE):
+            TOOLS_LEFT_OUT[name] = MARKET_DEPTH_FETCH_ENV
+        elif not {"all", name, tool_catalog_category(name)} & wanted and name != "tools_list":
+            TOOLS_LEFT_OUT[name] = TOOLS_SETTING
+        else:
+            continue
+        mcp.remove_tool(name)
+    logger.info("Tools offered: %d of %d", len(names) - len(TOOLS_LEFT_OUT), len(names))
 
 
 def _serve_http(runtime: McpRuntimeSettings) -> None:
@@ -153,6 +184,10 @@ def main(transport: TransportLiteral = "streamable-http") -> None:
     # leave joblib waiting indefinitely on its PowerShell topology probe.
     _warm_windows_joblib_cpu_cache()
     bootstrap_tools()
+    try:
+        _offer_tools()
+    except ValueError as exc:
+        raise SystemExit(f"{SERVICE_NAME} cannot start. {exc}") from None
     if protocol is not None:
         anyio.run(_serve_stdio, *protocol)
     else:

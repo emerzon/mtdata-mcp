@@ -15,7 +15,11 @@ from ..shared.schema import DetailLiteral
 from ..shared.tool_categories import TOOL_CATEGORY_IDS, tool_catalog_category
 from ..utils.coercion import exact_integer
 from ._mcp_instance import mcp
-from ._mcp_tools import registered_tool_catalog_entry
+from ._mcp_tools import (
+    TOOLS_LEFT_OUT,
+    TOOLS_SETTING,
+    registered_tool_catalog_entry,
+)
 from .tool_search import find_tools
 
 logger = logging.getLogger(__name__)
@@ -88,6 +92,8 @@ def tools_list(
         }
         if search and not found:
             out["note"] = "No tool fits this search. Use other words, or call tools_list without it to see all tools."
+        if any(TOOLS_LEFT_OUT.get(name) == TOOLS_SETTING for name in page):
+            out["note"] = f"This server does not offer the tools with offered=false. {TOOLS_SETTING} adds them."
         if category or search or detail_mode != "compact":
             out["filters"] = {"category": category, "search": search}
         if detail_mode != "compact":
@@ -122,6 +128,8 @@ def _row(name: str, detail: str, include_related: bool) -> Dict[str, Any]:
     if detail == "compact":
         for key in _ABOUT_THE_SWITCH:
             row.pop(key, None)
+    if TOOLS_SETTING in TOOLS_LEFT_OUT.values():
+        row["offered"] = name not in TOOLS_LEFT_OUT
     return row
 
 
