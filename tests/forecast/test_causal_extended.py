@@ -737,7 +737,7 @@ class TestCausalDiscoverSignals:
         assert result["meta"]["tool"] == "causal_discover_signals"
         assert "legends" in result["meta"]
         assert not any("verbose" in str(w.message).lower() for w in records)
-        assert mock_granger.call_args.kwargs.get("verbose") is False
+        assert "verbose" not in mock_granger.call_args.kwargs  # gone since statsmodels 0.15
         assert any(
             "event=finish operation=causal_discover_signals success=True" in record.message
             for record in caplog.records

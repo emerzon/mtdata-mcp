@@ -225,3 +225,19 @@ def test_level_granger_fits_are_not_described_as_near_misses(granger_tool, monke
     assert "near_misses" not in result
     assert len(result["items"]) == 2
     assert all(row["inference_valid"] is False for row in result["items"])
+
+
+def test_a_market_that_follows_another_by_a_bar_is_found_without_printing(granger_tool, monkeypatch, capsys):
+    """With statsmodels itself, whose versions differ in their arguments and in what they print."""
+    moves, noise = np.random.default_rng(3).normal(0, 0.001, (2, 301))
+    index = pd.date_range("2024-01-01", periods=300, freq="h")
+    prices = {
+        "LEAD": pd.Series(100 * np.exp(np.cumsum(moves[1:])), index=index),
+        "LATE": pd.Series(50 * np.exp(np.cumsum(moves[:-1] + noise[1:])), index=index),
+    }
+    monkeypatch.setattr(discover, "_fetch_series_for_window", lambda symbol, *_a, **_k: (prices[symbol], None))
+    result = granger_tool("LEAD,LATE", max_lag=2, detail="full")
+    assert result["meta"]["stats"]["pairs_tested"] == 2
+    found = [(row["cause"], row["effect"], row["lag"]) for row in result["items"] if row["significant"]]
+    assert found == [("LEAD", "LATE", 1)]
+    assert capsys.readouterr().out == ""

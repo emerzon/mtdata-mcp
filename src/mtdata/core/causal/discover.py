@@ -6,7 +6,6 @@ import contextlib
 import io
 import logging
 import math
-import warnings
 from typing import Annotated, Any, Dict, List, Optional
 
 import pandas as pd
@@ -569,13 +568,9 @@ def causal_discover_signals(  # noqa: C901
                         )
                     continue
                 try:
-                    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
-                        warnings.simplefilter("ignore", category=FutureWarning)
-                        tests = grangercausalitytests(
-                            subset[[effect, cause]],
-                            maxlag=max_lag,
-                            verbose=False,
-                        )
+                    # Before version 0.15, statsmodels prints the results.
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        tests = grangercausalitytests(subset[[effect, cause]], maxlag=max_lag)
                     best_p_raw, best_lag = _best_granger_lag(tests, max_lag)
                 except Exception as ex:
                     if len(pair_failures) < 10:
