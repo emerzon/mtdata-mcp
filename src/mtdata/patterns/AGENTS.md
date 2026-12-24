@@ -16,12 +16,12 @@ Exported from `__init__.py`:
 | File | Lines | Purpose |
 |------|-------|---------|
 | `__init__.py` | 31 | Public API exports (see above) |
-| `classic.py` | 341 | Facade — delegates to `classic_impl/` algorithms |
+| `classic.py` | 338 | Facade — delegates to `classic_impl/` algorithms |
 | `elliott.py` | — | Elliott wave counts on the shared swings |
 | `candlestick.py` | 1546 | Candlestick pattern detection |
 | `fractal.py` | — | Fractal highs and lows, by the rule of MetaTrader's indicator |
 | `harmonic.py` | — | Harmonic patterns on the shared swings |
-| `common.py` | 578 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
+| `common.py` | 662 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
 
 ### classic_impl/ — Pattern Algorithms
 

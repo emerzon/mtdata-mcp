@@ -10,7 +10,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `denoise/` | package | 10+ signal filters: wavelet, EMD, VMD, Kalman, Savgol, LOESS, etc. |
 | `simplify.py` | 1038 | Price series simplification/compression |
 | `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
-| `minimal_output.py` | 2995 | Compact output formatting for CLI/MCP responses |
+| `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |
 | `mt5.py` | — | MT5 connection wrapper (`mt5_connection` context manager) |
 | `mt5_enums.py` | — | MT5 enum definitions |

@@ -9,13 +9,13 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2169 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2072 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Time-series diagnostics tools |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 2188 | Pattern detection tools |
+| `patterns.py` | 1587 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
 | `temporal.py` | 1909 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
@@ -25,13 +25,13 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `asset_performance.py` | — | Delayed cross-asset performance context |
 | `finviz/` | — | Internal Finviz adapters (not MCP-catalogued): news, calendar, screen, fundamentals, insider, markets |
 | `indicators.py` | 988 | Indicator computation tools |
-| `market_depth.py` | 1180 | Market depth tools |
+| `market_depth.py` | 1172 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
 | `options.py` | — | Options and QuantLib tools |
 | `symbols/` | — | Symbol listing/search/scan tools |
 | `labels.py` | 1437 | Labeling tools |
-| `pivot.py` | 1519 | Pivot, support/resistance and confluence tools |
+| `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |
 | `news.py` | — | Unified news tools |
@@ -43,9 +43,9 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Purpose |
 |------|-------|---------|
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
-| `trading/orders.py` | 2076 | Order placement/modification |
+| `trading/orders.py` | 2069 | Order placement/modification |
 | `trading/execution.py` | 2603 | Execution logic |
-| `trading/positions.py` | 1755 | Position queries |
+| `trading/positions.py` | 1729 | Position queries |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 1430 | Input validation |
 | `trading/gateway.py` | 120 | MT5 trade API wrapper |
@@ -53,7 +53,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `trading/common.py` | 354 | Shared trading types |
 | `trading/comments.py` | 298 | Order comment encoding |
 | `trading/time.py` | 581 | Trading time helpers |
-| `trading/requests.py` | 967 | Request models |
+| `trading/requests.py` | 958 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
@@ -62,8 +62,8 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Purpose |
 |------|-------|---------|
 | `report/` | — | Report tool entry points |
-| `report/use_cases.py` | 3040 | Report orchestration |
-| `report/utils.py` | 1498 | Report helper functions |
+| `report/use_cases.py` | 3012 | Report orchestration |
+| `report/utils.py` | 1497 | Report helper functions |
 | `report/shared.py` | 39 | Shared report types |
 | `report/requests.py` | 299 | Report request models |
 | `report_templates/` | 9 files | Template implementations (basic.py = 1092 lines) |

@@ -8,15 +8,15 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2430 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2434 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 45 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 51 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
-| `forecast_validation.py` | 588 | Input validation and sanity checks |
+| `forecast_validation.py` | 595 | Input validation and sanity checks |
 | `forecast_methods.py` | 210 | Method dispatch helpers |
 | `forecast.py` | 180 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1028 | Forecast request models |
+| `requests.py` | 1029 | Forecast request models |
 
 ### Method Registry
 
@@ -30,9 +30,9 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `barriers_probabilities.py` | 936 | The odds and result of one TP/SL pair, and the odds of one price level |
-| `barriers_optimization.py` | 4815 | Search for a TP/SL pair, and checks of the best one |
-| `barriers_shared.py` | 1429 | Bars, quotes (`load_market`), names and seeds that both share |
+| `barriers_probabilities.py` | 282 | The odds and result of one TP/SL pair, and the odds of one price level |
+| `barriers_optimization.py` | 696 | Search for a TP/SL pair, and checks of the best one |
+| `barriers_shared.py` | 458 | Bars, quotes (`load_market`), names and seeds that both share |
 | `barrier_model.py` | — | What a method learned from a history, ready to score pairs. Every tool uses it |
 | `barrier_analytic.py` | — | Exact odds and results of the default method |
 | `barrier_paths.py`, `barrier_bridge.py` | — | Simulated prices for the other methods, and touches between two closes |
@@ -51,16 +51,16 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `volatility_models.py` | 239 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
 | `volatility_catalog.py` | 299 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
-| `monte_carlo.py` | 1056 | Monte Carlo price simulation |
+| `monte_carlo.py` | 1038 | Monte Carlo price simulation |
 | `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 480 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest_engine.py` | 484 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
 | `backtest_runs.py` | 237 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |
 | `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs |
 | `backtest_report.py` | 102 | Table of methods and units |
 | `tune.py` | 282 | Search for better settings: finds them at earlier test points, checks them at later ones |
-| `tuning_space.py` | 298 | Settings to try per method, own search spaces, search algorithms (Optuna) |
+| `tuning_space.py` | 299 | Settings to try per method, own search spaces, search algorithms (Optuna) |
 | `tuning_report.py` | 346 | Choice between default and tuned settings, answers of the three tools |
 | `quantlib_tools.py` | 2016 | QuantLib barrier pricing, Heston calibration |
 
