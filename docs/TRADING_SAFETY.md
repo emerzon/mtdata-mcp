@@ -142,6 +142,10 @@ Requires `symbol`, `volume`, and `order_type`.
 | `--dry-run` | `true` | Set `false` explicitly for live execution |
 | `--detail` | `compact` | Use `full` for execution diagnostics |
 
+The answer to a live order names it in `ticket`: that is the number which
+`trade_modify` and `trade_close` take. It is missing if the position of a filled
+order could not be found; look at `trade_get_open` then.
+
 If required SL/TP protection cannot be attached after a market fill, mtdata
 always attempts to close the unprotected position. This fail-safe is not optional.
 

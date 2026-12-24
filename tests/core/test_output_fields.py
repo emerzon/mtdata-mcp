@@ -1,3 +1,5 @@
+import pytest
+
 from mtdata.core._mcp_tools import _select_output_fields, shape_public_tool_output
 
 
@@ -149,9 +151,7 @@ def test_output_fields_total_miss_returns_structured_error() -> None:
     assert result["valid_output_fields"] == ["value"]
     assert result["output_fields_status"] == "failed"
     assert result["remediation"] == (
-        "Choose one or more paths from valid_output_fields and retry "
-        "--output-fields. Targeted full-detail paths may be selected directly "
-        "without requesting the complete full payload."
+        "Choose names from valid_output_fields. Those of the full answer can be selected without detail=full."
     )
 
 
@@ -551,9 +551,40 @@ def test_output_fields_preserves_history_truncation_warnings() -> None:
 
 
 def test_malformed_projection_never_returns_raw_payload():
-    for path in ["", ".", "a..b"]:
+    for path in [".", "a..b"]:
         out = _select_output_fields({"a": {"b": 1}}, path)
         assert out["success"] is False and "a" not in out
+
+
+@pytest.mark.parametrize("blank", [None, "", "  ", ",", [], [""], ["  ", None]])
+def test_blank_selections_count_as_not_given(blank):
+    """Assistants send them for parameters that they do not use."""
+    payload = {"success": True, "value": 1}
+
+    assert _select_output_fields(payload, blank) == payload
+
+
+@pytest.mark.parametrize("outcome", [
+    {"success": True, "order": 90_002},
+    {"success": False, "error": "Order was executed, but TP/SL protection could not be verified.",
+     "error_code": "protection_not_verified", "order": 90_002, "warnings": ["Look at the position."]},
+])
+def test_a_wrong_name_only_adds_a_warning_once_something_was_done(outcome):
+    """An executed order came back as a failure with the advice to retry, and its ticket was gone."""
+    answer = _select_output_fields(outcome, "order_id", tool_name="trade_place")
+
+    assert {**answer, "warnings": None} == {
+        **outcome, "warnings": None, "unresolved_output_fields": ["order_id"], "output_fields_status": "failed",
+    }
+    assert answer["warnings"][:-1] == outcome.get("warnings", [])
+    assert answer["warnings"][-1]["code"] == "output_fields_unresolved"
+
+
+def test_a_wrong_name_is_a_failure_if_nothing_was_done():
+    for payload, tool in [({"success": True, "dry_run": True}, "trade_place"), ({"success": True}, "trade_get_open")]:
+        answer = _select_output_fields({**payload, "price": 1.1}, "order_id", tool_name=tool)
+
+        assert (answer["success"], answer["error_code"]) == (False, "output_fields_unresolved")
 
 
 def test_source_projection_is_independent_of_detail():

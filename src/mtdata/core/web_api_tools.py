@@ -27,7 +27,11 @@ from mtdata.shared.output_contract import build_pagination_meta
 
 from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
 from ..shared.tool_categories import TOOL_CATEGORY_IDS
-from ..shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
+from ..shared.tool_policy import (
+    LIVE_TRADE_MUTATION_TOOLS,
+    LIVE_TRADE_MUTATION_WARNING,
+    MUTATING_TOOLS,
+)
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
 from ._mcp_tools import (
     _callable_exposes_kwarg,
@@ -57,18 +61,6 @@ ToolCatalogCategory = Literal[*TOOL_CATEGORY_IDS]
 ToolCatalogDetail = Literal["compact", "standard", "full"]
 TOOLS_CATALOG_DEFAULT_LIMIT = 20
 TOOLS_CATALOG_MAX_LIMIT = 1000
-
-# Account / store mutations that must never be one-click unguarded from the SPA.
-MUTATING_TOOLS: frozenset[str] = frozenset(
-    {
-        *LIVE_TRADE_MUTATION_TOOLS,
-        "forecast_train",
-        "forecast_models_delete",
-        "forecast_models_cleanup",
-        "forecast_task_cancel",
-        "forecast_task_cancel_all",
-    }
-)
 
 # High-traffic research tools with dedicated chart-workspace UX.
 DEDICATED_UI_TOOLS: dict[str, str] = {

@@ -2955,7 +2955,7 @@ class TestEdgeCases:
         assert "output_fields_status: failed" in output
         assert "unresolved_output_fields[1]: missing" in output
         assert "valid_output_fields[1]: value" in output
-        assert "Choose one or more paths from valid_output_fields" in output
+        assert "Choose names from valid_output_fields" in output
 
     @patch("mtdata.core.cli.api.discover_tools")
     def test_trade_projection_has_same_selected_fields_in_toon_and_json(

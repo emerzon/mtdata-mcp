@@ -211,7 +211,11 @@ searches unrelated nested objects for a matching key. A mixed projection keeps
 the resolved values and sets `output_fields_status=partial`. If no requested
 path resolves, the response sets `success=false`,
 `error_code=output_fields_unresolved`, and `output_fields_status=failed`; the
-CLI exits `1`. The error envelope includes `request_id` and the tool name in
+CLI exits `1`. A tool that has changed something, such as a live `trade_place` or
+`forecast_train`, then shows its whole answer with a warning instead, so that
+`success` always says whether the order went through. A path with an empty name,
+such as `a..b`, is refused before the tool runs, and blank selections count as
+not given. The error envelope includes `request_id` and the tool name in
 `operation`. `valid_output_fields` lists paths available to targeted selection,
 including deep canonical `meta.*` paths and compact rows. Declared
 row paths remain resolvable through an empty collection, so a flat account can

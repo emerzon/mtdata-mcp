@@ -14,9 +14,7 @@ from pydantic import BaseModel, ValidationError
 from mtdata.shared.error_envelope import build_error_payload
 
 from ..utils.coercion import parse_bool_like
-from ..utils.minimal_output import format_result_minimal
-from ._mcp_tools import request_model_of
-from .output_serialization import dumps_json
+from ._mcp_tools import answer_text, request_model_of
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +64,7 @@ def _refuse_unknown_names(
     )
     payload["valid_arguments"] = list(known)
     logger.warning("operation=%s request_id=%s refused: %s", tool_name, payload["request_id"], payload["error"])
-    raise ToolError(_as_text(payload, as_json=parse_bool_like(arguments.get("json")) is True))
+    raise ToolError(answer_text(payload, as_json=parse_bool_like(arguments.get("json")) is True))
 
 
 def _advice(name: str, known: Collection[str], model: Optional[type[BaseModel]]) -> str:
@@ -85,7 +83,3 @@ def _advice(name: str, known: Collection[str], model: Optional[type[BaseModel]])
             return f"use {meant}"
     similar = difflib.get_close_matches(name.lower(), known, n=2)
     return f"did you mean {' or '.join(similar)}?" if similar else ""
-
-
-def _as_text(answer: Any, *, as_json: bool) -> str:
-    return dumps_json(answer, indent=None, separators=(",", ":")) if as_json else format_result_minimal(answer)

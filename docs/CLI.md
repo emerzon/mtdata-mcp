@@ -214,8 +214,10 @@ Misspelled or unavailable paths are reported in `unresolved_output_fields`.
 When some requested paths resolve, the usable values are retained and
 `output_fields_status=partial` makes the incomplete projection explicit. When
 none resolve, the response has `success=false`,
-`error_code=output_fields_unresolved`, and the CLI exits `1`. Use
-`valid_output_fields` to retry with available compact or targeted-rich paths.
+`error_code=output_fields_unresolved`, and the CLI exits `1`. After a live order,
+or another command that changes something, wrong names only add a warning: the
+exit status tells whether the order went through. Use
+`valid_output_fields` to choose available compact or targeted-rich paths.
 This failure also includes the canonical `request_id` and `operation` metadata.
 Use canonical paths such as `meta.processing.indicators.engine` when you want
 the consolidated full-detail spelling. Compact `trade_get_open` rows keep

@@ -49,10 +49,11 @@ from ..shared.feature_flags import (
     feature_enabled,
 )
 from ..shared.tool_categories import tool_catalog_category
+from ..shared.tool_policy import MUTATING_TOOLS
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from ..utils.minimal_output import format_result_minimal
 from .output_profiles import apply_public_output_profile
-from .output_serialization import sanitize_json
+from .output_serialization import dumps_json, sanitize_json
 
 _ORIG_TOOL_DECORATOR: Any = None
 _REGISTRY_UNSET = object()
@@ -1309,6 +1310,7 @@ _DECLARED_OUTPUT_PATHS = {
 
 
 def _normalize_output_fields(value: Any) -> tuple[str, ...]:
+    """Split a selection into names. Blank ones count as not given, as clients send them for what they leave out."""
     if value in (None, False, ""):
         return ()
     if isinstance(value, str):
@@ -1546,12 +1548,9 @@ def _select_output_fields(
     A field that ``value`` lacks comes from the first of the ``fuller_forms`` of the answer that has it.
     """
     requested = _normalize_output_fields(fields)
-    if fields is not None and (not requested or any(
-        not part.strip() for path in requested for part in path.split(".")
-    )):
-        return build_error_payload("Invalid output field path.", code="invalid_input", operation=tool_name)
     if not requested or not isinstance(value, dict):
         return value
+    has_changed_something = tool_name in MUTATING_TOOLS and value.get("dry_run") is not True
     preserved_keys = _FIELD_SELECTION_META_KEYS
     if isinstance(value.get("data"), list) and not value["data"]:
         preserved_keys = preserved_keys | {"empty", "empty_reason"}
@@ -1599,15 +1598,28 @@ def _select_output_fields(
         selected = _merge_output_field_selection(selected, filtered)
     # Optional error-envelope fields may be absent on success. Other missing
     # paths are surfaced so projection typos cannot silently discard data.
+    existing = value.get("warnings")
+    warnings_out = list(existing) if isinstance(existing, list) else [existing] if existing else []
+    if unresolved and has_changed_something and not resolved_count:
+        # Who reads a wrong name as a failure would send an executed order again.
+        warnings_out.append({
+            "code": "output_fields_unresolved",
+            "scope": "output_fields",
+            "message": "The answer has none of the requested output fields, so it is shown as a whole.",
+        })
+        return {
+            **value,
+            "warnings": warnings_out,
+            "unresolved_output_fields": unresolved,
+            "output_fields_status": "failed",
+        }
     if unresolved:
         selected["unresolved_output_fields"] = unresolved
         selected["valid_output_fields"] = _available_output_fields(
             forms, declared_paths=declared_paths, preserved_keys=preserved_keys,
         )
         projection_remediation = (
-            "Choose one or more paths from valid_output_fields and retry "
-            "--output-fields. Targeted full-detail paths may be selected directly "
-            "without requesting the complete full payload."
+            "Choose names from valid_output_fields. Those of the full answer can be selected without detail=full."
         )
         if (
             not selected["valid_output_fields"]
@@ -1629,8 +1641,6 @@ def _select_output_fields(
                     "message": "Some requested output fields are not available in this response contract.",
                     "details": {"unresolved_output_fields": unresolved},
                 }
-                existing = selected.get("warnings")
-                warnings_out = list(existing) if isinstance(existing, list) else []
                 if warning not in warnings_out:
                     warnings_out.append(warning)
                 selected["warnings"] = warnings_out
@@ -1646,6 +1656,13 @@ def _select_output_fields(
             )
             selected["output_fields_status"] = "failed"
     return selected
+
+
+def _check_output_fields(value: Any) -> None:
+    """Find a path that cannot be right before the tool runs."""
+    for path in _normalize_output_fields(value):
+        if not all(part.strip() for part in path.split(".")):
+            raise ValueError(f"output_fields: {path!r} has an empty name. Write paths such as data.close.")
 
 
 def _available_output_fields(
@@ -1814,7 +1831,17 @@ def shape_public_tool_output(
         return sanitize_json(result)
     if contract_state is None:
         contract_state = resolve_output_contract({}, detail=detail)
-    normalized_tool_name = str(tool_name or "").strip()
+    try:
+        return _shape_answer(result, str(tool_name or "").strip(), contract_state, output_fields)
+    except Exception:
+        # An executed order must not look like a failure because something is wrong with its presentation.
+        logger.exception("operation=%s The answer could not be shaped and is shown as it is", tool_name)
+        return sanitize_json(result)
+
+
+def _shape_answer(
+    result: Dict[str, Any], normalized_tool_name: str, contract_state: OutputContractState, output_fields: Any
+) -> Any:
     public_out = result
     if normalized_tool_name.lower() == "news":
         from .news import normalize_news_output
@@ -1847,6 +1874,33 @@ def shape_public_tool_output(
         tool_name=normalized_tool_name,
         fuller_forms=fuller_forms,
     )
+
+
+def _error_answer(exc: BaseException, code: str, operation: str, remediation: Optional[str] = None) -> Dict[str, Any]:
+    if type(exc).__name__ in {"DenoiseCausalityError", "DenoiseColumnError"} or (
+        "non-causal and requires the explicit opt-in" in str(exc)
+    ):
+        return build_error_payload(
+            exc,
+            code="denoise_invalid_configuration",
+            operation=operation,
+            remediation=(
+                "Run denoise_describe for the method and provide a supported "
+                "causality; non-causal methods require causality=zero_phase."
+            ),
+            related_tools=["denoise_describe"],
+        )
+    return build_error_payload(exc, code=code, operation=operation, remediation=remediation)
+
+
+def answer_text(answer: Any, *, as_json: bool) -> str:
+    """Write a shaped answer as the text that people read, or as JSON without blanks."""
+    if not as_json:
+        try:
+            return format_result_minimal(answer)
+        except Exception:
+            logger.exception("An answer could not be written as text and is sent as JSON")
+    return dumps_json(answer, indent=None, separators=(",", ":"))
 
 
 def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # noqa: C901
@@ -1887,6 +1941,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
 
     def _wrap(func):  # noqa: C901
         def _invoke_wrapped(*a, **kw):
+            operation = getattr(func, "__name__", "tool")
             raw_output = kw.pop("__cli_raw", False)
             json_output = kw.pop("json", False)
             output_fields = kw.pop("output_fields", None)
@@ -1895,103 +1950,52 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             contract_state = resolve_output_contract({}, json=json_output)
 
             try:
-                contract_state = _prepare_public_tool_call(
-                    func,
-                    kw,
-                    json_output=json_output,
-                )
-                if "denoise" in kw:
-                    from ..utils.denoise import (
-                        normalize_denoise_spec as _norm_dn,  # type: ignore
-                    )
+                try:
+                    _check_output_fields(output_fields)
+                    contract_state = _prepare_public_tool_call(func, kw, json_output=json_output)
+                    if "denoise" in kw:
+                        from ..utils.denoise import normalize_denoise_spec
 
-                    kw["denoise"] = _norm_dn(kw.get("denoise"))
-
-                out = func(*a, **kw)
+                        kw["denoise"] = normalize_denoise_spec(kw["denoise"])
+                except ValueError as exc:
+                    out = _error_answer(exc, "invalid_input", operation, "Correct the arguments and call again.")
+                    logger.warning("operation=%s request_id=%s refused: %s", operation, out["request_id"], out["error"])
+                    output_fields = None
+                else:
+                    out = func(*a, **kw)
             except CallAbandoned as exc:
-                out = build_error_payload(
-                    exc,
-                    code="cancelled_before_send",
-                    operation=getattr(func, "__name__", "tool"),
-                    remediation=(
-                        "Check the price, and call again if you still want it. "
-                        "An idempotency_key of this call can be used again."
-                    ),
+                out = _error_answer(
+                    exc, "cancelled_before_send", operation,
+                    "Check the price, and call again if you still want it. An idempotency_key of this call can be used "
+                    "again.",
                 )
                 out["order_sent"] = False
             except Exception as exc:
-                is_denoise_error = (
-                    exc.__class__.__name__
-                    in {"DenoiseCausalityError", "DenoiseColumnError"}
-                    or "non-causal and requires the explicit opt-in" in str(exc)
-                )
-                request_id = None
-                try:
-                    request_id = build_error_payload(
-                        str(exc),
-                        code=(
-                            "denoise_invalid_configuration"
-                            if is_denoise_error
-                            else "tool_execution_error"
-                        ),
-                        operation=getattr(func, "__name__", "tool"),
-                        details={"tool": getattr(func, "__name__", "tool")},
-                    )["request_id"]
-                    log_transport_exception(
-                        logging.getLogger(__name__),
-                        transport="mcp",
-                        operation=getattr(func, "__name__", "tool"),
-                        request_id=request_id,
-                        exc=exc,
-                    )
-                except Exception:
-                    pass
-                out = build_error_payload(
-                    str(exc),
-                    code=(
-                        "denoise_invalid_configuration"
-                        if is_denoise_error
-                        else "tool_execution_error"
-                    ),
-                    request_id=request_id,
-                    operation=getattr(func, "__name__", "tool"),
-                    details={"tool": getattr(func, "__name__", "tool")},
-                    remediation=(
-                        "Run denoise_describe for the method and provide a supported "
-                        "causality; non-causal methods require causality=zero_phase."
-                        if is_denoise_error
-                        else None
-                    ),
-                    related_tools=["denoise_describe"] if is_denoise_error else None,
+                out = _error_answer(exc, "tool_execution_error", operation)
+                log_transport_exception(
+                    logger, transport="mcp", operation=operation, request_id=out["request_id"], exc=exc,
                 )
 
             if isinstance(out, dict):
                 out = normalize_error_payload(
                     out,
                     default_code="tool_error",
-                    operation=getattr(func, "__name__", "tool"),
+                    operation=operation,
                 )
 
             if raw_output and isinstance(out, dict) and contract_state.detail == "full":
-                out = attach_success_guidance(
-                    out,
-                    tool_name=getattr(func, "__name__", ""),
-                )
+                out = attach_success_guidance(out, tool_name=operation)
             if raw_output:
                 return out
 
-            fname = getattr(func, "__name__", "")
             public_out = shape_public_tool_output(
                 out,
-                tool_name=fname,
+                tool_name=operation,
                 contract_state=contract_state,
                 output_fields=output_fields,
             )
 
-            if contract_state.json:
-                return public_out
-
-            return format_result_minimal(public_out)
+            return public_out if contract_state.json else answer_text(public_out, as_json=False)
 
         @_wraps(func)
         def _wrapped(*a, **kw):

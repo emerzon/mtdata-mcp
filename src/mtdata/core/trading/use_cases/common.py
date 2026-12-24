@@ -492,6 +492,13 @@ def _attach_trade_attempt_markers(
             )
         out["order_sent"] = bool(sent)
     out.setdefault("would_send_order", bool(out.get("order_sent")))
+    ticket = out.get("position_ticket") or out.get("pending_order_ticket")
+    if ticket is None and out.get("order_status") == "working":
+        ticket = out.get("order")
+    if ticket and out.get("ticket") is None:
+        # The name under which trade_modify and trade_close take it, and trade_get_open shows it.
+        first = {key: out[key] for key in ("success", "error", "error_code") if key in out}
+        out = {**first, "ticket": ticket, **out}
     return out
 
 
