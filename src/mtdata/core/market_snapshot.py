@@ -263,7 +263,6 @@ def _revalidate_snapshot_quote(
         bid=quote.get("bid"),
         ask=quote.get("ask"),
         quote_source_conflict=quote.get("quote_source_conflict"),
-        point=quote.get("point"),
     )
     if quote.get("usable_for_live_trading") is True:
         return None

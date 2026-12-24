@@ -418,7 +418,6 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     bid=bid,
                     ask=ask,
                     quote_source_conflict=payload.get("quote_source_conflict"),
-                    point=point,
                 )
                 blocker = None
                 if (
@@ -945,7 +944,6 @@ def market_ticker(  # noqa: C901
                 bid=bid,
                 ask=ask,
                 quote_source_conflict=out.get("quote_source_conflict"),
-                point=point,
             )
             if out.get("usable_for_live_trading") is False or out.get("data_stale") is True:
                 related_live_symbols = find_live_extended_session_symbols(

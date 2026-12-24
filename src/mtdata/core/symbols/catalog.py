@@ -1236,7 +1236,6 @@ def symbols_describe(  # noqa: C901
                     bid=bid,
                     ask=ask,
                     quote_source_conflict=symbol_data.get("quote_source_conflict"),
-                    point=point,
                 )
 
             price_change_value = _market_scan_float(symbol_data.pop("price_change", None))

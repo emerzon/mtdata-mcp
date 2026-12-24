@@ -6,6 +6,8 @@ from decimal import Decimal, InvalidOperation
 from numbers import Real
 from typing import Any, Dict, Literal, Optional
 
+import numpy as np
+
 from .coercion import exact_integer
 from .freshness import (
     QUOTE_LIVE_SECONDS,
@@ -107,107 +109,27 @@ def tick_age_error(
     }
 
 
-_MATERIAL_QUOTE_MID_DISAGREEMENT_POINTS = 10.0
-_MATERIAL_QUOTE_SIDE_DISAGREEMENT_POINTS = 6.0
-_SERVER_CLOCK_OFFSET_MATCH_SECONDS = 2.0
+def _source_conflict(cached: Any, stream: Any, epoch: float, source: str, point: Optional[float]) -> Dict[str, Any]:
+    """Describe two different quotes with the same time, and tell whether the difference matters.
 
-
-def _configured_broker_offset_seconds(at_epoch: float) -> int:
-    try:
-        from ..bootstrap.settings import mt5_config
-
-        at_time = datetime.fromtimestamp(float(at_epoch), tz=timezone.utc)
-        return int(mt5_config.get_time_offset_seconds(at_time))
-    except Exception:
-        return 0
-
-
-def _cache_epoch_is_unnormalized_server_clock(
-    raw_epoch: Any,
-    stream_epoch: Any,
-    *,
-    now_epoch: float,
-) -> bool:
-    """True when cached tick looks like a server-clock epoch of the UTC stream."""
-    if raw_epoch is None or stream_epoch is None:
-        return False
-    try:
-        raw_value = float(raw_epoch)
-        stream_value = float(stream_epoch)
-    except (TypeError, ValueError):
-        return False
-    offset_seconds = _configured_broker_offset_seconds(now_epoch)
-    if offset_seconds == 0:
-        return False
-    return abs((raw_value - stream_value) - float(offset_seconds)) <= (
-        _SERVER_CLOCK_OFFSET_MATCH_SECONDS
-    )
-
-
-def _quote_source_conflict_is_material(
-    quote_source_conflict: Any,
-    *,
-    point: Any = None,
-) -> bool:
-    """Return True when source disagreement is large enough to block execution."""
-    if not isinstance(quote_source_conflict, dict):
-        return False
-    cached = quote_source_conflict.get("symbol_info_tick")
-    stream = quote_source_conflict.get("stream_tick")
-    if not isinstance(cached, dict) or not isinstance(stream, dict):
-        return True
-    left_mid = canonical_quote_midpoint(cached.get("bid"), cached.get("ask"))
-    right_mid = canonical_quote_midpoint(stream.get("bid"), stream.get("ask"))
-    if left_mid is None or right_mid is None:
-        return True
-    try:
-        point_value = float(point) if point is not None else None
-    except (TypeError, ValueError):
-        point_value = None
-    if point_value is None or not math.isfinite(point_value) or point_value <= 0:
-        point_value = None
-        for pair in (cached, stream):
-            try:
-                bid_value = float(pair.get("bid"))
-                ask_value = float(pair.get("ask"))
-            except (TypeError, ValueError):
-                continue
-            spread = abs(ask_value - bid_value)
-            if math.isfinite(spread) and spread > 0:
-                point_value = spread / 10.0
-                break
-
-    def _price(value: Any) -> Optional[float]:
-        try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return None
-        if not math.isfinite(parsed):
-            return None
-        return parsed
-
-    left_bid = _price(cached.get("bid"))
-    left_ask = _price(cached.get("ask"))
-    right_bid = _price(stream.get("bid"))
-    right_ask = _price(stream.get("ask"))
-    if None in (left_bid, left_ask, right_bid, right_ask):
-        return True
-    left_spread = abs(left_ask - left_bid)
-    right_spread = abs(right_ask - right_bid)
-    mid_gap = abs(left_mid - right_mid)
-    side_gap = max(abs(left_bid - right_bid), abs(left_ask - right_ask))
-    spread_gap = abs(left_spread - right_spread)
-    if point_value is None:
-        return mid_gap > 0 or side_gap > 0 or spread_gap > 0
-    mid_points = mid_gap / point_value
-    side_points = side_gap / point_value
-    spread_points = spread_gap / point_value
-    if mid_points >= _MATERIAL_QUOTE_MID_DISAGREEMENT_POINTS:
-        return True
-    return (
-        side_points >= _MATERIAL_QUOTE_SIDE_DISAGREEMENT_POINTS
-        or spread_points >= _MATERIAL_QUOTE_SIDE_DISAGREEMENT_POINTS
-    )
+    It does if a side differs by 6 points and 0.6 spreads, or the middle by 10 points and 1 spread.
+    """
+    pairs = [_quote_pair(tick) for tick in (cached, stream)]
+    material = None in (*pairs[0], *pairs[1])
+    if not material:
+        (cached_bid, cached_ask), (stream_bid, stream_ask) = pairs
+        spread = min(abs(ask - bid) for bid, ask in pairs)
+        sides = max(abs(cached_bid - stream_bid), abs(cached_ask - stream_ask))
+        middle = abs(cached_bid + cached_ask - stream_bid - stream_ask) / 2
+        step = point or 0.0
+        material = sides >= max(6 * step, 0.6 * spread) or middle >= max(10 * step, spread)
+    return {
+        "reason": "equal_timestamp_bid_ask_disagreement",
+        "time_epoch": epoch,
+        "selected_source": source,
+        "material": material,
+        **{name: dict(zip(("bid", "ask"), pair)) for name, pair in zip(("symbol_info_tick", "stream_tick"), pairs)},
+    }
 
 
 def enforce_quote_execution_readiness(
@@ -216,7 +138,6 @@ def enforce_quote_execution_readiness(
     bid: Any,
     ask: Any,
     quote_source_conflict: Any = None,
-    point: Any = None,
 ) -> Dict[str, Any]:
     """Apply the canonical executable-quote gate to a freshness context.
 
@@ -228,10 +149,7 @@ def enforce_quote_execution_readiness(
     spread = compute_spread_metrics(bid, ask)
     spread_quality = str(spread["spread_quality"])
     source_conflict = isinstance(quote_source_conflict, dict)
-    material_conflict = _quote_source_conflict_is_material(
-        quote_source_conflict,
-        point=point,
-    )
+    material_conflict = source_conflict and quote_source_conflict.get("material") is not False
     context["spread_valid"] = bool(spread["spread_valid"])
     context["spread_quality"] = spread_quality
     spread_is_executable = spread["spread_valid"] is True and not material_conflict
@@ -439,51 +357,46 @@ def compute_spread_metrics(
     return out
 
 
+def _stream_columns(rows: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return the times, bids and asks of ticks as arrays. MT5 sends columns, made-up gateways send rows."""
+    if getattr(getattr(rows, "dtype", None), "names", None):
+        times = np.where(rows["time_msc"] > 0, rows["time_msc"] / 1000.0, rows["time"])
+        return times, rows["bid"], rows["ask"]
+    table = np.array([(tick_epoch(row), *_quote_pair(row)) for row in rows], dtype=float).reshape(-1, 3)
+    return table[:, 0], table[:, 1], table[:, 2]
+
+
 def _latest_stream_ticks(
     gateway: Any,
     symbol: str,
     *,
     now_epoch: float,
+    since_epoch: Optional[float] = None,
 ) -> tuple[Any, Any]:
+    """Return the newest tick and the newest one with a bid and an ask, of the last 15 minutes or since a time."""
     end = datetime.fromtimestamp(now_epoch, tz=timezone.utc) + timedelta(seconds=5)
     start = end - timedelta(minutes=15, seconds=5)
     # Probe recent trading first. A frozen weekend market only needs a
     # separate narrow window around Friday's close.
     closure = forex_closure_window(datetime.fromtimestamp(now_epoch, tz=timezone.utc))
+    first = max(start, datetime.fromtimestamp(int(since_epoch or 0), tz=timezone.utc))
     try:
-        rows = gateway.copy_ticks_range(
-            symbol,
-            start,
-            end,
-            gateway.COPY_TICKS_ALL,
-        )
+        rows = gateway.copy_ticks_range(symbol, first, end, gateway.COPY_TICKS_ALL)
+        times, bids, asks = _stream_columns(rows if rows is not None else ())
     except Exception:
         return None, None
-    if rows is None:
-        return None, None
-    start_epoch = start.timestamp()
     end_epoch = min(end.timestamp(), now_epoch + TICK_FUTURE_TOLERANCE_SECONDS)
-    try:
-        latest_tick = None
-        latest_tick_key = (float("-inf"), -1)
-        latest_two_sided = None
-        latest_two_sided_key = (float("-inf"), -1)
-        for index, row in enumerate(rows):
-            epoch = tick_epoch(row)
-            if epoch is None or not start_epoch <= epoch <= end_epoch:
-                continue
-            key = (float(epoch), index)
-            if key >= latest_tick_key:
-                latest_tick = row
-                latest_tick_key = key
-            if _quote_pair_quality(row) == "two_sided" and key >= latest_two_sided_key:
-                latest_two_sided = row
-                latest_two_sided_key = key
-    except (TypeError, ValueError):
-        return None, None
-    if latest_tick is None and closure is not None and closure[0] < start:
-        return _latest_stream_ticks(gateway, symbol, now_epoch=closure[0].timestamp())
-    return latest_tick, latest_two_sided
+    recent = (times >= first.timestamp()) & (times <= end_epoch)
+
+    def _newest(mask: np.ndarray) -> Any:
+        found = np.flatnonzero(mask)
+        return rows[int(found[times[found] == times[found].max()][-1])] if len(found) else None
+
+    if not recent.any() and closure is not None and closure[0] < start:
+        closed_at = closure[0].timestamp()
+        if (since_epoch or 0.0) <= closed_at:
+            return _latest_stream_ticks(gateway, symbol, now_epoch=closed_at, since_epoch=since_epoch)
+    return _newest(recent), _newest(recent & (bids > 0) & (asks > bids) & np.isfinite(asks))
 
 
 def _quote_pair(tick: Any) -> tuple[Optional[float], Optional[float]]:
@@ -609,10 +522,12 @@ def resolve_quote_tick(
         }
 
     # Whatever the clock says, the stream must reach the cached quote. Otherwise an older tick would win.
+    # Ticks from before a complete cached quote cannot be better: busy symbols have 50,000 of them in 15 minutes.
     latest_stream_tick, two_sided_stream_tick = _latest_stream_ticks(
         gateway,
         symbol,
         now_epoch=max(now_epoch, raw_epoch or 0.0),
+        since_epoch=raw_epoch if _quote_pair_quality(raw_tick) == "two_sided" else None,
     )
     stream_tick = latest_stream_tick
     used_recent_two_sided_stream = False
@@ -670,14 +585,9 @@ def resolve_quote_tick(
         stale_after_seconds=stale_after_seconds,
     )
     stream_live_ready = stream_freshness.get("usable_for_live_trading") is True
-    unnormalized_server_cache = _cache_epoch_is_unnormalized_server_clock(
-        raw_epoch,
-        stream_epoch,
-        now_epoch=now_epoch,
-    )
     # Adjacent MT5 milliseconds are distinct observations. A one-millisecond
     # tolerance can select an older quote and report a fictitious conflict.
-    same_epoch = raw_epoch == stream_epoch or unnormalized_server_cache
+    same_epoch = raw_epoch == stream_epoch
     newer_stream = raw_epoch is not None and stream_epoch > raw_epoch
     pairs_differ = _quote_pair(raw_tick) != _quote_pair(stream_tick)
     point = _symbol_point(gateway, symbol)
@@ -709,7 +619,6 @@ def resolve_quote_tick(
     use_stream = (
         raw_tick is None
         or use_stream_for_conflict
-        or unnormalized_server_cache
         or (newer_stream and not reject_lower_quality_stream)
         # Only a missing side is worth going back to an older tick.
         or (raw_rank < 3 and stream_execution_ready)
@@ -728,13 +637,9 @@ def resolve_quote_tick(
         )
         metadata["stream_tick_time_epoch"] = stream_epoch
         if quote_conflict:
-            metadata["quote_source_conflict"] = {
-                "reason": "equal_timestamp_bid_ask_disagreement",
-                "time_epoch": stream_epoch,
-                "selected_source": "mt5.symbol_info_tick",
-                "symbol_info_tick": dict(zip(("bid", "ask"), _quote_pair(raw_tick))),
-                "stream_tick": dict(zip(("bid", "ask"), _quote_pair(stream_tick))),
-            }
+            metadata["quote_source_conflict"] = _source_conflict(
+                raw_tick, stream_tick, stream_epoch, "mt5.symbol_info_tick", point,
+            )
         return raw_tick, metadata
 
     metadata.update(
@@ -754,11 +659,7 @@ def resolve_quote_tick(
         }
     )
     if quote_conflict:
-        metadata["quote_source_conflict"] = {
-            "reason": "equal_timestamp_bid_ask_disagreement",
-            "time_epoch": stream_epoch,
-            "selected_source": "mt5.copy_ticks_range",
-            "symbol_info_tick": dict(zip(("bid", "ask"), _quote_pair(raw_tick))),
-            "stream_tick": dict(zip(("bid", "ask"), _quote_pair(stream_tick))),
-        }
+        metadata["quote_source_conflict"] = _source_conflict(
+            raw_tick, stream_tick, stream_epoch, "mt5.copy_ticks_range", point,
+        )
     return stream_tick, metadata

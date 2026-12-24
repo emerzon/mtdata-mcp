@@ -6,7 +6,7 @@ import pytest
 
 from mtdata.utils.mt5 import account_currency_from_gateway
 from mtdata.utils.quote import (
-    _quote_source_conflict_is_material,
+    _source_conflict,
     canonical_quote_midpoint,
     compute_spread_metrics,
     enforce_quote_execution_readiness,
@@ -61,64 +61,26 @@ def test_quote_execution_readiness_preserves_fresh_two_sided_quote() -> None:
     assert result["usable_for_live_trading"] is True
 
 
-def test_equal_timestamp_few_point_disagreement_stays_live_usable() -> None:
-    live = {"usable_for_live_trading": True}
-    conflict = {
-        "reason": "equal_timestamp_bid_ask_disagreement",
-        "symbol_info_tick": {"bid": 1.15665, "ask": 1.15674},
-        "stream_tick": {"bid": 1.15666, "ask": 1.15675},
-    }
+@pytest.mark.parametrize(("cached", "stream", "point", "material"), [
+    ((1.10000, 1.10002), (1.10002, 1.10004), 0.00001, False),  # EURUSD, spread and difference 0.2 pip
+    ((90_000.0, 90_010.0), (90_001.0, 90_011.0), 0.01, False),  # BTCUSD, a tenth of the spread
+    ((90_000.0, 90_010.0), (90_006.0, 90_016.0), 0.01, True),
+    ((1.15665, 1.15674), (1.15666, 1.15675), 0.00001, False),
+    ((1.15600, 1.15610), (1.15607, 1.15617), 0.00001, True),
+    ((1.15600, 1.15610), (1.15600, None), 0.00001, True),
+    ((90_000.0, 90_010.0), (90_001.0, 90_011.0), None, False),  # the size of a point is unknown
+])
+def test_a_conflict_matters_if_it_is_large_in_points_and_in_spreads(cached, stream, point, material) -> None:
+    ticks = [SimpleNamespace(bid=bid, ask=ask) for bid, ask in (cached, stream)]
+    conflict = _source_conflict(*ticks, 100.0, "mt5.symbol_info_tick", point)
 
     result = enforce_quote_execution_readiness(
-        live,
-        bid=1.15665,
-        ask=1.15674,
-        quote_source_conflict=conflict,
-        point=0.00001,
+        {"usable_for_live_trading": True}, bid=cached[0], ask=cached[1], quote_source_conflict=conflict,
     )
 
-    assert _quote_source_conflict_is_material(conflict, point=0.00001) is False
-    assert result["usable_for_live_trading"] is True
+    assert conflict["material"] is material
+    assert result["usable_for_live_trading"] is not material
     assert "disagree" in result["warning"]
-
-
-def test_equal_mid_spread_disagreement_marks_quote_unusable() -> None:
-    live = {"usable_for_live_trading": True}
-    conflict = {
-        "reason": "equal_timestamp_bid_ask_disagreement",
-        "symbol_info_tick": {"bid": 1.36312, "ask": 1.36322},
-        "stream_tick": {"bid": 1.36316, "ask": 1.36318},
-    }
-
-    result = enforce_quote_execution_readiness(
-        live,
-        bid=1.36312,
-        ask=1.36322,
-        quote_source_conflict=conflict,
-        point=0.00001,
-    )
-
-    assert _quote_source_conflict_is_material(conflict, point=0.00001) is True
-    assert result["usable_for_live_trading"] is False
-
-
-def test_material_mid_disagreement_marks_quote_unusable() -> None:
-    live = {"usable_for_live_trading": True}
-    conflict = {
-        "reason": "equal_timestamp_bid_ask_disagreement",
-        "symbol_info_tick": {"bid": 1.15600, "ask": 1.15610},
-        "stream_tick": {"bid": 1.15700, "ask": 1.15710},
-    }
-
-    result = enforce_quote_execution_readiness(
-        live,
-        bid=1.15600,
-        ask=1.15610,
-        quote_source_conflict=conflict,
-        point=0.00001,
-    )
-
-    assert result["usable_for_live_trading"] is False
 
 
 class _IndexedTick:
@@ -396,42 +358,3 @@ def test_resolve_quote_tick_tolerates_small_future_skew_without_downgrade() -> N
 
     assert selected is cached
     assert metadata["quote_source"] == "mt5.symbol_info_tick"
-
-
-def test_resolve_quote_tick_does_not_prefer_server_clock_cache_over_utc_stream(
-    monkeypatch,
-) -> None:
-    now = datetime(2026, 8, 22, 1, 28, tzinfo=timezone.utc).timestamp()
-    friday_utc = datetime(2026, 8, 21, 20, 56, 59, tzinfo=timezone.utc).timestamp()
-    offset = 3 * 60 * 60
-    cached = SimpleNamespace(
-        bid=1.16749,
-        ask=1.16767,
-        time=friday_utc + offset,
-        time_msc=(friday_utc + offset) * 1000,
-    )
-    streamed = {
-        "bid": 1.16753,
-        "ask": 1.16763,
-        "time": friday_utc,
-        "time_msc": friday_utc * 1000,
-    }
-    gateway = SimpleNamespace(
-        COPY_TICKS_ALL=0,
-        symbol_info=lambda _symbol: SimpleNamespace(point=0.00001),
-        copy_ticks_range=lambda *_args: [streamed],
-    )
-    monkeypatch.setattr(
-        "mtdata.utils.quote._configured_broker_offset_seconds",
-        lambda _at_epoch: offset,
-    )
-
-    selected, metadata = resolve_quote_tick(
-        gateway,
-        "EURUSD",
-        cached,
-        now_epoch=now,
-    )
-
-    assert selected is streamed
-    assert metadata["quote_source"] == "mt5.copy_ticks_range"

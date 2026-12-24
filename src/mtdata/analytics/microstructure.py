@@ -126,7 +126,6 @@ def _microstructure_latest_quote(
         bid=tick_value(resolved_tick, "bid"),
         ask=tick_value(resolved_tick, "ask"),
         quote_source_conflict=quote_source.get("quote_source_conflict"),
-        point=point,
     )
     if resolved_epoch is None or readiness.get("usable_for_live_trading") is not True:
         return out

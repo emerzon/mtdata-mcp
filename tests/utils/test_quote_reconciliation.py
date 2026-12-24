@@ -68,7 +68,7 @@ def test_one_sided_flag_does_not_hide_disagreement_on_both_sides(flags, point):
     assert conflict["stream_tick"] == {"bid": stream["bid"], "ask": stream["ask"]}
     readiness = enforce_quote_execution_readiness(
         {"usable_for_live_trading": True},
-        bid=stream["bid"], ask=stream["ask"], quote_source_conflict=conflict, point=point,
+        bid=stream["bid"], ask=stream["ask"], quote_source_conflict=conflict,
     )
     assert "disagree" in readiness["warning"]
 
@@ -110,4 +110,71 @@ def test_weekend_reconciliation_bounds_stream_and_identifies_skew():
         _, meta = resolve_quote_tick(gateway, "BTCUSD", {"time": now + lead, "bid": 102, "ask": 103},
                                      now_epoch=now)
         assert meta["quote_source_state"] != "refreshed_from_tick_stream"
-    assert calls == [905] * 3
+    # Older ticks cannot be better than the cached quote, so only the time from there on is asked for.
+    assert calls == [5] * 3
+
+
+@pytest.mark.parametrize(("now", "last_quote", "asked"), [
+    ("2026-12-08 13:20", None, 1),  # one tick per second, and the cached quote is the newest one
+    ("2026-12-08 13:20", "2026-12-08 13:10:00", 1),
+    ("2026-12-12 12:00", "2026-12-11 21:59:59", 1),  # a Saturday
+])
+def test_one_quote_check_reads_few_ticks(monkeypatch, now, last_quote, asked):
+    from mtdata.utils import mt5
+    from tests._terminal import Terminal
+
+    terminal = Terminal(now).add("EURUSD", last_quote=last_quote).add("BTCUSD", path="Crypto")
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    reads = []
+    read = terminal.copy_ticks_range
+    monkeypatch.setattr(terminal, "copy_ticks_range", lambda *args: reads.append(ticks := read(*args)) or ticks)
+
+    quote, metadata = resolve_quote_tick(mt5.MT5Adapter(), "EURUSD", now_epoch=terminal.now)
+
+    assert sum(map(len, reads)) == asked
+    assert quote.bid == pytest.approx(1.1) and metadata["quote_source"] == "mt5.symbol_info_tick"
+
+
+def test_a_missing_side_is_looked_for_in_the_last_15_minutes(monkeypatch):
+    from mtdata.utils import mt5
+    from tests._terminal import Terminal
+
+    terminal = Terminal("2026-12-08 13:20").add("EURUSD", every=10).install(monkeypatch, server_tz="America/New_York+7")
+    cached = terminal.symbol_info_tick
+    monkeypatch.setattr(terminal, "symbol_info_tick", lambda name: cached(name)._replace(ask=0.0))
+
+    quote, metadata = resolve_quote_tick(mt5.MT5Adapter(), "EURUSD", now_epoch=terminal.now)
+
+    assert quote["ask"] == pytest.approx(1.1001)
+    assert metadata["quote_source"] == "mt5.copy_ticks_range"
+
+
+@pytest.mark.parametrize(("shift", "usable"), [(0.02, True), (0.2, False)])
+def test_all_tools_judge_the_same_two_quotes_alike(monkeypatch, shift, usable):
+    """The spread is 0.10 and a point 0.01. The cached quote and the last tick have the same time."""
+    from inspect import unwrap
+
+    import mtdata.core.trading as trading
+    from mtdata.core.market_depth import market_ticker
+    from mtdata.core.market_status import market_status
+    from mtdata.core.trading.requests import TradePlaceRequest
+    from tests._terminal import Terminal
+
+    terminal = Terminal("2026-12-08 13:20").add("BTCUSD", path="Crypto", price=90_000.0, point=0.01, digits=2)
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    cached = terminal.symbol_info_tick
+    monkeypatch.setattr(
+        terminal, "symbol_info_tick",
+        lambda name: (tick := cached(name))._replace(bid=tick.bid + shift, ask=tick.ask + shift),
+    )
+
+    ticker = unwrap(market_ticker)(symbol="BTCUSD", detail="full")
+    status = unwrap(market_status)(symbol="BTCUSD", detail="full")
+    preview = unwrap(trading.trade_place)(TradePlaceRequest(
+        symbol="BTCUSD", volume=0.1, order_type="BUY", stop_loss=89_000.0, take_profit=91_000.0, detail="full",
+    ))
+
+    assert ticker["quote_source_conflict"]["material"] is not usable
+    assert ticker["usable_for_live_trading"] is usable
+    assert status["can_open_new_positions"] is usable
+    assert preview["quote_context"]["usable_for_live_trading"] is usable
