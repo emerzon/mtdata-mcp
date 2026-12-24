@@ -964,9 +964,12 @@ def run_trade_place(  # noqa: C901
                     error_message = f"{prefix}: {violations[0]}"
                 blocked_payload = {
                     "error": error_message,
+                    "error_code": "preview_blocked",
                     "guardrail_blocked": True,
                     "dry_run": True,
                     "no_action": True,
+                    "preview_ok": False,
+                    "validation_passed": False,
                     "actionability": "blocked_by_guardrails",
                     "guardrails_preview": guardrail_preview,
                     "violations": violations,

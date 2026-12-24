@@ -70,10 +70,11 @@ Apply this parser after every call, before interpreting tool-specific fields.
 7. **Probabilities:** use payoff-weighted, cost-adjusted expected value. Do not
    require `P(TP) > P(SL)` when payoff sizes differ, and do not ignore no-hit or
    unresolved probability.
-8. **Execution:** a successful preview has `dry_run=true`,
-   `actionability="preview_only"`, or `would_send_order=false`. A successful
-   live response is still provisional until open positions, pending orders,
-   and when necessary history confirm the resulting broker state.
+8. **Execution:** a preview (`dry_run=true`) has passed only if `preview_ok` is
+   true. If it is false, `error`, `blockers`, and `violations` name the reasons;
+   do not send that order. A successful live response is still provisional until
+   open positions, pending orders, and when necessary history confirm the
+   resulting broker state.
 
 ## Shared Live-Risk Contract
 

@@ -479,6 +479,8 @@ def _attach_trade_attempt_markers(
     if dry_run:
         out.setdefault("would_send_order", False)
         out.setdefault("order_sent", False)
+        if out.get("success") is False or out.get("error"):
+            out.setdefault("preview_ok", False)
         return out
     if out.get("order_sent") is None:
         if _has_submission_evidence(out):

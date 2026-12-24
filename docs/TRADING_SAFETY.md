@@ -69,8 +69,10 @@ assert on:
 
 Eligible previews return `success=true` and `preview_ok=true`. A preview that is
 not eligible for live submission because of local safety failures returns
-`success=false`, `error_code=preview_blocked`, and `preview_ok=false` while
-retaining the preview body and its actionable `blockers`. This includes missing
+`success=false`, `preview_ok=false`, and `error_code=preview_blocked` or a more
+exact code such as `symbol_not_in_allowlist`. It names its actionable
+`blockers`; if account guardrails refuse the order, `guardrail_blocked=true` and
+`violations` lists every broken limit. This includes missing
 required SL/TP, closed-market or stale-quote checks, and other local safety
 failures. Ticketless bulk `trade_close` dry runs are different: when selection
 and local validation succeed they return `success=true` and `preview_ok=true`
@@ -78,11 +80,13 @@ with `authorization_status=required`, `required_confirmation`, and
 `validation.live_submission_eligible=false`. Confirmation is enforced only for
 `--dry-run false`. The CLI prints blocked safety previews and exits `1`; an
 eligible preview, including an unconfirmed bulk dry run, exits `0`.
-Compact output always retains these gate fields and the broker-validation
-limitations. Its `guardrails_preview` summary retains `enabled`, `blocked`,
-`ignored_for_demo`, `would_block_live`, `live_projection`, and
+Compact output of an eligible preview always retains these gate fields and the
+broker-validation limitations. Its `guardrails_preview` summary retains `enabled`,
+`blocked`, `ignored_for_demo`, `would_block_live`, `live_projection`, and
 `checks_not_performed`; standard/full detail includes the complete guardrail
-diagnostics. When demo enforcement is disabled, `blocked` remains the decision
+diagnostics. A blocked preview says why instead, and leaves out the figures of the
+order that is not sent, such as margin and distances; `--detail full` shows them.
+When demo enforcement is disabled, `blocked` remains the decision
 for the demo account while `live_projection.blocked` and `would_block_live`
 show what the same request would do on a live account. A projected live block
 makes the dry-run preview ineligible (`preview_ok=false`).

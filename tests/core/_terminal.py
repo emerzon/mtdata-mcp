@@ -1,7 +1,13 @@
-"""A made-up MetaTrader 5 terminal: three markets that never close, and an account that trades them."""
+"""A made-up MetaTrader 5 terminal, and the public tools on it.
+
+Three markets that never close, and an account that trades them. A test file names its terminal ``_mt5_stub`` and
+connects to it in every test.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 from collections import namedtuple
 from types import ModuleType, SimpleNamespace
@@ -9,7 +15,10 @@ from typing import Any
 
 import numpy as np
 
+from mtdata.bootstrap.tools import bootstrap_tools
+from mtdata.core._mcp_instance import mcp
 from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from mtdata.utils import mt5
 
 BARS = 2_500
 # Last price, digits and contract size.
@@ -279,3 +288,28 @@ class Terminal(ModuleType):
     def market_book_add(self, _symbol): return False
     def market_book_get(self, _symbol): return None
     def market_book_release(self, _symbol): return True
+
+
+def connect(monkeypatch, terminal: Terminal) -> Terminal:
+    """Open the terminal again, and forget what is remembered of others."""
+    bootstrap_tools()
+    monkeypatch.setattr(mt5.mt5_connection, "connected", False)
+    monkeypatch.setattr(mt5, "_MT5_READ_MIN_SPACING", 0.0)
+    for forget in (mt5.clear_symbol_info_cache, mt5.clear_mt5_timestamp_mode_cache, mt5.clear_mt5_time_alignment_cache):
+        forget()
+    terminal.open()
+    return terminal
+
+
+def text_answer(name: str, server: Any = mcp, **arguments: Any) -> str:
+    """What the MCP server sends for one call."""
+    return "".join(block.text for block in asyncio.run(server.call_tool(name, arguments)))
+
+
+def json_answer(name: str, server: Any = mcp, **arguments: Any) -> dict[str, Any]:
+    return json.loads(text_answer(name, server, json=True, **arguments))
+
+
+def raw_answer(name: str, **arguments: Any) -> dict[str, Any]:
+    """What a tool returns before anything is left out or turned into text."""
+    return asyncio.run(mcp._tool_manager.get_tool(name).fn(**arguments, __cli_raw=True))

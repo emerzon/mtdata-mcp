@@ -281,10 +281,7 @@ def apply_public_output_profile(
         if normalized == "wait_event":
             return _compact_wait_event_error_payload(error_result)
         if normalized in {"trade_place", "trade_risk_analyze"}:
-            return _compact_trading_error_payload(
-                error_result,
-                tool_name=normalized,
-            )
+            return _compact_trading_error_payload(error_result)
         return _compact_error_payload(error_result)
     if normalized == "data_fetch_candles":
         return _shape_candles(result, detail=detail)
@@ -799,194 +796,145 @@ def _compact_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
-_TRADE_PLACE_COMPACT_ERROR_FIELDS = (
-    "success",
-    "error",
-    "error_code",
-    "operation",
-    "status",
-    "symbol",
-    "symbol_input",
-    "order_type",
-    "pending",
-    "action",
-    "volume",
-    "requested_price",
-    "entry_price",
-    "trigger_price",
-    "requested_stop_limit_price",
-    "stop_limit_price",
-    "stop_loss",
-    "take_profit",
-    "expiration",
-    "dry_run",
-    "no_action",
-    "no_action_reason",
-    "would_send_order",
-    "preview_ok",
-    "staging_valid",
-    "validation_passed",
-    "actionability",
-    "actionability_reason",
-    "require_sl_tp",
-    "blockers",
-    "remediation",
-    "related_tools",
-    "market_status",
-    "market_status_reason",
-    "next_market_open",
-    "warnings",
-)
-
-_TRADE_RISK_COMPACT_ERROR_FIELDS = (
-    "success",
-    "error",
-    "error_code",
-    "operation",
-    "candidate_valid",
-    "candidate_status",
-    "geometry_valid",
-    "sizing_eligible",
-    "portfolio_snapshot_status",
-    "missing_fields",
-    "remediation",
-    "related_tools",
-    "warnings",
-)
-
-_COMPACT_ERROR_QUOTE_FIELDS = (
-    "bid",
-    "ask",
-    "spread",
-    "spread_points",
-    "spread_pips",
-    "observed_at",
-    "as_of",
-    "freshness_state",
-    "market_status",
-    "market_status_reason",
-    "next_market_open",
-    "quote_time",
-    "data_age_seconds",
-    "usable_for_live_trading",
-    "live_quote_usable",
-    "execution_readiness",
-    "execution_hard_blockers",
-    "required_quote_side",
-    "quote_side_missing",
-    "sizing_warning",
-    "warning",
-    "reason",
-)
-
-
-def _select_compact_error_fields(
-    payload: Mapping[str, Any],
-    fields: Iterable[str],
-) -> Dict[str, Any]:
-    return {
-        key: payload[key]
-        for key in fields
-        if key in payload and payload[key] not in (None, "", [], {})
+# Left out of the compact form of a blocked preview: figures of an order that is not sent, checks that
+# were not reached, and fields that repeat the error or the request.
+_BLOCKED_PREVIEW_OMIT = frozenset(
+    {
+        "account_state",
+        "applied_comment",
+        "ask",
+        "auto_close_on_sl_tp_fail",
+        "bid",
+        "broker_validation_not_performed",
+        "candidate_risk",
+        "checks_not_performed",
+        "comment",
+        "comment_max_length",
+        "dry_run_note",
+        "estimated_fill_price",
+        "guardrails_enabled",
+        "magic",
+        "margin_action",
+        "margin_estimate_basis",
+        "message",
+        "min_distance_points",
+        "order_sent",
+        "order_type_category",
+        "preview_checks_performed",
+        "preview_error",
+        "preview_error_code",
+        "requested_comment",
+        "sl_distance_pct",
+        "sl_distance_pips",
+        "sl_distance_points",
+        "spread_pct",
+        "spread_pips",
+        "spread_points",
+        "tp_distance_pct",
+        "tp_distance_pips",
+        "tp_distance_points",
+        "units",
+        "validation",
+        "validation_code",
+        "validation_scope",
     }
+)
+
+# Left out when a trade candidate is refused: everything about the positions that exist already.
+_REFUSED_CANDIDATE_OMIT = frozenset(
+    {
+        "account",
+        "analysis_mode",
+        "data_stale",
+        "pending_orders",
+        "portfolio_risk",
+        "positions",
+        "risk_visibility",
+        "scope_warning",
+        "scoped_risk",
+        "sizing_risk_policy",
+        "units",
+    }
+)
 
 
-def _compact_error_quote_context(value: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(value, Mapping):
-        return None
-    freshness_state = str(value.get("freshness_state") or "").strip().lower()
-    market_status = str(value.get("market_status") or "").strip().lower()
-    non_nominal = (
-        value.get("usable_for_live_trading") is False
-        or value.get("live_quote_usable") is False
-        or value.get("quote_side_missing") is True
-        or bool(value.get("execution_hard_blockers"))
-        or freshness_state not in {"", "fresh", "live", "ok"}
-        or market_status in {"closed", "unknown", "unavailable"}
-        or any(
-            value.get(key) not in (None, "", [], {})
-            for key in ("sizing_warning", "warning", "reason")
-        )
+# Left out of a quote that is a reason for the failure: how it was obtained, and its other spellings.
+_ERROR_QUOTE_OMIT = frozenset(
+    {
+        "data_stale",
+        "entry_source",
+        "freshness",
+        "freshness_reason",
+        "live_max_age_seconds",
+        "quote_refresh_attempted",
+        "quote_source",
+        "quote_source_state",
+        "quote_time_epoch",
+        "quote_timezone",
+        "stream_tick_time_epoch",
+        "usable_for_live_trading_basis",
+    }
+)
+
+
+def _omit(payload: Mapping[str, Any], names: Iterable[str]) -> Dict[str, Any]:
+    """All other fields that say something."""
+    return _without_empty(
+        {key: value for key, value in payload.items() if key not in names}, keep_false=True
     )
-    if not non_nominal:
-        return None
-    compact = _select_compact_error_fields(value, _COMPACT_ERROR_QUOTE_FIELDS)
-    return compact or None
 
 
-def _compact_trade_place_error_payload(
-    payload: Mapping[str, Any],
-) -> Dict[str, Any]:
-    is_preview_failure = payload.get("dry_run") is True and (
-        payload.get("preview_ok") is False
-        or payload.get("no_action") is True
-        or str(payload.get("error_code") or "") == "preview_blocked"
-    )
-    if not is_preview_failure:
-        return _compact_error_payload(payload)
-    out = _select_compact_error_fields(payload, _TRADE_PLACE_COMPACT_ERROR_FIELDS)
-    quote_context = _compact_error_quote_context(payload.get("quote_context"))
-    if quote_context:
-        out["quote_context"] = quote_context
+def _compact_blocked_preview(payload: Mapping[str, Any]) -> Dict[str, Any]:
+    """What was asked for, what blocks it, and what to do about it."""
+    out = _omit(payload, _BLOCKED_PREVIEW_OMIT)
+    for key, same in (("sl_tp_error", "error"), ("validation_error", "error"), ("suggestion", "remediation")):
+        if out.get(key) == out.get(same):
+            out.pop(key, None)
+    if out.get("margin_sufficient") is not False:
+        _drop_keys(out, {"margin_free", "margin_required", "margin_required_when_filled", "margin_sufficient"})
+    for key in ("guardrail_context", "guardrails_preview"):
+        if isinstance(out.get(key), Mapping):
+            out[key] = _omit(out[key], payload)  # The root says these already.
+    guardrails = out.get("guardrails_preview") or {}
+    if not any(guardrails.get(key) for key in ("blocked", "would_block_live", "checks_not_performed")):
+        out.pop("guardrails_preview", None)
     return out
 
 
-def _compact_trade_risk_error_payload(
-    payload: Mapping[str, Any],
-) -> Dict[str, Any]:
-    sizing_error = payload.get("position_sizing_error")
-    evaluation = payload.get("trade_evaluation")
-    if not isinstance(sizing_error, Mapping) and not isinstance(evaluation, Mapping):
-        return _compact_error_payload(payload)
-
-    out = _select_compact_error_fields(payload, _TRADE_RISK_COMPACT_ERROR_FIELDS)
-    scope = payload.get("scope")
-    if isinstance(scope, Mapping):
-        compact_scope = _select_compact_error_fields(scope, ("mode", "symbol"))
-        if compact_scope:
-            out["scope"] = compact_scope
-
-    if isinstance(evaluation, Mapping):
-        compact_evaluation = _select_compact_error_fields(
-            evaluation,
-            ("status", "symbol", "direction", "direction_source", "entry", "sl", "tp"),
-        )
-        if compact_evaluation:
-            out["trade_evaluation"] = compact_evaluation
-
-    if isinstance(sizing_error, Mapping):
-        compact_sizing_error = {
+def _compact_refused_candidate(payload: Mapping[str, Any]) -> Dict[str, Any]:
+    """The levels of the candidate and what is wrong with them."""
+    out = _omit(payload, _REFUSED_CANDIDATE_OMIT)
+    if isinstance(out.get("scope"), Mapping):
+        out["scope"] = {key: value for key, value in out["scope"].items() if not key.endswith("_positions")}
+    if isinstance(out.get("trade_evaluation"), Mapping):
+        out["trade_evaluation"] = _omit(out["trade_evaluation"], {"error", "units"})
+    problem = out.get("position_sizing_error")
+    if isinstance(problem, Mapping):
+        said = (payload.get("error"), payload.get("remediation"))
+        out["position_sizing_error"] = {
             key: value
-            for key, value in sizing_error.items()
-            if key not in {"message", "reason"}
-            and value not in (None, "", [], {})
-            and not isinstance(value, Mapping)
-            and not (
-                key == "remediation"
-                and value == payload.get("remediation")
-            )
-            and not (
-                isinstance(value, list)
-                and any(isinstance(item, Mapping) for item in value)
-            )
+            for key, value in _omit(problem, {"message", "reason"}).items()
+            if not isinstance(value, Mapping)
+            and value not in said
+            and not (isinstance(value, list) and any(isinstance(item, Mapping) for item in value))
         }
-        if compact_sizing_error:
-            out["position_sizing_error"] = compact_sizing_error
-
-    quote_context = _compact_error_quote_context(payload.get("quote_context"))
-    if quote_context:
-        out["quote_context"] = quote_context
     return out
 
 
-def _compact_trading_error_payload(
-    payload: Mapping[str, Any],
-    *,
-    tool_name: str,
-) -> Dict[str, Any]:
-    if tool_name == "trade_place":
-        return _compact_trade_place_error_payload(payload)
-    return _compact_trade_risk_error_payload(payload)
+def _compact_trading_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
+    """Keep the reasons of a refused trade, and leave out what only matters for one that is sent."""
+    if payload.get("dry_run") is True:
+        out = _compact_blocked_preview(payload)
+    elif isinstance(payload.get("trade_evaluation") or payload.get("position_sizing_error"), Mapping):
+        out = _compact_refused_candidate(payload)
+    else:
+        return _compact_error_payload(payload)
+    quote = out.pop("quote_context", None)
+    if isinstance(quote, Mapping) and not (
+        quote.get("usable_for_live_trading") is True and quote.get("send_path_tick_fresh") is not False
+    ):
+        out["quote_context"] = _omit(quote, _ERROR_QUOTE_OMIT)
+    return _compact_error_payload(out)
 
 
 def _compact_wait_event_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:

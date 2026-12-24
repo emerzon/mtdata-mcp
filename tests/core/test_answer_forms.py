@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from mcp.server.fastmcp import FastMCP
 
-from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import _mcp_tools
 from mtdata.core import news as news_tool
-from mtdata.core._mcp_instance import mcp
 from mtdata.core.cli.api import _render_cli_result
 from mtdata.services.unified_news import NewsItem
-from mtdata.utils import mt5
-from tests.core._terminal import Result, Terminal
+from tests.core._terminal import Result, Terminal, connect, raw_answer, text_answer
 
 _mt5_stub = Terminal()
 
@@ -28,26 +24,7 @@ SIZING = {"method": "fixed_fraction", "risk_pct": 1.0}
 
 @pytest.fixture(autouse=True)
 def terminal(monkeypatch):
-    """The terminal as it was opened, and nothing that is remembered of others."""
-    bootstrap_tools()
-    monkeypatch.setattr(mt5.mt5_connection, "connected", False)
-    monkeypatch.setattr(mt5, "_MT5_READ_MIN_SPACING", 0.0)
-    _mt5_stub.open()
-    for forget in (mt5.clear_symbol_info_cache, mt5.clear_mt5_timestamp_mode_cache):
-        forget()
-    yield _mt5_stub
-    for forget in (mt5.clear_symbol_info_cache, mt5.clear_mt5_timestamp_mode_cache):
-        forget()
-
-
-def ask(server, name, **arguments):
-    """What an MCP server sends back for one call."""
-    return "".join(block.text for block in asyncio.run(server.call_tool(name, arguments)))
-
-
-def raw_answer(name, **arguments):
-    """What a tool returns before anything is left out or turned into text."""
-    return asyncio.run(mcp._tool_manager.get_tool(name).fn(**arguments, __cli_raw=True))
+    return connect(monkeypatch, _mt5_stub)
 
 
 def forms(monkeypatch, capsys, name, raw, detail="compact"):
@@ -62,13 +39,13 @@ def forms(monkeypatch, capsys, name, raw, detail="compact"):
     tool.__name__ = name
     _mcp_tools._recording_tool_decorator()(tool)
     _render_cli_result(deepcopy(raw), args=argparse.Namespace(detail=detail), cmd_name=name)
-    return ask(server, name, detail=detail, json=True), ask(server, name, detail=detail), capsys.readouterr().out.strip()
+    return text_answer(name, server, detail=detail, json=True), text_answer(name, server, detail=detail), capsys.readouterr().out.strip()
 
 
 def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
     terminal.reply = lambda request: Result(10009, 0, 95_001, request["volume"], 0.0, 0.0, 0.0, "", 7, 0, request)
 
-    text = ask(mcp, "trade_place", **CANDIDATE, order_type="BUY_LIMIT", volume=0.1, price=1.066, dry_run=False)
+    text = text_answer("trade_place", **CANDIDATE, order_type="BUY_LIMIT", volume=0.1, price=1.066, dry_run=False)
 
     assert "execution_status: accepted" in text
     assert "fill_status: not_filled" in text
@@ -78,7 +55,7 @@ def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
 
 
 def test_text_shows_the_verdict_and_the_levels_of_a_risk_check():
-    text = ask(mcp, "trade_risk_analyze", **CANDIDATE, direction="long", entry=1.07, sizing=SIZING)
+    text = text_answer("trade_risk_analyze", **CANDIDATE, direction="long", entry=1.07, sizing=SIZING)
 
     evaluation = text[text.index("trade_evaluation:"):text.index("position_sizing:")]
     assert "\n  sl: 1.065" in evaluation
@@ -103,7 +80,7 @@ def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeyp
         ],
     })
 
-    rows = {line.split(",")[0].strip(): line for line in ask(mcp, "news", symbol=SYMBOL).splitlines()}
+    rows = {line.split(",")[0].strip(): line for line in text_answer("news", symbol=SYMBOL).splitlines()}
 
     assert ",high" in rows["US CPI"]
     assert ",low" in rows["Import prices"]
