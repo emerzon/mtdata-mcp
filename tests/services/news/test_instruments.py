@@ -63,6 +63,14 @@ def test_the_brokers_group_makes_a_share_a_share(symbol, group, description, ass
         # One currency is no pair, whatever the group is called.
         ("DXY", "Forex", "US Dollar Index", "USD", "USD", ("index", "DXY", None)),
         ("USDX", "FX Majors", "US Dollar Index", "USD", "USD", ("index", "DXY", None)),
+        ("DX_FUT", "Futures", "US Dollar Index", "USD", "USD", ("index", "DXY", None)),
+        # Neither are gold and coins.
+        ("XAUUSD", "Forex", "Gold vs US Dollar", "XAU", "USD", ("commodity", "XAU", "USD")),
+        ("GOLD", "Forex", "Gold", "XAU", "USD", ("commodity", "XAU", "USD")),
+        ("BTCUSD", "Forex", "Bitcoin vs US Dollar", "BTC", "USD", ("crypto", "BTC", "USD")),
+        ("USA30", "Indices", "Dow Jones Industrial Average", "USD", "USD", ("index", "DJI", None)),
+        ("USA500", "Indices", "S&P 500", "USD", "USD", ("index", "SPX", None)),
+        ("CL-OIL", "Energies", "US Crude Oil Cash", "USD", "USD", ("commodity", "WTI", "USD")),
     ],
 )
 def test_other_kinds_come_from_the_group_and_the_table(symbol, group, description, base, profit, expected):
@@ -86,6 +94,7 @@ def test_other_kinds_come_from_the_group_and_the_table(symbol, group, descriptio
         ("US500.cash", ("index", "SPX", None)),
         ("USTEC", ("index", "NAS", None)),
         ("FTSE100", ("index", "FTSE", None)),
+        ("HK50", ("index", "HSI", None)),
         ("NIKKEI225", ("index", "NIKKEI", None)),
         ("JPN225", ("index", "NIKKEI", None)),
         ("XAUUSD.a", ("commodity", "XAU", "USD")),
@@ -109,11 +118,52 @@ def test_without_a_broker_the_whole_name_has_to_fit(symbol, expected):
 
 
 def test_an_index_or_currency_outside_the_tables_takes_its_words_from_the_broker():
-    hong_kong = described("HK50", "Stock Indices\\Asia", "Hong Kong 50 Index", "USD", "HKD")
-    assert (hong_kong.asset_class, hong_kong.base_asset, hong_kong.currencies) == ("index", "HK50", {"HKD"})
-    assert "Hong Kong" in hong_kong.market_names
-    lira = described("USDTRY", "Forex\\Exotics", "US Dollar vs Turkish Lira", "USD", "TRY")
-    assert {"turkish", "lira"} <= {*lira.names} and "Fed" in lira.market_names
+    singapore = described("SING30", "Stock Indices\\Asia", "Singapore 30 Index", "SGD", "SGD")
+    assert (singapore.asset_class, singapore.base_asset, singapore.currencies) == ("index", "SING30", {"SGD"})
+    assert singapore.names == ("Singapore",) and "Singapore" in singapore.market_names
+    for group in ("Forex", "Exotics", "Raw"):
+        lira = described("USDTRY.r", group, "US Dollar vs Turkish Lira", "USD", "TRY")
+        assert (lira.asset_class, lira.currencies) == ("forex", {"USD", "TRY"})
+        assert lira.names == ("TRY", "Turkish", "lira") and "Fed" in lira.market_names
+
+
+@pytest.mark.parametrize(
+    ("symbol", "description", "profit", "currency"),
+    [
+        ("IT40", "FTSE MIB 40 Index", "EUR", "EUR"),
+        ("SA40", "FTSE/JSE Top 40", "ZAR", "ZAR"),
+        ("CHINA50", "FTSE China A50 Index", "USD", "CNY"),  # settled in dollars, but moved by China
+    ],
+)
+def test_only_the_index_of_london_is_called_ftse_alone(symbol, description, profit, currency):
+    context = described(symbol, "Indices", description, profit, profit)
+    assert context.currencies == {currency}
+    assert related_words("FTSE 100 slips as London stocks fall", context) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("symbol", "group", "description", "own", "others"),
+    [
+        ("XPBUSD", "Metals", "Lead vs US Dollar", None, "Nvidia, Micron lead chip sector higher"),
+        ("LCATTLE", "Commodities", "Live Cattle", "Live cattle futures slip", "We now live in the age of assets"),
+        ("COCOA", "Softs", "US Cocoa Cash", "Cocoa futures extend losses", "Cash piles grow"),
+        ("USDBRL", "Forex", "US Dollar vs Brazilian Real", "Brazilian inflation tops 5%", "Gold and real rates"),
+        ("USDPLN", "Forex", "US Dollar vs Polish Zloty", "Polish zloty slips", "Nail polish maker recalls product"),
+        ("TRUMPUSD", "Crypto", "Official Trump vs US Dollar", "TRUMP token jumps", "Treasury official speaks"),
+        ("MKRUSD", "Crypto", "Maker vs US Dollar", "MKR jumps 10%", "Chip Maker Raises Outlook"),
+        ("XMRUSD", "Crypto", "Monero vs US Dollar", "Monero jumps 10%", "Shop opens"),
+    ],
+)
+def test_ordinary_words_of_a_description_do_not_name_the_instrument(symbol, group, description, own, others):
+    base, profit = (symbol[:3], symbol[3:]) if group == "Forex" else ("USD", "USD")
+    context = described(symbol, group, description, base, profit)
+    assert own is None or related_words(own, context)[0]
+    assert related_words(others, context)[0] == []
+
+
+def test_prices_in_pence_and_cents_belong_to_the_currency():
+    assert described("VOD", "Shares UK", "Vodafone Group", "GBX", "GBX").currencies == {"GBP"}
+    assert described("CORN", "Grains", "Corn", "USX", "USX").currencies == {"USD"}
 
 
 def test_a_name_without_letters_does_not_match_every_headline():

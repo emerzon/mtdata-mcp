@@ -57,7 +57,7 @@ CURRENCIES = {
         ("HKD", "", "HKMA", "Hong Kong"),
     )
 }  # fmt: skip
-_SAME_CURRENCY = {"USDT": "USD", "USDC": "USD", "BUSD": "USD", "CNH": "CNY"}
+_SAME_CURRENCY = {"USDT": "USD", "USDC": "USD", "BUSD": "USD", "USX": "USD", "CNH": "CNY", "GBX": "GBP"}
 
 
 class Asset(NamedTuple):
@@ -75,16 +75,21 @@ def _assets(*rows: tuple[str, str, str, str, str, str]) -> Dict[str, Asset]:
 
 
 INDICES = _assets(
-    ("SPX", "S&P 500, S&P, SPX, Nasdaq, Dow", "US500, SPX500, SP500, SPX", "USD", "ES", ".SPX"),
+    ("SPX", "S&P 500, S&P, SPX, Nasdaq, Dow", "US500, SPX500, SP500, SPX, S&P 500", "USD", "ES", ".SPX"),
     ("NAS", "Nasdaq, NDX, tech stocks, tech shares, technology stocks, chip stocks, Big Tech, Magnificent Seven",
      "NAS100, US100, USTEC, NDX, NASDAQ", "USD", "NQ", ".NDX"),
-    ("DJI", "Dow, DJIA", "US30, DJ30, DJI, WS30", "USD", "YM", ".DJI"),
+    ("DJI", "Dow, DJIA", "US30, DJ30, DJI, WS30, DOW30, DOW JONES", "USD", "YM", ".DJI"),
     ("RUT", "Russell 2000, small-cap stocks", "US2000, RUSSELL", "USD", "ER2", ".RUT"),
     ("DAX", "DAX, European stocks, European shares", "GER40, GER30, DE40, DE30, DAX", "EUR", "DY", ".GDAXI"),
     ("STOXX", "Stoxx, European stocks, European shares", "EU50, EUSTX50, STOXX50", "EUR", "EX", ".STOXX50E"),
-    ("FTSE", "FTSE, London stocks", "UK100, FTSE", "GBP", "", ".FTSE"),
+    ("CAC", "CAC 40, European stocks, European shares", "FRA40, F40, CAC40, CAC 40", "EUR", "", ".FCHI"),
+    # Not FTSE alone: those of Milan, China and South Africa are called FTSE, too.
+    ("FTSE", "FTSE, London stocks", "UK100, FTSE100, FTSE 100", "GBP", "", ".FTSE"),
     ("NIKKEI", "Nikkei, Topix", "JP225, JPN225, NIKKEI, N225", "JPY", "NKD", ".N225"),
-    ("DXY", "dollar, greenback", "DXY, USDX, USDINDEX", "USD", "DX", ".DXY"),
+    ("HSI", "Hang Seng, Hong Kong stocks, Hong Kong shares", "HK50, HANG SENG", "HKD", "", ".HSI"),
+    ("CN50", "Chinese stocks, Chinese shares, CSI 300, Shanghai Composite", "CN50, CHINA50, CHINA A50", "CNY", "", ""),
+    ("ASX", "ASX, Australian stocks, Australian shares", "AUS200, ASX200, ASX 200", "AUD", "", ".AXJO"),
+    ("DXY", "dollar, greenback", "DXY, USDX, USDINDEX, DOLLAR INDEX", "USD", "DX", ".DXY"),
 )  # fmt: skip
 COMMODITIES = _assets(
     ("XAU", "gold, bullion, XAU", "XAU, GOLD", "USD", "GC", "@GC.1"),
@@ -93,7 +98,7 @@ COMMODITIES = _assets(
     ("XPD", "palladium", "XPD, PALLADIUM", "USD", "PA", "@PA.1"),
     ("XCU", "copper", "XCU, COPPER", "USD", "HG", "@HG.1"),
     ("BRENT", "oil, crude, OPEC, Brent, WTI", "BRENT, UKOIL, XBR", "USD", "QA", "@LCO.1"),
-    ("WTI", "oil, crude, OPEC, WTI, Brent", "WTI, USOIL, XTI", "USD", "CL", "@CL.1"),
+    ("WTI", "oil, crude, OPEC, WTI, Brent", "WTI, USOIL, XTI, CRUDE", "USD", "CL", "@CL.1"),
     ("NG", "natural gas, natgas, LNG", "NATGAS, NGAS, XNG, NATURAL GAS", "USD", "NG", "@NG.1"),
 )
 # The other coins have ordinary words as names, such as Stellar or Avalanche. Headlines about them need the code.
@@ -116,7 +121,11 @@ _ASSET_CLASSES = {
     "stocks": "equity", "etfs": "equity",
 }  # fmt: skip
 _QUOTE_CODES = sorted({*FOREX_CURRENCY_CODES, *_SAME_CURRENCY, "BTC", "ETH"}, key=len, reverse=True)
-_NO_NAMES = {"cash", "spot", "future", "futures", "index", "contract", "rolling", "dollar", "versus"}
+_NO_NAMES = frozenset("cash cfd contract dollar future futures index new rolling spot".split())
+# Coins, metals and currencies that are called like something else. Headlines about them need the code or the country.
+_ORDINARY_WORDS = frozenset(
+    "compound curve dash flow lead maker near optimism pound real render sandbox stacks waves won".split()
+)
 
 
 @dataclass(frozen=True)
@@ -136,7 +145,8 @@ class InstrumentContext:
     def currencies(self) -> set[str]:
         """The currencies whose releases move the instrument."""
         known = INDICES.get(self.base_asset or "") if self.asset_class == "index" else None
-        settled_in = known.currency if known else self.metadata_hints.get("currency_profit") or self.quote_asset or "USD"
+        profit = self.metadata_hints.get("currency_profit", "").upper()
+        settled_in = known.currency if known else profit or self.quote_asset or "USD"
         codes = {self.base_asset, self.quote_asset} if self.asset_class == "forex" else {settled_in}
         return {_SAME_CURRENCY.get(code, code) for code in codes if code}
 
@@ -194,9 +204,11 @@ class InstrumentContext:
         }
 
 
-def _words_of(description: str) -> tuple[str, ...]:
-    """The words of a broker's description that can name an instrument, for example turkish and lira."""
-    return tuple(word for word in re.findall(r"[a-z]{4,}", description.lower()) if word not in _NO_NAMES)
+def _name_in(description: str) -> str:
+    """The name in a broker's description, for example Hong Kong in "Hong Kong 50 Index", or "" if it says too little."""
+    words = re.findall(r"[^\W\d_]{3,}", description)
+    name = " ".join(word for word in words if word.lower() not in _NO_NAMES)
+    return "" if name.lower() in _ORDINARY_WORDS else name
 
 
 def _economy_words(code: str) -> tuple[str, ...]:
@@ -209,7 +221,10 @@ def _economy_words(code: str) -> tuple[str, ...]:
 
 def _currency_words(code: str, description: str = "") -> tuple[str, ...]:
     known = CURRENCIES.get(_SAME_CURRENCY.get(code, code))
-    return known.money + _economy_words(code) if known else (code, *_words_of(description))
+    if known:
+        return known.money + _economy_words(code)
+    country, _space, money = description.strip().rpartition(" ")  # Turkish Lira
+    return tuple(filter(None, (code, _name_in(country).title(), _name_in(money).lower())))
 
 
 def _find_asset(table: Mapping[str, Asset], name: str, description: str) -> Optional[str]:
@@ -251,15 +266,20 @@ def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
     if len({*filter(None, pair)}) < 2:
         pair = (name[:3], name[3:6]) if is_probably_forex_symbol(name[:6]) else None
     category = _symbol_category(broker_says) if hints else "other"
-    if category == "forex" and pair is None:
-        category = "other"  # the dollar index in a group of currencies
-    asset_class = _ASSET_CLASSES.get(category) or _guess_by_name(name) or "equity"
+    if category == "forex" and (
+        pair is None or _find_asset(COMMODITIES, name, "") or is_probably_crypto_symbol(name)
+    ):
+        category = "other"  # the dollar index, gold or a coin in a group of currencies
+    asset_class = _ASSET_CLASSES.get(category) or _guess_by_name(name)
+    if asset_class is None:
+        asset_class = "forex" if pair and name.startswith("".join(pair)) else "equity"
+    # "US Dollar vs Turkish Lira", "Euro / Dollar"
+    first, _vs, second = re.sub(r"\s(?:vs?\.?|versus|to|/)\s", "/", description, flags=re.IGNORECASE).partition("/")
     base = quote = None
     names: tuple[str, ...] = ()
     market: tuple[str, ...] = ()
     if asset_class == "forex":
         base, quote = pair
-        first, _vs, second = re.sub(r"\s(?:vs?\.?|versus|to|/)\s", "/", description, flags=re.IGNORECASE).partition("/")
         words = {base: _currency_words(base, first), quote: _currency_words(quote, second)}
         market = words.pop("USD", ())
         names = tuple(word for side in words.values() for word in side)
@@ -268,11 +288,13 @@ def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
         fits = name.removeprefix(known).startswith if known else name.endswith
         quote = profit or next(filter(fits, _QUOTE_CODES), None)
         base = known or name.partition(quote or " ")[0]
-        names, market = COINS.get(base) or (base, *_words_of(description.partition(" ")[0])), _CRYPTO_MARKET
+        names, market = COINS.get(base) or tuple(filter(None, (base, _name_in(first).title()))), _CRYPTO_MARKET
     elif asset_class in {"index", "commodity"}:
         table = INDICES if asset_class == "index" else COMMODITIES
         base = _find_asset(table, name, description)
-        names = table[base].names if base else _words_of(description)
+        # Headlines write Singapore, but cocoa.
+        called = _name_in(description).title() if asset_class == "index" else _name_in(first).lower()
+        names = table[base].names if base else (called,) if called else ()
         base = base or name
     elif asset_class == "bond":
         names = ("bond market", "bond yield")
