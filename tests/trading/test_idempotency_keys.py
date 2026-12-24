@@ -215,6 +215,17 @@ def test_a_preview_leaves_the_key_alone(broker):
     assert place(**ORDER)["success"] is True and len(broker.sent) == 1
 
 
+def test_a_store_that_somebody_removes_is_made_again(broker, monkeypatch, tmp_path):
+    """The answer said 'no such table', and to remove the file, until the server was started again."""
+    path = tmp_path / "keys.sqlite3"
+    monkeypatch.setattr(keys, "DEFAULT_STORE", SQLiteIdempotencyStore(path))
+    place(**ORDER)
+    for file in tmp_path.iterdir():
+        file.unlink()
+    other = {**LEVELS, "idempotency_key": "other"}
+    assert place(**other)["success"] is True and place(**other)["duplicate"] is True
+
+
 @pytest.mark.parametrize("damage", ["no database", "folder"])
 def test_a_damaged_store_stops_only_live_orders_with_a_key(broker, monkeypatch, tmp_path, damage):
     """The file was opened while the tools were loaded, so that not even a price could be read."""

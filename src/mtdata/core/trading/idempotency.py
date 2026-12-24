@@ -98,7 +98,7 @@ class SQLiteIdempotencyStore:
         self._initialized = False
 
     def _connect(self) -> ContextManager[sqlite3.Connection]:
-        if not self._initialized:
+        if not self._initialized or not self.path.exists():  # Somebody may have removed the file meanwhile.
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self._initialize()
             self._initialized = True
