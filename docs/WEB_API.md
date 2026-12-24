@@ -137,6 +137,7 @@ status follows from `error_code`, in the same way on every route:
 | 400 | The tool could not do it, for example because there is too little history. |
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
+| 409 | An order with the same `Idempotency-Key` is still running. |
 | 422 | Wrong input, such as an unknown choice or too many symbols. `details.issues` lists the fields. A misspelt name is refused, too, and the text names the valid ones. |
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
@@ -515,11 +516,11 @@ for an order that nothing was sent.
 have the answer, the order goes out all the same, and you cannot know. Send the
 header `Idempotency-Key` with any text that you use for this order only, and
 repeat the request with the same key: you then get the first result, in
-`original_outcome`, instead of a second order. The same key with other
-`arguments` is refused. The argument
-`idempotency_key` does the same and counts if you send both. Keys work for
-`trade_place`, `trade_modify`, and `trade_close`, and are kept for
-[24 hours](ENV_VARS.md).
+`original_outcome`, instead of a second order. HTTP 409 means that the first
+request is still running, so ask again in a moment. The same key with other
+`arguments` is refused. The argument `idempotency_key` does the same and counts
+if you send both. Keys work for `trade_place`, `trade_modify`, and
+`trade_close`, and are kept for [24 hours](ENV_VARS.md).
 
 A successful invoke returns HTTP 200 with `{success: true, tool, surface, result}`.
 Every other failed invoke returns HTTP 4xx/5xx with the canonical error envelope at
