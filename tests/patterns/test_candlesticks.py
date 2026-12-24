@@ -10,6 +10,7 @@ from mtdata.patterns.candlestick import (
     CURATED,
     PATTERN_BARS,
     WARMUP_BARS,
+    _listed,
     detect_candlestick_patterns,
     select_patterns,
 )
@@ -68,6 +69,11 @@ def test_a_harami_is_no_inside_bar_as_well():
     assert ("INSIDE", "neutral", WARMUP_BARS, WARMUP_BARS + 1) in found(frame, "inside")
     names = [name for name, _, _, end in found(frame) if end == WARMUP_BARS + 1]
     assert "HARAMI" in names and "INSIDE" not in names
+
+
+def test_a_pattern_stays_if_its_more_exact_form_points_the_other_way():
+    assert _listed({"hikkake": 100, "hikkakemod": 100}) == ["hikkakemod"]
+    assert _listed({"hikkake": 100, "hikkakemod": -100}) == ["hikkake", "hikkakemod"]
 
 
 def test_a_candle_without_a_direction_is_listed_once_and_only_if_nothing_else_is_there():

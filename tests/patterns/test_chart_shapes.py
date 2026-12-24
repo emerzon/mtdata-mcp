@@ -119,6 +119,20 @@ def test_a_close_back_between_the_lines_ends_a_break():
 # ── Single lines ─────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(
+    "step, name, direction, opposite, against",
+    [
+        (0.2, "Horizontal Support Line", "neutral", "Horizontal Resistance Line", "neutral"),
+        (0.6, "Ascending Support Line", "bullish", "Descending Resistance Line", "bearish"),
+    ],
+)
+def test_a_line_that_rises_by_an_average_bar_or_less_is_horizontal(step, name, direction, opposite, against):
+    lows = turns(0, 96.0, 90.0, 97.0, 90 + step, 101.0, 90 + 2 * step, 98.0, 90 + 3 * step, 104.0, 90 + 4 * step, 99.0)
+
+    assert (name, direction) in [(pattern.name, pattern.direction) for pattern in patterns_in(lows)]
+    assert (opposite, against) in [(pattern.name, pattern.direction) for pattern in patterns_in(mirrored(lows))]
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_a_level_with_six_touches_is_found(seed):
     """R squared cannot tell a flat line from noise, so two of three such levels were once left out."""
@@ -313,6 +327,22 @@ def test_a_bowl_has_a_target_one_depth_above_its_rim(points, name, opposite, sto
     assert (pattern.trigger_price, pattern.target_price) == (pytest.approx(112.0), pytest.approx(124.0, abs=0.1))
     assert pattern.invalidation_price == pytest.approx(stop, abs=0.2)
     assert (upside_down.name, upside_down.direction) == (opposite, "bearish")
+
+
+def test_a_cup_begins_at_the_first_of_two_left_rims():
+    two_rims = [(0, 104.0), (10, 112.0), (14, 110.5), (18, 112.0), (40, 101.0), (70, 100.0), (100, 101.0), (122, 112.0),
+                (128, 109.0), (134, 110.5)]
+    cup, = [pattern for pattern in patterns_in(two_rims) if pattern.name == "Cup and Handle"]
+
+    assert (cup.start_index, cup.end_index) == (10, 122)
+
+
+def test_a_right_rim_far_above_the_left_one_makes_no_cup():
+    """Only a wick can reach that far: a close half an average bar beyond the left rim completes the cup."""
+    frame = bars_through([*CUP, (126, 109.0), (132, 110.5)])
+    frame.loc[119, "high"] += 3.0
+
+    assert detect_classic_patterns(frame) == []
 
 
 @pytest.mark.parametrize(
