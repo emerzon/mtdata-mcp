@@ -61,6 +61,13 @@ def test_a_token_replaces_the_check_of_the_address(broker, client, configure):
     assert _account(client, host="trading-pc:8000", authorization="Bearer secret").status_code == 200
 
 
+def test_a_wrong_token_with_an_umlaut_is_just_wrong(broker, client, configure):
+    """It gave an internal error, with a traceback in the log for each attempt."""
+    configure(auth_token="secret")
+    for headers in ({"authorization": b"Bearer g\xfcltig"}, {"x-api-key": "gültig".encode()}):
+        assert _account(client, **headers).status_code == 401
+
+
 @pytest.mark.parametrize("path", ["/forecast/price", "/tools/forecast_generate/invoke"])
 def test_a_training_in_the_background_needs_the_token(client, configure, monkeypatch, path):
     """forecast_train was refused without a token, but both forecast routes started the same training."""

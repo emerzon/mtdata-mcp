@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import logging
 from functools import lru_cache
 from typing import Annotated, Any, Dict, Literal, Optional, Sequence
@@ -13,7 +12,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from mtdata.shared.error_envelope import build_error_payload
 
-from ..bootstrap.runtime import is_loopback_host, load_web_api_runtime_settings
+from ..bootstrap.runtime import (
+    is_loopback_host,
+    load_web_api_runtime_settings,
+    token_matches,
+)
 from ..bootstrap.settings import load_environment, mt5_config
 from ..forecast.forecast_registry import get_forecast_methods_data as _get_methods_impl
 from ..forecast.requests import (
@@ -229,7 +232,7 @@ async def _require_api_access(
         supplied_token = x_api_key.strip()
 
     if configured_token:
-        if supplied_token and hmac.compare_digest(supplied_token, configured_token):
+        if supplied_token and token_matches(supplied_token, configured_token):
             return
         _raise_auth_error(
             401,
@@ -279,7 +282,7 @@ def _require_bearer_token(
             ),
         )
     supplied_token = _supplied_bearer_token(credentials)
-    if supplied_token and hmac.compare_digest(supplied_token, configured_token):
+    if supplied_token and token_matches(supplied_token, configured_token):
         return
     _raise_auth_error(
         401,

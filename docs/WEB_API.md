@@ -73,9 +73,9 @@ If you want remote access, set `WEBAPI_ALLOW_REMOTE=1`, use a non-loopback `WEBA
 
 Mutation-capable Tools calls must use the Bearer form. If the server has no
 token configured, those calls fail with HTTP 503 and
-`error_code=web_api_mutation_auth_not_configured`. Set a long random value in
-`.env`, restart `mtdata-webapi`, then enter the same value in the Web UI
-**Auth** control or send it in the request:
+`error_code=web_api_mutation_auth_not_configured`. Set a long random value
+without accents or umlauts in `.env`, restart `mtdata-webapi`, then enter the
+same value in the Web UI **Auth** control or send it in the request:
 
 ```ini
 WEBAPI_AUTH_TOKEN=replace-with-a-long-random-secret

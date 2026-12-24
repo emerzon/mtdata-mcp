@@ -41,6 +41,20 @@ def _require_explicit_remote_bind(host: str, *, allow_remote: bool, host_env: st
     )
 
 
+def _token_from_env(name: str) -> Optional[str]:
+    token = str(os.getenv(name) or "").strip()
+    if not token.isascii():
+        raise ValueError(
+            f"{name} may only have ASCII letters, digits and signs. HTTP headers do not carry others reliably."
+        )
+    return token or None
+
+
+def token_matches(supplied: str, expected: str) -> bool:
+    """Compare in constant time. hmac refuses text beyond ASCII, which a wrong token may have."""
+    return hmac.compare_digest(supplied.encode(), expected.encode())
+
+
 def _validate_cors_origins(origins: tuple[str, ...]) -> tuple[str, ...]:
     if any(str(origin).strip() == "*" for origin in origins):
         raise ValueError(
@@ -89,8 +103,7 @@ def load_mcp_runtime_settings(
             host_env="FASTMCP_HOST",
             allow_remote_env="FASTMCP_ALLOW_REMOTE",
         )
-    auth_token_raw = os.getenv("MCP_AUTH_TOKEN")
-    auth_token = str(auth_token_raw or "").strip() or None
+    auth_token = _token_from_env("MCP_AUTH_TOKEN")
     if transport != "stdio" and not is_loopback_host(host) and not auth_token:
         raise ValueError(
             "MCP_AUTH_TOKEN is required for non-loopback FASTMCP_HOST values "
@@ -131,8 +144,7 @@ def load_web_api_runtime_settings() -> WebApiRuntimeSettings:
         host_env="WEBAPI_HOST",
         allow_remote_env="WEBAPI_ALLOW_REMOTE",
     )
-    auth_token_raw = os.getenv("WEBAPI_AUTH_TOKEN")
-    auth_token = str(auth_token_raw or "").strip() or None
+    auth_token = _token_from_env("WEBAPI_AUTH_TOKEN")
     if not is_loopback_host(host) and not auth_token:
         raise ValueError("WEBAPI_AUTH_TOKEN is required for non-loopback WEBAPI_HOST values.")
     cors_origins = _validate_cors_origins(
@@ -190,13 +202,13 @@ def _install_mcp_bearer_auth(mcp: Any, token: str) -> None:
             auth = ""
         if auth.lower().startswith("bearer "):
             provided = auth[7:].strip()
-            if provided and hmac.compare_digest(provided, expected):
+            if provided and token_matches(provided, expected):
                 return True
         try:
             api_key = str(headers.get("x-api-key") or headers.get("X-API-Key") or "")
         except Exception:
             api_key = ""
-        return bool(api_key) and hmac.compare_digest(api_key, expected)
+        return bool(api_key) and token_matches(api_key, expected)
 
     def _wrap_app_factory(original: Any) -> Any:
         def factory(*args: Any, **kwargs: Any) -> Any:
