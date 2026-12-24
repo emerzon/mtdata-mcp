@@ -223,6 +223,8 @@ def assert_all_say_the_same(answer):
     assert [place for place, value in values.items() if not shows(shown[place], value)] == []
     assert [place for place, value in values.items() if is_a_number_as_text(place, value)] == []
     assert [place for place, value in values.items() if is_an_age_with_decimals(place, value)] == []
+    # The hours of an exchange are in its own time, which in London is the same as UTC in winter.
+    assert [place for place, value in values.items() if "+00:00" in str(value) and "markets[" not in place] == []
 
 
 def is_a_number_as_text(place, value):
