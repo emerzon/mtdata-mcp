@@ -832,6 +832,8 @@ class NewsAggregator:
         items: List[NewsItem] = []
         source_details: Dict[str, Dict[str, Any]] = {}
         try:
+            if context is not None and " " in context.symbol and not context.metadata_hints:
+                raise NewsSymbolUnavailableError(f"Symbol '{context.symbol}' was not found. Ask for one symbol per call.")
             for name, provider in selected.items():
                 found, source_details[name] = self._collect(provider, request)
                 items += found

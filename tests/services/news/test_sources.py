@@ -263,6 +263,14 @@ def test_only_one_symbol_is_taken_per_call(feed, symbols, view):
     assert feed.asked == []
 
 
+def test_two_symbols_with_a_space_between_them_are_none_that_the_broker_knows(feed):
+    answer = feed.news("EURUSD GBPUSD")
+    assert (answer["success"], answer["error_code"]) == (False, "news_symbol_unavailable")
+    assert answer["error"].endswith("Ask for one symbol per call.") and feed.asked == []
+    feed.broker["NATURAL GAS"] = SimpleNamespace(path="Energies", description="Natural Gas", currency_profit="USD")
+    assert feed.news("Natural Gas")["success"] is True
+
+
 def test_a_failed_price_table_does_not_cost_the_events(feed, monkeypatch):
     monkeypatch.setattr(service, "get_forex_performance", raises(TimeoutError("forex timeout")))
     feed.calendar = [release("CPI", "2026-12-04T08:30:00")]
