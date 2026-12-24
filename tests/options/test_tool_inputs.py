@@ -25,9 +25,10 @@ def test_the_additions_of_a_broker_are_removed(market, typed, asked):
 
 @pytest.mark.parametrize("tool", SYMBOL_TOOLS)
 @pytest.mark.parametrize("symbol, code, words", [
-    ("VOD.L", "options_unsupported_symbol", "not listed in the US"),
-    ("SHOP.TO", "options_unsupported_symbol", "not listed in the US"),
-    ("BMW.XETRA", "options_unsupported_symbol", "not listed in the US"),
+    ("VOD.L", "options_unsupported_symbol", "does not look like a US listing"),
+    ("SHOP.TO", "options_unsupported_symbol", "does not look like a US listing"),
+    # An ending that mtdata does not know: this one is a listing at Nasdaq, so the answer must not deny it.
+    ("AAPL.XNAS", "options_unsupported_symbol", "does not look like a US listing"),
     ("EURUSD", "options_unsupported_symbol", "has no options here"),
     ("BTCUSD", "options_unsupported_symbol", "has no options here"),
     ("", "invalid_symbol", "must be a ticker"), ("A B", "invalid_symbol", "must be a ticker"),

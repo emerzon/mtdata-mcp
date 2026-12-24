@@ -65,7 +65,7 @@ def _underlier(symbol: Any) -> str:
         listed = re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", name)
     if listed and (listed[2] in NON_US_VENUE_SUFFIXES or re.fullmatch(r"[A-Z]{2,}", listed[2])):
         raise wrong(
-            "symbol", name, f"{name} is not listed in the US, where {listed[1]} can be another company.",
+            "symbol", name, f"{name} does not look like a US listing. In the US, {listed[1]} can be another company.",
             code="options_unsupported_symbol",
             remediation=f"If you mean the US listing, use {listed[1]}.",
             related_tools=["symbols_list", "market_ticker"],
