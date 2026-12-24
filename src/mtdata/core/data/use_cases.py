@@ -1110,8 +1110,8 @@ def _attach_candle_page(
         opened, newest = (format_epoch_utc(at, timespec="minutes") for at in (first, last))
         result.setdefault("warnings", []).insert(
             0,
-            f"These {len(rows)} candles cover only {opened} to {newest}. For {'later' if from_start else 'earlier'} ones, "
-            "pass pagination.next_cursor as cursor, or raise limit.",
+            f"The answer covers only {opened} to {newest}. For {'later' if from_start else 'earlier'} candles, pass "
+            "pagination.next_cursor as cursor, or raise limit.",
         )
 
 

@@ -451,10 +451,9 @@ def data_fetch_candles(
         Denoising configuration to smooth price data
     
     simplify : dict, optional
-        Data reduction options for large datasets. Use a dict such as
-        {"method": "lttb", "points": 100} or {"ratio": 0.25}. Passing
-        true/"on"/"default" enables default simplification; false/"off"
-        disables it.
+        Return fewer rows, for example for a chart. true picks 200 points, with a
+        start and no limit from the whole period. Or use a dict such as
+        {"method": "lttb", "points": 100} or {"ratio": 0.25}.
 
     include_incomplete : bool, optional
         Keep the latest forming candle instead of trimming it. Defaults to false.

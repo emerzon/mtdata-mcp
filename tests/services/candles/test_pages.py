@@ -67,7 +67,7 @@ def test_a_simplified_page_continues_where_its_source_ended(market):
     assert [len(page["data"]) for page in pages[:-1]] == [10] * (len(pages) - 1)
     assert [times(page)[0] for page in pages] == whole[::100]
     assert pages[0]["range_complete"] is False
-    assert "These 10 candles cover only 2026-12-01T00:00Z to" in texts(pages[0])
+    assert "The answer covers only 2026-12-01T00:00Z to" in texts(pages[0])
 
 
 def test_a_short_answer_is_not_simplified(market):
@@ -84,7 +84,7 @@ def test_more_bars_than_can_be_loaded_are_named(market, monkeypatch):
     answer = market.ask(start="2026-08-01", end="2026-12-01", simplify=True)
 
     assert answer["range_complete"] is False
-    assert f"cover only {times(answer)[0]} to {times(answer)[-1]}" in texts(answer)
+    assert f"covers only {times(answer)[0]} to {times(answer)[-1]}" in texts(answer)
     assert answer["pagination"]["next_cursor"]
 
 
@@ -111,8 +111,8 @@ def test_an_answer_says_once_that_it_is_cut(market):
     answer = market.ask(start="2026-12-01", end="2026-12-10", limit=24)
 
     assert texts(answer) == (
-        "These 24 candles cover only 2026-12-01T00:00Z to 2026-12-01T23:00Z. For later ones, pass pagination.next_cursor "
-        "as cursor, or raise limit."
+        "The answer covers only 2026-12-01T00:00Z to 2026-12-01T23:00Z. For later candles, pass pagination.next_cursor as "
+        "cursor, or raise limit."
     )
     assert set(answer) == {
         "success", "symbol", "timeframe", "data", "volume_type", "price_currency", "price_basis", "timestamp_format",
@@ -165,7 +165,7 @@ def test_dates_without_a_limit_return_the_whole_period(market, timeframe, period
 
     assert len(answer["data"]) == candles
     assert "pagination" not in answer
-    assert "cover only" not in texts(answer)
+    assert "covers only" not in texts(answer)
 
 
 @pytest.mark.parametrize("period", [{"start": "2026-11-01", "end": "2026-11-30"}, {"start": "2026-11-01"}])
@@ -184,7 +184,7 @@ def test_the_text_says_first_that_candles_are_missing(market):
     market = market()
     market.load("EURUSD", "H1", 60)
     text = data_fetch_candles(symbol="EURUSD", start="2026-11-01", end="2026-11-30")
-    assert "These 300 candles cover only" in text[:text.index("\ndata[300]")]
+    assert "The answer covers only 2026-11-01T22:00Z to" in text[:text.index("\ndata[300]")]
 
 
 def test_an_empty_period_names_the_limit_that_was_used(market):
