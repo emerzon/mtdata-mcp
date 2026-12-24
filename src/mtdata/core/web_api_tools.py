@@ -98,16 +98,14 @@ DEDICATED_UI_TOOLS: dict[str, str] = {
     "trade_get_pending": "chart-workspace/exposure-overlay",
 }
 
+_TUNING_IS_LONG = (
+    "This search can run longer than an HTTP request and cannot be cancelled. Use forecast_optimize_hints with one "
+    "timeframe, which looks for the same settings and stops in time, or run this tool through CLI or MCP."
+)
 # Product rationale for tools that stay out of the synchronous generic invoke path.
 INTENTIONAL_OMIT_TOOLS: dict[str, str] = {
-    "forecast_tune_genetic": (
-        "Long-running optimization has no HTTP progress or cancellation contract. "
-        "Run it through CLI or MCP instead."
-    ),
-    "forecast_tune_optuna": (
-        "Long-running optimization has no HTTP progress or cancellation contract. "
-        "Run it through CLI or MCP instead."
-    ),
+    "forecast_tune_genetic": _TUNING_IS_LONG,
+    "forecast_tune_optuna": _TUNING_IS_LONG,
     "wait_event": (
         "Blocking waits have no HTTP progress or cancellation contract. "
         "Run wait_event through CLI or MCP instead."
@@ -534,10 +532,12 @@ def _respelled(value: Any, annotation: Any) -> Any:
 
 
 def _limit_duration(name: str, args: Dict[str, Any]) -> None:
-    """Keep a call from occupying one of the 40 worker threads of the server for hours."""
+    """Keep a call from occupying one of the 40 worker threads of the server for long."""
+    request = args.get("request")
     if name == "forecast_task_wait":
-        request = args["request"]
         args["request"] = request.model_copy(update={"timeout_seconds": min(request.timeout_seconds, 60.0)})
+    elif name == "forecast_optimize_hints" and request.max_search_time_seconds is None:
+        args["request"] = request.model_copy(update={"max_search_time_seconds": 45.0})
 
 
 def _run_tool(name: str, call: Callable[[], Any]) -> Dict[str, Any]:

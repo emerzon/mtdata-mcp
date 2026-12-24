@@ -459,9 +459,14 @@ misspelt name or choice, or a number outside its limits, is a 422 whose text
 says what is allowed.
 
 `forecast_tune_genetic`, `forecast_tune_optuna`, and `wait_event` are cataloged
-as `intentional_omit`: they can run longer than an HTTP request and the generic
-runner has no progress or cancellation contract. Run those tools through CLI or
-MCP instead.
+as `intentional_omit`: they can run longer than an HTTP request, and nobody can
+cancel them there. Run those tools through CLI or MCP instead.
+
+To look for better forecast settings over HTTP, use `forecast_optimize_hints`
+with one timeframe, for example `"timeframes": ["H1"]`. That is the search of
+`forecast_tune_optuna`. It stops after 45 seconds unless you set
+`max_search_time_seconds`, and `warnings` say how far it got. Then it checks the
+best settings, so allow for more time in all.
 
 Bearer authentication is required for every invocation whose tool can mutate
 trading or stored state, even when that request is a dry-run preview.

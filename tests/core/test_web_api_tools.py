@@ -369,9 +369,7 @@ class TestListAndInvoke:
             error_code="tool_not_available",
             operation=tool_name,
         )
-        assert exc.value.detail["details"]["rationale"].startswith(
-            "Long-running optimization"
-        )
+        assert "forecast_optimize_hints with one timeframe" in exc.value.detail["details"]["rationale"]
 
     def test_wait_event_is_omitted_from_sync_invoke(self):
         with pytest.raises(HTTPException) as exc:

@@ -6,9 +6,10 @@ import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.bootstrap.tools import bootstrap_tools
-from mtdata.core import web_api
+from mtdata.core import web_api, web_api_tools
 from mtdata.core._mcp_tools import get_tool_functions
 from mtdata.core.schema_attach import get_public_tool_schema
+from mtdata.forecast.requests import ForecastOptimizeHintsRequest
 from mtdata.shared.constants import MAX_HISTORY_BARS
 
 
@@ -63,6 +64,18 @@ def test_settings_of_a_filter_are_not_dropped(broker, client):
     assert beside == regime(method="ema", params={"alpha": 0.01}).json()["result"]["current_regime"]
     refused = regime(method="ema", lenght=3)
     assert refused.status_code == 400 and "lenght" in refused.json()["error"]
+
+
+@pytest.mark.parametrize(("given", "seconds"), [({}, 45), ({"max_search_time_seconds": 200}, 200)])
+def test_a_search_for_settings_ends_in_time_unless_the_caller_sets_a_limit(client, monkeypatch, given, seconds):
+    """With its defaults, the search still ran after a minute and a half, longer than most clients wait."""
+    def forecast_optimize_hints(request: ForecastOptimizeHintsRequest):
+        return {"success": True, "seconds": request.max_search_time_seconds, "timeframes": request.timeframes}
+
+    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"forecast_optimize_hints": forecast_optimize_hints})
+    response = _call(client, "forecast_optimize_hints", symbol="BTCUSD", timeframes=["H1"], **given)
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == {"success": True, "seconds": seconds, "timeframes": ["H1"]}
 
 
 @pytest.mark.parametrize(("path", "body"), [

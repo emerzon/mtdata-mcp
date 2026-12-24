@@ -70,8 +70,8 @@ Source of the path strings: `DEDICATED_UI_TOOLS` in
 
 | Tool | Rationale |
 |---|---|
-| `forecast_tune_genetic` | Long-running optimization has no HTTP progress or cancellation contract. Run it through CLI or MCP instead. |
-| `forecast_tune_optuna` | Long-running optimization has no HTTP progress or cancellation contract. Run it through CLI or MCP instead. |
+| `forecast_tune_genetic` | Can run longer than an HTTP request and cannot be cancelled. Use `forecast_optimize_hints` with one timeframe, or CLI or MCP. |
+| `forecast_tune_optuna` | Can run longer than an HTTP request and cannot be cancelled. Use `forecast_optimize_hints` with one timeframe, or CLI or MCP. |
 | `wait_event` | Blocking waits have no HTTP progress or cancellation contract. Run `wait_event` through CLI or MCP instead. |
 
 Source of the rationales: `INTENTIONAL_OMIT_TOOLS` in
