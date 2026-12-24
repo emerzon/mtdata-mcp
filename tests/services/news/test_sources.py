@@ -12,6 +12,7 @@ RATE_LIMIT = {
     "success": False, "error": "Finviz wants a pause of 60 seconds before the next request.", "error_code": "finviz_rate_limited",
     "retryable": True, "retry_after_seconds": 60,
 }  # fmt: skip
+CHANGED_PAGE = {"success": False, "error": "The page has changed.", "error_code": "finviz_parse_error", "retryable": False}
 
 
 def raises(error):
@@ -129,9 +130,9 @@ def test_a_page_that_did_not_come_does_not_make_the_symbol_unknown(feed, monkeyp
     if symbol == "XYZ.OQ":
         feed.broker[symbol] = feed.broker["AAPL.NAS"]
     answer = feed.news(symbol)
-    assert answer["provider_failures"]["finviz"] == {
-        "error": "timeout", "error_code": "provider_request_failed", "retryable": True, "endpoints": ["related_news"],
-    }  # fmt: skip
+    assert (answer["success"], answer["partial"]) == (True, True)
+    failure = answer["provider_failures"]["finviz"]
+    assert (failure["error"], failure["endpoints"][0]) == ("timeout", "related_news")
 
 
 def test_the_answer_says_which_part_is_missing(feed):
@@ -159,6 +160,33 @@ def test_a_failed_price_table_does_not_cost_the_events(feed, monkeypatch):
     answer = feed.news("EURUSD", detail="full")
     assert titles(answer, "upcoming_events") == ["CPI (USD)"]
     assert answer["provider_failures"]["finviz"]["market_context"]["retryable"] is True
+
+
+def test_the_price_table_is_only_loaded_for_full_detail(feed):
+    feed.tables["forex"] = [{"Ticker": "EURUSD", "Price": 1.1, "Perf Day": 0.001}]
+    feed.news("EURUSD")
+    assert "forex" not in [what[0] for what in feed.asked]
+    assert titles(feed.news("EURUSD", detail="full"), "market_context") == ["EURUSD market snapshot"]
+
+
+@pytest.mark.parametrize("error", [RATE_LIMIT, TimeoutError("timed out")])
+def test_a_provider_that_does_not_answer_is_not_asked_again_in_a_request(feed, monkeypatch, error):
+    feed.mt5 = [mt5_headline("Apple rises")]
+    monkeypatch.setattr(service, "get_general_news", raises(error) if isinstance(error, Exception) else lambda **_: error)
+    answer = feed.news("AAPL.NAS")
+    assert feed.asked == []
+    assert titles(answer, "related_news") == ["Apple rises"]
+    failure = answer["provider_failures"]["finviz"]
+    assert failure["endpoints"] == ["general_news", "related_news", "upcoming_events"]
+    assert (failure["error"], failure["failure_count"]) == (str(error) if isinstance(error, Exception) else error["error"], 3)
+
+
+def test_a_page_that_has_changed_costs_only_that_page(feed):
+    feed.companies["AAPL"] = CHANGED_PAGE
+    feed.calendar = [release("CPI", "2026-12-04T08:30:00")]
+    answer = feed.news("AAPL.NAS")
+    assert answer["provider_failures"]["finviz"]["endpoints"] == ["related_news"]
+    assert titles(answer, "upcoming_events") == ["CPI (USD)"]
 
 
 @pytest.mark.parametrize(
@@ -198,7 +226,7 @@ def test_requests_that_run_at_once_do_not_share_their_failures(feed, monkeypatch
         first = threading.current_thread().name == "first"
         if not first:
             assert first_waits.wait(5)
-        return dict(RATE_LIMIT) if first == first_fails else {"success": True, "items": [headline("Euro steady")]}
+        return dict(CHANGED_PAGE) if first == first_fails else {"success": True, "items": [headline("Euro steady")]}
 
     def calendar(**_):
         if threading.current_thread().name == "first":
@@ -219,5 +247,5 @@ def test_requests_that_run_at_once_do_not_share_their_failures(feed, monkeypatch
     for thread in threads:
         thread.join(10)
     failed, healthy = ("first", "second") if first_fails else ("second", "first")
-    assert answers[failed]["warnings"] == ["finviz failed general_news. Retry after 60 seconds."]
+    assert answers[failed]["warnings"] == ["finviz failed general_news."]
     assert "warnings" not in answers[healthy] and titles(answers[healthy], "related_news") == ["Euro steady"]

@@ -1234,6 +1234,7 @@ def news(
             start=start_dt,
             end=end_dt,
             candidate_filter=in_window if recency_requested else None,
+            with_prices=detail_mode == "full",
         )
         if isinstance(raw, dict) and raw.get("success") is False:
             return raw

@@ -24,6 +24,7 @@ from typing import (
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
+import requests
 from cachetools import TTLCache, cached
 from holidays import country_holidays
 
@@ -215,6 +216,7 @@ class NewsRequest:
     context: Optional[InstrumentContext] = None
     start: Optional[datetime] = None
     end: Optional[datetime] = None
+    with_prices: bool = False
     headlines_since: Dict[str, datetime] = field(default_factory=dict)
     notes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
@@ -569,6 +571,15 @@ def _failure(provider: str, endpoint: str, exc: Exception) -> Dict[str, Any]:
     return detail | {key: answer[key] for key in ("retry_after_seconds", "remediation") if answer.get(key)}
 
 
+def _does_not_answer(exc: Exception) -> bool:
+    """Tell whether a provider cannot be reached or wants a pause, so that its other pages would only take time."""
+    if isinstance(exc, ProviderError):
+        return exc.answer.get("error_code") in {
+            "finviz_rate_limited", "finviz_timeout", "finviz_connection_error", "finviz_provider_blocked",
+        }  # fmt: skip
+    return isinstance(exc, (TimeoutError, ConnectionError, requests.Timeout, requests.ConnectionError))
+
+
 class YCNBCNewsSource:
     """Optional CNBC scraping source for general and quote-page news."""
 
@@ -675,9 +686,9 @@ class FinvizNewsSource:
         yield "general_news", lambda: self._market_news(request)
         if context is not None and context.tickers:
             yield "related_news", lambda: self._company_news(context, request)
-        if context is not None and context.finviz_row:
-            yield "market_context", lambda: self._market_row(context, request.now)
         yield "upcoming_events", lambda: self._releases(request)
+        if request.with_prices and context is not None and context.finviz_row:
+            yield "market_context", lambda: self._market_row(context, request.now)
 
     def _item(self, row: Dict[str, Any], **fields: Any) -> NewsItem:
         return NewsItem(
@@ -848,19 +859,23 @@ class NewsAggregator:
 
     @staticmethod
     def _collect(source: NewsSource, request: NewsRequest) -> tuple[List[NewsItem], Dict[str, Any]]:
-        """Load all parts of a source, and report which of them came."""
+        """Load the parts of a source, and report which of them came. If the source does not answer, stop asking."""
         items: List[NewsItem] = []
         succeeded: List[str] = []
         errors: Dict[str, Dict[str, Any]] = {}
+        no_answer: Optional[Exception] = None
         for endpoint, load in source.steps(request):
             try:
+                if no_answer is not None:
+                    raise no_answer
                 items += load()
                 succeeded.append(endpoint)
             except NewsSymbolUnavailableError:
                 raise
             except Exception as exc:
-                logger.warning("News source %s failed at %s", source.name, endpoint, exc_info=not isinstance(exc, ProviderError))
+                logger.warning("News source %s failed at %s: %s", source.name, endpoint, exc)
                 errors[endpoint] = _failure(source.name, endpoint, exc)
+                no_answer = exc if _does_not_answer(exc) else None
         report: Dict[str, Any] = {"success": bool(succeeded), "candidates": len(items), "endpoints_succeeded": succeeded}
         report |= request.notes.get(source.name, {})
         return items, report | ({"endpoint_errors": errors} if errors else {})
@@ -874,6 +889,7 @@ class NewsAggregator:
         start: Optional[datetime] = None,
         end: Optional[datetime] = None,
         candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
+        with_prices: bool = False,
     ) -> Dict[str, Any]:
         symbol_norm = _normalize_symbol(symbol)
         pin = str(source or "auto").strip().lower()
@@ -886,7 +902,7 @@ class NewsAggregator:
         skipped = {name: reason for name, reason in reasons.items() if reason is not None}
         context = _classify_instrument(symbol_norm) if symbol_norm else None
         now = now or datetime.now(timezone.utc).replace(microsecond=0)
-        request = NewsRequest(now=now, context=context, start=start, end=end)
+        request = NewsRequest(now=now, context=context, start=start, end=end, with_prices=with_prices)
 
         items: List[NewsItem] = []
         source_details: Dict[str, Dict[str, Any]] = {}
@@ -1057,11 +1073,19 @@ def fetch_unified_news(
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
     candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
+    with_prices: bool = False,
 ) -> Dict[str, Any]:
     """Fetch general news and, when requested, instrument-related news.
 
     With ``start`` and ``end`` the providers are asked for that time. ``candidate_filter`` then decides about each row.
+    ``with_prices`` also loads the instrument's row of a Finviz performance page as market_context.
     """
     return get_news_aggregator().fetch_news(
-        symbol, source, now=now, start=start, end=end, candidate_filter=candidate_filter
+        symbol,
+        source,
+        now=now,
+        start=start,
+        end=end,
+        candidate_filter=candidate_filter,
+        with_prices=with_prices,
     )
