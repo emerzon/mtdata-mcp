@@ -17,7 +17,8 @@ dependencies = [
     "mcp>=1.29.0,<2",
     "typing-extensions>=4.16.0",
     "python-dotenv>=1.2.3",
-    "dateparser>=1.4.2",
+    # Before 1.5, it does not know quarters such as "Q3 2026", and keeps the settings of every text that it reads.
+    "dateparser>=1.5.1",
     "tzlocal>=5.4.4",
     # StatsForecast, sktime, and MLForecast still require pandas<3.
     "pandas>=2.3.3,<3",

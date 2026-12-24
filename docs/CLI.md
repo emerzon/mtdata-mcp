@@ -352,10 +352,10 @@ mtdata-cli data_fetch_candles EURUSD --start 2025-12-01 --end 2025-12-31
 mtdata-cli data_fetch_candles EURUSD --start "2 days ago"
 ```
 
-**Whole periods.** A text that names a day, week, month, or year stands for all
-of it. `2026-12-04`, `Dec 4`, `12/04/2026`, `04.12.2026`, `2026.12.04`,
-`friday`, `yesterday`, `last week`, `November 2026`, `this month`, and `2026`
-all work. `--start` is the first moment of the period and `--end` the last one,
+**Whole periods.** A text that names a day, week, month, quarter, or year stands
+for all of it. `2026-12-04`, `Dec 4`, `12/04/2026`, `04.12.2026`, `2026.12.04`,
+`friday`, `yesterday`, `last week`, `November 2026`, `this month`, `Q3 2026`, and
+`2026` all work. `--start` is the first moment of the period and `--end` the last one,
 so `--start "Dec 3" --end "Dec 4"` contains both days. Weeks run from Monday to
 Sunday. Slashes put the month first and dots the day.
 

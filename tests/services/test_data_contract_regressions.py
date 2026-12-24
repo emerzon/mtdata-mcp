@@ -41,9 +41,11 @@ def test_invalid_tick_offset_does_not_restart_or_shift_a_page(offset, monkeypatc
         ("this month", datetime(2026, 8, 1), datetime(2026, 8, 31, 23, 59, 59, 999999), "month"),
         ("last month", datetime(2026, 7, 1), datetime(2026, 7, 31, 23, 59, 59, 999999), "month"),
         ("this year", datetime(2026, 1, 1), datetime(2026, 12, 31, 23, 59, 59, 999999), "year"),
+        ("Q1 2026", datetime(2026, 1, 1), datetime(2026, 3, 31, 23, 59, 59, 999999), "quarter"),
+        ("2025-Q4", datetime(2025, 10, 1), datetime(2025, 12, 31, 23, 59, 59, 999999), "quarter"),
     ],
 )
-def test_calendar_month_and_year_phrases_expand_to_periods(
+def test_calendar_month_quarter_and_year_phrases_expand_to_periods(
     value: str,
     expected_start: datetime,
     expected_end: datetime,

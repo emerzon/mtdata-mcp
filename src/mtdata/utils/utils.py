@@ -271,9 +271,22 @@ def _ask_dateparser(text: str, now: datetime, **settings: Any) -> DateData:
             return DateData()  # It would take 2026-13-01 for 13 January.
     if re.match(r"\d{1,2}\.\d{1,2}\.\d", text):
         settings["DATE_ORDER"] = "DMY"  # Whoever writes dots puts the day first.
-    return DateDataParser(
-        settings={"PREFER_DAY_OF_MONTH": "first", "RELATIVE_BASE": now} | settings
-    ).get_date_data(text)
+    settings = {"PREFER_DAY_OF_MONTH": "first", "RELATIVE_BASE": now} | settings
+    found = DateDataParser(settings=settings).get_date_data(text)
+    if found.period in ("month", "year", "time"):
+        # Since 1.5, dateparser also moves a distance such as "3 months ago" to the preferred day of the month.
+        distance = DateDataParser(
+            locales=[found.locale],
+            settings=settings | {"PREFER_DAY_OF_MONTH": "current", "PARSERS": ["relative-time"]},
+        ).get_date_data(text)
+        if distance.date_obj is not None:
+            return distance
+    if found.period == "quarter":
+        # Of the three months, dateparser takes the one that stands where the present month stands in its own quarter.
+        first, last = _days_of_period(found.date_obj.date(), "quarter")
+        day = last if settings["PREFER_DAY_OF_MONTH"] == "last" else first
+        found.date_obj = datetime.combine(day, time.min, found.date_obj.tzinfo)
+    return found
 
 
 def _resolve_iana_timezone_datetime(
@@ -375,12 +388,15 @@ _NAMED_PERIODS = {"yesterday": ("day", -1), "today": ("day", 0), "tomorrow": ("d
 
 
 def _days_of_period(day: date, kind: str) -> tuple[date, date]:
-    """Return the first and the last day of the week, month or year that holds a day."""
+    """Return the first and the last day of the week, month, quarter or year that holds a day."""
     if kind == "week":
         monday = day - timedelta(days=day.weekday())
         return monday, monday + timedelta(days=6)
     if kind == "month":
         return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+    if kind == "quarter":
+        last_month = day.month + -day.month % 3
+        return day.replace(month=last_month - 2, day=1), day.replace(month=last_month, day=monthrange(day.year, last_month)[1])
     if kind == "year":
         return day.replace(month=1, day=1), day.replace(month=12, day=31)
     return day, day
@@ -403,7 +419,7 @@ def _named_period(name: str, today: date) -> Optional[tuple[date, date, str]]:
 
 
 def _read_moment(text: str, now: datetime) -> tuple[Optional[datetime], Optional[str]]:
-    """Read a text as a moment. If it only names a day, month or year, return which of them as well."""
+    """Read a text as a moment. If it only names a day, month, quarter or year, return which of them as well."""
     zoned = _parse_iana_timezone_datetime(text, now)
     if zoned is not None:
         return zoned, None
@@ -424,7 +440,7 @@ def _read_moment(text: str, now: datetime) -> tuple[Optional[datetime], Optional
         return None, None
     moment = found.date_obj.replace(tzinfo=None)
     # A distance such as "2 days ago" counts as a day, too, but keeps the time of day.
-    is_whole = found.period in ("day", "month", "year") and moment.time() == time.min
+    is_whole = found.period in ("day", "month", "quarter", "year") and moment.time() == time.min
     return moment, found.period if is_whole else None
 
 
@@ -452,7 +468,7 @@ def _calendar_period_bounds(
     now: Optional[datetime] = None,
     calendar_timezone: Any = timezone.utc,
 ) -> Optional[tuple[datetime, datetime, str]]:
-    """Return the inclusive bounds of a day, week, month or year that a text names, and which of them it is."""
+    """Return the inclusive bounds of a day, week, month, quarter or year that a text names, and which of them it is."""
     found = _read_date(value, (now or present()).astimezone(calendar_timezone or timezone.utc).replace(tzinfo=None))
     return None if found is None or found[2] is None else found
 
@@ -470,7 +486,7 @@ def _parse_end_datetime(value: Any, *, now: Optional[datetime] = None) -> Option
 
 
 def names_a_period(value: Any) -> bool:
-    """Tell whether a text names a whole day, week, month or year, not a moment."""
+    """Tell whether a text names a whole day, week, month, quarter or year, not a moment."""
     return _calendar_period_bounds(value) is not None
 
 
