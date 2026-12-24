@@ -253,9 +253,6 @@ def template_basic(  # noqa: C901
                 'calculation_basis': piv.get('calculation_basis'),
                 'timezone': piv.get('timezone'),
             }
-            for key in ('historical_cutoff', 'analysis_as_of'):
-                if piv.get(key) is not None:
-                    pivot_section[key] = piv[key]
             if source_bar_time is not None:
                 pivot_section['source_bar_time'] = source_bar_time
                 pivot_section['source_bar_timezone'] = 'UTC'

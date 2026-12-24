@@ -12,6 +12,7 @@ from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..bootstrap.settings import mt5_config
 from ..forecast.common import fetch_history as _fetch_history
+from ..services.data_service import NoHistory
 from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import (
     _PIVOT_METHODS,
@@ -25,30 +26,22 @@ from ..shared.validators import (
     unsupported_timeframe_seconds_error,
 )
 from ..utils.coercion import exact_integer, finite_real, round_finite
-from ..utils.freshness import (
-    COMPLETED_BAR_FRESHNESS_KEYS,
-    completed_bar_freshness_fields,
-)
 from ..utils.level_confluence import build_level_confluence_payload
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
-    _mt5_copy_rates_from,
     ensure_mt5_connection_or_raise,
-    mt5,
     resolve_public_symbol,
+    symbol_candle_price_basis,
     symbol_price_digits_optional,
     symbol_price_point,
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
-from ..utils.pivot_points import (
-    compute_pivot_method_levels,
-    compute_pivot_methods,
-    latest_completed_pivot_bar,
-)
+from ..utils.pivot_points import compute_pivot_methods
 from ..utils.quote import (
     compute_spread_metrics,
     enforce_quote_execution_readiness,
+    positive_quote_value,
     resolve_quote_tick,
     tick_value,
 )
@@ -77,11 +70,7 @@ from ..utils.time import (
 from ..utils.time import (
     timezone_label as _timezone_object_label,
 )
-from ..utils.utils import (
-    _parse_end_datetime,
-    _positive_float_attr,
-    validate_historical_range,
-)
+from ..utils.utils import _positive_float_attr, validate_historical_range
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 from .volume_profile import (
@@ -113,55 +102,6 @@ def _normalize_warning_list(warnings: Any) -> List[Dict[str, Any]]:
     if not isinstance(warnings, list):
         return []
     return [_as_warning_object(item) for item in warnings]
-
-
-def _has_field(row: Any, name: str) -> bool:
-    try:
-        if isinstance(row, dict):
-            return name in row
-        dtype = getattr(row, "dtype", None)
-        names = getattr(dtype, "names", None) if dtype is not None else None
-        return bool(names and name in names)
-    except Exception:
-        return False
-
-
-def _attach_pivot_trust_metadata(
-    payload: Dict[str, Any],
-    *,
-    symbol: str,
-    timeframe: Any,
-    last_bar_epoch: Any,
-    now_epoch: Any,
-) -> None:
-    freshness = completed_bar_freshness_fields(
-        symbol,
-        timeframe,
-        last_bar_epoch,
-        now_epoch=now_epoch,
-        item="bar",
-    )
-    for key in COMPLETED_BAR_FRESHNESS_KEYS:
-        if key in freshness:
-            payload[key] = freshness[key]
-    payload["price_basis"] = "bid"
-    warnings = _normalize_warning_list(payload.get("warnings"))
-    stale_warning = freshness.get("stale_warning")
-    if stale_warning:
-        stale_item = _as_warning_object(stale_warning, default_code="stale_bar")
-        if stale_item not in warnings and stale_item["message"] not in {
-            item.get("message") for item in warnings
-        }:
-            warnings.append(stale_item)
-    note = freshness.get("note")
-    if note:
-        note_item = _as_warning_object(note, default_code="freshness_note")
-        if note_item not in warnings and note_item["message"] not in {
-            item.get("message") for item in warnings
-        }:
-            warnings.append(note_item)
-    if warnings:
-        payload["warnings"] = warnings
 
 
 _LEVEL_PRICE_FIELD_NAMES = frozenset(
@@ -366,11 +306,92 @@ def _resolve_reference_quote(
     return resolved_tick, reference, context
 
 
-def _pivot_cutoff(value: Optional[str]) -> Optional[datetime]:
-    from ..services.data_service.query import bar_completion_cutoff
+_UNUSABLE_QUOTE = {
+    "future_timestamp": "its time lies in the future",
+    "market_closed": "the market is closed",
+    "stale_age": "it is too old",
+    "quote_age_exceeds_live_threshold": "it is a few seconds too old",
+}
 
-    parsed = _parse_end_datetime(value) if value else None
-    return bar_completion_cutoff(value, parsed).replace(tzinfo=None) if parsed else None
+
+def _live_price(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
+    """Read the live price on the side that the bars show, or say why it cannot be used.
+
+    MetaTrader draws bars from bid prices, or from trades for some symbols, so levels
+    found in these bars are prices of the same kind.
+    """
+    now_epoch = datetime.now(timezone.utc).timestamp()
+    tick, source = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch)
+    epoch = quote_tick_epoch(tick)
+    bid, ask = tick_value(tick, "bid"), tick_value(tick, "ask")
+    context = {
+        **build_tick_freshness_context(symbol, tick_epoch=epoch, now_epoch=now_epoch, item="reference quote"),
+        **source,
+    }
+    enforce_quote_execution_readiness(
+        context, bid=bid, ask=ask, quote_source_conflict=source.get("quote_source_conflict"),
+        point=symbol_price_point(info),
+    )
+    side = "last" if symbol_candle_price_basis(info) == "last_trade" else "bid"
+    price = positive_quote_value(tick_value(tick, side))
+    if price is None or context.get("usable_for_live_trading") is not True:
+        reason = _UNUSABLE_QUOTE.get(str(context.get("freshness_reason"))) or context.get("warning")
+        return {"rejected": str(reason).rstrip(".") if epoch is not None and reason else "there is none"}
+    return {
+        "price": price,
+        "source": f"live_tick_{side}",
+        "as_of": format_observation_utc(epoch),
+        "spread": compute_spread_metrics(bid, ask)["spread"],
+    }
+
+
+def _reference_price(
+    live: Dict[str, Any], close: float, closed_epoch: float,
+) -> tuple[float, Dict[str, Any], List[Dict[str, Any]]]:
+    """Choose the price that distances start from: the live one, or else the last close."""
+    if live.get("price") is not None:
+        return live["price"], {
+            "current_price": live["price"],
+            "current_price_source": live["source"],
+            "current_price_as_of": live["as_of"],
+            "spread": live["spread"],
+        }, []
+    warnings = [{
+        "code": "reference_price_fallback_last_close",
+        "message": f"Distances start from the last bar's close, because the live quote was not used: {live['rejected']}.",
+    }] if "rejected" in live else []
+    return close, {
+        "current_price": close,
+        "current_price_source": "last_completed_bar_close",
+        "current_price_as_of": format_epoch_utc(closed_epoch),
+    }, warnings
+
+
+def _load_pivot_bar(symbol: str, timeframe: str, end: Optional[str]) -> tuple[Any, List[Dict[str, Any]]]:
+    """Return the last complete bar (before ``end``, if given) and what the loader warns about."""
+    frame = _fetch_history(symbol, timeframe, 3, end=end)
+    return frame.iloc[-1], _history_warnings(frame, timeframe)
+
+
+def _history_warnings(frame: Any, timeframe: str) -> List[Dict[str, Any]]:
+    return [
+        {"code": "history_quality", "timeframe": timeframe, "message": text}
+        for text in frame.attrs.get("warnings", [])
+    ]
+
+
+def _level_error(operation: str, exc: Exception) -> Dict[str, Any]:
+    """Say what failed and what to do about it."""
+    if isinstance(exc, NoHistory):
+        code, remediation = "no_data", "Choose a period in which the symbol was traded, or leave out start and end."
+    elif isinstance(exc, MT5ConnectionError):
+        code, remediation = "mt5_connection_error", None
+    elif isinstance(exc, RuntimeError):
+        code = "history_unavailable"
+        remediation = "Fix the cause named in the error. If MetaTrader is still loading bars, try again in a few seconds."
+    else:
+        code, remediation = "tool_error", None
+    return build_error_payload(str(exc), code=code, operation=operation, remediation=remediation)
 
 
 def _resolve_support_resistance_timeframes(timeframe: Optional[str]) -> tuple[str, List[str]]:
@@ -467,10 +488,7 @@ def compute_support_resistance_payload(
             frame = fetch_history_impl(**history_kwargs)
             if frame is None:
                 raise RuntimeError("No history available")
-            history_warnings.extend(
-                {"code": "history_quality", "timeframe": tf, "message": text}
-                for text in frame.attrs.get("warnings", [])
-            )
+            history_warnings.extend(_history_warnings(frame, tf))
             if len(frame) > int(limit):
                 frame = frame.iloc[-int(limit):].copy()
             result = compute_support_resistance_levels(
@@ -531,8 +549,44 @@ def compute_support_resistance_payload(
     return merged
 
 
+def _pivot_table(methods: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """One row per level from the highest resistance to the lowest support, one column per method."""
+    def rank(name: str) -> int:
+        return 0 if name == "PP" else int(name[1:]) * (1 if name[0] == "R" else -1)
+
+    names = {name for method in methods for name in method["levels"]}
+    return [
+        {"level": name, **{method["method"]: method["levels"][name] for method in methods if name in method["levels"]}}
+        for name in sorted(names, key=rank, reverse=True)
+    ]
+
+
+def _price_position(rows: List[Dict[str, Any]], price: float) -> str:
+    """Name the levels around the price. ``rows`` run from the highest level to the lowest."""
+    above = [row["level"] for row in rows if row["price"] > price]
+    below = [row["level"] for row in rows if row["price"] <= price]
+    if not above:
+        return f"above {below[0]}"
+    return f"between {below[0]} and {above[-1]}" if below else f"below {above[-1]}"
+
+
+def _merged_levels_warning(levels: Dict[str, float], bar_range: float, price_step: Optional[float]) -> List[Dict[str, Any]]:
+    """Say so if the source bar was so quiet that levels fall on the same price."""
+    distinct = len(set(levels.values()))
+    if distinct >= min(3, len(levels)) and (price_step is None or bar_range >= 2 * price_step):
+        return []
+    return [{
+        "code": "levels_degenerate",
+        "message": (
+            f"The source bar has a range of only {bar_range:.6g}"
+            + (f" with price steps of {price_step:.6g}" if price_step else "")
+            + ", so several levels can be the same price."
+        ),
+    }]
+
+
 @mcp.tool()
-def pivot_compute_points(  # noqa: C901
+def pivot_compute_points(
     symbol: str,
     timeframe: TimeframeLiteral = "D1",
     method: Optional[PivotMethodLiteral] = None,
@@ -544,14 +598,14 @@ def pivot_compute_points(  # noqa: C901
     Parameters: symbol, timeframe, method, end, as_of, detail
 
     Defaults to D1 because daily pivots are the common floor-trader convention.
-    Compact detail returns classic pivots while standard/full include every
-    supported method. Set `method` to return only one pivot method.
+    Compact detail returns classic pivots with the distance from the live price,
+    while standard/full include every supported method. Set `method` to return
+    only one pivot method.
     Pass `end` or `as_of` for a historical cutoff so the source bar is the last
     completed bar at or before that instant (no look-ahead).
-    Use `support_resistance_levels` for complementary data-driven levels from
-    historical retests and reactions.
+    Use `support_resistance_levels` for past turning points of the price.
     """
-    def _run() -> Dict[str, Any]:  # noqa: C901
+    def _run() -> Dict[str, Any]:
         try:
             method_filter = str(method).strip().lower() if method is not None else None
             if method_filter and method_filter not in _PIVOT_METHODS:
@@ -563,9 +617,7 @@ def pivot_compute_points(  # noqa: C901
                 }
             if timeframe not in TIMEFRAME_MAP:
                 return {"error": invalid_timeframe_error(timeframe, TIMEFRAME_MAP)}
-            mt5_tf = TIMEFRAME_MAP[timeframe]
-            tf_secs = TIMEFRAME_SECONDS.get(timeframe)
-            if not tf_secs:
+            if not TIMEFRAME_SECONDS.get(timeframe):
                 return {"error": unsupported_timeframe_seconds_error(timeframe)}
             if end not in (None, "") and as_of not in (None, ""):
                 return build_error_payload(
@@ -575,348 +627,94 @@ def pivot_compute_points(  # noqa: C901
                     details={"conflicting_parameters": ["end", "as_of"]},
                     remediation="Pass either end or as_of as the historical cutoff.",
                 )
-            cutoff_raw = end if end not in (None, "") else as_of
-            range_error = validate_historical_range(None, cutoff_raw)
+            cutoff = end or as_of or None
+            range_error = validate_historical_range(None, cutoff)
             if range_error is not None:
                 return range_error
-            historical_cutoff = _pivot_cutoff(cutoff_raw)
-            if cutoff_raw and historical_cutoff is None:
-                return {"error": "Invalid end time.", "error_code": "invalid_datetime"}
 
             gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
             gateway.ensure_connection()
             resolved_symbol, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
-            with _symbol_ready_guard(resolved_symbol) as (err, _info_before):
-                if err:
-                    return {"error": err}
-                system_now_dt = datetime.now(timezone.utc)
-                system_now_ts = system_now_dt.timestamp()
-                pivot_cutoff_dt = historical_cutoff or system_now_dt
-                comparable = (
-                    pivot_cutoff_dt.replace(tzinfo=timezone.utc)
-                    if getattr(pivot_cutoff_dt, "tzinfo", None) is None
-                    else pivot_cutoff_dt
-                )
-                if comparable.timestamp() > system_now_ts:
-                    pivot_cutoff_dt = system_now_dt
-                rates = _mt5_copy_rates_from(resolved_symbol, mt5_tf, pivot_cutoff_dt, 5)
-
-            if rates is None or len(rates) == 0:
-                return {"error": f"Failed to get rates for {resolved_symbol}: {gateway.last_error()}"}
-
-            cutoff_ts = (
-                historical_cutoff.replace(tzinfo=timezone.utc).timestamp()
-                if historical_cutoff is not None
-                else system_now_ts
-            )
-            cutoff_ts = min(float(cutoff_ts), float(system_now_ts))
-            src = latest_completed_pivot_bar(rates, timeframe, cutoff_ts)
-            if src is None:
-                return {"error": "No completed bars available to compute pivot points"}
-
-            H = finite_real(src["high"]) if _has_field(src, "high") else None
-            L = finite_real(src["low"]) if _has_field(src, "low") else None
-            C = finite_real(src["close"]) if _has_field(src, "close") else None
-            O = src["open"] if _has_field(src, "open") else None
-            if H is None or L is None or C is None:
-                return {"error": "Pivot calculation requires high, low, and close prices"}
-
-            period_start = float(src["time"]) if _has_field(src, "time") else float("nan")
-            period_end = bar_close_epoch(period_start, timeframe)
-
-            digits = symbol_price_digits_optional(_info_before)
-
-            def _round_context(v: float) -> float:
-                return float(v) if digits is None else round(float(v), max(digits + 2, 8))
-
-            rng = H - L
-            price_increment = _positive_float_attr(
-                _info_before,
-                "trade_tick_size",
-                "point",
-            )
-            if price_increment is None and digits is not None:
-                price_increment = 10.0 ** (-digits)
-
-            def _degenerate_levels_info(levels: Dict[str, float]) -> Dict[str, Any]:
-                values = [
-                    float(value)
-                    for value in levels.values()
-                    if isinstance(value, (int, float)) and math.isfinite(float(value))
-                ]
-                if not values:
-                    return {}
-                unique_count = len(set(values))
-                reasons: List[str] = []
-                if len(values) >= 3 and unique_count < 3:
-                    reasons.append(
-                        f"Only {unique_count} unique rounded level price(s) remain."
-                    )
-                if (
-                    price_increment is not None
-                    and math.isfinite(rng)
-                    and rng < 2.0 * price_increment
-                ):
-                    reasons.append(
-                        "Source bar range "
-                        f"({_round_context(rng)}) is smaller than 2x price increment "
-                        f"({_round_context(price_increment)})."
-                    )
-                if not reasons:
-                    return {}
-                return {
-                    "levels_degenerate": True,
-                    "reason": " ".join(reasons)
-                    + " Pivot levels may appear identical after rounding.",
-                    "source_range": _round_context(rng),
-                    "price_increment": _round_context(price_increment)
-                    if price_increment is not None
-                    else None,
-                    "digits": digits,
-                    "unique_level_count": unique_count,
-                }
-
-            def _compute_method(method_name: str):
-                method_info = compute_pivot_method_levels(
-                    method_name,
-                    open_price=O,
-                    high_price=H,
-                    low_price=L,
-                    close_price=C,
-                    digits=digits,
-                )
-                if not method_info:
-                    return None
-                return {
-                    **method_info,
-                    **_PIVOT_METHOD_INFO.get(str(method_info.get("method")), {}),
-                }
-
-            methods_out = []
-            levels_by_method: Dict[str, Dict[str, float]] = {}
-            pivot_values: Dict[str, float] = {}
+            with _symbol_ready_guard(resolved_symbol) as (symbol_error, info):
+                if symbol_error:
+                    return {"error": symbol_error}
+                live = {} if cutoff else _live_price(gateway, resolved_symbol, info)
+            # The loader takes the same lock, so it can only run after the guard.
+            bar, warnings = _load_pivot_bar(resolved_symbol, timeframe, cutoff)
             detail_value = str(detail).strip().lower()
             if detail_value not in {"standard", "full"}:
                 detail_value = "compact"
             selected = method_filter or ("classic" if detail_value == "compact" else None)
-            for method_name in ([selected] if selected else _PIVOT_METHODS):
-                method_info = _compute_method(method_name)
-                if not method_info:
-                    continue
-                methods_out.append(method_info)
-                levels_by_method[method_info["method"]] = method_info["levels"]
-                pivot_val = method_info.get('pivot')
-                if isinstance(pivot_val, (int, float)):
-                    pivot_values[method_info["method"]] = float(pivot_val)
-
-            method_names = [info["method"] for info in methods_out]
-            present_levels = set()
-            for info in methods_out:
-                for lvl in info["levels"].keys():
-                    present_levels.add(str(lvl))
-            import re as _re
-            rs_nums = set()
-            for name in list(present_levels):
-                m = _re.match(r"^([RS])(\d+)$", str(name))
-                if m:
-                    try:
-                        rs_nums.add(int(m.group(2)))
-                    except Exception:
-                        pass
-            max_n = max(rs_nums) if rs_nums else 0
-            include_pivot_row = bool(pivot_values)
-            level_sequence: List[str] = []
-            for n in range(max_n, 0, -1):
-                rn = f"R{n}"
-                if rn in present_levels:
-                    level_sequence.append(rn)
-            if not include_pivot_row and 'PP' in present_levels:
-                level_sequence.append('PP')
-            for n in range(1, max_n + 1):
-                sn = f"S{n}"
-                if sn in present_levels:
-                    level_sequence.append(sn)
-            consumed = set(level_sequence) | ({'PP'} if include_pivot_row else set())
-            leftovers = sorted([lv for lv in present_levels if lv not in consumed])
-            level_sequence.extend(leftovers)
-            levels_table: List[Dict[str, Any]] = []
-            for lvl in level_sequence:
-                if not str(lvl).startswith('R'):
-                    continue
-                row: Dict[str, Any] = {"level": lvl}
-                for name in method_names:
-                    level_map = levels_by_method.get(name, {})
-                    val = level_map.get(lvl)
-                    if val is not None:
-                        row[name] = val
-                levels_table.append(row)
-            if include_pivot_row:
-                pivot_row: Dict[str, Any] = {"level": "PP"}
-                for name in method_names:
-                    if name in pivot_values:
-                        pivot_row[name] = pivot_values.get(name)
-                levels_table.append(pivot_row)
-            elif 'PP' in level_sequence:
-                row: Dict[str, Any] = {"level": 'PP'}
-                for name in method_names:
-                    level_map = levels_by_method.get(name, {})
-                    val = level_map.get('PP')
-                    if val is not None:
-                        row[name] = val
-                levels_table.append(row)
-            for lvl in level_sequence:
-                if not str(lvl).startswith('S'):
-                    continue
-                row: Dict[str, Any] = {"level": lvl}
-                for name in method_names:
-                    level_map = levels_by_method.get(name, {})
-                    val = level_map.get(lvl)
-                    if val is not None:
-                        row[name] = val
-                levels_table.append(row)
-            for lvl in leftovers:
-                row: Dict[str, Any] = {"level": lvl}
-                for name in method_names:
-                    level_map = levels_by_method.get(name, {})
-                    val = level_map.get(lvl)
-                    if val is not None:
-                        row[name] = val
-                levels_table.append(row)
-
-            _use_ctz = _use_client_tz()
-            timezone_label = display_timezone_label(
-                use_client_tz=_use_ctz,
-                fallback="UTC",
-                resolve_client_tz=_resolve_client_tz,
-            )
-            start_str = _format_time_minimal_local(period_start) if _use_ctz else _format_time_minimal(period_start)
-            end_str = _format_time_minimal_local(period_end) if _use_ctz else _format_time_minimal(period_end)
-            period_note = None
-            if str(timeframe).upper() in CALENDAR_TIMEFRAMES:
-                period_note = (
-                    "MT5 daily/weekly/monthly bar periods follow broker/server "
-                    "session boundaries; UTC timestamps may not align to UTC "
-                    "calendar midnight."
+            methods = [
+                {**levels, **_PIVOT_METHOD_INFO.get(levels["method"], {})}
+                for levels in compute_pivot_methods(
+                    open_price=bar["open"], high_price=bar["high"], low_price=bar["low"], close_price=bar["close"],
+                    digits=symbol_price_digits_optional(info), methods=[selected] if selected else None,
                 )
-
-            requested_cutoff = None if cutoff_raw in (None, "") else str(cutoff_raw)
-            effective_cutoff = end_str
+            ]
+            opened, closed = float(bar["time"]), bar_close_epoch(float(bar["time"]), timeframe)
+            local_time = _use_client_tz()
+            show_time = _format_time_minimal_local if local_time else _format_time_minimal
+            period = {"start": show_time(opened), "end": show_time(closed)}
+            broker_tz = mt5_config.get_server_tz() if timeframe == "D1" else None
+            if broker_tz is not None:
+                period["broker_trading_day"] = datetime.fromtimestamp(opened, tz=broker_tz).date().isoformat()
+                period["broker_timezone"] = _timezone_object_label(broker_tz)
+            price, price_fields, price_warnings = _reference_price(live, float(bar["close"]), closed)
+            warnings = price_warnings + warnings
             payload: Dict[str, Any] = {
                 "success": True,
                 "symbol": resolved_symbol,
+                **({"symbol_input": symbol_input} if symbol_input is not None else {}),
                 "timeframe": timeframe,
-                "period": {
-                    "start": start_str,
-                    "end": end_str,
-                },
-                "historical_cutoff": {
-                    "requested": requested_cutoff,
-                    "effective": effective_cutoff,
-                },
-                "analysis_as_of": effective_cutoff,
-                "calculation_basis": {
-                    "source_bar": (
-                        f"last completed {timeframe} bar at or before {requested_cutoff}"
-                        if requested_cutoff
-                        else f"last completed {timeframe} bar"
-                    ),
-                    "session_boundary": "MT5 broker/session calendar",
-                    "display_timezone": timezone_label,
-                },
-                "levels_note": (
-                    "null cells mean that pivot method does not define that level. "
-                    "Each method's PP follows that method's documented reference convention."
-                ),
-                "method_descriptions": {
-                    name: dict(_PIVOT_METHOD_INFO.get(name, {}))
-                    for name in method_names
-                },
-                "levels": levels_table,
+                **price_fields,
+                "price_basis": symbol_candle_price_basis(info),
             }
-            if symbol_input is not None:
-                payload["symbol_input"] = symbol_input
-            if str(timeframe).upper() == "D1":
-                broker_tz = mt5_config.get_server_tz()
-                if broker_tz is not None:
-                    payload["period"]["broker_trading_day"] = datetime.fromtimestamp(
-                        period_start,
-                        tz=broker_tz,
-                    ).date().isoformat()
-                    payload["period"]["broker_timezone"] = _timezone_object_label(broker_tz)
-            if period_note:
-                payload["period_note"] = period_note
-            payload["timezone"] = timezone_label
-            _attach_pivot_trust_metadata(
-                payload,
-                symbol=resolved_symbol,
-                timeframe=timeframe,
-                last_bar_epoch=period_start,
-                now_epoch=cutoff_ts,
-            )
-            payload["freshness_reference"] = (
-                "historical_cutoff"
-                if historical_cutoff is not None
-                else "retrieval_time"
+            timezone_label = display_timezone_label(
+                use_client_tz=local_time, fallback="UTC", resolve_client_tz=_resolve_client_tz,
             )
             if detail_value == "compact":
-                selected_method = methods_out[0] if methods_out else None
-                compact_levels = (
-                    dict(selected_method.get("levels", {}))
-                    if isinstance(selected_method, dict)
-                    else {}
-                )
-                compact_payload: Dict[str, Any] = {
-                    "success": True,
-                    "symbol": resolved_symbol,
-                    "timeframe": timeframe,
-                    "period": payload["period"],
-                    "historical_cutoff": payload["historical_cutoff"],
-                    "analysis_as_of": payload["analysis_as_of"],
-                    "method": (
-                        selected_method.get("method")
-                        if isinstance(selected_method, dict)
-                        else "classic"
-                    ),
-                    "pivot": (
-                        selected_method.get("pivot")
-                        if isinstance(selected_method, dict)
-                        else None
-                    ),
-                    "levels": compact_levels,
-                }
-                if symbol_input is not None:
-                    compact_payload["symbol_input"] = symbol_input
-                if isinstance(selected_method, dict) and selected_method.get(
-                    "pivot_convention"
-                ):
-                    compact_payload["pivot_convention"] = selected_method[
-                        "pivot_convention"
-                    ]
-                if period_note:
-                    compact_payload["period_note"] = period_note
-                compact_payload["timezone"] = timezone_label
-                _attach_pivot_trust_metadata(
-                    compact_payload,
-                    symbol=resolved_symbol,
-                    timeframe=timeframe,
-                    last_bar_epoch=period_start,
-                    now_epoch=cutoff_ts,
-                )
-                compact_payload["freshness_reference"] = payload[
-                    "freshness_reference"
+                (chosen,) = methods
+                rows = [
+                    {"level": name, "price": level, "distance_pct": round((level / price - 1) * 100, 3)}
+                    for name, level in sorted(chosen["levels"].items(), key=lambda item: -item[1])
                 ]
-                degenerate_info = _degenerate_levels_info(compact_payload["levels"])
-                if degenerate_info:
-                    compact_payload.update(degenerate_info)
-                return compact_payload
-            payload["detail"] = "full" if detail_value == "full" else "standard"
-            if detail_value == "full":
-                payload["methods"] = methods_out
+                payload.update(position=_price_position(rows, price), method=chosen["method"], levels=rows)
+                if chosen.get("pivot_convention"):
+                    payload["pivot_convention"] = chosen["pivot_convention"]
+                price_step = _positive_float_attr(info, "trade_tick_size", "point")
+                warnings += _merged_levels_warning(chosen["levels"], float(bar["high"] - bar["low"]), price_step)
+            else:
+                payload.update(
+                    levels=_pivot_table(methods),
+                    levels_note=(
+                        "null cells mean that pivot method does not define that level. "
+                        "Each method's PP follows that method's documented reference convention."
+                    ),
+                    method_descriptions={
+                        levels["method"]: dict(_PIVOT_METHOD_INFO.get(levels["method"], {})) for levels in methods
+                    },
+                    calculation_basis={
+                        "source_bar": f"last completed {timeframe} bar" + (f" at or before {cutoff}" if cutoff else ""),
+                        "session_boundary": "MT5 broker/session calendar",
+                        "display_timezone": timezone_label,
+                    },
+                    detail=detail_value,
+                )
+                if timeframe in CALENDAR_TIMEFRAMES:
+                    payload["period_note"] = (
+                        "MT5 daily/weekly/monthly bar periods follow broker/server "
+                        "session boundaries; UTC timestamps may not align to UTC "
+                        "calendar midnight."
+                    )
+                if detail_value == "full":
+                    payload["methods"] = methods
+            payload.update(period=period, timezone=timezone_label)
+            if warnings:
+                payload["warnings"] = warnings
             return payload
-        except MT5ConnectionError as exc:
-            return {"error": str(exc)}
         except Exception as exc:
-            return {"error": f"Error computing pivot points: {str(exc)}"}
+            return _level_error("pivot_compute_points", exc)
 
     return run_mt5_logged_operation(
         logger,
@@ -984,9 +782,7 @@ def confluence_levels(  # noqa: C901
                 }
             if pivot_tf not in TIMEFRAME_MAP:
                 return {"error": invalid_timeframe_error(pivot_tf, TIMEFRAME_MAP)}
-            mt5_tf = TIMEFRAME_MAP[pivot_tf]
-            tf_secs = TIMEFRAME_SECONDS.get(pivot_tf)
-            if not tf_secs:
+            if not TIMEFRAME_SECONDS.get(pivot_tf):
                 return {"error": unsupported_timeframe_seconds_error(pivot_tf)}
             controls, error = _level_controls(
                 "confluence_levels", lookback=lookback, min_touches=min_touches, max_levels=max_levels,
@@ -998,9 +794,6 @@ def confluence_levels(  # noqa: C901
             )
             if error:
                 return error
-            historical_cutoff = _pivot_cutoff(end)
-            if end and historical_cutoff is None:
-                return {"error": "Invalid end time."}
             historical_window = bool(end)
 
             gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
@@ -1016,37 +809,16 @@ def confluence_levels(  # noqa: C901
                         operation="confluence_levels", details={"parameter": "tolerance_points"},
                         remediation="Use tolerance_pct when the broker point size is unavailable.",
                     )
-                system_now_dt = datetime.now(timezone.utc)
-                system_now_ts = system_now_dt.timestamp()
                 tick = None
                 live_reference_price = None
                 reference_quote_context: Dict[str, Any] = {}
                 if not historical_window:
                     tick, live_reference_price, reference_quote_context = _resolve_reference_quote(
-                        gateway, resolved_symbol, now_epoch=system_now_ts,
+                        gateway, resolved_symbol, now_epoch=datetime.now(timezone.utc).timestamp(),
                     )
-                pivot_cutoff_dt = historical_cutoff or system_now_dt
-                rates = _mt5_copy_rates_from(resolved_symbol, mt5_tf, pivot_cutoff_dt, 5)
-
-            if rates is None or len(rates) == 0:
-                return {"error": f"Failed to get rates for {resolved_symbol}: {mt5.last_error()}"}
-
-            pivot_cutoff_ts = (
-                historical_cutoff.replace(tzinfo=timezone.utc).timestamp()
-                if historical_cutoff is not None
-                else system_now_ts
-            )
-            source_bar = latest_completed_pivot_bar(rates, pivot_tf, min(pivot_cutoff_ts, system_now_ts))
-            if source_bar is None:
-                return {"error": "No completed bars available to compute pivot points"}
-
-            high = finite_real(source_bar["high"]) if _has_field(source_bar, "high") else None
-            low = finite_real(source_bar["low"]) if _has_field(source_bar, "low") else None
-            close = finite_real(source_bar["close"]) if _has_field(source_bar, "close") else None
-            open_ = source_bar["open"] if _has_field(source_bar, "open") else None
-            if high is None or low is None or close is None:
-                return {"error": "Pivot calculation requires high, low, and close prices"}
-
+            # The loader takes the same lock, so it can only run after the guard.
+            source_bar, pivot_warnings = _load_pivot_bar(resolved_symbol, pivot_tf, end)
+            open_, high, low, close = (float(source_bar[name]) for name in ("open", "high", "low", "close"))
             digits_value = symbol_price_digits_optional(info_before)
 
             requested_methods = [method_filter] if method_filter else list(_PIVOT_METHODS)
@@ -1253,21 +1025,14 @@ def confluence_levels(  # noqa: C901
                         ),
                     }
                 )
-            if math.isfinite(period_start):
-                _use_ctz = _use_client_tz()
-                payload["pivot_period"] = {
-                    "start": _format_time_minimal_local(period_start) if _use_ctz else _format_time_minimal(period_start),
-                    "end": _format_time_minimal_local(pivot_close_epoch)
-                    if _use_ctz
-                    else _format_time_minimal(pivot_close_epoch),
-                }
-                payload["timezone"] = display_timezone_label(
-                    use_client_tz=_use_ctz,
-                    fallback="UTC",
-                    resolve_client_tz=_resolve_client_tz,
-                )
-            else:
-                payload["timezone"] = "UTC"
+            _use_ctz = _use_client_tz()
+            show_time = _format_time_minimal_local if _use_ctz else _format_time_minimal
+            payload["pivot_period"] = {"start": show_time(period_start), "end": show_time(pivot_close_epoch)}
+            payload["timezone"] = display_timezone_label(
+                use_client_tz=_use_ctz,
+                fallback="UTC",
+                resolve_client_tz=_resolve_client_tz,
+            )
             if detail_value != "compact":
                 payload["calculation_basis"] = {
                     "pivot_source_bar": f"last completed {pivot_tf} bar",
@@ -1279,9 +1044,9 @@ def confluence_levels(  # noqa: C901
                         else "unavailable"
                     ),
                 }
-            warnings = sr_payload.get("warnings")
-            if isinstance(warnings, list) and warnings:
-                payload.setdefault("warnings", []).extend(_normalize_warning_list(warnings))
+            warnings = pivot_warnings + _normalize_warning_list(sr_payload.get("warnings"))
+            if warnings:
+                payload.setdefault("warnings", []).extend(warnings)
             if digits_value is not None:
                 payload["price_precision"] = digits_value
                 payload = _round_level_payload_prices(payload, digits=digits_value)

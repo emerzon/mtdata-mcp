@@ -1216,7 +1216,11 @@ class TestGetPivots:
             "timeframe": "D1",
             "period": {"start": "2025-01-01", "end": "2025-01-02"},
             "method": "fibonacci",
-            "levels": {"PP": 1.1, "R1": 1.11, "S1": 1.09},
+            "levels": [
+                {"level": "R1", "price": 1.11, "distance_pct": 0.5},
+                {"level": "PP", "price": 1.1, "distance_pct": -0.4},
+                {"level": "S1", "price": 1.09, "distance_pct": -1.3},
+            ],
         }
         raw_tool = MagicMock(return_value=compact_result)
         with patch("mtdata.core.web_api._call_tool_raw", return_value=raw_tool):
@@ -1227,8 +1231,8 @@ class TestGetPivots:
 
         assert resp.status_code == 200
         assert resp.json()["levels"] == [
-            {"level": "PP", "value": 1.1},
             {"level": "R1", "value": 1.11},
+            {"level": "PP", "value": 1.1},
             {"level": "S1", "value": 1.09},
         ]
         raw_tool.assert_called_once_with(
@@ -1240,7 +1244,7 @@ class TestGetPivots:
 
     def test_full_detail_is_forwarded_and_preserves_metadata(self):
         payload = {
-            "levels": {"PP": 1.1},
+            "levels": [{"level": "PP", "classic": 1.1}],
             "symbol": "EURUSD",
             "timeframe": "D1",
             "period": {"start": "2025-01-01", "end": "2025-01-02"},
@@ -1253,7 +1257,7 @@ class TestGetPivots:
         assert resp.status_code == 200
         assert resp.json()["meta"]["diagnostics"] == {"source": "test"}
         raw_tool.assert_called_once_with(
-            symbol="EURUSD", timeframe="H1", method="classic", detail="full"
+            symbol="EURUSD", timeframe="D1", method="classic", detail="full"
         )
 
     def test_string_result_parsed(self):

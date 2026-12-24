@@ -2504,9 +2504,10 @@ def fetch_history_frame(  # noqa: C901
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
     newer_quote, last_open = diagnostics.get("newer_quote_epoch"), float(rates[-1]["time"])
-    # A few missing bars are normal for a symbol that is quoted but rarely changes.
+    # A few missing bars are normal for a symbol that is quoted but rarely changes, a missing day is not.
+    tolerated_bars = SANITY_BARS_TOLERANCE if TIMEFRAME_SECONDS[timeframe] < 86_400 else 1
     if newer_quote is not None and newer_quote - last_open > (
-        (SANITY_BARS_TOLERANCE + 1) * TIMEFRAME_SECONDS[timeframe]
+        (tolerated_bars + 1) * TIMEFRAME_SECONDS[timeframe]
     ):
         history_warnings.append(
             f"MT5 has quotes for {resolved_symbol} up to {format_epoch_utc(newer_quote)}, but its latest "

@@ -22,36 +22,18 @@ def broker(monkeypatch):
     })
     with (
         patch.object(pivot, "create_mt5_gateway") as gateway,
-        patch.object(pivot, "_mt5_copy_rates_from", return_value=[BAR]) as rates,
-        patch.object(pivot.mt5, "symbol_info_tick", return_value=None) as tick,
+        patch.object(pivot, "_fetch_history", return_value=pd.DataFrame([BAR])) as history,
     ):
-        yield SimpleNamespace(gateway=gateway.return_value, rates=rates, tick=tick, info=info)
-
-
-@pytest.mark.parametrize("tool", ["pivot_compute_points", "confluence_levels"])
-def test_latest_completed_pivot_uses_chronology_and_last_revision(broker, tool):
-    broker.rates.return_value = [
-        {**BAR, "close": 101}, {**BAR, "time": START + 3600},
-        BAR, {**BAR, "time": START - 3600, "close": 99}, {**BAR, "time": float("nan")},
-    ]
-    if tool == "pivot_compute_points":
-        result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", end="2024-01-01T13:00Z")
-        assert result["levels"]["PP"] == 100
-    else:
-        with patch.object(pivot, "compute_pivot_methods", wraps=pivot.compute_pivot_methods) as calculate:
-            result = pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z")
-        assert calculate.call_args.kwargs["close_price"] == 100
-    assert result["success"] is True
+        yield SimpleNamespace(gateway=gateway.return_value, history=history, info=info)
 
 
 @pytest.mark.parametrize("start", [None, "2024-01-01T11:00Z"])
 def test_historical_confluence_does_not_depend_on_live_quote_access(broker, start):
-    broker.tick.side_effect = RuntimeError("offline")
+    broker.gateway.symbol_info_tick.side_effect = RuntimeError("offline")
     with patch.object(pivot, "_resolve_reference_quote") as resolve:
         result = pivot.confluence_levels.__wrapped__(
             "TEST", pivot_timeframe="H1", start=start, end="2024-01-01T13:00Z",
         )
-    broker.tick.assert_not_called()
     resolve.assert_not_called()
     assert result["reference_price_source"] == "historical_window_close"
     assert result["analysis_as_of"] == "2024-01-01T13:00:00Z"
@@ -61,7 +43,7 @@ def test_historical_confluence_does_not_depend_on_live_quote_access(broker, star
 
 @pytest.mark.parametrize(("day", "requests"), [(5, 2), (6, 4)], ids=["friday", "saturday"])
 def test_cached_quote_exceptions_do_not_prevent_completed_bar_fallback(broker, day, requests):
-    broker.tick.side_effect = broker.gateway.symbol_info_tick.side_effect = RuntimeError("unavailable")
+    broker.gateway.symbol_info_tick.side_effect = RuntimeError("unavailable")
     broker.gateway.copy_ticks_range.return_value = []
     with (
         patch.object(pivot, "datetime", wraps=datetime) as clock,
@@ -80,7 +62,6 @@ def test_cached_quote_exceptions_do_not_prevent_completed_bar_fallback(broker, d
 
 
 def test_confluence_reports_resolved_quote_milliseconds(broker):
-    broker.tick.return_value = {"time": START}
     quote = ({"time_msc": START * 1000 + 345}, 101, {"usable_for_live_trading": True})
     with (
         patch.object(pivot, "_resolve_reference_quote", return_value=quote),
@@ -131,50 +112,9 @@ def test_point_tolerance_cannot_infer_point_units_from_digits_or_tick_size(broke
     broker.info.point = None
     result = pivot.confluence_levels.__wrapped__("TEST", tolerance_points=2)
     assert result["details"]["parameter"] == "tolerance_points"
-    broker.rates.assert_not_called()
+    broker.history.assert_not_called()
     exact = pivot.confluence_levels.__wrapped__("TEST", tolerance_points=0, pivot_timeframe="H1")
     assert exact["tolerance"]["price"] == 0
-
-
-@pytest.mark.parametrize("prices", [{"low": 102, "high": 98}, {"close": 103}, {"close": 97}])
-def test_inconsistent_bar_ranges_cannot_generate_pivot_levels(broker, prices):
-    broker.rates.return_value = [{**BAR, **prices}]
-    for result in (
-        pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1"),
-        pivot.confluence_levels.__wrapped__("TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z"),
-    ):
-        assert "low <= close <= high" in result["error"]
-        assert "levels" not in result
-
-
-@pytest.mark.parametrize("field", ["high", "low", "close", "open", "time"])
-def test_boolean_observations_never_supply_pivot_inputs(broker, field):
-    broker.rates.return_value = [{**BAR, "open": 1, "high": 1, "low": 1, "close": 1, field: True}]
-    for result in (
-        pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", method="demark"),
-        pivot.confluence_levels.__wrapped__(
-            "TEST", pivot_timeframe="H1", pivot_method="demark", end="2024-01-01T13:00Z",
-        ),
-    ):
-        assert result["error"]
-        assert "levels" not in result
-
-
-@pytest.mark.parametrize("update", [{}, {"open": "bad"}, {"open": 103}])
-def test_demark_requires_observed_open_but_classic_uses_only_hlc(broker, update):
-    bar = BAR.copy()
-    bar.pop("open")
-    broker.rates.return_value = [{**bar, **update}]
-    classic = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1")
-    assert classic["levels"]["PP"] == 100
-    for result in (
-        pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", method="demark"),
-        pivot.confluence_levels.__wrapped__(
-            "TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z", pivot_method="demark",
-        ),
-    ):
-        assert "DeMark" in result["error"]
-        assert "open" in result["error"]
 
 
 def test_auto_reference_time_is_independent_of_latest_structure_time(broker):
@@ -210,26 +150,17 @@ def test_auto_scan_without_retests_still_has_history_and_a_reference_price():
 def test_unknown_precision_does_not_create_integer_pivots_or_false_doji(broker, digits):
     broker.info.digits = digits
     broker.info.point = broker.info.trade_tick_size = None
-    broker.rates.return_value = [{**BAR, "low": 99.8, "high": 100.4, "open": 100.1, "close": 100.2}]
-    result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1", method="demark")
-    assert result["pivot"] == pytest.approx((2 * 100.4 + 99.8 + 100.2) / 4)
-    assert result.get("levels_degenerate") is not True
+    broker.history.return_value = pd.DataFrame([{**BAR, "low": 99.8, "high": 100.4, "open": 100.1, "close": 100.2}])
     combined = pivot.confluence_levels.__wrapped__(
         "TEST", pivot_timeframe="H1", end="2024-01-01T13:00Z", pivot_method="demark", detail="full",
     )
     assert "price_precision" not in combined
-    assert any(row["price"] == pytest.approx(result["pivot"]) for row in combined["candidates"])
-
-
-def test_zero_digit_symbols_still_round_pivots_to_whole_units(broker):
-    broker.info.digits = 0
-    broker.rates.return_value = [{**BAR, "close": 101}]
-    result = pivot.pivot_compute_points.__wrapped__("TEST", timeframe="H1")
-    assert result["pivot"] == 100
+    middle = (2 * 100.4 + 99.8 + 100.2) / 4
+    assert any(row["price"] == pytest.approx(middle) for row in combined["candidates"])
 
 
 def test_display_rounding_cannot_create_or_remove_exact_pivot_confluence(broker):
-    broker.rates.return_value = [{**BAR, "close": 100.01}]
+    broker.history.return_value = pd.DataFrame([{**BAR, "close": 100.01}])
     raw_pivot = (102 + 98 + 100.01) / 3
     for price, count in [(100, 0), (raw_pivot, 1)]:
         sr = {"current_price": 100, "levels": [{"value": price, "type": "resistance", "touches": 3}]}
@@ -256,7 +187,7 @@ def test_pivot_and_confluence_resolve_one_broker_identity_for_every_source(broke
         levels = pivot.confluence_levels.__wrapped__(
             "EUR/USD", pivot_timeframe="H1", volume_profile_source="auto", **args,
         )
-    assert [call.args[0] for call in broker.rates.call_args_list] == ["EurUSD", "EurUSD"]
+    assert {call.args[0] if call.args else call.kwargs["symbol"] for call in broker.history.call_args_list} == {"EurUSD"}
     assert vp.call_args.kwargs["symbol"] == sr.call_args.kwargs["symbol"] == "EurUSD"
     for result in (points, levels):
         assert result["symbol"] == "EurUSD" and result["symbol_input"] == "EUR/USD"

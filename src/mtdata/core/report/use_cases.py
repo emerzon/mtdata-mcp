@@ -2222,7 +2222,7 @@ def run_report_generate(  # noqa: C901
                         if not isinstance(row, dict):
                             continue
                         for key in row.keys():
-                            if key == "level":
+                            if key in {"level", "price", "distance_pct"}:
                                 continue
                             key_str = str(key)
                             if key_str not in available_methods:
@@ -2249,7 +2249,7 @@ def run_report_generate(  # noqa: C901
                             continue
                         lvl_name = str(row.get("level") or "").strip().lower()
                         if lvl_name == target or (alt and lvl_name == alt):
-                            return row.get(chosen_method)
+                            return row.get("price", row.get(chosen_method))
                     return None
 
                 pp = _pivot_lookup("PP")

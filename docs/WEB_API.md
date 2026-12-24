@@ -191,7 +191,7 @@ Calculate pivot points.
 
 - **Query Params:**
   - `symbol` (string, required).
-  - `timeframe` (string): Default "H1".
+  - `timeframe` (string): Default "D1", the last complete day.
   - `method` (string): "classic", "fibonacci", "woodie", "camarilla", "demark".
   - `detail` (`compact` | `standard` | `summary` | `full`): Response detail
     level (default `compact`).

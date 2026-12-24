@@ -669,25 +669,11 @@ def get_pivots_response(
         )
 
     levels = []
-    raw_levels = result.get("levels", []) or []
-    if isinstance(raw_levels, dict):
-        for level_name, value in raw_levels.items():
-            try:
-                levels.append({"level": str(level_name), "value": float(value)})
-            except (TypeError, ValueError):
-                continue
-    elif isinstance(raw_levels, list):
-        for row in raw_levels:
-            if not isinstance(row, dict):
-                continue
-            level_name = row.get("level") or row.get("Level")
-            value = row.get(method_key)
-            if level_name is None or value is None:
-                continue
-            try:
-                levels.append({"level": str(level_name), "value": float(value)})
-            except (TypeError, ValueError):
-                continue
+    for row in result.get("levels") or []:
+        # Compact rows hold one price, the table of the other detail levels one per method.
+        value = row.get("price", row.get(method_key))
+        if value is not None:
+            levels.append({"level": str(row.get("level")), "value": float(value)})
     if not levels:
         raise http_error(
             404,

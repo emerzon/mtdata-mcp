@@ -22,9 +22,7 @@ def test_basic_pivots_and_barriers_share_cutoff(monkeypatch, end, expected_end):
         if func.__name__ == "pivot_compute_points":
             return {
                 "levels": {"PP": 1.1},
-                "period": "2024-01-30T00:00:00Z",
-                "historical_cutoff": {"requested": kwargs["end"]},
-                "analysis_as_of": "2024-01-31T00:00:00Z",
+                "period": {"start": "2024-01-30T00:00:00Z", "end": "2024-01-31T00:00:00Z"},
             }
         assert func.__name__ == "forecast_barrier_optimize"
         return {
@@ -47,11 +45,8 @@ def test_basic_pivots_and_barriers_share_cutoff(monkeypatch, end, expected_end):
     )
 
     sections = report["sections"]
-    assert sections["pivot"]["historical_cutoff"] == {"requested": expected_end}
-    assert sections["pivot_multi"]["H4"]["historical_cutoff"] == {
-        "requested": expected_end
-    }
-    assert sections["pivot_multi"]["H4"]["analysis_as_of"] == "2024-01-31T00:00:00Z"
+    for section in (sections["pivot"], sections["pivot_multi"]["H4"]):
+        assert section["source_bar_time"].startswith("2024-01-31T00:00")
     assert [kwargs["timeframe"] for name, kwargs in calls if name == "pivot_compute_points"] == ["D1", "H4"]
     assert len(calls) == 4
     assert all(kwargs["end"] == expected_end for _, kwargs in calls)

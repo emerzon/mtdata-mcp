@@ -487,7 +487,7 @@ def get_history(
 @api_router.get("/pivots")
 def get_pivots(
     symbol: str = Query(...),
-    timeframe: str = Query("H1"),
+    timeframe: str = Query("D1"),
     method: str = Query("classic"),
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:

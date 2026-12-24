@@ -333,6 +333,20 @@ def test_history_that_stays_behind_the_quotes_is_reported(monkeypatch):
     assert frame.attrs["history_quality"]["warnings"] == [warning]
 
 
+@pytest.mark.parametrize(("newest", "reported"), [
+    (0, False),  # today's bar is forming
+    (-1, False),  # today has no bar yet, but yesterday is complete
+    (-2, True),  # yesterday is missing
+])
+def test_missing_day_is_reported_while_quotes_go_on(monkeypatch, newest, reported):
+    gateway, today, _waits = _terminal(monkeypatch, last_bars=[0])
+    gateway.copy_rates_from.side_effect = lambda _symbol, _timeframe, _until, count: [
+        _rate(today + (newest - age) * 24 * _HOUR, 100 + newest - age) for age in range(count - 1, -1, -1)
+    ]
+    frame = candles.fetch_history_frame("GBPUSD", "D1", 3, gateway=gateway)
+    assert any("latest D1 bar" in text for text in frame.attrs["warnings"]) is reported
+
+
 def test_history_before_a_past_date_does_not_ask_for_quotes(monkeypatch):
     gateway, today, waits = _terminal(monkeypatch, last_bars=[7])
     candles.fetch_history_frame("GBPUSD", "H1", 3, as_of="2026-12-23T08:00Z", gateway=gateway)

@@ -544,7 +544,6 @@ def _shape_analysis_info(
         out.pop(key, None)
     if payload.get("data_as_of") not in (None, "") and tool_name in {
         "forecast_volatility_estimate",
-        "pivot_compute_points",
         "seasonality_detect",
         "volatility_term_structure",
     }:

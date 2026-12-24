@@ -33,19 +33,24 @@ mtdata-cli pivot_compute_points EURUSD --timeframe D1 --method camarilla --json
 mtdata-cli pivot_compute_points EURUSD --timeframe D1 --end 2026-07-03T20:00:00Z --json
 ```
 
+The answer starts with the live price and its `position`, such as
+`between S1 and PP`. The levels follow from the highest to the lowest, each with
+its distance from the price. `period` is the bar that they come from.
+
 - `timeframe` defaults to `D1` because daily pivots are the common floor-trader convention.
-- `end` / `as_of` is an optional historical cutoff, consistent with
-  `confluence_levels`. The source bar is the last completed bar whose close is
-  at or before that instant; later bars are not used. The payload reports both
-  the requested cutoff and the effective source-bar close.
+- `end` / `as_of` asks for the pivots of an earlier moment. They come from the last
+  bar that had closed by then, and distances start from its close. A plain date
+  means the broker's day, so it needs `MT5_SERVER_TZ`.
 - `method` selects one of `classic`, `fibonacci`, `camarilla`, `woodie`, `demark`.
-  Omit it to return every method at `--detail standard`/`full`; `--detail compact`
-  returns the classic pivots only.
+  Omit it to compare all methods in a table with `--detail standard`/`full`;
+  `--detail compact` returns the classic pivots only.
+- If MetaTrader is still loading recent bars, the tool waits for them for a second
+  and warns if a day is still missing.
 - DeMark pivots depend on whether the bar closed above, below, or at its open.
   Its R1/S1 formulas are canonical; the returned `PP=X/4` is a common retail
   platform extension and is labeled `pivot_convention=retail_x_over_4_extension`.
 
-Use `support_resistance_levels` for complementary data-driven levels.
+Use `support_resistance_levels` for past turning points of the price.
 
 ---
 

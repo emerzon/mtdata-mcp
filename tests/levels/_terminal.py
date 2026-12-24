@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from mtdata.bootstrap.settings import mt5_config
 from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from mtdata.utils import mt5
 
@@ -53,6 +54,7 @@ class Terminal:
         self.path = bars_from(path, start=first, step=step)
         self.bid = float(closes[-1])
         self.ask = self.bid + spread
+        self.last = 0.0
         self.quoted = True
         self.delayed: Dict[str, Tuple[int, int]] = {}
         self.requests: List[Tuple[str, str, int]] = []
@@ -96,7 +98,7 @@ class Terminal:
             return None
         now = time.time()
         return SimpleNamespace(
-            time=int(now), time_msc=int(now * 1000), bid=self.bid, ask=self.ask, last=0.0, volume=0,
+            time=int(now), time_msc=int(now * 1000), bid=self.bid, ask=self.ask, last=self.last, volume=0,
             volume_real=0.0, flags=6,
         )
 
@@ -113,6 +115,7 @@ class Terminal:
         for tool in ("pivot", "volume_profile"):
             monkeypatch.setattr(f"mtdata.core.{tool}.ensure_mt5_connection_or_raise", lambda: None)
         monkeypatch.setattr(mt5, "_MT5_READ_MIN_SPACING", 0.0)
+        mt5_config.client_tz_name = "UTC"
         mt5.clear_symbol_info_cache()
         mt5.clear_mt5_timestamp_mode_cache()
         return self

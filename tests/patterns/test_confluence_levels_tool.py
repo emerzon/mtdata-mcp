@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from inspect import signature
 from unittest.mock import MagicMock, patch
 
-import numpy as np
+import pandas as pd
 import pytest
 
 from mtdata.utils.time import bar_close_epoch, parse_iso_utc
@@ -54,15 +54,6 @@ def _get_support_resistance_fn():
     from mtdata.core.pivot import support_resistance_levels
 
     raw = support_resistance_levels
-    while hasattr(raw, "__wrapped__"):
-        raw = raw.__wrapped__
-    return raw
-
-
-def _get_pivot_fn():
-    from mtdata.core.pivot import pivot_compute_points
-
-    raw = pivot_compute_points
     while hasattr(raw, "__wrapped__"):
         raw = raw.__wrapped__
     return raw
@@ -126,14 +117,13 @@ def test_confluence_levels_tool_combines_pivot_sr_and_fibonacci():
             ],
         },
     }
-    rates = np.array([_make_rate(time_=100.0), _make_rate(time_=200.0)])
+    rates = pd.DataFrame([_make_rate(time_=100.0), _make_rate(time_=200.0)])
 
     with patch("mtdata.core.pivot.create_mt5_gateway", return_value=gateway), \
          patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1}), \
          patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}), \
          _mock_symbol_guard(), \
-         patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()), \
-         patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates), \
+         patch("mtdata.core.pivot._fetch_history", return_value=rates), \
          patch("mtdata.core.pivot.compute_volume_profile_payload", return_value={"success": False}), \
          patch("mtdata.core.pivot.compute_support_resistance_payload", return_value=sr_payload) as mock_sr:
         result = fn(
@@ -178,7 +168,7 @@ def test_confluence_levels_tool_combines_pivot_sr_and_fibonacci():
 def test_confluence_future_quote_warning_names_freshness_blocker():
     fn = _get_confluence_fn()
     gateway = type("Gateway", (), {"ensure_connection": lambda self: None})()
-    rates = np.array([_make_rate(time_=100.0), _make_rate(time_=200.0)])
+    rates = pd.DataFrame([_make_rate(time_=100.0), _make_rate(time_=200.0)])
     sr_payload = {
         "success": True,
         "symbol": "EURUSD",
@@ -200,12 +190,11 @@ def test_confluence_future_quote_warning_names_freshness_blocker():
         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1}),
         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}),
         _mock_symbol_guard(),
-        patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()),
         patch(
             "mtdata.core.pivot._resolve_reference_quote",
             return_value=(_make_tick(), None, quote_context),
         ),
-        patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates),
+        patch("mtdata.core.pivot._fetch_history", return_value=rates),
         patch(
             "mtdata.core.pivot.compute_volume_profile_payload",
             return_value={"success": False},
@@ -229,7 +218,7 @@ def test_confluence_future_quote_warning_names_freshness_blocker():
 def test_confluence_historical_window_uses_one_as_of_anchor():
     fn = _get_confluence_fn()
     gateway = type("Gateway", (), {"ensure_connection": lambda self: None})()
-    rates = np.array(
+    rates = pd.DataFrame(
         [
             _make_rate(time_=datetime(2026, 7, 1, tzinfo=timezone.utc).timestamp()),
             _make_rate(time_=datetime(2026, 7, 2, tzinfo=timezone.utc).timestamp()),
@@ -251,8 +240,7 @@ def test_confluence_historical_window_uses_one_as_of_anchor():
         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1}),
         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}),
         _mock_symbol_guard(),
-        patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()),
-        patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates) as fetch,
+        patch("mtdata.core.pivot._fetch_history", return_value=rates) as fetch,
         patch(
             "mtdata.core.pivot.compute_volume_profile_payload",
             return_value={"success": False},
@@ -270,7 +258,7 @@ def test_confluence_historical_window_uses_one_as_of_anchor():
             end="2026-07-03",
         )
 
-    assert fetch.call_args.args[2] == datetime(2026, 7, 4)
+    assert fetch.call_args.kwargs["end"] == "2026-07-03"
     assert result["reference_price"] == 1.075
     assert result["reference_price_source"] == "historical_window_close"
     assert result["reference_price_as_of"] == "2026-07-03T20:00:00Z"
@@ -284,7 +272,7 @@ def test_confluence_analysis_as_of_not_before_pivot_or_source_bar_close():
     fn = _get_confluence_fn()
     gateway = type("Gateway", (), {"ensure_connection": lambda self: None})()
     pivot_open = datetime(2026, 7, 10, 20, 0, tzinfo=timezone.utc)
-    rates = np.array(
+    rates = pd.DataFrame(
         [
             _make_rate(time_=pivot_open.timestamp() - 3600),
             _make_rate(time_=pivot_open.timestamp()),
@@ -314,8 +302,7 @@ def test_confluence_analysis_as_of_not_before_pivot_or_source_bar_close():
         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"H1": 16385}),
         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"H1": 3600}),
         _mock_symbol_guard(),
-        patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()),
-        patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates),
+        patch("mtdata.core.pivot._fetch_history", return_value=rates),
         patch(
             "mtdata.core.pivot.compute_volume_profile_payload",
             return_value={"success": False},
@@ -346,7 +333,7 @@ def test_confluence_analysis_as_of_not_before_pivot_or_source_bar_close():
 def test_confluence_bounded_volume_profile_uses_only_explicit_window():
     fn = _get_confluence_fn()
     gateway = type("Gateway", (), {"ensure_connection": lambda self: None})()
-    rates = np.array(
+    rates = pd.DataFrame(
         [
             _make_rate(time_=datetime(2026, 7, 1, tzinfo=timezone.utc).timestamp()),
             _make_rate(time_=datetime(2026, 7, 2, tzinfo=timezone.utc).timestamp()),
@@ -367,8 +354,7 @@ def test_confluence_bounded_volume_profile_uses_only_explicit_window():
         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1}),
         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}),
         _mock_symbol_guard(),
-        patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()),
-        patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates),
+        patch("mtdata.core.pivot._fetch_history", return_value=rates),
         patch(
             "mtdata.core.pivot.compute_volume_profile_payload",
             return_value={"success": True, "source": "m1_bars", "levels": []},
@@ -394,6 +380,13 @@ def test_confluence_bounded_volume_profile_uses_only_explicit_window():
     assert result["volume_profile_status"]["status"] == "available"
 
 
+def test_confluence_volume_profile_window_matches_sr_timeframe() -> None:
+    from mtdata.core.pivot import _confluence_volume_profile_window
+
+    assert _confluence_volume_profile_window("H4", 200) == ("H4", 48_000)
+    assert _confluence_volume_profile_window("auto", 200) == ("D1", 288_000)
+
+
 def test_confluence_volume_profile_tick_window_matches_standalone_default():
     fn = _get_confluence_fn()
 
@@ -408,7 +401,7 @@ def test_confluence_volume_profile_tick_window_matches_standalone_default():
 def test_confluence_default_skips_volume_profile_work():
     fn = _get_confluence_fn()
     gateway = type("Gateway", (), {"ensure_connection": lambda self: None})()
-    rates = np.array([_make_rate(time_=100.0), _make_rate(time_=200.0)])
+    rates = pd.DataFrame([_make_rate(time_=100.0), _make_rate(time_=200.0)])
     sr_payload = {
         "success": True,
         "symbol": "EURUSD",
@@ -423,8 +416,7 @@ def test_confluence_default_skips_volume_profile_work():
         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1}),
         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}),
         _mock_symbol_guard(),
-        patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()),
-        patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates),
+        patch("mtdata.core.pivot._fetch_history", return_value=rates),
         patch("mtdata.core.pivot.compute_support_resistance_payload", return_value=sr_payload),
         patch("mtdata.core.pivot.compute_volume_profile_payload") as profile,
     ):
@@ -443,7 +435,7 @@ def test_confluence_default_skips_volume_profile_work():
 def test_confluence_honors_explicit_volume_profile_m1_cap():
     fn = _get_confluence_fn()
     gateway = type("Gateway", (), {"ensure_connection": lambda self: None})()
-    rates = np.array([_make_rate(time_=100.0), _make_rate(time_=200.0)])
+    rates = pd.DataFrame([_make_rate(time_=100.0), _make_rate(time_=200.0)])
     sr_payload = {
         "success": True,
         "symbol": "EURUSD",
@@ -458,8 +450,7 @@ def test_confluence_honors_explicit_volume_profile_m1_cap():
         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1}),
         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}),
         _mock_symbol_guard(),
-        patch("mtdata.core.pivot.mt5.symbol_info_tick", return_value=_make_tick()),
-        patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates),
+        patch("mtdata.core.pivot._fetch_history", return_value=rates),
         patch("mtdata.core.pivot.compute_support_resistance_payload", return_value=sr_payload),
         patch(
             "mtdata.core.pivot.compute_volume_profile_payload",
@@ -477,35 +468,6 @@ def test_confluence_honors_explicit_volume_profile_m1_cap():
     assert profile.call_args.kwargs["lookback"] == 200
     assert result["volume_profile_status"]["effective_max_m1_bars"] == 5_000
     assert result["volume_profile_status"]["status"] == "available"
-
-
-def test_pivot_compute_points_defaults_to_daily_timeframe():
-    fn = _get_pivot_fn()
-    gateway = type(
-        "Gateway",
-        (),
-        {
-            "ensure_connection": lambda self: None,
-            "symbol_info_tick": lambda self, _symbol: _make_tick(),
-            "last_error": lambda self: None,
-        },
-    )()
-    rates = [
-        _make_rate(time_=1_699_913_600.0),
-        _make_rate(time_=1_700_000_000.0),
-    ]
-
-    with patch("mtdata.core.pivot.create_mt5_gateway", return_value=gateway), \
-         patch("mtdata.core.pivot.TIMEFRAME_MAP", {"D1": 1440}), \
-         patch("mtdata.core.pivot.TIMEFRAME_SECONDS", {"D1": 86400}), \
-         patch("mtdata.core.pivot._mt5_copy_rates_from", return_value=rates) as mock_rates, \
-         _mock_symbol_guard():
-        result = fn("EURUSD")
-
-    assert result["success"] is True
-    assert result["timeframe"] == "D1"
-    mock_rates.assert_called_once()
-    assert mock_rates.call_args.args[1] == 1440
 
 
 def test_confluence_levels_tool_rejects_invalid_pivot_method():
