@@ -9,9 +9,6 @@ import pytest
 
 from mtdata.core import options
 
-from ._formulas import black_price
-from ._providers import contract
-
 pytest.importorskip("QuantLib")
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,15 +32,7 @@ def _value(text):
 
 
 @pytest.mark.parametrize("words", _commands())
-def test_documented_commands_work(market, words):
-    market.chains = {
-        day: [
-            contract(side, float(strike), bid=price - 0.05, ask=price + 0.05)
-            for strike in range(170, 300, 5) for side in ("call", "put")
-            for price in [black_price(230.5, strike, days / 365, 0.3, side=side) + 0.06]
-        ]
-        for day, days in (("2026-12-18", 17), ("2027-01-01", 31))
-    }
+def test_documented_commands_work(quoted_market, words):
     name, *words = words
     tool = unwrap(getattr(options, name))
     settings, first = {}, next(iter(signature(tool).parameters))
