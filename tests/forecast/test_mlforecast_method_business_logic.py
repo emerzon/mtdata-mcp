@@ -20,6 +20,15 @@ class _DummyMLMethod(mlm.MLForecastMethod):
         return {"model": "dummy"}
 
 
+def _install(monkeypatch, forecaster):
+    """Stand in for the mlforecast package."""
+    package, transforms = ModuleType("mlforecast"), ModuleType("mlforecast.target_transforms")
+    package.MLForecast = forecaster
+    transforms.Differences = list
+    monkeypatch.setitem(sys.modules, "mlforecast", package)
+    monkeypatch.setitem(sys.modules, "mlforecast.target_transforms", transforms)
+
+
 def test_mlforecast_base_metadata_on_concrete_method():
     method = _DummyMLMethod()
     assert method.name == "dummy_ml"
@@ -43,8 +52,8 @@ def test_mlforecast_forecast_with_default_lags_exog_and_internal_param_filter(mo
     calls = {}
 
     class FakeMLForecast:
-        def __init__(self, models, freq, lags):
-            calls["init"] = {"models": models, "freq": freq, "lags": lags}
+        def __init__(self, models, freq, lags, target_transforms=None):
+            calls["init"] = {"models": models, "freq": freq, "lags": lags, "target_transforms": target_transforms}
 
         def fit(self, df, static_features=None, **kwargs):
             calls["fit"] = {"df": df, "static_features": static_features, "kwargs": kwargs}
@@ -59,9 +68,7 @@ def test_mlforecast_forecast_with_default_lags_exog_and_internal_param_filter(mo
                 }
             )
 
-    fake_ml_mod = ModuleType("mlforecast")
-    fake_ml_mod.MLForecast = FakeMLForecast
-    monkeypatch.setitem(sys.modules, "mlforecast", fake_ml_mod)
+    _install(monkeypatch, FakeMLForecast)
 
     exog_used = np.arange(6, dtype=float).reshape(-1, 1)
     exog_future = np.array([[10.0], [11.0], [12.0]])
@@ -81,9 +88,10 @@ def test_mlforecast_forecast_with_default_lags_exog_and_internal_param_filter(mo
 
     assert np.allclose(out.forecast, [11.0, 12.0, 13.0])
     assert out.ci_values is None
-    assert out.params_used == {"custom": 7, "lags": [1, 2, 3, 4, 5]}
+    assert out.params_used == {"custom": 7, "lags": list(range(1, 11)), "differences": 1}
     assert calls["init"]["freq"] == 1
-    assert calls["init"]["lags"] == [1, 2, 3, 4, 5]
+    assert calls["init"]["lags"] == list(range(1, 11))
+    assert calls["init"]["target_transforms"] == [[1]]
     # MLForecast 1.x: historical exog are merged into the train frame
     assert list(calls["fit"]["df"].columns) == ["unique_id", "ds", "y", "x0"]
     assert calls["fit"]["df"]["x0"].tolist() == exog_used[:, 0].tolist()
@@ -109,15 +117,13 @@ def test_mlforecast_train_accepts_historical_exog_without_future_exog(monkeypatc
     calls = {}
 
     class FakeMLForecast:
-        def __init__(self, models, freq, lags):
+        def __init__(self, models, freq, lags, target_transforms=None):
             calls["init"] = {"models": models, "freq": freq, "lags": lags}
 
         def fit(self, df, static_features=None, **kwargs):
             calls["fit"] = {"df": df, "static_features": static_features, "kwargs": kwargs}
 
-    fake_ml_mod = ModuleType("mlforecast")
-    fake_ml_mod.MLForecast = FakeMLForecast
-    monkeypatch.setitem(sys.modules, "mlforecast", fake_ml_mod)
+    _install(monkeypatch, FakeMLForecast)
 
     method = _DummyMLMethod()
     monkeypatch.setattr(method, "serialize_artifact", lambda _artifact: b"artifact")
@@ -132,7 +138,7 @@ def test_mlforecast_train_accepts_historical_exog_without_future_exog(monkeypatc
     )
 
     assert result.artifact_bytes == b"artifact"
-    assert result.params_used == {"lags": [1, 2, 3]}
+    assert result.params_used == {"lags": list(range(1, 11)), "differences": 1}
     assert calls["fit"]["df"]["x0"].tolist() == exog_used[:, 0].tolist()
     assert calls["fit"]["static_features"] == []
     assert result.metadata == {
@@ -186,7 +192,7 @@ def test_mlforecast_forecast_without_exog_uses_simple_fit_and_predict(monkeypatc
     calls = {}
 
     class FakeMLForecast:
-        def __init__(self, models, freq, lags):
+        def __init__(self, models, freq, lags, target_transforms=None):
             calls["lags"] = lags
 
         def fit(self, df, static_features=None, **kwargs):
@@ -197,9 +203,7 @@ def test_mlforecast_forecast_without_exog_uses_simple_fit_and_predict(monkeypatc
             calls["predict_x"] = X_df
             return pd.DataFrame({"unique_id": ["ts"], "dummy_ml": [9.0]})
 
-    fake_ml_mod = ModuleType("mlforecast")
-    fake_ml_mod.MLForecast = FakeMLForecast
-    monkeypatch.setitem(sys.modules, "mlforecast", fake_ml_mod)
+    _install(monkeypatch, FakeMLForecast)
 
     monkeypatch.setattr(
         common_mod,
@@ -212,11 +216,11 @@ def test_mlforecast_forecast_without_exog_uses_simple_fit_and_predict(monkeypatc
         pd.Series([1.0, 2.0]),
         horizon=1,
         seasonality=0,
-        params={"lags": [2, 4]},
+        params={"lags": [2, 4], "differences": 0},
     )
 
     assert np.allclose(out.forecast, [9.0])
-    assert out.params_used == {"lags": [2, 4]}
+    assert out.params_used == {"lags": [2, 4], "differences": 0}
     assert calls["lags"] == [2, 4]
     assert list(calls["fit_df"].columns) == ["y"]
     assert calls["static_features"] is None
@@ -225,15 +229,13 @@ def test_mlforecast_forecast_without_exog_uses_simple_fit_and_predict(monkeypatc
 
 def test_mlforecast_forecast_wraps_runtime_errors(monkeypatch):
     class FakeMLForecast:
-        def __init__(self, models, freq, lags):
+        def __init__(self, models, freq, lags, target_transforms=None):
             pass
 
         def fit(self, df, static_features=None, **kwargs):
             raise ValueError("fit exploded")
 
-    fake_ml_mod = ModuleType("mlforecast")
-    fake_ml_mod.MLForecast = FakeMLForecast
-    monkeypatch.setitem(sys.modules, "mlforecast", fake_ml_mod)
+    _install(monkeypatch, FakeMLForecast)
     monkeypatch.setattr(
         common_mod,
         "_create_training_dataframes",
@@ -246,7 +248,7 @@ def test_mlforecast_forecast_wraps_runtime_errors(monkeypatch):
 
 def test_mlforecast_forecast_requires_unique_id_rows(monkeypatch):
     class FakeMLForecast:
-        def __init__(self, models, freq, lags):
+        def __init__(self, models, freq, lags, target_transforms=None):
             pass
 
         def fit(self, df, static_features=None, **kwargs):
@@ -255,9 +257,7 @@ def test_mlforecast_forecast_requires_unique_id_rows(monkeypatch):
         def predict(self, h, X_df=None, **kwargs):
             return pd.DataFrame({"dummy_ml": [9.0]})
 
-    fake_ml_mod = ModuleType("mlforecast")
-    fake_ml_mod.MLForecast = FakeMLForecast
-    monkeypatch.setitem(sys.modules, "mlforecast", fake_ml_mod)
+    _install(monkeypatch, FakeMLForecast)
     monkeypatch.setattr(
         common_mod,
         "_create_training_dataframes",
@@ -290,7 +290,9 @@ def test_mlforecast_random_forest_get_model(monkeypatch):
 
     model = mlm.MLFRandomForest()._get_model({"n_estimators": "55", "max_depth": 4})
     assert isinstance(model, FakeRF)
-    assert captured["kwargs"] == {"n_estimators": 55, "max_depth": 4, "random_state": 42}
+    assert captured["kwargs"] == {
+        "n_estimators": 55, "max_depth": 4, "min_samples_leaf": 0.05, "max_features": 1 / 3, "random_state": 42,
+    }
     assert mlm.MLFRandomForest().required_packages == ["mlforecast", "scikit-learn"]
 
 
@@ -314,6 +316,7 @@ def test_mlforecast_lightgbm_get_model(monkeypatch):
         "learning_rate": 0.1,
         "num_leaves": 16,
         "max_depth": 6,
+        "min_child_samples": 50,
         "random_state": 42,
         "verbosity": -1,
     }
@@ -322,8 +325,7 @@ def test_mlforecast_lightgbm_get_model(monkeypatch):
 
 def test_generic_mlforecast_model_import_validation_and_param_filtering(monkeypatch):
     method = mlm.GenericMLForecastMethod()
-    with pytest.raises(ValueError, match="requires 'model'"):
-        method._get_model({})
+    assert type(method._get_model({})).__name__ == "Ridge"
 
     with pytest.raises(ValueError, match="not allowed"):
         method._get_model({"model": "missing.module.Class"})
@@ -369,3 +371,48 @@ def test_mlforecast_public_params_do_not_advertise_rolling_agg():
     for method_cls in (mlm.MLFRandomForest, mlm.MLFLightGBM, mlm.GenericMLForecastMethod):
         names = {row["name"] for row in method_cls.PARAMS}
         assert "rolling_agg" not in names
+
+
+def _walk(bars: int = 400, seed: int = 1) -> pd.Series:
+    return pd.Series(100.0 * np.exp(np.cumsum(np.random.default_rng(seed).normal(0, 1e-3, bars))))
+
+
+@pytest.mark.parametrize("method", [mlm.MLFLightGBM, mlm.MLFRandomForest, mlm.GenericMLForecastMethod])
+def test_price_forecasts_start_at_the_last_price(method):
+    pytest.importorskip("mlforecast")
+    # Prices end far above everything seen before. A tree that learns prices never forecasts such a level.
+    prices = pd.concat([_walk(), _walk(20) * 1.2], ignore_index=True)
+    answer = method().forecast(prices, 5, 24, {})
+    assert answer.params_used["differences"] == 1
+    assert answer.forecast == pytest.approx([prices.iloc[-1]] * 5, rel=0.02)
+    levels = method().forecast(prices, 5, 24, {"differences": 0})
+    if method is not mlm.GenericMLForecastMethod:
+        assert (levels.forecast < 0.95 * prices.iloc[-1]).all()
+
+
+def test_returns_are_learned_as_they_are():
+    pytest.importorskip("mlforecast")
+    returns = pd.Series(np.random.default_rng(2).normal(0, 1e-3, 400))
+    returns.iloc[-1] = 0.05
+    answer = mlm.MLFLightGBM().forecast(returns, 5, 24, {})
+    assert answer.params_used["differences"] == 0
+    assert np.abs(answer.forecast).max() < 0.002
+
+
+def test_a_season_is_learned_only_if_the_history_shows_one():
+    pytest.importorskip("mlforecast")
+    dips = _walk() * (1 - 0.003 * (np.arange(400) % 24 == 21))
+    assert mlm.MLFLightGBM().forecast(dips, 5, 24, {}).params_used["lags"] == [*range(1, 11), 24]
+    assert mlm.MLFLightGBM().forecast(_walk(), 5, 24, {}).params_used["lags"] == [*range(1, 11)]
+
+
+@pytest.mark.parametrize("value", [2, -1, "often"])
+def test_impossible_differences_are_refused(value):
+    pytest.importorskip("mlforecast")
+    with pytest.raises(ValueError):
+        mlm.MLFLightGBM().forecast(_walk(), 5, 24, {"differences": value})
+
+
+def test_lags_can_be_a_number():
+    pytest.importorskip("mlforecast")
+    assert mlm.MLFLightGBM().forecast(_walk(), 2, 24, {"lags": 3}).params_used["lags"] == [1, 2, 3]

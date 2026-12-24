@@ -91,11 +91,12 @@ _PRICE_SPACES: Dict[str, Space] = {
     "sarima": {**_ARMA, "P": _whole(0, 1), "Q": _whole(0, 1), "seasonality": Choices((4, 6, 12))},
     "hmm_mc": {"n_states": _whole(2, 4)},
     "analog": {"window_size": _whole(16, 128, log=True), "top_k": _whole(5, 50)},
-    "mlf_rf": {"n_estimators": _whole(100, 500), "max_depth": Choices((None, 5, 10, 20))},
+    # How closely the trees may follow the past.
+    "mlf_rf": {"min_samples_leaf": Range(0.01, 0.2, log=True)},
     "mlf_lightgbm": {
-        "n_estimators": _whole(50, 500, log=True),
-        "learning_rate": Range(0.01, 0.2, log=True),
-        "num_leaves": _whole(7, 63, log=True),
+        "n_estimators": _whole(25, 400, log=True),
+        "num_leaves": _whole(3, 31, log=True),
+        "min_child_samples": _whole(20, 200, log=True),
     },
     **dict.fromkeys(("nhits", "nbeatsx", "tft", "patchtst"), _NEURAL),
     **dict.fromkeys(("chronos_bolt", "chronos2", "timesfm", "timesfm3"), _CONTEXT),

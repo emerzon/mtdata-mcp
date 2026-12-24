@@ -114,7 +114,8 @@ def test_check_requirements_marks_chronos_unavailable_on_runtime_mismatch(monkey
 
 
 @pytest.mark.parametrize("method, slow", [
-    ("theta", False), ("mlf_lightgbm", False), ("sarima", True), ("sf_autoarima", True), ("chronos2", True),
+    ("theta", False), ("mlf_lightgbm", False), ("mlf_rf", False), ("sf_autoets", False), ("ensemble", False),
+    ("sarima", True), ("sf_autoarima", True), ("skt_autoets", True), ("chronos2", True),
     ("nonsense", False),
 ])
 def test_methods_that_take_long_per_forecast_are_known(method, slow):
