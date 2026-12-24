@@ -169,6 +169,16 @@ class TestPastBars:
         assert report["folds"][0]["realized_outcome"] == "timeout"
         assert report["folds"][0]["realized_ev"] == pytest.approx(100 * np.expm1(6 * 0.002))
 
+    def test_a_trade_with_an_unknown_order_does_not_count(self, market):
+        """It counted as one that loses its costs, although the option promises to leave it out."""
+        frame = climb(500, candles=True)
+        frame.loc[frame.index[-8], ["high", "low"]] *= [1.2, 0.8]  # the first bar after the last entry reaches every level
+        careful, neutral = (self._report(market, frame, same_bar_policy=policy) for policy in ("sl_first", "neutral"))
+        assert careful["folds"][-1]["realized_outcome"] == "sl" and careful["folds_completed"] == 3
+        last = neutral["folds"][-1]
+        assert (last["realized_outcome"], last["realized_ev"], neutral["folds_completed"]) == ("tie", None, 2)
+        assert neutral["mean_realized_ev"] == pytest.approx(np.mean([fold["realized_ev"] for fold in neutral["folds"][:-1]]))
+
     def test_the_pairs_are_chosen_like_the_one_in_the_answer(self, market):
         """The check traded the first pair of the ranking, also if the search would have passed it over."""
         frame = walk(1500, seed=1, growth=4e-4, candles=True)

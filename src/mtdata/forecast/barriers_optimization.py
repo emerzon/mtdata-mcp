@@ -276,7 +276,7 @@ def _optuna_search(
 
 
 def _observed_result(search: _Search, bars: pd.DataFrame, last_seen: int, row: pd.Series) -> Dict[str, Any]:
-    """Trade one pair over the bars that followed a past close.
+    """Trade one pair over the bars that followed a past close. The result is None if nobody knows which level came first.
 
     Uses each bar's open, high and low so that touches count as they would for a
     working order, and falls back to closes when the history lacks valid OHLC.
@@ -296,9 +296,9 @@ def _observed_result(search: _Search, bars: pd.DataFrame, last_seen: int, row: p
         future, anchor=costs.closing_price, tp=row["tp_price"], sl=row["sl_price"],
         policy=search.settings.same_bar_policy,
     )
-    result = 100 * sign * (price / costs.entry_price - 1) - costs.deducted
+    result = (100 * sign * (price / costs.entry_price - 1) - costs.deducted) * search.geometry.units_per_pct
     return {
-        "realized_ev": result * search.geometry.units_per_pct, "realized_outcome": label,
+        "realized_ev": None if label == "tie" else result, "realized_outcome": label,
         "ambiguous_bar": ambiguous, "path_basis": basis,
     }
 
@@ -329,11 +329,11 @@ def _walk_forward(search: _Search, method: str, history: BarHistory, bars: pd.Da
                 "entry_index": seen, "tp": best["tp"], "sl": best["sl"], "expected_ev": best["ev"],
                 **_observed_result(search, bars, seen, best),
             })
-    if not folds:
+    results = np.array([fold["realized_ev"] for fold in folds if fold["realized_ev"] is not None])
+    if not len(results):
         return {"error": "No pair could be tested on past bars."}
-    results = np.array([fold["realized_ev"] for fold in folds])
     error = {"realized_ev_se": results.std(ddof=1) / math.sqrt(len(results))} if len(results) > 1 else {}
-    return {"folds_completed": len(folds), "mean_realized_ev": results.mean(), **error, "folds": folds}
+    return {"folds_completed": len(results), "mean_realized_ev": results.mean(), **error, "folds": folds}
 
 
 def _checks(search: _Search, model: BarrierModel, best: pd.Series, market: Market) -> Dict[str, Any]:
