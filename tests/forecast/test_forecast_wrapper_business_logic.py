@@ -201,7 +201,7 @@ def test_forecast_delegates_to_engine_without_mutating_params(monkeypatch):
     assert params == {"alpha": 1}
 
 
-def test_forecast_defaults_to_reusable_model_cache(monkeypatch):
+def test_forecast_stores_no_models_by_default(monkeypatch):
     captured = {}
 
     def fake_engine(**kwargs):
@@ -213,7 +213,7 @@ def test_forecast_defaults_to_reusable_model_cache(monkeypatch):
     out = ff.forecast(symbol="EURUSD", timeframe="H1", method="theta", horizon=1)
 
     assert out["success"] is True
-    assert captured["model_cache"] == "reuse"
+    assert captured["model_cache"] == "use_existing"
 
 
 def test_forecast_engine_error_passthrough(monkeypatch):

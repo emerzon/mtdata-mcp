@@ -30,7 +30,7 @@ from mtdata.shared.request_context import ensure_request_id_scope
 
 from ...bootstrap.settings import load_environment
 from ...bootstrap.tools import bootstrap_tools, cli_tool_module_names
-from ...forecast.requests import ForecastGenerateRequest
+from ...forecast.requests import ForecastGenerateRequest, ModelCacheLiteral
 from ...shared.feature_flags import (
     MARKET_DEPTH_FETCH_ENV,
     MARKET_DEPTH_FETCH_FEATURE,
@@ -1205,14 +1205,12 @@ def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
     group_exec.add_argument(
         "--model-cache",
         dest="model_cache",
-        type=_case_insensitive_choice_parser(
-            ("reuse", "ephemeral", "require_existing")
-        ),
-        choices=("reuse", "ephemeral", "require_existing"),
-        default="reuse",
+        type=_case_insensitive_choice_parser(get_args(ModelCacheLiteral)),
+        choices=get_args(ModelCacheLiteral),
+        default=ForecastGenerateRequest.model_fields["model_cache"].default,
         help=(
-            "Trainable-model policy: reuse may persist a cache miss; ephemeral "
-            "does not read or write the store; require_existing rejects a miss."
+            "Stored models: use_existing takes a fitting one or trains for this forecast only; "
+            "reuse also stores what it trains; ephemeral ignores the store; require_existing never trains."
         ),
     )
 

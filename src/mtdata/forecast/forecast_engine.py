@@ -4,7 +4,17 @@ Forecast engine core logic and orchestration.
 
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Optional,
+    Tuple,
+    get_args,
+)
 
 import numpy as np
 import pandas as pd
@@ -86,7 +96,7 @@ from .interface import (
 from .model_compatibility import fingerprint_mismatches
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
 from .price_range import FEWEST_BARS, expected_moves, half_width
-from .requests import MAX_FORECAST_HORIZON, forecast_ci_alpha
+from .requests import MAX_FORECAST_HORIZON, ModelCacheLiteral, forecast_ci_alpha
 from .series_traits import default_seasonality
 
 if TYPE_CHECKING:
@@ -976,7 +986,7 @@ def _run_registered_forecast_method(
     dimred_params: Optional[Dict[str, Any]] = None,
     async_mode: bool = False,
     model_id: Optional[str] = None,
-    model_cache: Literal["reuse", "ephemeral", "require_existing"] = "reuse",
+    model_cache: ModelCacheLiteral = "use_existing",
 ) -> Tuple[np.ndarray, Optional[np.ndarray], Dict[str, Any]]:
     forecaster = ForecastRegistry.get(method_l)
     method_params = dict(params)
@@ -988,18 +998,12 @@ def _run_registered_forecast_method(
     if ci_alpha is not None and accepts_ci_param and 'ci_alpha' not in method_params:
         method_params['ci_alpha'] = ci_alpha
     requested_model_id = str(model_id or "").strip()
-    cache_policy = str(model_cache or "reuse").strip().lower()
-    if cache_policy not in {"reuse", "ephemeral", "require_existing"}:
-        raise ValueError(
-            "model_cache must be one of: reuse, ephemeral, require_existing"
-        )
-    if cache_policy == "ephemeral" and requested_model_id:
+    if model_cache not in get_args(ModelCacheLiteral):
+        raise ValueError(f"model_cache must be one of: {', '.join(get_args(ModelCacheLiteral))}")
+    if model_cache == "ephemeral" and requested_model_id:
         raise ValueError("model_id cannot be used with model_cache='ephemeral'")
-    if cache_policy != "reuse" and async_mode:
-        raise ValueError(
-            "async_mode requires model_cache='reuse' because background "
-            "training persists its artifact"
-        )
+    if async_mode and model_cache not in ("use_existing", "reuse"):
+        raise ValueError("async_mode stores the model that it trains, so model_cache must be use_existing or reuse")
     supports_training = bool(getattr(forecaster, 'supports_training', False))
     if async_mode and not supports_training:
         raise ValueError(
@@ -1079,24 +1083,22 @@ def _run_registered_forecast_method(
                 model, target_series, horizon, seasonality, method_params, exog_future=future_exog, **call_kwargs
             )
 
-        def answer(res: ForecastResult, model: "TrainedModelHandle | None", source: str, new_bars: int = 0):
-            context = model.metadata["training_context"] if model else spec.context
-            info = {
-                "model_id": model.model_id if model else None,
-                "source": source,
-                "reuse_policy": (
-                    "not_persisted" if model is None else "live_latest_artifact" if goes_on else "exact_training_anchor"
-                ),
-                "trained_at": format_epoch_utc(model.created_at) if model else None,
-                "training_end": format_epoch_utc(bar_close_epoch(context["training_end_epoch"], spec.timeframe)),
-                "training_bars": context["target_points"],
-                "model_staleness_bars": new_bars,
-            }
-            return res.forecast, res.ci_values, {
-                **(res.metadata or {}), "params_used": res.params_used, "model_info": info,
-            }
+        def answer(res: ForecastResult, model: Optional["TrainedModelHandle"] = None, new_bars: Optional[int] = None):
+            metadata = {**(res.metadata or {}), "params_used": res.params_used}
+            if model is not None:
+                learned_from = model.metadata["training_context"]
+                metadata["model_info"] = {
+                    "model_id": model.model_id,
+                    "source": "synchronous_training" if new_bars is None else "model_store",
+                    "reuse_policy": "live_latest_artifact" if goes_on else "exact_training_anchor",
+                    "trained_at": format_epoch_utc(model.created_at),
+                    "training_end": format_epoch_utc(bar_close_epoch(learned_from["training_end_epoch"], spec.timeframe)),
+                    "training_bars": learned_from["target_points"],
+                    "model_staleness_bars": new_bars or 0,
+                }
+            return res.forecast, res.ci_values, metadata
 
-        if cache_policy != "ephemeral":
+        if model_cache != "ephemeral":
             try:
                 if not storable:
                     raise _ModelUnusable("Features that UMAP has reduced look different to a stored model every time.")
@@ -1118,13 +1120,13 @@ def _run_registered_forecast_method(
                 res, new_bars = _forecast_with_stored_model(
                     forecaster, spec, stored, df["time"], predict, goes_on=goes_on,
                 )
-                return answer(res, stored, "model_store", new_bars)
+                return answer(res, stored, new_bars)
             except _ModelUnusable as exc:
                 if requested_model_id:
                     raise StoredModelError(
                         str(exc), remediation="Leave out model_id to train a new model for this forecast."
                     ) from exc
-                if cache_policy == "require_existing":
+                if model_cache == "require_existing":
                     raise StoredModelError(
                         str(exc), remediation="Train a model with forecast_train, or leave out model_cache=require_existing."
                     ) from exc
@@ -1137,13 +1139,13 @@ def _run_registered_forecast_method(
             target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe),
         )
         stored = None
-        if cache_policy != "ephemeral" and storable:
+        if model_cache == "reuse" and storable:
             from .model_store import model_store
 
             stored = store_model(model_store, spec, trained)
         res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
         res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
-        return answer(res, stored, "synchronous_training" if stored else "ephemeral_training")
+        return answer(res, stored)
 
     res = forecaster.forecast(
         target_series,
@@ -1643,7 +1645,7 @@ def forecast_engine(  # noqa: C901
     prefetched_denoise_spec: Optional[Any] = None,
     async_mode: bool = False,
     model_id: Optional[str] = None,
-    model_cache: Literal["reuse", "ephemeral", "require_existing"] = "reuse",
+    model_cache: ModelCacheLiteral = "use_existing",
 ) -> Dict[str, Any]:
     """Core forecast engine implementation.
 

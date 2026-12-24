@@ -7,6 +7,7 @@ os.environ.setdefault("NIXTLA_ID_AS_COL", "1")
 from ..shared.constants import DEFAULT_FORECAST_METHOD
 from ..shared.schema import DenoiseSpec, ForecastMethodLiteral, TimeframeLiteral
 from .exceptions import ForecastError, ForecastResultError, raise_if_error_result
+from .requests import ModelCacheLiteral
 
 
 def execute_forecast(
@@ -35,7 +36,7 @@ def execute_forecast(
     prefetched_denoise_spec: Optional[Any] = None,
     async_mode: bool = False,
     model_id: Optional[str] = None,
-    model_cache: Literal["reuse", "ephemeral", "require_existing"] = "reuse",
+    model_cache: ModelCacheLiteral = "use_existing",
 ) -> Dict[str, Any]:
     """Internal forecast entrypoint that raises ForecastError on failure."""
     try:
@@ -145,7 +146,7 @@ def forecast(
     prefetched_df: Optional[Any] = None,
     prefetched_base_col: Optional[str] = None,
     prefetched_denoise_spec: Optional[Any] = None,
-    model_cache: Literal["reuse", "ephemeral", "require_existing"] = "reuse",
+    model_cache: ModelCacheLiteral = "use_existing",
 ) -> Dict[str, Any]:
     """Compatibility entrypoint that returns expected forecast errors as data."""
     try:

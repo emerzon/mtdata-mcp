@@ -969,8 +969,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "task ID; one-shot CLI calls must run synchronously."
     ),
     ("forecast_generate", "model_cache"): (
-        "Model policy: reuse loads or trains a compatible model, ephemeral never "
-        "persists one, and require_existing fails unless a compatible model exists."
+        "Stored models: use_existing takes a fitting one or trains for this forecast only, "
+        "reuse also stores what it trains, ephemeral ignores the store, and "
+        "require_existing never trains."
     ),
     ("forecast_list_methods", "profile"): (
         "Filter methods by workflow profile: quickstart is a small native baseline "

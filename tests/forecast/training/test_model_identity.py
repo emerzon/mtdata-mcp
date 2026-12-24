@@ -70,7 +70,7 @@ def test_forecast_uses_the_model_that_was_trained_under_the_same_name(tools, sto
     {"method": "statsforecast:naive"},
 ])
 def test_model_id_of_an_answer_fits_the_same_request(tools, request_):
-    first = tools.generate(**request_)
+    first = tools.generate(**request_, model_cache="reuse")
     again = tools.generate(**request_, model_id=first["model_info"]["model_id"])
     assert again["model_info"]["source"] == "model_store"
     assert again["forecast"] == first["forecast"]

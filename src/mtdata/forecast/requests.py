@@ -48,6 +48,7 @@ from .barrier_constants import (
 
 VOLATILITY_PROXY_VALUES = ("squared_return", "abs_return", "log_r2")
 VolatilityProxyLiteral = Literal["squared_return", "abs_return", "log_r2"]
+ModelCacheLiteral = Literal["use_existing", "reuse", "ephemeral", "require_existing"]
 DEFAULT_VOLATILITY_PROXY = "abs_return"
 # General forecasters, which predict a proxy of volatility.
 VOLATILITY_PROXY_METHODS = ("arima", "sarima", "ets", "theta")
@@ -341,13 +342,12 @@ class ForecastGenerateRequest(_PublicForecastRequest):
             "forecast_train or forecast_models_list. Skips training when found."
         ),
     )
-    model_cache: Literal["reuse", "ephemeral", "require_existing"] = Field(
-        "reuse",
+    model_cache: ModelCacheLiteral = Field(
+        "use_existing",
         description=(
-            "Trainable-model cache policy. reuse loads a compatible artifact or "
-            "trains and persists one; ephemeral always trains without reading or "
-            "writing the model store; require_existing fails instead of training "
-            "when no compatible artifact exists."
+            "What to do with stored models. use_existing takes a fitting one, or trains a model for this forecast "
+            "only. reuse also stores that model for later. ephemeral always trains and leaves the store alone. "
+            "require_existing fails if no stored model fits."
         ),
     )
     detail: DetailLiteral = "compact"
@@ -388,10 +388,9 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     def _validate_time_window(self) -> "ForecastGenerateRequest":
         if self.model_cache == "ephemeral" and self.model_id is not None:
             raise ValueError("model_id cannot be used with model_cache='ephemeral'")
-        if self.model_cache != "reuse" and self.async_mode:
+        if self.async_mode and self.model_cache not in ("use_existing", "reuse"):
             raise ValueError(
-                "async_mode requires model_cache='reuse' because background "
-                "training persists its artifact"
+                "async_mode stores the model that it trains, so model_cache must be use_existing or reuse"
             )
         return self
 

@@ -218,9 +218,9 @@ def run_forecast_generate(  # noqa: C901
             dimred_method=request.dimred_method,
             dimred_params=request.dimred_params,
             target_spec=request.target_spec,
-            async_mode=getattr(request, 'async_mode', False),
-            model_id=getattr(request, 'model_id', None),
-            model_cache=getattr(request, 'model_cache', 'reuse'),
+            async_mode=request.async_mode,
+            model_id=request.model_id,
+            model_cache=request.model_cache,
         )
         if isinstance(out, dict):
             out = _attach_invalid_method_guidance(out)

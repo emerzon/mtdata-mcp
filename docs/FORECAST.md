@@ -433,13 +433,13 @@ Configuration (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)):
 - `MTDATA_MODEL_STORE` — root directory for cached models (default `~/.mtdata/models`).
 - `MTDATA_MODEL_TTL_DAYS` — cache idle expiry in days since last use (default `7`); this is not a maximum model age.
 
-`forecast_generate` auto-trains any trainable method in the background when
-called with `async_mode=true`; the response includes a `task_id` to poll with
-`forecast_task_status`. Without `async_mode`, it performs the same train,
-persist, and predict lifecycle synchronously under the default
-`model_cache=reuse` policy. Set `model_cache=ephemeral` to train and predict
-without reading or writing the persistent model store, or
-`model_cache=require_existing` to fail rather than train on a cache miss.
+`forecast_generate` trains any trainable method in the background when called
+with `async_mode=true`; the response includes a `task_id` to poll with
+`forecast_task_status`. Without it, a forecast uses a stored model if one fits,
+and otherwise trains one for itself without storing it, because most trainings
+take less than half a second. `model_cache=reuse` stores what it trains, which
+pays for settings that take seconds. `model_cache=ephemeral` ignores the store,
+and `model_cache=require_existing` never trains.
 
 Unexpected exceptions in an isolated forecast child are logged at `ERROR` with
 a bounded child traceback and captured stdout/stderr tails. These diagnostics

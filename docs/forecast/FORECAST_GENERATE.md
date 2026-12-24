@@ -77,7 +77,7 @@ For `analog` forecasts, `best_matches` names the most similar past stretches; se
 | `--library` | `native` | Method library: native, statsforecast, sktime, mlforecast, pretrained |
 | `--method` | `ensemble` | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
 | `--params` | — | Method-specific parameters (JSON or `key=value`) |
-| `--model-cache` | `reuse` | Trainable-model policy: `reuse` loads or persists an artifact, `ephemeral` trains without model-store reads/writes, and `require_existing` fails on a cache miss |
+| `--model-cache` | `use_existing` | What to do with [stored models](../FORECAST.md#background-training--model-store): `use_existing` takes a fitting one, or trains a model for this forecast only. `reuse` also stores that model for later. `ephemeral` ignores the store, and `require_existing` never trains |
 | `--model-id` | — | Reuse a compatible stored model artifact instead of training a new one |
 | `--async-mode` | `false` | Submit trainable methods to a persistent task runtime and return a task ID |
 
@@ -128,12 +128,11 @@ how to read the range and how well it holds.
 `direction` is published only when the whole range at the last bar lies above or below the
 last price. Moves smaller than usual for the horizon, or below 0.05%, are neutral.
 
-For trainable library methods, the default `--model-cache reuse` may write a
-new reusable artifact when no compatible model exists. Use `--model-cache
-ephemeral` for a fresh evaluation that leaves the model store unchanged, or
-`--model-cache require_existing` to prevent implicit training. Background
-training (`--async-mode`) always persists its artifact and therefore requires
-the default `reuse` policy.
+Some methods, such as `mlf_rf` and `sf_autoarima`, train a model first. That mostly takes less
+than half a second, so a forecast does not store its model. It uses one that you trained with
+`forecast_train`, if it fits. For settings that take seconds, add `--model-cache reuse`: the next
+forecast with the same settings from the same bar then finds the model. The short answer names a
+stored model in `model_info`, with the time of the last bar that it learned from.
 
 ### Pipeline
 | Parameter | Description |

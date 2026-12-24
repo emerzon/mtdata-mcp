@@ -148,7 +148,7 @@ class TestForecastGenerateRequestFields:
         req = ForecastGenerateRequest(symbol="EURUSD", timeframe="H1", method="nhits")
         assert req.async_mode is False
         assert req.model_id is None
-        assert req.model_cache == "reuse"
+        assert req.model_cache == "use_existing"
 
     def test_async_mode_can_be_set(self):
         from mtdata.forecast.requests import ForecastGenerateRequest

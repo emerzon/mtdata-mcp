@@ -2210,7 +2210,7 @@ class TestForecastGenerateIntegration:
         assert request.method == "ensemble"
         assert request.detail == "compact"
         assert request.effective_ci_alpha == 0.1
-        assert request.model_cache == "reuse"
+        assert request.model_cache == "use_existing"
         assert call_kwargs["__cli_raw"] is True
 
     @patch("mtdata.core.cli.api.discover_tools")

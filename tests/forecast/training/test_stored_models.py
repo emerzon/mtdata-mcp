@@ -21,6 +21,13 @@ def _closed_at(market, bars_ago=0):
     return format_epoch_utc(market.bars["time"].iloc[market.closed - 1 - bars_ago] + HOUR)
 
 
+def test_plain_forecast_uses_a_trained_model_but_stores_none(tools, store):
+    assert "model_info" not in tools.generate(method="made_up")
+    assert store.list_models() == []
+    trained = tools.wait(task_id=tools.train(method="made_up")["task_id"])
+    assert tools.generate(method="made_up")["model_info"]["model_id"] == trained["model_id"]
+
+
 def test_another_lookback_needs_another_model(forecast, store):
     short, usual = forecast(lookback=100), forecast()
     assert usual["model_info"]["source"] == "synchronous_training"
@@ -95,7 +102,7 @@ def test_model_that_knows_later_bars_is_refused(forecast, market):
 
 def test_ephemeral_forecast_leaves_the_store_alone(forecast, store, monkeypatch):
     first = forecast(model_cache="ephemeral")
-    assert first["model_info"]["source"] == "ephemeral_training"
+    assert "model_info" not in first
     assert store.list_models() == []
     forecast()
     monkeypatch.setattr(store, "load_bytes", Mock(side_effect=AssertionError("The store must not be read.")))
@@ -176,6 +183,6 @@ def test_features_from_umap_need_a_fresh_model(forecast, monkeypatch, store):
         "features": {"include": ["open", "high", "low"], "observed_future_policy": "carry_forward"},
         "dimred": {"method": "umap"},
     }
-    assert forecast(**request)["model_info"]["source"] == "ephemeral_training"
+    assert "model_info" not in forecast(**request)
     assert store.list_models() == []
     assert "UMAP" in forecast(**request, model_cache="require_existing")["error"]

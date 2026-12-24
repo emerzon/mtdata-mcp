@@ -196,7 +196,7 @@ def _patch_forecast_generate_schema(schema: Dict[str, Any]) -> None:
         },
         {
             "if": _explicit_value("async_mode", True),
-            "then": {"properties": {"model_cache": {"const": "reuse"}}},
+            "then": {"properties": {"model_cache": {"enum": ["use_existing", "reuse"]}}},
         },
     )
 
