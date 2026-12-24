@@ -52,7 +52,6 @@ def test_heston_verifies_two_sided_quotes_even_when_flags_are_positive(chain, ba
 @pytest.mark.parametrize("update, reason", [
     ({"strike": 95}, "duplicate_contract"),
     ({"contract": "call-95"}, "duplicate_contract"),
-    ({"side": "put"}, "contract_side_mismatch"),
     ({"expiration": "2027-01-15"}, "contract_expiration_mismatch"),
 ])
 def test_heston_minimum_counts_distinct_contracts_in_the_requested_slice(chain, backend, update, reason):

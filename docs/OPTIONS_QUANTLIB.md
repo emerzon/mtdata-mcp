@@ -88,103 +88,92 @@ the index whose options are listed.
 
 ### `options_chain`
 
-Fetch an options chain snapshot with filtering.
+Show the calls and puts for one expiration, with prices, volume, open interest
+(contracts that are still held) and [implied volatility](GLOSSARY.md#volatility).
 
 ```bash
-# Compact chain snapshot (calls + puts)
+# The 20 contracts nearest to the price, for the next expiration
 mtdata-cli options_chain AAPL --json
 
-# Calls from the next live listed expiration
-mtdata-cli options_chain AAPL --option-type call --json
+# Puts 5% to 10% below the price that expire in about a month
+mtdata-cli options_chain AAPL --expiration 30d --option-type put --min-moneyness-pct -10 --max-moneyness-pct -5 --json
 
-# Filter by liquidity
-mtdata-cli options_chain TSLA --min-open-interest 100 --min-volume 50 --json
+# Contracts that many people hold
+mtdata-cli options_chain TSLA --min-open-interest 100 --min-volume 50 --sort-by open_interest --json
 ```
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `symbol` | (required) | US-listed ticker. Venue suffixes such as `.L` and `.TO` are rejected |
-| `--expiration` | (nearest live listed date) | Currently listed expiration date `YYYY-MM-DD`. The default is the nearest expiration that is still live in US equity hours, which can be 0DTE. Use `options_expirations` to pick a later date. When `option_chain_quality` is not `live_usable`, the response includes `warnings` and `remediation` pointing at `--expiration`. |
+| `symbol` | (required) | US-listed share, fund or index, such as `AAPL`, `SPY` or `SPX` |
+| `--expiration` | (next one that still trades) | A listed date such as `2026-07-17`, or a distance: `30d` takes the listed date nearest to 30 days from now. `options_expirations` lists all dates |
 | `--option-type` | `both` | `call`, `put`, or `both` |
-| `--min-open-interest` | 0 | Minimum open interest filter; must be at least 0 |
-| `--min-volume` | 0 | Minimum volume filter; must be at least 0 |
-| `--min-strike` / `--max-strike` | (none) | Inclusive strike bounds, applied before pagination |
-| `--min-moneyness-pct` / `--max-moneyness-pct` | (none) | Inclusive moneyness bounds. Formula: `(strike / underlying_price - 1) * 100` |
-| `--quote-usable-only` | false | Requires a provider option-quote timestamp. Yahoo and Tradier do not supply one, so this filter is rejected with `capability_unavailable` before the chain is queried. Use `last_trade_recent_and_market_two_sided` or `options_heston_calibrate` instead |
-| `--max-quote-age-seconds` | (none) | Maximum option-quote age. Yahoo and Tradier do not supply quote timestamps, so this filter is rejected with `capability_unavailable` before the chain is queried |
+| `--min-open-interest` / `--min-volume` | 0 | Leave out contracts that few people hold or trade |
+| `--min-strike` / `--max-strike` | (none) | Range of strikes. Both ends belong to it |
+| `--min-moneyness-pct` / `--max-moneyness-pct` | (none) | The same as a distance from the price in percent: `-5` is 5% below |
+| `--quote-usable-only` | false | Show only contracts with a current bid and ask. Needs Tradier, because Yahoo does not say when it quoted |
+| `--max-quote-age-seconds` | (none) | Show only contracts whose quote changed that recently. Needs Tradier, too |
 | `--sort-by` | `nearest_strike` | `nearest_strike`, `strike`, `open_interest`, `volume`, or `moneyness_pct` |
-| `--limit` | 20 compact; 200 full | Maximum contracts to return; must be at least 1 |
-| `--offset` | 0 | Zero-based index of the first contract in this live page |
+| `--limit` | 20 (200 with `--detail full`) | Most contracts to show |
+| `--offset` | 0 | Contracts to skip, for the next page. Each page is a new request, so prices can move in between |
 
-Chain results report exact filtered `available_count` (after side, liquidity,
-strike, moneyness, and quote filters), `selection_order`, `retrieved_at`, and
-the standard nested `pagination` object. Offset pages are independent live
-queries, not a cursor over one immutable snapshot. Prefer strike/moneyness
-filters and a larger `--limit` over paging when you need one consistent slice.
+If a filter leaves nothing, the warning names it and says what there is instead,
+for example the largest open interest.
 
-```bash
-mtdata-cli options_chain AAPL --min-moneyness-pct 5 --max-moneyness-pct 10 --option-type put --json
-mtdata-cli options_chain AAPL --limit 20 --offset 0 --json
+**Reading the answer.** Each row in `options` is one contract. What all of them
+have in common is told once in `shared_contract_status`. `days_to_expiry` counts
+from the time of the quotes to the end of the contract, so you can pass it to
+`options_barrier_price --maturity-days` as it is.
+
+**Can you rely on the prices?** `success: true` means that the provider
+answered, not that you can trade at these prices. `option_chain_quality` sums up
+the quotes:
+
+| Value | Meaning |
+|-------|---------|
+| `quote_freshness_unavailable` | The usual value with Yahoo. There are bids and asks, but Yahoo does not say how old they are. `newest_trade_at` is the best hint |
+| `live_usable` | Every contract shown has a current bid and ask |
+| `partially_usable` | Some have. `quote_usability_reason` says what is wrong with the others |
+| `unusable` | None has, often because the US market is closed |
+| `no_contracts` | No contract passes your filters |
+
+With Tradier, a quote is current if it changed in the last 15 minutes. While the
+market is open, an older one of the same day counts as well, because a quote
+stands until somebody changes it. That only holds while the feed itself is
+alive: `quotes_as_of` is its newest time.
+
+**What a contract delivers.** One standard contract on a share or fund stands
+for 100 shares, and its holder can exercise it on any day (`exercise_style:
+american`). Options on an index such as SPX pay cash and are mostly exercised on
+the last day only (`european`; those on OEX are American). `contract_multiplier`
+turns a price into money:
+
+```text
+cost of one contract = ask × contract_multiplier
 ```
 
-Underlying quotes may include Yahoo `market_state` values. Treat them as venue
-session labels, not mtdata freshness:
+If it is missing, or if `multiplier_status` is not `standard`, the contract was
+changed by a split or a merger. Look it up at your broker before you calculate.
+
+**When a contract ends.** Most options live until 16:00 New York time on their
+last day, and until 13:00 on half days such as Christmas Eve. The monthly options
+on SPX, NDX, RUT and DJX, and all on VIX, are settled at the open of that day, so
+their last chance to trade is the day before. `expires_at` has the exact time.
+
+**The price of the underlying** has its own age in `underlying_data_age_seconds`.
+Yahoo's `market_state` tells which session it is from:
 
 | `market_state` | Meaning |
 |----------------|---------|
-| `PREPRE` | Overnight / pre-pre-market |
-| `PRE` | Regular pre-market |
-| `REGULAR` | Regular cash session |
+| `PREPRE` | Night, before the pre-market |
+| `PRE` | Pre-market |
+| `REGULAR` | Regular session |
 | `POST` | After-hours |
-| `POSTPOST` | Post-after-hours / overnight |
-| `CLOSED` | Officially closed |
+| `POSTPOST` | Night, after the after-hours session |
+| `CLOSED` | Closed |
 
-`option_chain_quality` (`live_usable`, `partially_usable`, `unusable`) is the
-actionability flag. `success: true` means the provider call succeeded, not that
-quotes are live-tradable.
-
-Each option row reports the provider's `contract_size` classification,
-`contract_multiplier`, `settlement_type`, deliverable status, and
-`premium_quote_unit`. Compact JSON keeps those safety fields explicit. A
-provider-classified `REGULAR` US equity option has a multiplier of 100 and
-physical delivery of 100 shares. Cash-settled index options such as SPX/SPXW
-and XSP keep multiplier 100, report `settlement_type: cash`, and do **not**
-claim a physical deliverable. `REGULAR` never implies physical delivery by
-itself. Convert a quoted bid, ask, or last price to cash premium only when the
-row multiplier is known:
-
-```text
-cash premium = quoted premium × contract_multiplier
-```
-
-Expiration and chain results expose an `underlying_quote` envelope with venue,
-exchange timezone, market state, quote source, and delay metadata when the
-provider supplies it. That envelope describes the underlying quote only; it is
-not the option-contract venue.
-
-Every option row separately reports last-trade time (`contract_as_of`,
-`contract_timestamp_source: provider_last_trade`) and quote freshness.
-Yahoo and Tradier currently do not supply option quote timestamps, so
-`quote_freshness` is `unknown` and `quote_usable_for_live_analysis` is false.
-A recent last trade plus a two-sided market is reported as
-`last_trade_recent_and_market_two_sided` and is **not** treated as a current
-quote. Compact JSON always keeps `contract_data_stale`,
-`quote_usable_for_live_analysis`, `last_trade_recent_and_market_two_sided`,
-and `quote_freshness` on each row. `--quote-usable-only` and
-`--max-quote-age-seconds` are live-quote filters; they are not last-trade
-proxies and are rejected for the current Yahoo/Tradier providers.
-
-Greeks are a stable nullable contract: `greeks_available`, `greeks_source`,
-and `greeks_unavailable_reason`. Tradier may supply delta/gamma/theta/vega/rho.
-Yahoo currently supplies implied volatility without Greeks. Compact JSON keeps
-any Greeks that are present.
-
-Provider timestamps up to 30 seconds ahead of the local clock are reported as
-`clock_skew_within_tolerance` and are not marked stale solely for that skew.
-Larger future skew is still treated as stale for live-decision safety, and the
-response names the mismatch with `underlying_timestamp_warning` (also copied
-into compact `underlying_quote`) so a real-time `is_delayed: false` quote is
-never silently stale.
+If Yahoo contradicts itself about the delay of that price, a warning says so and
+`is_delayed` is left out. A price from the future means that the clock of your
+computer is slow. Turn on time synchronisation then, because all ages are wrong.
 
 ---
 
@@ -387,7 +376,3 @@ Heston barrier engine, not the analytic Black–Scholes barrier.
 - [forecast/VOLATILITY.md](forecast/VOLATILITY.md) — Volatility estimation methods
 - [FINVIZ.md](FINVIZ.md) — Fundamental data
 - [GLOSSARY.md](GLOSSARY.md) — Term definitions
-
-Underlying quote `delay_seconds` is a delivery-delay duration in seconds, separate from timestamp age. If provider delay indicators disagree, `underlying_quote.delay_status` is `conflicting`, the raw indicators are retained, and no definitive `is_delayed` or delay duration is emitted.
-
-Compact chains place identical explanatory reason strings in `shared_contract_status`, which applies to every returned contract. Each row retains its live-usability and Greeks-availability flags; differing reasons stay on their rows. Full detail retains every per-contract field.

@@ -1,6 +1,6 @@
-from __future__ import annotations
+"""Option chains and expirations from Yahoo and Tradier, in one form."""
 
-"""Options market-data service helpers."""
+from __future__ import annotations
 
 import datetime as _dt
 import email.utils as _email_utils
@@ -9,17 +9,18 @@ import math
 import re
 import threading as _threading
 import time as _time
-from decimal import Decimal
-from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from functools import lru_cache
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from urllib.parse import quote as url_quote
 from zoneinfo import ZoneInfo
 
+import holidays
 import requests
 
 from ..bootstrap.settings import options_data_config
-from ..utils.coercion import coerce_finite_float
+from ..utils.coercion import coerce_finite_float, finite_real
 from ..utils.freshness import round_age_seconds
-from ..utils.time import parse_iso_utc
+from ..utils.time import format_epoch_utc, parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +40,6 @@ _YAHOO_BACKOFF_SECONDS = 0.5
 # A request that waits keeps a worker of the server from all other tools.
 _YAHOO_PATIENCE_SECONDS = 5.0
 _YAHOO_MIN_REQUEST_INTERVAL_SECONDS = 1.0
-_OPTIONS_QUOTE_STALE_AFTER_SECONDS = 900.0
-_OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS = 30.0
-_OPTION_CONTRACT_STALE_AFTER_SECONDS = 900.0
-_US_EQUITY_OPTIONS_TZ = ZoneInfo("America/New_York")
-_US_EQUITY_OPTIONS_CLOSE = _dt.time(16, 0)
 _YAHOO_SESSION: Optional[requests.Session] = None
 _YAHOO_CRUMB: Optional[str] = None
 _YAHOO_SESSION_LOCK = _threading.Lock()
@@ -51,28 +47,52 @@ _YAHOO_AUTH_LOCK = _threading.Lock()
 _YAHOO_RATE_LIMIT_LOCK = _threading.Lock()
 _YAHOO_LAST_REQUEST_MONOTONIC = 0.0
 _OPTIONS_PROVIDER_MODES = {"auto", "tradier", "yahoo"}
-_OPTIONS_PROVIDERS_WITH_QUOTE_TIMESTAMPS: frozenset[str] = frozenset()
-_OPTIONS_MONEYNESS_FORMULA = "(strike / underlying_price - 1) * 100"
-_CASH_SETTLED_INDEX_ROOTS = frozenset(
-    {
-        "SPX",
-        "SPXW",
-        "XSP",
-        "NDX",
-        "NDXP",
-        "RUT",
-        "RUTW",
-        "DJX",
-        "VIX",
-        "OEX",
-        "XEO",
-    }
-)
-_GREEK_FIELD_NAMES = ("delta", "gamma", "theta", "vega", "rho")
+_PROVIDERS_WITH_QUOTE_TIMES = frozenset({"tradier"})
+
+CURRENT_FOR_SECONDS = 900.0
+_CLOCK_TOLERANCE_SECONDS = 30.0
+_NEW_YORK = ZoneInfo("America/New_York")
+# Providers send 0 or 0.00001 for a volatility that they could not work out.
+_LOWEST_VOLATILITY = 0.01
+
+
+class _IndexOption(NamedTuple):
+    exercise_style: str
+    settles_at_open: bool  # The opening prices of the last day decide, so trading ends the evening before.
+
+
+# Options that settle in cash, by the root of the contract code, from the specifications of Cboe and Nasdaq.
+_INDEX_OPTIONS = {
+    "SPX": _IndexOption("european", True), "SPXW": _IndexOption("european", False),
+    "XSP": _IndexOption("european", False),
+    "NDX": _IndexOption("european", True), "NDXP": _IndexOption("european", False),
+    "XND": _IndexOption("european", False),
+    "RUT": _IndexOption("european", True), "RUTW": _IndexOption("european", False),
+    "MRUT": _IndexOption("european", False),
+    "DJX": _IndexOption("european", True),
+    "VIX": _IndexOption("european", True), "VIXW": _IndexOption("european", True),
+    "OEX": _IndexOption("american", False), "XEO": _IndexOption("european", False),
+}
 # What a broker calls an index, and roots of weekly options, by the index whose options are listed.
 _LISTED_INDEX = {
     "US500": "SPX", "NAS100": "NDX", "USTEC": "NDX", "US2000": "RUT", "US30": "DJX",
     "SPXW": "SPX", "NDXP": "NDX", "RUTW": "RUT", "VIXW": "VIX",
+}
+# Root, date, side and strike, as in SPXW261218C06900000. A digit at the end of the root marks an adjusted contract.
+_CONTRACT_CODE = re.compile(r"([A-Z]+\d?)\d{6}[CP]\d{8}")
+# Tradier passes on the Greeks of ORATS: theta for one day, vega for one point of volatility.
+_GREEKS = {
+    "delta": "delta", "gamma": "gamma", "theta": "theta_per_day", "vega": "vega_per_vol_point", "rho": "rho",
+}
+_YAHOO_NAMES = {
+    "contract": "contractSymbol", "strike": "strike", "bid": "bid", "ask": "ask", "last": "lastPrice",
+    "change": "change", "percent_change": "percentChange", "volume": "volume", "open_interest": "openInterest",
+    "size": "contractSize", "traded": "lastTradeDate", "expiration": "expiration",
+}
+_TRADIER_NAMES = {
+    "contract": "symbol", "strike": "strike", "bid": "bid", "ask": "ask", "last": "last",
+    "change": "change", "percent_change": "change_percentage", "volume": "volume", "open_interest": "open_interest",
+    "size": "contract_size", "traded": "trade_date", "expiration": "expiration_date",
 }
 
 
@@ -85,572 +105,140 @@ class OptionsError(ValueError):
         self.final = final  # Another provider would not help.
 
 
+def get_options_expirations(symbol: str) -> Dict[str, Any]:
+    """List the expirations of the options on a symbol."""
+    return _ask_providers(symbol, {"yahoo": _yahoo_expirations, "tradier": _tradier_expirations})
+
+
+def get_options_chain(symbol: str, expiration: Optional[str] = None, *, min_days: int = 0) -> Dict[str, Any]:
+    """Load all calls and puts of one expiration.
+
+    ``expiration`` is a listed date, or a distance such as "30d" for the listed date nearest to it. Without it, the next
+    one is taken that still trades and is at least ``min_days`` away.
+    """
+    return _ask_providers(symbol, {
+        "yahoo": lambda spelling: _yahoo_chain(spelling, expiration, min_days),
+        "tradier": lambda spelling: _tradier_chain(spelling, expiration, min_days),
+    })
+
+
+def provider_has_quote_times(provider: str) -> bool:
+    """Tell whether a provider says when an option was quoted. Yahoo knows the last trade only."""
+    return provider in _PROVIDERS_WITH_QUOTE_TIMES
+
+
+def options_providers() -> List[str]:
+    """Name the providers that are asked, in this order."""
+    mode = _requested_options_provider_mode()
+    if mode == "tradier" or (mode == "auto" and options_data_config.api_key):
+        return ["tradier", "yahoo"]
+    return ["yahoo"]
+
+
+@lru_cache(maxsize=512)
+def trading_hours(day: _dt.date) -> Optional[Tuple[_dt.datetime, _dt.datetime]]:
+    """Return when options start and stop trading on a day, in New York time, or None if they do not trade."""
+    if day.weekday() >= 5 or day in holidays.financial_holidays("XNYS", years=day.year):
+        return None
+    half_day = day in holidays.financial_holidays("XNYS", years=day.year, categories=("half_day",))
+    return _at(day, 9, 30), _at(day, 13 if half_day else 16)
+
+
+def _at(day: _dt.date, hour: int, minute: int = 0) -> _dt.datetime:
+    return _dt.datetime.combine(day, _dt.time(hour, minute), tzinfo=_NEW_YORK)
+
+
 def _now() -> _dt.datetime:
     return _dt.datetime.fromtimestamp(_time.time(), tz=_dt.timezone.utc)
 
 
-def _finite_option_quote(value: Any) -> Optional[float]:
-    return None if isinstance(value, bool) else coerce_finite_float(value)
+def _last_trading_moment(now: _dt.datetime) -> _dt.datetime:
+    """Return ``now`` while options trade, and otherwise the end of the latest session."""
+    day = now.astimezone(_NEW_YORK).date()
+    while (hours := trading_hours(day)) is None or now < hours[0]:
+        day -= _dt.timedelta(days=1)
+    return min(now, hours[1])
 
 
-def _positive_price(value: Any) -> Optional[float]:
-    price = _finite_option_quote(value)
-    return price if price is not None and price > 0 else None
+def _expires_at(day: _dt.date, root: Optional[str]) -> _dt.datetime:
+    """Return when the value of an option with this root is settled."""
+    start, end = trading_hours(day) or (_at(day, 9, 30), _at(day, 16))
+    index = _INDEX_OPTIONS.get(root or "")
+    return start if index and index.settles_at_open else end
 
 
-def _underlying_price(provider: str, quote: Dict[str, Any]) -> Optional[float]:
-    if provider == "yahoo":
-        return _positive_price(quote.get("regularMarketPrice"))
-    return _positive_price(quote.get("last")) or _positive_price(quote.get("close"))
+def _still_trades(day: str, symbol: str, now: _dt.datetime) -> bool:
+    """Tell whether any option on a symbol lives on: on their last day those of SPXW outlive those of SPX."""
+    roots = [root for root in _INDEX_OPTIONS if _LISTED_INDEX.get(root, root) == symbol] or [None]
+    return max(_expires_at(_dt.date.fromisoformat(day), root) for root in roots) > now
 
 
-def _options_quote_metadata(
-    provider: str,
-    quote: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    quote = quote if isinstance(quote, dict) else {}
-    if provider == "yahoo":
-        timestamp_value = quote.get("regularMarketTime")
-        price_source = "yahoo_regular_market_price"
-        price_session = "regular_market"
-    elif _positive_price(quote.get("last")) is None and _positive_price(quote.get("close")) is not None:
-        # The last trade clock cannot establish the age of a closing price.
-        timestamp_value = None
-        price_source = "tradier_close"
-        price_session = "provider_reported_close"
-    else:
-        timestamp_value = quote.get("trade_date") or quote.get("last_trade_date")
-        price_source = "tradier_last"
-        price_session = "provider_reported_last"
-    timestamp_epoch = _parse_tradier_epoch(timestamp_value)
-    metadata: Dict[str, Any] = {
-        "provider": provider,
-        "cached": False,
-        "stale_after_seconds": _OPTIONS_QUOTE_STALE_AFTER_SECONDS,
-        "underlying_price_source": price_source,
-        "underlying_price_session": price_session,
-    }
-    if timestamp_epoch is None or timestamp_epoch <= 0:
-        metadata.update(
-            {
-                "as_of": None,
-                "data_age_seconds": None,
-                "data_stale": None,
-                "freshness": "unknown",
-                "freshness_reason": "provider_quote_timestamp_unavailable",
-            }
-        )
-        return metadata
-
-    now_epoch = float(_time.time())
-    raw_age = now_epoch - float(timestamp_epoch)
-    timestamp_in_future = raw_age < -1.0
-    timestamp_skew_seconds = max(0.0, -raw_age)
-    future_skew_outside_tolerance = (
-        timestamp_skew_seconds > _OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS
-    )
-    metadata.update(
-        {
-            "as_of": _dt.datetime.fromtimestamp(
-                float(timestamp_epoch), tz=_dt.timezone.utc
-            ).isoformat().replace("+00:00", "Z"),
-            "data_age_seconds": round_age_seconds(max(0.0, raw_age)),
-            "data_stale": (
-                True
-                if future_skew_outside_tolerance
-                else raw_age > _OPTIONS_QUOTE_STALE_AFTER_SECONDS
-            ),
-            "freshness": (
-                "clock_skew"
-                if timestamp_in_future
-                else "stale"
-                if raw_age > _OPTIONS_QUOTE_STALE_AFTER_SECONDS
-                else "provider_timestamped"
-            ),
-        }
-    )
-    if timestamp_in_future:
-        metadata.update(
-            {
-                "timestamp_ahead_of_wall_clock": True,
-                "timestamp_skew_seconds": round(timestamp_skew_seconds, 3),
-                "timestamp_skew_tolerance_seconds": (
-                    _OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS
-                ),
-                "freshness_reason": (
-                    "provider_quote_timestamp_in_future"
-                    if future_skew_outside_tolerance
-                    else "clock_skew_within_tolerance"
-                ),
-            }
-        )
-        if future_skew_outside_tolerance:
-            metadata["timestamp_warning"] = (
-                "Provider quote timestamp is "
-                f"{round(timestamp_skew_seconds, 3):g}s ahead of the local wall "
-                "clock "
-                f"(tolerance {_OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS:g}s); "
-                "verify system time before trusting age-based freshness."
+def _choose_expiration(provider: str, symbol: str, listed: List[str], wanted: Optional[str], min_days: int) -> str:
+    distance = re.fullmatch(r"(\d+)d", wanted or "")
+    if wanted and not distance:
+        if wanted not in listed:
+            raise OptionsError(
+                provider, "options_expiration_not_listed", f"No options on {symbol} expire on {wanted}.", final=True,
+                expiration=wanted, expirations=listed,
+                remediation="Choose one of these expirations, or leave expiration out for the next one.",
+                related_tools=["options_expirations"],
             )
-    elif raw_age > _OPTIONS_QUOTE_STALE_AFTER_SECONDS:
-        metadata["freshness_reason"] = "provider_quote_age_exceeds_live_threshold"
-    return metadata
-
-
-def _options_underlying_metadata(
-    provider: str,
-    quote: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Name underlying-quote freshness explicitly in an options result."""
-    metadata = _options_quote_metadata(provider, quote)
-    out: Dict[str, Any] = {
-        key: metadata[key]
-        for key in (
-            "provider",
-            "cached",
-            "underlying_price_source",
-            "underlying_price_session",
+        return wanted
+    now = _now()
+    today = now.astimezone(_NEW_YORK).date()
+    days = {day: (_dt.date.fromisoformat(day) - today).days for day in listed if _still_trades(day, symbol, now)}
+    days = {day: away for day, away in days.items() if away >= min_days}
+    if not days:
+        raise OptionsError(
+            provider, "options_expiration_not_listed", f"No options on {symbol} live for {max(min_days, 1)} more days.",
+            final=True, expirations=listed, remediation="Choose another symbol, or wait until later dates are listed.",
         )
-        if key in metadata
-    }
-    key_map = {
-        "as_of": "underlying_as_of",
-        "data_age_seconds": "underlying_data_age_seconds",
-        "data_stale": "underlying_data_stale",
-        "stale_after_seconds": "underlying_stale_after_seconds",
-        "freshness": "underlying_freshness",
-        "freshness_reason": "underlying_freshness_reason",
-        "timestamp_ahead_of_wall_clock": (
-            "underlying_timestamp_ahead_of_wall_clock"
-        ),
-        "timestamp_skew_seconds": "underlying_timestamp_skew_seconds",
-        "timestamp_skew_tolerance_seconds": (
-            "underlying_timestamp_skew_tolerance_seconds"
-        ),
-        "timestamp_warning": "underlying_timestamp_warning",
-    }
-    for source_key, target_key in key_map.items():
-        if source_key in metadata:
-            out[target_key] = metadata[source_key]
-    envelope = _underlying_quote_envelope(provider, quote)
-    if envelope:
-        for key in (
-            "timestamp_ahead_of_wall_clock",
-            "timestamp_skew_seconds",
-            "timestamp_skew_tolerance_seconds",
-            "timestamp_warning",
-        ):
-            if key in metadata:
-                envelope[key] = metadata[key]
-        if metadata.get("freshness") == "clock_skew":
-            envelope["freshness"] = "clock_skew"
-            if "freshness_reason" in metadata:
-                envelope["freshness_reason"] = metadata["freshness_reason"]
-        out["underlying_quote"] = envelope
-    if metadata.get("timestamp_warning"):
-        out["warnings"] = [metadata["timestamp_warning"]]
-    if envelope.get("delay_status") == "conflicting":
-        out.setdefault("warnings", []).append({
-            "code": "underlying_quote_delay_conflict",
-            "scope": "underlying_quote",
-            "message": "Provider delay indicators disagree; underlying quote delivery delay is unverified.",
-            "details": envelope["provider_delay_indicators"],
-        })
-    return out
+    target = int(distance[1]) if distance else 0
+    return min(days, key=lambda day: abs(days[day] - target))
 
 
-def _underlying_quote_envelope(
-    provider: str,
-    quote: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Venue/delay metadata for the underlying quote, not option contracts."""
-    quote = quote if isinstance(quote, dict) else {}
-    if provider == "yahoo":
-        delay_raw = quote.get("exchangeDataDelayedBy")
-        delay_seconds = None
-        if delay_raw not in (None, ""):
-            delay_seconds = _finite_option_quote(delay_raw)
-            if delay_seconds is not None and delay_seconds < 0:
-                delay_seconds = None
-        if delay_seconds is not None:
-            delay_seconds *= 60  # Yahoo exchangeDataDelayedBy is in minutes.
-        is_delayed = None if delay_seconds is None else delay_seconds > 0
-        envelope = {
-            "scope": "underlying_quote",
-            "exchange": quote.get("exchange"),
-            "venue": quote.get("fullExchangeName"),
-            "exchange_timezone": quote.get("exchangeTimezoneName"),
-            "market_state": quote.get("marketState"),
-            "quote_source": quote.get("quoteSourceName"),
-            "is_delayed": is_delayed,
-            "delay_seconds": delay_seconds,
-        }
-        source_label = str(quote.get("quoteSourceName") or "").casefold()
-        source_delayed = True if "delayed" in source_label else False if "real time" in source_label else None
-        if source_delayed is not None and is_delayed is not None and source_delayed != is_delayed:
-            envelope.update({
-                "delay_status": "conflicting",
-                "is_delayed": None,
-                "delay_seconds": None,
-                "provider_delay_indicators": {
-                    "exchangeDataDelayedBy": delay_raw,
-                    "quoteSourceName": quote.get("quoteSourceName"),
-                },
-            })
-    else:
-        delay_raw = quote.get("delay")
-        delay_seconds = None
-        if delay_raw not in (None, ""):
-            delay_seconds = _finite_option_quote(delay_raw)
-            if delay_seconds is not None and delay_seconds < 0:
-                delay_seconds = None
-        envelope = {
-            "scope": "underlying_quote",
-            "exchange": quote.get("exch") or quote.get("exchange"),
-            "venue": quote.get("exch_description") or quote.get("description"),
-            "exchange_timezone": quote.get("exchange_timezone"),
-            "market_state": quote.get("market_state") or quote.get("type"),
-            "quote_source": provider,
-            "is_delayed": None if delay_seconds is None else delay_seconds > 0,
-            "delay_seconds": delay_seconds,
-        }
-    return {
-        key: value
-        for key, value in envelope.items()
-        if value not in (None, "")
-    }
+def _yahoo_expirations(symbol: str) -> Dict[str, Any]:
+    answer = _fetch_yahoo_options_payload(symbol)
+    return _expirations_answer("yahoo", symbol, sorted(_yahoo_days(answer)), answer.get("quote"))
 
 
-def _options_catalog_metadata() -> Dict[str, Any]:
-    return {
-        "catalog_fetched_at": _dt.datetime.fromtimestamp(
-            float(_time.time()), tz=_dt.timezone.utc
-        ).isoformat().replace("+00:00", "Z"),
-        "catalog_cached": False,
-        "catalog_freshness": "fetched_now",
-    }
-
-
-def _option_contract_market_metadata(
-    *,
-    last_trade_epoch: Any,
-    bid: Any,
-    ask: Any,
-    now_epoch: Optional[float] = None,
-    quote_epoch: Any = None,
-) -> Dict[str, Any]:
-    """Qualify last-trade recency separately from quote freshness."""
-    timestamp_epoch = _parse_tradier_epoch(last_trade_epoch)
-    bid_value = _finite_option_quote(bid)
-    ask_value = _finite_option_quote(ask)
-    if bid_value is None or ask_value is None:
-        quote_quality = "unavailable"
-    elif bid_value <= 0.0 and ask_value <= 0.0:
-        quote_quality = "zero_sided"
-    elif bid_value <= 0.0 or ask_value <= 0.0:
-        quote_quality = "one_sided"
-    elif ask_value < bid_value:
-        quote_quality = "crossed"
-    else:
-        quote_quality = "two_sided"
-
-    metadata: Dict[str, Any] = {
-        "contract_timestamp_source": "provider_last_trade",
-        "contract_stale_after_seconds": _OPTION_CONTRACT_STALE_AFTER_SECONDS,
-        "quote_quality": quote_quality,
-    }
-    if timestamp_epoch is None or timestamp_epoch <= 0:
-        metadata.update(
-            {
-                "contract_as_of": None,
-                "contract_data_age_seconds": None,
-                "contract_data_stale": None,
-                "contract_freshness": "unknown",
-                "contract_freshness_reason": (
-                    "provider_contract_timestamp_unavailable"
-                ),
-            }
+def _yahoo_chain(symbol: str, wanted: Optional[str], min_days: int) -> Dict[str, Any]:
+    answer = _fetch_yahoo_options_payload(symbol)
+    days = _yahoo_days(answer)
+    if not days:
+        raise _no_options("yahoo", symbol)
+    expiration = _choose_expiration("yahoo", symbol.removeprefix("^"), sorted(days), wanted, min_days)
+    # The first answer holds the chain of the nearest expiration.
+    chain = _yahoo_slice(answer, expiration, was_requested=False)
+    if chain is None:
+        answer = _fetch_yahoo_options_payload(symbol, days[expiration])
+        chain = _yahoo_slice(answer, expiration, was_requested=True)
+    if chain is None:
+        raise OptionsError(
+            "yahoo", "chain_expiration_mismatch", f"Yahoo sent another expiration than {expiration}.", final=True,
         )
-    else:
-        observed_epoch = float(_time.time()) if now_epoch is None else float(now_epoch)
-        raw_age = observed_epoch - float(timestamp_epoch)
-        future_skew_seconds = max(0.0, -raw_age)
-        future_skew_outside_tolerance = (
-            future_skew_seconds > _OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS
-        )
-        contract_stale = (
-            future_skew_outside_tolerance
-            or raw_age > _OPTION_CONTRACT_STALE_AFTER_SECONDS
-        )
-        metadata.update(
-            {
-                "contract_as_of": _dt.datetime.fromtimestamp(
-                    float(timestamp_epoch),
-                    tz=_dt.timezone.utc,
-                )
-                .isoformat()
-                .replace("+00:00", "Z"),
-                "contract_data_age_seconds": round_age_seconds(max(0.0, raw_age)),
-                "contract_data_stale": bool(contract_stale),
-                "contract_freshness": (
-                    "clock_skew"
-                    if raw_age < -1.0
-                    else "stale"
-                    if contract_stale
-                    else "provider_timestamped"
-                ),
-            }
-        )
-        if raw_age < -1.0:
-            metadata["contract_timestamp_skew_seconds"] = round(
-                future_skew_seconds,
-                3,
-            )
-            metadata["contract_freshness_reason"] = (
-                "provider_contract_timestamp_in_future"
-                if future_skew_outside_tolerance
-                else "clock_skew_within_tolerance"
-            )
-            if future_skew_outside_tolerance:
-                metadata["contract_timestamp_warning"] = (
-                    "Contract last-trade timestamp is "
-                    f"{round(future_skew_seconds, 3):g}s ahead of the local wall "
-                    "clock "
-                    f"(tolerance {_OPTIONS_QUOTE_FUTURE_TOLERANCE_SECONDS:g}s); "
-                    "verify system time before trusting age-based freshness."
-                )
-        elif contract_stale:
-            metadata["contract_freshness_reason"] = (
-                "provider_contract_age_exceeds_live_threshold"
-            )
-
-    last_trade_recent = metadata.get("contract_data_stale") is False
-    metadata["last_trade_recent_and_market_two_sided"] = (
-        quote_quality == "two_sided" and last_trade_recent
+    contracts = (
+        _contract(row, _YAHOO_NAMES, side=side, volatilities=[row.get("impliedVolatility")])
+        for side in ("call", "put") for row in _dicts(chain.get(f"{side}s"))
     )
-
-    quote_timestamp_epoch = _parse_tradier_epoch(quote_epoch)
-    if quote_timestamp_epoch is None or quote_timestamp_epoch <= 0:
-        metadata["quote_freshness"] = "unknown"
-        metadata["quote_freshness_reason"] = (
-            "provider_quote_timestamp_unavailable"
-        )
-        metadata["quote_usable_for_live_analysis"] = False
-        if quote_quality != "two_sided":
-            metadata["quote_usability_reason"] = f"quote_{quote_quality}"
-        else:
-            metadata["quote_usability_reason"] = "quote_timestamp_unavailable"
-        return metadata
-
-    observed_epoch = float(_time.time()) if now_epoch is None else float(now_epoch)
-    quote_age = observed_epoch - float(quote_timestamp_epoch)
-    quote_stale = quote_age > _OPTION_CONTRACT_STALE_AFTER_SECONDS
-    metadata["quote_as_of"] = (
-        _dt.datetime.fromtimestamp(
-            float(quote_timestamp_epoch),
-            tz=_dt.timezone.utc,
-        )
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
-    metadata["quote_age_seconds"] = round_age_seconds(max(0.0, quote_age))
-    metadata["quote_freshness"] = "stale" if quote_stale else "provider_timestamped"
-    metadata["quote_freshness_reason"] = (
-        "provider_quote_age_exceeds_live_threshold"
-        if quote_stale
-        else "provider_quote_timestamped"
-    )
-    quote_usable = quote_quality == "two_sided" and not quote_stale
-    metadata["quote_usable_for_live_analysis"] = quote_usable
-    if quote_quality != "two_sided":
-        metadata["quote_usability_reason"] = f"quote_{quote_quality}"
-    elif quote_stale:
-        metadata["quote_usability_reason"] = "quote_timestamp_stale"
-    else:
-        metadata["quote_usability_reason"] = "two_sided_timestamped_quote"
-    return metadata
+    return _chain_answer("yahoo", symbol, expiration, sorted(days), answer.get("quote"), contracts)
 
 
-def _option_chain_quality_metadata(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Summarize freshness and quote usability for returned contracts."""
-    count = len(rows)
-    timestamped_count = sum(
-        1 for row in rows if row.get("contract_as_of") not in (None, "")
-    )
-    current_count = sum(
-        1 for row in rows if row.get("contract_data_stale") is False
-    )
-    stale_count = sum(
-        1 for row in rows if row.get("contract_data_stale") is True
-    )
-    usable_count = sum(
-        1 for row in rows if row.get("quote_usable_for_live_analysis") is True
-    )
-    observed_times = sorted(
-        str(row["contract_as_of"])
-        for row in rows
-        if row.get("contract_as_of") not in (None, "")
-    )
-    if not rows:
-        freshness = "unknown"
-    elif stale_count:
-        freshness = "stale" if stale_count == count else "mixed"
-    elif timestamped_count < count:
-        freshness = "unknown" if timestamped_count == 0 else "mixed"
-    else:
-        freshness = "current"
-    timestamp_capability_missing = (
-        count > 0
-        and all(
-            row.get("quote_usability_reason") == "quote_timestamp_unavailable"
-            for row in rows
-        )
-    )
-    quality = (
-        "live_usable"
-        if count > 0 and usable_count == count
-        else "partially_usable"
-        if usable_count > 0
-        else "quote_freshness_unavailable"
-        if timestamp_capability_missing
-        else "unusable"
-    )
-    out: Dict[str, Any] = {
-        "option_contract_stale_after_seconds": (
-            _OPTION_CONTRACT_STALE_AFTER_SECONDS
-        ),
-        "option_contract_count": count,
-        "option_contract_timestamped_count": timestamped_count,
-        "option_contract_current_count": current_count,
-        "option_contract_stale_count": stale_count,
-        "option_contract_quote_usable_count": usable_count,
-        "option_chain_data_stale": (
-            True
-            if stale_count
-            else False
-            if count > 0 and timestamped_count == count
-            else None
-        ),
-        "option_chain_freshness": freshness,
-        "option_chain_quality": quality,
-        "option_chain_live_usable": quality == "live_usable",
-        "quote_freshness_supported_by_provider": not timestamp_capability_missing,
-    }
-    if observed_times:
-        out["option_contract_earliest_as_of"] = observed_times[0]
-        out["option_contract_latest_as_of"] = observed_times[-1]
-    last_trade_proxy_count = sum(
-        1
-        for row in rows
-        if row.get("last_trade_recent_and_market_two_sided") is True
-    )
-    out["option_contract_last_trade_proxy_count"] = last_trade_proxy_count
-    if quality != "live_usable":
-        out["warnings"] = [
-            (
-                "Returned option contracts are not all live-usable. Quote "
-                "usability requires a provider quote timestamp; last-trade "
-                "recency is reported separately and is not quote freshness."
-            ),
-        ]
-        if quality == "quote_freshness_unavailable":
-            out["warnings"].append(
-                "This provider does not supply option quote timestamps, so "
-                "live quote freshness cannot be verified even when last-trade "
-                "times and two-sided markets are present. The current Yahoo "
-                "and Tradier adapters both lack this capability."
-            )
-            out["related_tools"] = ["options_provider_status"]
-            out["remediation"] = (
-                "Use this chain for research only and verify executable quotes "
-                "with your broker. Switching between the current Yahoo and "
-                "Tradier adapters or retrying another expiration cannot provide "
-                "verifiable option quote freshness."
-            )
-        else:
-            out["warnings"].append(
-                "If this chain is unusable, pass --expiration from "
-                "options_expirations to pick a later listed expiry, or retry "
-                "during regular US cash-session hours."
-            )
-            out["related_tools"] = ["options_expirations"]
-            out["remediation"] = (
-                "Call options_expirations, then retry options_chain with "
-                "--expiration YYYY-MM-DD."
-            )
-    return out
-
-
-def _parse_retry_after_seconds(value: Any) -> Optional[float]:
-    """Read a Retry-After header, which holds a number of seconds or a date."""
-    if value in (None, ""):
-        return None
-    seconds = coerce_finite_float(value)
-    if seconds is None:
-        try:
-            seconds = _email_utils.parsedate_to_datetime(str(value)).timestamp() - _time.time()
-        except (OverflowError, TypeError, ValueError):
-            return None
-    return max(0.0, seconds)
-
-
-def _to_numeric(
-    value: Any,
-    numeric_type: type,
-    default: Any,
-    *,
-    field_name: Optional[str] = None,
-) -> Any:
-    try:
-        return numeric_type(value)
-    except Exception as exc:
-        fallback = numeric_type(default)
-        if value not in (None, ""):
-            type_name = getattr(numeric_type, "__name__", str(numeric_type))
-            field_label = f" '{field_name}'" if field_name else ""
-            logger.warning(
-                "Failed to coerce Yahoo options%s value %r to %s; using default %r: %s",
-                field_label,
-                value,
-                type_name,
-                fallback,
-                exc,
-            )
-        return fallback
-
-
-def _extract_expiration_epochs(payload: Dict[str, Any]) -> List[int]:
-    expiration_epochs = payload.get("expirationDates", [])
-    if not isinstance(expiration_epochs, list):
-        return []
-    by_date: dict[str, int] = {}
-    for value in expiration_epochs:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        if not 0 < value < 1e11 or int(value) != value:
-            continue
-        epoch = int(value)
-        day = _epoch_to_ymd(epoch)
-        by_date[day] = min(by_date.get(day, epoch), epoch)
-    return sorted(by_date.values())
-
-
-def _epoch_to_ymd(epoch: int) -> str:
-    dt = _dt.datetime.fromtimestamp(int(epoch), tz=_dt.timezone.utc)
-    return dt.strftime("%Y-%m-%d")
-
-
-def _matches_expiration(value: Any, selected: str) -> bool:
-    """Omitted expiry inherits the requested slice; explicit dates must agree."""
-    if value in (None, "") or str(value).strip() == selected:
-        return True
-    epoch = _finite_option_quote(value)
-    return bool(epoch and 0 < epoch < 1e11 and epoch.is_integer() and _epoch_to_ymd(int(epoch)) == selected)
+def _yahoo_days(answer: Dict[str, Any]) -> Dict[str, int]:
+    """Return the epoch by which Yahoo knows each expiration, by date."""
+    epochs = answer.get("expirationDates")
+    days: Dict[str, int] = {}
+    for value in epochs if isinstance(epochs, list) else []:
+        epoch = _number(value)
+        if epoch and 0 < epoch < 1e11 and epoch.is_integer():
+            day = _dt.datetime.fromtimestamp(epoch, tz=_dt.timezone.utc).date().isoformat()
+            days[day] = min(days.get(day, int(epoch)), int(epoch))
+    return days
 
 
 def _yahoo_slice(answer: Dict[str, Any], expiration: str, *, was_requested: bool) -> Optional[Dict[str, Any]]:
     """Return the chain of one expiration. One without a date counts only if that expiration was asked for."""
-    slices = [item for item in answer.get("options") or [] if isinstance(item, dict)]
+    slices = _dicts(answer.get("options"))
     undated_counts = was_requested and len(slices) == 1
     return next((
         item for item in slices
@@ -659,147 +247,318 @@ def _yahoo_slice(answer: Dict[str, Any], expiration: str, *, was_requested: bool
     ), None)
 
 
-def _us_equity_option_expiration_is_live(
-    expiration: str,
-    *,
-    now: Optional[_dt.datetime] = None,
-) -> bool:
-    """Return True if a listed US equity expiration is still the live weekly."""
-    try:
-        expiry = _dt.date.fromisoformat(str(expiration).strip())
-    except ValueError:
-        return False
-    reference = now or _now()
-    if reference.tzinfo is None:
-        reference = reference.replace(tzinfo=_dt.timezone.utc)
-    local = reference.astimezone(_US_EQUITY_OPTIONS_TZ)
-    if expiry > local.date():
-        return True
-    if expiry < local.date():
-        return False
-    return local.timetz().replace(tzinfo=None) < _US_EQUITY_OPTIONS_CLOSE
+def _tradier_expirations(symbol: str) -> Dict[str, Any]:
+    days = _tradier_days(symbol)
+    return _expirations_answer("tradier", symbol, days, _tradier_quote(symbol) if days else None)
 
 
-def _select_options_expiration(
-    expirations: List[str],
-    requested: Optional[str],
-    *,
-    now: Optional[_dt.datetime] = None,
-) -> Tuple[str, str, bool]:
-    """Return (chosen, status, defaulted) for a listed expiration."""
-    if requested not in (None, ""):
-        chosen = str(requested).strip()
-        if chosen not in expirations:
-            status = "unlisted"
-        else:
-            status = (
-                "listed"
-                if _us_equity_option_expiration_is_live(chosen, now=now)
-                else "expired"
-            )
-        return chosen, status, False
-    listed = [
-        item
-        for item in expirations
-        if _us_equity_option_expiration_is_live(item, now=now)
-    ]
-    if listed:
-        return listed[0], "listed", True
-    return expirations[0], "expired", True
-
-
-def _not_listed(provider: str, expiration: str, expirations: List[str]) -> OptionsError:
-    return OptionsError(
-        provider, "options_expiration_not_listed", f"No options expire on {expiration}.", final=True,
-        expiration=expiration, expirations=expirations,
-        remediation="Choose one of the listed expirations, or leave it out for the next one.",
-        related_tools=["options_expirations"],
+def _tradier_chain(symbol: str, wanted: Optional[str], min_days: int) -> Dict[str, Any]:
+    days = _tradier_days(symbol)
+    if not days:
+        raise _no_options("tradier", symbol)
+    expiration = _choose_expiration("tradier", symbol, days, wanted, min_days)
+    answer = _tradier_http_get(
+        "/markets/options/chains", params={"symbol": symbol, "expiration": expiration, "greeks": "true"},
     )
+    quote = _tradier_quote(symbol)
+    contracts = (
+        _contract(
+            row, _TRADIER_NAMES, side=row.get("option_type"),
+            quoted=max(_epoch(row.get("bid_date")) or 0, _epoch(row.get("ask_date")) or 0) or None,
+            volatilities=[greeks.get("mid_iv"), greeks.get("smv_vol")], greeks=greeks,
+        )
+        for row in _dicts((answer.get("options") or {}).get("option"))
+        for greeks in [row.get("greeks") or {}]
+    )
+    return _chain_answer("tradier", symbol, expiration, days, quote, contracts)
 
 
-def _no_options(provider: str, symbol: str) -> OptionsError:
-    return OptionsError(provider, "options_data_not_found", f"{_provider_label(provider)} has no options for {symbol}.")
+def _tradier_days(symbol: str) -> List[str]:
+    answer = _tradier_http_get(
+        "/markets/options/expirations", params={"symbol": symbol, "includeAllRoots": "true", "strikes": "false"},
+    )
+    days = (answer.get("expirations") or {}).get("date") or []
+    return sorted({day for day in ([days] if isinstance(days, str) else days) if _is_date(day)})
 
 
-def _build_yahoo_session() -> requests.Session:
-    """Create a configured Yahoo HTTP session."""
-    return requests.Session()
+def _tradier_quote(symbol: str) -> Dict[str, Any]:
+    """Return the quote of the underlying. A chain is useful without it."""
+    try:
+        answer = _tradier_http_get("/markets/quotes", params={"symbols": symbol})
+    except OptionsError as error:
+        logger.warning("No quote for %s: %s", symbol, error)
+        return {}
+    return next(iter(_dicts((answer.get("quotes") or {}).get("quote"))), {})
+
+
+def _expirations_answer(
+    provider: str, symbol: str, days: List[str], quote: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    if not days:
+        raise _no_options(provider, symbol)
+    return {
+        "provider": provider,
+        **_underlying(provider, quote or {}),
+        "retrieved_at": format_epoch_utc(_time.time()),
+        "expirations": days,
+    }
+
+
+def _contract(row: Dict[str, Any], names: Dict[str, str], **more: Any) -> Dict[str, Any]:
+    """Read a contract into the names that both providers share."""
+    contract = {ours: row.get(theirs) for ours, theirs in names.items()}
+    code = _CONTRACT_CODE.fullmatch(str(contract["contract"]))
+    root = code[1] if code else None
+    return {**contract, "root": root, "traded": _epoch(contract["traded"]), "quoted": None, "greeks": {}, **more}
+
+
+def _chain_answer(
+    provider: str, symbol: str, expiration: str, listed: List[str], quote: Optional[Dict[str, Any]],
+    contracts: Iterable[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Bring all contracts of one expiration into the same form, whoever sent them."""
+    contracts = [
+        contract for contract in contracts
+        if _positive(contract["strike"]) and contract["side"] in ("call", "put")
+        and _matches_expiration(contract["expiration"], expiration)
+    ]
+    if not contracts:
+        raise OptionsError(
+            provider, "options_data_not_found",
+            f"{_provider_label(provider)} sent no contracts on {symbol} for {expiration}.",
+        )
+    now, quote, underlier = _now(), quote or {}, symbol.removeprefix("^")
+    underlying = _underlying(provider, quote)
+    is_index = symbol != underlier or str(quote.get("quoteType") or quote.get("type")).lower() == "index"
+    newest_quote, newest_trade = (
+        max((contract[name] for contract in contracts if contract[name]), default=None) for name in ("quoted", "traded")
+    )
+    last_moment = _last_trading_moment(now)
+    seen_at = newest_quote or last_moment.timestamp()
+    current_since = now.timestamp() - CURRENT_FOR_SECONDS
+    if last_moment == now and newest_quote and newest_quote >= current_since:
+        # A quote stands until it changes. As long as the feed is current, all quotes of this session are.
+        current_since = trading_hours(now.astimezone(_NEW_YORK).date())[0].timestamp()
+
+    rows, settled = [], 0
+    still_trades = _still_trades(expiration, underlier, now)
+    for contract in contracts:
+        end = _expires_at(_dt.date.fromisoformat(expiration), contract["root"] or underlier).timestamp()
+        if still_trades and end <= seen_at:
+            settled += 1
+            continue
+        rows.append({
+            **_contract_values(contract, provider, underlying["underlying_price"]),
+            **_quote_state(contract, now=now.timestamp(), current_since=current_since),
+            **_contract_terms(contract, underlier, is_index),
+            "expires_at": format_epoch_utc(end),
+            "days_to_expiry": round(max(0.0, end - seen_at) / 86400, 4),
+        })
+    warnings = underlying.pop("warnings", [])
+    if settled:
+        warnings.append(f"{settled} contracts are left out, because they were settled at this morning's open.")
+    return {
+        "provider": provider,
+        **underlying,
+        "retrieved_at": format_epoch_utc(now.timestamp()),
+        "expiration": expiration,
+        "expiration_status": "listed" if still_trades else "expired",
+        "market_open": last_moment == now,
+        "quotes_as_of": format_epoch_utc(newest_quote),
+        "newest_trade_at": format_epoch_utc(newest_trade),
+        "expirations": listed,
+        "options": rows,
+        **({"warnings": warnings} if warnings else {}),
+    }
+
+
+def _underlying(provider: str, quote: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the price of the underlying with its age, and what the provider says about its quotes."""
+    if provider == "yahoo":
+        price, epoch = _positive(quote.get("regularMarketPrice")), _epoch(quote.get("regularMarketTime"))
+        source, about = "yahoo_regular_market_price", _yahoo_quote_source(quote)
+    else:
+        price, epoch, source = _positive(quote.get("last")), _epoch(quote.get("trade_date")), "tradier_last"
+        if price is None:  # The time of the last trade says nothing about the close.
+            price, epoch, source = _positive(quote.get("close")), None, "tradier_close"
+        about = {"exchange": quote.get("exch")}
+    age = None if epoch is None else _time.time() - epoch
+    about = {name: value for name, value in about.items() if value not in (None, "")}
+    warnings: List[Any] = []
+    if age is not None and age < -_CLOCK_TOLERANCE_SECONDS:
+        warnings.append(
+            f"The price of the underlying is dated {-age:.0f} seconds in the future. This computer's clock is probably "
+            "slow, and then all ages in this answer are wrong. Turn on time synchronisation in Windows."
+        )
+    if about.get("delay_status") == "conflicting":
+        warnings.append({
+            "code": "underlying_quote_delay_conflict",
+            "message": "Yahoo contradicts itself about the delay of the underlying price, so it may be delayed.",
+            "details": about["provider_delay_indicators"],
+        })
+    return {
+        "underlying_price": price,
+        "currency": quote.get("currency") or ("USD" if provider == "tradier" else None),
+        "underlying_as_of": format_epoch_utc(epoch),
+        "underlying_data_age_seconds": None if age is None else round_age_seconds(max(0.0, age)),
+        "underlying_data_stale": None if age is None else not -_CLOCK_TOLERANCE_SECONDS <= age <= CURRENT_FOR_SECONDS,
+        "underlying_price_source": source,
+        **({"underlying_quote": about} if about else {}),
+        **({"warnings": warnings} if warnings else {}),
+    }
+
+
+def _yahoo_quote_source(quote: Dict[str, Any]) -> Dict[str, Any]:
+    delay_minutes = _number(quote.get("exchangeDataDelayedBy"))
+    delayed = None if delay_minutes is None or delay_minutes < 0 else delay_minutes > 0
+    label = str(quote.get("quoteSourceName") or "").casefold()
+    labelled_delayed = True if "delayed" in label else False if "real time" in label else None
+    about = {
+        "exchange": quote.get("exchange"),
+        "venue": quote.get("fullExchangeName"),
+        "exchange_timezone": quote.get("exchangeTimezoneName"),
+        "market_state": quote.get("marketState"),
+        "quote_source": quote.get("quoteSourceName"),
+    }
+    if None not in (delayed, labelled_delayed) and delayed != labelled_delayed:
+        indicators = {name: quote.get(name) for name in ("exchangeDataDelayedBy", "quoteSourceName")}
+        return {**about, "delay_status": "conflicting", "provider_delay_indicators": indicators}
+    return {**about, "is_delayed": delayed, "delay_seconds": None if delayed is None else delay_minutes * 60}
+
+
+def _contract_values(contract: Dict[str, Any], provider: str, price: Optional[float]) -> Dict[str, Any]:
+    strike, side, greeks = _positive(contract["strike"]), contract["side"], contract["greeks"]
+    volatilities = map(_number, contract["volatilities"])
+    volatility = next((value for value in volatilities if value and value >= _LOWEST_VOLATILITY), None)
+    known = {field: value for name, field in _GREEKS.items() if (value := _number(greeks.get(name))) is not None}
+    if not any(known.values()):
+        known = {}
+    updated = format_epoch_utc(_epoch(greeks.get("updated_at")))
+    return {
+        "side": side,
+        "contract": contract["contract"],
+        "strike": strike,
+        "bid": _number(contract["bid"]),
+        "ask": _number(contract["ask"]),
+        "last": _number(contract["last"]),
+        "change": _number(contract["change"]),
+        "percent_change": _number(contract["percent_change"]),
+        "volume": _count(contract["volume"]),
+        "open_interest": _count(contract["open_interest"]),
+        "in_the_money": None if price is None else price > strike if side == "call" else price < strike,
+        "implied_volatility": volatility,
+        **({} if volatility is None else {"implied_volatility_source": provider, "implied_volatility_as_of": updated}),
+        **known,
+        **({"greeks_source": provider, "greeks_as_of": updated} if known else {}),
+    }
+
+
+def _quote_state(contract: Dict[str, Any], *, now: float, current_since: float) -> Dict[str, Any]:
+    """Say when a contract was traded and quoted, and whether that quote can be used now."""
+    quoted = contract["quoted"]
+    flaw = quote_flaw(_number(contract["bid"]), _number(contract["ask"])) or (
+        "quote_timestamp_unavailable" if quoted is None else "quote_timestamp_stale" if quoted < current_since else None
+    )
+    return {
+        "last_trade_at": format_epoch_utc(contract["traded"]),
+        "quote_as_of": format_epoch_utc(quoted),
+        "quote_age_seconds": None if quoted is None else round_age_seconds(max(0.0, now - quoted)),
+        "quote_usable_for_live_analysis": flaw is None,
+        **({"quote_usability_reason": flaw} if flaw else {}),
+    }
+
+
+def quote_flaw(bid: Optional[float], ask: Optional[float]) -> Optional[str]:
+    """Name what keeps a quote from having a middle, or return None."""
+    if bid is None or ask is None:
+        return "quote_unavailable"
+    if bid <= 0 and ask <= 0:
+        return "quote_zero_sided"
+    if bid <= 0 or ask <= 0:
+        return "quote_one_sided"
+    return "quote_crossed" if ask < bid else None
+
+
+def _contract_terms(contract: Dict[str, Any], underlier: str, is_index: bool) -> Dict[str, Any]:
+    """Say what one contract stands for. The provider's size alone does not tell shares from cash."""
+    size, root = str(contract["size"] or "").strip().upper(), contract["root"] or underlier
+    multiplier = 100 if size == "REGULAR" else int(size) if size.isdecimal() and int(size) > 0 else None
+    index = _INDEX_OPTIONS.get(root)
+    # Of an index that is not in the table only the multiplier is known.
+    standard = multiplier == 100 and not root[-1].isdigit() and (index is not None or not is_index)
+    if index:
+        settlement, style = "cash", index.exercise_style
+    else:
+        settlement, style = ("physical", "american") if standard else (None, None)
+    return {
+        "contract_multiplier": multiplier,
+        "multiplier_status": (
+            "standard" if standard
+            else "from_provider" if multiplier
+            else "unavailable_nonstandard_or_adjusted" if size
+            else "unavailable_provider_metadata_missing"
+        ),
+        "settlement_type": settlement,
+        "exercise_style": style,
+        "deliverable": "100 underlying shares" if settlement == "physical" else None,
+    }
+
+
+def _matches_expiration(value: Any, selected: str) -> bool:
+    """A contract without a date belongs to the chain that was asked for; a date must agree."""
+    if value in (None, "") or str(value).strip() == selected:
+        return True
+    epoch = _number(value)
+    return bool(epoch and 0 < epoch < 1e11) and format_epoch_utc(epoch)[:10] == selected
+
+
+def _is_date(value: Any) -> bool:
+    try:
+        return _dt.date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
+
+
+def _dicts(value: Any) -> List[Dict[str, Any]]:
+    """Return the rows of an answer. Tradier sends a single row without a list around it."""
+    return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
+
+
+_number = finite_real
+
+
+def _positive(value: Any) -> Optional[float]:
+    found = _number(value)
+    return found if found is not None and found > 0 else None
+
+
+def _count(value: Any) -> int:
+    return int(_positive(value) or 0)
+
+
+def _epoch(value: Any) -> Optional[float]:
+    """Read a time in seconds, in milliseconds or as ISO text. Text without a zone is UTC."""
+    found = _number(value)
+    try:
+        if found is None:
+            found = parse_iso_utc(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+    if 1e12 <= found < 1e13:
+        found /= 1000
+    return found if 0 < found < 1e11 else None
 
 
 def _get_yahoo_session() -> requests.Session:
     global _YAHOO_SESSION
     with _YAHOO_SESSION_LOCK:
         if _YAHOO_SESSION is None:
-            _YAHOO_SESSION = _build_yahoo_session()
+            _YAHOO_SESSION = requests.Session()
         return _YAHOO_SESSION
 
 
 def _requested_options_provider_mode() -> str:
-    return str(getattr(options_data_config, "provider", "yahoo")).strip().lower()
-
-
-def _configured_options_provider_mode() -> str:
-    provider = _requested_options_provider_mode()
-    if provider not in _OPTIONS_PROVIDER_MODES:
-        return "yahoo"
-    return provider
-
-
-def _options_provider_attempt_order() -> List[str]:
-    provider = _configured_options_provider_mode()
-    if provider == "yahoo":
-        return ["yahoo"]
-    if provider == "auto":
-        return ["tradier", "yahoo"] if getattr(options_data_config, "api_key", None) else ["yahoo"]
-    return ["tradier", "yahoo"]
-
-
-def _configured_options_provider() -> str:
-    return _options_provider_attempt_order()[0]
-
-
-def provider_has_option_quote_timestamps(provider: str) -> bool:
-    return str(provider or "").strip().lower() in _OPTIONS_PROVIDERS_WITH_QUOTE_TIMESTAMPS
-
-
-def quote_timestamp_filter_capability_error(
-    *,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-    provider: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    """Reject live-quote filters when no attempted provider timestamps quotes."""
-    if not quote_usable_only and max_quote_age_seconds is None:
-        return None
-    providers = _options_provider_attempt_order()
-    if any(provider_has_option_quote_timestamps(name) for name in providers):
-        return None
-    effective = str(provider or (providers[0] if providers else "yahoo")).strip().lower()
-    requested = []
-    if quote_usable_only:
-        requested.append("quote_usable_only")
-    if max_quote_age_seconds is not None:
-        requested.append("max_quote_age_seconds")
-    return {
-        "success": False,
-        "error": (
-            "Quote usability filters require a provider option-quote timestamp. "
-            "Yahoo and Tradier currently supply last-trade time only, so "
-            + " and ".join(f"--{name.replace('_', '-')}" for name in requested)
-            + " cannot be applied."
-        ),
-        "error_code": "capability_unavailable",
-        "capability": "option_quote_timestamps",
-        "provider": effective,
-        "providers_used": list(providers),
-        "requested_filters": requested,
-        "remediation": (
-            "Omit --quote-usable-only and --max-quote-age-seconds. Use each "
-            "row's last_trade_recent_and_market_two_sided flag, or "
-            "options_heston_calibrate which applies a last-trade proxy policy."
-        ),
-        "related_tools": ["options_heston_calibrate", "options_provider_status"],
-    }
+    return str(options_data_config.provider).strip().lower()
 
 
 def _provider_label(provider: str) -> str:
@@ -813,7 +572,7 @@ def _provider_symbol(symbol: str, provider: str) -> str:
         return ("/" if provider == "tradier" else "-").join(share_class.groups())
     if provider == "tradier":
         return symbol.removeprefix("^")
-    return f"^{symbol}" if symbol in _CASH_SETTLED_INDEX_ROOTS else symbol
+    return f"^{symbol}" if symbol in _INDEX_OPTIONS else symbol
 
 
 def _ask_providers(symbol: str, load: Dict[str, Callable[[str], Dict[str, Any]]]) -> Dict[str, Any]:
@@ -821,7 +580,7 @@ def _ask_providers(symbol: str, load: Dict[str, Callable[[str], Dict[str, Any]]]
     writes it."""
     symbol = str(symbol).upper().strip()
     failures: List[OptionsError] = []
-    for provider in _options_provider_attempt_order():
+    for provider in options_providers():
         spelling = _provider_symbol(symbol, provider)
         try:
             answer = load[provider](spelling)
@@ -852,9 +611,8 @@ def _with_provenance(
     answer: Dict[str, Any], *, symbol: str, provider_symbol: str, failures: List[OptionsError],
 ) -> Dict[str, Any]:
     """Add what the provider calls the symbol, and why it was not the configured one that answered."""
-    out = {**answer, "symbol": symbol}
-    if provider_symbol != symbol:
-        out["provider_symbol"] = provider_symbol
+    spelling = {} if provider_symbol == symbol else {"provider_symbol": provider_symbol}
+    out = {"success": True, "symbol": symbol, **spelling, **answer}
     warnings = list(out.get("warnings") or [])
     configured = _requested_options_provider_mode()
     if configured not in _OPTIONS_PROVIDER_MODES:
@@ -908,8 +666,8 @@ def _advice(error: OptionsError) -> str:
     if options_data_config.api_key:
         return retry
     return (
-        f"{retry} Yahoo is asked without a login and refuses some requests. For reliable data get a key from Tradier and "
-        "set MTDATA_OPTIONS_API_KEY and MTDATA_OPTIONS_PROVIDER=tradier."
+        f"{retry} Yahoo is asked without a login and refuses some requests. For reliable data get a key from Tradier "
+        "and set MTDATA_OPTIONS_API_KEY and MTDATA_OPTIONS_PROVIDER=tradier."
     )
 
 
@@ -1008,7 +766,7 @@ def _read_json(provider: str, send: Callable[[], requests.Response]) -> Dict[str
 
 
 def _fetch_yahoo_options_payload(symbol: str, expiry_epoch: Optional[int] = None) -> Dict[str, Any]:
-    url = _YAHOO_OPTIONS_URL.format(symbol=quote(symbol))
+    url = _YAHOO_OPTIONS_URL.format(symbol=url_quote(symbol))
     params = {} if expiry_epoch is None else {"date": int(expiry_epoch)}
     data = _read_json("yahoo", lambda: _yahoo_http_get(url, params))
     results = (data.get("optionChain") or {}).get("result") or []
@@ -1018,1034 +776,31 @@ def _fetch_yahoo_options_payload(symbol: str, expiry_epoch: Optional[int] = None
 
 
 def _tradier_http_get(path: str, *, params: Dict[str, Any]) -> Dict[str, Any]:
-    api_key = getattr(options_data_config, "api_key", None)
+    api_key = options_data_config.api_key
     if not api_key:
         raise OptionsError(
             "tradier", "options_provider_auth", "Tradier needs an API key, and MTDATA_OPTIONS_API_KEY is not set.",
         )
-    base_url = str(getattr(options_data_config, "base_url", "") or "https://api.tradier.com/v1").rstrip("/")
     return _read_json("tradier", lambda: requests.get(
-        f"{base_url}/{path.lstrip('/')}",
+        f"{options_data_config.base_url.rstrip('/')}{path}",
         params=params,
         headers={"Accept": "application/json", "Authorization": f"Bearer {api_key}"},
         timeout=_HTTP_TIMEOUT_SECONDS,
     ))
 
 
-def _fetch_tradier_expirations_payload(symbol: str) -> Dict[str, Any]:
-    return _tradier_http_get(
-        "/markets/options/expirations",
-        params={
-            "symbol": str(symbol).upper().strip(),
-            "includeAllRoots": "true",
-            "strikes": "false",
-        },
-    )
+def _no_options(provider: str, symbol: str) -> OptionsError:
+    return OptionsError(provider, "options_data_not_found", f"{_provider_label(provider)} has no options for {symbol}.")
 
 
-def _fetch_tradier_chain_payload(symbol: str, expiration: str) -> Dict[str, Any]:
-    return _tradier_http_get(
-        "/markets/options/chains",
-        params={
-            "symbol": str(symbol).upper().strip(),
-            "expiration": str(expiration).strip(),
-            "greeks": "true",
-        },
-    )
-
-
-def _fetch_tradier_quote_payload(symbol: str) -> Dict[str, Any]:
-    return _tradier_http_get(
-        "/markets/quotes",
-        params={"symbols": str(symbol).upper().strip()},
-    )
-
-
-def _extract_tradier_expiration_dates(payload: Dict[str, Any]) -> List[str]:
-    expirations = payload.get("expirations")
-    date_values: Any = None
-    if isinstance(expirations, dict):
-        date_values = expirations.get("date")
-    elif isinstance(expirations, list):
-        date_values = expirations
-    if isinstance(date_values, str):
-        values = [date_values.strip()]
-    elif isinstance(date_values, list):
-        values = [str(value).strip() for value in date_values]
-    else:
-        values = []
-    valid = set()
-    for value in values:
-        try:
-            if _dt.date.fromisoformat(value).isoformat() == value:
-                valid.add(value)
-        except ValueError:
-            continue
-    return sorted(valid)
-
-
-def _extract_tradier_quote(payload: Dict[str, Any]) -> Dict[str, Any]:
-    quotes = payload.get("quotes")
-    quote = quotes.get("quote") if isinstance(quotes, dict) else None
-    if isinstance(quote, list):
-        quote = quote[0] if quote else {}
-    return quote if isinstance(quote, dict) else {}
-
-
-def _extract_tradier_option_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    options = payload.get("options")
-    rows = options.get("option") if isinstance(options, dict) else None
-    if isinstance(rows, dict):
-        return [rows]
-    if isinstance(rows, list):
-        return [row for row in rows if isinstance(row, dict)]
-    return []
-
-
-def _parse_tradier_epoch(value: Any) -> int | float:
-    """Normalize provider ISO, epoch-second and epoch-millisecond quote clocks."""
-    if value in (None, "") or isinstance(value, bool):
-        return 0
-    epoch = _finite_option_quote(value)
-    try:
-        if epoch is None:
-            epoch = parse_iso_utc(str(value).strip()).timestamp()
-        elif 1e12 <= epoch < 1e13:
-            epoch /= 1000
-        if not 0 < epoch < 1e11:
-            return 0
-        return int(epoch) if epoch.is_integer() else epoch
-    except (TypeError, ValueError, OSError, OverflowError):
-        return 0
-
-
-def _tradier_option_side(row: Dict[str, Any]) -> str:
-    raw = str(row.get("option_type") or row.get("type") or "").strip().lower()
-    if raw in {"call", "put"}:
-        return raw
-    contract = str(row.get("symbol") or row.get("contractSymbol") or "").upper()
-    if "C" in contract[-9:]:
-        return "call"
-    if "P" in contract[-9:]:
-        return "put"
-    return raw or "unknown"
-
-
-def _option_moneyness_pct(strike: Any, underlying_price: Any) -> Optional[float]:
-    spot = _positive_price(underlying_price)
-    strike_value = _positive_price(strike)
-    if spot is None or strike_value is None:
+def _parse_retry_after_seconds(value: Any) -> Optional[float]:
+    """Read a Retry-After header, which holds a number of seconds or a date."""
+    if value in (None, ""):
         return None
-    # Compare inclusive boundaries in quoted decimal units without rounding to display precision.
-    base = Decimal(str(spot))
-    return _finite_option_quote((Decimal(str(strike_value)) - base) * 100 / base)
-
-
-def _annotate_option_moneyness(
-    items: List[Dict[str, Any]],
-    underlying_price: Any,
-) -> None:
-    for item in items:
-        moneyness = _option_moneyness_pct(item.get("strike"), underlying_price)
-        if moneyness is None:
-            item.pop("moneyness_pct", None)
-        else:
-            item["moneyness_pct"] = moneyness
-
-
-def _filter_option_contracts(
-    items: List[Dict[str, Any]],
-    *,
-    min_strike: Optional[float] = None,
-    max_strike: Optional[float] = None,
-    min_moneyness_pct: Optional[float] = None,
-    max_moneyness_pct: Optional[float] = None,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-) -> List[Dict[str, Any]]:
-    """Apply strike, moneyness, and quote-usability filters before pagination."""
-    out: List[Dict[str, Any]] = []
-    for item in items:
-        strike_value = _positive_price(item.get("strike"))
-        if strike_value is None:
-            continue
-        if min_strike is not None and strike_value < float(min_strike):
-            continue
-        if max_strike is not None and strike_value > float(max_strike):
-            continue
-        moneyness = _finite_option_quote(item.get("moneyness_pct"))
-        if min_moneyness_pct is not None or max_moneyness_pct is not None:
-            if moneyness is None:
-                continue
-            if (
-                min_moneyness_pct is not None
-                and float(moneyness) < float(min_moneyness_pct)
-            ):
-                continue
-            if (
-                max_moneyness_pct is not None
-                and float(moneyness) > float(max_moneyness_pct)
-            ):
-                continue
-        if quote_usable_only and item.get("quote_usable_for_live_analysis") is not True:
-            continue
-        if max_quote_age_seconds is not None:
-            quote_age = item.get("quote_age_seconds")
-            if quote_age is None or float(quote_age) > float(max_quote_age_seconds):
-                continue
-        out.append(item)
-    return out
-
-
-def _limit_option_contracts(
-    items: List[Dict[str, Any]],
-    *,
-    option_type: str,
-    limit: int,
-    offset: int = 0,
-    underlying_price: Any,
-    sort_by: str = "nearest_strike",
-) -> List[Dict[str, Any]]:
-    """Return one deterministic page, balanced by side when both are requested."""
-    safe_limit = max(1, int(limit))
-    safe_offset = max(0, int(offset))
-    try:
-        spot = float(underlying_price)
-    except Exception:
-        spot = float("nan")
-    order = str(sort_by or "nearest_strike").strip().lower()
-
-    def _tie(item: Dict[str, Any]) -> str:
-        return str(item.get("contract") or item.get("symbol") or "")
-
-    def _nearest_key(item: Dict[str, Any]) -> tuple[float, float, str]:
-        strike = float(item.get("strike", 0.0))
-        distance = abs(strike - spot) if spot == spot else float("inf")
-        return distance, strike, _tie(item)
-
-    def _numeric_key(field: str, *, reverse: bool = False):
-        sign = -1.0 if reverse else 1.0
-
-        def _key(item: Dict[str, Any]) -> tuple[float, float, str]:
-            raw = item.get(field)
-            try:
-                value = float(raw)
-            except (TypeError, ValueError):
-                value = float("nan")
-            if value != value:
-                value = float("-inf") if reverse else float("inf")
-            strike = float(item.get("strike", 0.0))
-            return sign * value, strike, _tie(item)
-
-        return _key
-
-    if order == "strike":
-        key = _numeric_key("strike")
-    elif order == "open_interest":
-        key = _numeric_key("open_interest", reverse=True)
-    elif order == "volume":
-        key = _numeric_key("volume", reverse=True)
-    elif order == "moneyness_pct":
-        key = _numeric_key("moneyness_pct")
-    else:
-        key = _nearest_key
-
-    if option_type != "both" or order != "nearest_strike":
-        ordered = sorted(items, key=key)
-        return ordered[safe_offset : safe_offset + safe_limit]
-
-    calls = sorted((item for item in items if item.get("side") == "call"), key=key)
-    puts = sorted((item for item in items if item.get("side") == "put"), key=key)
-    ordered: List[Dict[str, Any]] = []
-    for index in range(max(len(calls), len(puts))):
-        if index < len(calls):
-            ordered.append(calls[index])
-        if index < len(puts):
-            ordered.append(puts[index])
-    return ordered[safe_offset : safe_offset + safe_limit]
-
-
-def _option_side_coverage(items: List[Dict[str, Any]]) -> str:
-    sides = {str(item.get("side")) for item in items}
-    if {"call", "put"}.issubset(sides):
-        return "both"
-    if "call" in sides:
-        return "call_only"
-    if "put" in sides:
-        return "put_only"
-    return "none"
-
-
-def _option_selection_order(option_type: str, sort_by: str) -> str:
-    order = str(sort_by or "nearest_strike").strip().lower()
-    if order == "nearest_strike":
-        return (
-            "nearest_strike_to_underlying_balanced_by_side"
-            if option_type == "both"
-            else "nearest_strike_to_underlying"
-        )
-    return order
-
-
-def _option_selection_metadata(
-    available: List[Dict[str, Any]],
-    selected: List[Dict[str, Any]],
-    *,
-    option_type: str,
-    limit: int,
-    offset: int = 0,
-    sort_by: str = "nearest_strike",
-    extra_filters: bool = False,
-) -> Dict[str, Any]:
-    available_count = len(available)
-    returned = len(selected)
-    page_end = min(available_count, max(0, int(offset)) + returned)
-    more_available = max(0, available_count - page_end)
-    return {
-        "available_count": available_count,
-        "available_count_basis": (
-            "after_side_liquidity_strike_and_quote_filters"
-            if extra_filters
-            else "after_side_and_liquidity_filters"
-        ),
-        "available_calls_count": sum(
-            1 for item in available if item.get("side") == "call"
-        ),
-        "available_puts_count": sum(
-            1 for item in available if item.get("side") == "put"
-        ),
-        "pagination": {
-            "total": available_count,
-            "returned": returned,
-            "offset": max(0, int(offset)),
-            "limit": int(limit),
-            "has_more": more_available > 0,
-            "more_available": more_available,
-        },
-        "selection_order": _option_selection_order(option_type, sort_by),
-        "sort_by": str(sort_by or "nearest_strike"),
-    }
-
-
-def _normalize_tradier_options(
-    rows: List[Dict[str, Any]],
-    *,
-    option_type: str,
-    min_open_interest: int,
-    min_volume: int,
-    underlying_price: Any,
-    underlier: Optional[str] = None,
-    expiration: Optional[str] = None,
-) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    underlying = _positive_price(underlying_price)
-    observed_epoch = float(_time.time())
-    for row in rows:
-        if expiration and not _matches_expiration(row.get("expiration_date"), expiration):
-            continue
-        side = _tradier_option_side(row)
-        if side not in {"call", "put"}:
-            continue
-        if option_type != "both" and side != option_type:
-            continue
-        oi = max(0, _to_numeric(row.get("open_interest"), int, 0, field_name="open_interest"))
-        vol = max(0, _to_numeric(row.get("volume"), int, 0, field_name="volume"))
-        if oi < min_open_interest or vol < min_volume:
-            continue
-        strike = _positive_price(row.get("strike"))
-        if strike is None:
-            continue
-        greeks = row.get("greeks") if isinstance(row.get("greeks"), dict) else {}
-        implied_volatility = row.get("implied_volatility")
-        if implied_volatility in (None, ""):
-            implied_volatility = greeks.get("mid_iv")
-        mapped_greeks = _greeks_contract_fields(_tradier_greeks_fields(greeks))
-        in_the_money = None
-        if underlying is not None:
-            if side == "call":
-                in_the_money = float(strike) < underlying
-            elif side == "put":
-                in_the_money = float(strike) > underlying
-        currency = row.get("currency") or "USD"
-        bid = _finite_option_quote(row.get("bid"))
-        ask = _finite_option_quote(row.get("ask"))
-        last_trade_epoch = _parse_tradier_epoch(
-            row.get("trade_date") or row.get("last_trade_date")
-        )
-        entry: Dict[str, Any] = {
-            "side": side,
-            "contract": row.get("symbol") or row.get("contractSymbol"),
-            "strike": float(strike),
-            "last": _finite_option_quote(row.get("last")),
-            "bid": bid,
-            "ask": ask,
-            "change": _finite_option_quote(row.get("change")),
-            "percent_change": _finite_option_quote(row.get("change_percentage")),
-            "volume": int(vol),
-            "open_interest": int(oi),
-            "implied_volatility": _finite_option_quote(implied_volatility),
-            "in_the_money": in_the_money,
-            "last_trade_epoch": last_trade_epoch,
-            "currency": currency,
-            **_option_contract_market_metadata(
-                last_trade_epoch=last_trade_epoch,
-                bid=bid,
-                ask=ask,
-                now_epoch=observed_epoch,
-            ),
-            **_option_contract_terms(
-                row.get("contract_size") or row.get("contractSize"),
-                underlier=underlier or row.get("underlying") or row.get("root_symbol"),
-                contract=row.get("symbol") or row.get("contractSymbol"),
-            ),
-            **mapped_greeks,
-        }
-        out.append(entry)
-    return out
-
-
-def _tradier_greeks_fields(greeks: Dict[str, Any]) -> Dict[str, Any]:
-    if not greeks:
-        return {}
-    out: Dict[str, Any] = {}
-    for name in _GREEK_FIELD_NAMES:
-        raw = greeks.get(name)
-        if raw in (None, ""):
-            continue
-        value = _finite_option_quote(raw)
-        if value is not None:
-            out[name] = float(value)
-    if not out:
-        return {}
-    out["greeks_source"] = "tradier"
-    as_of = greeks.get("updated_at") or greeks.get("as_of")
-    if as_of not in (None, ""):
-        out["greeks_as_of"] = as_of
-    return out
-
-
-def _greeks_contract_fields(mapped: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    mapped = mapped if isinstance(mapped, dict) else {}
-    available = [name for name in _GREEK_FIELD_NAMES if name in mapped]
-    out: Dict[str, Any] = {
-        "greeks_available": bool(available),
-        "greeks_source": mapped.get("greeks_source"),
-    }
-    if mapped.get("greeks_as_of") not in (None, ""):
-        out["greeks_as_of"] = mapped["greeks_as_of"]
-    for name in _GREEK_FIELD_NAMES:
-        if name in mapped:
-            out[name] = mapped[name]
-    if not available:
-        out["greeks_unavailable_reason"] = "provider_does_not_supply_greeks"
-    elif len(available) < len(_GREEK_FIELD_NAMES):
-        missing = [name for name in _GREEK_FIELD_NAMES if name not in mapped]
-        out["greeks_unavailable_reason"] = (
-            "provider_partial_greeks:" + ",".join(missing)
-        )
-    return out
-
-
-def _cash_settled_index_underlier(
-    underlier: Any,
-    *,
-    contract: Any = None,
-) -> bool:
-    text = str(underlier or "").strip().upper()
-    if text.startswith("^"):
-        text = text[1:]
-    root = re.split(r"[._-]", text, maxsplit=1)[0]
-    if root in _CASH_SETTLED_INDEX_ROOTS:
-        return True
-    contract_text = str(contract or "").strip().upper()
-    return any(
-        contract_text.startswith(prefix)
-        for prefix in ("SPXW", "SPX", "XSP", "NDXP", "NDX", "RUTW", "RUT", "VIX")
-    )
-
-
-def _option_contract_terms(
-    classification: Any,
-    *,
-    underlier: Any = None,
-    contract: Any = None,
-) -> Dict[str, Any]:
-    provider_size = str(classification or "").strip().upper() or None
-    cash_settled = _cash_settled_index_underlier(
-        underlier,
-        contract=contract,
-    )
-    if provider_size == "REGULAR":
-        if cash_settled:
-            return {
-                "contract_size": provider_size,
-                "contract_multiplier": 100,
-                "multiplier_status": "standard_from_provider_classification",
-                "settlement_type": "cash",
-                "asset_class": "index_option",
-                "exercise_style": "european",
-                "deliverable": None,
-                "deliverable_status": "cash_settled",
-                "premium_quote_unit": "currency_per_underlying_unit",
-            }
-        return {
-            "contract_size": provider_size,
-            "contract_multiplier": 100,
-            "multiplier_status": "standard_from_provider_classification",
-            "settlement_type": "physical",
-            "asset_class": "equity_option",
-            "exercise_style": "american",
-            "deliverable": "100 underlying shares",
-            "deliverable_status": "standard",
-            "premium_quote_unit": "currency_per_underlying_unit",
-        }
-    if provider_size is not None:
-        return {
-            "contract_size": provider_size,
-            "contract_multiplier": None,
-            "multiplier_status": "unavailable_nonstandard_or_adjusted",
-            "settlement_type": "cash" if cash_settled else None,
-            "asset_class": "index_option" if cash_settled else None,
-            "exercise_style": "european" if cash_settled else None,
-            "deliverable": None,
-            "deliverable_status": "provider_classification_only",
-            "premium_quote_unit": "currency_per_underlying_unit",
-        }
-    return {
-        "contract_size": None,
-        "contract_multiplier": None,
-        "multiplier_status": "unavailable_provider_metadata_missing",
-        "settlement_type": "cash" if cash_settled else None,
-        "asset_class": "index_option" if cash_settled else None,
-        "exercise_style": "european" if cash_settled else None,
-        "deliverable": None,
-        "deliverable_status": "unavailable",
-        "premium_quote_unit": "currency_per_underlying_unit",
-    }
-
-
-def _select_option_page(
-    items: List[Dict[str, Any]],
-    *,
-    option_type: str,
-    limit: int,
-    offset: int,
-    underlying_price: Any,
-    min_strike: Optional[float] = None,
-    max_strike: Optional[float] = None,
-    min_moneyness_pct: Optional[float] = None,
-    max_moneyness_pct: Optional[float] = None,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-    sort_by: str = "nearest_strike",
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], bool]:
-    _annotate_option_moneyness(items, underlying_price)
-    extra_filters = any(
-        value is not None
-        for value in (
-            min_strike,
-            max_strike,
-            min_moneyness_pct,
-            max_moneyness_pct,
-            max_quote_age_seconds,
-        )
-    ) or bool(quote_usable_only)
-    available = _filter_option_contracts(
-        items,
-        min_strike=min_strike,
-        max_strike=max_strike,
-        min_moneyness_pct=min_moneyness_pct,
-        max_moneyness_pct=max_moneyness_pct,
-        quote_usable_only=quote_usable_only,
-        max_quote_age_seconds=max_quote_age_seconds,
-    )
-    selected = _limit_option_contracts(
-        available,
-        option_type=option_type,
-        limit=limit,
-        offset=offset,
-        underlying_price=underlying_price,
-        sort_by=sort_by,
-    )
-    for item in selected:
-        if "moneyness_pct" in item:
-            item["moneyness_pct"] = round(item["moneyness_pct"], 6)
-    return available, selected, extra_filters
-
-
-def _option_contract_terms_summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    term_fields = (
-        "contract_size",
-        "contract_multiplier",
-        "multiplier_status",
-        "settlement_type",
-        "asset_class",
-        "exercise_style",
-        "deliverable",
-        "deliverable_status",
-        "premium_quote_unit",
-    )
-    uniform_terms: Dict[str, Any] = {}
-    mixed_fields: List[str] = []
-    unresolved_fields: List[str] = []
-    for field in term_fields:
-        values = [row.get(field) for row in rows]
-        if not values or any(value in (None, "") for value in values):
-            unresolved_fields.append(field)
-        elif any(value != values[0] for value in values[1:]):
-            mixed_fields.append(field)
-        else:
-            uniform_terms[field] = values[0]
-    classifications = sorted(
-        {
-            str(row.get("contract_size"))
-            for row in rows
-            if row.get("contract_size") not in (None, "")
-        }
-    )
-    statuses = sorted(
-        {
-            str(row.get("multiplier_status"))
-            for row in rows
-            if row.get("multiplier_status") not in (None, "")
-        }
-    )
-    return {
-        "provider_classifications": classifications,
-        "multiplier_statuses": statuses,
-        "uniform_contract_multiplier": uniform_terms.get("contract_multiplier"),
-        "uniform_settlement_type": uniform_terms.get("settlement_type"),
-        "uniform_terms": uniform_terms,
-        "mixed_fields": mixed_fields,
-        "unresolved_fields": unresolved_fields,
-        "mixed_or_unresolved_terms": bool(mixed_fields or unresolved_fields),
-    }
-
-
-def _option_premium_contract() -> Dict[str, Any]:
-    return {
-        "units": {
-            "option_premium": "currency_per_underlying_unit",
-            "contract_multiplier": "underlying_units_per_contract",
-            "percent_change": "percent",
-            "implied_volatility": "decimal_fraction (1.0 = 100%)",
-        },
-        "contract_premium_formula": (
-            "cash premium = quoted bid/ask/last * contract_multiplier"
-        ),
-    }
-
-
-def _options_chain_payload(
-    *,
-    provider: str,
-    quote: Dict[str, Any],
-    symbol: str,
-    expiration: str,
-    expiration_status: str,
-    underlying_price: Optional[float],
-    currency: Any,
-    expirations: List[str],
-    available: List[Dict[str, Any]],
-    selected: List[Dict[str, Any]],
-    option_type: str,
-    min_open_interest: int,
-    min_volume: int,
-    limit: int,
-    offset: int,
-    min_strike: Optional[float] = None,
-    max_strike: Optional[float] = None,
-    min_moneyness_pct: Optional[float] = None,
-    max_moneyness_pct: Optional[float] = None,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-    sort_by: str = "nearest_strike",
-    extra_filters: bool = False,
-) -> Dict[str, Any]:
-    """Build the provider-neutral options-chain response contract."""
-    retrieved_at = _dt.datetime.fromtimestamp(
-        float(_time.time()), tz=_dt.timezone.utc
-    ).isoformat().replace("+00:00", "Z")
-    underlying, quality = _options_underlying_metadata(provider, quote), _option_chain_quality_metadata(selected)
-    warnings = [*quality.pop("warnings", []), *underlying.pop("warnings", [])]
-    payload: Dict[str, Any] = {
-        "success": True,
-        **underlying,
-        "retrieved_at": retrieved_at,
-        "pagination_scope": "independent_live_query",
-        "moneyness_formula": _OPTIONS_MONEYNESS_FORMULA,
-        "symbol": symbol,
-        "expiration": expiration,
-        "expiration_status": expiration_status,
-        "expiration_lifecycle": (
-            "active" if expiration_status == "listed" else "expired"
-        ),
-        "underlying_price": underlying_price,
-        "currency": currency,
-        "contract_terms_summary": _option_contract_terms_summary(selected),
-        **_option_premium_contract(),
-        "expirations": expirations,
-        "option_type": option_type,
-        "min_open_interest": int(min_open_interest),
-        "min_volume": int(min_volume),
-        "quote_usable_only": bool(quote_usable_only),
-        "count": int(len(selected)),
-        "calls_count": sum(1 for item in selected if item.get("side") == "call"),
-        "puts_count": sum(1 for item in selected if item.get("side") == "put"),
-        "side_coverage": _option_side_coverage(selected),
-        **_option_selection_metadata(
-            available,
-            selected,
-            option_type=option_type,
-            limit=limit,
-            offset=offset,
-            sort_by=sort_by,
-            extra_filters=extra_filters,
-        ),
-        **quality,
-        "options": selected,
-    }
-    for key, value in (
-        ("min_strike", min_strike),
-        ("max_strike", max_strike),
-        ("min_moneyness_pct", min_moneyness_pct),
-        ("max_moneyness_pct", max_moneyness_pct),
-        ("max_quote_age_seconds", max_quote_age_seconds),
-    ):
-        if value is not None:
-            payload[key] = value
-    if int(offset) > 0:
-        warnings.append(
-            "Offset pages are independent live queries, not a cursor over one "
-            "immutable snapshot. retrieved_at identifies this page only."
-        )
-    if quote_usable_only or max_quote_age_seconds is not None:
-        warnings.append(
-            "Quote usability filters require a provider option-quote timestamp. "
-            "Yahoo and Tradier currently supply last-trade time only, so "
-            "unknown quote freshness is excluded rather than treated as live."
-        )
-    if warnings:
-        payload["warnings"] = warnings
-    return payload
-
-
-def _get_tradier_options_expirations(symbol: str) -> Dict[str, Any]:
-    symbol_norm = str(symbol).upper().strip()
-    payload = _fetch_tradier_expirations_payload(symbol_norm)
-    expirations = _extract_tradier_expiration_dates(payload)
-    quote: Dict[str, Any] = {}
-    try:
-        quote = _extract_tradier_quote(_fetch_tradier_quote_payload(symbol_norm))
-    except Exception:
-        quote = {}
-    if not expirations:
-        raise _no_options("tradier", symbol_norm)
-    return {
-        "success": True,
-        **_options_underlying_metadata("tradier", quote),
-        **_options_catalog_metadata(),
-        "symbol": symbol_norm,
-        "underlying_price": _underlying_price("tradier", quote),
-        "currency": quote.get("currency") or "USD",
-        "expirations": expirations,
-        "expiration_count": int(len(expirations)),
-    }
-
-
-def _get_tradier_options_chain(
-    *,
-    symbol: str,
-    expiration: Optional[str],
-    option_type: str,
-    min_open_interest: int,
-    min_volume: int,
-    limit: int,
-    offset: int,
-    min_strike: Optional[float] = None,
-    max_strike: Optional[float] = None,
-    min_moneyness_pct: Optional[float] = None,
-    max_moneyness_pct: Optional[float] = None,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-    sort_by: str = "nearest_strike",
-) -> Dict[str, Any]:
-    symbol_norm = str(symbol).upper().strip()
-    expirations = _extract_tradier_expiration_dates(
-        _fetch_tradier_expirations_payload(symbol_norm)
-    )
-    if not expirations:
-        raise _no_options("tradier", symbol_norm)
-    chosen_expiry, expiration_status, _ = _select_options_expiration(
-        expirations,
-        expiration,
-    )
-    if chosen_expiry not in expirations:
-        raise _not_listed("tradier", chosen_expiry, expirations)
-    quote: Dict[str, Any] = {}
-    try:
-        quote = _extract_tradier_quote(_fetch_tradier_quote_payload(symbol_norm))
-    except Exception:
-        quote = {}
-    underlying_price = _underlying_price("tradier", quote)
-    rows = _extract_tradier_option_rows(
-        _fetch_tradier_chain_payload(symbol_norm, chosen_expiry)
-    )
-    available = _normalize_tradier_options(
-        rows,
-        option_type=option_type,
-        min_open_interest=min_open_interest,
-        min_volume=min_volume,
-        underlying_price=underlying_price,
-        underlier=symbol_norm,
-        expiration=chosen_expiry,
-    )
-    available, normalized, extra_filters = _select_option_page(
-        available,
-        option_type=option_type,
-        limit=limit,
-        offset=offset,
-        underlying_price=underlying_price,
-        min_strike=min_strike,
-        max_strike=max_strike,
-        min_moneyness_pct=min_moneyness_pct,
-        max_moneyness_pct=max_moneyness_pct,
-        quote_usable_only=quote_usable_only,
-        max_quote_age_seconds=max_quote_age_seconds,
-        sort_by=sort_by,
-    )
-    return _options_chain_payload(
-        provider="tradier",
-        quote=quote,
-        symbol=symbol_norm,
-        expiration=chosen_expiry,
-        expiration_status=expiration_status,
-        underlying_price=underlying_price,
-        currency=quote.get("currency") or "USD",
-        expirations=expirations,
-        available=available,
-        selected=normalized,
-        option_type=option_type,
-        min_open_interest=min_open_interest,
-        min_volume=min_volume,
-        limit=limit,
-        offset=offset,
-        min_strike=min_strike,
-        max_strike=max_strike,
-        min_moneyness_pct=min_moneyness_pct,
-        max_moneyness_pct=max_moneyness_pct,
-        quote_usable_only=quote_usable_only,
-        max_quote_age_seconds=max_quote_age_seconds,
-        sort_by=sort_by,
-        extra_filters=extra_filters,
-    )
-
-
-def _get_yahoo_options_expirations(symbol: str) -> Dict[str, Any]:
-    payload = _fetch_yahoo_options_payload(symbol)
-    expiration_epochs = _extract_expiration_epochs(payload)
-    expirations = [_epoch_to_ymd(v) for v in expiration_epochs]
-    quote = payload.get("quote", {}) if isinstance(payload.get("quote"), dict) else {}
-    if not expirations:
-        raise _no_options("yahoo", symbol)
-    return {
-        "success": True,
-        **_options_underlying_metadata("yahoo", quote),
-        **_options_catalog_metadata(),
-        "symbol": str(symbol).upper().strip(),
-        "underlying_price": _underlying_price("yahoo", quote),
-        "currency": quote.get("currency"),
-        "expirations": expirations,
-        "expiration_count": int(len(expirations)),
-    }
-
-
-def _get_yahoo_options_chain(
-    *,
-    symbol: str,
-    expiration: Optional[str],
-    option_type: str,
-    min_open_interest: int,
-    min_volume: int,
-    limit: int,
-    offset: int,
-    min_strike: Optional[float] = None,
-    max_strike: Optional[float] = None,
-    min_moneyness_pct: Optional[float] = None,
-    max_moneyness_pct: Optional[float] = None,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-    sort_by: str = "nearest_strike",
-) -> Dict[str, Any]:
-    symbol_norm = str(symbol).upper().strip()
-    base = _fetch_yahoo_options_payload(symbol_norm)
-    expiration_epochs = _extract_expiration_epochs(base)
-    if not expiration_epochs:
-        raise _no_options("yahoo", symbol_norm)
-
-    available_map = {_epoch_to_ymd(ep): int(ep) for ep in expiration_epochs}
-    chosen_expiry_ymd, expiration_status, _ = _select_options_expiration(
-        sorted(available_map),
-        expiration,
-    )
-    chosen_expiry_epoch = int(available_map.get(chosen_expiry_ymd, -1))
-    if chosen_expiry_epoch < 0:
-        raise _not_listed("yahoo", chosen_expiry_ymd, sorted(available_map))
-
-    # The first answer holds the chain of the nearest expiration.
-    payload = base
-    chain = _yahoo_slice(base, chosen_expiry_ymd, was_requested=False)
-    if chain is None:
-        payload = _fetch_yahoo_options_payload(symbol_norm, chosen_expiry_epoch)
-        chain = _yahoo_slice(payload, chosen_expiry_ymd, was_requested=True)
-    if chain is None:
-        raise OptionsError(
-            "yahoo", "chain_expiration_mismatch", f"Yahoo sent another expiration than {chosen_expiry_ymd}.", final=True,
-        )
-    quote = payload.get("quote", {}) if isinstance(payload.get("quote"), dict) else {}
-    calls_raw = chain.get("calls", []) if isinstance(chain, dict) else []
-    puts_raw = chain.get("puts", []) if isinstance(chain, dict) else []
-    calls_raw = calls_raw if isinstance(calls_raw, list) else []
-    puts_raw = puts_raw if isinstance(puts_raw, list) else []
-    observed_epoch = float(_time.time())
-
-    def _norm(rows: List[Dict[str, Any]], side: str) -> List[Dict[str, Any]]:
-        out: List[Dict[str, Any]] = []
-        for row in rows:
-            if not isinstance(row, dict) or not _matches_expiration(row.get("expiration"), chosen_expiry_ymd):
-                continue
-            oi = max(0, _to_numeric(row.get("openInterest"), int, 0, field_name="openInterest"))
-            vol = max(0, _to_numeric(row.get("volume"), int, 0, field_name="volume"))
-            if oi < min_open_interest or vol < min_volume:
-                continue
-            strike = _positive_price(row.get("strike"))
-            if strike is None:
-                continue
-            bid = _finite_option_quote(row.get("bid"))
-            ask = _finite_option_quote(row.get("ask"))
-            last_trade_epoch = _parse_tradier_epoch(row.get("lastTradeDate"))
-            entry: Dict[str, Any] = {
-                "side": side,
-                "contract": row.get("contractSymbol"),
-                "strike": float(strike),
-                "last": _finite_option_quote(row.get("lastPrice")),
-                "bid": bid,
-                "ask": ask,
-                "change": _finite_option_quote(row.get("change")),
-                "percent_change": _finite_option_quote(row.get("percentChange")),
-                "volume": int(vol),
-                "open_interest": int(oi),
-                "implied_volatility": _finite_option_quote(row.get("impliedVolatility")),
-                "in_the_money": row.get("inTheMoney") if isinstance(row.get("inTheMoney"), bool) else None,
-                "last_trade_epoch": last_trade_epoch,
-                "currency": row.get("currency"),
-                **_option_contract_market_metadata(
-                    last_trade_epoch=last_trade_epoch,
-                    bid=bid,
-                    ask=ask,
-                    now_epoch=observed_epoch,
-                ),
-                **_option_contract_terms(
-                    row.get("contractSize"),
-                    underlier=symbol_norm,
-                    contract=row.get("contractSymbol"),
-                ),
-                **_greeks_contract_fields(),
-            }
-            out.append(entry)
-        out.sort(key=lambda x: float(x.get("strike", 0.0)))
-        return out
-
-    calls = _norm(calls_raw, "call") if option_type in {"call", "both"} else []
-    puts = _norm(puts_raw, "put") if option_type in {"put", "both"} else []
-    underlying_price = _underlying_price("yahoo", quote)
-    available = calls + puts
-    available, combined, extra_filters = _select_option_page(
-        available,
-        option_type=option_type,
-        limit=limit,
-        offset=offset,
-        underlying_price=underlying_price,
-        min_strike=min_strike,
-        max_strike=max_strike,
-        min_moneyness_pct=min_moneyness_pct,
-        max_moneyness_pct=max_moneyness_pct,
-        quote_usable_only=quote_usable_only,
-        max_quote_age_seconds=max_quote_age_seconds,
-        sort_by=sort_by,
-    )
-
-    return _options_chain_payload(
-        provider="yahoo",
-        quote=quote,
-        symbol=symbol_norm,
-        expiration=chosen_expiry_ymd,
-        expiration_status=expiration_status,
-        underlying_price=underlying_price,
-        currency=quote.get("currency"),
-        expirations=sorted(available_map),
-        available=available,
-        selected=combined,
-        option_type=option_type,
-        min_open_interest=min_open_interest,
-        min_volume=min_volume,
-        limit=limit,
-        offset=offset,
-        min_strike=min_strike,
-        max_strike=max_strike,
-        min_moneyness_pct=min_moneyness_pct,
-        max_moneyness_pct=max_moneyness_pct,
-        quote_usable_only=quote_usable_only,
-        max_quote_age_seconds=max_quote_age_seconds,
-        sort_by=sort_by,
-        extra_filters=extra_filters,
-    )
-
-
-def get_options_expirations(symbol: str) -> Dict[str, Any]:
-    """Return available option expirations for a symbol."""
-    return _ask_providers(symbol, {"yahoo": _get_yahoo_options_expirations, "tradier": _get_tradier_options_expirations})
-
-
-def get_options_chain(
-    symbol: str,
-    expiration: Optional[str] = None,
-    option_type: str = "both",
-    min_open_interest: int = 0,
-    min_volume: int = 0,
-    limit: int = 200,
-    offset: int = 0,
-    min_strike: Optional[float] = None,
-    max_strike: Optional[float] = None,
-    min_moneyness_pct: Optional[float] = None,
-    max_moneyness_pct: Optional[float] = None,
-    quote_usable_only: bool = False,
-    max_quote_age_seconds: Optional[float] = None,
-    sort_by: str = "nearest_strike",
-) -> Dict[str, Any]:
-    """Fetch options chain (calls/puts) for a symbol and expiration."""
-    capability_error = quote_timestamp_filter_capability_error(
-        quote_usable_only=bool(quote_usable_only),
-        max_quote_age_seconds=max_quote_age_seconds,
-    )
-    if capability_error is not None:
-        return capability_error
-    chain_kwargs = {
-        "expiration": expiration,
-        "option_type": option_type,
-        "min_open_interest": min_open_interest,
-        "min_volume": min_volume,
-        "limit": limit,
-        "offset": offset,
-        "min_strike": min_strike,
-        "max_strike": max_strike,
-        "min_moneyness_pct": min_moneyness_pct,
-        "max_moneyness_pct": max_moneyness_pct,
-        "quote_usable_only": bool(quote_usable_only),
-        "max_quote_age_seconds": max_quote_age_seconds,
-        "sort_by": sort_by,
-    }
-    return _ask_providers(symbol, {
-        "yahoo": lambda spelling: _get_yahoo_options_chain(symbol=spelling, **chain_kwargs),
-        "tradier": lambda spelling: _get_tradier_options_chain(symbol=spelling, **chain_kwargs),
-    })
+    seconds = coerce_finite_float(value)
+    if seconds is None:
+        try:
+            seconds = _email_utils.parsedate_to_datetime(str(value)).timestamp() - _time.time()
+        except (OverflowError, TypeError, ValueError):
+            return None
+    return max(0.0, seconds)

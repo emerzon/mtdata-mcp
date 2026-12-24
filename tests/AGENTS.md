@@ -58,6 +58,7 @@ Large modules use subdirectories for organization:
 | `tests/forecast/backtests/` | 9 focused forecast backtest files on made-up markets (`_market.py`) | `test_backtest_extended.py` and seven more |
 | `tests/forecast/training/` | Training jobs and stored models, with a made-up method that real workers know (`_made_up.py`) and a second program (`_program.py`) | `test_task_manager.py`, `test_engine_integration.py` and more |
 | `tests/forecast/tuning/` | 3 focused files on the search for better settings, with a method whose best setting is known (`_growth.py`) | `test_tune_business_logic.py` and two more |
+| `tests/options/` | Option chains, prices and calibration. `_providers.py` stands in for Yahoo and Tradier below `requests`, and `_formulas.py` holds closed formulas to compare QuantLib with | `test_options_service.py` (1,458 lines), `test_quantlib_tools.py` and seven more |
 | `tests/levels/` | Tests of pivots, support/resistance, confluence and volume profiles on a made-up terminal behind the real loader (`_terminal.py`) | `test_support_resistance_pure.py`, `test_confluence_levels_tool.py` and four more |
 | `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
 
@@ -67,7 +68,7 @@ Large modules use subdirectories for organization:
 
 - **`sys.modules` stubbing**: Injects `MagicMock` for `MetaTrader5` into `sys.modules` at import time so tests run without a real MT5 terminal.
 - **`mt5_module` fixture**: Per-test MT5 stub with automatic cleanup.
-- **No Finviz**: A request to finviz.com raises. Tests of the Finviz tools use the `site` fixture of `tests/services/finviz/`, whose stand-in site serves small pages below the library.
+- **No data providers**: A request to Finviz, Yahoo or Tradier raises. Tests of the Finviz tools use the `site` fixture of `tests/services/finviz/`, whose stand-in site serves small pages below the library. Tests of the options tools use the `market` fixture of `tests/options/`.
 - **`_mt5_stub`**: A test file that needs its own stand-in for MT5 gives it this name at module level, and every test of the file starts with it. Never assign `sys.modules["MetaTrader5"]` while a file is imported: that changes the results of all other tests in the same run.
 - **`pytest_runtest_setup/teardown` hooks**: Install the stand-in, and clear scipy's `_issubclass_fast` LRU cache between tests to prevent pollution from fake `torch` module injection.
 - **Private files**: Points the settings for the order keys, forecast jobs, stored models, caches and the shared lock at a temporary folder, so that tests never open the files of a real installation.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import threading
+import time
 from contextlib import contextmanager
 from functools import wraps
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -13,7 +14,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from ..services.options_service import get_options_chain, get_options_expirations
-from ..utils.coercion import coerce_finite_float, finite_real
+from ..utils.coercion import coerce_finite_float
+from .option_inputs import Refused, choice, number, percent_warnings, wrong
 
 _DEFAULT_QUANTLIB_CALENDAR = "UnitedStates.NYSE"
 _DEFAULT_MATURITY_BASIS = "calendar_days"
@@ -94,42 +96,6 @@ _BARRIER_UNITS = {
     "vega_per_vol_point": "change of the price if volatility rises by 0.01",
 }
 _QUANTLIB_SETTINGS_LOCK = threading.RLock()
-
-
-class Refused(ValueError):
-    """What keeps a tool from answering. ``answer`` is the error that the caller gets."""
-
-    def __init__(self, message: str, code: str, **fields: Any) -> None:
-        super().__init__(message)
-        self.answer = {"success": False, "error": message, "error_code": code, **fields}
-
-
-def _wrong(parameter: str, value: Any, message: str, *, code: str = "invalid_input", **fields: Any) -> Refused:
-    shown = value if value is None or isinstance(value, (int, str)) or finite_real(value) is not None else str(value)
-    return Refused(message, code, parameter=parameter, value=shown, **fields)
-
-
-def _number(name: str, value: Any, *, above: Optional[float] = None, minimum: Optional[float] = None) -> float:
-    number = finite_real(value)
-    if number is None or (above is not None and number <= above) or (minimum is not None and number < minimum):
-        limit = f" above {above:g}" if above is not None else f" of at least {minimum:g}" if minimum is not None else ""
-        raise _wrong(name, value, f"{name} must be a number{limit}.")
-    return number
-
-
-def _choice(name: str, value: Any, choices: tuple[str, ...]) -> str:
-    text = str(value).strip().lower()
-    if text not in choices:
-        raise _wrong(name, value, f"Invalid {name}: {value}. Use {'|'.join(choices)}.", valid_values=list(choices))
-    return text
-
-
-def percent_warnings(**rates: Optional[float]) -> List[str]:
-    """Point out yearly rates that look like percent. They are not refused, because a few countries had such rates."""
-    return [
-        f"{name}={rate:g} means {rate:.0%} a year. Rates are decimal fractions: write 0.05 for 5%."
-        for name, rate in rates.items() if rate is not None and rate >= 1.0
-    ]
 
 
 @contextmanager
@@ -265,12 +231,12 @@ def _valuation_day(value: Any, calendar_name: str) -> tuple[_dt.date, str, str, 
     try:
         day = _dt.datetime.strptime(str(value).strip(), "%Y-%m-%d").date()
     except ValueError:
-        raise _wrong(
+        raise wrong(
             "valuation_date", value, f"Invalid valuation_date: {value}. Use YYYY-MM-DD.",
             code="invalid_valuation_date", expected_format="YYYY-MM-DD",
         ) from None
     if not 1901 <= day.year < 2200:
-        raise _wrong("valuation_date", value, "valuation_date must lie between 1901 and 2199.")
+        raise wrong("valuation_date", value, "valuation_date must lie between 1901 and 2199.")
     return day, _valuation_timezone_for_calendar(calendar_name) or "UTC", "explicit", None
 
 
@@ -287,7 +253,7 @@ def _resolve_quantlib_calendar(ql: Any, calendar_name: Any) -> tuple[Any, str]:
                 return kind(getattr(kind, markets[market])), f"{kind.__name__}.{markets[market]}"
             except (AttributeError, KeyError, TypeError):
                 break
-    raise _wrong(
+    raise wrong(
         "calendar",
         calendar_name,
         f"Invalid calendar: {calendar_name}. Use a calendar of QuantLib, such as UnitedStates.NYSE, TARGET, "
@@ -309,14 +275,14 @@ def _maturity(ql: Any, today: Any, calendar: Any, days: float, basis: str) -> tu
     try:
         if basis == "business_days":
             if days != int(days):
-                raise _wrong(
+                raise wrong(
                     "maturity_days", days, "maturity_days must be a whole number with maturity_basis=business_days.",
                 )
             return calendar.advance(today, int(days), ql.Days), 1.0
         whole = math.ceil(days)
         return today + whole, days / whole
     except (RuntimeError, TypeError) as ex:  # TypeError: the number of days does not fit into QuantLib's integer.
-        raise _wrong("maturity_days", days, "maturity_days is too long. QuantLib knows dates up to 2199.") from ex
+        raise wrong("maturity_days", days, "maturity_days is too long. QuantLib knows dates up to 2199.") from ex
 
 
 def _days_to_expiry(
@@ -339,8 +305,8 @@ def _days_to_expiry(
 
 def validate_option_rates(risk_free_rate: float, dividend_yield: float) -> Dict[str, Any] | None:
     try:
-        _number("risk_free_rate", risk_free_rate)
-        _number("dividend_yield", dividend_yield)
+        number("risk_free_rate", risk_free_rate)
+        number("dividend_yield", dividend_yield)
     except Refused as ex:
         return ex.answer
     return None
@@ -491,17 +457,17 @@ def price_barrier_option_quantlib(
     }
     try:
         contract = {
-            "spot": _number("spot", spot, above=0),
-            "strike": _number("strike", strike, above=0),
-            "barrier": _number("barrier", barrier, above=0),
-            "option_type": _choice("option_type", option_type, ("call", "put")),
-            "rebate": _number("rebate", rebate, minimum=0),
+            "spot": number("spot", spot, above=0),
+            "strike": number("strike", strike, above=0),
+            "barrier": number("barrier", barrier, above=0),
+            "option_type": choice("option_type", option_type, ("call", "put")),
+            "rebate": number("rebate", rebate, minimum=0),
         }
         kind = "down_out" if contract["barrier"] < contract["spot"] else "up_out"
         if barrier_type is not None:
-            kind = _choice("barrier_type", barrier_type, _BARRIER_TYPES)
+            kind = choice("barrier_type", barrier_type, _BARRIER_TYPES)
         elif barrier_already_hit:
-            raise _wrong(
+            raise wrong(
                 "barrier_type", None,
                 "barrier_type is needed with barrier_already_hit: after a hit a knock-out is worth nothing, and a "
                 "knock-in is a plain option.",
@@ -510,12 +476,12 @@ def price_barrier_option_quantlib(
         return _price_contract(
             {**contract, "barrier_type": kind},
             type_was_derived=barrier_type is None,
-            days=_number("maturity_days", maturity_days, above=0),
-            basis=_choice("maturity_basis", maturity_basis, ("calendar_days", "business_days")),
-            rate=None if risk_free_rate is None else _number("risk_free_rate", risk_free_rate),
-            dividend=_number("dividend_yield", dividend_yield),
+            days=number("maturity_days", maturity_days, above=0),
+            basis=choice("maturity_basis", maturity_basis, ("calendar_days", "business_days")),
+            rate=None if risk_free_rate is None else number("risk_free_rate", risk_free_rate),
+            dividend=number("dividend_yield", dividend_yield),
             volatility=volatility,
-            model=_choice("model", model, _BARRIER_MODELS),
+            model=choice("model", model, _BARRIER_MODELS),
             heston=heston,
             already_hit=bool(barrier_already_hit),
             valuation_date=valuation_date,
@@ -650,13 +616,13 @@ def _volatility_inputs(
     given = [name for name, value in heston.items() if value is not None]
     if model == "heston":
         if volatility is not None:
-            raise _wrong(
+            raise wrong(
                 "volatility", volatility,
                 "volatility has no effect with model=heston, where heston_v0 sets its level. Leave it out.",
             )
         missing = [name for name in heston if name not in given]
         if missing:
-            raise _wrong(
+            raise wrong(
                 ",".join(missing), None,
                 f"model=heston needs all five parameters. Missing: {', '.join(missing)}.",
                 missing_parameters=missing,
@@ -666,18 +632,18 @@ def _volatility_inputs(
                 ),
             )
         parameters = {
-            name.removeprefix("heston_"): _number(name, value, above=None if name == "heston_rho" else 0)
+            name.removeprefix("heston_"): number(name, value, above=None if name == "heston_rho" else 0)
             for name, value in heston.items()
         }
         if not -1 <= parameters["rho"] <= 1:
-            raise _wrong("heston_rho", parameters["rho"], "heston_rho must lie between -1 and 1.")
+            raise wrong("heston_rho", parameters["rho"], "heston_rho must lie between -1 and 1.")
         return parameters, None
     if given:
-        raise _wrong(
+        raise wrong(
             "model", model, f"{', '.join(given)} needs model=heston. Leave it out, or switch the model.",
         )
     if volatility is None and needed:
-        raise _wrong(
+        raise wrong(
             "volatility", None,
             "volatility is missing. It decides the price more than any other input.",
             remediation=(
@@ -685,7 +651,7 @@ def _volatility_inputs(
                 "forecast_volatility_estimate. 0.2 means 20% a year."
             ),
         )
-    return None, None if volatility is None else _number("volatility", volatility, above=0)
+    return None, None if volatility is None else number("volatility", volatility, above=0)
 
 
 def _contract_warnings(contract: Dict[str, Any], *, state: Optional[str], already_hit: bool) -> List[str]:
@@ -1103,20 +1069,20 @@ def calibrate_heston_quantlib_from_options(  # noqa: C901
             "skipped_ineligible_expirations": skipped,
         }
 
-    chain = get_options_chain(
-        symbol=symbol,
-        expiration=expiration,
-        option_type=side,
-        min_open_interest=int(min_open_interest),
-        min_volume=int(min_volume),
-        limit=max(50, int(max_contracts) * 6),
-    )
+    chain = get_options_chain(symbol=symbol, expiration=expiration)
     if isinstance(chain, dict) and chain.get("error"):
         return chain
 
-    contracts = chain.get("options", []) if isinstance(chain, dict) else []
-    if not isinstance(contracts, list):
-        contracts = []
+    contracts = [
+        row for row in chain.get("options", [])
+        if side in ("both", row.get("side"))
+        and row.get("open_interest", 0) >= int(min_open_interest) and row.get("volume", 0) >= int(min_volume)
+    ]
+    for row in contracts:  # The names that the code below knows
+        traded = _timezone_qualified_epoch(row.get("last_trade_at"))
+        if traded is not None:
+            row["contract_as_of"], row["contract_data_stale"] = row["last_trade_at"], time.time() - traded > 900
+            row["last_trade_recent_and_market_two_sided"] = not row["contract_data_stale"]
     chain_provenance = _heston_chain_provenance(chain if isinstance(chain, dict) else None)
 
     spot_val = _option_observation(chain.get("underlying_price")) if isinstance(chain, dict) else None

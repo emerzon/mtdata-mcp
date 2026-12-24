@@ -43,14 +43,14 @@ for _name, _file in {
 _send_request = HTTPAdapter.send
 
 
-def _send_unless_to_finviz(self, request, **options):
-    """Tests of the Finviz tools use the stand-in site of tests/services/finviz, never the real one."""
-    if "finviz.com" in request.url:
+def _send_unless_to_a_provider(self, request, **options):
+    """Tests use the stand-ins of tests/services/finviz and tests/options, never the real sites."""
+    if any(site in request.url for site in ("finviz.com", "yahoo.com", "tradier.com")):
         raise AssertionError(f"A test wanted to load {request.url}")
     return _send_request(self, request, **options)
 
 
-HTTPAdapter.send = _send_unless_to_finviz
+HTTPAdapter.send = _send_unless_to_a_provider
 
 
 def _make_mt5_stub() -> MagicMock:

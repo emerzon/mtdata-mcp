@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import logging
-import math
 import re
 from datetime import date
-from typing import Annotated, Any, Dict, Literal, Optional
+from typing import Annotated, Any, Callable, Dict, Literal, Optional
 
 from pydantic import Field
 
 from mtdata.shared.execution_logging import run_logged_operation
-from mtdata.shared.output_contract import (
-    build_pagination_meta,
-    normalize_output_verbosity_detail,
-)
+from mtdata.shared.output_contract import normalize_output_verbosity_detail
 
+from ..forecast.option_inputs import Refused, choice, number, whole_number, wrong
 from ..shared.schema import DetailLiteral
 from ..shared.symbols import (
     NON_US_VENUE_SUFFIXES,
@@ -27,67 +24,6 @@ from ._mcp_instance import mcp
 
 logger = logging.getLogger(__name__)
 
-_OPTIONS_CHAIN_UNIFORM_TERM_FIELDS = (
-    "contract_size",
-    "contract_multiplier",
-    "multiplier_status",
-    "settlement_type",
-    "asset_class",
-    "exercise_style",
-    "deliverable",
-    "deliverable_status",
-    "premium_quote_unit",
-)
-_OPTIONS_CHAIN_COMPACT_FIELDS = (
-    "side",
-    "contract",
-    "strike",
-    "moneyness_pct",
-    "last",
-    "bid",
-    "ask",
-    "contract_size",
-    "contract_multiplier",
-    "multiplier_status",
-    "settlement_type",
-    "asset_class",
-    "exercise_style",
-    "deliverable",
-    "deliverable_status",
-    "premium_quote_unit",
-    "volume",
-    "open_interest",
-    "implied_volatility",
-    "delta",
-    "gamma",
-    "theta",
-    "vega",
-    "rho",
-    "greeks_available",
-    "greeks_source",
-    "greeks_unavailable_reason",
-    "in_the_money",
-    "contract_as_of",
-    "quote_quality",
-)
-_OPTIONS_CHAIN_COMPACT_FRESHNESS_FIELDS = (
-    "contract_data_age_seconds",
-    "contract_data_stale",
-    "contract_freshness",
-    "contract_freshness_reason",
-    "quote_freshness",
-    "quote_freshness_reason",
-    "last_trade_recent_and_market_two_sided",
-    "quote_usable_for_live_analysis",
-    "quote_usability_reason",
-)
-_OPTIONS_CHAIN_REQUIRED_JSON_FIELDS = (
-    "contract_data_stale",
-    "quote_usable_for_live_analysis",
-    "last_trade_recent_and_market_two_sided",
-    "quote_freshness",
-    "greeks_available",
-)
 _BARRIER_FULL_DETAIL_FIELDS = frozenset(
     {
         "barrier_already_hit",
@@ -113,241 +49,75 @@ _OPTIONS_PROVIDER_STATUS_COMPACT_FIELDS = (
     "warnings",
     "detail",
 )
-_OPTIONS_CHAIN_SORT_BY = (
-    "nearest_strike",
-    "strike",
-    "open_interest",
-    "volume",
-    "moneyness_pct",
-)
-_OPTIONS_SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^][A-Z0-9.^=_/-]{0,63}$")
-_OPTIONS_EXPIRATION_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SYMBOL = re.compile(r"[A-Z0-9^][A-Z0-9.^=_/-]{0,63}")
 
 
-def _options_unsupported_venue_error(normalized: str, suffix: str) -> Dict[str, Any]:
-    return {
-        "success": False,
-        "error": (
-            f"{normalized} is a venue-qualified non-US symbol. Options tools "
-            f"do not rewrite exchange suffixes such as .{suffix} onto a different "
-            "country's listing."
-        ),
-        "error_code": "options_unsupported_symbol",
-        "symbol": normalized,
-        "parameter": "symbol",
-        "unsupported_suffix": suffix,
-        "remediation": (
-            "Use an unqualified US-listed options underlier such as AAPL or SPX. "
-            "Venue suffixes including .L and .TO are not stripped and are not "
-            "mapped to another market's ticker."
-        ),
-        "related_tools": [
-            "options_provider_status",
-            "market_ticker",
-            "symbols_list",
-        ],
-    }
-
-
-def _normalize_options_underlier(normalized: str) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
-    """Map US options underliers without treating venue suffixes as broker codes."""
-    without_session = re.sub(r"(?:[._-]24)$", "", normalized)
-    match = re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", without_session)
-    if match is not None:
-        root, suffix = match.group(1), match.group(2)
-        if suffix in NON_US_VENUE_SUFFIXES:
-            return None, _options_unsupported_venue_error(normalized, suffix)
-        if suffix in US_LISTING_SUFFIXES:
-            without_session = root
-    leftover = re.fullmatch(r"(.+)[._-]([A-Z]{2,})", without_session)
-    if leftover is not None:
-        return None, _options_unsupported_venue_error(
-            normalized,
-            leftover.group(2),
+def _underlier(symbol: Any) -> str:
+    """Return the symbol without the additions of a broker, such as AAPL for AAPL.NAS-24."""
+    name = str(symbol or "").strip().upper()
+    if not _SYMBOL.fullmatch(name):
+        raise wrong("symbol", symbol, "symbol must be a ticker such as AAPL, SPX or BRK.B.", code="invalid_symbol")
+    if is_probably_forex_symbol(name) or is_probably_crypto_symbol(name):
+        raise wrong(
+            "symbol", name, f"{name} has no options here. Only US-listed shares, funds and indices have.",
+            code="options_unsupported_symbol",
+            remediation="Use a symbol such as AAPL, SPY or SPX. market_ticker has quotes of currencies and coins.",
+            related_tools=["market_ticker", "symbols_list"],
         )
-    return without_session, None
+    name = re.sub(r"[._-]24$", "", name)
+    listed = re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", name)
+    if listed and listed[2] in US_LISTING_SUFFIXES and listed[2] not in NON_US_VENUE_SUFFIXES:
+        name = listed[1]
+        listed = re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", name)
+    if listed and (listed[2] in NON_US_VENUE_SUFFIXES or re.fullmatch(r"[A-Z]{2,}", listed[2])):
+        raise wrong(
+            "symbol", name, f"{name} is not listed in the US. {listed[1]} there can be another company.",
+            code="options_unsupported_symbol",
+            remediation=f"If you mean the US listing, use {listed[1]}.",
+            related_tools=["symbols_list", "market_ticker"],
+        )
+    return name
 
 
-def _normalize_options_symbol(
-    symbol: Any,
-) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
-    normalized = str(symbol or "").strip().upper()
-    if not normalized:
-        return None, {
-            "success": False,
-            "error": "symbol is required",
-            "error_code": "invalid_symbol",
-        }
-    if _OPTIONS_SYMBOL_PATTERN.fullmatch(normalized) is None:
-        return None, {
-            "success": False,
-            "error": (
-                f"Invalid symbol: {symbol}. Use 1-64 letters, digits, or common "
-                "market-symbol characters: . ^ = _ / -."
-            ),
-            "error_code": "invalid_symbol",
-        }
-    if is_probably_forex_symbol(normalized) or is_probably_crypto_symbol(normalized):
-        return None, {
-            "success": False,
-            "error": (
-                f"{normalized} is not a supported US-listed options underlier."
-            ),
-            "error_code": "options_unsupported_symbol",
-            "symbol": normalized,
-            "remediation": (
-                "Use a US-listed equity ticker such as AAPL. Use market_ticker or "
-                "data_fetch_candles for broker FX and crypto instruments."
-            ),
-            "related_tools": [
-                "options_provider_status",
-                "market_ticker",
-                "symbols_list",
-            ],
-        }
-    return _normalize_options_underlier(normalized)
-
-
-def _normalize_option_expiration(
-    expiration: Any,
-) -> tuple[Optional[str], Optional[Dict[str, Any]]]:
-    if expiration in (None, ""):
-        return None, None
-    normalized = str(expiration).strip()
+def _expiration(value: Any) -> Optional[str]:
+    """Accept a date, or a distance such as 30d."""
+    text = str(value or "").strip().lower()
+    if not text or re.fullmatch(r"[1-9]\d{0,3}d", text):
+        return text or None
     try:
-        if _OPTIONS_EXPIRATION_PATTERN.fullmatch(normalized) is None:
-            raise ValueError
-        date.fromisoformat(normalized)
+        if date.fromisoformat(text).isoformat() == text:
+            return text
     except ValueError:
-        return None, {
-            "success": False,
-            "error": (
-                f"Invalid expiration: {expiration!r}. Expected a calendar date "
-                "in YYYY-MM-DD format, for example 2026-07-17."
-            ),
-            "error_code": "invalid_expiration",
-            "parameter": "expiration",
-            "value": expiration,
-            "expected_format": "YYYY-MM-DD",
-        }
-    return normalized, None
-
-
-def _validate_options_integer(
-    parameter: str,
-    value: Any,
-    *,
-    minimum: int,
-) -> Optional[Dict[str, Any]]:
-    try:
-        numeric = int(value)
-        if (
-            not isinstance(value, bool)
-            and (isinstance(value, str) or numeric == value)
-            and numeric >= minimum
-        ):
-            return None
-    except (TypeError, ValueError, OverflowError):
         pass
-    return {
-        "success": False,
-        "error": f"{parameter} must be an integer greater than or equal to {minimum}.",
-        "error_code": "invalid_input",
-        "parameter": parameter,
-        "value": str(value) if isinstance(value, float) and not math.isfinite(value) else value,
-        "minimum": minimum,
-    }
-
-
-def _validate_options_ordered_bounds(
-    min_name: str,
-    min_value: Any,
-    max_name: str,
-    max_value: Any,
-) -> Optional[Dict[str, Any]]:
-    if min_value in (None, "") or max_value in (None, ""):
-        return None
-    try:
-        lower = float(min_value)
-        upper = float(max_value)
-    except (TypeError, ValueError):
-        return None
-    if lower > upper:
-        return {
-            "success": False,
-            "error": f"{min_name} must be less than or equal to {max_name}.",
-            "error_code": "invalid_parameter_range",
-            "parameter": f"{min_name},{max_name}",
-            "details": {min_name: lower, max_name: upper},
-            "remediation": f"Swap or correct {min_name} and {max_name} so the interval is non-empty.",
-        }
-    return None
-
-
-def _validate_options_optional_number(
-    parameter: str,
-    value: Any,
-    *,
-    minimum: Optional[float] = None,
-) -> Optional[Dict[str, Any]]:
-    if value is None:
-        return None
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError, OverflowError):
-        numeric = float("nan")
-    if isinstance(value, bool) or not math.isfinite(numeric):
-        return {
-            "success": False,
-            "error": f"{parameter} must be a finite number.",
-            "error_code": "invalid_input",
-            "parameter": parameter,
-            "value": str(value),
-        }
-    if minimum is not None and numeric < minimum:
-        return {
-            "success": False,
-            "error": f"{parameter} must be greater than or equal to {minimum}.",
-            "error_code": "invalid_input",
-            "parameter": parameter,
-            "value": value,
-            "minimum": minimum,
-        }
-    return None
-
-
-def _validate_options_valuation_date(value: Any) -> Optional[Dict[str, Any]]:
-    if value in (None, ""):
-        return None
-    text = str(value).strip()
-    try:
-        if _OPTIONS_EXPIRATION_PATTERN.fullmatch(text) is None:
-            raise ValueError
-        date.fromisoformat(text)
-    except ValueError:
-        return {
-            "success": False,
-            "error": f"Invalid valuation_date: {value}. Use YYYY-MM-DD.",
-            "error_code": "invalid_valuation_date",
-            "parameter": "valuation_date",
-            "value": value,
-            "expected_format": "YYYY-MM-DD",
-        }
-    return None
-
-
-def _run_options_operation(
-    operation: str,
-    *,
-    func,
-    **fields: Any,
-) -> Dict[str, Any]:
-    return run_logged_operation(
-        logger,
-        operation=operation,
-        func=func,
-        **fields,
+    raise wrong(
+        "expiration", value,
+        f"Invalid expiration: {value}. Use a date such as 2026-07-17, or 30d for the listed date nearest to 30 days.",
+        code="invalid_expiration", expected_format="YYYY-MM-DD or 30d",
     )
+
+
+def _bounds(name: str, unit: str, low: Any, high: Any) -> Dict[str, Optional[float]]:
+    """Check two ends of a range, each of which may be open."""
+    names = (f"min_{name}{unit}", f"max_{name}{unit}")
+    ends = [None if value is None else number(key, value) for key, value in zip(names, (low, high))]
+    if None not in ends and ends[0] > ends[1]:
+        raise wrong(",".join(names), f"{low}, {high}", f"{names[0]} is larger than {names[1]}.")
+    return dict(zip(names, ends))
+
+
+def _answer(operation: str, make: Callable[[], Dict[str, Any]], **fields: Any) -> Dict[str, Any]:
+    """Run a tool and log it. What keeps it from answering is an answer, too."""
+    def run() -> Dict[str, Any]:
+        try:
+            return make()
+        except Refused as refusal:
+            return refusal.answer
+
+    return run_logged_operation(logger, operation=operation, func=run, **fields)
+
+
+def _is_full(detail: Any) -> bool:
+    return normalize_output_verbosity_detail(detail) == "full"
 
 
 def _options_provider_readiness() -> Dict[str, Any]:
@@ -473,265 +243,6 @@ def _options_provider_readiness() -> Dict[str, Any]:
     return out
 
 
-def _compact_option_contract(
-    row: Any,
-    *,
-    include_uniform_terms: bool = True,
-    include_freshness: bool = False,
-) -> Any:
-    if not isinstance(row, dict):
-        return row
-    fields = _OPTIONS_CHAIN_COMPACT_FIELDS
-    if include_freshness:
-        fields = (*fields, *_OPTIONS_CHAIN_COMPACT_FRESHNESS_FIELDS)
-    if not include_uniform_terms:
-        fields = tuple(
-            key for key in fields if key not in _OPTIONS_CHAIN_UNIFORM_TERM_FIELDS
-        )
-    out = {
-        key: row[key]
-        for key in fields
-        if key in row and row[key] is not None
-    }
-    for field in _OPTIONS_CHAIN_REQUIRED_JSON_FIELDS:
-        if field in row:
-            out[field] = row[field]
-    return out
-
-
-def _normalize_options_pagination(payload: Dict[str, Any]) -> Dict[str, Any]:
-    pagination = payload.get("pagination")
-    if not isinstance(pagination, dict) or not isinstance(
-        pagination.get("total"), int
-    ):
-        return payload
-    out = dict(payload)
-    out["pagination"] = build_pagination_meta(
-        total=int(pagination["total"]),
-        returned=int(pagination.get("returned") or 0),
-        offset=int(pagination.get("offset") or 0),
-        limit=pagination.get("limit"),
-    )
-    return out
-
-
-def _apply_options_detail(
-    payload: Dict[str, Any],
-    *,
-    detail: str,
-    kind: str,
-) -> Dict[str, Any]:
-    if not isinstance(payload, dict) or not payload.get("success"):
-        return payload
-    detail_mode = normalize_output_verbosity_detail(detail)
-    out = dict(payload)
-    out["detail"] = detail_mode
-    if detail_mode == "full":
-        return out
-
-    if kind == "expirations":
-        return {
-            key: out[key]
-            for key in (
-                "success",
-                "provider",
-                "configured_provider",
-                "provider_effective",
-                "cached",
-                "catalog_fetched_at",
-                "catalog_cached",
-                "catalog_freshness",
-                "underlying_data_age_seconds",
-                "underlying_data_stale",
-                "underlying_stale_after_seconds",
-                "underlying_as_of",
-                "underlying_freshness",
-                "underlying_freshness_reason",
-                "underlying_timestamp_ahead_of_wall_clock",
-                "underlying_timestamp_skew_seconds",
-                "underlying_timestamp_skew_tolerance_seconds",
-                "underlying_timestamp_warning",
-                "underlying_price_source",
-                "underlying_price_session",
-                "underlying_quote",
-                "symbol",
-                "provider_symbol",
-                "expirations",
-                "expiration_count",
-                "available_count",
-                "pagination",
-                "warnings",
-                "detail",
-            )
-            if key in out
-        }
-    if kind == "chain":
-        compact = {
-            key: out[key]
-            for key in (
-                "success",
-                "provider",
-                "configured_provider",
-                "provider_effective",
-                "cached",
-                "underlying_data_age_seconds",
-                "underlying_data_stale",
-                "underlying_as_of",
-                "underlying_freshness",
-                "underlying_freshness_reason",
-                "underlying_timestamp_ahead_of_wall_clock",
-                "underlying_timestamp_skew_seconds",
-                "underlying_timestamp_skew_tolerance_seconds",
-                "underlying_timestamp_warning",
-                "underlying_quote",
-                "option_contract_count",
-                "option_contract_quote_usable_count",
-                "option_chain_data_stale",
-                "option_chain_freshness",
-                "option_chain_quality",
-                "option_chain_live_usable",
-                "symbol",
-                "provider_symbol",
-                "expiration",
-                "expiration_status",
-                "expiration_lifecycle",
-                "underlying_price",
-                "currency",
-                "contract_terms_summary",
-                "contract_premium_formula",
-                "units",
-                "option_type",
-                "count",
-                "calls_count",
-                "puts_count",
-                "available_count",
-                "available_count_basis",
-                "available_calls_count",
-                "available_puts_count",
-                "min_strike",
-                "max_strike",
-                "min_moneyness_pct",
-                "max_moneyness_pct",
-                "quote_usable_only",
-                "max_quote_age_seconds",
-                "sort_by",
-                "pagination",
-                "selection_order",
-                "warnings",
-                "related_tools",
-                "remediation",
-                "detail",
-            )
-            if key in out
-        }
-        options = out.get("options")
-        if isinstance(options, list):
-            terms_summary = compact.get("contract_terms_summary")
-            uniform_terms = (
-                terms_summary.get("uniform_terms")
-                if isinstance(terms_summary, dict)
-                else None
-            )
-            terms_summarized = (
-                isinstance(terms_summary, dict)
-                and terms_summary.get("mixed_or_unresolved_terms") is False
-                and isinstance(uniform_terms, dict)
-                and all(
-                    field in uniform_terms
-                    for field in _OPTIONS_CHAIN_UNIFORM_TERM_FIELDS
-                )
-            )
-            compact["options"] = [
-                _compact_option_contract(
-                    row,
-                    include_uniform_terms=not terms_summarized,
-                    include_freshness=True,
-                )
-                for row in options
-            ]
-            rows = compact["options"]
-            shared_status = {}
-            if len(rows) > 1 and all(isinstance(row, dict) for row in rows):
-                for field in (
-                    "greeks_source", "greeks_unavailable_reason",
-                    "quote_freshness_reason", "quote_usability_reason",
-                    "contract_freshness_reason",
-                ):
-                    value = rows[0].get(field)
-                    if value is not None and all(row.get(field) == value for row in rows):
-                        shared_status[field] = value
-                        for row in rows:
-                            row.pop(field)
-            if shared_status:
-                compact["shared_contract_status"] = shared_status
-            if compact.get("option_contract_count") == compact.get("count"):
-                compact.pop("option_contract_count", None)
-        return compact
-    if kind == "barrier_price":
-        return {key: value for key, value in out.items() if key not in _BARRIER_FULL_DETAIL_FIELDS}
-    if kind == "heston_calibrate":
-        compact = {
-            key: out[key]
-            for key in (
-                "success",
-                "symbol",
-                "provider_symbol",
-                "expiration",
-                "calibration_mode",
-                "identification_limitations",
-                "quote_freshness_policy",
-                "provider",
-                "providers_used",
-                "configured_provider",
-                "provider_effective",
-                "cached",
-                "retrieved_at",
-                "underlying_quote",
-                "market_state",
-                "american_surface_approximated_as_european",
-                "selected_exercise_styles",
-                "valuation_date",
-                "valuation_timezone",
-                "valuation_date_source",
-                "days_to_expiry",
-                "contracts_used",
-                "spot",
-                "spot_as_of",
-                "spot_data_age_seconds",
-                "spot_data_stale",
-                "spot_freshness",
-                "spot_freshness_reason",
-                "spot_source",
-                "spot_session",
-                "option_chain_freshness",
-                "option_chain_quality",
-                "selected_contracts_current_count",
-                "selected_contracts_quote_usable_count",
-                "selected_contract_max_spot_skew_seconds",
-                "contract_spot_skew_limit_seconds",
-                "contract_quality_rejections",
-                "calibration_data_status",
-                "warnings",
-                "calibration_error_rmse",
-                "calibration_error_rmse_unit",
-                "calibration_status",
-                "usable_for_pricing",
-                "calibration_quality_failures",
-                "pricing_usability_failures",
-                "feller_satisfied",
-                "feller_left",
-                "feller_right",
-                "rho_at_bound",
-                "params",
-                "pricing_assumptions",
-                "detail",
-            )
-            if key in out
-        }
-        return compact
-    return out
-
-
 @mcp.tool()
 def options_provider_status(
     detail: DetailLiteral = "compact",  # type: ignore
@@ -778,11 +289,7 @@ def options_provider_status(
         }
         compact["detail"] = "compact"
         payload = compact
-    return _run_options_operation(
-        "options_provider_status",
-        detail=detail,
-        func=lambda: payload,
-    )
+    return _answer("options_provider_status", lambda: payload, detail=detail)
 
 
 @mcp.tool()
@@ -792,76 +299,22 @@ def options_expirations(
     offset: Annotated[int, Field(ge=0)] = 0,
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
-    """Fetch option expirations using the configured options-chain provider.
+    """List the dates on which options on a US-listed share, fund or index expire.
 
-    Tradier requires MTDATA_OPTIONS_API_KEY. Yahoo Finance uses anonymous
-    cookie/crumb negotiation and may still return 401 responses. When provider mode is `tradier` or
-    `auto`, mtdata retries Yahoo if Tradier is unavailable or misconfigured. For
-    reliable options-chain data, configure Tradier with
-    MTDATA_OPTIONS_PROVIDER=tradier and MTDATA_OPTIONS_API_KEY. Tradier API
-    tokens: https://documentation.tradier.com/. Compact output defaults to the
-    nearest 12 expirations; full detail returns the complete calendar unless
-    ``limit`` is supplied. Use ``offset`` for subsequent live pages.
+    Compact answers show the next 12 dates and ``detail=full`` all of them,
+    unless ``limit`` is given. The data come from Tradier with an API key, and
+    from Yahoo without one, which refuses some requests.
     """
-    from ..services.options_service import get_options_expirations as _impl
+    from .options_use_cases import expirations_answer
 
-    symbol_value, symbol_error = _normalize_options_symbol(symbol)
-    if symbol_error is not None or symbol_value is None:
-        return _run_options_operation(
-            "options_expirations",
-            symbol=symbol,
-            detail=detail,
-            func=lambda: symbol_error or {"error": "symbol is required"},
-        )
-    page_error = _validate_options_integer("offset", offset, minimum=0)
-    if page_error is None and limit is not None:
-        page_error = _validate_options_integer("limit", limit, minimum=1)
-    if page_error is not None:
-        return _run_options_operation(
-            "options_expirations", symbol=symbol_value, detail=detail, func=lambda: page_error,
-        )
-    detail_mode = normalize_output_verbosity_detail(detail)
-    effective_limit = int(limit) if limit is not None else (None if detail_mode == "full" else 12)
-
-    def _fetch_expirations() -> Dict[str, Any]:
-        payload = _impl(symbol=symbol_value)
-        expirations = payload.get("expirations")
-        if payload.get("success") and isinstance(expirations, list):
-            available_count = len(expirations)
-            start_index = int(offset)
-            stop_index = (
-                available_count
-                if effective_limit is None
-                else start_index + int(effective_limit)
-            )
-            payload["expirations"] = expirations[start_index:stop_index]
-            payload["expiration_count"] = len(payload["expirations"])
-            payload["available_count"] = available_count
-            pagination = build_pagination_meta(
-                total=available_count,
-                returned=len(payload["expirations"]),
-                offset=start_index,
-                limit=effective_limit,
-            )
-            if pagination["has_more"]:
-                pagination["next_offset"] = start_index + len(
-                    payload["expirations"]
-                )
-            payload["pagination"] = pagination
-        return _apply_options_detail(
-            payload,
-            detail=detail,
-            kind="expirations",
+    def make() -> Dict[str, Any]:
+        full = _is_full(detail)
+        rows = (None if full else 12) if limit is None else whole_number("limit", limit, minimum=1)
+        return expirations_answer(
+            _underlier(symbol), limit=rows, offset=whole_number("offset", offset, minimum=0), full=full,
         )
 
-    return _run_options_operation(
-        "options_expirations",
-        symbol=symbol_value,
-        limit=effective_limit,
-        offset=offset,
-        detail=detail,
-        func=_fetch_expirations,
-    )
+    return _answer("options_expirations", make, symbol=symbol, limit=limit, offset=offset, detail=detail)
 
 
 @mcp.tool()
@@ -871,221 +324,60 @@ def options_chain(
     option_type: Literal["call", "put", "both"] = "both",  # type: ignore
     min_open_interest: Annotated[int, Field(ge=0)] = 0,
     min_volume: Annotated[int, Field(ge=0)] = 0,
-    min_strike: Annotated[Optional[float], Field(description="Minimum option strike to include before pagination.")] = None,
-    max_strike: Annotated[Optional[float], Field(description="Maximum option strike to include before pagination.")] = None,
+    min_strike: Annotated[Optional[float], Field(description="Lowest strike to show.")] = None,
+    max_strike: Annotated[Optional[float], Field(description="Highest strike to show.")] = None,
     min_moneyness_pct: Annotated[
         Optional[float],
-        Field(description="Minimum moneyness percent: (strike / underlying_price - 1) * 100."),
+        Field(description="Lowest distance of the strike from the price of the underlying, in percent; -5 is 5% below."),
     ] = None,
     max_moneyness_pct: Annotated[
         Optional[float],
-        Field(description="Maximum moneyness percent: (strike / underlying_price - 1) * 100."),
+        Field(description="Highest distance of the strike from the price of the underlying, in percent; 5 is 5% above."),
     ] = None,
-    quote_usable_only: Annotated[
-        bool,
-        Field(
-            description=(
-                "Keep only contracts with a two-sided quote and a provider quote "
-                "timestamp within the live age threshold. Yahoo and Tradier do "
-                "not supply option-quote timestamps, so this filter is rejected "
-                "as capability_unavailable."
-            )
-        ),
-    ] = False,
-    max_quote_age_seconds: Annotated[
-        Optional[int],
-        Field(
-            ge=1,
-            description=(
-                "Maximum age in seconds for a provider quote timestamp. Unknown "
-                "quote timestamps are excluded. Yahoo and Tradier do not supply "
-                "option-quote timestamps, so this filter is rejected as "
-                "capability_unavailable."
-            ),
-        ),
-    ] = None,
+    quote_usable_only: bool = False,
+    max_quote_age_seconds: Annotated[Optional[int], Field(ge=1)] = None,
     sort_by: Annotated[
-        Literal[
-            "nearest_strike",
-            "strike",
-            "open_interest",
-            "volume",
-            "moneyness_pct",
-        ],
-        Field(
-            description=(
-                "Option-chain sort: nearest_strike, strike, open_interest, "
-                "volume, or moneyness_pct."
-            )
-        ),
+        Literal["nearest_strike", "strike", "open_interest", "volume", "moneyness_pct"],
+        Field(description="Order of the contracts. nearest_strike starts at the price of the underlying."),
     ] = "nearest_strike",  # type: ignore
     limit: Annotated[Optional[int], Field(ge=1)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
-    """Fetch option-chain snapshots using the configured chain provider.
+    """Show the options on a US-listed share, fund or index for one expiration.
 
-    Tradier requires MTDATA_OPTIONS_API_KEY. Yahoo Finance uses anonymous
-    cookie/crumb negotiation and may still return 401 responses. When provider mode is `tradier` or
-    `auto`, mtdata retries Yahoo if Tradier is unavailable or misconfigured. For
-    reliable options-chain data, configure Tradier with
-    MTDATA_OPTIONS_PROVIDER=tradier and MTDATA_OPTIONS_API_KEY. Tradier API
-    tokens: https://documentation.tradier.com/.
-
-    Compact output defaults to the 20 contracts nearest the underlying price,
-    balanced across calls and puts. Full detail defaults to 200 contracts.
-    Pass ``limit`` explicitly to override either default and ``offset`` to
-    request the next independent live page. Strike and moneyness filters, and
-    ``quote_usable_only``, apply before pagination. Moneyness is
-    ``(strike / underlying_price - 1) * 100``. Quote usability requires a
-    provider quote timestamp; last-trade recency is reported separately and is
-    not treated as quote freshness. Offset pages are independent live queries,
-    not a cursor over one immutable snapshot.
+    Without ``expiration`` the next one is shown that still trades. Compact
+    answers have the 20 contracts nearest to the price of the underlying, and
+    ``detail=full`` has 200. Filters apply before ``limit`` and ``offset``.
+    What all contracts have in common is told once in
+    ``shared_contract_status``. ``option_chain_quality`` says how far the quotes
+    can be trusted: only Tradier tells when an option was quoted.
     """
-    from ..services.options_service import get_options_chain as _impl
+    from .options_use_cases import CHAIN_ORDERS, chain_answer
 
-    symbol_value, symbol_error = _normalize_options_symbol(symbol)
-    if symbol_error is not None or symbol_value is None:
-        return _run_options_operation(
-            "options_chain",
-            symbol=symbol,
-            detail=detail,
-            func=lambda: symbol_error or {"error": "symbol is required"},
-        )
-    expiration_value, expiration_error = _normalize_option_expiration(expiration)
-    if expiration_error is not None:
-        return _run_options_operation(
-            "options_chain",
-            symbol=symbol_value,
-            expiration=expiration,
-            detail=detail,
-            func=lambda: expiration_error,
-        )
-    detail_mode = normalize_output_verbosity_detail(detail)
-    effective_limit = (
-        limit
-        if limit is not None
-        else 200
-        if detail_mode == "full"
-        else 20
-    )
-    sort_value = str(sort_by or "nearest_strike").strip().lower()
-    if sort_value not in _OPTIONS_CHAIN_SORT_BY:
-        sort_error = {
-            "success": False,
-            "error": (
-                f"Invalid sort_by: {sort_by}. Use "
-                + "|".join(_OPTIONS_CHAIN_SORT_BY)
-                + "."
-            ),
-            "error_code": "invalid_input",
-            "parameter": "sort_by",
-            "value": sort_by,
-            "valid_values": list(_OPTIONS_CHAIN_SORT_BY),
-        }
-        return _run_options_operation(
-            "options_chain",
-            symbol=symbol_value,
-            expiration=expiration_value,
-            detail=detail,
-            func=lambda: sort_error,
-        )
-    input_error = next(
-        (
-            error
-            for error in (
-                _validate_options_integer(
-                    "min_open_interest", min_open_interest, minimum=0
-                ),
-                _validate_options_integer("min_volume", min_volume, minimum=0),
-                _validate_options_integer("limit", effective_limit, minimum=1),
-                _validate_options_integer("offset", offset, minimum=0),
-                _validate_options_optional_number("min_strike", min_strike),
-                _validate_options_optional_number("max_strike", max_strike),
-                _validate_options_optional_number(
-                    "min_moneyness_pct",
-                    min_moneyness_pct,
-                ),
-                _validate_options_optional_number(
-                    "max_moneyness_pct",
-                    max_moneyness_pct,
-                ),
-                _validate_options_optional_number(
-                    "max_quote_age_seconds",
-                    max_quote_age_seconds,
-                    minimum=0,
-                ),
-            )
-            if error is not None
-        ),
-        None,
-    )
-    if input_error is not None:
-        return _run_options_operation(
-            "options_chain",
-            symbol=symbol_value,
-            expiration=expiration_value,
-            detail=detail,
-            func=lambda: input_error,
-        )
-    range_error = next(
-        (
-            error
-            for error in (
-                _validate_options_ordered_bounds(
-                    "min_strike", min_strike, "max_strike", max_strike
-                ),
-                _validate_options_ordered_bounds(
-                    "min_moneyness_pct",
-                    min_moneyness_pct,
-                    "max_moneyness_pct",
-                    max_moneyness_pct,
-                ),
-            )
-            if error is not None
-        ),
-        None,
-    )
-    if range_error is not None:
-        return _run_options_operation(
-            "options_chain",
-            symbol=symbol_value,
-            expiration=expiration_value,
-            detail=detail,
-            func=lambda: range_error,
-        )
-
-    def _run_chain() -> Dict[str, Any]:
-        payload = _impl(
-            symbol=symbol_value,
-            expiration=expiration_value,
-            option_type=option_type,
-            min_open_interest=int(min_open_interest),
-            min_volume=int(min_volume),
-            min_strike=min_strike,
-            max_strike=max_strike,
-            min_moneyness_pct=min_moneyness_pct,
-            max_moneyness_pct=max_moneyness_pct,
+    def make() -> Dict[str, Any]:
+        full = _is_full(detail)
+        return chain_answer(
+            _underlier(symbol),
+            expiration=_expiration(expiration),
+            option_type=choice("option_type", option_type, ("call", "put", "both")),
+            min_open_interest=whole_number("min_open_interest", min_open_interest, minimum=0),
+            min_volume=whole_number("min_volume", min_volume, minimum=0),
+            **_bounds("strike", "", min_strike, max_strike),
+            **_bounds("moneyness", "_pct", min_moneyness_pct, max_moneyness_pct),
             quote_usable_only=bool(quote_usable_only),
-            max_quote_age_seconds=max_quote_age_seconds,
-            sort_by=sort_value,
-            limit=int(effective_limit),
-            offset=int(offset),
-        )
-        return _apply_options_detail(
-            _normalize_options_pagination(payload),
-            detail=detail,
-            kind="chain",
+            max_quote_age_seconds=(
+                None if max_quote_age_seconds is None
+                else number("max_quote_age_seconds", max_quote_age_seconds, above=0)
+            ),
+            sort_by=choice("sort_by", sort_by, CHAIN_ORDERS),
+            limit=(200 if full else 20) if limit is None else whole_number("limit", limit, minimum=1),
+            offset=whole_number("offset", offset, minimum=0),
+            full=full,
         )
 
-    return _run_options_operation(
-        "options_chain",
-        symbol=symbol_value,
-        expiration=expiration_value,
-        option_type=option_type,
-        limit=effective_limit,
-        detail=detail,
-        func=_run_chain,
+    return _answer(
+        "options_chain", make, symbol=symbol, expiration=expiration, option_type=option_type, limit=limit, detail=detail,
     )
 
 
@@ -1147,14 +439,13 @@ def options_barrier_price(
             heston_rho=heston_rho,
             barrier_already_hit=barrier_already_hit,
         )
-        return _apply_options_detail(
-            payload,
-            detail=detail,
-            kind="barrier_price",
-        )
+        if _is_full(detail):
+            return payload
+        return {name: value for name, value in payload.items() if name not in _BARRIER_FULL_DETAIL_FIELDS}
 
-    return _run_options_operation(
+    return _answer(
         "options_barrier_price",
+        _run,
         option_type=option_type,
         barrier_type=barrier_type,
         maturity_days=maturity_days,
@@ -1162,7 +453,6 @@ def options_barrier_price(
         calendar=calendar,
         maturity_basis=maturity_basis,
         detail=detail,
-        func=_run,
     )
 
 
@@ -1208,76 +498,22 @@ def options_heston_calibrate(
     from ..forecast.quantlib_tools import (
         calibrate_heston_quantlib_from_options as _impl,
     )
-    from ..forecast.quantlib_tools import validate_option_rates
-
-    symbol_value, symbol_error = _normalize_options_symbol(symbol)
-    if symbol_error is not None or symbol_value is None:
-        return _run_options_operation(
-            "options_heston_calibrate",
-            symbol=symbol,
-            detail=detail,
-            func=lambda: symbol_error or {"error": "symbol is required"},
-        )
-    expiration_value, expiration_error = _normalize_option_expiration(expiration)
-    if expiration_error is not None:
-        return _run_options_operation(
-            "options_heston_calibrate",
-            symbol=symbol_value,
-            expiration=expiration,
-            detail=detail,
-            func=lambda: expiration_error,
-        )
-    input_error = next(
-        (
-            error
-            for error in (
-                _validate_options_integer(
-                    "min_open_interest", min_open_interest, minimum=0
-                ),
-                _validate_options_integer("min_volume", min_volume, minimum=0),
-                _validate_options_integer(
-                    "max_contracts", max_contracts, minimum=5
-                ),
-                _validate_options_valuation_date(valuation_date),
-                validate_option_rates(risk_free_rate, dividend_yield),
-            )
-            if error is not None
-        ),
-        None,
-    )
-    if input_error is not None:
-        return _run_options_operation(
-            "options_heston_calibrate",
-            symbol=symbol_value,
-            expiration=expiration_value,
+    def make() -> Dict[str, Any]:
+        return _impl(
+            symbol=_underlier(symbol),
+            expiration=_expiration(expiration),
             valuation_date=valuation_date,
-            detail=detail,
-            func=lambda: input_error,
+            option_type=choice("option_type", option_type, ("call", "put", "both")),
+            risk_free_rate=number("risk_free_rate", risk_free_rate),
+            dividend_yield=number("dividend_yield", dividend_yield),
+            min_open_interest=whole_number("min_open_interest", min_open_interest, minimum=0),
+            min_volume=whole_number("min_volume", min_volume, minimum=0),
+            max_contracts=whole_number("max_contracts", max_contracts, minimum=5),
+            calendar=calendar,
+            maturity_basis=maturity_basis,
         )
 
-    return _run_options_operation(
-        "options_heston_calibrate",
-        symbol=symbol_value,
-        expiration=expiration_value,
-        valuation_date=valuation_date,
-        option_type=option_type,
-        max_contracts=max_contracts,
-        detail=detail,
-        func=lambda: _apply_options_detail(
-            _impl(
-                symbol=symbol_value,
-                expiration=expiration_value,
-                valuation_date=valuation_date,
-                option_type=option_type,
-                risk_free_rate=float(risk_free_rate),
-                dividend_yield=float(dividend_yield),
-                min_open_interest=int(min_open_interest),
-                min_volume=int(min_volume),
-                max_contracts=int(max_contracts),
-                calendar=calendar,
-                maturity_basis=maturity_basis,
-            ),
-            detail=detail,
-            kind="heston_calibrate",
-        ),
+    return _answer(
+        "options_heston_calibrate", make, symbol=symbol, expiration=expiration, option_type=option_type,
+        max_contracts=max_contracts, detail=detail,
     )

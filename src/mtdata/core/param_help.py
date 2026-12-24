@@ -465,15 +465,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "approximately the foreign/base-currency rate (Garman-Kohlhagen)."
     ),
     ("options_chain", "quote_usable_only"): (
-        "Keep only contracts with a provider option-quote timestamp and a "
-        "two-sided live quote. Yahoo and Tradier do not supply quote timestamps, "
-        "so this filter is rejected with capability_unavailable before querying. "
-        "Use last_trade_recent_and_market_two_sided or options_heston_calibrate."
+        "Show only contracts with a current quote on both sides. Needs Tradier: Yahoo does not say when it quoted."
     ),
     ("options_chain", "max_quote_age_seconds"): (
-        "Maximum age in seconds for a provider option-quote timestamp. Yahoo "
-        "and Tradier do not supply quote timestamps, so this filter is rejected "
-        "with capability_unavailable before querying."
+        "Show only contracts whose quote changed at most this many seconds ago. Needs Tradier: Yahoo does not say when "
+        "it quoted."
     ),
     ("volume_profile_levels", "volume_source"): (
         "What to count: auto, real_volume or tick_volume of one-minute bars, or "
@@ -499,18 +495,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "not a 0 label. sma_cross/ema_cross are position-reversal strategies and "
         "reject tp_pct/sl_pct; use sma_cross_event/ema_cross_event for barrier outcomes."
     ),
-    ("options_chain", "symbol"): (
-        "Underlying symbol for listed options, e.g. AAPL or SPX. SPX resolves "
-        "to Yahoo's ^SPX identifier when Yahoo is effective."
-    ),
-    ("options_expirations", "symbol"): (
-        "Underlying symbol for listed options, e.g. AAPL or SPX. SPX resolves "
-        "to Yahoo's ^SPX identifier when Yahoo is effective."
-    ),
-    ("options_heston_calibrate", "symbol"): (
-        "Underlying symbol for listed options, e.g. AAPL or SPX. SPX resolves "
-        "to Yahoo's ^SPX identifier when Yahoo is effective."
-    ),
+    ("options_chain", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
+    ("options_expirations", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
+    ("options_heston_calibrate", "symbol"): "Underlying symbol: a US-listed share, fund or index, e.g. AAPL, SPY or SPX.",
     ("equity_profile", "symbol"): "US equity ticker, e.g. AAPL or TSLA.",
     ("options_heston_calibrate", "calendar"): (
         "QuantLib calendar for valuation timezone and the reported business-day "
@@ -522,10 +509,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Basis for the reported days_to_expiry diagnostic; calibration remains anchored to the contract expiry date."
     ),
     ("options_chain", "expiration"): (
-        "Listed option expiration date in YYYY-MM-DD format, e.g. 2026-07-17. "
-        "Omit to use the next live listed expiration (skips the same-day weekly "
-        "after the regular US cash close). A listed date is labeled live or "
-        "expired; an unlisted date returns the provider's current expiration list."
+        "Listed expiration, e.g. 2026-07-17, or a distance such as 30d for the listed date nearest to it. "
+        "Omit it for the next one that still trades."
     ),
     ("options_heston_calibrate", "expiration"): (
         "Listed option expiration date in YYYY-MM-DD format, e.g. 2026-07-17. "

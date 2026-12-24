@@ -40,7 +40,8 @@ def contract(side: str, strike: float, **values: Any) -> Dict[str, Any]:
     """An option with a bid of 1.00 and an ask of 1.10, quoted and traded a few seconds ago."""
     return {
         "side": side, "strike": strike, "bid": 1.0, "ask": 1.1, "last": 1.05, "volume": 50, "open_interest": 400,
-        "iv": 0.3, "quote_age": 2.0, "trade_age": 20.0, "root": None, "size": 100, "greeks": {}, **values,
+        "iv": 0.3, "quote_age": 2.0, "trade_age": 20.0, "root": None, "size": 100, "greeks": {}, "expiration": None,
+        **values,
     }
 
 
@@ -53,6 +54,7 @@ class OptionMarket:
         self.chains: Dict[str, List[Dict[str, Any]]] = {}
         self.greeks_age = 40 * 60.0
         self.yahoo_quote: Dict[str, Any] = {}
+        self.tradier_quote: Dict[str, Any] = {}
         self.fails: Dict[str, Any] = {}
         self.requests: List[Request] = []
         self.pauses: List[float] = []
@@ -86,8 +88,8 @@ class OptionMarket:
         reply: Callable[[Request], Any] = self._tradier if provider == "tradier" else self._yahoo
         return answer(reply(request))
 
-    def _seconds_ago(self, age: Optional[float]) -> int:
-        return 0 if age is None else int(self.now.timestamp() - age)
+    def _seconds_ago(self, age: Optional[float]) -> float:
+        return 0 if age is None else self.now.timestamp() - age
 
     def _code(self, row: Dict[str, Any], expiration: str) -> str:
         day = dt.date.fromisoformat(expiration)
@@ -108,13 +110,13 @@ class OptionMarket:
                 "contractSymbol": self._code(row, chosen), "strike": row["strike"], "currency": "USD",
                 "lastPrice": row["last"], "change": 0.1, "percentChange": 5.0, "volume": row["volume"],
                 "openInterest": row["open_interest"], "bid": row["bid"], "ask": row["ask"],
-                "contractSize": "REGULAR" if row["size"] == 100 else row["size"], "expiration": epoch(chosen),
-                "lastTradeDate": self._seconds_ago(row["trade_age"]), "impliedVolatility": row["iv"],
-                "inTheMoney": (row["strike"] < self.spot) == (row["side"] == "call"),
+                "contractSize": "REGULAR" if row["size"] == 100 else row["size"],
+                "expiration": epoch(row["expiration"] or chosen),
+                "lastTradeDate": int(self._seconds_ago(row["trade_age"])), "impliedVolatility": row["iv"],
             })
         quote = {
             "symbol": request.path.rsplit("/", 1)[-1], "quoteType": "INDEX" if self.kind == "index" else "EQUITY",
-            "regularMarketPrice": self.spot, "regularMarketTime": self._seconds_ago(self.spot_age), "currency": "USD",
+            "regularMarketPrice": self.spot, "regularMarketTime": int(self._seconds_ago(self.spot_age)), "currency": "USD",
             "marketState": "REGULAR", "exchange": "NMS", "fullExchangeName": "NasdaqGS", "exchangeDataDelayedBy": 0,
             "exchangeTimezoneName": "America/New_York", "quoteSourceName": "Nasdaq Real Time Price", **self.yahoo_quote,
         }
@@ -124,15 +126,14 @@ class OptionMarket:
 
     def _tradier(self, request: Request) -> Dict[str, Any]:
         def clock(age: Optional[float]) -> int:
-            return 1000 * self._seconds_ago(age)
+            return int(1000 * self._seconds_ago(age))
 
         if request.path.endswith("/expirations"):
             return {"expirations": {"date": sorted(self.chains)} if self.chains else None}
         if request.path.endswith("/quotes"):
             return {"quotes": {"quote": {
                 "symbol": request.params["symbols"], "description": "Apple Inc", "exch": "Q", "type": self.kind,
-                "last": self.spot, "trade_date": clock(self.spot_age), "bid": self.spot - 0.01, "ask": self.spot + 0.01,
-                "bid_date": clock(self.spot_age), "ask_date": clock(self.spot_age),
+                "last": self.spot, "trade_date": clock(self.spot_age), **self.tradier_quote,
             }}}
         expiration, rows = request.params["expiration"], []
         updated = dt.datetime.fromtimestamp(self._seconds_ago(self.greeks_age), dt.timezone.utc)
@@ -142,7 +143,8 @@ class OptionMarket:
             rows.append({
                 "symbol": self._code(row, expiration), "type": "option", "underlying": request.params["symbol"],
                 "root_symbol": row["root"] or self.symbol, "option_type": row["side"], "strike": row["strike"],
-                "expiration_date": expiration, "last": row["last"], "change": 0.1, "change_percentage": 5.0,
+                "expiration_date": row["expiration"] or expiration, "last": row["last"], "change": 0.1,
+                "change_percentage": 5.0,
                 "volume": row["volume"], "open_interest": row["open_interest"], "bid": row["bid"], "ask": row["ask"],
                 "bid_date": clock(row["quote_age"]), "ask_date": clock(row["quote_age"]),
                 "trade_date": clock(row["trade_age"]), "contract_size": row["size"], "greeks": greeks,

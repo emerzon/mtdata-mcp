@@ -5,7 +5,6 @@ import json
 import pytest
 import requests
 
-from mtdata.services import options_service
 from mtdata.services.options_service import get_options_chain, get_options_expirations
 
 from ._providers import answer
@@ -80,17 +79,14 @@ def test_yahoo_steps_in_and_the_answer_says_why(market, ask):
     assert result["provider_attempts"][1] == {"provider": "yahoo", "success": True}
 
 
-def test_an_answer_that_cannot_be_read_is_no_crash(market, ask, monkeypatch):
-    def surprise(payload):
-        raise TypeError("unhashable type")
-
-    monkeypatch.setattr(options_service, "_extract_tradier_expiration_dates", surprise)
+def test_an_answer_that_cannot_be_read_is_no_crash(market, ask):
     market.use("auto", "key")
+    market.fails["tradier"] = answer({"expirations": "null"})
     assert ask("AAPL")["provider"] == "yahoo"
 
     market.fails["yahoo"] = answer("broken", 500)
     assert ask("AAPL")["provider_attempts"][0]["error"] == (
-        "Tradier sent an answer that could not be read (TypeError)."
+        "Tradier sent an answer that could not be read (AttributeError)."
     )
 
 
