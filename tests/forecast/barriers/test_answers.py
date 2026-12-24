@@ -107,6 +107,10 @@ def test_rounded_odds_still_add_up():
     row = rounded({"prob_tp_first": 0.33335, "prob_sl_first": 0.33335, "prob_no_hit": 0.3333, "ev": math.nan, "rr": 1.23456})
     assert row["prob_tp_first"] + row["prob_sl_first"] + row["prob_no_hit"] == pytest.approx(1, abs=1e-12)
     assert row["ev"] is None and row["rr"] == 1.235
+    # Without costs, "-0.0" and "3.4e-15" were given as the result of a trade.
+    assert str(rounded({"ev": -0.0, "used_pct_per_bar": 3.4e-15, "kelly": -2e-7})) == str(
+        {"ev": 0.0, "used_pct_per_bar": 0.0, "kelly": -2e-7}
+    )
     # Trade ideas only use odds that add up.
     assert first_hit_probabilities(_pair()) is not None
 
@@ -138,6 +142,31 @@ def test_other_pairs_are_listed_on_request():
     # A table for reading has the columns that matter, the full one has everything that pairs can be ranked by.
     assert set(standard[0]) < set(full[0]) and {"utility", "profit_factor", "kelly_cond"} <= set(full[0])
     assert "equity" in _search(detail="full")["column_note"]
+
+
+def test_a_short_answer_contains_what_was_asked_for():
+    """Settings whose only result was left out seemed to do nothing."""
+    assert "kelly" in _search(objective="kelly")["best"] and "kelly" not in _search()["best"]
+    robust = _search(objective="robust_ev", top_k=2, candidate_filter="all")
+    assert robust["best"]["robust_ev"] == robust["ranked_candidates"][0]["robust_ev"]
+    assert "boundary_analysis" not in _search()
+    assert "better_beyond" in _search(params={"boundary_expansion": 0.2, "tp_max": 0.2})["boundary_analysis"]
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard"])
+def test_the_pairs_of_a_pareto_search_are_shown(detail):
+    pytest.importorskip("optuna")
+    goals = {"ev": "maximize", "t_hit_resolve_mean": "minimize"}
+    params = {"optimizer": "optuna", "n_trials": 10, "optuna_pareto": True, "optuna_pareto_objectives": goals}
+    front = _search(params=params, detail=detail)["pareto_front"]
+    assert front and all({"tp_price", "sl_price", *goals} <= row.keys() for row in front)
+
+
+def test_an_order_that_never_fills_has_a_short_answer():
+    order = {"type": "sell_limit", "price": 2, "expiry_bars": 2}
+    for tool in (_pair, _search):
+        answer = tool(entry=order, direction="short")
+        assert answer["status"] == "no_fills" and answer["prob_fill"] == 0 and _lines(answer) <= 36
 
 
 def test_a_level_is_answered_by_the_closed_form():

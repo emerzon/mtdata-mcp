@@ -32,9 +32,9 @@ _SHORT_LEVEL = (
 )
 _SHORT_SEARCH = (
     *_QUESTION, "status", "status_reason", "recommendation", "best", "distance_unit", "reference_price",
-    "reference_price_source", "trend", "trading_costs", *_FILLS, "ev_per_order", "checks", "stability",
+    "reference_price_source", "trend", "trading_costs", *_FILLS, "ev_per_order", "checks", "stability", "boundary_analysis",
     "ensemble", "model_selection", "objective", "candidates_evaluated", "candidates_viable", "constraints_applied",
-    "ranked_candidates", *_ORIGIN,
+    "ranked_candidates", "pareto_front", *_ORIGIN,
 )
 _SHORT_BEST = (
     "viable", "tp", "sl", "tp_price", "sl_price", *_ODDS, "ev", "ev_se", "ev_without_trend",
@@ -45,7 +45,7 @@ _KEY_COLUMNS = ("tp", "sl", "rr", "tp_price", "sl_price", *_ODDS, "ev", "ev_se",
 _STANDARD_ROWS = 10
 # With standard detail: series, notes on the age of the data and other forms of the same numbers are left out.
 _FULL_ONLY = frozenset({
-    "tp_hit_prob_by_t", "sl_hit_prob_by_t", "model_summary", "model_parameters", "pareto_front", "history_window",
+    "tp_hit_prob_by_t", "sl_hit_prob_by_t", "model_summary", "model_parameters", "history_window",
     "history_last_bar_open", "history_last_bar_open_epoch", "last_bar_open", "last_observation_close_time",
     "last_observation_close_epoch", "data_as_of_epoch", "stale_after_seconds", "freshness_basis",
     "freshness_age_metric", "bar_timestamp_basis", "input_bar_policy", "reference_price_time_epoch",
@@ -74,7 +74,10 @@ def rounded(answer: Dict[str, Any]) -> Dict[str, Any]:
             return None
         if key in _PRICES:
             return round(value, 8 if digits is None else digits)
-        return round(value, 4) if key.startswith("prob_") else round_significant(value, _SIGNIFICANT_DIGITS)
+        if key.startswith("prob_"):
+            return round(value, 4)
+        # What remains of a zero after a calculation, such as 3e-15, is a zero. Adding one turns -0.0 into it.
+        return round_significant(round(value, 12), _SIGNIFICANT_DIGITS) + 0.0
 
     def row_of(row: Dict[str, Any]) -> Dict[str, Any]:
         out = {str(key): value_of(str(key), value) for key, value in row.items()}
@@ -90,8 +93,8 @@ def _picked(answer: Dict[str, Any], names: Iterable[str]) -> Dict[str, Any]:
     return {name: answer[name] for name in names if answer.get(name) not in (None, "", [], {})}
 
 
-def _short(answer: Dict[str, Any], names: Iterable[str]) -> Dict[str, Any]:
-    parts = {"best": _SHORT_BEST, "trend": _SHORT_TREND, "trading_costs": _SHORT_COSTS}
+def _short(answer: Dict[str, Any], names: Iterable[str], *, best: Iterable[str] = _SHORT_BEST) -> Dict[str, Any]:
+    parts = {"best": best, "trend": _SHORT_TREND, "trading_costs": _SHORT_COSTS}
     return {
         name: _picked(value, parts[name]) if name in parts else value for name, value in _picked(answer, names).items()
     }
@@ -112,12 +115,19 @@ def search_answer(answer: Dict[str, Any], detail: str, *, alternatives: bool) ->
     answer = rounded(answer)
     if detail == "full":
         return {**answer, "column_note": _COLUMN_NOTE, "detail": detail}
-    rows = answer.get("ranked_candidates") or []
-    answer["ranked_candidates"] = [_picked(row, _KEY_COLUMNS) for row in rows[:None if alternatives else _STANDARD_ROWS]]
+    objective = answer.get("objective", "ev")
+    # Whatever the pairs were ranked by belongs to them.
+    ranked_by = (objective, *(answer.get("optuna") or {}).get("pareto_objectives", ()))
+    for name, count in (("ranked_candidates", None if alternatives else _STANDARD_ROWS), ("pareto_front", None)):
+        rows = (answer.get(name) or [])[:count]
+        answer[name] = [_picked(row, dict.fromkeys((*_KEY_COLUMNS, *ranked_by))) for row in rows]
     if detail == "standard":
         shown = {key: value for key, value in answer.items() if key not in _FULL_ONLY and value not in (None, [], {})}
         return {**shown, "column_note": _COLUMN_NOTE, "detail": detail}
-    hidden = set() if alternatives else {"ranked_candidates"}
-    # The usual objective is what the text of the answer talks about anyway.
-    hidden |= {"objective"} if answer.get("objective") == "ev" else set()
-    return _short({key: value for key, value in answer.items() if key not in hidden}, _SHORT_SEARCH)
+    if not alternatives:
+        del answer["ranked_candidates"]
+    if objective == "ev":  # what the text of the answer talks about anyway
+        answer.pop("objective", None)
+    if "better_beyond" not in answer.get("boundary_analysis", {}):
+        answer.pop("boundary_analysis", None)
+    return _short(answer, _SHORT_SEARCH, best=dict.fromkeys((*_SHORT_BEST, *ranked_by)))
