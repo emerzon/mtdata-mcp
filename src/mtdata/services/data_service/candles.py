@@ -499,14 +499,20 @@ def _fetch_rates_with_warmup(  # noqa: C901
             problem = "start must be before or equal to end."
     if problem:
         return None, problem
-    for name, text, moment in (("start", start_datetime, first), ("end", end_datetime, last)):
-        if moment is not None and moment < _MT5_HISTORY_QUERY_MIN:
+    # The first day of 1970 can begin some hours earlier at the broker.
+    oldest_start = _MT5_HISTORY_QUERY_MIN - timedelta(days=1)
+    for name, text, moment, oldest in (
+        ("start", start_datetime, first, oldest_start), ("end", end_datetime, last, _MT5_HISTORY_QUERY_MIN),
+    ):
+        if moment is not None and moment < oldest:
             return None, (
                 f"{name} datetime {text} is before MT5's supported history boundary (1970-01-01T00:00:00Z)."
             )
-    if first is not None and timeframe in {"W1", "MN1"} and names_a_period(start_datetime):
-        # The week or month that contains the first day opened before it.
-        first = max(first - timedelta(seconds=seconds_per_bar), _MT5_HISTORY_QUERY_MIN)
+    if first is not None:
+        if timeframe in {"W1", "MN1"} and names_a_period(start_datetime):
+            # The week or month that contains the first day opened before it.
+            first -= timedelta(seconds=seconds_per_bar)
+        first = max(first, _MT5_HISTORY_QUERY_MIN)
     expected_end_ts = _utc_epoch_seconds(last)
 
     def _read_until(moment: datetime, count: int) -> Optional[pd.DataFrame]:
@@ -2013,7 +2019,8 @@ def fetch_candles(  # noqa: C901
         if start_datetime and page_opens and not (range_selection == "last_n" and range_fetch.get("more_bars")):
             starts, _ = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
             # Later pages start a moment after the last bar of the page before them.
-            opened_before = timeframe_bar_open_epoch(_utc_epoch_seconds(starts - timedelta(microseconds=1)), timeframe)
+            before_start = max(0.0, (starts - timedelta(microseconds=1)).timestamp())
+            opened_before = max(0.0, timeframe_bar_open_epoch(before_start, timeframe))
             missing_first = describe_pauses(np.array([opened_before, page_opens[0]]))[1]
             if _worth_naming(missing_first, expected_bar_seconds):
                 # Holidays and outages leave hours empty, too. Only MT5 can tell whether it has older bars.

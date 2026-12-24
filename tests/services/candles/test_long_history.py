@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ._market import CODES, times
+from ._market import CODES, codes, times
 
 DAYS = {"M5": 90, "H1": 700, "D1": 4000}
 
@@ -48,6 +48,17 @@ def test_few_bars_are_loaded_to_find_the_first_one(market, period):
     assert times(answer)[0] == f"{np.datetime64(int(first - market.offset(first)), 's')}"[:16] + "Z"
     assert sum(bars for _, bars in market.reads) <= 10 * 288 + 20
     assert len(market.reads) <= 25  # The adapter repeats the eight that MT5 answers with an error.
+
+
+@pytest.mark.parametrize("start", ["1970-01-01", "1970-01-02", "1970"])
+@pytest.mark.parametrize("timeframe", ["M5", "H1", "D1", "W1"])
+def test_everything_since_1970_is_a_valid_period(market, timeframe, start):
+    """The broker's first of January 1970 begins two hours before the one in UTC, so daily bars were refused."""
+    market = market()
+    market.load("EURUSD", timeframe, 60)
+    answer = market.ask(timeframe=timeframe, start=start, limit=2)
+    assert times(answer) == times(market.ask(timeframe=timeframe, limit=20_000))[:2]
+    assert "history_starts_later" in codes(answer)
 
 
 def test_a_terminal_that_does_not_answer_is_not_taken_for_a_missing_history(market, monkeypatch):
