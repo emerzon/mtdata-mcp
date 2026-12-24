@@ -64,7 +64,7 @@ def test_the_break_even_rate_counts_costs_and_only_resolved_trades():
     assert _metrics([[100.05], [99.0]], tp=100.05, cost=0.001)["breakeven_win_rate"] == 1
 
 
-def test_profit_factor_counts_a_target_below_the_costs_as_a_loss():
+def test_a_target_below_the_costs_has_no_profit_factor():
     assert _metrics([[101.0], [101.0], [99.0]])["profit_factor"] == pytest.approx(2)
     assert _metrics([[100.05], [99.0]], tp=100.05, cost=0.001)["profit_factor"] == 0
     assert _metrics([[101.0], [100.2]])["profit_factor"] == np.inf

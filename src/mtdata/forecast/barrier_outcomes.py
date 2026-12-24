@@ -60,8 +60,8 @@ class PairOutcomes:
         resolved = self.prob_tp + self.prob_sl
         any_exit = self.tp_by_bar + self.sl_by_bar
         bars = 1 + (1 - any_exit[:, :-1]).sum(axis=1)
-        gained = self.prob_tp * np.maximum(self.win, 0)
-        lost = self.prob_sl * self.loss + self.prob_tp * np.maximum(-self.win, 0)
+        # A target that does not even pay the costs gains nothing.
+        gained, lost = self.prob_tp * np.maximum(self.win, 0), self.prob_sl * self.loss
         with np.errstate(divide="ignore", invalid="ignore"):
             ev_cond = np.where(resolved > 0, (self.ev - self.ev_open) / resolved, 0.0)
             square_cond = (self.square - self.square_open) / resolved

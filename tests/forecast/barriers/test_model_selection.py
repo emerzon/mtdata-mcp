@@ -122,6 +122,27 @@ def test_a_comparison_that_decides_nothing_says_why(market, frame, horizon, word
         assert words in warning and warning.endswith("Used mc_gbm_bb.")
 
 
+def test_a_comparison_without_a_better_model_keeps_the_default(market):
+    market(walk(2800, candles=True))
+    poor = {"brier_skill": -0.01, "penalized_loss": 1.0}
+    with patch.object(barrier_selection, "model_scores", side_effect=lambda rows, regime: {**poor}):
+        result = _pair(params=COMPARE)
+    assert (result["method"], result["model_selection"]["reason"]) == ("mc_gbm_bb", "no_skill_over_base_rate")
+    assert any("no model was better than the usual frequencies" in text for text in result["warnings"])
+
+
+def test_a_comparison_leaves_out_trades_with_an_unknown_order(market):
+    """Such a trade is neither a win nor a loss, and no model can forecast it."""
+    frame = walk(2800, candles=True)
+    # The first bar after some test points reaches both levels.
+    wide = frame.index[-60 * 12::60]
+    frame.loc[wide, "high"] *= 1.02
+    frame.loc[wide, "low"] *= 0.98
+    market(frame)
+    evidence = _pair(params=COMPARE, same_bar_policy="neutral")["model_selection"]
+    assert "errors" not in evidence and len(evidence["scores"]) == 3
+
+
 def test_a_performance_ensemble_needs_complete_evidence(market):
     given = {"ensemble_agg": "performance", "n_sims": 200, "drift_mode": "historical"}
     market(climb(500))

@@ -129,6 +129,11 @@ def test_the_history_is_that_of_the_live_tools(replay):
     assert first["probabilities"]["tp"] == pytest.approx(float(live.prob_tp[0]))
 
 
+@pytest.mark.parametrize(("timeframe", "bars"), [("M1", 40_320), ("M5", 8_064), ("H1", 2_000), ("D1", 2_000)])
+def test_short_bars_need_more_history_as_the_live_tools_do(timeframe, bars):
+    assert engine.required_bars(_experiment(timeframe=timeframe, lookback=None, steps=5, horizon=12)) == bars + 5 * 12
+
+
 def test_exact_odds_are_scored_as_they_are_and_rare_simulated_ones_never_as_impossible(replay):
     frame = walk(400, candles=True)
     barrier = {"unit": "pct", "take_profit": 8, "stop_loss": 8}
