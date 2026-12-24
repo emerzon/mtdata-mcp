@@ -5,10 +5,13 @@ sys.modules at import time.  Without cleanup the mocks leak into later
 test modules and cause spurious failures.
 """
 
+import atexit
 import copy
 import logging
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -20,6 +23,20 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 # Tests that start a new Python must find this checkout there, too, and not an installed one.
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SRC), os.environ.get("PYTHONPATH"))))
+
+# Tests must not touch the files of a real installation: the keys that prevent double orders, stored models
+# and jobs, cached help texts, and the lock that other running programs wait for.
+_PRIVATE = Path(tempfile.mkdtemp(prefix="mtdata-tests-"))
+atexit.register(shutil.rmtree, _PRIVATE, ignore_errors=True)
+for _name, _file in {
+    "MTDATA_TRADE_IDEMPOTENCY_DB": "trade_idempotency.sqlite3",
+    "MTDATA_FORECAST_JOBS_DB": "jobs.sqlite",
+    "MTDATA_MODEL_STORE": "models",
+    "MTDATA_SYMBOL_VISIBILITY_LOCK": "symbol-visibility.lock",
+    "LOCALAPPDATA": "cache",
+    "XDG_CACHE_HOME": "cache",
+}.items():
+    os.environ[_name] = str(_PRIVATE / _file)
 
 
 def _make_mt5_stub() -> MagicMock:
