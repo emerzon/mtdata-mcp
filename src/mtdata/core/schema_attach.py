@@ -333,8 +333,10 @@ def _patch_forecast_barrier_prob_schema(schema: Dict[str, Any]) -> None:
     params["method"] = {
         "type": "string",
         "enum": list(_BARRIER_PROB_METHODS),
-        "default": "mc_gbm_bb",
-        "description": "Model of the prices. The default mc_gbm_bb and closed_form are calculated exactly, the others are simulated.",
+        "description": (
+            "Model of the prices. By default mc_gbm_bb for a TP/SL pair and closed_form for a single price. "
+            "These two are calculated exactly, the others are simulated."
+        ),
     }
     monte_carlo_methods = [
         method

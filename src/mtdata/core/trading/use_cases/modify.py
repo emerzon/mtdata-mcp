@@ -151,7 +151,8 @@ def _modify(
                 "error_code": "no_modification_fields",
                 "error": (
                     "trade_modify requires at least one field to change: price, "
-                    "stop_limit_price, stop_loss, take_profit, or expiration."
+                    "stop_limit_price, stop_loss, take_profit, expiration, "
+                    "clear_stop_loss, or clear_take_profit."
                 ),
                 "remediation": (
                     "Provide at least one modification field. Price and expiration "
