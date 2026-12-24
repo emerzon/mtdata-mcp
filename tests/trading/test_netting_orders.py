@@ -44,8 +44,22 @@ def test_a_position_without_a_stop_gets_one_before_it_grows(broker):
     for answer in (preview(), place()):
         assert answer["error_code"] == "position_without_stop_loss"
         assert "trade_modify --ticket 1001 --stop-loss" in answer["remediation"]
-    assert place(require_stop_loss=False)["success"] is True
+    for answer in (preview(require_stop_loss=False), place(require_stop_loss=False)):
+        assert answer["success"] is True and "no_stop_loss" in codes(answer)
     assert broker.book == [("BUY", 0.6, 0.0, 1.11)]
+
+
+@pytest.mark.parametrize("levels, code, nearest", [
+    ({"sl": 1.0995, "tp": 1.11}, "invalid_stop_loss", "1.099"), ({"sl": 1.09, "tp": 1.1005}, "invalid_take_profit", "1.101"),
+])
+def test_levels_of_the_position_that_are_too_close_by_now_stop_the_order(monkeypatch, levels, code, nearest):
+    """The order takes them over, so the broker refused it, although the preview had said yes."""
+    broker = Broker(netting=True).add(trade_stops_level=100).install(monkeypatch)
+    broker.open(BUY, 0.5, **levels)
+    for answer in (preview(), place()):
+        assert (answer["success"], answer["error_code"]) == (False, code)
+        assert f"The nearest price is {nearest}." in answer["error"] and "Move it first with trade_modify" in answer["remediation"]
+    assert not broker.sent
 
 
 @pytest.mark.parametrize("volume, left", [(0.2, [("BUY", 0.3, 1.095, 1.11)]), (0.5, [])])

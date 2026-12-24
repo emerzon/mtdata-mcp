@@ -255,7 +255,17 @@ class Broker(Terminal):
                 return self.TRADE_RETCODE_INVALID_ORDER
             if not info.expiration_mode & 1 << request["type_time"]:
                 return self.TRADE_RETCODE_INVALID_EXPIRATION
-        return 0
+        return self.TRADE_RETCODE_INVALID_STOPS if self._bad_levels(request, info, side) else 0
+
+    def _bad_levels(self, request: dict, info: Any, side: int) -> bool:
+        """Stop and target must lie on their side of the price, and at least ``trade_stops_level`` points away from it."""
+        tick, sign, least = self.symbol_info_tick(info.name), 1 if side == BUY else -1, info.trade_stops_level * info.point - 1e-9
+        if request["action"] == self.TRADE_ACTION_PENDING:
+            price = request.get("stoplimit") or request["price"]
+        else:
+            price = tick.bid if side == BUY else tick.ask
+        sl, tp = request.get("sl"), request.get("tp")
+        return bool(sl and sign * (price - sl) < least or tp and sign * (tp - price) < least)
 
     def _deal(self, request: dict, volume: float, done: int):
         name, side = request["symbol"], request["type"]

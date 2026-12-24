@@ -88,6 +88,11 @@ class OrderPlan:
     def reduces(self) -> bool:
         return self.effect == "reduces"
 
+    @property
+    def sent_levels(self) -> Dict[str, float]:
+        """Stop and target of the request."""
+        return {**self.kept_levels, **self.levels}
+
     def volume_after(self, filled: Optional[float] = None) -> float:
         """Volume of the netting position after a fill, of the whole order if nothing else is given."""
         filled = self.volume if filled is None else filled
@@ -368,7 +373,10 @@ def _check_protection(plan: OrderPlan, positions: Any, require_stop_loss: bool) 
                     f"The {plan.symbol} position has no stop loss, and this order would make it larger.",
                     f"Set one first with trade_modify --ticket {ticket} --stop-loss PRICE, or set require_stop_loss=false.",
                 )
-            elif plan.kept_levels:
+                return
+            if sl is None:
+                plan.warn("no_stop_loss", "The position has no stop loss, so nothing limits its loss.")
+            if plan.kept_levels:
                 plan.warn("position_levels_kept", (
                     f"The order adds to the {plan.symbol} position. Its {_in_words(sl, tp)} then "
                     f"{'counts' if len(plan.kept_levels) == 1 else 'count'} for all {plan.volume_after():g} lots."
@@ -535,14 +543,14 @@ def check_stop_and_target(plan: OrderPlan, closes_at: float, name: str, entry: O
     A target of a new order also has to lie beyond ``entry``, not just within the spread.
     """
     sign = 1 if plan.side == "BUY" else -1
-    sl, tp = plan.levels.get("sl"), plan.levels.get("tp")
+    sl, tp = plan.sent_levels.get("sl"), plan.sent_levels.get("tp")
     if sl is not None:
         _check_distance(plan, "invalid_stop_loss", "stop_loss", sl, closes_at, name, -sign)
     if tp is not None and entry is not None and sign * (tp - entry) <= _tolerance(plan):
         plan.refuse("invalid_take_profit", (
             f"take_profit {tp} must be {'above' if sign > 0 else 'below'} the entry price {entry} for {plan.order_type}, "
             "or it closes the trade with a loss."
-        ))
+        ), _move_first(plan))
     elif tp is not None:
         _check_distance(plan, "invalid_take_profit", "take_profit", tp, closes_at, name, sign)
 
@@ -571,6 +579,10 @@ def refused_change(plan: OrderPlan, current: Dict[str, Any], tick: Any) -> Optio
     return refusal(plan.problems) if plan.problems else None
 
 
+def _move_first(plan: OrderPlan) -> Optional[str]:
+    return "This level belongs to the position. Move it first with trade_modify." if plan.kept_levels else None
+
+
 def _tolerance(plan: OrderPlan) -> float:
     point = validation._safe_float_attr(plan.info, "point")
     return point * 0.1 if point > 0 else 1e-9
@@ -586,13 +598,13 @@ def _check_distance(
     gap = direction * (value - reference)
     if gap <= _tolerance(plan):
         side = "above" if direction > 0 else "below"
-        plan.refuse(code, f"{what} {value} must be {side} the {name} {reference} for {plan.order_type}.")
+        plan.refuse(code, f"{what} {value} must be {side} the {name} {reference} for {plan.order_type}.", _move_first(plan))
     elif gap < distance - _tolerance(plan):
         nearest = round(reference + direction * distance, 10)
         plan.refuse(code, (
             f"{what} {value} is too close to the {name} {reference}: the broker wants at least {points} points. "
             f"The nearest price is {nearest}."
-        ))
+        ), _move_first(plan))
 
 
 # --- money
@@ -600,7 +612,7 @@ def _check_distance(
 
 def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite: float) -> None:
     """Risk at the stop, gain at the target, and margin, in the currency of the account."""
-    protection = {**plan.kept_levels, **plan.levels}
+    protection = plan.sent_levels
     lots = plan.volume_after() if plan.effect == "reverses" else plan.volume
     equity = account_number(account, "equity")
     risk, reward = (
@@ -632,7 +644,8 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         ))
     if plan.reduces:
         return
-    # What closes an opposite position needs no margin of its own. MetaTrader's calculator ignores open positions.
+    # What closes an opposite position, or covers one on a hedging account, usually needs no margin of its own.
+    # MetaTrader's calculator ignores open positions.
     extra = max(0.0, plan.volume - opposite)
     action = validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.side}", 0 if plan.side == "BUY" else 1)
     margin = _margin(mt5, action, plan.symbol, extra, entry) if extra else 0.0
@@ -689,7 +702,7 @@ def _check_guardrails(
         plan.refuse(unreadable.pop("error_code"), unreadable.pop("error"), **unreadable)
         return
     found = preview_trade_guardrails(
-        config, symbol=plan.symbol, volume=plan.volume, stop_loss={**plan.kept_levels, **plan.levels}.get("sl"),
+        config, symbol=plan.symbol, volume=plan.volume, stop_loss=plan.sent_levels.get("sl"),
         deviation=deviation, side=plan.side, entry_price=entry, account_info=account, existing_positions=positions,
         existing_pending_orders=orders, symbol_info=plan.info, symbol_info_resolver=mt5.symbol_info, gateway=mt5,
     )
@@ -716,7 +729,7 @@ def _build_request(
     mt5: Any, plan: OrderPlan, entry: Optional[float], comment: Optional[str], magic: Optional[int], deviation: int,
     expiration: Any, tag: Optional[str],
 ) -> None:
-    levels = {**plan.kept_levels, **plan.levels}
+    levels = plan.sent_levels
     text = "mtdata pending order" if plan.pending else "mtdata order"
     if tag and not comments._sanitize_trade_comment_text(comment):
         # The mark tells the order from all others if the broker's reply gets lost. A comment of the user stays as it
@@ -808,5 +821,5 @@ def level_distances(plan: OrderPlan, entry: Optional[float]) -> Dict[str, float]
         return {}
     return {
         f"{name}_distance_{unit}": round(abs(level - entry) / size, 1)
-        for name, level in {**plan.kept_levels, **plan.levels}.items()
+        for name, level in plan.sent_levels.items()
     }

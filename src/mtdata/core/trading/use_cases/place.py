@@ -115,7 +115,7 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
     """The preview: the decision first, then the order as it would be sent, and what it could cost."""
     shown, order = plan.shown, plan.request
     entry = shown.get("stop_limit_price") or order.get("price")
-    levels = {**plan.kept_levels, **plan.levels}
+    levels = plan.sent_levels
     guardrails = shown.get("guardrails_preview") or {}
     preview: Dict[str, Any] = {
         "success": True,
