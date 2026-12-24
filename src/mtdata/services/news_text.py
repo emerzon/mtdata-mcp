@@ -79,40 +79,58 @@ def normalize_news_text(value: Any) -> Any:
 # Words that begin many names, or that mean something else in headlines. Alone they are no evidence: "Bank of America",
 # but not "Bank".
 _NO_NAME_ALONE = frozenset(
-    """advanced air allied american applied bank best capital charles dollar dow eli energy first general global home
-    international nasdaq national new news north northern old palo public royal s&p south southern southwest standard
-    taiwan texas the union united us walt western world""".split()
+    """advanced air allied american applied banco bank best beyond boston british camden capital charles charter church
+    cincinnati cms columbia consolidated digital dollar dow dutch electronic eli energy equity erie essex expand extra
+    fair federal fidelity fifth first five gen general genuine global globe grocery hartford home host illinois
+    interactive international invitation iron jack johnson las live mitsubishi morgan nasdaq national new news norfolk
+    north northern norwegian old packaging palo principal public quest regency republic rio royal s&p sba south southern
+    southwest standard state steel super taiwan texas the trade u.s. under union united universal urban us walt warner
+    waste west western world""".split()
 )
 # Names that are ordinary words or surnames as well. They count only in a headline about a business.
 _ORDINARY_NAMES = frozenset(
-    """ally arm ball bill block box carnival chewy citizens crown delta eagle ford fox gap grab guess hunt key liberty
-    lucid marathon match monster mosaic oracle paramount pool post progressive regions root ross sea shell snap square
-    stanley strategy sun target toast travelers unity visa zoom""".split()
+    """ally arm baker ball bill block bloom box brown builders cardinal carnival carrier chewy citizens cooper crown
+    delta dominion duke eagle edwards emerson everest ford fox gap grab guess henry hunt jacobs key lam lamb liberty
+    lucid marathon marsh martin match molina monster mosaic oracle paramount philip pinnacle plug pool post progressive
+    ralph raymond regions riot root ross sea shake shell simon snap square stanley strategy sun target toast tractor
+    travelers tyler tyson unity visa waters wells williams zebra zoom""".split()
 )
 _LONG_FORMS = frozenset(
-    """companies enterprises global group holding holdings industries manufacturing platforms systems technologies
-    technology""".split()
+    """bancorp companies enterprises entertainment financial global group holding holdings industries international
+    investment manufacturing platforms systems technologies technology trust""".split()
 )
 _BUSINESS = (
     r"shares?|stock|CEO|earnings|profits?|revenue|sales|forecast|outlook|guidance|dividend|buyback|recalls?|inc|corp"
 )
+# What headlines call a company, if its name does not tell.
 _BRANDS = {
     "AAPL": ("iPhone", "iPad"),
     "AMD": ("AMD",),
     "AMZN": ("AWS",),
+    "BAC": ("BofA",),
+    "C": ("Citi",),
     "DIS": ("Disney",),
+    "GM": ("GM",),
     "GOOG": ("Google", "YouTube"),
     "GOOGL": ("Google", "YouTube"),
     "IBM": ("IBM",),
+    "JNJ": ("J&J",),
+    "JPM": ("JPMorgan", "JP Morgan"),
     "LLY": ("Lilly",),
+    "MCD": ("McDonald's",),
     "META": ("Facebook", "Instagram", "WhatsApp"),
     "MSFT": ("Azure", "Xbox"),
+    "PG": ("P&G",),
+    "SMCI": ("Super Micro", "Supermicro"),
     "TSM": ("TSMC",),
+    "WBD": ("Warner Bros",),
+    "XOM": ("ExxonMobil",),
 }
 
 
 def _company_names(company: str) -> tuple[set[str], str]:
     """Return how headlines call "Goldman Sachs Group Inc": the names of several words, and the single word "Goldman"."""
+    company = re.sub(r"^the\s", "", company, flags=re.IGNORECASE)
     names = {company.rstrip(".")}  # "Dow Inc" is the company, "Dow" is the index
     words = [re.sub(r"\.com$", "", word.rstrip(",")) for word in company.split()]
     for endings in (LEGAL_SUFFIXES | {"", "the", "adr", "and"}, _LONG_FORMS):

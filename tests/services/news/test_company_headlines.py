@@ -206,12 +206,43 @@ def test_all_forms_of_a_companys_name_are_known_but_no_part_that_means_something
     assert names("MTCH", "Match Group Inc", "Dating app owner Match Group cuts jobs")
     assert names("MMM", "3M Co", "Why 3M is a buy")
     assert names("AMZN", "Amazon.com, Inc.", "What Amazon plans next")
+    assert names("KO", "The Coca-Cola Company", "Coca-Cola lifts forecast as prices rise")
+    assert names("BA", "THE BOEING COMPANY", "Boeing delivers 45 jets")
     assert not names("NYT", "New York Times Co", "New York rents rise")
     assert not names("X", "United States Steel Corp", "United States and China extend truce")
     assert not names("BAC", "BANK OF AMERICA CORP", "Bank of Japan raises rates")
     assert not names("META", "Meta Platforms Inc", "Precious metals rally as gold hits record")
 
 
-def test_a_brand_that_everybody_uses_for_the_company_counts():
-    evidence = headline_evidence("Google fined $3 billion by EU", ticker="GOOGL", company="Alphabet Inc")
-    assert evidence == "brand_name"
+# These were found among 830 headlines for 500 large companies.
+@pytest.mark.parametrize(
+    ("ticker", "company", "title"),
+    [
+        ("USB", "U.S. Bancorp", "How the U.S. Blockade Has Crushed Iran's Oil Exports"),
+        ("TTD", "The Trade Desk, Inc.", "US Stocks Rally as China Trade Truce Extended"),
+        ("STLD", "Steel Dynamics Inc", "Steel Tariffs Really Aren't That Complicated"),
+        ("FRT", "Federal Realty Investment Trust", "Federal Reserve holds rates"),
+        ("STT", "State Street Corp", "State lawmakers pass budget"),
+        ("FIVE", "Five Below Inc", "Five things to know this week"),
+        ("JCI", "Johnson Controls International plc", "Johnson signs book deal"),
+        ("TSN", "Tyson Foods Inc", "Mike Tyson returns to the ring"),
+    ],
+)
+def test_a_name_that_begins_with_an_ordinary_word_counts_only_as_a_whole(ticker, company, title):
+    assert not names(ticker, company, title)
+    whole = " ".join(company.removeprefix("The ").split()[:2])
+    assert names(ticker, company, f"{whole} beats estimates")
+
+
+@pytest.mark.parametrize(
+    ("ticker", "company", "title"),
+    [
+        ("GOOGL", "Alphabet Inc", "Google fined $3 billion by EU"),
+        ("GM", "General Motors Co", "GM recalls trucks"),
+        ("XOM", "Exxon Mobil Corp", "Anthropic climbs; Chevron, ExxonMobil tick lower"),
+        ("PG", "The Procter & Gamble Company", "P&G cuts outlook"),
+        ("WBD", "Warner Bros. Discovery Inc", "Warner Bros. sets release date for sequel"),
+    ],
+)
+def test_a_brand_that_everybody_uses_for_the_company_counts(ticker, company, title):
+    assert headline_evidence(title, ticker=ticker, company=company) == "brand_name"
