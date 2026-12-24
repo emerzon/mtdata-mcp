@@ -466,8 +466,8 @@ def _crosses_weekend(start_epoch: float, end_epoch: float) -> bool:
     return end_dt.weekday() >= 5
 
 
-def _holes(times: np.ndarray, seconds: float, symbol: Optional[str]) -> List[Tuple[int, float]]:
-    """Pauses in which the market was probably open, as missing bars and start time.
+def _holes(times: np.ndarray, seconds: float, symbol: Optional[str]) -> List[Tuple[int, float, float]]:
+    """Pauses in which the market was probably open: length in bars, with any closed hours in them, start and end.
 
     No hole are: a weekend; a closing time that the session calendar knows; the daily break of up to 2.5 hours
     around 22:00 UTC; a pause that starts at the same time of day at least three times and is not much longer
@@ -498,7 +498,7 @@ def _holes(times: np.ndarray, seconds: float, symbol: Optional[str]) -> List[Tup
                 symbol, last_completed_epoch=start + seconds, cutoff_epoch=end, bar_seconds=max(seconds, 3600.0)
             )
         ):
-            holes.append((missing, start + seconds))
+            holes.append((missing, start + seconds, end))
     return holes
 
 
@@ -571,13 +571,13 @@ def data_quality_warnings(  # noqa: C901
             except Exception:
                 times = np.asarray([], dtype=float)
             holes = _holes(times[np.isfinite(times)], float(timeframe_seconds), symbol)
-            missing = sum(bars for bars, _ in holes)
             # A single missing bar in a hundred changes no pattern
-            if missing > 0.01 * len(df):
-                largest, since = max(holes)
+            if sum(bars for bars, *_ in holes) > 0.01 * len(df):
+                start, end = (format_epoch_utc(epoch, timespec="minutes") for epoch in max(holes)[1:])
+                elsewhere = f" and in {len(holes) - 1} other place(s)" if len(holes) > 1 else ""
                 warnings.append(
-                    f"Data quality warning: about {missing} bars are missing, {largest} of them from "
-                    f"{format_epoch_utc(since, timespec='minutes')} on. Patterns across a hole are unreliable."
+                    f"Data quality warning: bars are missing from {start} to {end}{elsewhere}. "
+                    "Patterns across a hole are unreliable."
                 )
 
     volume_col = None

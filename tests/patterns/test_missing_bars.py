@@ -48,7 +48,9 @@ def test_a_holiday_of_the_exchange_is_no_hole():
 
 
 def test_a_broker_may_open_a_stock_some_minutes_later_than_the_exchange():
-    assert warnings_for("TSLA.NAS", "M5", every_day("13:35:00", "19:55:00", timeframe="M5")) == []
+    times = every_day("13:35:00", "19:55:00", timeframe="M5", days=("2026-05-18", "2026-05-19"))
+
+    assert warnings_for("TSLA.NAS", "M5", times) == []
 
 
 def test_the_daily_break_of_an_index_is_no_hole():
@@ -64,20 +66,29 @@ def test_a_pause_at_the_same_time_every_day_is_no_hole_until_it_gets_longer():
     warning, = warnings_for("HK50", "M15", times[(times < "2026-05-20 05:00") | (times >= "2026-05-20 11:00")])
 
     assert warnings_for("HK50", "M15", times) == []
-    assert "about 28 bars are missing, 28 of them from 2026-05-20T04:00Z on" in warning
+    assert "bars are missing from 2026-05-20T04:00Z to 2026-05-20T11:00Z. Patterns" in warning
 
 
 @pytest.mark.parametrize(
-    "timeframe, hole, bars",
-    [("M5", ("2026-05-19 11:00", "2026-05-19 12:40"), 20), ("H1", ("2026-05-20 03:00", "2026-05-20 23:00"), 20)],
+    "timeframe, hole", [("M5", ("2026-05-19 11:00", "2026-05-19 12:40")), ("H1", ("2026-05-20 03:00", "2026-05-20 23:00"))]
 )
-def test_a_hole_in_the_session_is_named_with_its_size_and_start(timeframe, hole, bars):
+def test_a_hole_in_the_session_is_named_with_its_start_and_end(timeframe, hole):
     times = bars_between(("2026-05-18 00:00", hole[0]), (hole[1], "2026-05-22 20:00"), timeframe=timeframe)
     warning, = warnings_for("EURUSD", timeframe, times)
+    start, end = (pd.Timestamp(time).strftime("%Y-%m-%dT%H:%MZ") for time in hole)
 
-    assert f"about {bars} bars are missing" in warning
-    assert pd.Timestamp(hole[0]).strftime("%Y-%m-%dT%H:%MZ") in warning
+    assert f"bars are missing from {start} to {end}." in warning
     assert _pattern_data_quality_summary([warning])["issues"] == ["time_gaps"]
+
+
+def test_of_several_holes_the_longest_is_named_and_the_others_are_counted():
+    times = bars_between(
+        ("2026-05-18 00:00", "2026-05-18 05:00"), ("2026-05-18 08:00", "2026-05-19 03:00"),
+        ("2026-05-19 12:00", "2026-05-20 06:00"), ("2026-05-20 10:00", "2026-05-20 23:00"), timeframe="H1",
+    )
+    warning, = warnings_for("EURUSD", "H1", times)
+
+    assert "missing from 2026-05-19T03:00Z to 2026-05-19T12:00Z and in 2 other place(s)." in warning
 
 
 def test_one_missing_bar_in_a_hundred_is_not_worth_a_warning():
@@ -102,12 +113,13 @@ def test_a_holiday_on_daily_bars_is_no_hole():
     days = pd.bdate_range("2026-01-01", "2026-05-29")
     without = lambda *missing: days[~days.isin(pd.DatetimeIndex(missing))]  # noqa: E731
 
-    assert warnings_for("EURUSD", "D1", without("2026-04-03", "2026-05-13")) == []
-    assert "about 6 bars" in warnings_for("EURUSD", "D1", days[(days < "2026-04-07") | (days > "2026-04-10")])[0]
+    assert warnings_for("EURUSD", "D1", without("2026-04-03", "2026-04-22", "2026-05-13", "2026-05-20")) == []
+    warning, = warnings_for("EURUSD", "D1", days[(days < "2026-04-07") | (days > "2026-04-10")])
+    assert "missing from 2026-04-07T00:00Z to 2026-04-13T00:00Z" in warning
 
 
 def test_missing_weeks_are_found():
     weeks = pd.date_range("2024-01-07", periods=60, freq="7D")
 
     assert warnings_for("EURUSD", "W1", weeks) == []
-    assert "about 3 bars" in warnings_for("EURUSD", "W1", weeks.delete([20, 21, 22]))[0]
+    assert len(warnings_for("EURUSD", "W1", weeks.delete([20, 21, 22]))) == 1

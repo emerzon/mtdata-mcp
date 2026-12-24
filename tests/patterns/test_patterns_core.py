@@ -1190,7 +1190,7 @@ def test_build_pattern_response_compact_promotes_data_gap_warning():
         {"time": list(range(12)), "close": [100.0 + i for i in range(12)]}
     )
     df.attrs["warnings"] = [
-        "Data quality warning: about 9 bars are missing, 9 of them from 2026-05-19T11:00Z on."
+        "Data quality warning: bars are missing from 2026-05-19T11:00Z to 2026-05-19T20:00Z."
     ]
     patterns = [
         {
