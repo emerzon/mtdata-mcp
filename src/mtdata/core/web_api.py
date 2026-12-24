@@ -749,7 +749,8 @@ def invoke_tool(
     Confirm is required only when the prepared call can mutate state
     (`dry_run=false` for live trade and destructive store tools; always for
     mutating tools that have no dry-run preview). Domain failures return
-    HTTP 4xx/5xx with `success=false`.
+    HTTP 4xx/5xx with `success=false`. Once the broker has accepted an order,
+    the answer is always HTTP 200, so read `success` there.
     """
     name = tool_name.strip()
     if name in MUTATING_TOOLS:

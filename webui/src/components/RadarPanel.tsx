@@ -82,12 +82,13 @@ export function RadarPanel({
     enabled: open,
     refetchInterval: 60_000,
   })
-  // Each request loads pages of news websites.
+  // Each request loads pages of news websites, so ask rarely, and not again at once after a failure.
   const newsQuery = useQuery({
     queryKey: ['news', symbol],
     queryFn: () => getNews(symbol || undefined),
     enabled: open,
     staleTime: 10 * 60_000,
+    retry: false,
   })
 
   const rowsBySymbol = useMemo(() => {
