@@ -71,7 +71,10 @@ def _plain_leaf(value: Any) -> Any:
     text = str(value)
     if text in {"NaT", "<NA>"}:
         return None
-    if type(value).__module__.startswith(("numpy", "pandas")) and hasattr(value, "tolist"):
+    module = type(value).__module__
+    if module == "numpy" and value.dtype.str[1:] in ("M8[ns]", "m8[ns]"):
+        value = value.astype(f"{value.dtype.kind}8[us]")  # tolist() turns nanoseconds into bare numbers
+    if module.startswith(("numpy", "pandas")) and hasattr(value, "tolist"):
         return sanitize_json(value.tolist())
     from pydantic_core import to_jsonable_python
 

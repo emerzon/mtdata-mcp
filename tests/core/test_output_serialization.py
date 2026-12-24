@@ -25,6 +25,7 @@ TICKET = 2**60 + 1
     (np.array([1.0, np.nan]), [1.0, None]),
     (float("inf"), None),
     (pd.NaT, None),
+    (np.datetime64("2026-12-16T14:30", "ns"), "2026-12-16T14:30:00"),
     (Decimal("1.10"), "1.10"),
     ((1, "Success"), [1, "Success"]),
     (range(2), [0, 1]),
