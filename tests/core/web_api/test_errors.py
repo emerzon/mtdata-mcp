@@ -10,6 +10,7 @@ from mtdata.core import web_api, web_api_tools
 from mtdata.core._mcp_tools import get_tool_functions
 from mtdata.core.web_api_errors import http_status_for_error
 from mtdata.forecast.exceptions import ForecastError
+from mtdata.utils import mt5
 from mtdata.utils.denoise import DenoiseCausalityError
 from mtdata.utils.mt5 import MT5ConnectionError
 
@@ -82,6 +83,21 @@ def test_a_closed_terminal_is_no_mistake_in_the_request(broker, client, path):
     assert "Failed to connect to MetaTrader5" in response.json()["error"]
 
 
+@pytest.mark.parametrize("zone_in_bars", [None, "UTC"], ids=["setting is wrong", "PC clock is wrong"])
+@pytest.mark.parametrize("path", sorted({*GET, *POST, *TOOLS} - {
+    # These need only the present quote or the open positions, which can be read all the same.
+    "/exposure", "/radar", "/tick", "market_status", "market_ticker", "symbols_describe", "trade_get_open",
+    "trade_get_pending", "trade_risk_analyze",
+}))
+def test_a_wrong_clock_is_named_on_every_route(broker, client, monkeypatch, path, zone_in_bars):
+    """Some routes called it a bug of the server without its text, others a mistake in the request."""
+    text = mt5._clock_contradiction("The newest MT5 quote is 120 minutes ahead of the PC clock", zone_in_bars)
+    monkeypatch.setattr(mt5, "_terminal_mode", Mock(side_effect=mt5.MT5TimestampConfigurationError(text)))
+    response = _ask(client, path)
+    assert (response.status_code, response.json()["error_code"]) == (503, "mt5_clock_error"), response.text
+    assert text in response.json()["error"]
+
+
 @pytest.mark.parametrize("tool", TOOLS)
 def test_a_closed_terminal_has_the_same_code_for_assistants_and_on_the_cli(broker, tool):
     """Nine tools let the exception through, and only the Web API knew what it means."""
@@ -143,6 +159,7 @@ def test_a_bug_is_an_internal_error_without_its_text(client, monkeypatch, caplog
     ("history_request_too_large", 422), ("parameter_dependency_missing", 422), ("dependency_missing", 501),
     ("provider_unavailable", 502), ("options_provider_rate_limit", 502), ("all_news_sources_failed", 502),
     ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("mt5_connection_error", 503),
+    ("mt5_broker_connection_error", 503), ("data_fetch_candles_stale_data", 503),
     ("market_ticker_tick_unavailable", 503), ("market_depth_tick_unavailable", 503),
     ("idempotency_request_in_progress", 409), ("insufficient_history", 400), ("preview_blocked", 400),
     ("strategy_validation_no_evaluable_candidates", 400), (None, 400),

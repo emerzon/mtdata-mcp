@@ -13,7 +13,7 @@ from ..forecast.exceptions import ForecastError
 from ..shared.error_envelope import normalize_error_payload
 from ..shared.execution_logging import infer_result_success
 from ..utils.denoise import DenoiseCausalityError, DenoiseColumnError
-from ..utils.mt5 import MT5ConnectionError
+from ..utils.mt5 import MT5ConnectionError, MT5TimestampConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +25,12 @@ _STATUS_OF_CODE = (
     (500, "internal"),
     (501, "dependency"),
     (504, "timeout"),
-    (503, "mt5.*(connection|unavailable|quote)|(tick|quote)_unavailable"),
+    (503, "mt5.*(connection|clock|unavailable|quote)|(tick|quote)_unavailable|stale_data"),
     (502, "provider|upstream|rate_limit|sources_failed|finviz_(connection|endpoint|parse|unauthorized|unavailable)"),
 )
 _CODE_OF_EXCEPTION = (
     (MT5ConnectionError, "mt5_connection_error"),
+    (MT5TimestampConfigurationError, "mt5_clock_error"),
     ((DenoiseCausalityError, DenoiseColumnError), "denoise_invalid_configuration"),
     (ForecastError, "forecast_error"),
     (TimeoutError, "timeout"),

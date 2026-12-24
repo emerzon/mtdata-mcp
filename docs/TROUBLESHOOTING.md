@@ -261,7 +261,8 @@ the same request with `--detail full` and look at `clock_basis` and
 ### "The newest MT5 quote is ... minutes ahead of the PC clock"
 
 **Cause:** No quote comes from the future, so one of two clocks is wrong: the
-broker's clock in `.env`, or the clock of your PC.
+broker's clock in `.env`, or the clock of your PC. All tools that need bars, ticks,
+or deals fail with `mt5_clock_error` until it is right.
 
 **Solution:** If the message names a value for `MT5_SERVER_TZ`, set it and restart
 mtdata. If it says that the PC clock is wrong, correct that as described below.

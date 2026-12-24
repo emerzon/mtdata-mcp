@@ -142,7 +142,7 @@ status follows from `error_code`, in the same way on every route:
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
 | 502 | A provider of news, calendars, or options failed. |
-| 503 | MetaTrader is closed or has no quote. Try again later. |
+| 503 | MetaTrader is closed, has lost its broker, has no quote, or is still loading the newest bars. Try again later. With `mt5_clock_error`, a clock has to be [corrected](TIMESTAMPS.md#how-mtdata-finds-the-clock) first. |
 | 504 | Something took too long. |
 
 After a 400 or 422, read `error` and change the request. Repeating it as it is rarely helps.
@@ -195,7 +195,7 @@ Fetch OHLCV candles for a symbol.
   - `include_incomplete` (bool): Include the latest forming candle.
   - `allow_stale` (bool): Return the newest bars that MT5 has, even if quotes show
     that later bars are missing or the terminal has lost its broker (default
-    `false`: such a request is refused with `data_fetch_candles_stale_data`).
+    `false`: such a request is refused with 503 and `data_fetch_candles_stale_data`).
     Old bars do not suit live decisions.
   - `timestamp_format` (`epoch` | `iso` | `iso_utc`): Requested timestamp encoding for
     returned rows. Default `iso_utc` (UTC `Z` strings). `iso` renders rows in

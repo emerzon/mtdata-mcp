@@ -22,6 +22,9 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
         "remediation": "Ensure MetaTrader 5 is running, logged in, and reachable.",
         "related_tools": ["symbols_list"],
     },
+    "mt5_clock_error": {
+        "remediation": "Correct the clock that the error names. Restart mtdata if you have changed .env.",
+    },
     "symbol_not_found": {
         "remediation": (
             "Use symbols_list with a search term, then retry with a broker-listed "
@@ -378,9 +381,12 @@ def _canonical_error_code(
         normalized_operation
         and normalized_code == f"{normalized_operation}_error"
     )
-    if "mtdata loads at most" in str(payload.get("error")):
-        # HistoryRequestTooLargeError passes many handlers that know no code for it.
+    text = str(payload.get("error"))
+    # HistoryRequestTooLargeError and MT5TimestampConfigurationError pass many handlers that know no code for them.
+    if "mtdata loads at most" in text:
         return "history_request_too_large"
+    if "that MT5 keeps" in text:
+        return "mt5_clock_error"
     if normalized_code == "invalid_date":
         return "invalid_datetime"
     if normalized_code.endswith(_WRONG_INPUT_CODES):
@@ -393,7 +399,6 @@ def _canonical_error_code(
             return suffix
     if normalized_code not in _GENERIC_ERROR_CODES and not is_operation_catch_all:
         # Some tools only know that no history came back, or that something was raised. The text names the cause.
-        text = str(payload.get("error"))
         if text.startswith("Failed to connect to MetaTrader5"):
             return "mt5_connection_error"
         return "symbol_not_found" if "was not found in MT5" in text else current_code
