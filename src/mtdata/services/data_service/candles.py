@@ -556,11 +556,12 @@ def _quote_after_last_bar(
     symbol: str,
     timeframe: TimeframeLiteral,
     last_bar_open: Any,
+    until: float,
     *,
     symbol_info: Any = None,
     gateway: Any = None,
 ) -> Optional[float]:
-    """Return the time of the latest quote if it is newer than the last bar.
+    """Return the time of the latest quote if it shows that bars up to the moment ``until`` are missing.
 
     MT5 answers from its local history and only then downloads missing bars, so its first
     answer can end hours ago. Every quote belongs to a bar, so a later quote means that
@@ -570,7 +571,8 @@ def _quote_after_last_bar(
         return None  # These bars come from trades, which can pause while quotes go on.
     try:
         quoted = tick_epoch((mt5 if gateway is None else gateway).symbol_info_tick(symbol))
-        return quoted if quoted is not None and quoted >= bar_close_epoch(last_bar_open, timeframe) else None
+        shows = quoted is not None and min(quoted, until) >= bar_close_epoch(last_bar_open, timeframe)
+        return quoted if shows else None
     except Exception:
         return None
 
@@ -587,13 +589,17 @@ def _fetch_rates_with_warmup(  # noqa: C901
     include_incomplete: bool = False,
     retry: bool = True,
     sanity_check: bool = True,
+    rate_age: bool = True,
     diagnostics: Optional[Dict[str, Any]] = None,
     range_selection: Optional[str] = None,
     symbol_info: Any = None,
     gateway: Any = None,
     snapshot: Optional[datetime] = None,
 ):
-    """Fetch MT5 rates with optional warmup, retry, and end-bar sanity checks."""
+    """Fetch MT5 rates with optional warmup, and look again for a moment if quotes show that bars are missing.
+
+    ``sanity_check`` refuses old bars, ``rate_age`` tells whether trading hours explain their age.
+    """
 
     def _copy_rates_from(
         to_date: datetime,
@@ -669,7 +675,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             ]
             qualifying = _eligible_range_count(
                 filtered, timeframe, start_datetime, end_datetime,
-                include_incomplete=include_incomplete, snapshot=snapshot,
+                include_incomplete=include_incomplete, live=live, snapshot=snapshot,
             )
             # Duplicate revisions, bad corrections and a cutoff bar can fill
             # the entire provider budget without proving another page exists.
@@ -715,7 +721,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             if bounded or not end_datetime:
                 qualifying = _eligible_range_count(
                     result, timeframe, start_datetime, end_datetime,
-                    include_incomplete=include_incomplete, snapshot=snapshot,
+                    include_incomplete=include_incomplete, live=live, snapshot=snapshot,
                 )
             page_filled = qualifying >= required
             if page_filled or not bounded:
@@ -903,25 +909,18 @@ def _fetch_rates_with_warmup(  # noqa: C901
 
     wall_clock_ts = _utc_epoch_seconds(broker_now())
     range_query = bool(start_datetime or end_datetime)
-    explicit_now_end = str(end_datetime or "").strip().casefold() == "now"
-    live_range = bool(
-        range_query
-        and (
-            expected_end_ts >= wall_clock_ts
-            or explicit_now_end
-            or (start_datetime and not end_datetime)
-        )
-    )
-    freshness_reference_ts = wall_clock_ts if live_range else expected_end_ts
+    # A request that ends "now" is live, although that moment is over by the time of this line.
+    live = expected_end_ts >= (wall_clock_ts - 60 if snapshot is None else _utc_epoch_seconds(snapshot))
+    freshness_reference_ts = wall_clock_ts if live and range_query else expected_end_ts
 
     def _describe_newest_bar(rates: Any, newer_quote: Optional[float]) -> Dict[str, Any]:
         """Rate the age of the newest complete bar. ``stale_reason`` is set if it is older than trading hours explain."""
         last_open = float(rates[-1]["time"])
-        if range_query:
-            cutoff = freshness_reference_ts - seconds_per_bar * (SANITY_BARS_TOLERANCE + int(not include_incomplete))
-        else:
+        if live:
             # The newest bar that can be complete ended here.
             cutoff = timeframe_bar_open_epoch(freshness_reference_ts, timeframe)
+        else:
+            cutoff = freshness_reference_ts - seconds_per_bar * (SANITY_BARS_TOLERANCE + int(not include_incomplete))
         forming = _is_last_bar_forming(rates, timeframe, current_time_epoch=wall_clock_ts)
         if forming and include_incomplete:
             complete_open = complete_at = last_open  # The forming bar itself shows that quotes arrive.
@@ -942,18 +941,18 @@ def _fetch_rates_with_warmup(  # noqa: C901
         _attach_candle_timestamp_skew(
             meta, observed_epoch=last_open, reference_epoch=wall_clock_ts, basis="latest_bar_open",
         )
-        if live_range:
+        if live and range_query:
             if complete_at is not None:
                 meta["query_end_gap_seconds"] = round(max(0.0, expected_end_ts - complete_at), 3)
             meta["query_end_gap_anchor"] = FRESHNESS_ANCHOR_QUERY_EXPECTED_END
             meta["query_end_gap_metric"] = FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
-        if range_query and not live_range:
-            meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_QUERY_EXPECTED_END
-            meta["data_freshness_metric"] = FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
-        else:
+        if live:
             meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_WALL_CLOCK
             meta["data_freshness_metric"] = FRESHNESS_METRIC_LAST_COMPLETED_BAR_AGE
-        if not sanity_check or range_query or meta["last_bar_within_policy_window"]:
+        else:
+            meta["data_freshness_anchor"] = FRESHNESS_ANCHOR_QUERY_EXPECTED_END
+            meta["data_freshness_metric"] = FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
+        if not live or page_filled or meta["last_bar_within_policy_window"]:
             return meta
         closure = closed_session_context(
             symbol,
@@ -987,9 +986,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
 
     # The terminal answers from its own files first and then downloads what is missing, so look again for a moment.
     deadline: Optional[float] = None
-    freshness: Dict[str, Any] = {}
-    newer_quote = None
     while True:
+        freshness: Dict[str, Any] = {}
+        newer_quote = None
         try:
             rates = _fetch()
         except _RateDataShapeError as exc:
@@ -1002,14 +1001,15 @@ def _fetch_rates_with_warmup(  # noqa: C901
             return None, None
         if len(rates) > 0:
             # The first N bars after a start date are complete without the newest ones.
-            if not page_filled and (live_range or not range_query):
+            if live and not page_filled:
                 newer_quote = _quote_after_last_bar(
-                    symbol, timeframe, rates[-1]["time"], symbol_info=symbol_info, gateway=gateway,
+                    symbol, timeframe, rates[-1]["time"], expected_end_ts, symbol_info=symbol_info, gateway=gateway,
                 )
-            freshness = _describe_newest_bar(rates, newer_quote)
+            if rate_age:
+                freshness = _describe_newest_bar(rates, newer_quote)
             if diagnostics is not None:
-                diagnostics.update(freshness=freshness, newer_quote_epoch=newer_quote)
-            if newer_quote is None and "stale_reason" not in freshness:
+                diagnostics.update(live=live, freshness=freshness, newer_quote_epoch=newer_quote)
+            if newer_quote is None and not (sanity_check and "stale_reason" in freshness):
                 return rates, None
         if deadline is None:
             deadline = time.monotonic() + (HISTORY_SYNC_TIMEOUT if retry else 0.0)
@@ -1017,7 +1017,12 @@ def _fetch_rates_with_warmup(  # noqa: C901
             break
         time.sleep(HISTORY_SYNC_POLL)
 
-    if "stale_reason" not in freshness:
+    many_are_missing = len(rates) > 0 and _many_bars_are_missing(newer_quote, rates[-1]["time"], timeframe)
+    if newer_quote is not None and "stale_reason" in freshness:
+        freshness["stale_reason"] = _late_bars_text(symbol, timeframe, newer_quote, rates[-1]["time"])
+    if range_query and diagnostics is not None:
+        diagnostics["range_fetch"]["newest_bars_missing"] = many_are_missing
+    if not sanity_check or "stale_reason" not in freshness:
         return rates, None
     if freshness.get("timestamp_in_future") is True:
         return None, (
@@ -1026,11 +1031,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             "of the wall clock. Correct MT5 time alignment before using the feed; "
             "set allow_stale=true only to inspect the anomalous history."
         )
-    problem = broker_connection_warning()
-    if newer_quote is not None:
-        freshness["stale_reason"] = _late_bars_text(symbol, timeframe, newer_quote, rates[-1]["time"])
-        if _many_bars_are_missing(newer_quote, rates[-1]["time"], timeframe):
-            problem = freshness["stale_reason"]
+    problem = freshness["stale_reason"] if many_are_missing else broker_connection_warning()
     if problem is not None:
         return None, f"Data appears stale: {problem} Set allow_stale=true to get the bars that MT5 has."
     return rates, None
@@ -1146,7 +1147,9 @@ def _trim_df_to_target(
     copy_rows: bool = True,
     timeframe: Optional[str] = None,
     range_selection: Optional[str] = None,
+    include_forming: bool = False,
 ) -> pd.DataFrame:
+    """Select the bars that a request names. ``include_forming`` is for one that ends now and wants the forming bar."""
     keep_latest = str(range_selection or "").strip().lower() == "last_n"
     if timeframe in CALENDAR_TIMEFRAMES and (
         _is_calendar_query_bound(start_datetime)
@@ -1157,6 +1160,7 @@ def _trim_df_to_target(
             start_datetime=start_datetime,
             end_datetime=end_datetime,
             timeframe=str(timeframe),
+            include_forming=include_forming,
         )
         if start_datetime and not end_datetime and len(out) > candles:
             out = out.iloc[-candles:] if keep_latest else out.iloc[:candles]
@@ -1171,7 +1175,7 @@ def _trim_df_to_target(
             return out.copy() if copy_rows else out
         target_from = _utc_epoch_seconds(from_dt)
         target_to = _utc_epoch_seconds(to_dt)
-        out = _bars_until(df, target_to, timeframe, end_datetime)
+        out = _bars_until(df, target_to, timeframe, end_datetime, include_forming=include_forming)
         out = out.loc[out["__epoch"] >= target_from]
     elif start_datetime:
         from_dt = _parse_start_datetime(start_datetime)
@@ -1188,7 +1192,7 @@ def _trim_df_to_target(
             out = df.iloc[0:0]
             return out.copy() if copy_rows else out
         target_to = _utc_epoch_seconds(to_dt)
-        out = _bars_until(df, target_to, timeframe, end_datetime)
+        out = _bars_until(df, target_to, timeframe, end_datetime, include_forming=include_forming)
         if len(out) > candles:
             out = out.iloc[-candles:]
     else:
@@ -1196,9 +1200,11 @@ def _trim_df_to_target(
     return out.copy() if copy_rows else out
 
 
-def _bars_until(df: pd.DataFrame, end_epoch: float, timeframe: Optional[str], end: Optional[str]) -> pd.DataFrame:
+def _bars_until(
+    df: pd.DataFrame, end_epoch: float, timeframe: Optional[str], end: Optional[str], *, include_forming: bool = False,
+) -> pd.DataFrame:
     """Keep the bars that closed by an instant. A date as the end includes every bar that opened on it."""
-    if timeframe and not _is_calendar_query_bound(end):
+    if timeframe and not include_forming and not _is_calendar_query_bound(end):
         return df.iloc[:closed_bar_count(df["__epoch"], str(timeframe), end_epoch)]
     return df.loc[df["__epoch"] <= end_epoch]
 
@@ -1210,6 +1216,7 @@ def _eligible_range_count(
     end: Optional[str],
     *,
     include_incomplete: bool,
+    live: bool,
     snapshot: Optional[datetime] = None,
 ) -> int:
     """Count distinct, valid target bars before a one-sided range trims to limit."""
@@ -1227,6 +1234,7 @@ def _eligible_range_count(
     eligible = _trim_df_to_target(
         frame, start, end, len(frame),
         copy_rows=False, timeframe=timeframe, range_selection="last_n",
+        include_forming=include_incomplete and live,
     )
     if not include_incomplete:
         clock = _resolve_live_bar_reference_epoch(None, timeframe)
@@ -1235,6 +1243,10 @@ def _eligible_range_count(
             current_time_epoch=min(clock, snapshot.timestamp()) if snapshot is not None else clock,
         )
     return len(eligible)
+
+
+def _was_forming_at(opened: Any, timeframe: str, moment: Optional[datetime]) -> bool:
+    return moment is not None and float(opened) <= _utc_epoch_seconds(moment) < bar_close_epoch(opened, timeframe)
 
 
 def _next_calendar_period_date(value: Any, timeframe: str):
@@ -1253,6 +1265,7 @@ def _trim_calendar_bars_to_session_dates(
     start_datetime: Optional[str],
     end_datetime: Optional[str],
     timeframe: str,
+    include_forming: bool = False,
 ) -> pd.DataFrame:
     """Match date-only D1/W1/MN1 bounds to broker calendar periods.
 
@@ -1307,7 +1320,8 @@ def _trim_calendar_bars_to_session_dates(
             if parsed_end is None:
                 return df.iloc[0:0]
             target_end = _utc_epoch_seconds(parsed_end)
-            mask &= np.arange(len(df)) < closed_bar_count(df[epoch_column], timeframe, target_end)
+            until = _bars_until(df, target_end, timeframe, end_datetime, include_forming=include_forming)
+            mask &= df.index.isin(until.index)
     return df.loc[mask]
 
 
@@ -1842,6 +1856,7 @@ def _prepare_candle_window(
     end: Optional[str],
     limit: int,
     range_selection: Optional[str],
+    include_forming: bool = False,
 ) -> Tuple[pd.DataFrame, List[str], int, int]:
     """Resolve revisions and bar completion before any stateful transform."""
     df = _build_rates_df(rates, use_client_tz, format_time=False)
@@ -1860,6 +1875,7 @@ def _prepare_candle_window(
         # a bar outside the right edge of the requested historical window.
         target = _trim_df_to_target(
             df, start, end, limit, copy_rows=False, timeframe=timeframe, range_selection=range_selection,
+            include_forming=include_forming,
         )
         if target.empty:
             df = df.iloc[:0]
@@ -2262,9 +2278,6 @@ def fetch_history_frame(  # noqa: C901
             # A date includes its last closing boundary, but not the first
             # open of the following day when forming bars are requested.
             parsed_end = parsed if include_incomplete else bar_completion_cutoff(value, parsed)
-            if str(value).strip().casefold() == "now":
-                # The loader waits for bars that the terminal is still downloading only if the end is yet to come.
-                parsed_end += timedelta(minutes=1)
             resolved_end = parsed_end.isoformat().replace("+00:00", "Z")
         else:
             parsed_start = parsed
@@ -2295,6 +2308,7 @@ def fetch_history_frame(  # noqa: C901
             "include_incomplete": include_incomplete,
             "retry": retry,
             "sanity_check": False,
+            "rate_age": False,
             "diagnostics": diagnostics,
             "symbol_info": info or info_before,
             "range_selection": range_selection,
@@ -2560,6 +2574,11 @@ def fetch_candles(  # noqa: C901
                 symbol, timeframe, mt5_timeframe, start_datetime, end_datetime
             )
         raw_bars_fetched = int(len(rates))
+        include_forming = include_incomplete and bool(rate_fetch_diagnostics.get("live"))
+        past_partial_bar = (
+            include_incomplete and not include_forming and end_datetime and not _is_calendar_query_bound(end_datetime)
+            and _was_forming_at(rates[-1]["time"], timeframe, _parse_end_datetime(end_datetime))
+        )
         live_bar_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)
         if snapshot is not None:
             live_bar_reference_epoch = min(live_bar_reference_epoch, snapshot.timestamp())
@@ -2624,6 +2643,7 @@ def fetch_candles(  # noqa: C901
             end=end_datetime if denoise or ti_spec else None,
             limit=candles,
             range_selection=range_selection,
+            include_forming=include_forming,
         )
         try:
             df, ohlcv_warnings, quality_rows_removed, extra_trimmed = _prepare_candle_window(
@@ -2703,6 +2723,7 @@ def fetch_candles(  # noqa: C901
             copy_rows=True,
             timeframe=timeframe,
             range_selection=range_selection,
+            include_forming=include_forming,
         )
         rows_after_target_trim = int(len(df))
         warmup_retry_meta: Dict[str, Any] = {
@@ -2775,6 +2796,7 @@ def fetch_candles(  # noqa: C901
                             copy_rows=True,
                             timeframe=timeframe,
                             range_selection=range_selection,
+                            include_forming=include_forming,
                         )
                         if retry_df.empty or set(retry_cols) != set(ti_cols) or any(c not in retry_df for c in ti_cols):
                             raise ValueError("Warmup retry did not return the requested indicator window.")
@@ -3184,6 +3206,11 @@ def fetch_candles(  # noqa: C901
         if price_currency:
             payload["price_currency"] = price_currency
         payload["price_basis"] = price_basis
+        if past_partial_bar:
+            payload.setdefault("warnings", []).append(
+                "include_incomplete has no effect here: the values that the last candle had at the end of this period "
+                "cannot be recovered."
+            )
         if incomplete_candles_skipped and not include_incomplete:
             if ti_spec and latest_indicator_missing:
                 payload["hint"] = (

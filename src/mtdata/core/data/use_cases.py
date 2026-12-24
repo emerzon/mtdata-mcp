@@ -1199,8 +1199,11 @@ def _apply_range_limit_cap(  # noqa: C901
             )
             and _forming_bar_exclusion_affects_range(result, end=end)
         )
-        result["range_complete"] = not spacing_mismatch and not forming_bar_excluded
-        if forming_bar_excluded:
+        newest_bars_missing = bool(query.get("newest_bars_missing"))
+        result["range_complete"] = not (spacing_mismatch or forming_bar_excluded or newest_bars_missing)
+        if newest_bars_missing:
+            result["range_incomplete_reason"] = "newest_bars_missing"
+        elif forming_bar_excluded:
             result["range_incomplete_reason"] = "forming_bar_excluded"
             data_window = result.get("data_window")
             if isinstance(data_window, dict):
@@ -1234,6 +1237,10 @@ def _apply_range_limit_cap(  # noqa: C901
         "retained": "first" if start_anchored else "last",
     }
     result["range_complete"] = False
+    if start_anchored:
+        # The forming bar belongs to a later page.
+        result.pop("hint", None)
+        result.update(forming_candle_status="none", has_forming_candle=False)
     if available >= limit_value:
         result["range_incomplete_reason"] = "limit"
     elif query.get("provider_end_bounded"):

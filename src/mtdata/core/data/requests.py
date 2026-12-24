@@ -481,7 +481,9 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
             "increases every row."
         ),
     )
-    include_incomplete: bool = False
+    include_incomplete: bool = Field(
+        False, description="Include the candle that is still forming. Has an effect only if the request ends now.",
+    )
     allow_stale: bool = Field(
         False,
         description=(
