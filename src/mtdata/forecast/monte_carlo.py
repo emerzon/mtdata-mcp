@@ -2,14 +2,14 @@
 
 This module provides two primary helpers:
 - simulate_gbm_mc: Calibrate GBM from recent log-returns and simulate paths
-- simulate_hmm_mc: Fit a Gaussian HMM (Baum-Welch via hmmlearn) to log-returns
+- simulate_hmm_mc: Fit a Gaussian HMM (Baum-Welch via statsmodels) to log-returns
   and simulate regime-switching returns forward.
 - simulate_garch_mc: Fit a GARCH(1,1) model (requires 'arch' package) and simulate.
 - simulate_bootstrap_mc: Circular block bootstrap from historical returns.
 - simulate_heston_mc: Heston stochastic volatility simulation.
 - simulate_jump_diffusion_mc: Merton-style jump diffusion simulation.
 
-This module relies on numpy/pandas plus sklearn (GaussianMixture), hmmlearn
+This module relies on numpy/pandas plus sklearn (GaussianMixture), statsmodels
 (Gaussian HMM), and arch (bootstrap/GARCH).
 """
 
@@ -267,9 +267,7 @@ _DEGEN_COMBINED_SELF_TRANS: float = 0.99
 """Self-transition threshold used *together* with low occupancy."""
 
 
-def _is_hmm_degenerate(
-    model: object, x2: np.ndarray, K: int, N: int,
-) -> bool:
+def _is_hmm_degenerate(sigma: np.ndarray, transitions: np.ndarray, occupancy: np.ndarray, bars: int) -> bool:
     """Return *True* if the fitted HMM has collapsed/ghost states.
 
     Two independent criteria (either triggers fallback):
@@ -278,174 +276,95 @@ def _is_hmm_degenerate(
        This catches ghost states with physically impossible volatility.
 
     2. **Low occupancy + absorbing transition** — a state's posterior
-       occupancy (soft count from ``predict_proba``) is below
-       ``max(5, 0.01 * N)`` *and* the highest diagonal entry in the
+       occupancy (expected number of its bars) is below
+       ``max(5, 0.01 * bars)`` *and* the highest diagonal entry in the
        transition matrix exceeds 0.99.  Neither alone is sufficient:
        rare-but-real regimes can have low occupancy, and persistent
        regimes can have high self-transition.
     """
-    if K <= 1:
+    if len(sigma) <= 1:
         return False
-
-    # --- criterion 1: sigma ratio ---
-    covars = np.asarray(model.covars_, dtype=float).reshape(K, -1)[:, 0]
-    sigma = np.sqrt(np.clip(covars, 1e-12, None))
-    if sigma.max() / max(sigma.min(), 1e-12) > _DEGEN_MAX_SIGMA_RATIO:
+    if sigma.max() > _DEGEN_MAX_SIGMA_RATIO * max(sigma.min(), 1e-12):
         return True
-
-    # --- criterion 2: low posterior occupancy + absorbing transition ---
-    gamma = np.asarray(model.predict_proba(x2), dtype=float)
-    min_occupancy = float(gamma.sum(axis=0).min())
-    occ_threshold = max(_DEGEN_MIN_OCCUPANCY_ABS, _DEGEN_MIN_OCCUPANCY_FRAC * N)
-
-    if min_occupancy < occ_threshold:
-        diag = np.diag(np.asarray(model.transmat_, dtype=float))
-        if float(diag.max()) > _DEGEN_COMBINED_SELF_TRANS:
-            return True
-
-    return False
+    rare = occupancy.min() < max(_DEGEN_MIN_OCCUPANCY_ABS, _DEGEN_MIN_OCCUPANCY_FRAC * bars)
+    return bool(rare and np.diag(transitions).max() > _DEGEN_COMBINED_SELF_TRANS)
 
 
-def fit_gaussian_hmm_1d(
-    x: np.ndarray,
-    n_states: int = 2,
-    max_iter: int = 80,
-    tol: float = 1e-6,
-    seed: Optional[int] = 42,
-) -> Dict[str, Any]:
-    """Fit a 1D GaussianHMM and expose filtered and smoothed posteriors.
+def _fit_switching_states(z: np.ndarray, states: int, iterations: int) -> Optional[Dict[str, Any]]:
+    """Fit states with a mean and a volatility of their own. None if one holds so few bars that it has no volatility."""
+    if states == 1:
+        spread = float(np.std(z)) or 1.0
+        every_bar = np.ones((len(z), 1))
+        return {
+            "mu": np.array([z.mean()]), "sigma": np.array([spread]), "trans": np.eye(1), "start_prob": np.ones(1),
+            "filtered": every_bar, "smoothed": every_bar,
+            "log_likelihood": -0.5 * float(np.sum(((z - z.mean()) / spread) ** 2 + np.log(2 * np.pi * spread**2))),
+        }
+    from statsmodels.tsa.regime_switching.markov_regression import MarkovRegression
 
-    Observations are standardized before fitting so hmmlearn's covariance
-    floors remain meaningful for FX-scale returns. Non-degenerate candidate
-    state counts are compared by BIC, allowing unsupported extra states to
-    fall back without making the result depend on the raw return units.
-
-    The filtered posterior is computed with a scaled forward recursion. The
-    smoothed posterior comes from hmmlearn and is retrospective.
-    """
-    from hmmlearn.hmm import GaussianHMM
-
-    x = np.asarray(x, dtype=float)
-    x = x[np.isfinite(x)]
-    N = int(x.size)
-    requested_K = max(1, int(n_states))
-    if N < max(4, requested_K + 1):
-        raise ValueError("Not enough returns for GaussianHMM calibration")
-
-    observation_scale = max(float(np.std(x, ddof=0)), np.finfo(float).eps)
-    model_x = x / observation_scale
-    x2 = model_x.reshape(-1, 1)
-    candidate_models = []
-
-    # Fit each supported state count. BIC distinguishes a genuine multi-state
-    # process from an overfit mixture while the degeneracy guard rejects ghost
-    # states before selection.
-    for K in range(requested_K, 0, -1):
-        # Exclude 'm' from init_params so hmmlearn respects our pre-set
-        # means and skips its KMeans initialization step.  KMeans blocks
-        # indefinitely in asyncio.to_thread workers on Windows (joblib
-        # CPU-topology probe).
-        model = GaussianHMM(
-            n_components=K,
-            covariance_type='diag',
-            n_iter=int(max_iter),
-            tol=float(tol),
-            random_state=seed,
-            init_params='stc',
-            min_covar=1e-6,
-        )
-        quantiles = np.linspace(0.0, 1.0, K + 2, dtype=float)[1:-1]
-        model.means_ = np.quantile(model_x, quantiles).reshape(K, 1)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            model.fit(x2)
-
-        if K > 1 and _is_hmm_degenerate(model, x2, K, N):
-            continue
-        parameter_count = K * K + 2 * K - 1
-        model_log_likelihood = float(model.score(x2))
-        bic = -2.0 * model_log_likelihood + parameter_count * np.log(N)
-        candidate_models.append((float(bic), K, model, model_log_likelihood))
-
-    _, K, model, model_log_likelihood = min(
-        candidate_models,
-        key=lambda item: (item[0], item[1]),
-    )
-
-    # Extract parameters from the accepted fit.
-    gamma = np.asarray(model.predict_proba(x2), dtype=float)
-    mu = np.asarray(model.means_, dtype=float).reshape(-1) * observation_scale
-    covars = np.asarray(model.covars_, dtype=float)
-    sigma = (
-        np.sqrt(np.clip(covars.reshape(K, -1)[:, 0], 1e-12, None))
-        * observation_scale
-    )
-    A = _normalize_transition_matrix(np.asarray(model.transmat_, dtype=float))
-    start_prob = _normalize_probability_vector(
-        np.asarray(model.startprob_, dtype=float)
-    )
-
-    # Scaled forward filtering: alpha_t = p(S_t | x_1:t, fitted parameters).
-    variance = np.maximum(sigma * sigma, 1e-12)
-    centered = x[:, None] - mu[None, :]
-    emission = np.exp(-0.5 * centered * centered / variance[None, :]) / np.sqrt(
-        2.0 * np.pi * variance[None, :]
-    )
-    filtered = np.zeros_like(emission)
-    alpha = start_prob * emission[0]
-    alpha = _normalize_probability_vector(alpha)
-    filtered[0] = alpha
-    for row in range(1, N):
-        alpha = (alpha @ A) * emission[row]
-        alpha = _normalize_probability_vector(alpha)
-        filtered[row] = alpha
-
-    # Keep stable state ordering (ascending mean) and reorder transition
-    # matrix/initial distribution accordingly.
-    order = np.argsort(mu)
-    mu = mu[order]
-    sigma = sigma[order]
-    A = A[np.ix_(order, order)]
-    start_prob = _normalize_probability_vector(start_prob[order])
-    gamma = gamma[:, order]
-    filtered = filtered[:, order]
+    # Quantiles as starting means need no k-means, which can hang in worker threads on Windows.
+    means = np.quantile(z, np.linspace(0.0, 1.0, states + 2)[1:-1])
+    start = np.concatenate([np.full(states * (states - 1), 1 / states), means, np.full(states, np.var(z))])
+    model = MarkovRegression(z, k_regimes=states, switching_variance=True)
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore")
+        try:
+            # Baum-Welch steps only. The optimizer that could follow takes up to 15 times as long and gains little.
+            fit = model.fit(start, em_iter=iterations, maxiter=0, cov_type="none", disp=False)
+        except (np.linalg.LinAlgError, RuntimeError):
+            return None
+    levels, variances = np.split(np.asarray(fit.params)[-2 * states:], 2)
+    if not np.isfinite(fit.params).all() or not np.isfinite(fit.llf) or variances.min() <= 0:
+        return None
     return {
-        "mu": mu,
-        "sigma": sigma,
-        "trans": A,
-        "start_prob": start_prob,
-        "filtered_probabilities": filtered,
-        "smoothed_probabilities": gamma,
-        "last_filtered_probabilities": _normalize_probability_vector(filtered[-1]),
-        "state_occupancy": np.mean(gamma, axis=0),
-        "log_likelihood": float(
-            model_log_likelihood - N * np.log(observation_scale)
-        ),
-        "converged": bool(getattr(getattr(model, "monitor_", None), "converged", False)),
-        "requested_n_states": int(requested_K),
-        "fitted_n_states": int(K),
-        "observation_scale": float(observation_scale),
-        "state_count_selection": "bic_non_degenerate",
+        "mu": levels, "sigma": np.sqrt(variances), "trans": fit.regime_transition[:, :, 0].T,
+        "start_prob": fit.initial_probabilities, "filtered": fit.filtered_marginal_probabilities,
+        "smoothed": fit.smoothed_marginal_probabilities, "log_likelihood": float(fit.llf),
     }
 
 
-def _fit_hmmlearn_gaussian_hmm_1d(
-    x: np.ndarray,
-    n_states: int = 2,
-    max_iter: int = 80,
-    tol: float = 1e-6,
-    seed: Optional[int] = 42,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Compatibility helper for the Monte Carlo simulator."""
-    fit = fit_gaussian_hmm_1d(
-        x, n_states=n_states, max_iter=max_iter, tol=tol, seed=seed
-    )
-    return (
-        np.asarray(fit["mu"], dtype=float),
-        np.asarray(fit["sigma"], dtype=float),
-        np.asarray(fit["trans"], dtype=float),
-        np.asarray(fit["last_filtered_probabilities"], dtype=float),
-    )
+def fit_gaussian_hmm_1d(x: np.ndarray, n_states: int = 2, max_iter: int = 80) -> Dict[str, Any]:
+    """Fit a Gaussian HMM to returns and expose filtered and smoothed posteriors.
+
+    The filtered ones know the bars up to each bar, the smoothed ones know all.
+    Returns are standardized before fitting, so their unit does not matter.
+    Non-degenerate candidate state counts are compared by BIC, allowing
+    unsupported extra states to fall back.
+    """
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    bars, requested = int(x.size), max(1, int(n_states))
+    if bars < max(4, requested + 1):
+        raise ValueError("Not enough returns for GaussianHMM calibration")
+
+    scale = max(float(np.std(x, ddof=0)), np.finfo(float).eps)
+    candidates = []
+    for states in range(1, requested + 1):
+        fit = _fit_switching_states(x / scale, states, int(max_iter))
+        if fit is None or _is_hmm_degenerate(fit["sigma"], fit["trans"], fit["smoothed"].sum(axis=0), bars):
+            continue
+        parameters = states * states + 2 * states - 1
+        candidates.append((parameters * np.log(bars) - 2.0 * fit["log_likelihood"], states, fit))
+    _, fitted, fit = min(candidates, key=lambda item: item[:2])
+
+    # Keep stable state ordering (ascending mean).
+    order = np.argsort(fit["mu"])
+    filtered, smoothed = fit["filtered"][:, order], fit["smoothed"][:, order]
+    return {
+        "mu": fit["mu"][order] * scale,
+        "sigma": fit["sigma"][order] * scale,
+        "trans": _normalize_transition_matrix(fit["trans"][np.ix_(order, order)]),
+        "start_prob": _normalize_probability_vector(fit["start_prob"][order]),
+        "filtered_probabilities": filtered,
+        "smoothed_probabilities": smoothed,
+        "last_filtered_probabilities": _normalize_probability_vector(filtered[-1]),
+        "state_occupancy": np.mean(smoothed, axis=0),
+        "log_likelihood": float(fit["log_likelihood"] - bars * np.log(scale)),
+        "requested_n_states": requested,
+        "fitted_n_states": fitted,
+        "observation_scale": scale,
+        "state_count_selection": "bic_non_degenerate",
+    }
 
 
 def simulate_markov_chain(A: np.ndarray, init: np.ndarray, steps: int, sims: int, rng: Optional[np.random.RandomState] = None) -> np.ndarray:
@@ -486,9 +405,6 @@ def simulate_hmm_mc(
 ) -> Dict[str, HmmSimulationValue]:
     """Fit a regime model to log-returns and simulate future price paths.
 
-    Calibration backend:
-    - `hmmlearn` GaussianHMM (Baum-Welch)
-
     Returns a dict with keys:
     - price_paths: (sims, horizon)
     - return_paths: (sims, horizon)
@@ -503,13 +419,8 @@ def simulate_hmm_mc(
     rng = np.random.RandomState(seed)
     _, rets, last_price = _prepare_simulation_history(prices, "hmm")
 
-    mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(
-        rets,
-        n_states=n_states,
-        max_iter=80,
-        tol=1e-6,
-        seed=seed,
-    )
+    fit = fit_gaussian_hmm_1d(rets, n_states=n_states)
+    mu, sigma, A, init = fit["mu"], fit["sigma"], fit["trans"], fit["last_filtered_probabilities"]
     K = mu.shape[0]
 
     # Simulate state paths

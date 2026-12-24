@@ -25,6 +25,7 @@ unresolvable or where a dependent framework has not migrated yet.
 | Pattern search | stumpy, hnswlib (`[pattern-search-hnsw]`) | Removed | `analog` forecasts search with NumPy and SciPy in about a millisecond; no compiler needed |
 | Dynamic time warping | tslearn | Removed | Its only use, a check of head-and-shoulders patterns, compared the wrong bars |
 | Compiled Python | numba, tsfresh | Removed | 150 MB less to install. numba compiled the `lms` and `rls` filters, which need a few milliseconds without it, even for 2,000 bars. No code path reached tsfresh. pandas-ta-classic uses numba if it finds it: the values of all 208 indicators are the same either way, and at 1,000 bars all candlestick patterns take 0.1 s instead of 1.3 s, or 10 s at the first use. Install numba yourself if a server scans tens of thousands of bars per symbol |
+| Hidden Markov models | hmmlearn 0.3.3 | statsmodels `MarkovRegression` | hmmlearn was the last package that needed a compiler: it has no build for Python 3.14 and no release since October 2024, and it does something that NumPy 2.5 deprecates. statsmodels fits the same model and was a dependency already. With up to two states, both choose the same number in 97% of 522 stored windows. The 90% range of `hmm_mc` contained the later price in 88.8% of 720 forecasts with hmmlearn and in 88.6% with statsmodels. With three states, statsmodels finds the third one more often |
 | Stock exchange hours | Own tables and name rules | exchange_calendars 4.13.4 | Agrees with 1,360 weekdays of stored TSLA bars; pure Python, needs no `pandas<3` |
 | Over-declared pins | matplotlib, TA-Lib, torchvision, extra hmmlearn | Demoted | matplotlib unused; TA-Lib is pandas-ta's optional oracle; torchvision unused; hmmlearn already core |
 | Patch floors | dotenv 1.2.2, holidays 0.102, SciPy 1.18.0, Uvicorn 0.52.1, Transformers 5.15.0, Hub 1.27, numba 0.66 | 1.2.3 / 0.103 / 1.18.1 / 0.52.4 / 5.15.1 / 1.28 / 0.67 | PyPI latest within existing upper bounds; numba 0.67 has a Windows cp314 wheel |
@@ -56,7 +57,6 @@ ranges.
 | ruptures | 1.1.10 | Stable release declares `Requires-Python <3.14` and has no cp314 wheel | A stable release accepts real Python 3.14 patch versions |
 | NeuralForecast | 3.4.1 | Can be installed on Windows since Ray 2.59.1 of November 2026, but refuses what mtdata's adapter passes to it: bars numbered 0, 1, 2 with an hourly frequency. `nhits`, `nbeatsx`, `tft` and `patchtst` are therefore reported as not available | The adapter is repaired or removed |
 | MCP SDK | 2.0.0 | MCP 2 renamed `FastMCP` to `MCPServer` and removed `mcp.server.fastmcp` | Server import paths are migrated |
-| hmmlearn | 0.3.3 | No upstream cp314 wheel, but the MSVC source build succeeds and remains in core | Prefer an upstream wheel to remove the compiler prerequisite |
 | GluonTS / Lag-Llama | GluonTS 0.17.0 | GluonTS now resolves, but mtdata has no GluonTS or Lag-Llama adapter to enable | An adapter and model contract are implemented and tested |
 | Timestral | GitHub release 1.0.0 | Works on Windows cp314, but is not on PyPI, which rejects extras with a direct URL. Users [install it themselves](SETUP.md#timestral) | Mistral AI publishes it on PyPI |
 | Lowest version of Torch | 2.13.0 | New installations get 2.16, which works. A higher lower limit would make pip replace a build for the GPU by the one from PyPI, which only uses the CPU on Windows | mtdata needs something that 2.13 lacks |
@@ -71,8 +71,8 @@ ranges.
 # Resolve the complete supported package-index stack.
 python -m pip install --dry-run --ignore-installed -e ".[all]"
 
-# Verify source builds that have no upstream cp314 wheels.
-python -m pip wheel --no-cache-dir --no-deps "hmmlearn==0.3.3"
+# Every package must have a ready build for Python 3.14 on Windows.
+python -m pip install --dry-run --ignore-installed --only-binary=:all: -e ".[all]"
 
 # Frontend verification.
 cd webui

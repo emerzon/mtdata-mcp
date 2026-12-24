@@ -1371,20 +1371,9 @@ def _detect_hmm_or_gmm(  # noqa: C901
         fit_gaussian_hmm_1d = globals().get(
             "fit_gaussian_hmm_1d", fit_gaussian_hmm_1d
         )
-        try:
-            hmm_fit = fit_gaussian_hmm_1d(
-                x,
-                n_states=n_states,
-                max_iter=int(p.get("maxiter", 80)),
-                tol=float(p.get("tol", 1e-6)),
-                seed=int(p.get("seed", 42)),
-            )
-        except ImportError:
-            return {
-                "error": "hmmlearn GaussianHMM is unavailable.",
-                "error_code": "dependency_missing",
-                "details": {"method": "hmm", "requires": ["hmmlearn"]},
-            }
+        hmm_fit = fit_gaussian_hmm_1d(
+            x, n_states=n_states, max_iter=int(p.get("maxiter", 80))
+        )
         mu = np.asarray(hmm_fit["mu"], dtype=float)
         sigma = np.asarray(hmm_fit["sigma"], dtype=float)
         w = np.asarray(hmm_fit["state_occupancy"], dtype=float)
@@ -1503,10 +1492,9 @@ def _detect_hmm_or_gmm(  # noqa: C901
     payload["requested_n_states"] = int(n_states)
     payload["effective_n_states"] = effective_n_states
     if method == "hmm":
-        payload["params_used"].update({
-            "converged": bool(hmm_fit.get("converged", False)),
-            "log_likelihood": float(hmm_fit.get("log_likelihood", 0.0)),
-        })
+        payload["params_used"]["log_likelihood"] = float(
+            hmm_fit.get("log_likelihood", 0.0)
+        )
     if canon_meta.get("mapping"):
         payload["params_used"]["label_mapping"] = canon_meta["mapping"]
     _append_warnings(payload, state_count_warnings)

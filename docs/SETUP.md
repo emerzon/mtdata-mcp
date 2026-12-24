@@ -11,7 +11,7 @@ confirm candles work, then add extras.
 **First hour:** the requirements table, recommended first run, lean/full
 install, MetaTrader 5 login, a tiny `.env`, and [Verifying Installation](#verifying-installation).
 
-**Later on this page:** optional extras, compiler notes, broker-clock
+**Later on this page:** optional extras, broker-clock
 timezones, website and assistant entry points.
 
 **Related:** [README](../README.md) · [Web UI](WEBUI.md) · [AI assistant](MCP.md) · [CLI](CLI.md) · [Env vars](ENV_VARS.md) (Operator) · [Troubleshooting](TROUBLESHOOTING.md)
@@ -27,7 +27,6 @@ timezones, website and assistant entry points.
 | **OS** | Windows (required for MT5) |
 | **Python** | **3.14** |
 | **MetaTrader 5** | Installed, running, and logged in (demo recommended) |
-| **Build tools** | Visual Studio Build Tools 2022 with **Desktop development with C++** (`hmmlearn` is source-built on Python 3.14) |
 
 ## Recommended first run
 
@@ -92,7 +91,7 @@ Skip this block until candles and a forecast with the default method already wor
 
 The base package is intentionally lean. Install extras as needed:
 
-> Windows note: install Visual Studio Build Tools 2022 with the **Desktop development with C++** workload before any install, the lean one included. `hmmlearn` has no ready build for Python 3.14, so pip compiles it. The manual `stock-pattern` path also requires Git on `PATH`.
+> No compiler is needed: every package has a ready build for Python 3.14 on Windows. The manual `stock-pattern` path requires Git on `PATH`.
 
 - Classical forecasting / optimization:
   `pip install -e .[forecast-classical]`

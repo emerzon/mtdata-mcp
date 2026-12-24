@@ -113,12 +113,7 @@ All three are first-class delivery surfaces. Pick CLI, MCP, or Web UI for the sa
 ## Quick start
 
 **Prerequisites:** Windows + Python 3.14 + MetaTrader 5 installed and running
-(**demo account recommended**) + a C++ compiler.
-
-> Why a compiler: one package, `hmmlearn`, has no ready build for Python 3.14
-> yet, so `pip` builds it on your computer. Install Visual Studio Build Tools
-> 2022 with **Desktop development with C++** first. Details live in
-> [Setup](docs/SETUP.md).
+(**demo account recommended**). That is enough for the first candle fetch.
 
 ```bash
 # Optional: isolate the environment

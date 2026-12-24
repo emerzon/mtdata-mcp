@@ -97,7 +97,6 @@ def test_returns_have_a_range_for_each_bar_and_for_the_price():
 @pytest.mark.parametrize("quantity", ["price", "return"])
 @pytest.mark.parametrize("method, params", [("analog", {}), ("hmm_mc", {}), ("mc_gbm", {"sigma": 0.01})])
 def test_methods_made_for_their_spread_keep_it(method, params, quantity):
-    pytest.importorskip("hmmlearn")
     frame = _frame(_noise(600))
     answer = _forecast(frame, method, params=params, quantity=quantity)
     assert answer["interval_method"] == "method"

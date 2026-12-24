@@ -112,7 +112,7 @@ class RegimeSimulationMethod(ForecastMethod):
 
     @property
     def required_packages(self) -> List[str]:
-        return ["hmmlearn"]
+        return ["statsmodels"]
 
     @property
     def supports_features(self) -> Dict[str, bool]:

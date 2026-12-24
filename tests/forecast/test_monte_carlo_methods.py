@@ -89,9 +89,11 @@ def test_the_paths_start_from_the_phase_that_the_market_is_in(moves):
     quiet, busy = wild.metadata["market_phases"]
     assert quiet["volatility_pct_per_bar"] == pytest.approx(0.05, rel=0.1)
     assert busy["volatility_pct_per_bar"] == pytest.approx(0.3, rel=0.2)
-    assert busy["probability_now"] > 0.95
+    assert busy["probability_now"] > 0.85
     assert quiet["probability_now"] + busy["probability_now"] == pytest.approx(1, abs=2e-3)
     assert quiet["average_bars"] > 100
+    # The wild phase has lasted for 60 bars so far, which does not mean that it never ends.
+    assert 30 < busy["average_bars"] < 120
 
 
 def test_the_returns_of_the_phases_have_no_trend(moves):

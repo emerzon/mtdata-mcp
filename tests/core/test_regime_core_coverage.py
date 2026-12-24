@@ -477,14 +477,14 @@ def test_regime_rejects_unknown_method_params_before_history_fetch(mock_fetch) -
         "EURUSD",
         fetch_limit=60,
         method="hmm",
-        params={"n_statez": 3, "seed": 42},
+        params={"n_statez": 3, "maxiter": 50},
     )
 
     assert result["success"] is False
     assert result["error_code"] == "unknown_parameter"
     assert result["unknown_keys"] == ["n_statez"]
     assert result["suggestions"]["n_statez"] == ["n_states"]
-    assert {"n_states", "seed", "maxiter", "tol"}.issubset(result["valid_keys"])
+    assert {"n_states", "maxiter", "inference"}.issubset(result["valid_keys"])
     mock_fetch.assert_not_called()
 
 
@@ -1003,7 +1003,6 @@ class TestRegimeDetectHMM:
                 "smoothed_probabilities": gamma,
                 "trans": np.array([[0.9, 0.1], [0.1, 0.9]]),
                 "start_prob": w,
-                "converged": True,
                 "log_likelihood": -10.0,
             },
             create=True,

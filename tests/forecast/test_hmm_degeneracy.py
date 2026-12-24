@@ -2,10 +2,12 @@
 
 Covers:
 - _is_hmm_degenerate detection logic
-- _fit_hmmlearn_gaussian_hmm_1d fallback behaviour
+- fit_gaussian_hmm_1d fallback behaviour
 - simulate_hmm_mc metadata exposure (fitted_n_states)
 - preservation of rare-but-real regimes
 """
+import warnings
+
 import numpy as np
 import pytest
 
@@ -14,7 +16,6 @@ from mtdata.forecast.monte_carlo import (
     _DEGEN_MAX_SIGMA_RATIO,
     _DEGEN_MIN_OCCUPANCY_ABS,
     _DEGEN_MIN_OCCUPANCY_FRAC,
-    _fit_hmmlearn_gaussian_hmm_1d,
     _is_hmm_degenerate,
     fit_gaussian_hmm_1d,
     simulate_hmm_mc,
@@ -24,7 +25,7 @@ from mtdata.forecast.monte_carlo import (
 def test_true_hmm_fit_exposes_markov_and_inference_outputs() -> None:
     prices = _two_regime_prices(n=300)
     returns = np.diff(np.log(prices))
-    fit = fit_gaussian_hmm_1d(returns, n_states=2, seed=7)
+    fit = fit_gaussian_hmm_1d(returns, n_states=2)
 
     transition = np.asarray(fit["trans"], dtype=float)
     filtered = np.asarray(fit["filtered_probabilities"], dtype=float)
@@ -70,66 +71,38 @@ def _two_regime_rare_volatile(n=500, seed=42):
 # _is_hmm_degenerate
 # ---------------------------------------------------------------------------
 class TestIsHmmDegenerate:
-    """Unit tests for the detection helper."""
+    """The check reads the volatility, the transitions and the expected number of bars of each state."""
+
+    PERSISTENT = np.array([[0.97, 0.03], [0.05, 0.95]])
 
     def test_single_state_never_degenerate(self):
-        """K=1 should always return False."""
-        from hmmlearn.hmm import GaussianHMM
-        x = np.random.RandomState(1).normal(0, 0.01, 200).reshape(-1, 1)
-        m = GaussianHMM(n_components=1, covariance_type='diag', n_iter=10,
-                        init_params='stc', random_state=1)
-        m.means_ = np.array([[0.0]])
-        m.fit(x)
-        assert _is_hmm_degenerate(m, x, K=1, N=200) is False
+        assert _is_hmm_degenerate(np.array([0.01]), np.eye(1), np.array([200.0]), 200) is False
 
     def test_detects_sigma_ratio_degeneracy(self):
         """Ghost state with extreme sigma ratio should be flagged."""
-        from hmmlearn.hmm import GaussianHMM
-        # Build a model and manually inject degenerate parameters so the
-        # detection test is deterministic (not seed-dependent).
-        rng = np.random.RandomState(7)
-        x = rng.normal(0, 0.01, 300).reshape(-1, 1)
-        m = GaussianHMM(n_components=2, covariance_type='diag', n_iter=1,
-                        init_params='stc', random_state=7)
-        m.means_ = np.array([[0.0], [0.0]])
-        m.fit(x)
-        # Force degenerate covariances: one plausible, one absurd
-        m.covars_ = np.array([[1e-4], [1e3]])
-        assert _is_hmm_degenerate(m, x, K=2, N=300) is True
+        assert _is_hmm_degenerate(np.array([0.01, 1.5]), self.PERSISTENT, np.array([180.0, 120.0]), 300) is True
 
     def test_good_two_state_not_degenerate(self):
-        """Well-separated 2-regime data should NOT be flagged."""
-        from hmmlearn.hmm import GaussianHMM
-        prices = _two_regime_prices(600, seed=99)
-        rets = np.diff(np.log(prices))
-        x = rets.reshape(-1, 1)
-        N = x.shape[0]
-        m = GaussianHMM(n_components=2, covariance_type='diag', n_iter=80,
-                        init_params='stc', random_state=99)
-        m.means_ = np.quantile(x, [1/3, 2/3]).reshape(2, 1)
-        m.fit(x)
-        assert _is_hmm_degenerate(m, x, K=2, N=N) is False
+        assert _is_hmm_degenerate(np.array([0.002, 0.02]), self.PERSISTENT, np.array([360.0, 240.0]), 600) is False
 
     def test_detects_low_occupancy_plus_absorbing(self):
         """Low posterior occupancy combined with absorbing transition."""
-        from hmmlearn.hmm import GaussianHMM
-        rng = np.random.RandomState(8)
-        x = rng.normal(0, 0.01, 300).reshape(-1, 1)
-        m = GaussianHMM(n_components=2, covariance_type='diag', n_iter=1,
-                        init_params='stc', random_state=8)
-        m.means_ = np.array([[0.0], [0.0]])
-        m.fit(x)
-        # Plausible sigma ratio (<100) but near-absorbing transition
-        m.covars_ = np.array([[1e-4], [5e-4]])
-        m.transmat_ = np.array([[0.999, 0.001], [0.0, 1.0]])
-        # Force near-zero occupancy in state 1 via startprob
-        m.startprob_ = np.array([1.0, 0.0])
-        assert _is_hmm_degenerate(m, x, K=2, N=300) is True
+        absorbing = np.array([[0.999, 0.001], [0.0, 1.0]])
+        assert _is_hmm_degenerate(np.array([0.01, 0.022]), absorbing, np.array([298.0, 2.0]), 300) is True
+
+    def test_a_rare_state_that_the_market_leaves_again_is_kept(self):
+        passing = np.array([[0.98, 0.02], [0.6, 0.4]])
+        assert _is_hmm_degenerate(np.array([0.01, 0.05]), passing, np.array([298.0, 2.0]), 300) is False
 
 
 # ---------------------------------------------------------------------------
-# _fit_hmmlearn_gaussian_hmm_1d — fallback behaviour
+# fit_gaussian_hmm_1d — fallback behaviour
 # ---------------------------------------------------------------------------
+def _fit(returns, n_states):
+    fit = fit_gaussian_hmm_1d(returns, n_states=n_states)
+    return fit["mu"], fit["sigma"], fit["trans"], fit["last_filtered_probabilities"]
+
+
 class TestFitHmmFallback:
     """Integration tests for the degeneracy-aware fitting loop."""
 
@@ -137,7 +110,7 @@ class TestFitHmmFallback:
         """IID normal data cannot support 2 regimes → should collapse to K=1."""
         prices = _iid_normal_prices(300, seed=10)
         rets = np.diff(np.log(prices))
-        mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(rets, n_states=2)
+        mu, sigma, A, init = _fit(rets, n_states=2)
         K = mu.shape[0]
         assert K == 1, f"Expected K=1 for IID data, got {K}"
         assert A.shape == (1, 1)
@@ -148,7 +121,7 @@ class TestFitHmmFallback:
         """Clear 2-regime data should stay at K=2."""
         prices = _two_regime_prices(600, seed=20)
         rets = np.diff(np.log(prices))
-        mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(rets, n_states=2)
+        mu, sigma, A, init = _fit(rets, n_states=2)
         K = mu.shape[0]
         assert K == 2, f"Expected K=2 for 2-regime data, got {K}"
         # States should have different volatilities
@@ -172,7 +145,6 @@ class TestFitHmmFallback:
             rets,
             n_states=2,
             max_iter=200,
-            seed=42,
         )
 
         assert fit["fitted_n_states"] == 2
@@ -186,7 +158,7 @@ class TestFitHmmFallback:
         """Requesting K=3 on IID data should fall back to K=1."""
         prices = _iid_normal_prices(400, seed=30)
         rets = np.diff(np.log(prices))
-        mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(rets, n_states=3)
+        mu, sigma, A, init = _fit(rets, n_states=3)
         K = mu.shape[0]
         assert K < 3, f"Expected K<3 for IID data with n_states=3, got {K}"
 
@@ -194,7 +166,7 @@ class TestFitHmmFallback:
         """Explicitly requesting K=1 should never trigger fallback logic."""
         prices = _iid_normal_prices(200, seed=40)
         rets = np.diff(np.log(prices))
-        mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(rets, n_states=1)
+        mu, sigma, A, init = _fit(rets, n_states=1)
         assert mu.shape[0] == 1
 
     def test_rare_regime_preserved(self):
@@ -206,7 +178,7 @@ class TestFitHmmFallback:
         """
         prices = _two_regime_rare_volatile(500, seed=50)
         rets = np.diff(np.log(prices))
-        mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(rets, n_states=2)
+        mu, sigma, A, init = _fit(rets, n_states=2)
         K = mu.shape[0]
         assert K in (1, 2), f"Unexpected K={K}"
 
@@ -222,11 +194,52 @@ class TestFitHmmFallback:
         calm = rng.normal(0, 0.003, 300)
         hot = rng.normal(0, 0.012, 300)
         rets = np.concatenate([calm, hot])
-        mu, sigma, A, init = _fit_hmmlearn_gaussian_hmm_1d(rets, n_states=2)
+        mu, sigma, A, init = _fit(rets, n_states=2)
         K = mu.shape[0]
         assert K == 2, (
             f"Expected K=2 for persistent but balanced 2-regime data, got {K}"
         )
+
+
+    @pytest.mark.parametrize("persistence, live, afterwards", [(0.95, 0.9, 0.94), (0.8, 0.81, 0.84)])
+    def test_the_phases_of_a_known_market_are_found(self, persistence, live, afterwards):
+        """With the true parameters, 91% and 82% of the bars can be told live."""
+        rng = np.random.default_rng(4)
+        busy = np.zeros(3000, dtype=int)
+        for bar in range(1, len(busy)):
+            busy[bar] = busy[bar - 1] if rng.random() < persistence else 1 - busy[bar - 1]
+        fit = fit_gaussian_hmm_1d(rng.normal(0, np.where(busy == 1, 0.004, 0.001)), n_states=3)
+
+        assert fit["fitted_n_states"] == 2
+        order = np.argsort(fit["sigma"])
+        np.testing.assert_allclose(fit["sigma"][order], [0.001, 0.004], rtol=0.06)
+        np.testing.assert_allclose(np.diag(fit["trans"]), persistence, atol=0.03)
+        for kind, least in (("filtered", live), ("smoothed", afterwards)):
+            found = np.argmax(fit[f"{kind}_probabilities"][:, order], axis=1)
+            assert np.mean(found == busy) > least
+
+    def test_a_single_jump_is_no_phase_of_its_own(self):
+        """A state that holds one bar has no volatility, and its likelihood has no limit."""
+        returns = np.random.RandomState(0).normal(0, 0.01, 200)
+        returns[100] = 0.4
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            fit = fit_gaussian_hmm_1d(returns, n_states=3)
+        assert fit["fitted_n_states"] == 1
+        assert np.isfinite(fit["log_likelihood"])
+
+    @pytest.mark.parametrize("growth", [0.0, 1e-4])
+    def test_prices_without_any_noise_have_one_phase(self, growth):
+        fit = fit_gaussian_hmm_1d(np.full(300, growth), n_states=2)
+        assert fit["fitted_n_states"] == 1
+        assert fit["mu"][0] == pytest.approx(growth)
+        assert fit["filtered_probabilities"].shape == (300, 1)
+
+    def test_the_unit_of_the_returns_does_not_matter(self):
+        returns = np.diff(np.log(_two_regime_prices(600, seed=20)))
+        fit, percent = fit_gaussian_hmm_1d(returns), fit_gaussian_hmm_1d(100 * returns)
+        np.testing.assert_allclose(percent["sigma"], 100 * fit["sigma"], rtol=1e-6)
+        np.testing.assert_allclose(percent["filtered_probabilities"], fit["filtered_probabilities"], atol=1e-6)
 
 
 # ---------------------------------------------------------------------------

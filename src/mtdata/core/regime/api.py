@@ -136,7 +136,7 @@ _REGIME_METHOD_PARAM_KEYS = {
     },
     "pelt": {"jump", "min_size", "model", "penalty"},
     "ms_ar": {"inference", "maxiter", "n_states", "order"},
-    "hmm": {"inference", "maxiter", "n_states", "seed", "tol"},
+    "hmm": {"inference", "maxiter", "n_states"},
     "gmm": {"inference", "n_states"},
     "clustering": {
         "affinity",
@@ -156,7 +156,7 @@ _REGIME_METHOD_PARAM_KEYS = {
 }
 _REGIME_ENSEMBLE_METHODS = {"clustering", "gmm", "hmm", "ms_ar", "wavelet"}
 _REGIME_INTEGER_PARAMS = (
-    "lookback", "min_regime_bars", "n_states", "order", "maxiter", "seed",
+    "lookback", "min_regime_bars", "n_states", "order", "maxiter",
     "p_order", "q_order", "window_bars", "window_size", "n_components",
     "energy_window", "level", "jump", "min_size", "cp_confirm_bars",
     "max_run_length", "min_cp_distance_bars", "threshold_calibration_bootstraps",
