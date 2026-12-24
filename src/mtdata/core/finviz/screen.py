@@ -613,6 +613,7 @@ def finviz_screen(
     "Top Gainers". ``order`` is a label or code of Finviz or a column of the answer, with a leading minus for the largest
     first.
     """
+    order = order or "-marketcap"
 
     def _run() -> Dict[str, Any]:
         filters_dict, filter_error = _resolve_finviz_screen_filters(filters)

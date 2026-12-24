@@ -50,6 +50,12 @@ def test_every_column_has_an_order(code_of):
     assert len(set(codes.values())) == len(columns)
 
 
+def test_an_empty_order_is_the_default_one(site):
+    site.pages["/screener.ashx"] = screener([])
+    assert screen(order="")["order"] == "-marketcap"
+    assert site.requests[-1].params["o"] == "-marketcap"
+
+
 @pytest.mark.parametrize("order", ["nonsense", "-", "price desc"])
 def test_an_unknown_order_is_answered_with_all_names(site, order):
     result = screen(order=order)
