@@ -11,8 +11,8 @@ from .formatting import format_number
 _INDENT = "  "
 _NEEDS_QUOTES = re.compile(r'^\s|\s$|[,:"|\x00-\x1f]')
 _NEEDS_QUOTES_WITHIN_A_CELL = re.compile(r'^\s|\s$|[;=|{}\[\]"]')
-# Texts that a reader would take for a number, a flag or a missing value.
-_LOOKS_LIKE_A_VALUE = re.compile(r"|true|false|null|[-+]?\d+(\.\d+)?([eE][-+]?\d+)?")
+# Texts that a reader would take for a number, a flag, or a missing or empty value.
+_LOOKS_LIKE_A_VALUE = re.compile(r"|true|false|null|\[\]|\{\}|[-+]?\d+(\.\d+)?([eE][-+]?\d+)?")
 _P_VALUE = re.compile(r"(^|[._])[pq]_value")
 
 
@@ -82,10 +82,10 @@ def _nested(value: Any, name: str, full: bool, *, inside: str = "") -> str:
         text = "; ".join(
             f"{key}={_nested(item, key, full, inside='{')}" for key, item in value.items() if not _is_blank(item)
         )
-        return f"{{{text}}}" if inside else text
+        return f"{{{text}}}" if inside or not text else text
     if isinstance(value, (list, tuple)):
         text = "|".join(_nested(item, name, full, inside="[") for item in value)
-        return f"[{text}]" if inside == "[" else text
+        return f"[{text}]" if inside == "[" or not value else text
     return _scalar(value, name, full, _NEEDS_QUOTES_WITHIN_A_CELL)
 
 
@@ -94,7 +94,7 @@ def _scalar(value: Any, name: Optional[str], full: bool, needs_quotes: re.Patter
         if needs_quotes.search(value) or _LOOKS_LIKE_A_VALUE.fullmatch(value):
             return json.dumps(value, ensure_ascii=False)
         return value
-    if value == 0 and name and not full and _P_VALUE.search(name):
+    if value == 0 and value is not False and name and not full and _P_VALUE.search(name):
         return "<1e-6"  # Tests round p-values, but none is really zero.
     return format_number(value, full=full)
 

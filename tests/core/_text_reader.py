@@ -36,7 +36,9 @@ def _read(lines: list[str], place: str):
             starts = [number for number, line in enumerate(inner) if line.startswith("- ")]
             assert len(starts) == int(field["count"]), here
             for number, (start, end) in enumerate(zip(starts, [*starts[1:], len(inner)], strict=True)):
-                yield from _read([line[2:] for line in inner[start:end]], f"{here}[{number}]")
+                item = [line[2:] for line in inner[start:end]]
+                is_record = _FIELD.fullmatch(item[0])
+                yield from _read(item, f"{here}[{number}]") if is_record else [(f"{here}[{number}]", item[0])]
         else:
             items = _cells(field["value"] or "")
             assert len(items) == int(field["count"]), here
@@ -71,20 +73,22 @@ def fields_of_json(value: Any, place: str = "", *, in_table: bool = False):
 def _is_blank(value: Any) -> bool:
     if isinstance(value, (dict, list)):
         return all(map(_is_blank, value.values() if isinstance(value, dict) else value))
-    return value in (None, "")
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 def shows(text: str, value: Any, *, within: bool = False) -> bool:
     """Whether a text, or some part ``within`` it, says what the JSON value says, with numbers to seven digits."""
     if isinstance(value, (dict, list)):
-        text = _plain(text)
+        text = text if within else _plain(text)
         names = value if isinstance(value, dict) else ()
         items = value.values() if isinstance(value, dict) else value
         return all(name in text for name in names if not _is_blank(value[name])) and all(
             _is_blank(item) or shows(text, item, within=True) for item in items
         )
     if isinstance(value, str):
-        return value == _plain(text) if not within else value in text or json.dumps(value, ensure_ascii=False) in text
+        if within:
+            return value in text or json.dumps(value, ensure_ascii=False) in text
+        return value == _plain(text)
     words = re.split(r"[;|={}\[\]\s]+", text) if within else [text]
     if isinstance(value, bool):
         return str(value).lower() in words

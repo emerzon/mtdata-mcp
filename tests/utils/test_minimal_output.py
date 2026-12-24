@@ -5,10 +5,18 @@ from __future__ import annotations
 import csv
 import io
 import json
+import random
 
 import pytest
 
 from mtdata.utils.minimal_output import format_result_minimal as text_of
+from tests.core._text_reader import fields_of_json, fields_of_text, shows
+
+AWKWARD = [
+    "0700", "null", "", " ", "a, b", "x: y", "k=v; z=1", "a|b", "{x}", "[]", "- item", 'say "no"', "C:\\dir", "tab\t",
+    "one\ntwo", "\u00e4\u20ac", None, True, False, 0, -7, 1.06998, 0.0, 2.5e-9, -91_100.25, 6.02e23,
+]
+NAMES = ["bid", "p_value", "a b", "x:y", "0", "items", "note", "data"]
 
 
 def test_fields_become_lines_and_records_become_a_table():
@@ -101,6 +109,15 @@ def test_nested_values_in_a_table_show_where_they_end():
     ]
 
 
+def test_empty_values_in_a_table_can_be_told_from_missing_ones():
+    rows = [
+        {"tags": [], "params": {}, "note": None},
+        {"tags": ["a"], "params": {"n": 1, "also": []}, "note": "[]"},
+    ]
+
+    assert text_of({"rows": rows}).splitlines()[1:] == ["  [],{},null", '  a,n=1; also=[],"[]"']
+
+
 @pytest.mark.parametrize("value", ["0700", "null", "a; b=c", "x|y", "{open", "[1]", 'say "no"', " padded "])
 def test_texts_within_a_cell_can_be_told_from_values_and_from_the_next_field(value):
     row = text_of({"rows": [{"leg": {"id": value, "lots": 1}, "side": "long"}]}).splitlines()[1]
@@ -114,6 +131,25 @@ def test_columns_do_not_depend_on_the_order_of_the_rows():
 
     assert text_of({"rows": [first, second]}).splitlines()[0] == "rows[2]{side,bid,reason}:"
     assert text_of({"rows": [second, first]}).splitlines()[0] == "rows[2]{side,bid,reason}:"
+
+
+def _anything(draw: random.Random, depth: int):
+    kind = draw.random()
+    if depth == 0 or kind < 0.5:
+        return draw.choice(AWKWARD)
+    if kind < 0.75:
+        return {name: _anything(draw, depth - 1) for name in draw.sample(NAMES, draw.randint(0, 4))}
+    return [_anything(draw, depth - 1) for _ in range(draw.randint(0, 3))]
+
+
+def test_every_answer_can_be_read_back():
+    draw = random.Random(1)
+    for _ in range(1_000):
+        answer = {"success": True, "answer": _anything(draw, 4)}
+
+        shown = fields_of_text(text_of(answer))
+
+        assert [place for place, value in fields_of_json(answer) if not shows(shown[place], value)] == [], answer
 
 
 def test_mixed_lists_are_written_item_by_item():

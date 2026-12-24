@@ -505,7 +505,7 @@ same fields under the same names. Only this is different:
 - A `p_value` of `0.0` displays as `<1e-6`, because tests round it.
 - **Fields without content** (nulls, blank strings, empty objects) are left out.
   Empty lists such as `items`, `data`, `rows`, and `tasks` stay visible
-  (`items[0]:`), and a missing cell of a table is `null`.
+  (`items[0]:`). In a table, a missing value is `null` and an empty list `[]`.
 - **Strings** are quoted as in JSON if they contain a comma, colon, pipe, quote,
   or line break, or if they look like a number, `true`, `false`, or `null`.
 - **Nested values in a table** are written as `low=1.07; high=1.08`, lists as
