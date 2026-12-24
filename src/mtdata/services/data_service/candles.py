@@ -981,7 +981,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
         return meta
 
     # The terminal answers from its own files first and then downloads what is missing, so look again for a moment.
-    deadline = time.monotonic() + (HISTORY_SYNC_TIMEOUT if retry else 0.0)
+    deadline: Optional[float] = None
     freshness: Dict[str, Any] = {}
     newer_quote = None
     while True:
@@ -1006,6 +1006,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
                 diagnostics.update(freshness=freshness, newer_quote_epoch=newer_quote)
             if newer_quote is None and "stale_reason" not in freshness:
                 return rates, None
+        if deadline is None:
+            deadline = time.monotonic() + (HISTORY_SYNC_TIMEOUT if retry else 0.0)
         if time.monotonic() >= deadline:
             break
         time.sleep(HISTORY_SYNC_POLL)
