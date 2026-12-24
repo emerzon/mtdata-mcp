@@ -283,48 +283,25 @@ def parse_finviz_earnings_date(
 
 
 def resolve_date_range(
-    *, date_from: Optional[str], date_to: Optional[str], default_days: int = 7
+    *, date_from: Optional[str], date_to: Optional[str], default_days: int = 7, without_dates: Optional[int] = None
 ) -> tuple[str, str]:
-    """Resolve an ISO date range for Finviz API calls.
+    """Fill in the missing end of a date range.
 
-    Defaults: ``date_from`` to the current America/New_York date when omitted and
-    ``date_to`` to ``date_from + default_days`` when omitted. Enforces
-    ``date_to >= date_from``. Error messages use the public ``start``/``end``
-    names rather than provider field aliases.
+    A range starts today in New York. With only a past end it covers the ``default_days`` before that end. It ends
+    ``default_days`` after its start, or ``without_dates`` if neither end is given. The messages use the names of the
+    tool's parameters, start and end.
     """
-    if date_from:
-        df = parse_iso_date_input(date_from, field_name="start")
-        from_str = df.isoformat()
-    else:
-        df = _finviz_market_date()
-        from_str = df.isoformat()
-
-    if date_to:
-        dt = parse_iso_date_input(date_to, field_name="end")
-        to_str = dt.isoformat()
-    else:
-        dt = df + datetime.timedelta(days=int(default_days))
-        to_str = dt.isoformat()
-
-    if dt < df:
+    today = _finviz_market_date()
+    start = parse_iso_date_input(date_from, field_name="start") if date_from else None
+    end = parse_iso_date_input(date_to, field_name="end") if date_to else None
+    if start is None:
+        start = today if end is None or end >= today else end - datetime.timedelta(days=default_days)
+    if end is None:
+        days = default_days if date_from or without_dates is None else without_dates
+        end = start + datetime.timedelta(days=days)
+    if end < start:
         raise ValueError("end must be on or after start")
-
-    return from_str, to_str
-
-
-def align_to_next_monday_if_weekend(date_from: str) -> str:
-    """Align date to next Monday if it falls on weekend.
-
-    Finviz economic calendar API appears to anchor by week; weekend anchors
-    often return the prior week.
-    """
-    d = parse_iso_date_input(date_from, field_name="date_from")
-    # If Saturday (5) or Sunday (6), move to next Monday
-    if d.weekday() == 5:  # Saturday
-        d = d + datetime.timedelta(days=2)
-    elif d.weekday() == 6:  # Sunday
-        d = d + datetime.timedelta(days=1)
-    return d.isoformat()
+    return start.isoformat(), end.isoformat()
 
 
 __all__ = [
@@ -339,5 +316,4 @@ __all__ = [
     "finviz_earnings_period_window",
     "parse_finviz_earnings_date",
     "resolve_date_range",
-    "align_to_next_monday_if_weekend",
 ]

@@ -2,7 +2,9 @@
 
 import re
 from datetime import (
+    date,
     datetime,
+    timedelta,
     timezone,
 )
 from typing import (
@@ -27,6 +29,7 @@ from mtdata.core.finviz.common import (
     _finviz_units_of_rows,
     _format_finviz_large_number,
     _normalize_finviz_output_key,
+    _normalize_finviz_output_row,
     _normalize_finviz_output_rows,
     _parse_finviz_numeric_value,
     _read_finviz_screen_row,
@@ -42,6 +45,7 @@ from mtdata.services.finviz import (
 )
 from mtdata.services.finviz.dates import (
     parse_finviz_date_only_token,
+    resolve_date_range,
 )
 from mtdata.services.finviz.utils import (
     RELEASE_REGIONS,
@@ -63,6 +67,8 @@ from mtdata.utils.utils import (
     _parse_start_datetime,
 )
 
+# Each calendar week of the economic feed costs a request.
+_LONGEST_RELEASE_RANGE = timedelta(days=366)
 _FINVIZ_EARNINGS_PERIODS = {
     "this-week": "This Week",
     "next-week": "Next Week",
@@ -250,8 +256,7 @@ def _stamp_calendar_requested_bounds(
     if not isinstance(payload, dict) or payload.get("success") is False:
         return payload
     out = dict(payload)
-    date_only_bounds = False
-    if start_bound is not None:
+    if start_bound is not None and "supported_start" not in out:
         instant = start_bound.get("instant_utc")
         if instant is not None:
             out["start"] = format_datetime_utc(instant)
@@ -259,7 +264,6 @@ def _stamp_calendar_requested_bounds(
         else:
             out["start"] = start_bound["date_ny"]
             out["start_precision"] = "date"
-            date_only_bounds = True
     if end_bound is not None:
         instant = end_bound.get("instant_utc")
         if instant is not None:
@@ -268,9 +272,6 @@ def _stamp_calendar_requested_bounds(
         else:
             out["end"] = end_bound["date_ny"]
             out["end_precision"] = "date"
-            date_only_bounds = True
-    if date_only_bounds:
-        out["timezone"] = _FINVIZ_CALENDAR_LOCAL_TIMEZONE
     return out
 
 
@@ -819,59 +820,6 @@ def _upcoming_releases(items: List[Any]) -> tuple[List[Any], int]:
     return kept, released
 
 
-def _apply_finviz_calendar_empty_hint(
-    out: Dict[str, Any],
-    *,
-    calendar_type: str,
-    upcoming_only: bool,
-    filtered_released_count: int,
-) -> None:
-    cal_type = str(calendar_type or "economic").strip().lower()
-    if cal_type == "earnings":
-        out["message"] = "No detailed earnings calendar rows matched the date range."
-        out["hint"] = (
-            "Use calendar --kind earnings --view period for the compact "
-            "earnings window with price/volume context."
-        )
-        return
-    if cal_type == "dividends":
-        if out.get("range_complete") is False:
-            out["message"] = (
-                "No dividend rows matched the supported current-forward portion; "
-                "the earlier requested portion was not represented by the provider."
-            )
-        else:
-            out["message"] = "No dividend calendar rows matched the date range."
-        return
-    out["message"] = "No economic calendar events matched the filters."
-    if upcoming_only and "US" in out.get("country_filter", "US"):
-        out["hint"] = (
-            "upcoming_only filtered "
-            f"{filtered_released_count} released event(s); "
-            "pass --upcoming false to include prints that already have an actual."
-        )
-        out["filtered_released_count"] = int(filtered_released_count)
-        return
-    if "US" in out.get("country_filter", "US"):
-        out["hint"] = "Relax impact, country, currency, start, or end filters."
-
-
-def _calendar_item_instant_utc(item: Any) -> Optional[datetime]:
-    if not isinstance(item, dict):
-        return None
-    precision = item.get("event_time_precision")
-    if precision in {"date_only", "session_bucket"}:
-        return None
-    for field in ("scheduled_at", "date", "earnings_date", "ex_dividend_date"):
-        value = item.get(field)
-        if precision != "exact" and parse_finviz_date_only_token(value) is not None:
-            continue
-        parsed = _parse_finviz_calendar_time(value)
-        if parsed is not None:
-            return parsed.astimezone(timezone.utc)
-    return None
-
-
 def _finviz_calendar_row_items(
     items: List[Any],
     *,
@@ -974,201 +922,168 @@ def _apply_finviz_calendar_units(
         }
 
 
-def _filter_finviz_calendar_items_by_instant(
-    items: List[Any],
+def _normalize_release(event: Dict[str, Any]) -> Dict[str, Any]:
+    """Name the fields of a release, and add its country, time, impact and numbers."""
+    row = _normalize_finviz_output_row(event)
+    for add in (
+        _add_release_country,
+        _normalize_finviz_economic_calendar_time,
+        _add_finviz_calendar_impact_label,
+        _normalize_finviz_reference_date,
+        _attach_economic_release_values,
+    ):
+        row = add(row)
+    return row
+
+
+def _lies_between(row: Dict[str, Any], start: Optional[datetime], end: Optional[datetime]) -> bool:
+    """Whether a release lies between two moments. One without a clock time counts with its whole New York day."""
+    if start is None and end is None:
+        return True
+    first = _parse_finviz_calendar_time(row.get("scheduled_at"))
+    if first is None:
+        return False
+    last = first
+    if row.get("event_time_precision") == "date_only":
+        last = first + timedelta(days=1) - timedelta(microseconds=1)
+    return (start is None or last >= start) and (end is None or first <= end)
+
+
+def _select_releases(
+    events: List[Dict[str, Any]],
     *,
-    start_instant: Optional[datetime],
-    end_instant: Optional[datetime],
-) -> List[Any]:
-    if start_instant is None and end_instant is None:
-        return items
-    kept: List[Any] = []
-    for item in items:
-        instant = _calendar_item_instant_utc(item)
-        if instant is None:
-            continue
-        if start_instant is not None and instant < start_instant:
-            continue
-        if end_instant is not None and instant > end_instant:
-            continue
-        kept.append(item)
-    return kept
+    regions: Optional[set[str]],
+    upcoming_only: bool,
+    start: Optional[datetime],
+    end: Optional[datetime],
+) -> tuple[List[Dict[str, Any]], int]:
+    """Keep the releases that were asked for. Also counts the ones that were left out because they are out already."""
+    rows = [
+        row
+        for row in map(_normalize_release, events)
+        if (regions is None or row["country_code"] in regions) and _lies_between(row, start, end)
+    ]
+    return _upcoming_releases(rows) if upcoming_only else (rows, 0)
 
 
-def _scope_calendar_page_filter(out: Dict[str, Any], *, provider_count: int, provider_total: Any) -> None:
-    """An intraday filter on an earnings/dividend page cannot infer a filtered total."""
-    page = out["pagination"]
-    if page["offset"] == 0 and provider_total == provider_count:
-        page.update(total=out["count"], has_more=False, more_available=0)
-        return
-    page.update(
-        scope="provider_page", provider_total=provider_total, provider_returned=provider_count,
-        total=None, more_available=None,
-    )
-    if provider_total is not None:
-        page["has_more"] = page["offset"] + page["limit"] < int(provider_total)
-    page.pop("total_lower_bound", None)
-    if not out["count"]:
-        out["message"] = "No timestamped rows matched on this provider page."
-        out.pop("hint", None)
-
-
-def _normalize_finviz_calendar_payload(
+def _calendar_payload(
     result: Dict[str, Any],
+    rows: List[Dict[str, Any]],
     *,
-    detail: str = "compact",
-    calendar_type: str = "economic",
-    regions: Optional[set[str]] = None,
-    upcoming_only: bool = False,
-    source_is_unpaged: bool = False,
-    limit: int = 20,
-    page: int = 1,
-    start_instant: Optional[datetime] = None,
-    end_instant: Optional[datetime] = None,
+    kind: str,
+    detail: str,
+    limit: int,
+    page: int,
+    total: Optional[int],
+    total_lower_bound: Optional[int] = None,
 ) -> Dict[str, Any]:
-    if not isinstance(result, dict) or result.get("error"):
+    """Shape the answer: keep the fields that matter in the chosen detail, and add units and pagination."""
+    shape = normalize_output_detail(detail, default="compact")
+    out = {_normalize_finviz_output_key(key): value for key, value in result.items() if key != "complete"}
+    out |= {
+        "items": _finviz_calendar_row_items(rows, calendar_type=kind, shape_detail=shape),
+        "count": len(rows),
+        "row_key": "items",
+        "timezone": _FINVIZ_CALENDAR_LOCAL_TIMEZONE if kind == "dividends" else "UTC",
+    }
+    _apply_finviz_calendar_units(out, calendar_type=kind, shape_detail=shape)
+    _apply_finviz_pagination_contract(
+        out,
+        returned=len(rows),
+        limit=limit,
+        page=page,
+        total=total,
+        total_lower_bound=total_lower_bound,
+        has_more=total is None,
+    )
+    out["detail"] = shape
+    return out
+
+
+def _economic_calendar(
+    *,
+    impact: Optional[str],
+    regions: Optional[set[str]],
+    upcoming_only: bool,
+    first_day: str,
+    last_day: str,
+    start: Optional[datetime],
+    end: Optional[datetime],
+    limit: int,
+    page: int,
+    detail: str,
+) -> Dict[str, Any]:
+    wanted: Dict[str, Any] = {"regions": regions, "upcoming_only": upcoming_only, "start": start, "end": end}
+    matched = 0
+
+    def page_is_full(new_events: List[Dict[str, Any]]) -> bool:
+        nonlocal matched
+        matched += len(_select_releases(new_events, **wanted)[0])
+        return matched > page * limit
+
+    result = get_economic_calendar(impact=impact, date_from=first_day, date_to=last_day, page_is_full=page_is_full)
+    if not result.get("success"):
         return result
-    shape_detail = normalize_output_detail(detail, default="compact")
-    out: Dict[str, Any] = {}
-    for key, value in result.items():
-        normalized_key = _normalize_finviz_output_key(key)
-        out[normalized_key] = value
-    filtered_total: Optional[int] = None
-    source_complete = True
-    if isinstance(out.get("items"), list):
-        source_item_count = len(out["items"])
-        try:
-            source_total = int(result.get("total"))
-        except (TypeError, ValueError):
-            source_total = source_item_count
-        source_complete = source_total <= source_item_count
-        calendar_mode = str(calendar_type or "economic").strip().lower()
-        normalized_items = _normalize_finviz_output_rows(out["items"])
-        if calendar_mode == "economic":
-            normalized_items = [
-                _add_release_country(item)
-                for item in normalized_items
-            ]
-        if calendar_mode == "dividends":
-            normalized_items = [
-                _normalize_finviz_dividend_item(item)
-                for item in normalized_items
-            ]
-        if calendar_mode == "economic":
-            normalized_items = [
-                _normalize_finviz_economic_calendar_time(item)
-                if isinstance(item, dict)
-                else item
-                for item in normalized_items
-            ]
-            normalized_items = [
-                _add_finviz_calendar_impact_label(item)
-                if isinstance(item, dict)
-                else item
-                for item in normalized_items
-            ]
-            normalized_items = [
-                _normalize_finviz_reference_date(item)
-                if isinstance(item, dict)
-                else item
-                for item in normalized_items
-            ]
-            normalized_items = [
-                _attach_economic_release_values(item)
-                if isinstance(item, dict)
-                else item
-                for item in normalized_items
-            ]
-        elif calendar_mode == "earnings":
-            normalized_items = _normalize_finviz_earnings_items(
-                normalized_items,
+    rows, released = _select_releases(result["items"], **wanted)
+    out = _calendar_payload(
+        result,
+        rows[(page - 1) * limit : page * limit],
+        kind="economic",
+        detail=detail,
+        limit=limit,
+        page=page,
+        total=len(rows) if result.get("complete", True) else None,
+        total_lower_bound=len(rows),
+    )
+    if impact:
+        out["impact"] = impact
+    if regions is not None:
+        out["country_filter"] = ",".join(sorted(regions))
+        if not rows and "US" not in regions:
+            _append_finviz_warning(
                 out,
-            )
-        normalized_items = _filter_finviz_calendar_items_by_instant(
-            normalized_items,
-            start_instant=start_instant,
-            end_instant=end_instant,
-        )
-        if regions is not None:
-            out["country_filter"] = ",".join(sorted(regions))
-            normalized_items = [item for item in normalized_items if item["country_code"] in regions]
-            if not normalized_items and "US" not in regions:
-                _append_finviz_warning(
-                    out,
-                    "Finviz's economic calendar covers US releases only. That it lists none for "
-                    f"{out['country_filter']} does not mean that none are due there.",
-                )
-        if calendar_mode == "economic":
-            normalized_items.sort(key=lambda item: str(item.get("scheduled_at") or item.get("date")))
-        filtered_released_count = 0
-        if upcoming_only and calendar_mode == "economic":
-            normalized_items, filtered_released_count = _upcoming_releases(normalized_items)
-        filtered_total = len(normalized_items)
-        if source_is_unpaged:
-            page_value = max(1, int(page or 1))
-            limit_value = max(1, int(limit))
-            offset_value = (page_value - 1) * limit_value
-            normalized_items = normalized_items[
-                offset_value : offset_value + limit_value
-            ]
-        out["items"] = _finviz_calendar_row_items(
-            normalized_items,
-            calendar_type=calendar_type,
-            shape_detail=shape_detail,
-        )
-        out["count"] = len(out["items"])
-        out["row_key"] = "items"
-        if out["count"] == 0 and filtered_total and source_is_unpaged:
-            out["message"] = f"Page {page} is beyond the {filtered_total} matching calendar rows."
-        elif out["count"] == 0:
-            _apply_finviz_calendar_empty_hint(
-                out,
-                calendar_type=calendar_type,
-                upcoming_only=upcoming_only,
-                filtered_released_count=filtered_released_count,
+                "Finviz's economic calendar covers US releases only. That it lists none for "
+                f"{out['country_filter']} does not mean that none are due there.",
             )
     if upcoming_only:
         out["upcoming_only"] = True
         out["sort"] = "scheduled_time_ascending"
-    if str(calendar_type or "economic").strip().lower() in {"economic", "earnings"}:
-        out["timezone"] = "UTC"
+    if rows and not out["count"]:
+        out["message"] = f"Page {page} is beyond the {len(rows)} matching releases."
+    elif not rows:
+        out["message"] = "No release matches the filters."
+        if released:
+            out["hint"] = f"{released} matching release(s) are out already. Pass --upcoming false to see them."
+            out["filtered_released_count"] = released
+        elif regions is None or "US" in regions:
+            out["hint"] = "Widen impact, start or end."
+    return out
+
+
+def _company_calendar(kind: str, *, first_day: str, last_day: str, limit: int, page: int, detail: str) -> Dict[str, Any]:
+    fetch = get_earnings_calendar_api if kind == "earnings" else get_dividends_calendar_api
+    result = fetch(limit=limit, page=page, date_from=first_day, date_to=last_day)
+    if not result.get("success"):
+        return result
+    rows = _normalize_finviz_output_rows(result["items"])
+    if kind == "earnings":
+        rows = _normalize_finviz_earnings_items(rows, result)
     else:
-        out.setdefault("timezone", _FINVIZ_CALENDAR_LOCAL_TIMEZONE)
-    _apply_finviz_calendar_units(
-        out,
-        calendar_type=calendar_type,
-        shape_detail=shape_detail,
+        rows = [_normalize_finviz_dividend_item(row) for row in rows]
+    out = _calendar_payload(
+        result, rows, kind=kind, detail=detail, limit=result["limit"], page=result["page"], total=result["total"]
     )
-    page_value = int(page if source_is_unpaged else result.get("page") or page or 1)
-    if source_is_unpaged:
-        offset_value = (max(1, page_value) - 1) * max(1, int(limit))
-        has_more = bool(
-            (filtered_total is not None and offset_value + len(out.get("items") or []) < filtered_total)
-            or not source_complete
+    if result["limit"] != limit:
+        out["requested_limit"] = limit
+        _append_finviz_warning(
+            out, f"limit was capped from {limit} to {result['limit']} by the Finviz provider adapter."
         )
-        pagination_total = filtered_total if source_complete else None
-        pagination_lower_bound = filtered_total
-    else:
-        pages = result.get("pages")
-        has_more = bool(
-            result.get("has_more")
-            or (pages not in (None, "") and page_value < int(pages))
-        )
-        pagination_total = result.get("total")
-        pagination_lower_bound = result.get("total_lower_bound")
-    _apply_finviz_pagination_contract(
-        out,
-        returned=len(out.get("items") or []),
-        limit=limit,
-        page=page_value,
-        total=pagination_total,
-        total_lower_bound=pagination_lower_bound,
-        has_more=has_more,
-    )
-    if not source_is_unpaged and filtered_total is not None and (start_instant or end_instant):
-        _scope_calendar_page_filter(out, provider_count=source_item_count, provider_total=pagination_total)
-    out.pop("omitted_item_count", None)
-    out["detail"] = shape_detail
+    if not result["total"]:
+        out["message"] = f"Finviz lists no {kind} for these days."
+        if kind == "earnings":
+            out["hint"] = "calendar --kind earnings --view period lists the companies of a week, with price and volume."
+    elif not rows and not result.get("partial"):
+        out["message"] = f"Page {page} is beyond the {result['total']} rows of this range."
     return out
 
 
@@ -1184,7 +1099,7 @@ def run_finviz_calendar(
     page: int = 1,
     detail: str = "compact",
 ) -> Dict[str, Any]:
-    """Fetch a Finviz calendar payload without MCP/CLI wrapping."""
+    """Fetch a calendar of releases, earnings or dividends for a range of days."""
 
     try:
         start_bound = _parse_calendar_bound(start, inclusive_end=False)
@@ -1199,17 +1114,14 @@ def run_finviz_calendar(
                 "expression such as start='2 days ago', end='today'."
             ),
         )
-    start_value = None if start_bound is None else str(start_bound["date_ny"])
-    end_value = None if end_bound is None else str(end_bound["date_ny"])
-    start_instant = None if start_bound is None else start_bound.get("instant_utc")
-    end_instant = None if end_bound is None else end_bound.get("instant_utc")
-
-    cal = (calendar or "economic").strip().lower()
-    upcoming_only = (
-        bool(upcoming)
-        if upcoming is not None
-        else cal == "economic" and start_value is None and end_value is None
-    )
+    time_ignored = False
+    if calendar != "economic":
+        for bound in (start_bound, end_bound):
+            if bound is not None and bound["instant_utc"] is not None:
+                bound["instant_utc"] = None
+                time_ignored = True
+    start_instant = None if start_bound is None else start_bound["instant_utc"]
+    end_instant = None if end_bound is None else end_bound["instant_utc"]
 
     regions, filter_error = _resolve_release_regions(country, currency)
     if filter_error:
@@ -1219,197 +1131,60 @@ def run_finviz_calendar(
             operation="calendar",
             remediation="Use a supported country or currency code, such as US or USD.",
         )
-    if (
-        start_instant is not None
-        and end_instant is not None
-        and end_instant < start_instant
+    first_day = None if start_bound is None else str(start_bound["date_ny"])
+    last_day = None if end_bound is None else str(end_bound["date_ny"])
+    if (start_instant and end_instant and end_instant < start_instant) or (
+        first_day and last_day and last_day < first_day
     ):
         return build_error_payload(
             "end must be on or after start",
             code="invalid_date_range",
             operation="calendar",
             details={
-                "start": format_datetime_utc(start_instant),
-                "end": format_datetime_utc(end_instant),
+                "start": format_datetime_utc(start_instant) if start_instant else first_day,
+                "end": format_datetime_utc(end_instant) if end_instant else last_day,
             },
-            remediation="Set end to a timestamp on or after start.",
+            remediation="Set end to a date or timestamp on or after start.",
         )
-    if start_value and end_value and end_value < start_value:
+    first_day, last_day = resolve_date_range(
+        date_from=first_day, date_to=last_day, without_dates=None if calendar == "economic" else 30
+    )
+    if calendar == "economic" and date.fromisoformat(last_day) - date.fromisoformat(first_day) > _LONGEST_RELEASE_RANGE:
         return build_error_payload(
-            "end must be on or after start",
+            f"The economic calendar covers at most one year per request, but {first_day} to {last_day} is longer.",
             code="invalid_date_range",
             operation="calendar",
-            details={"start": start_value, "end": end_value},
-            remediation="Set end to a date on or after start.",
-        )
-    if cal != "economic" and regions is not None:
-        return build_error_payload(
-            "country/currency filters are only supported for economic calendar.",
-            code="incompatible_parameters",
-            operation="calendar",
-            details={"invalid": ["country", "currency"], "kind": cal},
-            valid_values={"kind": ["economic"]},
-            remediation="Drop country/currency, or set kind=economic.",
-        )
-    if cal != "economic" and upcoming is not None:
-        return build_error_payload(
-            "upcoming is only supported for economic calendar.",
-            code="incompatible_parameters",
-            operation="calendar",
-            details={"invalid": ["upcoming"], "kind": cal},
-            valid_values={"kind": ["economic"]},
-            remediation="Drop upcoming, or set kind=economic.",
-        )
-    if cal != "economic" and impact is not None:
-        return build_error_payload(
-            "impact is only supported for economic calendar.",
-            code="incompatible_parameters",
-            operation="calendar",
-            details={"invalid": ["impact"], "kind": cal},
-            valid_values={"kind": ["economic"]},
-            remediation="Drop impact, or set kind=economic.",
+            details={"start": first_day, "end": last_day, "most_days": _LONGEST_RELEASE_RANGE.days},
+            remediation="Move start and end closer together.",
         )
 
-    if cal == "economic":
-        payload = _normalize_finviz_calendar_payload(
-            get_economic_calendar(
-                impact=impact,
-                limit=None,
-                page=1,
-                date_from=start_value,
-                date_to=end_value,
-            ),
-            detail=detail,
-            calendar_type=cal,
+    if calendar == "economic":
+        payload = _economic_calendar(
+            impact=impact,
             regions=regions,
-            upcoming_only=upcoming_only,
-            source_is_unpaged=True,
+            upcoming_only=(start_bound is None and end_bound is None) if upcoming is None else upcoming,
+            first_day=first_day,
+            last_day=last_day,
+            start=start_instant,
+            end=end_instant,
             limit=limit,
             page=page,
-            start_instant=start_instant,
-            end_instant=end_instant,
-        )
-    elif cal == "earnings":
-        payload = _normalize_finviz_calendar_payload(
-            get_earnings_calendar_api(
-                limit=limit,
-                page=page,
-                date_from=start_value,
-                date_to=end_value,
-            ),
             detail=detail,
-            calendar_type=cal,
-            limit=limit,
-            page=page,
-            start_instant=start_instant,
-            end_instant=end_instant,
-        )
-    elif cal == "dividends":
-        payload = _normalize_finviz_calendar_payload(
-            get_dividends_calendar_api(
-                limit=limit,
-                page=page,
-                date_from=start_value,
-                date_to=end_value,
-            ),
-            detail=detail,
-            calendar_type=cal,
-            limit=limit,
-            page=page,
-            start_instant=start_instant,
-            end_instant=end_instant,
         )
     else:
-        return {
-            "error": (
-                f"Unsupported calendar '{calendar}'. Expected economic, "
-                "earnings, or dividends."
-            )
-        }
+        payload = _company_calendar(
+            calendar, first_day=first_day, last_day=last_day, limit=limit, page=page, detail=detail
+        )
+    if time_ignored and payload.get("success"):
+        _append_finviz_warning(
+            payload,
+            f"The time of day in start and end was ignored: Finviz gives only the day of {calendar}. "
+            "The range covers whole days in New York.",
+        )
     return _stamp_calendar_requested_bounds(
         payload,
         start_bound=start_bound,
         end_bound=end_bound,
-    )
-
-
-def finviz_calendar(
-    calendar: Literal["economic", "earnings", "dividends"] = "economic",  # type: ignore
-    impact: Optional[str] = None,
-    country: Optional[str] = None,
-    currency: Optional[str] = None,
-    start: Optional[str] = None,
-    end: Optional[str] = None,
-    upcoming: Optional[bool] = None,
-    limit: Annotated[int, Field(ge=1)] = 20,
-    page: Annotated[int, Field(ge=1)] = 1,
-    detail: DetailLiteral = "compact",  # type: ignore
-) -> Dict[str, Any]:
-    """
-    Get detailed Finviz calendar data (economic, earnings, or dividends).
-
-    Internal adapter. Public callers use ``calendar``. Use
-    ``calendar(kind='earnings', view='period')`` for the compact period view.
-
-    Parameters
-    ----------
-    calendar : str
-        Calendar type: "economic", "earnings", or "dividends".
-    impact : str, optional
-        Economic only: filter by impact level. Accepts low, medium, high, or a
-        comma-separated list such as high,medium.
-    country : str, optional
-        Economic only: filter by country name or code (for example "US").
-    currency : str, optional
-        Economic only: filter by affected currency (for example "USD").
-    start : str, optional
-        Start date in ISO format: YYYY-MM-DD. Defaults to the current
-        America/New_York date, including when only end is supplied.
-    end : str, optional
-        Inclusive end date in ISO format: YYYY-MM-DD. May be supplied without
-        start; otherwise defaults from the resolved start date.
-    upcoming : bool, optional
-        Economic only: keep unreleased future events. Defaults to true for the
-        live default window and false when start or end is supplied.
-    limit : int
-        Max upcoming or date-range events per page, sorted by scheduled time.
-    page : int
-        Page number for pagination (default 1)
-    detail : str
-        Use "compact" for trader-facing fields or "full" for raw upstream fields.
-
-    Returns
-    -------
-    dict
-        Calendar entries (schema depends on calendar type).
-    """
-    fields = {
-        "calendar": calendar,
-        "impact": impact,
-        "country": country,
-        "currency": currency,
-        "start": start,
-        "end": end,
-        "upcoming": upcoming,
-        "limit": limit,
-        "page": page,
-        "detail": detail,
-    }
-    return _run_logged_tool(
-        "finviz_calendar",
-        fields,
-        lambda: run_finviz_calendar(
-            calendar=calendar,
-            impact=impact,
-            country=country,
-            currency=currency,
-            start=start,
-            end=end,
-            upcoming=upcoming,
-            limit=limit,
-            page=page,
-            detail=detail,
-        ),
     )
 
 

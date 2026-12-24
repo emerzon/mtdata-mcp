@@ -198,14 +198,15 @@ mtdata-cli calendar --kind earnings --view period --period this-week --include-e
 | `--period` | `this-week` | With `--view period`: `this-week`, `next-week`, `previous-week`, `this-month`. |
 | `--impact` | (all) | Economic only: `low`, `medium`, `high`, or comma-separated such as `high,medium`. |
 | `--country` / `--currency` | (none) | Economic only, for example `US` / `USD`. Finviz currently covers US releases; a non-US filter can return an empty table even when that region has events. |
-| `--start` / `--end` | live window | Inclusive `YYYY-MM-DD`, ISO timestamp, or relative date. Date-only values select the `America/New_York` day; timestamps keep their time-of-day and filter `scheduled_at`. |
+| `--start` / `--end` | next 7 days (economic) or 30 days | Inclusive `YYYY-MM-DD`, ISO timestamp, or relative date such as `yesterday`. Dates are days in New York. A timestamp selects economic releases by their time; for earnings and dividends only its day counts, because Finviz gives no more. Only a past `--end` covers the 7 days before it. |
 | `--upcoming` | live default | Economic only: keep unreleased events. Defaults on when no date range is passed, off for an explicit range. |
 | `--include-elapsed` | `false` | Period view: include reports that are out already. `previous-week` is always an archive. |
 | `--limit` / `--page` | `20` / `1` | Page size. |
 
-Default ranges report `start`, `end`, and `calendar_timezone`. Timestamp
-bounds keep ISO instants and `start_precision`/`end_precision`. Event
-timestamps use the separate root `timezone` field. Successful snapshots
+`start` and `end` name the days that were searched, in the zone
+`calendar_timezone`; timestamps come back unchanged, and
+`start_precision`/`end_precision` say which of the two you gave. The times of
+the events themselves are in the zone `timezone`. Successful snapshots
 include UTC `data_fetched_at` and `is_realtime=false`. Compact rows keep
 canonical scheduled time, event, country/currency, impact, and parsed
 actual/forecast/previous values; raw provider text and parse diagnostics
@@ -305,6 +306,16 @@ the same quarter a year before.
 - Comparison aliases such as `pe_under=15` map to Finviz “Under/Over” options.
 - Native shorthand uses Finviz URL tokens such as `cap_largeover,exch_nyse`.
   Invalid tokens are listed in the error details.
+
+### Long calendar ranges
+
+Finviz sends economic releases one calendar week at a time. mtdata stops as
+soon as your page is full, so a short page of a long range is quick. It then
+knows only that there are more releases: `pagination.total` is null, and
+`total_lower_bound` counts those found so far. One request covers at most a
+year. Earnings and dividends have an exact total, and at most 500 rows per page;
+if Finviz sends fewer rows than it announced, the answer says so with
+`partial=true` and a warning.
 
 ### Calendar rows
 

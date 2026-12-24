@@ -1053,7 +1053,7 @@ def test_finviz_economic_candidates_normalize_new_york_wall_time(monkeypatch) ->
         },
     )
 
-    item = svc.FinvizNewsSource()._fetch_economic_candidates(limit=1)[0]
+    item = svc.FinvizNewsSource()._fetch_economic_candidates()[0]
 
     assert item.published_at is None
     assert item.scheduled_at == datetime(2026, 8, 13, 12, 30, tzinfo=timezone.utc)

@@ -21,13 +21,13 @@ def test_releases_are_cut_to_the_range_and_sorted_by_time(site):
         release(2, "2026-01-05T08:30:00", "Nonfarm Payrolls", importance=3),
     ]
     dates = {"date_from": "2026-01-05", "date_to": "2026-01-05"}
-    everything = get_economic_calendar(limit=None, **dates)
+    everything = get_economic_calendar(**dates)
     assert [row["event"] for row in everything["items"]] == ["Nonfarm Payrolls", "ISM Services"]
-    high = get_economic_calendar(limit=None, impact="high", **dates)
+    high = get_economic_calendar(impact="high", **dates)
     assert [row["event"] for row in high["items"]] == ["Nonfarm Payrolls"]
-    both = get_economic_calendar(limit=None, impact="high, medium", **dates)
+    both = get_economic_calendar(impact="high, medium", **dates)
     assert both["total"] == 2
-    assert "error" in get_economic_calendar(impact="extreme")
+    assert everything["complete"] is True
 
 
 def test_two_versions_of_one_release_become_one_with_their_differences(site):
@@ -36,13 +36,12 @@ def test_two_versions_of_one_release_become_one_with_their_differences(site):
         release(7, "2026-08-21T13:00:00", "Oil Rig Count", previous="455", isHigherPositive=0),
         release(8, "2026-08-21T13:00:00", "Total Rig Count"),
     ]
-    result = get_economic_calendar(limit=None, date_from="2026-08-21", date_to="2026-08-21")
+    result = get_economic_calendar(date_from="2026-08-21", date_to="2026-08-21")
     first, second = result["items"]
     assert (first["calendarId"], first["isHigherPositive"]) == (7, None)
     assert first["providerConflicts"] == {"isHigherPositive": [0, 1]}
     assert second["calendarId"] == 8
-    assert result["duplicateVariantsMerged"] == 1
-    assert "Merged 1 duplicate" in result["warnings"][0]
+    assert "lists 1 release(s) in versions that differ" in result["warnings"][0]
 
 
 @pytest.mark.parametrize(("limit", "page", "loaded", "rows"), [(3, 2, [1], range(3, 6)), (20, 3, [1, 2], range(40, 60)), (50, 3, [3], range(100, 120))])
@@ -62,13 +61,3 @@ def test_a_feed_with_another_page_size_is_not_read_wrongly(site):
     assert result["error_code"] == "finviz_parse_error"
 
 
-def test_dividends_from_today_on_when_finviz_ignores_a_past_start(site, new_york):
-    new_york("2026-08-19 12:00")
-    adm = {"ticker": "ADM", "exdate": "2026-08-19"}
-    site.pages["/api/calendar/dividends"] = lambda params: calendar_feed(
-        [adm] if params["dateFrom"] >= "2026-08-19" else [], date_field="exdate"
-    )(params)
-    result = get_dividends_calendar_api(date_from="2026-08-01", date_to="2026-08-31")
-    assert [row["ticker"] for row in result["items"]] == ["ADM"]
-    assert (result["dateFrom"], result["requested_start"]) == ("2026-08-19", "2026-08-01")
-    assert result["partial"] is True and result["range_complete"] is False

@@ -62,24 +62,6 @@ class TestResolveDateRange:
             finviz_dates.resolve_date_range(date_from="2024-06-15", date_to="2024-06-01", default_days=7)
 
 
-class TestAlignToMondayIfWeekend:
-    def test_saturday(self):
-        assert finviz_dates.align_to_next_monday_if_weekend("2024-06-08") == "2024-06-10"
-
-    def test_sunday(self):
-        assert finviz_dates.align_to_next_monday_if_weekend("2024-06-09") == "2024-06-10"
-
-    def test_weekday_unchanged(self):
-        assert finviz_dates.align_to_next_monday_if_weekend("2024-06-10") == "2024-06-10"
-
-    def test_iso_datetime_string(self):
-        assert finviz_dates.align_to_next_monday_if_weekend("2024-06-09T12:34:56") == "2024-06-10"
-
-    def test_bad_iso_datetime_suffix_raises(self):
-        with pytest.raises(ValueError, match="Invalid date_from"):
-            finviz_dates.align_to_next_monday_if_weekend("2024-06-09T12:34:56junk")
-
-
 class TestDatesModuleIsoParsing:
     def test_market_date_uses_new_york_before_utc_midnight(self):
         now_utc = datetime.datetime(
@@ -95,11 +77,6 @@ class TestDatesModuleIsoParsing:
 
     def test_normalize_finviz_date_string_accepts_iso_datetime(self):
         assert finviz_dates.normalize_finviz_date_string("2024-06-09T12:34:56Z") == "2024-06-09"
-
-    def test_align_to_next_monday_if_weekend_rejects_bad_iso_suffix(self):
-        with pytest.raises(ValueError, match="Invalid date_from"):
-            finviz_dates.align_to_next_monday_if_weekend("2024-06-09T12:34:56junk")
-
 
 class TestFilterCalendarEventsByDate:
     def test_filters_by_date_range(self):

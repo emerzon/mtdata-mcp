@@ -96,9 +96,10 @@ def calendar(
         Optional[str],
         Field(
             description=(
-                "Inclusive range start (YYYY-MM-DD, ISO timestamp, or relative). "
-                "Timestamps keep their time-of-day and filter scheduled_at; "
-                "date-only values select the America/New_York calendar day."
+                "Inclusive range start (YYYY-MM-DD, ISO timestamp, or relative such "
+                "as yesterday). Dates are days in New York. A timestamp selects "
+                "economic releases by their time; for earnings and dividends only "
+                "its day counts."
             )
         ),
     ] = None,
@@ -107,8 +108,7 @@ def calendar(
         Field(
             description=(
                 "Inclusive range end (YYYY-MM-DD, ISO timestamp, or relative). "
-                "Timestamps keep their time-of-day and filter scheduled_at; "
-                "date-only values select the America/New_York calendar day."
+                "Without start, a past end covers the 7 days before it."
             )
         ),
     ] = None,
@@ -160,9 +160,11 @@ def calendar(
         and uses ``period``.
     period : str, optional
         Earnings period view: this-week, next-week, previous-week, this-month.
-    impact, country, currency, start, end, upcoming
-        Economic range filters. Same contract as the former finviz_calendar
-        tool.
+    start, end : str, optional
+        Range of days. Without them the next 7 days (economic) or 30 days. With
+        only a past ``end``, the 7 days before it.
+    impact, country, currency, upcoming
+        Economic filters.
     source : {"auto", "finviz", "mt5"}
         Adapter pin. ``auto`` uses Finviz. ``mt5`` is not a calendar provider
         and returns a capability error instead of a fake table.
@@ -314,8 +316,6 @@ def calendar(
                 page=page,
                 detail=detail,
             )
-        if isinstance(payload, dict) and payload.get("operation") == "finviz_calendar":
-            payload["operation"] = "calendar"
         return _stamp_calendar_freshness(stamp_provider(payload, provider="finviz"))
 
     return run_logged_operation(

@@ -212,13 +212,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("calendar", "start"): (
         "Inclusive range start (YYYY-MM-DD, ISO timestamp, or relative such as "
-        "today). Timestamps keep their time-of-day and filter scheduled_at; "
-        "date-only values select the America/New_York calendar day."
+        "today). Dates are days in New York. A timestamp selects economic releases "
+        "by their time; for earnings and dividends only its day counts."
     ),
     ("calendar", "end"): (
         "Inclusive range end (YYYY-MM-DD, ISO timestamp, or relative such as "
-        "today). Timestamps keep their time-of-day and filter scheduled_at; "
-        "date-only values select the America/New_York calendar day."
+        "today). Without --start, a past end covers the 7 days before it."
     ),
     ("calendar", "impact"): (
         "Economic impact filter: low, medium, or high. Comma-separate levels "

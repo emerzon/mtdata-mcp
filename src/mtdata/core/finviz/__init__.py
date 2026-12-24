@@ -8,7 +8,6 @@ Note: Data is delayed 15-20 minutes; US stocks only.
 """
 
 from mtdata.core.finviz.calendar import (
-    finviz_calendar,
     finviz_earnings,
     run_finviz_calendar,
 )
@@ -38,7 +37,6 @@ from mtdata.core.finviz.screen import (
 )
 
 __all__ = [
-    "finviz_calendar",
     "finviz_company_error",
     "finviz_crypto",
     "finviz_description",

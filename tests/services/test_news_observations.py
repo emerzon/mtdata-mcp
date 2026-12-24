@@ -95,7 +95,7 @@ def test_relevant_release_after_provider_prefix_enters_impact_ranking(monkeypatc
         for i in range(105)
     ]
     rows.append({"date": "2099-04-02T14:00:00Z", "event": "CPI", "importance": 3, "ticker": "USD"})
-    monkeypatch.setattr(svc, "get_economic_calendar", lambda limit, page: {"success": True, "items": rows[:limit]})
+    monkeypatch.setattr(svc, "get_economic_calendar", lambda: {"success": True, "items": rows})
     monkeypatch.setattr(svc, "get_forex_performance", lambda: {"success": True, "pairs": []})
     context = svc.InstrumentContext("EURUSD", "forex", "EUR", "USD", (), ())
     source = svc.FinvizNewsSource()

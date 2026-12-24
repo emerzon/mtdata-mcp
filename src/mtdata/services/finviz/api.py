@@ -5,7 +5,7 @@ import json
 import logging
 from bisect import bisect_left
 from functools import wraps
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, Iterator, List, Literal, Optional
 from zoneinfo import ZoneInfo
 
 from ...shared.symbols import normalize_equity_provider_symbol
@@ -16,7 +16,6 @@ from .client import download_times
 from .dates import (
     FINVIZ_CALENDAR_TIMEZONE,
     _finviz_market_date,
-    align_to_next_monday_if_weekend,
     finviz_earnings_period_window,
     normalize_finviz_dates_in_rows,
     parse_finviz_date_only_token,
@@ -497,119 +496,106 @@ def _deduplicate_calendar_events(
     return deduplicated, duplicate_variants, conflict_events
 
 
+def _weeks_of_range(first: datetime.date, last: datetime.date) -> Iterator[datetime.date]:
+    """Mondays of the calendar weeks whose answers hold the days from ``first`` to ``last``."""
+    # The feed answers with one calendar week, whatever dateTo says (seen on 24 December 2026). Which week holds the
+    # releases of a weekend is not known, so the one after it is read as well.
+    if last.weekday() >= 5:
+        last += datetime.timedelta(days=7 - last.weekday())
+    monday = first - datetime.timedelta(days=first.weekday())
+    while monday <= last:
+        yield monday
+        monday += datetime.timedelta(days=7)
+
+
 @_answer("calendar_economic")
 def get_economic_calendar(
-    limit: Optional[int] = 100,
-    page: int = 1,
     impact: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    page_is_full: Optional[Callable[[List[Dict[str, Any]]], bool]] = None,
 ) -> Dict[str, Any]:
-    """Get macro releases. Use limit=None for local filtering before paging."""
+    """Get US releases in order of time, for the next seven days unless a range is given.
 
-    impact_levels: Optional[list[str]] = None
-    if impact is not None:
-        allowed = {"low", "medium", "high"}
-        parts = [
-            part.strip().lower()
-            for part in str(impact).split(",")
-            if part.strip()
-        ]
-        if not parts or not allowed.issuperset(parts):
-            raise ValueError(f"impact {impact!r} is not known. Use low, medium, high, or a list such as high,medium.")
-        impact_levels = list(dict.fromkeys(parts))
-    # Finviz migrated the calendar UI to client-side rendering; the legacy
-    # finvizfinance HTML table parser often returns no rows. Prefer the JSON API.
-    default_days = 7
-    date_from, date_to = resolve_date_range(
-        date_from=date_from,
-        date_to=date_to,
-        default_days=default_days,
+    ``impact`` is low, medium, high or a list such as "high,medium". ``page_is_full`` gets the new rows after every
+    calendar week and ends the search by returning True. ``complete`` says whether the whole range was read.
+    """
+    levels = [level.strip().lower() for level in str(impact or "").split(",") if level.strip()]
+    if (impact is not None and not levels) or not {"low", "medium", "high"}.issuperset(levels):
+        raise ValueError(f"impact {impact!r} is not known. Use low, medium, high, or a list such as high,medium.")
+    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to)
+    weeks = list(_weeks_of_range(datetime.date.fromisoformat(date_from), datetime.date.fromisoformat(date_to)))
+    releases: Dict[tuple[Any, ...], Dict[str, Any]] = {}
+    differing = 0
+    complete = True
+    for monday in weeks:
+        week = economic_page(monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat())
+        week = _filter_calendar_events_by_date(week, date_from=date_from, date_to=date_to)
+        week, _merged, conflicts = _deduplicate_calendar_events(week)
+        differing += conflicts
+        new = {_calendar_event_identity(row): row for row in week}
+        new = {key: row for key, row in new.items() if key not in releases}
+        if levels:
+            new = {key: row for key, row in new.items() if finviz_calendar_impact(row.get("importance")) in levels}
+        releases |= new
+        if page_is_full is not None and page_is_full(list(new.values())):
+            complete = monday == weeks[-1]
+            break
+    rows = sorted(
+        releases.values(),
+        key=lambda row: (
+            _calendar_market_sort_key(row["date"])
+            if row.get("date") else datetime.datetime.max.replace(tzinfo=datetime.timezone.utc),
+            str(row.get("calendarId", "")),
+            str(row.get("event", "")),
+        ),
     )
-
-    range_start = datetime.date.fromisoformat(date_from)
-    range_end = datetime.date.fromisoformat(date_to)
-    events = []
-    cursor = range_start
-    while cursor <= range_end:
-        window_end = min(range_end, cursor + datetime.timedelta(days=6))
-        api_date_from = align_to_next_monday_if_weekend(cursor.isoformat())
-        if datetime.date.fromisoformat(api_date_from) > window_end:
-            cursor = window_end + datetime.timedelta(days=1)
-            continue
-        events += economic_page(api_date_from, window_end.isoformat())
-        cursor = window_end + datetime.timedelta(days=1)
-    events = _filter_calendar_events_by_date(events, date_from=date_from, date_to=date_to)
-    events, duplicate_variants, conflict_events = _deduplicate_calendar_events(
-        events
-    )
-
-    if impact_levels is not None:
-        events = [
-            e
-            for e in events
-            if finviz_calendar_impact(e.get("importance")) in impact_levels
-        ]
-
-    events.sort(
-        key=lambda event: (
-            _calendar_market_sort_key(event["date"])
-            if event.get("date") else datetime.datetime.max.replace(tzinfo=datetime.timezone.utc),
-            str(event.get("calendarId", event.get("calendar_id", ""))),
-            str(event.get("event", "")),
-        )
-    )
-
-    total = len(events)
-    if limit is None:
-        safe_limit, safe_page = max(1, total), 1
-    else:
-        safe_limit, safe_page = sanitize_pagination(limit, page)
-    start_idx = (safe_page - 1) * safe_limit
-    end_idx = start_idx + safe_limit
-    items_list = events[start_idx:end_idx]
-
-    message = None
-    impact_norm = ",".join(impact_levels) if impact_levels else None
-    if impact_norm and total == 0:
-        message = "No economic releases matched impact='{impact}'".format(impact=impact_norm)
-
-    result: Dict[str, Any] = {
-        "source": "finviz_api",
-        "impact": impact_norm,
+    out: Dict[str, Any] = {
         "dateFrom": date_from,
         "dateTo": date_to,
         "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
-        "count": len(items_list),
-        "total": total,
-        "page": safe_page,
-        "pages": (total + safe_limit - 1) // safe_limit if total else 0,
-        "items": items_list,
-        "message": message,
-        "duplicateVariantsMerged": duplicate_variants,
-        "providerConflictEvents": conflict_events,
-        "eventIdentity": (
-            "calendarId when present; otherwise date, event, ticker/symbol, "
-            "category, reference, country, and currency"
-        ),
+        "count": len(rows),
+        "total": len(rows),
+        "complete": complete,
+        "items": rows,
     }
-    if duplicate_variants:
-        result["warnings"] = [
-            f"Merged {duplicate_variants} duplicate provider event variant(s) "
-            "before impact filtering and pagination. Conflicting non-empty fields "
-            "are null with alternatives in providerConflicts."
+    if differing:
+        out["warnings"] = [
+            f"Finviz lists {differing} release(s) in versions that differ. The fields in question are null, and "
+            "provider_conflicts has their values."
         ]
-    return result
+    return out
 
 
-def _calendar_rows(
+def _company_calendar(
     kind: Literal["earnings", "dividends"], date_from: str, date_to: str, *, limit: int, page: int
-) -> tuple[List[Dict[str, Any]], int]:
+) -> Dict[str, Any]:
+    """Read one page of the earnings or dividends calendar."""
+
     def load(number: int) -> tuple[List[Dict[str, Any]], int]:
         answer = calendar_page(kind, date_from, date_to, number)
         return answer["items"], int(answer.get("totalItemsCount") or len(answer["items"]))
 
-    return _read_rows(load, CALENDAR_PAGE_ROWS, start=(page - 1) * limit, count=limit)
+    limit, page = sanitize_pagination(limit, page)
+    start = (page - 1) * limit
+    rows, total = _read_rows(load, CALENDAR_PAGE_ROWS, start=start, count=limit)
+    out: Dict[str, Any] = {
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
+        "count": len(rows),
+        "total": total,
+        "limit": limit,
+        "page": page,
+        "items": rows,
+    }
+    missing = min(limit, max(0, total - start)) - len(rows)
+    if missing > 0:
+        out |= {
+            "partial": True,
+            "warnings": [f"Finviz reports {total} rows but did not send {missing} of those on this page."],
+        }
+    return out
 
 
 @_answer("calendar_earnings")
@@ -620,22 +606,8 @@ def get_earnings_calendar_api(
     date_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Get the earnings calendar with estimates, results and surprises."""
-    safe_limit, safe_page = sanitize_pagination(limit, page)
-    default_days = 7 if (date_from is not None and date_to is None) else 30
-    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, default_days=default_days)
-    items, total = _calendar_rows("earnings", date_from, date_to, limit=safe_limit, page=safe_page)
-    return {
-        "source": "finviz_api",
-        "calendar": "earnings",
-        "dateFrom": date_from,
-        "dateTo": date_to,
-        "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
-        "count": len(items),
-        "total": total,
-        "page": safe_page,
-        "pages": -(-total // safe_limit),
-        "items": items,
-    }
+    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, without_dates=30)
+    return _company_calendar("earnings", date_from, date_to, limit=limit, page=page)
 
 
 @_answer("calendar_dividends")
@@ -646,41 +618,23 @@ def get_dividends_calendar_api(
     date_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Get the dividends calendar with ex-dates and amounts."""
-    safe_limit, safe_page = sanitize_pagination(limit, page)
-    default_days = 7 if (date_from is not None and date_to is None) else 30
-    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, default_days=default_days)
-    requested_date_from = date_from
-    items, total = _calendar_rows("dividends", date_from, date_to, limit=safe_limit, page=safe_page)
-    range_metadata: Dict[str, Any] = {}
+    date_from, date_to = resolve_date_range(date_from=date_from, date_to=date_to, without_dates=30)
+    out = _company_calendar("dividends", date_from, date_to, limit=limit, page=page)
     today = _finviz_market_date().isoformat()
-    if not items and date_from < today <= date_to:
-        items, total = _calendar_rows("dividends", today, date_to, limit=safe_limit, page=safe_page)
-        date_from = today
-        range_metadata = {
-            "requested_start": requested_date_from,
-            "requested_end": date_to,
-            "supported_start": today,
-            "range_complete": False,
-            "partial": True,
-            "range_recovery": "current_forward_retry",
-            "warnings": [
-                "Finviz returned no dividend rows for a range beginning before "
-                "the current New York date. Results were retried from the current "
-                "date; the earlier portion is not represented."
-            ],
-        }
+    if out["total"] or not date_from < today <= date_to:
+        return out
     return {
-        "source": "finviz_api",
-        "calendar": "dividends",
-        "dateFrom": date_from,
-        "dateTo": date_to,
-        "calendarTimezone": FINVIZ_CALENDAR_TIMEZONE,
-        "count": len(items),
-        "total": total,
-        "page": safe_page,
-        "pages": -(-total // safe_limit),
-        "items": items,
-        **range_metadata,
+        **_company_calendar("dividends", today, date_to, limit=limit, page=page),
+        "requested_start": date_from,
+        "requested_end": date_to,
+        "supported_start": today,
+        "range_complete": False,
+        "partial": True,
+        "range_recovery": "current_forward_retry",
+        "warnings": [
+            "Finviz returned no dividend rows for a range beginning before the current New York date. Results were "
+            "retried from the current date; the earlier portion is not represented."
+        ],
     }
 
 

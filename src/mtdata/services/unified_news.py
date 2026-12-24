@@ -2039,9 +2039,9 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             )
         return out
 
-    def _fetch_economic_candidates(self, limit: Optional[int] = None) -> List[NewsItem]:
+    def _fetch_economic_candidates(self) -> List[NewsItem]:
         try:
-            result = get_economic_calendar(limit=limit, page=1)
+            result = get_economic_calendar()
             self._record_endpoint_error("upcoming_events", result)
             if not result.get("success"):
                 return []
