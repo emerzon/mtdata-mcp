@@ -34,7 +34,7 @@ from ._helpers import (
     _make_rates_array,
     _mock_symbol_guard,
     _mock_symbol_guard_error,
-    _mt5_mock,
+    _mt5_stub,
 )
 
 
@@ -993,7 +993,7 @@ class TestFetchCandlesCore(unittest.TestCase):
     @patch(_GUARD, _mock_symbol_guard)
     def test_rates_none(self, mock_warmup, mock_ctz, mock_info, mock_from, mock_cfg):
         mock_cfg.get_time_offset_seconds.return_value = 0
-        _mt5_mock.last_error.return_value = (-1, 'No data')
+        _mt5_stub.last_error.return_value = (-1, 'No data')
         result = fetch_candles('EURUSD', limit=5)
         self.assertIn('error', result)
         self.assertIn('Failed to get rates', result['error'])
@@ -1007,7 +1007,7 @@ class TestFetchCandlesCore(unittest.TestCase):
     @patch(_GUARD, _mock_symbol_guard)
     def test_generic_symbol_failure_is_rewritten(self, mock_warmup, mock_ctz, mock_info, mock_from, mock_cfg):
         mock_cfg.get_time_offset_seconds.return_value = 0
-        _mt5_mock.last_error.return_value = (-1, 'Terminal: Call failed')
+        _mt5_stub.last_error.return_value = (-1, 'Terminal: Call failed')
         result = fetch_candles('NOTASYMBOL', limit=5)
         self.assertEqual(
             result['error'],

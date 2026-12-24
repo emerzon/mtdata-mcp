@@ -1,6 +1,5 @@
 """Shared helpers, fixtures, and patch-target constants for data_service coverage tests."""
 
-import sys
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -9,18 +8,16 @@ from typing import Any, Iterator, Tuple
 from unittest.mock import MagicMock
 
 import numpy as np
+import pandas as pd
 
-# Mock mt5 module before importing data_service
-_mt5_mock = MagicMock()
-_mt5_mock.TICK_FLAG_BID = 2
-_mt5_mock.TICK_FLAG_ASK = 4
-_mt5_mock.TICK_FLAG_LAST = 8
-_mt5_mock.TICK_FLAG_VOLUME = 16
-_mt5_mock.TICK_FLAG_BUY = 32
-_mt5_mock.TICK_FLAG_SELL = 64
-sys.modules['MetaTrader5'] = _mt5_mock
-
-import pandas as pd  # noqa: E402
+# Unlike the default stand-in, this one answers every call. conftest.py installs it.
+_mt5_stub = MagicMock()
+_mt5_stub.TICK_FLAG_BID = 2
+_mt5_stub.TICK_FLAG_ASK = 4
+_mt5_stub.TICK_FLAG_LAST = 8
+_mt5_stub.TICK_FLAG_VOLUME = 16
+_mt5_stub.TICK_FLAG_BUY = 32
+_mt5_stub.TICK_FLAG_SELL = 64
 
 # ---------------------------------------------------------------------------
 # Time constants — keep close to the test run so freshness checks are stable
@@ -139,7 +136,7 @@ _TICKS_SIMPLIFY_EXT = f'{_DS_TICKS}._simplify_dataframe_rows_ext'
 # Re-export unittest for convenience so test modules can just import from here
 __all__ = [
     '_UTC', '_NOW', '_NOW_TS',
-    '_mt5_mock',
+    '_mt5_stub',
     '_mock_symbol_guard', '_mock_symbol_guard_error',
     '_make_rates', '_make_rates_array', '_make_ticks',
     '_DS', '_DS_PKG', '_DS_TICKS', '_DS_ERRORS', '_GUARD', '_RATES_FROM', '_RATES_RANGE',

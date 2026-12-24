@@ -19,24 +19,11 @@ _nf_models.PatchTST = MagicMock(name="PatchTST")
 _nf_pkg = types.ModuleType("neuralforecast")
 _nf_pkg.models = _nf_models
 
-_orig_mt5 = sys.modules.get("MetaTrader5")
 _orig_nf = sys.modules.get("neuralforecast")
 _orig_nf_models = sys.modules.get("neuralforecast.models")
 
 sys.modules.setdefault("neuralforecast", _nf_pkg)
 sys.modules.setdefault("neuralforecast.models", _nf_models)
-
-# Ensure MetaTrader5 mock exists for transitive imports
-_mt5_mock = MagicMock()
-_mt5_mock.TIMEFRAME_M1 = 1; _mt5_mock.TIMEFRAME_M2 = 2; _mt5_mock.TIMEFRAME_M3 = 3
-_mt5_mock.TIMEFRAME_M4 = 4; _mt5_mock.TIMEFRAME_M5 = 5; _mt5_mock.TIMEFRAME_M6 = 6
-_mt5_mock.TIMEFRAME_M10 = 10; _mt5_mock.TIMEFRAME_M12 = 12; _mt5_mock.TIMEFRAME_M15 = 15
-_mt5_mock.TIMEFRAME_M20 = 20; _mt5_mock.TIMEFRAME_M30 = 30
-_mt5_mock.TIMEFRAME_H1 = 16385; _mt5_mock.TIMEFRAME_H2 = 16386; _mt5_mock.TIMEFRAME_H3 = 16387
-_mt5_mock.TIMEFRAME_H4 = 16388; _mt5_mock.TIMEFRAME_H6 = 16390; _mt5_mock.TIMEFRAME_H8 = 16392
-_mt5_mock.TIMEFRAME_H12 = 16396; _mt5_mock.TIMEFRAME_D1 = 16408
-_mt5_mock.TIMEFRAME_W1 = 32769; _mt5_mock.TIMEFRAME_MN1 = 49153
-sys.modules["MetaTrader5"] = _mt5_mock
 
 from mtdata.forecast.common import (
     DEFAULT_NEURAL_SEED,
@@ -61,7 +48,7 @@ from mtdata.forecast.methods.neural import (
 @pytest.fixture(autouse=True, scope="module")
 def _restore_sys_modules():
     yield
-    for name, orig in [("MetaTrader5", _orig_mt5), ("neuralforecast", _orig_nf), ("neuralforecast.models", _orig_nf_models)]:
+    for name, orig in [("neuralforecast", _orig_nf), ("neuralforecast.models", _orig_nf_models)]:
         if orig is None:
             sys.modules.pop(name, None)
         else:

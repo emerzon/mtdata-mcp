@@ -231,8 +231,8 @@ def mt5_module():
 
 
 def pytest_runtest_setup(item):
-    """Clear the cache before every test to guard against import-time pollution."""
-    sys.modules.setdefault("MetaTrader5", _DEFAULT_MT5_STUB)
+    """Start every test with the ``_mt5_stub`` of its own file, or else with one that is not connected."""
+    sys.modules["MetaTrader5"] = getattr(getattr(item, "module", None), "_mt5_stub", _DEFAULT_MT5_STUB)
     _clear_scipy_lru_cache()
 
 

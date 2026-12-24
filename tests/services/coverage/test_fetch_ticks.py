@@ -26,7 +26,7 @@ from ._helpers import (
     _make_ticks,
     _mock_symbol_guard,
     _mock_symbol_guard_error,
-    _mt5_mock,
+    _mt5_stub,
 )
 from ._helpers import (
     _TICKS_CACHED_INFO as _CACHED_INFO,
@@ -724,7 +724,7 @@ class TestFetchTicks(unittest.TestCase):
     @patch(_RESOLVE_CTZ, return_value=None)
     @patch(_GUARD, _mock_symbol_guard)
     def test_ticks_none(self, mock_ctz, mock_info, mock_ticks):
-        _mt5_mock.last_error.return_value = (-1, 'No ticks')
+        _mt5_stub.last_error.return_value = (-1, 'No ticks')
         result = fetch_ticks('EURUSD', limit=5)
         self.assertIn('error', result)
         self.assertIn('Failed to get ticks', result['error'])

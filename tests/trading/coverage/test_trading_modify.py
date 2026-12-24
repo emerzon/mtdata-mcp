@@ -7,7 +7,6 @@ Covers:
 """
 
 import importlib
-import os
 import sys
 import time
 from types import SimpleNamespace
@@ -15,11 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Ensure src/ is importable and stub MetaTrader5 before importing the module
-# ---------------------------------------------------------------------------
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "src"))
-
+# conftest.py installs this stand-in for every test of this file.
 _mt5_stub = MagicMock()
 _mt5_stub.ORDER_TYPE_BUY = 0
 _mt5_stub.ORDER_TYPE_SELL = 1
@@ -39,7 +34,6 @@ _mt5_stub.ORDER_TIME_SPECIFIED = 2
 _mt5_stub.ORDER_FILLING_IOC = 1
 _mt5_stub.POSITION_TYPE_BUY = 0
 _mt5_stub.POSITION_TYPE_SELL = 1
-sys.modules["MetaTrader5"] = _mt5_stub
 
 from mtdata.core.trading import (
     trade_modify as _trade_modify_tool,

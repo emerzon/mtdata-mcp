@@ -23,6 +23,7 @@ def short_history(monkeypatch):
     for module in (barriers_probabilities, barriers_optimization):
         monkeypatch.setattr(module, "_fetch_history", lambda *args, **kwargs: frame.copy())
         monkeypatch.setattr(module, "_get_tick_size", lambda symbol: 0.01)
+        monkeypatch.setattr(module, "_get_live_reference_price", lambda symbol, direction: (None, None))
     monkeypatch.setattr(barrier_backtest, "fetch_history", lambda *args, **kwargs: frame.copy())
     monkeypatch.setattr(barrier_backtest, "get_tick_size", lambda symbol: 0.01)
     monkeypatch.setattr(barrier_backtest, "resolve_forecast_symbol", lambda symbol: (symbol, None))

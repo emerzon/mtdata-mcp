@@ -5,26 +5,13 @@ from collections import namedtuple
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from mtdata.utils.time import (
-    format_epoch_utc,
-)
-
-# Mock mt5 before importing the module
-sys.modules['MetaTrader5'] = MagicMock()
-
-
-# Now import the tools
-# We need to make sure the path is in sys.path
-import os
-
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-
 from mtdata.core.forecast import forecast_barrier_prob
 from mtdata.core.patterns import patterns_detect
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.core.trading import trade_get_open, trade_get_pending
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 from mtdata.forecast.requests import ForecastBarrierProbRequest
+from mtdata.utils.time import format_epoch_utc
 
 
 def get_open(**kwargs):

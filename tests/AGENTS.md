@@ -63,12 +63,13 @@ Large modules use subdirectories for organization:
 
 - **`sys.modules` stubbing**: Injects `MagicMock` for `MetaTrader5` into `sys.modules` at import time so tests run without a real MT5 terminal.
 - **`mt5_module` fixture**: Per-test MT5 stub with automatic cleanup.
-- **`pytest_runtest_setup/teardown` hooks**: Clear scipy's `_issubclass_fast` LRU cache between tests to prevent pollution from fake `torch` module injection.
+- **`_mt5_stub`**: A test file that needs its own stand-in for MT5 gives it this name at module level, and every test of the file starts with it. Never assign `sys.modules["MetaTrader5"]` while a file is imported: that changes the results of all other tests in the same run.
+- **`pytest_runtest_setup/teardown` hooks**: Install the stand-in, and clear scipy's `_issubclass_fast` LRU cache between tests to prevent pollution from fake `torch` module injection.
 - **Path setup**: Adds `src/` and project root to `sys.path`.
 
 ## MOCKING PATTERNS
 
-- **MT5 interactions**: Always use `unittest.mock.patch` or the `mt5_module` fixture. Never call real MT5 API in tests.
+- **MT5 interactions**: Always use `unittest.mock.patch`, the `mt5_module` fixture, or a `_mt5_stub`. Never call real MT5 API in tests.
 - **torch/GPU**: Some `_coverage` tests inject a fake `torch` module — conftest clears scipy cache to prevent cross-test leaks.
 - **Style**: Both `def test_*()` (pytest-style) and `class TestX(unittest.TestCase)` coexist. New tests can use either.
 
