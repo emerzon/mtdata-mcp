@@ -120,11 +120,11 @@ def test_without_a_broker_the_whole_name_has_to_fit(symbol, expected):
 def test_an_index_or_currency_outside_the_tables_takes_its_words_from_the_broker():
     singapore = described("SING30", "Stock Indices\\Asia", "Singapore 30 Index", "SGD", "SGD")
     assert (singapore.asset_class, singapore.base_asset, singapore.currencies) == ("index", "SING30", {"SGD"})
-    assert singapore.names == ("Singapore",) and "Singapore" in singapore.market_names
+    assert singapore.names == ("Singapore", "SING30") and "Singapore" in singapore.market_names
     for group in ("Forex", "Exotics", "Raw"):
         lira = described("USDTRY.r", group, "US Dollar vs Turkish Lira", "USD", "TRY")
         assert (lira.asset_class, lira.currencies) == ("forex", {"USD", "TRY"})
-        assert lira.names == ("TRY", "Turkish", "lira") and "Fed" in lira.market_names
+        assert lira.names == ("TRY", "Turkish", "lira", "USDTRY") and "Fed" in lira.market_names
 
 
 @pytest.mark.parametrize(

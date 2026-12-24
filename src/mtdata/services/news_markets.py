@@ -292,18 +292,21 @@ def describe_instrument(symbol: str, info: Any = None) -> InstrumentContext:
         fits = name.removeprefix(known).startswith if known else name.endswith
         quote = profit or next(filter(fits, _QUOTE_CODES), None)
         base = known or name.partition(quote or " ")[0]
-        names, market = COINS.get(base) or tuple(filter(None, (base, _name_in(first).title()))), _CRYPTO_MARKET
+        names, market = COINS.get(base) or (base, _name_in(first).title()), _CRYPTO_MARKET
     elif asset_class in {"index", "commodity"}:
         table = INDICES if asset_class == "index" else COMMODITIES
         base = _find_asset(table, name, description)
         # Headlines write Singapore, but cocoa.
         called = _name_in(description).title() if asset_class == "index" else _name_in(first).lower()
-        names = table[base].names if base else (called,) if called else ()
+        names = table[base].names + table[base].symbols if base else (called,)
         base = base or name
     elif asset_class == "bond":
         names = ("bond market", "bond yield")
     if asset_class == "commodity":
         quote = profit or next((code for code in _QUOTE_CODES if name.endswith(code)), "USD")
+    if asset_class != "equity":
+        # Headlines of brokers write the symbol, too: "EURUSD: technical outlook".
+        names = tuple(dict.fromkeys(filter(None, (*names, name, f"{base}{quote}" if quote else ""))))
     context = InstrumentContext(symbol, asset_class, base, quote, names, market, description or None, hints)
     if asset_class in {"index", "bond"}:
         (code,) = context.currencies

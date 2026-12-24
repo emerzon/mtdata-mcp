@@ -81,6 +81,14 @@ def test_few_related_headlines_are_lost(labelled, most_wrong):
         ("GER40", "Euro-area PMI slips below 50"),
         ("GBPUSD", "Gilts rally after budget"),
         ("USOIL", "Brent slips as Iraq restores exports"),
+        # Headlines of brokers write the symbol.
+        ("EURUSD.pro", "EURUSD: technical outlook"),
+        ("XAUUSDm", "XAUUSD hits 4,500"),
+        ("GOLD", "XAUUSD hits 4,500"),
+        ("BTCUSD", "BTCUSD breaks 100,000"),
+        ("US500.cash", "SPX500 slides below support"),
+        ("NAS100", "USTEC, US30: levels to watch"),
+        ("USOIL", "USOIL drops below 60"),
     ],
 )
 def test_other_forms_of_a_name_count(symbol, title):
@@ -106,6 +114,9 @@ def test_other_forms_of_a_name_count(symbol, title):
         ("US30", "Dow Chemical plant fire contained"),
         ("NAS100", "Biotech firm to list on Nasdaq"),
         ("EURUSD", "Canadian dollar slips as crude falls"),
+        # Other symbols.
+        ("EURUSD", "GBPUSD: technical outlook"),
+        ("US500", "US30, GER40: levels to watch"),
         # Data of another country.
         ("US500", "UK inflation cools to 3.1%"),
         ("EURUSD", "Mexico inflation soars"),
