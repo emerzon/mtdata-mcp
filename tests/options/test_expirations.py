@@ -94,7 +94,17 @@ def test_near_expirations_can_be_passed_over(market):
     assert get_options_chain("AAPL", min_days=7)["expiration"] == "2026-12-18"
     refused = get_options_chain("AAPL", min_days=30)
     assert refused["error_code"] == "options_expiration_not_listed"
+    assert refused["error"] == "No listed option on AAPL lives for 30 more days."
     assert refused["expirations"] == ["2026-12-04", "2026-12-18"]
+
+
+def test_a_symbol_whose_options_have_all_expired_is_an_error(market):
+    _list(market, "AAPL", "2026-11-20", "2026-11-27")
+
+    refused = get_options_chain("AAPL")
+
+    assert refused["error_code"] == "options_expiration_not_listed"
+    assert refused["error"] == "No listed option on AAPL still trades."
 
 
 def test_a_day_that_is_over_is_called_expired(market):

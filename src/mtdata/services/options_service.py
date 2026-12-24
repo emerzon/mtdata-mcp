@@ -191,7 +191,8 @@ def _choose_expiration(provider: str, symbol: str, listed: List[str], wanted: Op
     days = {day: away for day, away in days.items() if away >= min_days}
     if not days:
         raise OptionsError(
-            provider, "options_expiration_not_listed", f"No options on {symbol} live for {max(min_days, 1)} more days.",
+            provider, "options_expiration_not_listed",
+            f"No listed option on {symbol} {f'lives for {min_days} more days' if min_days else 'still trades'}.",
             final=True, expirations=listed, remediation="Choose another symbol, or wait until later dates are listed.",
         )
     target = int(distance[1]) if distance else 0
