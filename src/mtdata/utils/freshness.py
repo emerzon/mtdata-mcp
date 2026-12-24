@@ -538,18 +538,6 @@ def closed_session_context(
     return out
 
 
-def is_derived_age_seconds_key(key: Any) -> bool:
-    """Return True for computed freshness ages, not filter or policy thresholds."""
-    name = str(key or "").strip().lower()
-    if not name.endswith("_age_seconds"):
-        return False
-    if name.startswith("max_"):
-        return False
-    if "stale_after" in name or "live_max" in name:
-        return False
-    return True
-
-
 def round_age_seconds(seconds: Any) -> Optional[float]:
     """Round a wall-clock age without IEEE-754 noise.
 

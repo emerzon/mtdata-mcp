@@ -59,6 +59,7 @@ from ...utils.freshness import (
     closed_session_context,
     format_age_seconds,
     format_freshness_label,
+    round_age_seconds,
 )
 from ...utils.market_metadata import (
     FRESHNESS_ANCHOR_WALL_CLOCK,
@@ -196,7 +197,7 @@ def _market_scan_freshness_fields(
         data_age_seconds=age_seconds,
     )
     fields: Dict[str, Any] = {
-        "data_freshness_seconds": _market_scan_round(age_seconds, digits=3),
+        "data_freshness_seconds": round_age_seconds(age_seconds),
         "data_freshness_anchor": FRESHNESS_ANCHOR_WALL_CLOCK,
         "data_freshness_metric": FRESHNESS_METRIC_LAST_COMPLETED_BAR_AGE,
         "stale_after_seconds": stale_after_seconds,
@@ -250,7 +251,6 @@ def _quote_staleness_fields(
         now_epoch=now_epoch,
         item="tick",
         stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
-        age_rounder=lambda value: _market_scan_round(value, digits=3),
         symbol_info=symbol_info,
     )
     fields["data_age"] = (

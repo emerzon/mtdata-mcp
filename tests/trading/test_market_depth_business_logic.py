@@ -1306,10 +1306,10 @@ def test_market_ticker_full_detail_rounds_age_fields() -> None:
         mt5.symbol_info_tick.return_value = tick
         out = _raw_market_ticker("EURUSD", detail="full")
 
-    assert out["data_age_seconds"] == 34.7
+    assert out["data_age_seconds"] == 35
     assert out["stale_after_seconds"] == 300
     assert "data_age_hours" not in out
-    assert out["meta"]["diagnostics"]["data_freshness_seconds"] == 34.7
+    assert out["meta"]["diagnostics"]["data_freshness_seconds"] == 35
 
 
 def test_market_ticker_treats_weekend_gap_as_closed_market() -> None:

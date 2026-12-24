@@ -26,6 +26,7 @@ from ...utils.continuation import (
 from ...utils.freshness import (
     QUOTE_STALE_SECONDS,
     format_freshness_label,
+    round_age_seconds,
 )
 from ...utils.freshness import (
     format_age_seconds as _format_age_seconds,
@@ -581,7 +582,6 @@ def _attach_forming_candle_update_freshness(
         now_epoch=now_epoch,
         item="market tick",
         stale_after_seconds=QUOTE_STALE_SECONDS,
-        age_rounder=lambda value: round(value, 3),
     )
     try:
         update_age = max(
@@ -596,10 +596,10 @@ def _attach_forming_candle_update_freshness(
     except (TypeError, ValueError):
         bar_open_age_value = None
     if bar_open_age_value is not None:
-        payload["bar_open_age_seconds"] = round(bar_open_age_value, 3)
-        data_window["latest_bar_open_age_seconds"] = round(bar_open_age_value, 3)
-    payload["market_tick_age_seconds"] = round(update_age, 3)
-    data_window["market_tick_age_seconds"] = round(update_age, 3)
+        payload["bar_open_age_seconds"] = round_age_seconds(bar_open_age_value)
+        data_window["latest_bar_open_age_seconds"] = round_age_seconds(bar_open_age_value)
+    payload["market_tick_age_seconds"] = round_age_seconds(update_age)
+    data_window["market_tick_age_seconds"] = round_age_seconds(update_age)
     for key in (
         "timestamp_ahead_of_wall_clock",
         "timestamp_in_future",
@@ -618,7 +618,7 @@ def _attach_forming_candle_update_freshness(
         else f"{_format_age_seconds(update_age)} ago"
     )
     if bar_open_age_value is not None:
-        payload["data_age_seconds"] = round(bar_open_age_value, 3)
+        payload["data_age_seconds"] = round_age_seconds(bar_open_age_value)
         payload["data_age_metric"] = "latest_forming_bar_open_age_seconds"
         payload["freshness"] = (
             f"forming bar open {_format_age_seconds(bar_open_age_value)} ago; "
@@ -640,7 +640,7 @@ def _attach_forming_candle_update_freshness(
             "The forming bar is included; its last update time could not be "
             f"verified; the market tick is {update_text}."
         ),
-        "market_tick_age_seconds": round(update_age, 3),
+        "market_tick_age_seconds": round_age_seconds(update_age),
     }
     existing = payload.get("warnings")
     if isinstance(existing, list):

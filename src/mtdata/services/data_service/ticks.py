@@ -636,7 +636,6 @@ def _live_tick_spread_reference(
         tick_epoch=epoch,
         now_epoch=time.time(),
         item="spread reference",
-        age_rounder=lambda value: round(value, 3),
         symbol_info=symbol_info,
     )
     live_usable = (
@@ -1540,7 +1539,6 @@ def fetch_ticks(  # noqa: C901
                 tick_epoch=latest_tick_epoch,
                 now_epoch=time.time(),
                 item="tick",
-                age_rounder=lambda value: round(value, 3),
                 symbol_info=_info or _info_before,
             )
             payload.update(freshness_context)

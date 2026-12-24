@@ -17,6 +17,7 @@ from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.coercion import observed_bar_count
 from ..utils.freshness import (
     closed_session_context,
+    round_age_seconds,
 )
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.quote import (
@@ -122,7 +123,7 @@ def _relative_strength_history_window(
         "history_start": format_epoch_utc(start_epoch),
         "latest_bar_open": format_epoch_utc(latest_open_epoch),
         "latest_bar_close": format_epoch_utc(latest_close_epoch),
-        "latest_bar_age_seconds": round(age_seconds, 3),
+        "latest_bar_age_seconds": round_age_seconds(age_seconds),
         "stale_after_seconds": stale_after_seconds,
         "freshness": freshness,
     }

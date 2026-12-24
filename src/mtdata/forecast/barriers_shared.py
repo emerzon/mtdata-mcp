@@ -293,7 +293,6 @@ def _live_reference_time_context(symbol: str, *, now_epoch: Optional[float] = No
         tick_epoch=epoch,
         now_epoch=now_epoch,
         item="reference price",
-        age_rounder=lambda value: max(0, int(round(value))),
     )
     freshness.update(quote_source)
     bid = tick_value(tick, "bid")

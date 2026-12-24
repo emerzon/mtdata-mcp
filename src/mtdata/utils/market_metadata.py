@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict
+from typing import Any, Dict
 
 from .freshness import (
     QUOTE_LIVE_SECONDS,
@@ -95,7 +95,6 @@ def build_tick_freshness_context(
     now_epoch: Any,
     item: str = "tick",
     stale_after_seconds: Any = QUOTE_STALE_SECONDS,
-    age_rounder: Callable[[float], Any] | None = None,
     symbol_info: Any = None,
 ) -> Dict[str, Any]:
     try:
@@ -127,11 +126,6 @@ def build_tick_freshness_context(
     )
     data_stale = age_seconds > threshold or timestamp_in_future
 
-    rounded_age = (
-        age_rounder(age_seconds)
-        if age_rounder is not None
-        else round_age_seconds(age_seconds)
-    )
     stale_after: int | float
     if float(threshold).is_integer():
         stale_after = int(threshold)
@@ -139,7 +133,7 @@ def build_tick_freshness_context(
         stale_after = threshold
 
     out: Dict[str, Any] = {
-        "data_age_seconds": rounded_age,
+        "data_age_seconds": round_age_seconds(age_seconds),
         "data_age_anchor": FRESHNESS_ANCHOR_WALL_CLOCK,
         "data_age_metric": FRESHNESS_METRIC_LAST_TICK_AGE,
         "stale_after_seconds": stale_after,

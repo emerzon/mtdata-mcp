@@ -28,6 +28,7 @@ from ..utils.coercion import exact_integer, round_finite
 from ..utils.freshness import (
     QUOTE_STALE_SECONDS,
     format_age_seconds,
+    round_age_seconds,
 )
 from ..utils.market_metadata import (
     FRESHNESS_ANCHOR_WALL_CLOCK,
@@ -99,13 +100,6 @@ def _tick_volume(tick: Any) -> Optional[int]:
     except ValueError:
         return None
     return volume if volume > 0 else None
-
-
-def _market_ticker_age_seconds(value: Any) -> Optional[float]:
-    numeric = _optional_finite_float(value)
-    if numeric is None:
-        return None
-    return round(max(0.0, numeric), 1)
 
 
 def _market_ticker_age_display(seconds: Any) -> Optional[str]:
@@ -430,7 +424,6 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     tick_epoch=epoch,
                     now_epoch=quote_now,
                     item="depth reference tick",
-                    age_rounder=lambda value: round(value, 3),
                 )
                 if context:
                     payload.update(context)
@@ -997,7 +990,6 @@ def market_ticker(  # noqa: C901
                     now_epoch=now_epoch,
                     item="tick",
                     stale_after_seconds=_MARKET_TICKER_STALE_SECONDS,
-                    age_rounder=_market_ticker_age_seconds,
                 )
                 rounded_age_seconds = freshness_context.get("data_age_seconds")
                 out.update(freshness_context)
@@ -1023,7 +1015,7 @@ def market_ticker(  # noqa: C901
             diagnostics = {
                 "source": out.get("quote_source", "mt5.symbol_info_tick"),
                 "cache_used": False,
-                "data_freshness_seconds": _market_ticker_age_seconds(age_seconds),
+                "data_freshness_seconds": round_age_seconds(age_seconds),
                 "data_freshness_anchor": FRESHNESS_ANCHOR_WALL_CLOCK,
                 "data_freshness_metric": FRESHNESS_METRIC_LAST_TICK_AGE,
                 "timestamp_mode": time_normalization.get("timestamp_mode"),

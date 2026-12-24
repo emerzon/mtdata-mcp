@@ -63,6 +63,7 @@ from ...utils.denoise.parameters import require_filter_inputs
 from ...utils.freshness import (
     closed_session_context,
     freshness_hole_explained_by_session,
+    round_age_seconds,
 )
 from ...utils.indicators import (
     _apply_ta_indicators,
@@ -3332,9 +3333,8 @@ def fetch_candles(  # noqa: C901
             if not forming_candle_included and expected_bar_seconds > 0:
                 latest_bar_age_epoch = bar_close_epoch(latest_bar_epoch, timeframe)
                 latest_bar_age_metric = "latest_completed_bar_close_age_seconds"
-            data_window["latest_bar_age_seconds"] = round(
-                max(0.0, float(as_of_epoch) - latest_bar_age_epoch),
-                3,
+            data_window["latest_bar_age_seconds"] = round_age_seconds(
+                max(0.0, float(as_of_epoch) - latest_bar_age_epoch)
             )
             data_window["latest_bar_age_metric"] = latest_bar_age_metric
         payload["data_window"] = {

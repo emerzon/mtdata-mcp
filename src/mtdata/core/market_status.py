@@ -680,7 +680,6 @@ def _symbol_tick_snapshot(
                 tick_epoch=quote_epoch,
                 now_epoch=now_utc.timestamp(),
                 item="tick",
-                age_rounder=lambda value: round(value, 3),
                 symbol_info=symbol_info,
             )
             if freshness:

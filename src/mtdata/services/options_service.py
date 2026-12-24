@@ -16,6 +16,7 @@ import requests
 
 from ..bootstrap.settings import options_data_config
 from ..utils.coercion import coerce_finite_float
+from ..utils.freshness import round_age_seconds
 from ..utils.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
@@ -153,7 +154,7 @@ def _options_quote_metadata(
             "as_of": _dt.datetime.fromtimestamp(
                 float(timestamp_epoch), tz=_dt.timezone.utc
             ).isoformat().replace("+00:00", "Z"),
-            "data_age_seconds": round(max(0.0, raw_age), 3),
+            "data_age_seconds": round_age_seconds(max(0.0, raw_age)),
             "data_stale": (
                 True
                 if future_skew_outside_tolerance
@@ -389,7 +390,7 @@ def _option_contract_market_metadata(
                 )
                 .isoformat()
                 .replace("+00:00", "Z"),
-                "contract_data_age_seconds": round(max(0.0, raw_age), 3),
+                "contract_data_age_seconds": round_age_seconds(max(0.0, raw_age)),
                 "contract_data_stale": bool(contract_stale),
                 "contract_freshness": (
                     "clock_skew"
@@ -452,7 +453,7 @@ def _option_contract_market_metadata(
         .isoformat()
         .replace("+00:00", "Z")
     )
-    metadata["quote_age_seconds"] = round(max(0.0, quote_age), 3)
+    metadata["quote_age_seconds"] = round_age_seconds(max(0.0, quote_age))
     metadata["quote_freshness"] = "stale" if quote_stale else "provider_timestamped"
     metadata["quote_freshness_reason"] = (
         "provider_quote_age_exceeds_live_threshold"
