@@ -53,8 +53,10 @@ class StrategyRules:
     def indicators(self, close: pd.Series) -> Dict[str, pd.Series]:
         """Indicator values at each close, missing until there are enough bars."""
         if not self.uses_moving_averages:
-            # A price that has not moved at all is neither oversold nor overbought.
-            rsi = _indicator(ta.rsi, close, self.rsi_length).fillna(50.0)
+            # A price that has not moved at all is neither oversold nor overbought. The library has no value for it, or
+            # 0 since version 0.9.
+            moved = close.diff().abs().cumsum() > 0
+            rsi = _indicator(ta.rsi, close, self.rsi_length).where(moved, 50.0)
             return {"rsi": rsi.where(np.arange(len(close)) >= self.rsi_length)}
         average = ta.sma if self.strategy.startswith("sma") else ta.ema
         return {
