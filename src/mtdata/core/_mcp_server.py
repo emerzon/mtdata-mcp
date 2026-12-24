@@ -8,6 +8,7 @@ from typing import Any, Collection, Mapping, Optional
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.shared.session import RequestResponder
 from mcp.types import CallToolResult
 from pydantic import BaseModel, ValidationError
 
@@ -34,6 +35,28 @@ _KNOWN_AS = {
     "from": ("start",),
     "to": ("end",),
 }
+
+
+def _answer_every_call_once() -> None:
+    """Keep the server running when a cancellation crosses the answer to the same call.
+
+    The MCP library up to version 1.30.0 fails then, and over stdio the whole program ends (python-sdk issue 2416).
+    Its next version makes the same two checks.
+    """
+    respond, cancel = RequestResponder.respond, RequestResponder.cancel
+
+    async def respond_once(self: RequestResponder, response: Any) -> None:
+        if not self.cancelled:
+            await respond(self, response)
+
+    async def cancel_once(self: RequestResponder) -> None:
+        if not self._completed:
+            await cancel(self)
+
+    RequestResponder.respond, RequestResponder.cancel = respond_once, cancel_once
+
+
+_answer_every_call_once()
 
 
 class ToolServer(FastMCP):

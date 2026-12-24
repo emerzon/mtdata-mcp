@@ -161,6 +161,21 @@ def test_a_wait_ends_when_its_client_cancels_it(arguments):
     assert time.monotonic() - started < 10.0
 
 
+def test_a_cancellation_that_crosses_the_answer_does_not_end_the_server():
+    """The library failed, and over stdio the whole program ended, trade_close included."""
+    async def cancel_at_the_last_moment():
+        async with session() as client:
+            for turn in range(30):
+                answer = asyncio.create_task(client.call_tool("tools_list", {"limit": 1}))
+                await asyncio.sleep(turn * 0.0001)
+                await cancel_last_request(client)
+                assert (await asyncio.wait({answer}, timeout=5.0))[0], "The client got no answer at all."
+                answer.exception()  # Either the result or "Request cancelled" came first.
+            return await client.call_tool("trade_get_open", {})
+
+    assert "success: true" in text_of(asyncio.run(asyncio.wait_for(cancel_at_the_last_moment(), 60)))
+
+
 def test_a_pause_ends_as_soon_as_the_client_cancels():
     def wait():
         given_up = request_context.begin_client_call()
