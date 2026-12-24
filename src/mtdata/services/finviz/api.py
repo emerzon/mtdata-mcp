@@ -338,7 +338,14 @@ def get_earnings_calendar(
         return day is None or (day, out_at) > (now.date(), now.time())
 
     rows, matches = load(1)
-    if rows and all(session_of(row)[0] is None for row in rows):
+
+    def is_other_period() -> bool:
+        return bool(rows) and all(session_of(row)[0] is None for row in rows)
+
+    if is_other_period() and now.weekday() >= 5 and period_key.endswith("week"):
+        # It is not known whether Finviz begins a new week before Monday.
+        first_day, last_day = (day + datetime.timedelta(days=7) for day in (first_day, last_day))
+    if is_other_period():
         raise FinvizNoData(
             f"Finviz lists no report from {first_day} to {last_day}: its answer for {period!r} begins with "
             f"{rows[0].get('Earnings')!r}."

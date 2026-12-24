@@ -382,7 +382,8 @@ and `16:30` New York markers become a calendar date with
 the date.
 
 The period view lists companies in the order of their reports, with price and
-volume. Finviz gives the day and whether the report comes before the open or
+volume. On a weekend, `this-week` can already be the coming one: `period_start`
+and `period_end` say which days Finviz means. Finviz gives the day and whether the report comes before the open or
 after the close, but no time. So reports before the open (or without either
 mark) leave the list of the current week at 09:30 New York, and reports after the
 close at 20:00. From 16:00 on, the latter carry

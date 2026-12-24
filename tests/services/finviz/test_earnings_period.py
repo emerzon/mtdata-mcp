@@ -144,6 +144,22 @@ def test_an_answer_for_other_days_is_no_empty_week(site, new_york):
     assert "from 2026-12-21 to 2026-12-27" in result["error"] and "Feb 04/a" in result["error"]
 
 
+@pytest.mark.parametrize(
+    ("period", "cell", "day", "monday"),
+    [
+        ("this-week", "Dec 29/a", "2026-12-29", "2026-12-28"),
+        ("next-week", "Jan 05/a", "2027-01-05", "2027-01-04"),
+        ("previous-week", "Dec 22/a", "2026-12-22", "2026-12-21"),
+    ],
+)
+def test_on_a_weekend_the_week_is_the_one_that_finviz_means(site, new_york, period, cell, day, monday):
+    # As if a new week began on Sunday, 27 December.
+    site.pages["/screener.ashx"] = screener(reports([("A", cell)]))
+    new_york("2026-12-27 12:00")
+    result = earnings(period=period)
+    assert (result["period_start"], result["items"][0]["earnings_date"]) == (monday, day)
+
+
 @pytest.mark.parametrize("period, token", [("next-week", "nextweek"), ("this-month", "thismonth"), ("previous-week", "prevweek")])
 def test_each_period_has_its_own_filter(site, new_york, period, token):
     site.pages["/screener.ashx"] = screener([])
