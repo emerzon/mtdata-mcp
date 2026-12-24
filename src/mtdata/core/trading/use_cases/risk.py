@@ -202,7 +202,7 @@ def _resolve_live_trade_risk_entry(
         direction_norm, direction_error = normalize_trade_direction(str(direction))
         if direction_error:
             direction_norm = None
-    elif stop_loss is not None and bid is not None and ask is not None and bid < ask:
+    elif stop_loss is not None and bid is not None and ask is not None and bid <= ask:
         # Infer only outside the spread. Evaluation and sizing must use the
         # executable side of the same quote that established the direction.
         if stop_loss < bid:

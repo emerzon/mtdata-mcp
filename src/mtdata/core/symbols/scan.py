@@ -2036,8 +2036,8 @@ def symbols_top_markets(  # noqa: C901
     page's top-N rows by the selected ranking value. Keep the same candidate
     universe and filters throughout pagination. Use
     `market_scan` instead when you need explicit symbol inputs, RSI/SMA filters,
-    or a single flat scanner table. Locked or invalid quotes are marked unsafe
-    and rank after valid two-sided quotes in spread leaderboards.
+    or a single flat scanner table. Quotes without a bid or an ask, or with an
+    ask below the bid, are marked unsafe and rank last in spread leaderboards.
     """
 
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
@@ -2849,7 +2849,7 @@ def market_scan(  # noqa: C901
     separate spread, volume, and mover leaderboards. `quote_usable_only` defaults
     to true for spread and live-price-change rankings and the `tight_spread`
     preset, excluding stale, future, inverted, and one-sided quotes
-    before pagination. Set it explicitly for other rankings. Locked or invalid
+    before pagination. Set it explicitly for other rankings. Such
     quotes cannot satisfy a maximum-spread filter. `rsi_above` and `rsi_below`
     are strict comparisons against the unrounded RSI. `allow_partial` defaults true
     so unknown requested names are dropped with `missing_symbols` and a warning;

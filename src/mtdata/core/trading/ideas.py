@@ -223,7 +223,7 @@ def _forecast_direction_vs_live_quote(
     bid = positive_quote_value(quote.get("bid"))
     ask = positive_quote_value(quote.get("ask"))
     mid = positive_quote_value(quote.get("mid"))
-    if bid is None or ask is None or bid >= ask:
+    if bid is None or ask is None or bid > ask:
         return None, "live bid/ask comparison is unavailable", None
 
     direction = "neutral"

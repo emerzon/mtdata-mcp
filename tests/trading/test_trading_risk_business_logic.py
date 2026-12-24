@@ -800,12 +800,13 @@ def test_trade_risk_analyze_resolves_missing_entry_from_live_tick() -> None:
     assert out["quote_context"]["quote_timezone"] == "UTC"
 
 
-def test_trade_risk_analyze_reanchors_omitted_entry_after_direction_inference() -> None:
+@pytest.mark.parametrize("bid", [99.8, 100.2])
+def test_trade_risk_analyze_reanchors_omitted_entry_after_direction_inference(bid) -> None:
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
     mt5.symbol_info.return_value = _make_symbol_info()
-    mt5.symbol_info_tick.return_value = SimpleNamespace(bid=99.8, ask=100.2, time=time.time())
+    mt5.symbol_info_tick.return_value = SimpleNamespace(bid=bid, ask=100.2, time=time.time())
 
     with _patched_mt5_module(mt5):
         out = trade_risk_analyze(

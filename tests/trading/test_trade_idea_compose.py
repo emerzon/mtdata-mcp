@@ -258,8 +258,10 @@ def test_trade_idea_compose_quick_preview_path() -> None:
     assert "not an order" in idea["narrative"]
 
 
-def test_trade_idea_auto_direction_uses_calibrated_interval_vs_live_quote() -> None:
-    forecast = _forecast()
+@pytest.mark.parametrize("bid", [1.1000, 1.1002])
+def test_trade_idea_auto_direction_uses_calibrated_interval_vs_live_quote(bid) -> None:
+    session, forecast = _session(), _forecast()
+    session["quote"]["bid"] = bid  # Also without a spread: the composer then went back to the price of the last bar.
     forecast.update(
         {
             "interval_usage": "calibrated",
@@ -275,7 +277,7 @@ def test_trade_idea_auto_direction_uses_calibrated_interval_vs_live_quote() -> N
         TradeIdeaComposeRequest(symbol="EURUSD"),
         call_section=_caller(
             {
-                "session": _session(),
+                "session": session,
                 "forecast": forecast,
                 "volatility": _volatility(),
                 "barriers": _barriers(),
