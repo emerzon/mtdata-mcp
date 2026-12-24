@@ -465,7 +465,9 @@ def confluence_levels(  # noqa: C901
             )
             # What is said about one side of the turning points does not hold for the zones.
             level_warnings = [item for item in found["warnings"] if "side" not in item]
-            warnings = level_warnings + [item for item in warnings if item not in level_warnings]
+            # Both may have loaded the same timeframe, and its problems are the same.
+            reported = {item.get("timeframe") for item in level_warnings}
+            warnings = level_warnings + [item for item in warnings if item["timeframe"] not in reported]
             profile = None
             if volume_profile_source != "off":
                 profile = compute_volume_profile_payload(

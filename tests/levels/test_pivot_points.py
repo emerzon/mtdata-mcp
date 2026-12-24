@@ -128,12 +128,19 @@ def test_pivots_wait_for_a_day_that_the_terminal_still_loads(terminal, tool):
 
 
 @pytest.mark.parametrize("tool", [pivot_compute_points, confluence_levels])
-def test_day_that_never_arrives_is_reported(terminal, monkeypatch, tool):
+def test_day_that_never_arrives_is_reported_once(terminal, mt5_module, monkeypatch, tool):
+    """The zones need the days twice, and each time the warning named another second of the last quote."""
     monkeypatch.setattr("mtdata.services.data_service.candles.HISTORY_SYNC_TIMEOUT", 0)
     terminal.delayed["D1"] = (2, 1_000)
+
+    def getting_older(name):
+        terminal.quote_age += 2
+        return terminal.symbol_info_tick(name)
+
+    mt5_module.symbol_info_tick.side_effect = getting_older
     result = tool.__wrapped__("BTCUSD")
-    texts = [item["message"] for item in result["warnings"] if item.get("timeframe") == "D1"]
-    assert any("latest D1 bar" in text for text in texts)
+    (text,) = [item["message"] for item in result["warnings"] if item.get("timeframe") == "D1"]
+    assert "latest D1 bar" in text
 
 
 @pytest.mark.parametrize("tool", [pivot_compute_points, confluence_levels])
