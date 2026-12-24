@@ -274,7 +274,7 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--mode` | `candlestick` | Pattern type: all, candlestick, classic, harmonic, fractal, elliott |
-| `--lookback` | 150 | Historical bars fetched for pattern analysis. `mode=all` requires at least 150 and caps each timeframe to roughly one year of history, so the weekly leg fetches far fewer bars than requested. The classic detector additionally caps its input window (`max_bars`, 1500); when that binds, the response reports `analyzed_bars` and warns. |
+| `--lookback` | 150 | Historical bars fetched for pattern analysis. `mode=all` requires at least 150 and reads that many bars of every timeframe. The classic detector additionally caps its input window (`max_bars`, 1500); when that binds, the response reports `analyzed_bars` and warns. |
 | `--robust-only` | false | Restrict detection to a curated subset of established multi-bar candlestick types. This is a name preset, not a confidence threshold. Candlestick and all modes only. |
 | `--whitelist` | — | Comma-separated list of specific patterns |
 | `--min-strength` | 0.70 | Minimum OHLC-geometry and pattern-reliability strength score (0.0-1.0). Candlestick and all modes only; other modes reject a non-default value rather than ignoring it. |

@@ -233,6 +233,15 @@ def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_c
     all_modes.format_elliott_patterns.assert_called_once()
 
 
+def test_combined_scan_reads_the_requested_history_of_every_timeframe(all_modes):
+    """Weekly bars were once cut to 52 without a word, too few for most shapes."""
+    output = run_patterns_detect(_all(lookback=400), all_modes)
+    assert [call.args[1:3] for call in all_modes.fetch_pattern_data.call_args_list] == [
+        (timeframe, 400) for timeframe in output["timeframes"]
+    ]
+    assert {call.kwargs["limit"] for call in all_modes.detect_candlestick_patterns.call_args_list} == {400}
+
+
 def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_modes):
     output = run_patterns_detect(_all(timeframe="W1", config={
         "classic": {"native_multiscale": True, "max_pattern_age_bars": 31},
@@ -244,7 +253,7 @@ def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_mo
     elliott = all_modes.format_elliott_patterns.call_args.args[1]
     assert options["native_multiscale"] and classic.use_volume_confirmation
     assert classic.max_pattern_age_bars == 31
-    assert elliott.max_pattern_span_bars == 43 and classic.max_pattern_span_bars < 43
+    assert elliott.max_pattern_span_bars == 43 and classic.max_pattern_span_bars == 250
     assert elliott.swing_atr == 2.0
     assert all_modes.detect_candlestick_patterns.call_args.kwargs["config"] == {"use_volume_confirmation": False}
 

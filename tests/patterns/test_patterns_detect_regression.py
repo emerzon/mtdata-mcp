@@ -2,8 +2,7 @@
 
 Covers:
 - Forming confidence cap (Bug 1)
-- Timeframe-aware age/span limits (Bug 2)
-- Fetch limit scaling in all-mode (Bug 3)
+- Limits for the length and age of chart patterns (Bug 2)
 - Freshness warning in _fetch_pattern_data (Bug 4)
 - _bar_age_recency per-TF data length
 """
@@ -118,84 +117,28 @@ class TestFormingConfidenceCap(TestCase):
         assert _postprocess_classic_results([result], cfg, n=101) == [result]
 
 
-class TestTimeframeAwareAgeLimits(TestCase):
-    """Age/span limits must scale with timeframe duration."""
+class TestLimitsForChartPatterns:
+    """The length of a chart pattern counts bars on every timeframe, its age follows the calendar."""
 
-    def test_w1_age_limit_is_reasonable(self):
-        from mtdata.core.patterns_use_cases import _timeframe_aware_age_limits
-        age, span = _timeframe_aware_age_limits("W1", 1000)
-        # 180 days / 7 days per bar ≈ 26 bars (capped to [30, 400])
-        assert age <= 50, f"W1 max_age={age} is too high — would include years of data"
-        assert age >= 20, f"W1 max_age={age} is too low"
-        assert span <= 30, f"W1 max_span={span} is too high"
-        assert span >= 15, f"W1 max_span={span} is too low"
+    @staticmethod
+    def _limits(timeframe: str, **options):
+        from types import SimpleNamespace
 
-    def test_d1_age_limit_is_reasonable(self):
-        from mtdata.core.patterns_use_cases import _timeframe_aware_age_limits
-        age, span = _timeframe_aware_age_limits("D1", 1000)
-        # 180 days / 1 day = 180 bars
-        assert age <= 200, f"D1 max_age={age}"
-        assert age >= 100, f"D1 max_age={age}"
-        assert span >= 30, f"D1 max_span={span}"
+        from mtdata.core.patterns_use_cases import _apply_classic_limits
 
-    def test_h1_age_limit_uses_ceil(self):
-        from mtdata.core.patterns_use_cases import _timeframe_aware_age_limits
-        age, span = _timeframe_aware_age_limits("H1", 1000)
-        # 180 days * 24h = 4320 → capped at 400
-        assert age == 400, f"H1 max_age={age} should hit the cap"
-        assert span == 250, f"H1 max_span={span} should hit the cap"
+        cfg = SimpleNamespace(max_pattern_span_bars=None, max_pattern_age_bars=None)
+        _apply_classic_limits(cfg, options, timeframe)
+        return cfg.max_pattern_span_bars, cfg.max_pattern_age_bars
 
-    def test_unknown_timeframe_uses_fallback(self):
-        from mtdata.core.patterns_use_cases import _timeframe_aware_age_limits
-        age, span = _timeframe_aware_age_limits("UNKNOWN", 900)
-        # Fallback: fraction-of-limit
-        assert age == max(100, 900 // 3)
-        assert span == max(60, min(150, int(900 * 0.5)))
+    def test_a_pattern_may_be_as_long_on_weekly_bars_as_on_hourly_ones(self):
+        """90 days once allowed 15 weekly bars, but a cup or a rounding needs 100 and more."""
+        assert [self._limits(timeframe)[0] for timeframe in ("M5", "H1", "D1", "W1", "MN1")] == [250] * 5
 
-    def test_user_override_preserved_in_classic_mode(self):
-        """When user provides max_pattern_age_bars in config, the helper is not used."""
-        from mtdata.core.patterns_use_cases import _timeframe_aware_age_limits
-        # The helper itself returns a value; the caller checks user config
-        # This test just validates the helper returns consistently
-        age1, _ = _timeframe_aware_age_limits("W1", 1000)
-        age2, _ = _timeframe_aware_age_limits("W1", 1000)
-        assert age1 == age2
+    def test_the_end_of_a_pattern_may_be_half_a_year_old(self):
+        assert [self._limits(timeframe)[1] for timeframe in ("M5", "H1", "D1", "W1", "MN1")] == [400, 400, 180, 30, 30]
 
-
-class TestAllModeFetchLimit(TestCase):
-    """All-mode should scale fetch limit per timeframe."""
-
-    def test_w1_fetch_limit_is_capped(self):
-        from mtdata.core.patterns_use_cases import _all_mode_fetch_limit
-        limit = _all_mode_fetch_limit("W1", 1000)
-        # 365 days / 7 = 52, but floor is 200 → capped at 200
-        assert limit <= 200, f"W1 fetch limit={limit} is too high"
-        assert limit >= 52, f"W1 fetch limit={limit} is too low"
-        # Must be much less than the user's 1000
-        assert limit < 1000
-
-    def test_m30_fetch_limit_unchanged(self):
-        from mtdata.core.patterns_use_cases import _all_mode_fetch_limit
-        limit = _all_mode_fetch_limit("M30", 1000)
-        assert limit == 1000, "M30 should use user limit as-is"
-
-    def test_h1_fetch_limit_unchanged(self):
-        from mtdata.core.patterns_use_cases import _all_mode_fetch_limit
-        limit = _all_mode_fetch_limit("H1", 1000)
-        # 365*24 = 8760 > 1000 → user limit wins
-        assert limit == 1000
-
-    def test_d1_fetch_limit_is_reasonable(self):
-        from mtdata.core.patterns_use_cases import _all_mode_fetch_limit
-        limit = _all_mode_fetch_limit("D1", 1000)
-        # 365 bars for D1, capped by user limit
-        assert limit <= 400, f"D1 fetch limit={limit}"
-        assert limit >= 200, f"D1 fetch limit={limit}"
-
-    def test_fetch_limit_never_exceeds_small_user_bound(self):
-        from mtdata.core.patterns_use_cases import _all_mode_fetch_limit
-
-        assert _all_mode_fetch_limit("D1", 150) == 150
+    def test_limits_of_the_caller_stay(self):
+        assert self._limits("H1", max_pattern_span_bars=40, max_pattern_age_bars=7) == (None, None)
 
 
 class TestBarAgeRecencyWithDataLength(TestCase):

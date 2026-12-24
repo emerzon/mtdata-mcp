@@ -10,6 +10,7 @@ from ..patterns.ensemble import (
     classic_observation,
     normalized_weights,
 )
+from ..shared.constants import TIMEFRAME_SECONDS
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
 from ..utils.volume_profile import profile_level_rows
@@ -67,69 +68,15 @@ def _apply_all_mode_partial_policy(
         "error_code": "patterns_partial_failure",
     }
 
-# Calendar-time budgets for pattern age/span (in seconds)
-_MAX_AGE_SECONDS = 180 * 86400   # 180 days — oldest a pattern end_date can be
-_MAX_SPAN_SECONDS = 90 * 86400   # 90 days — longest a single pattern can span
 
-# Hard bar-count bounds so intraday TFs don't get absurdly large limits
-_AGE_BAR_FLOOR, _AGE_BAR_CEIL = 30, 400
-_SPAN_BAR_FLOOR, _SPAN_BAR_CEIL = 15, 250
+def _apply_classic_limits(cfg: Any, options: Dict[str, Any], timeframe: str) -> None:
+    """Longest and oldest chart pattern, unless the caller chose them. The length counts bars, as the shapes do:
+    90 days were 15 weekly bars, too few for any shape. The end may be 180 days old, or 30 to 400 bars."""
+    if "max_pattern_span_bars" not in options:
+        cfg.max_pattern_span_bars = 250
+    if "max_pattern_age_bars" not in options:
+        cfg.max_pattern_age_bars = max(30, min(400, 180 * 86400 // TIMEFRAME_SECONDS[timeframe]))
 
-
-def _timeframe_aware_age_limits(
-    timeframe: str, limit: int,
-) -> tuple[int, int]:
-    """Return (max_pattern_age_bars, max_pattern_span_bars) scaled to *timeframe*.
-
-    Converts calendar-time budgets to bar counts for the given timeframe,
-    clamped to reasonable bounds.  Falls back to bar-fraction logic when
-    the timeframe is unknown.
-    """
-    from ..shared.constants import TIMEFRAME_SECONDS
-
-    tf_secs = TIMEFRAME_SECONDS.get(timeframe.upper(), 0)
-    if tf_secs > 0:
-        age_bars = int(_MAX_AGE_SECONDS / tf_secs)
-        span_bars = int(_MAX_SPAN_SECONDS / tf_secs)
-        age_bars = max(_AGE_BAR_FLOOR, min(_AGE_BAR_CEIL, age_bars))
-        span_bars = max(_SPAN_BAR_FLOOR, min(_SPAN_BAR_CEIL, span_bars))
-    else:
-        # Fallback: use fraction-of-limit (old behaviour)
-        age_bars = max(100, limit // 3)
-        span_bars = max(60, min(150, int(limit * 0.5)))
-    return age_bars, span_bars
-
-
-# Maximum data window for "all" mode fetches (in seconds).
-# 1 year of data is more than enough for pattern detection on any TF.
-_ALL_MODE_MAX_FETCH_SECONDS = 365 * 86400
-_ALL_MODE_FETCH_FLOOR = 200
-
-
-def _all_mode_fetch_limit(timeframe: str, user_limit: int) -> int:
-    """Cap *user_limit* so higher TFs don't fetch decades of data.
-    
-    For very high timeframes (W1, MN1), use a smaller floor to avoid
-    fetching ancient data. E.g., MN1 should fetch ~12-24 months, not 16+ years.
-    """
-    from ..shared.constants import TIMEFRAME_SECONDS
-
-    tf_secs = TIMEFRAME_SECONDS.get(timeframe.upper(), 0)
-    if tf_secs <= 0:
-        return user_limit
-    max_bars = int(_ALL_MODE_MAX_FETCH_SECONDS / tf_secs)
-    
-    # For very high timeframes, use a smaller floor to avoid ancient data.
-    # W1: ~52 bars/year, MN1: ~12 bars/year.
-    # D1 would be ~365 bars/year, which is still manageable with floor=200.
-    # But W1+ should use floor=30 to keep results recent (2-3 years, not 4+ years).
-    tf_upper = timeframe.upper()
-    if tf_upper in ("W1", "MN1"):
-        fetch_floor = 30
-    else:
-        fetch_floor = _ALL_MODE_FETCH_FLOOR
-    
-    return min(user_limit, max(fetch_floor, min(user_limit, max_bars)))
 
 _ALL_MODE_SECTION_KEYS = ("classic", "elliott", "fractal", "harmonic", "candlestick")
 
@@ -733,16 +680,10 @@ def run_patterns_detect(  # noqa: C901
         config_errors = deps.validate_classic_config_errors(cfg)
         if config_errors:
             return {"error": f"Invalid classic config: {config_errors[0]}"}
-        # Apply timeframe-aware age/span defaults when user didn't set them
         user_cfg = request.config if isinstance(request.config, dict) else {}
         if error := classic_engine_config_error(user_cfg):
             return build_error_payload(error, code="invalid_parameter", operation="patterns_detect")
-        if "max_pattern_age_bars" not in user_cfg:
-            age_bars, _ = _timeframe_aware_age_limits(tf_single, request.lookback)
-            cfg.max_pattern_age_bars = age_bars
-        if "max_pattern_span_bars" not in user_cfg:
-            _, span_bars = _timeframe_aware_age_limits(tf_single, request.lookback)
-            cfg.max_pattern_span_bars = span_bars
+        _apply_classic_limits(cfg, user_cfg, tf_single)
         engines, invalid_engines = deps.select_classic_engines(
             request.engine or "native", request.ensemble
         )
@@ -1033,9 +974,6 @@ def run_patterns_detect(  # noqa: C901
         fractal_cfg = deps.fractal_cfg_cls()
         harmonic_cfg = deps.harmonic_cfg_cls()
 
-        # Age/span limits are set per-timeframe in the loop below via
-        # _timeframe_aware_age_limits(), unless the user provided overrides.
-
         classic_options = _section_config(
             request.config, "classic", extra_keys=_CLASSIC_CONFIG_EXTRA_KEYS, detector=classic_cfg,
         ) or {}
@@ -1132,15 +1070,7 @@ def run_patterns_detect(  # noqa: C901
         effective_top_k = request.top_k
 
         for tf in timeframes:
-            # Scale fetch limit so higher TFs don't pull decades of data
-            tf_limit = _all_mode_fetch_limit(tf, request.lookback)
-
-            # Apply timeframe-aware age/span defaults (only when user didn't set them)
-            age_bars, span_bars = _timeframe_aware_age_limits(tf, tf_limit)
-            if "max_pattern_age_bars" not in classic_options:
-                classic_cfg.max_pattern_age_bars = age_bars
-            if "max_pattern_span_bars" not in classic_options:
-                classic_cfg.max_pattern_span_bars = span_bars
+            _apply_classic_limits(classic_cfg, classic_options, tf)
 
             # ── Candlestick ──
             if tf not in section_errors.get("candlestick", {}):
@@ -1148,7 +1078,7 @@ def run_patterns_detect(  # noqa: C901
                     candle_result = deps.detect_candlestick_patterns(
                         symbol=request.symbol,
                         timeframe=tf,
-                        limit=tf_limit,
+                        limit=request.lookback,
                         min_strength=request.min_strength,
                         min_gap=request.min_gap,
                         robust_only=request.robust_only,
@@ -1186,12 +1116,7 @@ def run_patterns_detect(  # noqa: C901
             # ── Shared data fetch for classic + harmonic + elliott + fractal ──
             try:
                 df, fetch_err = _fetch_pattern_frame(
-                    tf,
-                    tf_limit,
-                    fetch_floor_bars=min(
-                        _MODE_FETCH_FLOOR_BARS["all"],
-                        max(30, int(tf_limit)),
-                    ),
+                    tf, request.lookback, fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["all"],
                 )
             except Exception as exc:
                 df, fetch_err = None, {"error": str(exc) or type(exc).__name__}
