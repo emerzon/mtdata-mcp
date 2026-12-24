@@ -24,8 +24,8 @@ quantity: price
 last_observation_time: "2026-01-01T18:00Z"
 last_price: 1.17572
 forecast[12]{time,bar_state,value,lower_price,upper_price}:
-  "2026-01-01T18:00Z",forming,1.17569,1.17478,1.17660
-  "2026-01-01T19:00Z",future,1.17570,1.17441,1.17699
+  "2026-01-01T18:00Z",forming,1.17569,1.17478,1.1766
+  "2026-01-01T19:00Z",future,1.1757,1.17441,1.17699
   ...
 forecast_vs_last_price:
   direction: neutral
@@ -38,8 +38,8 @@ history_bars_used: 1000
 ```
 
 The short answer has what you need to use the forecast. `--detail standard` adds how it was
-made: settings of the method, the history window and the state of the last bar. `full` adds the
-raw series, and `summary` shows only the first and the last bar.
+made: settings of the method, the history window and the state of the last bar. `full` adds all
+technical details and the same values as lists, and `summary` shows only the first and the last bar.
 
 Forecast row `time` is the target bar's **open timestamp**, while `value` is
 the predicted **bar close** and `lower_price` / `upper_price` its 90% range. `bar_state` is `forming` when that target bar is

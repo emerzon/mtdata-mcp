@@ -202,10 +202,10 @@ mtdata-cli trade_account_info --json
 
 Expected output:
 ```
-data[10]{name,group,description}:
-    EURUSD,Forex\Majors,Euro vs US Dollar
-    GBPUSD,Forex\Majors,Great Britain Pound vs US Dollar
-    ...
+data[10]{symbol,group,description,currency_base,currency_profit,digits}:
+  EURUSD,Forex\Majors,Euro vs US Dollar,EUR,USD,5
+  GBPUSD,Forex\Majors,Great Britain Pound vs US Dollar,GBP,USD,5
+  ...
 ```
 
 If you don't see symbols (or you get a connection error):

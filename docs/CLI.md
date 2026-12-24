@@ -157,8 +157,8 @@ mtdata-cli symbols_list --limit 5
 TOON includes a quick schema hint:
 ```
 data[5]{symbol,group,description,currency_base,currency_profit,digits}:
-    EURUSD,Forex\Majors,Euro vs US Dollar,EUR,USD,5
-    ...
+  EURUSD,Forex\Majors,Euro vs US Dollar,EUR,USD,5
+  ...
 ```
 - `data[5]` is the number of rows returned
 - `{symbol,...,digits}` lists the columns/keys in each row. TOON preserves the
